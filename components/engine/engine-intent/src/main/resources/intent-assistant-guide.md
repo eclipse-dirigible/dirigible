@@ -197,9 +197,9 @@ not as an apology.
   the children it owns.** `cascade` (the default, no key needed) deletes them with it, in the same
   transaction and through their own repository, so each child's delete event fires and every roll-up
   over the child relinquishes what it counted. `refuse` rejects the master's delete while any child
-  exists ("This Sales Order still has Sales Order Item records - delete those first", a 400 in the
-  reader's language: the sentence is `checks.deleteHasChildren` of the model catalog, the entities are
-  named by their `t.<TABLE>` labels, #8635), for a document whose lines must be removed deliberately. Every `refuse` is checked BEFORE the first cascade runs, so
+  exists ("This Sales Order still has 2 Sales Order Item records - delete those first", a 400 in the
+  reader's language: the sentence is `checks.deleteHasChildren_one` / `_other` of the model catalog,
+  the entities are named by their `t.<TABLE>` labels, #8635, #8777), for a document whose lines must be removed deliberately. Every `refuse` is checked BEFORE the first cascade runs, so
   a refusal never arrives after a cascading sibling's rows are already deleted. There is no third option: a header that leaves its lines
   behind leaves rows pointing at an id that no longer exists - invisible in the UI, since no parent page
   renders them, and still counted by every report and roll-up over the child. Declare it on the
@@ -257,9 +257,9 @@ not as an apology.
   `oneToOne` = what deleting the record it points at does to the records pointing at it** (#7547).
   - `restrict` is the DEFAULT, also when the key is absent: the delete is refused with ONE 409 naming
     every kind of referencing record with its count ("This Employee is referenced by 2 Expense Claim
-    record(s), 1 Advance record(s) and cannot be deleted"), in the reader's language: the sentence is
-    `checks.deleteReferenced` / `checks.deleteReference` of the deleted entity's model catalog, the
-    entities are named by their `t.<TABLE>` labels (#8569).
+    records, 1 Advance record and cannot be deleted"), in the reader's language: the sentence is
+    `checks.deleteReferenced` / `checks.deleteReference_one` / `_other` of the deleted entity's model
+    catalog, the entities are named by their `t.<TABLE>` labels (#8569, #8777).
   - `nullify` deletes the target and clears this relation. It is refused on a `required` relation.
   - `cascade` deletes this record together with the target, through its own repository, so its
     events, history and own rules apply.
@@ -1079,6 +1079,15 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   body's `messageParams` carries each by its placeholder name. A placeholder that is not a field or
   to-one of the record, or walks more than one hop, is a parse error; `count`, `match`, `remaining`,
   `capacity` and `requested` stay the generator's own.
+  **A catalog entry has i18next's plural forms and lower case (#8777)**, read the same on the server
+  as in the browser. When the message carries a whole-number `{count}`, the catalog's `<key>_one` /
+  `_few` / `_many` / `_other` entry the language's CLDR rule picks wins over the plain `<key>` (which
+  stays the fallback, so an older catalog keeps working): bg `"deleteReference_one": "{count} запис"`,
+  `"deleteReference_other": "{count} записа"`. A label that sits inside a sentence opts into lower
+  case per phrase with `{entity, lowercase}` (or `{{entity, lowercase}}`): each word is lower-cased
+  except one in capitals, so "Ставка ДДС" reads "ставка ДДС" - for the languages that do not keep a
+  title-cased label's capital mid-sentence. Never lower-case the label itself in `t.` to get there:
+  the same label heads a column and a form.
 - `postings:` (top-level) - **declarative posting**: when a (usually cross-model) source document
   reaches a status - or, for a source with no status lifecycle, when it is created; or when it
   reaches a declared enrichment `phases:` moment, the only trigger that may read an amount a
@@ -4291,7 +4300,7 @@ due date.
       subject: "Invoice {number}"        # {field} / {relation.field} interpolation
       body: "Dear {Customer.name}, please find invoice {number} attached."
       attach: print                      # render this record's .print template to PDF and attach it
-      language: bg                       # optional FIXED print-template language
+      language: bg                       # optional FIXED language - of the PDF and of the subject/body
       # or: languageFrom: Customer.locale  # per-record - a one-hop relation.field holding the code
 ```
 
@@ -4375,6 +4384,17 @@ its data. Attaching the print of a plain entity is a validation error, not a sil
 plain-text mail. The render language: `language:` names a FIXED print-template language,
 `languageFrom: <relation.field>` reads it per record off a one-hop to-one path (mutually exclusive);
 absent both, the first entry of the tenant's application language set is used at send time.
+
+**The mail is translated in that same language.** `subject:`, `body:` and `html:` are the
+default-language texts: Generate writes them into the model's en-US catalog under
+`mail.notifications.<name>` / `mail.transitions.<name>` / `mail.schedules.<name>` /
+`mail.steps.<process>.<step>`, a translator adds the other languages to the module's catalogs, and
+the generated sender resolves them in the language the mail is delivered in - the attachment's, so a
+Bulgarian customer gets a Bulgarian subject with the Bulgarian PDF. A language without the key sends
+the authored text. `{field}` placeholders are named parameters, so a translation may reorder them.
+A notice WITHOUT an attachment takes `language:` / `languageFrom:` too, for its texts alone
+(`languageFrom: Customer.locale` on a plain "your invoice was voided" notice); without either it goes
+out in the application language, never in the language of the user whose click sent it.
 
 **Behavior worth knowing:**
 - **The attachment is the same PDF the Print button produces** - the generated `<Entity>PrintFeeder`
@@ -5554,7 +5574,7 @@ flag on it, served by the review endpoint. The reasons: `MISSING` (the value is 
 field's type; the field stays empty), `NO_MATCH` and `AMBIGUOUS_MATCH` (a relation found no row or
 several), `QR_MISMATCH` (the reading differs from the document's code), `MISMATCH` (the printed value
 of a `compare:` field differs from the saved record's) `LINE` (a line was read with less than high
-confidence) and `LINE_SKIPPED` (a line was left out, see below). The record goes through the entity's own validation, as one a person creates would, and
+confidence), `LINE_SKIPPED` (a line was left out, see below) and `WARNING` (a soft check, see below). The record goes through the entity's own validation, as one a person creates would, and
 the capture never approves, posts or transitions it. Two readings create no record (REJECTED, answered 400 as the refusal it is, with
 the flags of what was read, so the person can supply what is missing and capture again): one that
 lacks a value the record cannot be inserted without - a `required` field or relation nothing defaults,
@@ -5563,6 +5583,14 @@ that lacks a required value is left out and flagged `LINE_SKIPPED`, so one unrea
 document; a compared total then shows the difference. A provider that fails creates nothing (FAILED): 412 when no provider is
 configured, 502 when the provider is unreachable or errors, 422 when it refuses or the file is
 unreadable.
+
+**Soft checks are asked.** A `duplicate` check (or any `severity: warn` one) of `into` - the same
+supplier invoice scanned twice - is asked of the person uploading as it is of the person saving the
+form: the upload is answered 428 listing the warnings and creates nothing (the attempt is in the
+ledger as REJECTED) until it is repeated with their codes in `X-Confirm-Warnings`; the capture page
+asks with the shared confirm dialog and repeats it, reading the document again. The record then
+carries a `WARNING` flag with the check's message, `{match}` naming the existing record. A job's
+`capture(...)` has nobody to ask: the record is created and flagged.
 
 **Relations.** A to-one relation is named in `fields:` with `match:`, the target's string fields the
 document carries. The model reads one value per key; the keys are tried in the declared order against
@@ -5771,7 +5799,8 @@ or by a process step - leaves BOTH parents' totals right: the one that received 
 left. Nothing to declare.
 
 **Sum + balance + status (payment settlement).** With `op: sum` the roll-up keeps `field` equal to the
-sum of the children's `of` field. Add `capacity` (a numeric parent field the sum is measured against)
+sum of the children's `of` field (any numeric type - `integer` / `long` seat or hour counts work as well
+as `decimal` amounts). Add `capacity` (a numeric parent field the sum is measured against)
 to also maintain a `balance` field (= `capacity − sum`) and set a `status` relation to `statusWhenFull`
 (when `sum >= capacity`) or `statusWhenPartial` (when `0 < sum < capacity`). At zero the roll-up gives
 the status back: the first move into one of its two statuses remembers the status it displaced (a
@@ -5904,6 +5933,11 @@ disagree. A row the filter excludes is not guarded at all - cancelling an alloca
 refused by the very ceiling the cancellation frees. **Only `eq` / `ne`**: the filter is rendered twice
 (as a query and as a Java comparison of the row in hand) and an exact equality is the only comparison
 whose two renderings cannot disagree.
+
+`value: null` is the presence test: `{ field: Storno, op: eq, value: null }` counts only the rows
+whose `Storno` is empty ("not a reversal"), `op: ne` only the rows where it is set. Every other
+comparison leaves an empty column out, so this is the only way to filter on "not reversed yet" or "no
+parent yet".
 
 `guardAt:` says WHEN the capacity guard runs. Without it the check runs on every write of the child,
 which is right for a row carrying its own typed amount (an allocation's) and useless for one whose

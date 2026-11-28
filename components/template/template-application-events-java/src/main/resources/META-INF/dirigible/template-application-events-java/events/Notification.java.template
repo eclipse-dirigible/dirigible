@@ -104,6 +104,16 @@ public class ${className}Notification implements MessageHandler {
 #end
                 return;
             }
+#if($attachLanguageExpression != "")
+#if($attachLanguageFkProperty != "")
+            ${attachLanguageTargetEntity}Entity attachLanguageSource = entity.${attachLanguageFkProperty} == null ? null
+                    : new ${attachLanguageTargetEntity}Repository().findById(entity.${attachLanguageFkProperty});
+#end
+            // The language the mail is delivered in (#8787) - the recipient's, as language: / languageFrom:
+            // declare it, else the application's: the subject and the body are resolved in it, and an
+            // attachment renders in it.
+            String language = ${attachLanguageExpression};
+#end
             String subject = ${subjectExpression};
 #if($usesShareUrl == "true")
             // {shareUrl} (#8616) - a share link to the issued copy of the record this message is about, minted
@@ -132,25 +142,17 @@ public class ${className}Notification implements MessageHandler {
             // attach: print - render the record's own print template to PDF server-side (the generated
             // feeder assembles the { document, items } payload the template binds) and attach it, so the
             // recipient receives the document itself and not just a notice about it.
-#if($attachLanguageFkProperty != "")
-            ${attachLanguageTargetEntity}Entity attachLanguageSource = entity.${attachLanguageFkProperty} == null ? null
-                    : new ${attachLanguageTargetEntity}Repository().findById(entity.${attachLanguageFkProperty});
-#end
-            String language = ${attachLanguageExpression};
             Map document = new HashMap();
             document.put("type", "attachment");
             document.put("contentType", "application/pdf");
             document.put("fileName", ${attachFileNameExpression});
             // Bind the render language to the thread so the feeder's multilingual overlay resolves nomenclature
             // values in the SAME language as the template - there is no request here to carry Accept-Language
-            // (dirigible #6947). Cleared in the finally so the pooled worker thread never leaks it.
+            // (dirigible #6947). Bound for the block only: the language bound before it (an event handler's) comes back after.
             byte[] data;
-            org.eclipse.dirigible.sdk.security.User.setLanguage(language);
-            try {
+            try (org.eclipse.dirigible.sdk.security.User.LanguageBinding binding = org.eclipse.dirigible.sdk.security.User.bindLanguage(language)) {
                 data = org.eclipse.dirigible.sdk.print.Print.render("${attachEntity}", language,
                         new ${attachEntity}PrintFeeder().feed(entity.${attachKeyProperty}));
-            } finally {
-                org.eclipse.dirigible.sdk.security.User.clearLanguage();
             }
             document.put("data", data);
             parts.add(document);
@@ -158,11 +160,6 @@ public class ${className}Notification implements MessageHandler {
             // attach: { report, bind } - run the declared report scoped to THIS recipient and attach the
             // rendered PDF. The bindings ARE the report's parameters, which is what makes the rows this
             // recipient's own: a customer statement is a period of rows, not one record's document.
-#if($attachLanguageFkProperty != "")
-            ${attachLanguageTargetEntity}Entity attachLanguageSource = entity.${attachLanguageFkProperty} == null ? null
-                    : new ${attachLanguageTargetEntity}Repository().findById(entity.${attachLanguageFkProperty});
-#end
-            String language = ${attachLanguageExpression};
             Map<String, Object> reportFilter = new HashMap<>();
 #foreach($binding in $attachReportBindings)
             reportFilter.put("${binding.parameter}", reportValue(${binding.expression}));
@@ -173,10 +170,9 @@ public class ${className}Notification implements MessageHandler {
             document.put("fileName", ${attachFileNameExpression});
             // Bind the render language to the thread so the report query's :language overlay resolves the
             // translatable dimensions in the SAME language as the template - there is no request here to carry
-            // Accept-Language (dirigible #6947). Cleared in the finally so the pooled worker thread never leaks it.
+            // Accept-Language (dirigible #6947). Bound for the block only: the language bound before it (an event handler's) comes back after.
             byte[] data;
-            org.eclipse.dirigible.sdk.security.User.setLanguage(language);
-            try {
+            try (org.eclipse.dirigible.sdk.security.User.LanguageBinding binding = org.eclipse.dirigible.sdk.security.User.bindLanguage(language)) {
                 Map<String, Object> reportData = new HashMap<>();
                 // The bound values double as the rendered header, so the PDF states which slice it is - a
                 // table of rows never does.
@@ -185,8 +181,6 @@ public class ${className}Notification implements MessageHandler {
                         .findAll(null, null, reportFilter));
                 data = org.eclipse.dirigible.sdk.print.Print.render("${attachReport}", language,
                         org.eclipse.dirigible.sdk.utils.Json.stringify(reportData));
-            } finally {
-                org.eclipse.dirigible.sdk.security.User.clearLanguage();
             }
             document.put("data", data);
             parts.add(document);

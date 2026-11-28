@@ -50,13 +50,9 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
     #if($property.isCalculatedProperty && ($property.calculatedActionOnCreate || $property.calculatedActionOnUpdate))
         #set($haveCalculatedPropertyAction = "true")
     #end
-## The expression-calculated fields the checks' candidate row computes (#7544) - an action wins over an
-## expression on the same field, exactly as in save() / update(), and an action is never run there.
-    #if($property.isCalculatedProperty && $property.calculatedPropertyExpressionCreate && !$property.calculatedActionOnCreate)
-        #set($haveCalculatedExpressionOnCreate = "true")
-    #end
-    #if($property.isCalculatedProperty && $property.calculatedPropertyExpressionUpdate && !$property.calculatedActionOnUpdate)
-        #set($haveCalculatedExpressionOnUpdate = "true")
+## The defaults a create applies (applyDefaults) - the checks' candidate row carries them too (#8910).
+    #if($property.dataDefaultValueJavaLiteral || ($property.relationshipInitFlag && $property.targetRepositoryClass))
+        #set($haveCreateDefaults = "true")
     #end
     #if($property.widgetType == "MULTISELECT")
         #set($haveSubsets = "true")
@@ -168,6 +164,9 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## A gate moves the check to the moment the row is persisted carrying that status, which is what makes
 ## it usable on a row whose amount is a DOCUMENT TOTAL: that is recomputed from the lines after the
 ## header is written, so an ungated guard would only ever see the 0 the header was created with.
+## A roll-up column read as the BigDecimal the guards compute in (#7944): an integral one (its Java class
+## named by the guard's type key) is converted, a decimal one is read as it is.
+#macro(rollupDecimal $type $expr)#if($type && $type != "")java.math.BigDecimal.valueOf(${expr})#{else}${expr}#end#end
 #macro(rollupGuardBody $rollupGuard)
 #if($rollupGuard.parentGenFolder && $rollupGuard.parentGenFolder != "")
 #set($guardParentType = "gen.${rollupGuard.parentGenFolder}.data.${rollupGuard.parentPerspective}.${rollupGuard.parentEntity}")
@@ -183,11 +182,11 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
                         continue;
                     }
                     if (guardRow.${rollupGuard.ofField} != null) {
-                        guardConsumed = guardConsumed.add(guardRow.${rollupGuard.ofField});
+                        guardConsumed = guardConsumed.add(#rollupDecimal($rollupGuard.ofFieldType "guardRow.${rollupGuard.ofField}"));
                     }
                 }
-                java.math.BigDecimal guardIncoming = entity.${rollupGuard.ofField} == null ? java.math.BigDecimal.ZERO : entity.${rollupGuard.ofField};
-                if (guardConsumed.add(guardIncoming).compareTo(guardParent.${rollupGuard.capacityField}) > 0) {
+                java.math.BigDecimal guardIncoming = entity.${rollupGuard.ofField} == null ? java.math.BigDecimal.ZERO : #rollupDecimal($rollupGuard.ofFieldType "entity.${rollupGuard.ofField}");
+                if (guardConsumed.add(guardIncoming).compareTo(#rollupDecimal($rollupGuard.capacityFieldType "guardParent.${rollupGuard.capacityField}")) > 0) {
 #if($rollupGuard.messageExpression && $rollupGuard.messageExpression != "")
                     throw new ValidationException(${rollupGuard.messageExpression});
 #else
@@ -214,7 +213,7 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 #foreach($property in $properties)
 #if($property.balanceCapacity)
         entity.${property.name} = entity.${property.balanceCapacity} == null ? null
-                : entity.${property.balanceCapacity}.subtract(entity.${property.balanceSum} == null ? java.math.BigDecimal.ZERO : entity.${property.balanceSum});
+                : #rollupDecimal($property.balanceCapacityType "entity.${property.balanceCapacity}").subtract(entity.${property.balanceSum} == null ? java.math.BigDecimal.ZERO : #rollupDecimal($property.balanceSumType "entity.${property.balanceSum}"))#if($property.dataTypeJavaClass == "Integer").intValue()#elseif($property.dataTypeJavaClass == "Long").longValue()#end;
 #end
 #end
 #end
@@ -228,10 +227,10 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 #foreach($rollupGuard in $rollupGuards)
 #if($rollupGuard.fitField && $rollupGuard.fitField != "")
         if (entity.${rollupGuard.fkProperty} != null#if($rollupGuard.incomingMatch && $rollupGuard.incomingMatch != "") && ${rollupGuard.incomingMatch}#end) {
-            java.math.BigDecimal fitSum = entity.${rollupGuard.ofField} == null ? java.math.BigDecimal.ZERO : entity.${rollupGuard.ofField};
+            java.math.BigDecimal fitSum = entity.${rollupGuard.ofField} == null ? java.math.BigDecimal.ZERO : #rollupDecimal($rollupGuard.ofFieldType "entity.${rollupGuard.ofField}");
             for (${name}Entity fitRow : findAll(Criteria.create().eq("${rollupGuard.fkProperty}", entity.${rollupGuard.fkProperty})#if($rollupGuard.filterChain)${rollupGuard.filterChain}#end)) {
                 if (fitRow.${rollupGuard.ofField} != null && !fitRow.${rollupGuard.childIdField}.equals(entity.${rollupGuard.childIdField})) {
-                    fitSum = fitSum.add(fitRow.${rollupGuard.ofField});
+                    fitSum = fitSum.add(#rollupDecimal($rollupGuard.ofFieldType "fitRow.${rollupGuard.ofField}"));
                 }
             }
             ${rollupGuard.parentEntity}Repository.requireFits("${rollupGuard.fitField}", fitSum);
@@ -463,6 +462,7 @@ import org.eclipse.dirigible.sdk.db.ValidationException;
 #if(!$documentMaster)
 import org.eclipse.dirigible.components.data.store.java.repository.Criteria;
 #end
+import org.eclipse.dirigible.sdk.db.TranslationCoverage;
 import org.eclipse.dirigible.sdk.db.Translator;
 import org.eclipse.dirigible.sdk.security.User;
 import java.util.List;
@@ -2014,7 +2014,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
                             hopKey -> new ${load.repositoryClass}().findById(${load.local}Fk));
 #end
             if (${check.guardJavaExpression}) {
-                throw org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${check.messageArgsJava});
+                throw #if($check.refusalJava)${check.refusalJava}#{else}org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${check.messageArgsJava})#end;
             }
 #elseif($check.kind == "exists")
             // A row of ANOTHER entity must carry the values the record names (intent `checks: exists`,
@@ -2159,12 +2159,18 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * check reading the submitted record saw whatever the caller sent for a calculated field (usually
      * nothing, or the value of a previous save) and a soft or hard check on one never fired for a REST
      * write. The defaults the create applies come first, as in save(), since an expression may read
-     * them. Only the neutral expressions are evaluated: a calculated ACTION may mint or mutate state,
-     * and runs on the write path alone. The submitted record itself is not touched - what is persisted
-     * is still computed by save().
+     * them - and so does a check (#8910): an {@code agree} over a relation the caller left to its
+     * {@code init:} judged a null it skips, and the row was stored with the very value it forbids. The
+     * calculated ACTIONS run too, in declaration order with the expressions exactly as in save()
+     * (#8000): a check over an action-derived field - a duplicate warning on a supplier the action
+     * reads off the bill - otherwise judged the caller's value, or nothing, while the stored row carried
+     * the derived one. An action is handed this copy, never the submitted record, and is called again
+     * by save(): it computes a value from the record and writes nothing ({@code CalculatedField}). The
+     * submitted record itself is not touched - what is persisted is still computed by save().
      *
      * @param submitted the record about to be created
-     * @return a copy carrying the computed values, or the record itself when nothing is calculated
+     * @return a copy carrying the defaults and the computed values, or the record itself when nothing
+     *         is defaulted or calculated
      */
     public ${name}Entity calculatedForCreate(${name}Entity submitted) {
 #if($haveText)
@@ -2173,12 +2179,14 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($haveScaledDecimals)
         roundDecimals(submitted);
 #end
-#if($haveCalculatedExpressionOnCreate)
+#if($haveCalculatedPropertyOnCreate || $haveCreateDefaults)
         ${name}Entity entity = copyOf(submitted);
 #applyDefaults()
 #roundToMinorUnits()
 #foreach ($property in $properties)
-#if($property.isCalculatedProperty && $property.calculatedPropertyExpressionCreate && !$property.calculatedActionOnCreate)
+#if($property.isCalculatedProperty && $property.calculatedActionOnCreate)
+#actionAssign($property $property.calculatedActionOnCreate)
+#elseif($property.isCalculatedProperty && $property.calculatedPropertyExpressionCreate)
 #calcAssign($property $property.calculatedPropertyExpressionCreate)
 #end
 #end
@@ -2198,9 +2206,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * update-time expressions - so an expression such as Balance = Total - Paid reads the stored Paid,
      * never the payload's. The same holds for a check that reads a system-owned field directly (#7633):
      * a forbidWhen over a readOnly counter a roll-up maintains judges the stored counter, so a payload
-     * that omits the column, or carries a harmless value for it, cannot walk past the refusal. Only the
-     * neutral expressions are evaluated (an action runs on the write path alone), and the submitted
-     * record itself is not touched.
+     * that omits the column, or carries a harmless value for it, cannot walk past the refusal. The
+     * update-time actions run with the expressions, as in update() (#8000), on this copy - an action
+     * computes a value and writes nothing, see calculatedForCreate - and the submitted record itself is
+     * not touched.
      *
      * @param submitted the record about to be updated, carrying its id
      * @return a copy carrying the stored and computed values, or the record itself when the entity has
@@ -2213,7 +2222,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($haveScaledDecimals)
         roundDecimals(submitted);
 #end
-#if($haveCalculatedExpressionOnUpdate || $preservedOnUpdate.size() > 0 || $keptWhenOmitted.size() > 0)
+#if($haveCalculatedPropertyOnUpdate || $preservedOnUpdate.size() > 0 || $keptWhenOmitted.size() > 0)
         ${name}Entity entity = copyOf(submitted);
 #keepDefaultedWhenOmitted()
 #if($preservedOnUpdate.size() > 0)
@@ -2229,7 +2238,9 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
 #roundToMinorUnits()
 #foreach ($property in $properties)
-#if($property.isCalculatedProperty && $property.calculatedPropertyExpressionUpdate && !$property.calculatedActionOnUpdate)
+#if($property.isCalculatedProperty && $property.calculatedActionOnUpdate)
+#actionAssign($property $property.calculatedActionOnUpdate)
+#elseif($property.isCalculatedProperty && $property.calculatedPropertyExpressionUpdate)
 #calcAssign($property $property.calculatedPropertyExpressionUpdate)
 #end
 #end
@@ -2355,7 +2366,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
     }
 #end
-#if($haveCalculatedExpressionOnCreate || $haveCalculatedExpressionOnUpdate || $preservedOnUpdate.size() > 0 || $keptWhenOmitted.size() > 0)
+#if($haveCalculatedPropertyOnCreate || $haveCreateDefaults || $haveCalculatedPropertyOnUpdate || $preservedOnUpdate.size() > 0 || $keptWhenOmitted.size() > 0)
 
     private static ${name}Entity copyOf(${name}Entity source) {
         ${name}Entity copy = new ${name}Entity();
@@ -2738,16 +2749,17 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // a refusing child declared after a cascading one only spoke up once the earlier child's rows
         // were already deleted: the unit of work rolls those rows back, but the change history is
         // written on its own connection by design - so the trail permanently recorded deletes of lines
-        // that still exist (#7143). The refusal is resolved for the reader's language (#8635).
+        // that still exist (#7143). The refusal is resolved for the reader's language (#8635), in the
+        // plural form of the children it counts (#8777).
 #set($refusalEntityLabel = '"' + $name + '"')
 #if($entityLabelJava)#set($refusalEntityLabel = $entityLabelJava)#end
 #foreach($owned in $compositionChildren)
 #if($owned.refuse == "true")
-        if (!new gen.${javaGenFolderName}.data.${owned.javaChildPerspective}.${owned.childEntity}Repository()
-                .findAll(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().eq("${owned.fkProperty}", id))
-                .isEmpty()) {
+        long children${foreach.count} = new gen.${javaGenFolderName}.data.${owned.javaChildPerspective}.${owned.childEntity}Repository()
+                .count(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().eq("${owned.fkProperty}", id));
+        if (children${foreach.count} > 0) {
             throw org.eclipse.dirigible.sdk.db.DeleteRefusals.hasChildren(messageCatalog(), ${refusalEntityLabel}, labelCatalogKey(),
-                    ${owned.childLabelJava}, ${owned.childLabelKeyJava});
+                    ${owned.childLabelJava}, ${owned.childLabelKeyJava}, children${foreach.count});
         }
 #end
 #end
@@ -3165,6 +3177,14 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
     public List<${name}Entity> query(String hql, Map<String, Object> parameters, int limit, int offset) {
         // The generated controller's POST /search reads its page through this overload (#8633).
         return Translator.translateList(super.query(hql, parameters, limit, offset), User.getLanguage(), "${tablePrefix}${dataName}");
+    }
+
+    /**
+     * How many ${name} rows have no translation in each language of the application other than the
+     * default one - what the shells' Settings report as incomplete data translations (#8789).
+     */
+    public TranslationCoverage translationCoverage() {
+        return Translator.coverage("${tablePrefix}${dataName}", "#foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataName}#end#end");
     }
 #end
 #if($documentMaster)
