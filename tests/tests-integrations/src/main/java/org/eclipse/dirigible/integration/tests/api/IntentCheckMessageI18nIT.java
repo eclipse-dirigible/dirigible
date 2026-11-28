@@ -254,7 +254,8 @@ class IntentCheckMessageI18nIT extends IntegrationTest {
                                    .getAsString();
         // The translator's overlay: fieldTooLong is left untranslated, so it falls back to the platform's
         // translation (#8775). The entity's label is title-cased as a label is, and the duplicate sentence
-        // opts into lower case where the label sits inside it (#8777) - "САП" an acronym that keeps its capitals.
+        // opts into lower case where the label sits inside it (#8777) - "САП" an acronym that keeps its
+        // capitals.
         writeResource(PROJECT_PATH + "/i18n/bg-BG/checkmsg.model.json", """
                 {
                   "checkmsg-model": {
