@@ -28,6 +28,7 @@ import org.eclipse.dirigible.components.intent.generator.StatusStepsSupport;
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.FieldIntent;
 import org.eclipse.dirigible.components.intent.model.FormIntent;
+import org.eclipse.dirigible.components.intent.model.FormItemsIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
 import org.eclipse.dirigible.components.intent.model.LifecycleStages;
 import org.eclipse.dirigible.components.intent.model.ProcessIntent;
@@ -233,8 +234,9 @@ public class FormIntentGenerator implements IntentTargetGenerator {
      * statuses THE FLOW THIS FORM BELONGS TO walks - the ones its own process writes
      * ({@link #walkedStatusNames}) plus the entry status - in seed order, dropping the
      * cancel/reject/void-style terminals via {@link StatusStepsSupport#isTerminal}; plus
-     * {@code statusVar}, the model variable holding the current status name (the relation name). The
-     * runtime renders these as a horizontal step indicator with the current status active.
+     * {@code statusVar}, the model variable holding the current status id (the relation name) - each
+     * step carries its seed {@code id}, which is what it is matched on (#8912). The runtime renders
+     * these as a horizontal step indicator with the current status active.
      *
      * <p>
      * A stepper states "this flow goes 1, 2, 3", so it must list what the flow actually walks. The
@@ -268,6 +270,8 @@ public class FormIntentGenerator implements IntentTargetGenerator {
             return; // cross-model status entity: its seeds live in the owner module, not resolvable here
         }
         Set<String> walked = walkedStatusNames(model, entity, statusRel, formName);
+        FieldIntent statusKey = IntentEntities.primaryKeyOf(indexEntities(model).get(statusRel.getTo()));
+        String idField = statusKey == null ? "id" : statusKey.getName();
         List<Map<String, Object>> steps = new ArrayList<>();
         for (SeedIntent seed : model.getSeeds()) {
             if (seed.getLanguage() != null || !statusRel.getTo()
@@ -277,8 +281,9 @@ public class FormIntentGenerator implements IntentTargetGenerator {
             }
             for (Map<String, Object> row : seed.getRows()) {
                 Object name = row.get("name");
-                if (name == null) {
-                    continue;
+                Object id = row.get(idField);
+                if (name == null || id == null) {
+                    continue; // the record's status is matched on the seed id, which a step cannot lack
                 }
                 String label = name.toString();
                 if (!walked.isEmpty() && !walked.contains(label.trim())) {
@@ -288,6 +293,9 @@ public class FormIntentGenerator implements IntentTargetGenerator {
                     continue; // terminal / off-path status - stays the pill, not a step
                 }
                 Map<String, Object> step = new LinkedHashMap<>();
+                // The id is what the record's status holds (#8912); the label stays the seed name the
+                // step's catalog key is built from.
+                step.put("id", String.valueOf(id));
                 step.put("label", label);
                 Object description = row.get("description");
                 if (description != null && !description.toString()
@@ -416,12 +424,17 @@ public class FormIntentGenerator implements IntentTargetGenerator {
                                 action: 'COMPLETE',
                                 data: __data
                             }).then(() => {
-                                __notifications.show({ type: 'positive', title: 'Task submitted', description: 'The task was completed (' + action + ').' });
+                                __notifications.show({
+                                    type: 'positive',
+                                    title: T('application-core:shell.taskForm.submitted', 'Task submitted'),
+                                    description: T('application-core:shell.taskForm.completed', 'The task was completed ({{action}}).', { action })
+                                });
                                 __dialogs.closeWindow();
                                 window.close();
                             }).catch((error) => {
-                                const message = App.services.apiErrors.refusalMessageFor(error, 'Submit failed.');
-                                __notifications.show({ type: 'negative', title: 'Submit failed', description: message });
+                                const message = App.services.apiErrors.refusalMessageFor(error,
+                                    T('application-core:shell.taskForm.submitFailed', 'Could not submit the task.'));
+                                __notifications.show({ type: 'negative', title: T('application-core:shell.taskForm.submitFailedTitle', 'Submit failed'), description: message });
                             });
                         }
 
@@ -490,11 +503,65 @@ public class FormIntentGenerator implements IntentTargetGenerator {
                 }
             }
         }
+        if (isTaskForm && entity != null && form.getItems() != null) {
+            EntityIntent child = entitiesByName.get(form.getItems()
+                                                        .getEntity());
+            if (child != null) {
+                controls.add(itemsControl(form.getItems(), child, entity));
+            }
+        }
         List<String> actions = effectiveActions(form, isTaskForm);
         if (!actions.isEmpty()) {
             controls.add(actionRow(actions));
         }
         return controls;
+    }
+
+    /**
+     * The read-only lines table of a task form ({@code items:}, issue #7907) - the form-builder
+     * {@code table} control: {@code headers} name the columns (label + property), {@code model} the
+     * array of rows it renders. Each header also carries its field's control type and number pattern,
+     * so a cell is formatted the way the same value is in the header fields above it.
+     * <p>
+     * The rows are the child's own rows of the task's record, listed by the child's controller with its
+     * master filter. As for a relation picker, this layer emits no path: {@code source} names the
+     * process variable the trigger seeds with the child's controller URL ({@code __<Child>RowsUrl}),
+     * and {@code masterProperty} the child's foreign key to the record - a logical model name. Both the
+     * locator and the rows are {@code __}-prefixed, so a completion never posts them back.
+     */
+    private static Map<String, Object> itemsControl(FormItemsIntent items, EntityIntent child, EntityIntent master) {
+        List<Map<String, Object>> headers = new ArrayList<>();
+        for (String fieldName : items.getFields()) {
+            FieldIntent field = fieldOf(child, fieldName);
+            Control control = pickControl(field);
+            Map<String, Object> header = new LinkedHashMap<>();
+            header.put("label", humanize(fieldName));
+            header.put("value", IntentNaming.pascalCase(fieldName));
+            header.put("controlId", control.controlId);
+            if ("input-number".equals(control.controlId)) {
+                header.put("pattern", numberPattern(field));
+            }
+            headers.add(header);
+        }
+        String masterProperty = null;
+        for (RelationIntent relation : child.getRelations()) {
+            if (relation.isComposition() && master.getName()
+                                                  .equals(relation.getTo())) {
+                masterProperty = IntentNaming.pascalCase(relation.getName());
+                break;
+            }
+        }
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("controlId", "table");
+        map.put("groupId", "fb-display");
+        map.put("id", child.getName() + "Rows");
+        // The heading the document page gives the same lines.
+        map.put("label", IntentNaming.pluralize(IntentNaming.humanize(child.getName())));
+        map.put("headers", headers);
+        map.put("model", "__" + child.getName() + "Rows");
+        map.put("source", "__" + child.getName() + "RowsUrl");
+        map.put("masterProperty", masterProperty);
+        return map;
     }
 
     private static boolean isReadonlyByDefault(FieldIntent field) {
