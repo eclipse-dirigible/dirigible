@@ -43,7 +43,8 @@ import io.restassured.http.ContentType;
  * has no catalog in that language. The form's chrome keys are the generated pages' sections
  * ({@code messages}, {@code defaults}), so a key the module's catalog lacks resolves against the
  * platform's translated {@code application-core:generated.*} - a Bulgarian user completing the task
- * reads "Изпратено успешно.", and one whose completion fails reads "Изпращането е неуспешно.".
+ * reads "Задачата е изпратена: Задачата е изпълнена.", and one whose completion fails reads
+ * "Неуспешно изпращане: Задачата не можа да бъде изпратена." - a title, then the reason.
  *
  * <p>
  * This needs a real browser: the sentence is chosen by the generated form's code and resolved by
@@ -112,8 +113,9 @@ class TaskFormI18nHarmoniaIT extends UserInterfaceIntegrationTest {
         Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "en,bg");
         Selenide.executeJavaScript("localStorage.setItem('codbex.harmonia.language', 'bg');");
 
-        assertEquals("Изпращането е неуспешно.", confirm("no-such-task"), "a failing completion must report the Bulgarian failure");
-        assertEquals("Изпратено успешно.", confirm(task), "a completion must report the Bulgarian success");
+        assertEquals("Неуспешно изпращане: Задачата не можа да бъде изпратена.", confirm("no-such-task"),
+                "a failing completion must report the Bulgarian failure");
+        assertEquals("Задачата е изпратена: Задачата е изпълнена.", confirm(task), "a completion must report the Bulgarian success");
     }
 
     /**

@@ -97,7 +97,12 @@
       "saved": "Saved",
       "submitted": "Submitted successfully.",
       "submitFailed": "Submit failed.",
-      "notOpenedFromTask": "This form was not opened from a task."
+      "notOpenedFromTask": "This form was not opened from a task.",
+      "taskSubmitted": "Task submitted",
+      "taskCompleted": "The task was completed.",
+      "taskSubmitFailed": "Submit failed",
+      "taskNotSubmitted": "The task could not be submitted.",
+      "cannotSubmit": "Cannot submit"
     },
     "defaults": {
       "yes": "Yes",

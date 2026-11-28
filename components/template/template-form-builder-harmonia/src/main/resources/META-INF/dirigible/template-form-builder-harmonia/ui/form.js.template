@@ -16,8 +16,10 @@
  *                  posts to /services/inbox/tasks/{id} and the host dialog refreshes on close
  *   ctx.notify(message)  - surface a status message on the form
  *   ctx.messages         - the form's own outcome sentences in the user's language (submitted(),
- *                          submitFailed(), notOpenedFromTask()), so the code reports through them
- *                          rather than through English literals of its own
+ *                          submitFailed(), notOpenedFromTask(), and a task's titled outcomes
+ *                          taskSubmitted(), taskCompleted(), taskSubmitFailed(), taskNotSubmitted(),
+ *                          cannotSubmit()), so the code reports through them rather than through
+ *                          English literals of its own
  *   ctx.close()          - ask a hosting SPA dialog to close (no-op standalone)
  *
  * This page is STANDALONE — a BPM task form is opened directly (an iframe/dialog with
@@ -155,6 +157,11 @@ document.addEventListener('alpine:init', () => {
           submitted: () => T('$projectName:${tprefix}.messages.submitted', 'Submitted successfully.'),
           submitFailed: () => T('$projectName:${tprefix}.messages.submitFailed', 'Submit failed.'),
           notOpenedFromTask: () => T('$projectName:${tprefix}.messages.notOpenedFromTask', 'This form was not opened from a task.'),
+          taskSubmitted: () => T('$projectName:${tprefix}.messages.taskSubmitted', 'Task submitted'),
+          taskCompleted: () => T('$projectName:${tprefix}.messages.taskCompleted', 'The task was completed.'),
+          taskSubmitFailed: () => T('$projectName:${tprefix}.messages.taskSubmitFailed', 'Submit failed'),
+          taskNotSubmitted: () => T('$projectName:${tprefix}.messages.taskNotSubmitted', 'The task could not be submitted.'),
+          cannotSubmit: () => T('$projectName:${tprefix}.messages.cannotSubmit', 'Cannot submit'),
         },
         // The host ANNOUNCES the outcome a closing action page reports (issue #7073). `close()` says
         // nothing about it, so the host applies its default "<label> completed"; `close(outcome)` may

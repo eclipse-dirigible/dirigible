@@ -97,7 +97,12 @@
       "saved": "Запазено",
       "submitted": "Изпратено успешно.",
       "submitFailed": "Изпращането е неуспешно.",
-      "notOpenedFromTask": "Формата не е отворена от задача."
+      "notOpenedFromTask": "Формата не е отворена от задача.",
+      "taskSubmitted": "Задачата е изпратена",
+      "taskCompleted": "Задачата е изпълнена.",
+      "taskSubmitFailed": "Неуспешно изпращане",
+      "taskNotSubmitted": "Задачата не можа да бъде изпратена.",
+      "cannotSubmit": "Не може да се изпрати"
     },
     "defaults": {
       "yes": "Да",

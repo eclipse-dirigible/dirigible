@@ -440,6 +440,7 @@ class I18nKeyCoverageIT {
         try (Context context = loadI18n("bg", JSON.createObjectNode(), STUB_I18NEXT)) {
             assertEquals("Изпратено успешно.", t(context, "orders:ApproveOrder-form.messages.submitted", "Submitted successfully."));
             assertEquals("Изпращането е неуспешно.", t(context, "orders:ApproveOrder-form.messages.submitFailed", "Submit failed."));
+            assertEquals("Неуспешно изпращане", t(context, "orders:ApproveOrder-form.messages.taskSubmitFailed", "Submit failed"));
             assertEquals("Избор на седмица", t(context, "orders:ApproveOrder-form.defaults.chooseWeek", "Choose week"));
         }
     }
