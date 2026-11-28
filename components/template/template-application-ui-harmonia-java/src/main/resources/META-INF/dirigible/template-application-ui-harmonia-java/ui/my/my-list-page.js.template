@@ -94,7 +94,7 @@ document.addEventListener('alpine:init', () => {
         this.state = this.items.length ? 'default' : 'empty';
         this.lastUpdated = new Date();
       } catch (e) {
-        this.error = App.services.apiErrors.refusalMessageFor(e, 'Could not load your ${menuLabel}.');
+        this.error = App.services.apiErrors.refusalMessageFor(e, T('$projectName:${tprefix}.messages.error.loadList', 'Could not load the list.'));
         this.state = 'error';
       }
     },
@@ -197,7 +197,7 @@ document.addEventListener('alpine:init', () => {
     goCalendar() { this.navigate('/my/${name}'); },
 #end
     newEntity() { this.navigate('/my/${name}/create'); },
-    openEntity(row) { this.navigate('/my/${name}/' + row.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end + '/edit'); },
+    openEntity(row) { this.navigate('/my/${name}/' + row.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end + '/preview'); },
     // A click on a row opens it - except one that started in the row's own "..." menu, which acts on
     // its own. Not @click.stop on the menu: that would keep the click from the document, where
     // Harmonia closes an open menu (#8259).
