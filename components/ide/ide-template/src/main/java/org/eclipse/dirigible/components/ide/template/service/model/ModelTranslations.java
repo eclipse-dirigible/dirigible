@@ -74,6 +74,9 @@ final class ModelTranslations {
     /** The entity-model catalog's sub-object the record-page banner texts live under (#8371). */
     static final String BANNERS_CATALOG = "banners";
 
+    /** The entity-model catalog's sub-object the notify blocks' mail texts live under (#8787). */
+    static final String MAIL_CATALOG = "mail";
+
     /**
      * The fully qualified i18next key of an entry of this model's catalog -
      * {@code <project>:<catalog prefix>.<path>}, the form the generated views pass to {@code T()} and
@@ -112,13 +115,17 @@ final class ModelTranslations {
      * sentence refusing a master that still has composition children (dirigible #8635), and the one
      * refusing a child under a leaf that leafOnly relations reference (dirigible #7826). They are the
      * ones {@code org.eclipse.dirigible.sdk.db.DeleteRefusals} falls back to, written into the en-US
-     * catalog for a translator to copy into another language's.
+     * catalog for a translator to copy into another language's. The two that carry a {@code {count}}
+     * are written in their plural forms, {@code _one} / {@code _other}, as i18next names them
+     * (dirigible #8777): a language that has more forms adds its own ({@code _few}, {@code _many}).
      */
     static final List<Map.Entry<String, String>> DELETE_REFUSAL_MESSAGES = List.of( //
             Map.entry("deleteReferenced", "This {entity} is referenced by {references} and cannot be deleted"), //
-            Map.entry("deleteReference", "{count} {label} record(s)"), //
+            Map.entry("deleteReference_one", "{count} {label} record"), //
+            Map.entry("deleteReference_other", "{count} {label} records"), //
             Map.entry("deleteReferencedByOthers", "This {entity} is referenced by other records and cannot be deleted"), //
-            Map.entry("deleteHasChildren", "This {entity} still has {children} records - delete those first"), //
+            Map.entry("deleteHasChildren_one", "This {entity} still has {count} {children} record - delete it first"), //
+            Map.entry("deleteHasChildren_other", "This {entity} still has {count} {children} records - delete those first"), //
             Map.entry("leafReferenced", "This {entity} is referenced as a leaf by {references} and cannot be given a child"));
 
     /**
@@ -523,8 +530,8 @@ final class ModelTranslations {
 
     /**
      * Fills the entity-model catalog: the entities' singular and plural display names, their property
-     * labels, the perspective and navigation labels, the dashboard widget labels, and the custom action
-     * and process task labels.
+     * labels, the perspective and navigation labels, the dashboard widget labels, the custom action and
+     * process task labels, and the notify blocks' mail texts.
      *
      * @param model the entity model
      * @param catalog the parsed catalog to fill, as loaded from the template
@@ -595,6 +602,12 @@ final class ModelTranslations {
         Map<String, Object> processTaskLabels = asMap(model.get("processTaskLabels"));
         if (processTaskLabels != null) {
             catalog.put("processes", new LinkedHashMap<>(processTaskLabels));
+        }
+        // The notify blocks' subjects and bodies (#8787), nested by call site exactly as the generated
+        // senders resolve them, so a mail is translated in its recipient's language.
+        Map<String, Object> mailTexts = asMap(model.get("mailTexts"));
+        if (mailTexts != null) {
+            catalog.put(MAIL_CATALOG, new LinkedHashMap<>(mailTexts));
         }
     }
 

@@ -4145,11 +4145,13 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                           .find(),
                 "the cascade must run as one unit of work with the record's own delete, its refusal first, got: " + entryRepository);
         // ...and the author's alternative is the refusal, on the child that declared it - naming both
-        // entities, in the repository, so it holds for a reaction and a cascade too, not only for REST.
+        // entities and how many children there are (#8777), in the repository, so it holds for a
+        // reaction and a cascade too, not only for REST.
         assertTrue(
-                entryRepository.contains("if (!new gen.emission.data.entry.EntryCopyRepository()")
+                entryRepository.contains("long children2 = new gen.emission.data.entry.EntryCopyRepository()")
+                        && entryRepository.contains("if (children2 > 0) {")
                         && entryRepository.contains("DeleteRefusals.hasChildren(messageCatalog(), \"Entry\", labelCatalogKey(),")
-                        && entryRepository.contains("\"Entry Copy\", \""),
+                        && entryRepository.contains("\"Entry Copy\", \"") && entryRepository.contains(", children2);"),
                 "whenMasterDeleted: refuse must reject the master's delete while children exist, got: " + entryRepository);
         assertFalse(entryRepository.contains("EntryCopyOwner.delete("),
                 "a refusing child must not be cascaded into, got: " + entryRepository);
@@ -5050,7 +5052,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertTrue(!payslipMyDoc.contains("openItem(null)") && !payslipMyDoc.contains("deleteItem(row)"),
                 "personalReadOnly my document must not render the item Add or the per-row Delete");
         assertTrue(!payslipMyDoc.contains("saveItem()"), "personalReadOnly my document must not render the item dialog's Save");
-        assertTrue(!payslipMyDoc.contains("save()") && !payslipMyDoc.contains("deleteOpen = true"),
+        assertTrue(!payslipMyDoc.contains("saveAndPreview()") && !payslipMyDoc.contains("deleteOpen = true"),
                 "personalReadOnly my document must not render the Save or Delete footer buttons");
         // The line opens through the page's itemRowClicked, which skips the row's own controls (#8259).
         assertTrue(payslipMyDoc.contains("itemRowClicked($event, row)"),
@@ -5069,7 +5071,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertTrue(!lineMyController.contains("repository.save(entity)"),
                 "a see-only child must NOT emit a persisting create/update on its personal controller");
         String timesheetMyDoc = contentOf("gen/emission/views/my/Timesheet-document.html");
-        assertTrue(timesheetMyDoc.contains("save()") && timesheetMyDoc.contains("deleteOpen = true"),
+        assertTrue(timesheetMyDoc.contains("saveAndPreview()") && timesheetMyDoc.contains("deleteOpen = true"),
                 "the master's own personal surface stays writable - the header keeps Save and Delete");
         assertTrue(
                 !timesheetMyDoc.contains("openItem(null)") && !timesheetMyDoc.contains("deleteItem(row)")
@@ -5304,7 +5306,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         String stepNotification = contentOf("gen/events/emission/RfqReviewPendingNotification.java");
         assertTrue(
                 stepNotification.contains("htmlPart.put(\"contentType\", \"text/html\");")
-                        && stepNotification.contains("\"<p>RFQ <b>\" + org.eclipse.dirigible.sdk.mail.Html.escape(entity.Title)"),
+                        && stepNotification.contains("\"<p>RFQ <b>{title}</b> awaits a reviewer.</p>\", \"title\","
+                                + " org.eclipse.dirigible.sdk.mail.Html.escape(entity.Title)"),
                 "a notification's html alternative must be emitted as an escaped text/html part (#7488): " + stepNotification);
         assertTrue(stepNotification.contains("-step-RfqFlow-review-reached"),
                 "a step-bound notification must bind to the topic its emitter publishes to");
@@ -5452,6 +5455,27 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         String myForm = contentOf("gen/emission/views/my/Claim-form.html");
         assertTrue(!myForm.contains("form.Rate"), "the personal form must not render the sensitive field at all");
         assertTrue(!myForm.contains("form.Person"), "the personal form must not render the owner FK control");
+        // #7390: the personal record pages follow the manage form - a row opens the record in Preview
+        // (values, not disabled inputs), whose one filled button is Edit; the editable modes save.
+        assertTrue(
+                contentOf("gen/emission/index.html").contains(
+                        "x-route=\"/my/Claim/:id/preview\" x-template.target.app=\"./views/my/Claim-form.html\""),
+                "a personal record must be routed in preview");
+        assertTrue(myList.contains("'/preview'); },"), "a personal list row must open its record in preview");
+        assertTrue(myForm.contains("<template x-if=\"isPreview\">") && myForm.contains("<template x-if=\"!isPreview\">"),
+                "the personal form must print values in preview and offer controls while editing");
+        assertTrue(myForm.contains("primaryAction === 'edit'") && myForm.contains("@click=\"save()\""),
+                "a writable personal form must lead preview with Edit and the editable modes with Save");
+        assertTrue(myForm.contains("headerTitle()") && myForm.contains("hasOverflowMenu"),
+                "the personal form must carry the record header and the overflow menu");
+        String myFormScript = contentOf("gen/emission/js/components/pages/my/ClaimMyFormPage.js");
+        assertTrue(myFormScript.contains("routePath.endsWith('/preview') ? 'preview' : 'edit'"),
+                "the personal form must take its mode from the route");
+        // An edit of a stored record ends in its preview, saved or discarded - not on the list.
+        assertTrue(myFormScript.contains("this.mode === 'edit' ? this.navigate(this.previewRoute()) : this.leavePage()"),
+                "the personal form must return an edit to the record's preview");
+        assertTrue(contentOf("gen/emission/js/components/pages/my/TicketMyDocumentPage.js").contains("async saveAndPreview()"),
+                "the personal document's Save must return an edit to the document's preview");
         // #7496: a pickable: rule reaches every picker that builds its own options - the power form,
         // the personal and partner forms, and the line dialog's column metadata - and each view lists
         // through visibleOptions with Harmonia's disabled/description contract on the option.
@@ -5945,11 +5969,11 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                    .toList();
         assertTrue(rawMessagePages.isEmpty(),
                 "every generated page must route a failure through apiErrors, never print e.message: " + rawMessagePages);
-        assertTrue(myList.contains("refusalMessageFor(e, 'Could not load your"),
+        assertTrue(myList.contains(".messages.error.loadList', 'Could not load the list.')"),
                 "a failed personal list load must show the refusal text or the neutral fallback, never e.message (#7263)");
-        assertTrue(partnerList.contains("refusalMessageFor(e, 'Could not load your"),
+        assertTrue(partnerList.contains(".messages.error.loadList', 'Could not load the list.')"),
                 "a failed partner list load must show the refusal text or the neutral fallback, never e.message (#7263)");
-        assertTrue(myLeaveCalendar.contains("refusalMessageFor(e, 'Could not load your"),
+        assertTrue(myLeaveCalendar.contains(".messages.error.loadList', 'Could not load the list.')"),
                 "a failed personal calendar load must show the refusal text or the neutral fallback, never e.message (#7263)");
 
         // The app-test manifest carries the personal UI-parity metadata the runner's my flow
@@ -6041,8 +6065,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // #7488: the html alternative is a second text part, every interpolated value escaped - the
         // deep link included - while the authored markup stays literal.
         assertTrue(
-                sendBill.contains("htmlPart.put(\"contentType\", \"text/html\");") && sendBill.contains(
-                        "\"<p>Please find the bill attached. <a href=\\\"\" + org.eclipse.dirigible.sdk.mail.Html.escape(recordUrl)"),
+                sendBill.contains("htmlPart.put(\"contentType\", \"text/html\");")
+                        && sendBill.contains("\"recordUrl\", org.eclipse.dirigible.sdk.mail.Html.escape(recordUrl)"),
                 "a transition's html alternative must be emitted as an escaped text/html part: " + sendBill);
         assertTrue(sendBill.contains("\"type\", \"attachment\"") && sendBill.contains("application/pdf"),
                 "attach: print must emit a PDF attachment part");
@@ -6175,10 +6199,10 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         String shareBill = contentOf("gen/events/emission/BillFlowShareBillSend.java");
         assertTrue(shareBill.contains("org.eclipse.dirigible.sdk.mail.Html.escape(source.Note)"),
                 "a fan-out's html alternative must read the anchor through the record scope, escaped (#7488): " + shareBill);
-        assertTrue(shareBill.contains("Map document = rows.isEmpty() ? null : renderDocument(source);"),
+        assertTrue(shareBill.contains("Map document = rows.isEmpty() ? null : renderDocument(source, language);"),
                 "a recordPrint fan-out must render the document once, before the loop - and not at all with no recipients");
         assertTrue(
-                shareBill.contains("private Map renderDocument(BillEntity source)")
+                shareBill.contains("private Map renderDocument(BillEntity source, String language)")
                         && shareBill.contains("new BillPrintFeeder().feed(source.Id)"),
                 "the rendered document must be the ANCHOR record's, fed with the anchor's key: " + shareBill);
         assertEquals(1, shareBill.split("Print\\.render\\(", -1).length - 1,
@@ -6187,11 +6211,16 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // resolves nomenclature values in the render language (no request here to carry Accept-Language).
         assertTrue(shareBill.contains("User.bindLanguage(language)"),
                 "the fan-out's single render must bind the render language to the thread for the overlay: " + shareBill);
-        assertTrue(shareBill.contains("private boolean send(BillEntity source, BillRecipientEntity entity, Map document)"),
-                "the per-row send must take the anchor (a placeholder quotes it) and the rendered document");
+        assertTrue(shareBill.contains("private boolean send(BillEntity source, BillRecipientEntity entity, Map document, String language)"),
+                "the per-row send must take the anchor (a placeholder quotes it), the rendered document and its language (#8787)");
         assertTrue(shareBill.contains("(Person == null ? null : Person.Email)"),
                 "the recipient must still resolve against the ROW - the rows ARE the recipient list");
-        assertTrue(shareBill.contains("\"Bill \" + source.Note"),
+        // #8787: every row's subject is the catalog's, resolved in the document's language, with the
+        // anchor's field passed as the parameter its {record.<field>} placeholder names.
+        assertTrue(
+                shareBill.contains(
+                        "CheckMessages.messageIn(language, \"emission-test:emission-model.mail.steps.BillFlow.shareBill.subject\","
+                                + " \"Bill {record.note}\", \"record.note\", source.Note)"),
                 "a {record.<field>} placeholder must read the anchor record, not the row: " + shareBill);
         // The deep link follows the SAME scoping rule as every other bare path: it links the ROW the
         // message is about, not the anchor whose document rides along.
