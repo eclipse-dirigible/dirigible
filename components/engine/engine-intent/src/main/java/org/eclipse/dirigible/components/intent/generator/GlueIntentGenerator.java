@@ -692,7 +692,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                         LoggedValue.of(notification.getName()));
                 continue;
             }
-            NotificationSupport.Plan plan = NotificationSupport.plan(notification, byName.get(entity), byName, compositionParents, lookup);
+            NotificationSupport.Plan plan = NotificationSupport.plan(notification, byName.get(entity), null, byName, compositionParents,
+                    lookup, mailTextsKey(model, context, NotifySupport.MAIL_NOTIFICATIONS, notification.getName()));
             if (plan == null) {
                 reportDroppedGlue(context,
                         "Notification [" + notification.getName() + "] recipient [" + notification.getTo() + "]"
@@ -709,6 +710,11 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                     compositionParents, context, "Notification [" + notification.getName() + "]");
             if (reportAttachment == null && NotifySupport.attachesReport(notification)) {
                 continue; // asked for the report but it cannot be scoped - reported above
+            }
+            NotifySupport.Language messageLanguage = messageLanguage(notification, byName.get(entity), model, byName, compositionParents,
+                    context, "Notification [" + notification.getName() + "]");
+            if (messageLanguage == null) {
+                continue; // a languageFrom that does not resolve - reported above
             }
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("name", notification.getName());
@@ -727,7 +733,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             entry.put("subjectExpression", plan.subjectExpression());
             entry.put("bodyExpression", plan.bodyExpression());
             putHtmlExpression(entry, "htmlExpression", plan);
-            entry.putAll(NotifySupport.attachmentFields(attachment, reportAttachment));
+            entry.putAll(NotifySupport.attachmentFields(attachment, reportAttachment, messageLanguage));
             entry.putAll(NotifySupport.deepLinkFields(plan, byName.get(entity)));
             entry.putAll(NotifySupport.outcomeFields(notification, byName.get(entity), compositionParents,
                     IntentEntities.settingEntities(byName.values())));
@@ -761,6 +767,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             boolean crossModelParent = via != null && via.getModel() != null && !via.getModel()
                                                                                     .isBlank();
             CrossModelSupport.TargetInfo parentTarget = null;
+            CrossModelSupport.TargetInfo childTarget = null;
             String childPerspective = null;
             String childProject = "";
             String parentEntity = null;
@@ -771,7 +778,6 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 if (uses == null || localParent == null) {
                     continue; // parser already reported the undeclared alias / non-local parent
                 }
-                CrossModelSupport.TargetInfo childTarget;
                 try {
                     childTarget = CrossModelSupport.resolve(context, uses, rollup.getEntity());
                 } catch (IntentValidationException ex) {
@@ -916,6 +922,10 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             boolean withStatus = withCapacity && rollup.getStatus() != null && !rollup.getStatus()
                                                                                       .isBlank();
             base.put("statusField", withStatus ? IntentNaming.pascalCase(rollup.getStatus()) : "");
+            if (sum) {
+                putIntegralRollupTypes(base, rollup, child, childTarget, crossModelChild ? byName.get(rollup.getParent()) : parent,
+                        parentTarget, withCapacity);
+            }
             base.put("statusWhenFull", withStatus && rollup.getStatusWhenFull() != null ? rollup.getStatusWhenFull()
                                                                                                 .toString()
                     : "");
@@ -974,6 +984,56 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             }
         }
         return rollups;
+    }
+
+    /**
+     * Names the Java class of every INTEGRAL column a sum roll-up reads or writes (#7944) - the summed
+     * child field ({@code sumFieldType}), the parent total ({@code countFieldType}), its capacity
+     * ({@code capacityFieldType}) and balance ({@code balanceFieldType}). The emitter computes in
+     * {@code BigDecimal}, converting an integral read on the way in and narrowing an integral write on
+     * the way out; a key is put only for an integral column, so a decimal roll-up's descriptor and
+     * emitted handler stay byte-identical. A cross-model column is typed from its owner's model, and
+     * one that model does not type is left as the {@code BigDecimal} it always was taken for.
+     *
+     * @param base the roll-up descriptor
+     * @param rollup the roll-up
+     * @param child the local child, or null for a cross-model one
+     * @param childTarget the resolved cross-model child, or null for a local one
+     * @param parent the local parent, or null for a cross-model one
+     * @param parentTarget the resolved cross-model parent, or null for a local one
+     * @param withCapacity whether the capacity and balance are emitted at all
+     */
+    private static void putIntegralRollupTypes(Map<String, Object> base, RollupIntent rollup, EntityIntent child,
+            CrossModelSupport.TargetInfo childTarget, EntityIntent parent, CrossModelSupport.TargetInfo parentTarget,
+            boolean withCapacity) {
+        putIntegralType(base, "sumFieldType", child, childTarget, rollup.getOf());
+        putIntegralType(base, "countFieldType", parent, parentTarget, rollup.getField());
+        if (withCapacity) {
+            putIntegralType(base, "capacityFieldType", parent, parentTarget, rollup.getCapacity());
+            putIntegralType(base, "balanceFieldType", parent, parentTarget, rollup.getBalance());
+        }
+    }
+
+    /**
+     * Puts {@code key} when the named column of the local entity or the cross-model target is integral.
+     */
+    private static void putIntegralType(Map<String, Object> base, String key, EntityIntent local, CrossModelSupport.TargetInfo foreign,
+            String field) {
+        if (field == null || field.isBlank()) {
+            return;
+        }
+        String sqlType = null;
+        if (local != null) {
+            FieldIntent resolved = fieldOf(local, field);
+            sqlType = resolved == null ? null : IntentEntities.sqlType(resolved.getType());
+        } else if (foreign != null && foreign.propertyTypes() != null) {
+            sqlType = foreign.propertyTypes()
+                             .get(IntentNaming.pascalCase(field));
+        }
+        String javaClass = IntentEntities.integralJavaClass(sqlType);
+        if (!javaClass.isEmpty()) {
+            base.put(key, javaClass);
+        }
     }
 
     /**
@@ -1084,6 +1144,10 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             e.put("invoiceTotal", IntentNaming.pascalCase(s.getTotal()));
             e.put("invoiceStatus", s.getStatus() == null ? "" : IntentNaming.pascalCase(s.getStatus()));
             e.put("payableCondition", payableCondition(s.getPayableStatuses()));
+            // The invoice's own "-updated" topic, which the repository publishes under the RAW
+            // perspective: a total raised by a derived write after the invoice became payable is
+            // settled from the money already on account (#8489).
+            e.put("invoiceTopic", context.getProjectName() + "-" + e.get("invoicePerspective") + "-" + s.getInvoice());
             // junction (this project)
             e.put("junctionEntity", s.getJunction());
             e.put("junctionPerspective", IntentEntities.resolvePerspective(s.getJunction(), compositionParents, model));
@@ -1604,6 +1668,33 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      */
     private static String refusalCatalog(IntentModel model, IntentGenerationContext context, String projectName) {
         return projectName + ":" + modelBaseName(model, context) + "-model";
+    }
+
+    /**
+     * The fully qualified catalog key of one notify block's texts (#8787) -
+     * {@code <project>:<model>-model.mail.<site>.<names>} - which the generated code resolves its
+     * subject, body and marked-up alternative under, in the language the mail is delivered in.
+     */
+    private static String mailTextsKey(IntentModel model, IntentGenerationContext context, String site, String... names) {
+        String contextProject = context == null ? null : context.getProjectName();
+        String projectName = contextProject != null && !contextProject.isBlank() ? contextProject : model.getName();
+        return refusalCatalog(model, context, projectName) + "." + NotifySupport.mailTextsPath(site, names);
+    }
+
+    /**
+     * The language a notify block is delivered in (#8787), or {@code null} - the drop reported - when
+     * the {@code languageFrom:} of a block without an attachment does not resolve: a mail must not go
+     * out in a language its author did not choose. A block with an attachment is delivered in the
+     * attachment's language, which the attachment resolves and reports itself.
+     */
+    private static NotifySupport.Language messageLanguage(NotificationIntent notify, EntityIntent entity, IntentModel model,
+            Map<String, EntityIntent> byName, Map<String, String> compositionParents, IntentGenerationContext context, String subject) {
+        try {
+            return NotifySupport.messageLanguage(notify, entity, byName, compositionParents, crossModelLookup(model, context));
+        } catch (IllegalArgumentException ex) {
+            reportDroppedGlue(context, subject + " " + ex.getMessage() + " - the mail was NOT generated");
+            return null;
+        }
     }
 
     /**
@@ -2306,7 +2397,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             // resolved against the transitioned record - the same notify block a schedule or a
             // process step authors. Fail-soft in the generated controller: the flip is the contract.
             e.putAll(notifyFields(t.getNotify(), entity, model, byName, compositionParents, context,
-                    "Transition [" + t.getName() + "] notify"));
+                    "Transition [" + t.getName() + "] notify", mailTextsKey(model, context, NotifySupport.MAIL_TRANSITIONS, t.getName())));
             if (t.hasPrompt()) {
                 // The record's own inputs (#7909), written with the status: converted and refused exactly as
                 // a create-from's prompt is, in the model catalog's language.
@@ -2345,7 +2436,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * dropped rather than mailing garbage).
      */
     private static Map<String, Object> notifyFields(NotificationIntent notify, EntityIntent entity, IntentModel model,
-            Map<String, EntityIntent> byName, Map<String, String> compositionParents, IntentGenerationContext context, String subject) {
+            Map<String, EntityIntent> byName, Map<String, String> compositionParents, IntentGenerationContext context, String subject,
+            String messageKey) {
         Map<String, Object> fields = new LinkedHashMap<>();
         // A fan-out sends one message PER ROW of a related entity, so every path - recipient,
         // placeholders, attached document - resolves against the ROW rather than the record the block
@@ -2365,7 +2457,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         boolean dropped = fanOutRequested && fanOut == null;
         NotificationSupport.Plan plan = notify == null || dropped ? null
                 : NotificationSupport.plan(notify.getTo(), notify.getCc(), notify.getBcc(), notify.getSubject(), notify.getBody(),
-                        notify.getHtml(), null, about, anchor, byName, compositionParents, crossModelLookup(model, context));
+                        notify.getHtml(), null, about, anchor, byName, compositionParents, crossModelLookup(model, context), messageKey);
         if (notify != null && plan == null && !dropped) {
             reportDroppedGlue(context,
                     subject + " recipient [" + notify.getTo() + "]" + copyRecipients(notify)
@@ -2382,7 +2474,9 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         // counterpart the way `recordPrint` is one for a document.
         NotifySupport.ReportAttachment reportAttachment =
                 plan == null ? null : reportAttachment(notify, about, model, byName, compositionParents, context, subject);
-        boolean send = plan != null && (attachment != null || !NotifySupport.attachesPrint(notify))
+        NotifySupport.Language messageLanguage =
+                plan == null ? null : messageLanguage(notify, about, model, byName, compositionParents, context, subject);
+        boolean send = plan != null && messageLanguage != null && (attachment != null || !NotifySupport.attachesPrint(notify))
                 && (reportAttachment != null || !NotifySupport.attachesReport(notify));
         fields.put("notify", String.valueOf(send));
         fields.put("notifyRelationLoads", send ? relationLoads(plan, attachment, reportAttachment) : new ArrayList<>());
@@ -2402,7 +2496,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         // loaded record to their send method, and only then (an argument nothing reads is noise).
         fields.put("notifyRecordScoped", String.valueOf(send && fanOut != null && NotifySupport.usesRecordScope(notify)));
         fields.putAll(NotifySupport.fanOutFields(send ? fanOut : null));
-        fields.putAll(NotifySupport.attachmentFields(send ? attachment : null, send ? reportAttachment : null));
+        fields.putAll(
+                NotifySupport.attachmentFields(send ? attachment : null, send ? reportAttachment : null, send ? messageLanguage : null));
         // The key the print feeder is fed with: the ROW's for `attach: print` (the loop variable is
         // named `entity` in the templates for exactly this reason, so one expression set serves both
         // shapes), the ANCHOR record's for `attach: recordPrint`.
@@ -2582,7 +2677,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             }
             EntityIntent entity = byName.get(sender.entity());
             Map<String, Object> fields = notifyFields(sender.block(), entity, model, byName, compositionParents, context,
-                    "Process [" + sender.process() + "] step [" + sender.step() + "] notify");
+                    "Process [" + sender.process() + "] step [" + sender.step() + "] notify",
+                    mailTextsKey(model, context, NotifySupport.MAIL_STEPS, sender.process(), sender.step()));
             if (!"true".equals(fields.get("notify"))) {
                 continue; // unresolvable recipient / unrenderable attachment - reported by notifyFields
             }
@@ -5678,7 +5774,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 // wording ("a friendly reminder" vs "final notice") a flat schedule cannot express.
                 EntityIntent ladderEntity = escalate == null ? null : byName.get(escalate.getLadder());
                 NotificationSupport.Plan plan = NotificationSupport.plan(schedule.getNotify(), rowEntity, ladderEntity, byName,
-                        compositionParents, crossModelLookup(model, context));
+                        compositionParents, crossModelLookup(model, context),
+                        mailTextsKey(model, context, NotifySupport.MAIL_SCHEDULES, schedule.getName()));
                 if (plan == null) {
                     reportDroppedGlue(context, "Schedule [" + schedule.getName() + "] notify recipient [" + schedule.getNotify()
                                                                                                                     .getTo()
@@ -5720,13 +5817,18 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 if (reportAttachment == null && NotifySupport.attachesReport(schedule.getNotify())) {
                     continue; // asked for the report but it cannot be scoped - reported above
                 }
+                NotifySupport.Language messageLanguage = messageLanguage(schedule.getNotify(), rowEntity, model, byName, compositionParents,
+                        context, "Schedule [" + schedule.getName() + "] notify");
+                if (messageLanguage == null) {
+                    continue; // a languageFrom that does not resolve - reported above
+                }
                 allLoads.addAll(mergedLoads(plan, attachment, reportAttachment));
                 entry.put("toExpression", plan.toExpression());
                 putCopyExpressions(entry, "ccExpression", "bccExpression", plan);
                 entry.put("subjectExpression", plan.subjectExpression());
                 entry.put("bodyExpression", plan.bodyExpression());
                 putHtmlExpression(entry, "htmlExpression", plan);
-                entry.putAll(NotifySupport.attachmentFields(attachment, reportAttachment));
+                entry.putAll(NotifySupport.attachmentFields(attachment, reportAttachment, messageLanguage));
                 entry.putAll(NotifySupport.deepLinkFields(plan, rowEntity));
                 // A schedule already runs once per matched row, so the row IS the record the message is
                 // about and the stamp lands on it - which is what makes a dunning run auditable per
@@ -6176,9 +6278,10 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             return null;
         }
         for (ScheduleConditionIntent condition : conditions) {
+            // a null value is the presence test (#7984), not a status name
             if (condition.getField() != null && condition.getField()
                                                          .equalsIgnoreCase(target.statusProperty())
-                    && !isSeedId(condition.getValue())) {
+                    && condition.getValue() != null && !isSeedId(condition.getValue())) {
                 return condition;
             }
         }

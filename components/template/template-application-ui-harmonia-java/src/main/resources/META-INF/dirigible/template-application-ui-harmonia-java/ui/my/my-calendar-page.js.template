@@ -76,7 +76,7 @@ document.addEventListener('alpine:init', () => {
         this.calCfg = { events: this.buildEvents() };
         this.state = 'default';
       } catch (e) {
-        this.error = App.services.apiErrors.refusalMessageFor(e, 'Could not load your ${menuLabel}.');
+        this.error = App.services.apiErrors.refusalMessageFor(e, T('$projectName:${tprefix}.messages.error.loadList', 'Could not load the list.'));
         this.state = 'error';
       }
       this.refreshIcons();
@@ -130,7 +130,7 @@ document.addEventListener('alpine:init', () => {
 #end
     onEventClick(e) {
       const id = window.HarmoniaCalendar.clickedEventId(e);
-      if (id !== null) window.PineconeRouter.navigate('/my/${name}/' + encodeURIComponent(id) + '/edit');
+      if (id !== null) window.PineconeRouter.navigate('/my/${name}/' + encodeURIComponent(id) + '/preview');
     },
 
     // Switch to the personal list; the calendar took over /my/${name}.

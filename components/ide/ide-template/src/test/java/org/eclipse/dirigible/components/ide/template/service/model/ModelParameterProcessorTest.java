@@ -2570,6 +2570,26 @@ class ModelParameterProcessorTest {
         assertNull(entity.get("hasGatedRollupGuards"));
     }
 
+    /**
+     * A {@code value: null} term (#7984) tests whether the property is set, in every Java shape - the
+     * by-value comparison of a number would render {@code longValue() == nullL}, which does not
+     * compile.
+     */
+    @Test
+    void aNullFilterTermTestsTheRowInHandForPresence() {
+        Map<String, Object> guard = new LinkedHashMap<>();
+        guard.put("parentEntity", "Payment");
+        guard.put("fitField", "PostedTotal");
+        guard.put("filter", List.of(clause("eq", "Storno", "null", null), clause("ne", "Note", "null", null)));
+        Map<String, Object> entity = entity("Entry", "Entries", property("Storno", "INTEGER"), property("Note", "VARCHAR"));
+        entity.put("rollupGuards", List.of(guard));
+
+        ModelParameterProcessor.process(model(entity), javaParameters());
+
+        assertEquals(".eq(\"Storno\", null).ne(\"Note\", null)", guard.get("filterChain"));
+        assertEquals("(entity.Storno == null) && (entity.Note != null)", guard.get("incomingMatch"));
+    }
+
     private static Map<String, Object> clause(String op, String property, String kind, String text) {
         Map<String, Object> value = new LinkedHashMap<>();
         value.put("kind", kind);
@@ -2663,6 +2683,26 @@ class ModelParameterProcessorTest {
         assertEquals("No limit", texts.get("MEMBER_MAX_LOANS_empty"));
         assertTrue(texts.containsKey("MEMBER_NICKNAME"));
         assertFalse(texts.containsKey("MEMBER_NICKNAME_empty"), "no _empty entry for a property without emptyText");
+    }
+
+    /**
+     * The notify blocks' texts the intent writes onto the model land in the catalog's {@code mail}
+     * section as they are nested (#8787), so a language catalog translates a mail under the key its
+     * generated sender resolves; a model without them gets no section.
+     */
+    @Test
+    void theMailTextsSeedTheCatalogsMailSection() {
+        Map<String, Object> mailTexts = Map.of("transitions", Map.of("VoidInvoice", Map.of("subject", "Invoice {number} was voided")));
+        Map<String, Object> model = model(entity("Invoice", "Invoices", property("Id", "INTEGER")));
+        model.put("mailTexts", mailTexts);
+        Map<String, Object> catalog = new LinkedHashMap<>();
+
+        ModelTranslations.fillEntityCatalog(model, catalog);
+
+        assertEquals(mailTexts, catalog.get("mail"));
+        Map<String, Object> plain = new LinkedHashMap<>();
+        ModelTranslations.fillEntityCatalog(model(entity("Invoice", "Invoices", property("Id", "INTEGER"))), plain);
+        assertFalse(plain.containsKey("mail"));
     }
 
     /**

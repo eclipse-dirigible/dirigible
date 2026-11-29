@@ -12,6 +12,7 @@ package org.eclipse.dirigible.components.intent.generator.edm;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
@@ -43,6 +44,7 @@ import org.eclipse.dirigible.components.intent.generator.CheckSupport;
 import org.eclipse.dirigible.components.intent.generator.SetFieldSupport;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
 import org.eclipse.dirigible.components.intent.generator.NotificationSupport;
+import org.eclipse.dirigible.components.intent.generator.NotifySupport;
 import org.eclipse.dirigible.components.intent.generator.ResolvePathSupport;
 import org.eclipse.dirigible.components.intent.generator.ScheduleSupport;
 import org.eclipse.dirigible.components.intent.model.GeneratesIntent;
@@ -72,11 +74,15 @@ import org.eclipse.dirigible.components.intent.model.OrderByIntent;
 import org.eclipse.dirigible.components.intent.model.ProcessIntent;
 import org.eclipse.dirigible.components.intent.model.StepIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
+import org.eclipse.dirigible.components.intent.model.NotificationIntent;
+import org.eclipse.dirigible.components.intent.model.ScheduleIntent;
 import org.eclipse.dirigible.components.intent.model.LifecycleEdgeIntent;
 import org.eclipse.dirigible.components.intent.model.LifecycleIntent;
 import org.eclipse.dirigible.components.intent.model.LifecycleStages;
 import org.eclipse.dirigible.components.intent.model.PeriodIntent;
 import org.eclipse.dirigible.components.intent.model.PeriodLockIntent;
+import org.eclipse.dirigible.components.intent.model.PostIntent;
+import org.eclipse.dirigible.components.intent.model.PostingIntent;
 import org.eclipse.dirigible.components.intent.model.RelatedIntent;
 import org.eclipse.dirigible.components.intent.model.RelationIntent;
 import org.eclipse.dirigible.components.intent.model.ShareIntent;
@@ -224,6 +230,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         Set<String> normalisingLedgers = ExportSupport.normalisingLedgers(model);
         Map<String, List<String>> displacedStatuses = displacedStatusProperties(model, byName);
         Map<String, Set<String>> rollupTargets = rollupTargetProperties(model, byName);
+        Map<String, Set<String>> systemBackReferences = systemBackReferences(model, byName);
         Map<String, Map<String, RollupIntent>> measuredBalances = measuredBalanceProperties(model, byName);
         // The status ids a button or a workflow step moves each entity to - what an ungated, status-
         // conditioned requiredWhen takes its gate from (#7595), read through the same rule the BPMN
@@ -648,6 +655,8 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 if (measured != null) {
                     property.put("balanceCapacity", IntentNaming.pascalCase(measured.getCapacity()));
                     property.put("balanceSum", IntentNaming.pascalCase(measured.getField()));
+                    putIfPresent(property, "balanceCapacityType", integralFieldClass(entity, measured.getCapacity()));
+                    putIfPresent(property, "balanceSumType", integralFieldClass(entity, measured.getField()));
                 }
                 // A scalar field with dependsOn is auto-populated from the trigger's target record
                 // (no filterBy - there is no option list to narrow).
@@ -744,6 +753,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                     }
                     CrossModelSupport.TargetInfo info = CrossModelSupport.resolve(context, uses, relation.getTo());
                     Map<String, Object> fkProperty = crossModelRelationProperty(name, relation, info);
+                    putSystemBackReference(fkProperty, relation, systemBackReferences.getOrDefault(name, Set.of()));
                     putDependsOn(fkProperty, entity, relation.getDependsOn(), info.keyField(), info.propertyNames(), byName, usesByAlias,
                             context);
                     putOptionsFilter(fkProperty, relation, info.propertyNames());
@@ -767,6 +777,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 EntityIntent target = byName.get(relation.getTo());
                 String targetPerspective = perspectiveFor(relation.getTo(), compositionParents, settingEntities);
                 Map<String, Object> fkProperty = relationProperty(name, relation, target, composition, targetPerspective);
+                putSystemBackReference(fkProperty, relation, systemBackReferences.getOrDefault(name, Set.of()));
                 putDependsOn(fkProperty, entity, relation.getDependsOn(), target == null ? "Id" : keyFieldName(target), null, byName,
                         usesByAlias, context);
                 putOptionsFilter(fkProperty, relation, null);
@@ -957,7 +968,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         // The reverse index of checks: agree - each record a junction row links must know which of its
         // properties the junction's rows rely on, so a write to the parent cannot re-point what the
         // check holds the pairing to (#7589). Same sweep reason as the two above.
-        buildAgreeGuards(entities, builtByName);
+        buildAgreeGuards(entities, builtByName, byName, compositionParents, crossModelLookup(context, usesByAlias));
         // Append the synthesized PROJECTION entities (read-only cross-model references). They carry no
         // perspective so they stay out of this app's navigation, and downstream filters skip them for
         // table / DAO / controller / role generation.
@@ -1023,6 +1034,13 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         Map<String, String> processTaskLabels = buildProcessTaskLabels(model);
         if (!processTaskLabels.isEmpty()) {
             body.put("processTaskLabels", processTaskLabels);
+        }
+        // Every notify block's subject, body and marked-up alternative (#8787), by the path the
+        // generated sender resolves them under: the translate action folds them into the en catalog's
+        // mail section, so a mail is translated per recipient like any other message.
+        Map<String, Object> mailTexts = buildMailTexts(model);
+        if (!mailTexts.isEmpty()) {
+            body.put("mailTexts", mailTexts);
         }
         // The application's reports, for the Harmonia shell to bake into config.js: its Reports
         // section and dashboard tiles then need no runtime discovery through the core repository API,
@@ -1098,6 +1116,56 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             }
         }
         return refusals;
+    }
+
+    /**
+     * The authored texts of every notify block, nested as the catalog's {@code mail} section holds them
+     * ({@link NotifySupport#MAIL_CATALOG}): {@code notifications} / {@code transitions} /
+     * {@code schedules} by the block's name, {@code steps} by process and step - each with its
+     * {@code subject}, {@code body} and {@code html} where authored.
+     */
+    private static Map<String, Object> buildMailTexts(IntentModel model) {
+        Map<String, Object> mail = new LinkedHashMap<>();
+        for (NotificationIntent notification : model.getNotifications()) {
+            putMailTexts(mail, notification, NotifySupport.MAIL_NOTIFICATIONS, notification.getName());
+        }
+        for (TransitionIntent transition : model.getTransitions()) {
+            putMailTexts(mail, transition.getNotify(), NotifySupport.MAIL_TRANSITIONS, transition.getName());
+        }
+        for (ScheduleIntent schedule : model.getSchedules()) {
+            putMailTexts(mail, schedule.getNotify(), NotifySupport.MAIL_SCHEDULES, schedule.getName());
+        }
+        for (NotifySupport.Sender sender : NotifySupport.senders(model)) {
+            putMailTexts(mail, sender.block(), NotifySupport.MAIL_STEPS, sender.process(), sender.step());
+        }
+        return mail;
+    }
+
+    /** One block's authored texts under {@code <site>.<names>} of the mail section. */
+    @SuppressWarnings("unchecked")
+    private static void putMailTexts(Map<String, Object> mail, NotificationIntent notify, String site, String... names) {
+        if (notify == null || Arrays.stream(names)
+                                    .anyMatch(name -> name == null || name.isBlank())) {
+            return;
+        }
+        Map<String, Object> texts = new LinkedHashMap<>();
+        putText(texts, "subject", notify.getSubject());
+        putText(texts, "body", notify.getBody());
+        putText(texts, "html", notify.getHtml());
+        if (texts.isEmpty()) {
+            return;
+        }
+        Map<String, Object> node = (Map<String, Object>) mail.computeIfAbsent(site, key -> new LinkedHashMap<String, Object>());
+        for (int i = 0; i < names.length - 1; i++) {
+            node = (Map<String, Object>) node.computeIfAbsent(names[i], key -> new LinkedHashMap<String, Object>());
+        }
+        node.put(names[names.length - 1], texts);
+    }
+
+    private static void putText(Map<String, Object> texts, String part, String text) {
+        if (text != null && !text.isEmpty()) {
+            texts.put(part, text);
+        }
     }
 
     /**
@@ -1184,6 +1252,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             String parentEntity;
             String parentPerspective;
             String parentGenFolder = "";
+            String capacityType;
             if (notBlank(via.getModel())) {
                 UsesIntent uses = usesByAlias.get(via.getModel());
                 if (uses == null) {
@@ -1198,6 +1267,10 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 parentEntity = via.getTo();
                 parentPerspective = target.perspectiveName();
                 parentGenFolder = via.getModel();
+                capacityType = withCapacity && target.propertyTypes() != null ? IntentEntities.integralJavaClass(target.propertyTypes()
+                                                                                                                       .get(IntentNaming.pascalCase(
+                                                                                                                               rollup.getCapacity())))
+                        : "";
             } else {
                 EntityIntent parent = byName.get(via.getTo());
                 if (parent == null) {
@@ -1205,7 +1278,11 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 }
                 parentEntity = parent.getName();
                 parentPerspective = IntentEntities.resolvePerspective(parent.getName(), compositionParents, model);
+                capacityType = withCapacity ? integralFieldClass(parent, rollup.getCapacity()) : "";
             }
+            // Integral columns are converted to the BigDecimal the guards compute in (#7944); the keys are
+            // put only for one, so a decimal roll-up's guard renders exactly as before.
+            String ofType = integralFieldClass(child, rollup.getOf());
             List<Map<String, Object>> forChild = guards.computeIfAbsent(rollup.getEntity(), ignored -> new ArrayList<>());
             List<Map<String, Object>> filter = ScheduleSupport.conditions(rollup.getWhere());
             if (parentGenFolder.isEmpty()) {
@@ -1216,6 +1293,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 fit.put("fkProperty", IntentNaming.pascalCase(rollup.getVia()));
                 fit.put("fitField", IntentNaming.pascalCase(rollup.getField()));
                 fit.put("ofField", IntentNaming.pascalCase(rollup.getOf()));
+                putIfPresent(fit, "ofFieldType", ofType);
                 fit.put("childIdField", "Id");
                 if (!filter.isEmpty()) {
                     fit.put("filter", filter);
@@ -1238,6 +1316,8 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             guard.put("fkProperty", IntentNaming.pascalCase(rollup.getVia()));
             guard.put("capacityField", IntentNaming.pascalCase(rollup.getCapacity()));
             guard.put("ofField", IntentNaming.pascalCase(rollup.getOf()));
+            putIfPresent(guard, "ofFieldType", ofType);
+            putIfPresent(guard, "capacityFieldType", capacityType);
             guard.put("childIdField", "Id");
             // WHICH rows count (#7542). The very clauses the asynchronous recompute queries by, so the
             // stored balance and the enforced ceiling are one authored definition - the guard re-sums
@@ -2217,6 +2297,52 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             }
         }
         return byParent;
+    }
+
+    /**
+     * The back-references the generated handlers find their own rows by, per LOCAL target entity (by
+     * entity name, then relation name in PascalCase): a posting's {@code backReference} (the post it
+     * rewrites while DRAFT) and a {@code posts:} rule's {@code idempotentBy} (the rows that make it
+     * skip). Each is the system's to write (#7825): a user who could set one on a hand-written row
+     * would hand that row to the handler, which adopts and rewrites it, or skips the post because of
+     * it. A report-rows create-from's {@code backReference} is deliberately not one of them: it is a
+     * dimension of the row (the year an opening balance belongs to) that a hand-entered row carries
+     * too. A target in another model is that model's to emit.
+     */
+    private static Map<String, Set<String>> systemBackReferences(IntentModel model, Map<String, EntityIntent> byName) {
+        Map<String, Set<String>> byTarget = new LinkedHashMap<>();
+        for (PostingIntent posting : model.getPostings()) {
+            addSystemBackReference(byTarget, byName, posting.getCreates(), posting.getBackReference());
+        }
+        for (PostIntent post : model.getPosts()) {
+            addSystemBackReference(byTarget, byName, post.getInto(), post.getIdempotentBy());
+        }
+        return byTarget;
+    }
+
+    private static void addSystemBackReference(Map<String, Set<String>> byTarget, Map<String, EntityIntent> byName, String target,
+            String backReference) {
+        if (notBlank(target) && notBlank(backReference) && byName.containsKey(target)) {
+            byTarget.computeIfAbsent(target, ignored -> new LinkedHashSet<>())
+                    .add(IntentNaming.pascalCase(backReference));
+        }
+    }
+
+    /**
+     * Mark a to-one a generated handler finds its own rows by (see {@link #systemBackReferences}) as
+     * system-owned, the {@code isReadOnlyProperty} flag a {@code readOnly: true} relation carries
+     * (#8662): the controllers drop it from a user create, {@code update()} keeps the stored value, the
+     * forms show it read-only - and the handler's own {@code save()} still writes it, so only a row the
+     * handler created carries it (#7825). Left as written where readOnly would contradict what the
+     * author declared: a {@code required} FK no user create could fill any more (#8751), and the
+     * relations whose value the platform or the user chooses ({@code validateReadOnlyRelation}).
+     */
+    private static void putSystemBackReference(Map<String, Object> p, RelationIntent relation, Set<String> backReferences) {
+        if (backReferences.contains(IntentNaming.pascalCase(relation.getName())) && !relation.isRequired() && !relation.isComposition()
+                && !relation.isEntityStatus() && !relation.isPersonal() && !relation.isPersonalReadOnly() && !relation.isPartner()
+                && !relation.isOwner() && !relation.isCalculated()) {
+            p.put("isReadOnlyProperty", "true");
+        }
     }
 
     /**
@@ -3459,6 +3585,15 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 checkMap.put("rightExpression", right.expression());
                 checkMap.put("leftLabel", left.label());
                 checkMap.put("rightLabel", right.label());
+                // A side that is the record's own to-one (#7631) is the field the person changes to
+                // satisfy the rule, so the refusal names it and the form marks it (#8911). Two sides one
+                // hop away each leave no single field of this record: the banner.
+                for (ResolvePathSupport.Path side : sides) {
+                    if (isOwnSide(side)) {
+                        checkMap.put("field", side.property());
+                        break;
+                    }
+                }
                 checkMap.put("whenNull", check.getWhenNull() == null || check.getWhenNull()
                                                                              .isBlank() ? "skip"
                                                                                      : check.getWhenNull()
@@ -3471,7 +3606,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 // A check with no authored message still has to say something the person who pressed
                 // Save can act on, and only the declaration knows what disagreed.
                 checkMap.put("message", agreeMessage(check));
-                List<Map<String, Object>> crossModelParents = crossModelAgreeParents(entity, check);
+                List<Map<String, Object>> crossModelParents = crossModelAgreeParents(entity, check, sides);
                 if (!crossModelParents.isEmpty()) {
                     checkMap.put("crossModelParents", crossModelParents);
                 }
@@ -3545,6 +3680,10 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                     continue; // the parser already reported it
                 }
                 checkMap.put("when", when);
+                String field = forbidWhenField(entity, compositionParents, check.getWhen());
+                if (field != null) {
+                    checkMap.put("field", field);
+                }
                 List<Map<String, Object>> pathLoads = pathLoadsOf(walker);
                 if (!pathLoads.isEmpty()) {
                     checkMap.put("pathLoads", pathLoads);
@@ -3745,6 +3884,25 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                            .trim()
                            .toLowerCase(java.util.Locale.ROOT);
         return "string".equals(type) || "text".equals(type);
+    }
+
+    /**
+     * The integral Java class of the entity's named field ({@link IntentEntities#integralJavaClass}),
+     * or "".
+     */
+    private static String integralFieldClass(EntityIntent entity, String name) {
+        FieldIntent field = fieldOf(entity, name);
+        return field == null ? "" : IntentEntities.integralJavaClass(IntentEntities.sqlType(field.getType()));
+    }
+
+    /**
+     * Puts a value only when it is not empty, so a descriptor that does not need the key stays
+     * unchanged.
+     */
+    private static void putIfPresent(Map<String, Object> target, String key, String value) {
+        if (!value.isEmpty()) {
+            target.put(key, value);
+        }
     }
 
     private static FieldIntent fieldOf(EntityIntent entity, String name) {
@@ -3967,6 +4125,39 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             pathLoads.add(load);
         }
         return pathLoads;
+    }
+
+    /**
+     * The one property of the record a {@code forbidWhen} condition is about (#8911): every term reads
+     * it - the record's own field or to-one, or one hop through that to-one ({@code Store.Status}) - so
+     * changing it is what clears the refusal, and the refusal names it for the form to mark. A
+     * condition over two properties names none, and neither does one over the composition master: a
+     * line's form cannot move the line to another document.
+     *
+     * @param entity the entity the check is declared on
+     * @param compositionParents each child's composition-master entity name
+     * @param when the authored condition, which {@link CheckSupport#conditionTerms} has already read
+     *        (so every term parses, and names a property exactly as it is declared)
+     * @return the PascalCased property, or {@code null} when the condition has no single one
+     */
+    private static String forbidWhenField(EntityIntent entity, Map<String, String> compositionParents, Object when) {
+        Set<String> properties = new HashSet<>();
+        for (String term : CheckSupport.terms(when)) {
+            properties.add(CheckSupport.parse(term)
+                                       .property()
+                                       .split("\\.", -1)[0]);
+        }
+        if (properties.size() != 1) {
+            return null;
+        }
+        String property = properties.iterator()
+                                    .next();
+        RelationIntent relation = toOneOf(entity, property);
+        if (relation != null && relation.getTo()
+                                        .equals(compositionParents.get(entity.getName()))) {
+            return null;
+        }
+        return IntentNaming.pascalCase(property);
     }
 
     /**
@@ -4490,13 +4681,19 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
      * so it must not refuse the parent's either. A cross-model target carries none either - its
      * repository is generated by the model that owns it, which never reads this one's declarations; the
      * junction's check names it in {@code crossModelParents} instead, and the junction's own repository
-     * contributes the guard (#7701, see {@link #crossModelAgreeParents}). Facts only: the junction's
-     * generated coordinates are resolved by {@code ModelParameterProcessor}.
+     * contributes the guard (#7701, see {@link #crossModelAgreeParents}). Nor does the record's OWN
+     * to-one side (#7631): it relies on no property of its target, so there is nothing there to guard
+     * (#7989, see {@link #isOwnSide}). Facts only: the junction's generated coordinates are resolved by
+     * {@code ModelParameterProcessor}.
      *
      * @param entities the authored entities
      * @param builtByName every built entity map, by name
+     * @param byName the authored entities, by name
+     * @param compositionParents the composition-parent map
+     * @param crossModel the cross-model owner facts, so the sides resolve exactly as the check's own
      */
-    private static void buildAgreeGuards(List<EntityIntent> entities, Map<String, Map<String, Object>> builtByName) {
+    private static void buildAgreeGuards(List<EntityIntent> entities, Map<String, Map<String, Object>> builtByName,
+            Map<String, EntityIntent> byName, Map<String, String> compositionParents, NotificationSupport.CrossModelLookup crossModel) {
         for (EntityIntent entity : entities) {
             if (builtByName.get(entity.getName()) == null || entity.getChecks() == null) {
                 continue; // an unnamed / skipped entity, or one with no checks
@@ -4507,9 +4704,16 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                         || check.getOnProperty() == null) {
                     continue; // not a refusing agree check, or one the parser already reported
                 }
-                for (String relationName : check.getRelations()) {
-                    RelationIntent relation = toOneNamed(entity, relationName);
-                    if (relation == null || relation.isCrossModel()) {
+                ResolvePathSupport.Path[] sides = CheckSupport.agreeSides(
+                        ResolvePathSupport.walker(entity, byName, compositionParents, crossModel), entity, check.getRelations()
+                                                                                                                .get(0),
+                        check.getRelations()
+                             .get(1),
+                        check.getOnProperty());
+                for (int i = 0; i < 2; i++) {
+                    RelationIntent relation = toOneNamed(entity, check.getRelations()
+                                                                      .get(i));
+                    if (relation == null || relation.isCrossModel() || isOwnSide(sides[i])) {
                         continue;
                     }
                     Map<String, Object> targetMap = builtByName.get(relation.getTo());
@@ -4535,21 +4739,24 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
      * {@link #buildAgreeGuards} cannot guard, because their repository is generated by that model. For
      * each, the junction's own repository contributes the guard instead (see
      * {@code TargetAgreementRule}): the foreign key it references the parent through and the parent's
-     * property its rows rely on. A warning carries none, as it carries no same-model guard.
+     * property its rows rely on. A warning carries none, as it carries no same-model guard, and the
+     * record's own to-one side carries none either (#7989, see {@link #isOwnSide}).
      *
      * @param entity the junction
      * @param check its agree check
+     * @param sides the check's two resolved sides, in the authored order
      * @return one entry per cross-model parent; empty when there is none
      */
     private static List<Map<String, Object>> crossModelAgreeParents(EntityIntent entity,
-            org.eclipse.dirigible.components.intent.model.CheckIntent check) {
+            org.eclipse.dirigible.components.intent.model.CheckIntent check, ResolvePathSupport.Path[] sides) {
         List<Map<String, Object>> parents = new ArrayList<>();
         if (check.isWarning()) {
             return parents;
         }
-        for (String relationName : check.getRelations()) {
-            RelationIntent relation = toOneNamed(entity, relationName);
-            if (relation == null || !relation.isCrossModel()) {
+        for (int i = 0; i < 2; i++) {
+            RelationIntent relation = toOneNamed(entity, check.getRelations()
+                                                              .get(i));
+            if (relation == null || !relation.isCrossModel() || isOwnSide(sides[i])) {
                 continue;
             }
             Map<String, Object> parent = new LinkedHashMap<>();
@@ -4558,6 +4765,18 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             parents.add(parent);
         }
         return parents;
+    }
+
+    /**
+     * Whether an {@code agree} side is the record's OWN to-one (#7631) - read off the record itself
+     * rather than off the record its relation points at. Such a side relies on no property of that
+     * target: the value it agrees with is the target's own identity, which no write re-points. A
+     * reverse guard keyed on the agreed property there would name a property the target does not have -
+     * {@code ProjectEntity.Project} for a task agreeing with its parent on its project - and break the
+     * compile of the whole module (#7989).
+     */
+    private static boolean isOwnSide(ResolvePathSupport.Path side) {
+        return CheckSupport.RECORD.equals(side.owner());
     }
 
     /**
@@ -6221,7 +6440,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     private static final Set<String> STRUCTURED_ATTRIBUTES = Set.of("rollupGuards", "rollupGuard", "checks", "labelParts", "aggregateKeys",
             "groupingKeys", "relatedEntities", "scopedCalendars", "agreeGuards", "lifecycleStatusNameList", "duplicateReset",
             "duplicateDefaults", "lookupColumns", "languages", "widgets", "customActionLabels", "generateRefusals", "processTaskLabels",
-            "singleFlags", "reports", "collectionColumns", "roundToLoads", "share");
+            "mailTexts", "singleFlags", "reports", "collectionColumns", "roundToLoads", "share");
 
     /**
      * Compact, non-HTML-escaping JSON for the structured {@code .edm} attributes. Compact so the value
