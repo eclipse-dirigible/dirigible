@@ -129,10 +129,13 @@ final class ModelParameterProcessor {
     private static void processEntity(Map<String, Object> entity, List<Map<String, Object>> entities, Map<String, Object> parameters) {
         resolveDataSource(entity, parameters);
         entity.put("javaPerspectiveName", NamingHelper.sanitizeJavaIdentifier(str(entity, "perspectiveName")));
-        // The perspective descriptors are JSON documents, so the label is written into a JSON string.
+        // The perspective descriptors are JSON documents, so the label is written into a JSON string;
+        // a page names the entity by it inside a single-quoted JavaScript string (a report's no-rows
+        // sentence, dirigible #8784).
         String menuLabel = str(entity, "menuLabel");
         if (menuLabel != null) {
             entity.put("menuLabelJson", JsonLiterals.escape(menuLabel));
+            entity.put("menuLabelJs", JsLiterals.escape(menuLabel));
         }
         String tablePrefix = resolveTablePrefix(parameters);
         if (entity.get("dataCount") != null) {

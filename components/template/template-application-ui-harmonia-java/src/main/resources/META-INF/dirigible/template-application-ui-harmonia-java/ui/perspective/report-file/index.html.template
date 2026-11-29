@@ -309,7 +309,7 @@
         <div x-h-info-page-header>
           <div x-h-info-page-media.icon><svg role="presentation" x-h-lucide data-lucide="inbox"></svg></div>
           <div x-h-info-page-title x-text="T('$projectName:${tprefix}.messages.noDataTitle', 'No data')"></div>
-          <div x-h-info-page-description x-text="T('$projectName:${tprefix}.messages.reportNoRows', 'The ${name} report returned no rows.', { name: '${name}' })"></div>
+          <div x-h-info-page-description x-text="T('$projectName:${tprefix}.messages.reportNoRows', 'The {{name}} report returned no rows.', { name: T('$projectName:${tprefix}.t.${tId}', displayName) })"></div>
         </div>
       </div>
       <!-- The column filters match nothing: an answer, not an empty report, so it says so and offers

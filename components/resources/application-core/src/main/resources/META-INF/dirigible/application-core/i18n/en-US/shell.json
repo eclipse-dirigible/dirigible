@@ -155,6 +155,7 @@
     },
     "report": {
       "rows": "{{count}} rows",
+      "filtered": "(filtered)",
       "table": "Table",
       "chart": "Chart",
       "refresh": "Refresh",
