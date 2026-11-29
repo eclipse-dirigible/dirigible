@@ -2638,6 +2638,22 @@ class ModelParameterProcessorTest {
         return parameters;
     }
 
+    /**
+     * #8784: a page names an entity by its menu label inside a single-quoted JavaScript string, so the
+     * label arrives escaped for one; an entity without a menu label gets none.
+     */
+    @Test
+    void theMenuLabelIsEscapedForAJavaScriptString() {
+        Map<String, Object> report = entity("SalesByOwner", "Reports");
+        report.put("menuLabel", "Owner's sales");
+        Map<String, Object> plain = entity("Customer", "Customers");
+
+        ModelParameterProcessor.process(model(report, plain), parameters());
+
+        assertEquals("Owner\\'s sales", report.get("menuLabelJs"));
+        assertNull(plain.get("menuLabelJs"));
+    }
+
     /** The condition over the lines (#7560) renders against the loop's `item`, a decimal by value. */
     @Test
     void aRequiredWhenOverTheLinesRendersItsItemConditionByValue() {
