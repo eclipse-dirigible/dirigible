@@ -744,7 +744,7 @@ document.addEventListener('alpine:init', () => {
       } catch (e) {
         return { ok: false, message: this.failureMessage(e) };
       }
-      this.notify(label, action.success || (label + ' completed'), 'positive');
+      this.notify(label, action.success || this.t('shell.customActions.completedNamed', '{{name}} completed', { name: label }), 'positive');
       window.dispatchEvent(new CustomEvent('harmonia:action-done'));
       return { ok: true };
     },

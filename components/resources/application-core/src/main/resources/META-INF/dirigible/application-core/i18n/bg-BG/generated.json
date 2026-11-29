@@ -57,7 +57,6 @@
       "immutablePeriod": "Записът е само за четене - счетоводният му период е приключен; осчетоводете корекцията в отворен период.",
       "requiredLegend": "Полетата, отбелязани с *, са задължителни",
       "workflowWaiting": "очаква вашето действие",
-      "workflowAssigned": "възложено",
       "workflowEditing": "запазете или отменете промените си, за да продължите",
       "noFiles": "Няма прикачени файлове",
       "noFilesHint": "Качете файлове, за да ги прикачите към записа.",
@@ -66,7 +65,8 @@
       "noCopiesHint": "Копие се съхранява автоматично при издаване на документа.",
       "unsavedChanges": "Незапазени промени",
       "unsavedChangesConfirm": "Формата има промени, които още не са запазени.",
-      "saved": "Запазено"
+      "saved": "Запазено",
+      "workflowAssignedAt": "възложено {{time}}"
     },
     "defaults": {
       "yes": "Да",
@@ -148,14 +148,22 @@
       "saveAndLeave": "Запази и излез",
       "saveAndContinue": "Запази и продължи",
       "close": "Затвори",
-      "formHeadCreate": "Създаване на {{name}}",
+      "formHeadCreate": "Създаване на {{name, lowercase}}",
       "cannotCreate": "Можете да разглеждате записи от {{name}}, но не и да ги създавате.",
-      "formHeadUpdate": "Редакция на {{name}}",
-      "deleteTitle": "Изтриване на {{name}}?",
-      "newTitle": "Създаване на {{name}}",
-      "newEntity": "Създаване на {{name}}",
-      "editTitle": "Редакция на {{name}}",
-      "deleteLine": "Изтриване на ред"
+      "formHeadUpdate": "Редакция на {{name, lowercase}}",
+      "deleteTitle": "Изтриване на {{name, lowercase}}?",
+      "newTitle": "Създаване на {{name, lowercase}}",
+      "newEntity": "Създаване на {{name, lowercase}}",
+      "editTitle": "Редакция на {{name, lowercase}}",
+      "deleteLine": "Изтриване на ред",
+      "chooseMonth": "Избор на месец",
+      "chooseWeek": "Избор на седмица",
+      "chooseDateTime": "Избор на дата и час",
+      "rowActions": "Действия за реда",
+      "download": "Изтегли",
+      "dismiss": "Затвори",
+      "myEntity": "Моите {{name, lowercase}}",
+      "deleteNamed": "Изтриване на {{name, lowercase}}"
     }
   }
 }
