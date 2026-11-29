@@ -30,6 +30,11 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## The business keys (#8661): a composite `unique:` or a `unique: true` field - a write colliding with one
 ## is refused with its message by this repository, see duplicateKeys().
 #set($hasDuplicateKeys = false)
+## A period register's writes retry a deadlock victim (#7829): its overlap check locks every row.
+#set($periodUnit = "call")
+#if($periodStatusProperty)
+#set($periodUnit = "callRetryingDeadlock")
+#end
 #if($uniqueConstraints && !$uniqueConstraints.isEmpty())
 #set($hasDuplicateKeys = true)
 #end
@@ -683,7 +688,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
     @Override
     public ${name}Entity save(${name}Entity entity) {
-#if($hasSingleFlags || $documentItem || $hasGatedDuplicates || $hasCapacityGuards)
+#if($hasSingleFlags || $documentItem || $hasGatedDuplicates || $hasCapacityGuards || $periodStatusProperty)
 #if($hasSingleFlags)
         // A single flag changes hands in ONE unit of work with the write that takes it, so the holder
         // it demotes and this row commit together or not at all.
@@ -700,10 +705,18 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // A capacity guard and the write it admits commit in ONE unit, the guarded parent locked from
         // the guard's read to the commit (#7827) - see rollupGuardBody. A unit the database rolled back
         // to break a deadlock is run again, as the reference check's is (#8341, #8507).
-        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
-#else
-        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> {
 #end
+#if($periodStatusProperty)
+        // A period row commits in ONE unit of work with the overlap check that admits it, the register
+        // locked from the check's read to the commit (#7829) - see requireNoOverlappingPeriod. A unit the
+        // database rolled back to break a deadlock is run again, as the reference check's is (#8341).
+#end
+#if($hasCapacityGuards || $periodStatusProperty)
+#set($writeUnit = "callRetryingDeadlock")
+#else
+#set($writeUnit = "call")
+#end
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.${writeUnit}(() -> {
 #if($documentItem)
             // The header is locked FIRST: the line's reference check share-locks it too, and two lines
             // added at once would each hold that share lock while waiting to write the total. Taken
@@ -731,6 +744,9 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
 #if($periodLock)
         requirePeriodOpen(entity.${periodLock.dateProperty});
+#end
+#if($periodStatusProperty)
+        requireNoOverlappingPeriod(entity);
 #end
 #if($hasLabel)
         computeName(entity);
@@ -786,7 +802,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($hasUniqueIgnoringCase)
         requireUniqueIgnoringCase(entity);
 #end
-#if($hasReferenceChecks)
+#if($hasReferenceChecks || $hasTreeEdges)
         // The reference check and the insert are ONE transaction, and the check share-locks every row
         // this create names until it commits (#8252): a delete of one of them either waits for the
         // insert and then counts it, or has deleted the row the check waits for and refuses this create
@@ -796,7 +812,12 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // a derived write naming the same rows in another order deadlock although neither changed
         // anything the other read.
         ${name}Entity saved = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+#if($hasTreeEdges)
+            requireAcyclic(entity);
+#end
+#if($hasReferenceChecks)
             requireReferencesExist(entity, null);
+#end
             return insert(entity);
         });
 #elseif($numbersOnCreate)
@@ -886,12 +907,15 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 
     @Override
     public ${name}Entity update(${name}Entity entity) {
-#if($hasSingleFlags || $documentItem || $preservedOnUpdate.size() > 0 || $hasGatedDuplicates || $hasCapacityGuards || $hasNotExistsChecks)
+#if($hasSingleFlags || $documentItem || $preservedOnUpdate.size() > 0 || $hasGatedDuplicates || $hasCapacityGuards || $periodStatusProperty || $hasNotExistsChecks)
         // One unit with the header total(s) it moves - see save() (#8096) - with the row lock the
         // carried-over system-owned columns are read under (#8109), with the lock a capacity guard
         // holds on its parent (#7827), and with the lock a gated duplicate check holds until the write
         // commits (#7750).
-#if($hasCapacityGuards)
+#if($periodStatusProperty)
+        // A period row's overlap check holds the register locked until this write commits (#7829).
+#end
+#if($hasCapacityGuards || $periodStatusProperty)
 #set($updateUnit = "callRetryingDeadlock")
 #else
 #set($updateUnit = "call")
@@ -921,6 +945,9 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
             lockForUpdate(entity.${pkPropertyName});
         }
 #end
+#if($multilingual == "true")
+        keepBaseValues(entity);
+#end
 #trimText()
 #roundDecimals()
 #normalizeSubsets()
@@ -935,6 +962,9 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($periodLock)
         requirePeriodOpen(entity.${periodLock.dateProperty});
 #end
+#if($periodStatusProperty)
+        requireNoOverlappingPeriod(entity);
+#end
 #if($hasAgreeGuards)
         requireAgreementKept(entity);
 #end
@@ -946,7 +976,9 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // user-update edition: read the stored row once and take the system-owned values from THERE,
         // never from the payload. System writers stay on the targeted primitives (updateProperty /
         // updateProperties / updateDerived), so this preservation cannot fight a workflow write.
-        ${name}Entity existingRow = entity.${pkPropertyName} == null ? null : findById(entity.${pkPropertyName});
+        // Read through the BASE find: on a multilingual entity the overridden read overlays the caller's
+        // language, and a translation carried over from it would be written into the base row (#8735).
+        ${name}Entity existingRow = entity.${pkPropertyName} == null ? null : super.findById(entity.${pkPropertyName});
         if (existingRow != null) {
 #if($reportedOnUpdate.size() > 0)
             // ...but a caller that computed a DIFFERENT value for one of them is not sending a partial
@@ -983,7 +1015,9 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // it LEAVES has no event of its own, so capture the previous row here and publish it on the
         // dedicated "-rekeyed" topic after the write (below). Only the aggregate / roll-up handlers listen
         // there, so no other reaction sees a second event.
-        ${name}Entity groupingPrevious = findById(entity.${groupingSourcePk});
+        // The stored row, untranslated (#8735): the move is judged against the keys as stored, and the
+        // "-rekeyed" notice names the group the row leaves by those keys.
+        ${name}Entity groupingPrevious = super.findById(entity.${groupingSourcePk});
         boolean groupingMoved = groupingPrevious != null && (false#foreach($k in $groupingKeys)
                 || !java.util.Objects.equals(groupingPrevious.${k.key}, entity.${k.key})#end);
 #end
@@ -1065,11 +1099,16 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
             // two separate publishes.
             rekeyEvents.add(new DomainEvent("${projectName}-${perspectiveName}-${name}-rekeyed", Json.stringify(groupingPrevious)));
         }
-#if($hasReferenceChecks)
+#if($hasReferenceChecks || $hasTreeEdges)
         // The reference check and the update are ONE transaction, the rows it names share-locked until
         // it commits - see save() (#8252).
         ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+#if($hasTreeEdges)
+            requireAcyclic(entity);
+#end
+#if($hasReferenceChecks)
             requireReferencesExist(entity, referencesStored);
+#end
             return super.update(entity, "${projectName}-${perspectiveName}-${name}-updated", rekeyEvents);
         });
 #else
@@ -1078,11 +1117,16 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #else
         // The update event is recorded in the event outbox inside this write's own transaction - see
         // save() - so the intent reactions under gen/events see exactly the changes that committed.
-#if($hasReferenceChecks)
+#if($hasReferenceChecks || $hasTreeEdges)
         // The reference check and the update are ONE transaction, the rows it names share-locked until
         // it commits - see save() (#8252).
         ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+#if($hasTreeEdges)
+            requireAcyclic(entity);
+#end
+#if($hasReferenceChecks)
             requireReferencesExist(entity, referencesStored);
+#end
             return super.update(entity, "${projectName}-${perspectiveName}-${name}-updated");
         });
 #else
@@ -1110,22 +1154,26 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * re-fire onUpdate reactions (notifications, roll-ups, integrations) for a change the user never made.
      */
     public ${name}Entity updateWithoutEvent(${name}Entity entity) {
-#if($hasSingleFlags || $documentItem || $hasGatedDuplicates || $hasNotExistsChecks)
-        // One unit with the header total(s) it moves - see save() (#8096) - and with the lock a gated
-        // duplicate check holds until the write commits (#7750).
+#if($hasSingleFlags || $documentItem || $hasGatedDuplicates || $periodStatusProperty || $hasNotExistsChecks)
+        // One unit with the header total(s) it moves - see save() (#8096) - with the lock a gated
+        // duplicate check holds until the write commits (#7750), and with the register lock a period
+        // row's overlap check holds (#7829).
 #if($hasDuplicateKeys)
         try {
-            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> updateWithoutEventInUnit(entity));
+            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.${periodUnit}(() -> updateWithoutEventInUnit(entity));
         } catch (RuntimeException e) {
             // A merge reaches the database when the unit commits, past the write that maps a collision.
             throw duplicateKeyOr(e);
         }
 #else
-        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> updateWithoutEventInUnit(entity));
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.${periodUnit}(() -> updateWithoutEventInUnit(entity));
 #end
     }
 
     private ${name}Entity updateWithoutEventInUnit(${name}Entity entity) {
+#end
+#if($multilingual == "true")
+        keepBaseValues(entity);
 #end
 #trimText()
 #roundDecimals()
@@ -1160,6 +1208,9 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($periodLock)
         requirePeriodOpen(entity.${periodLock.dateProperty});
 #end
+#if($periodStatusProperty)
+        requireNoOverlappingPeriod(entity);
+#end
 #measuredBalances()
 #if($documentChecks && $documentChecks.size() > 0)
         // The workflow transition (e.g. the setter flipping the status to POSTED) comes through here -
@@ -1187,10 +1238,15 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
 #if($history == "true")
         ${name}Entity historyBefore = entity.${pkPropertyName} == null ? null : super.findById(entity.${pkPropertyName});
-#if($hasReferenceChecks)
+#if($hasReferenceChecks || $hasTreeEdges)
         // The reference check and the write are ONE transaction - see save() (#8252).
         ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+#if($hasTreeEdges)
+            requireAcyclic(entity);
+#end
+#if($hasReferenceChecks)
             requireReferencesExist(entity, referencesStored);
+#end
             return super.update(entity);
         });
 #else
@@ -1200,10 +1256,15 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // did from what a person did.
         History.recordUpdate(HISTORY_TABLE, updated.${pkPropertyName}, History.SYSTEM, historyBefore, updated, HISTORY_PROPERTIES);
 #else
-#if($hasReferenceChecks)
+#if($hasReferenceChecks || $hasTreeEdges)
         // The reference check and the write are ONE transaction - see save() (#8252).
         ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+#if($hasTreeEdges)
+            requireAcyclic(entity);
+#end
+#if($hasReferenceChecks)
             requireReferencesExist(entity, referencesStored);
+#end
             return super.update(entity);
         });
 #else
@@ -3002,6 +3063,49 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
     }
 #end
+#if($hasTreeEdges)
+
+    /**
+     * Keeps every tree edge of ${name} a tree (intent `tree: true` / `hierarchy:`, dirigible #7988 -
+     * the treeEdge attribute): a write whose edge names the row itself, or one of the row's own
+     * descendants, would close a cycle on which every walk up the tree (a tree view, a roll-up, a
+     * breadcrumb) loops, and is refused with a 400 naming the edge. Runs inside the write's unit of
+     * work, and every ancestor it reads is locked until that unit commits: two moves that would close a
+     * cycle together - A under B and B under A, at once - each lock the row the other writes, so they
+     * cannot both pass; the database breaks the wait by rolling one back, which is run again and then
+     * sees the other's committed parent (or, inside a caller's wider unit, answered 409 to be retried).
+     * A cycle already in the stored data does not loop the walk -
+     * it ends at the first ancestor seen twice.
+     */
+    private void requireAcyclic(${name}Entity entity) {
+        Object self = entity.${pkPropertyName};
+        if (self == null) {
+            // A row whose key is still to be generated has no descendants and cannot be its own parent.
+            return;
+        }
+#foreach($edge in $treeEdges)
+        requireNotOwnAncestor(self, entity.${edge.name}, ancestor -> ancestor.${edge.name}, "${edge.name}", ${edge.messageArgsJava});
+#end
+    }
+
+    private void requireNotOwnAncestor(Object self, Object parent, java.util.function.Function<${name}Entity, Object> edge, String property,
+            String catalogKey, String text) {
+        String selfKey = String.valueOf(self);
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        Object cursor = parent;
+        while (cursor != null && seen.add(String.valueOf(cursor))) {
+            if (selfKey.equals(String.valueOf(cursor))) {
+                throw org.eclipse.dirigible.sdk.db.CheckMessages.fieldRefusal(property, catalogKey, text);
+            }
+            if (!lockForUpdate(cursor)) {
+                // A parent that does not exist is the reference check's to report, not a cycle.
+                return;
+            }
+            ${name}Entity ancestor = super.findById(cursor);
+            cursor = ancestor == null ? null : edge.apply(ancestor);
+        }
+    }
+#end
 #if($hasReferenceChecks)
 
     /**
@@ -3328,6 +3432,20 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         return Translator.translateEntity(super.findById(id), id, User.getLanguage(), "${tablePrefix}${dataName}");
     }
 
+    /**
+     * The write-side counterpart of the overlay (#8735): every property the read overlays for the
+     * caller's language keeps its STORED base value on an update. A record read translated and saved
+     * whole - the generated forms send back everything they read, and the property-security merge
+     * starts from the translated findOne - would otherwise write the translation into the base row and
+     * lose the default-language value. Exactly the overlaid properties are kept, so a write in a
+     * language the record has no translation for (the default language, or no Accept-Language at all)
+     * stores the payload as sent. Translations themselves are seeded, never edited through this write.
+     */
+    private void keepBaseValues(${name}Entity entity) {
+        Translator.keepBaseValues(entity, entity.${pkPropertyName}, User.getLanguage(), "${tablePrefix}${dataName}",
+                () -> super.findById(entity.${pkPropertyName}));
+    }
+
     @Override
     public java.util.Optional<${name}Entity> findOne(Object id) {
         // The generated controller reads single records through findOne - translate that path too.
@@ -3596,6 +3714,44 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
     @Override
     public String periodRegister() {
         return "${name}";
+    }
+
+    /**
+     * A period register partitions time (intent {@code period:}, dirigible #7829): a date falls in at
+     * most one ${name}, or "the period covering this date" - what the period lock and the posting
+     * reopen sweep both ask - has no single answer, and one date could stand OPEN and CLOSED at once.
+     * Both bounds are inclusive, as for the lock, so a window ending on the 31st and one starting on
+     * the 1st touch without overlapping, while two windows sharing a day overlap - a 409 naming the
+     * ${name} already holding it. An update is asked only when it moves a bound, so a row stored
+     * before this check stays editable. Every ${name} row is locked before the others are read and
+     * stays locked until this write commits: two concurrent overlapping writes take turns, and the
+     * second reads the first. A register with no rows yet has nothing to lock.
+     *
+     * @param entity the period about to be written, carrying its id on an update
+     */
+    private void requireNoOverlappingPeriod(${name}Entity entity) {
+        var start = entity.${periodStartProperty};
+        var end = entity.${periodEndProperty};
+        if (start == null || end == null) {
+            return;
+        }
+        if (entity.${pkPropertyName} != null) {
+            ${name}Entity stored = super.findById(entity.${pkPropertyName});
+            if (stored != null && start.equals(stored.${periodStartProperty}) && end.equals(stored.${periodEndProperty})) {
+                return;
+            }
+        }
+        lockAllForUpdate();
+        java.util.List<${name}Entity> overlapping = findAll(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()
+                                                                                                                         .le("${periodStartProperty}", end)
+                                                                                                                         .ge("${periodEndProperty}", start)
+                                                                                                                         .ne("${pkPropertyName}", entity.${pkPropertyName}));
+        if (!overlapping.isEmpty()) {
+            ${name}Entity other = overlapping.get(0);
+            throw new org.eclipse.dirigible.sdk.db.DuplicateKeyException(new org.eclipse.dirigible.sdk.db.ValidationException("The ${name} from "
+                    + start + " to " + end + " overlaps ${name} " + other.${pkPropertyName} + " (" + other.${periodStartProperty} + " to "
+                    + other.${periodEndProperty} + ") - a date can fall in only one ${name}", null, null, "${periodStartProperty}"));
+        }
     }
 
     @Override

@@ -135,6 +135,9 @@ import org.eclipse.dirigible.components.intent.model.WidgetIntent;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
+import org.yaml.snakeyaml.error.Mark;
+import org.yaml.snakeyaml.error.MarkedYAMLException;
+import org.yaml.snakeyaml.error.YAMLException;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -403,9 +406,6 @@ public final class IntentParser {
         return parseTree(tree);
     }
 
-    private static Object load(String yaml) {
-        return yaml == null || yaml.isBlank() ? null : new Yaml(new SafeConstructor(new LoaderOptions())).load(yaml);
-    }
 
     private static IntentModel parseTree(Object tree) {
         if (tree == null) {
@@ -515,6 +515,63 @@ public final class IntentParser {
                 }
             }
         }
+    }
+
+    /**
+     * Load the raw YAML tree. A syntax error is the author's (the editor parses every half-typed
+     * bracket), so it is reported as a validation issue naming the line and column rather than escaping
+     * as the parser's multi-line exception (dirigible #8185).
+     */
+    private static Object load(String yaml) {
+        if (yaml == null || yaml.isBlank()) {
+            return null;
+        }
+        Yaml loader = new Yaml(new SafeConstructor(new LoaderOptions()));
+        try {
+            return loader.load(yaml);
+        } catch (MarkedYAMLException ex) {
+            throw new IntentValidationException(List.of(yamlSyntaxIssue(ex)));
+        } catch (YAMLException ex) {
+            throw new IntentValidationException(List.of("YAML syntax error: " + singleLine(ex.getMessage())));
+        }
+    }
+
+    /**
+     * The parser's problem and context on one line with 1-based positions, e.g. "YAML syntax error at
+     * line 4, column 15: expected ',' or a closing brace, but got &lt;stream end&gt; (while parsing a
+     * flow mapping that started at line 4, column 15)" - without the source snippet the parser's own
+     * message embeds.
+     */
+    private static String yamlSyntaxIssue(MarkedYAMLException ex) {
+        Mark problemMark = ex.getProblemMark() != null ? ex.getProblemMark() : ex.getContextMark();
+        StringBuilder issue = new StringBuilder("YAML syntax error");
+        if (problemMark != null) {
+            issue.append(" at ")
+                 .append(position(problemMark));
+        }
+        issue.append(": ")
+             .append(ex.getProblem() != null ? singleLine(ex.getProblem()) : "malformed document");
+        if (ex.getContext() != null) {
+            issue.append(" (")
+                 .append(singleLine(ex.getContext()));
+            Mark contextMark = ex.getContextMark();
+            if (contextMark != null && contextMark != problemMark) {
+                issue.append(" that started at ")
+                     .append(position(contextMark));
+            }
+            issue.append(')');
+        }
+        return issue.toString();
+    }
+
+    private static String position(Mark mark) {
+        return "line " + (mark.getLine() + 1) + ", column " + (mark.getColumn() + 1);
+    }
+
+    private static String singleLine(String text) {
+        return text == null ? ""
+                : text.strip()
+                      .replaceAll("\\s+", " ");
     }
 
     /**
@@ -2130,6 +2187,10 @@ public final class IntentParser {
             issues.add("schedule [" + name + "] generate declares undo or a report's rows (fromReport, parameters, where, backReference)"
                     + " - those are a click on the record an on-demand generates runs from");
         }
+        if (g.hasWhen() || g.getWhenMessage() != null) {
+            issues.add("schedule [" + name + "] generate declares when - the guard of a click on the source record (#7992);"
+                    + " a schedule selects the rows it generates from with its where: conditions");
+        }
         // The escalation writes its chosen level onto the target too (issue #7276), so the natural key
         // may - and must - name it, although no map / defaults entry does.
         validateScheduleGenerateUnique(name, g, crossModel, byName, schedule.getEscalate() == null ? null
@@ -2631,6 +2692,7 @@ public final class IntentParser {
                     issues.add(
                             "rollup [" + name + "] status [" + rollup.getStatus() + "] is not a to-one relation of [" + via.getTo() + "]");
                 }
+                requireRollupStatusSeed(rollup, name, issues);
             }
         }
     }
@@ -2708,6 +2770,7 @@ public final class IntentParser {
                 issues.add("rollup [" + name + "] status [" + rollup.getStatus() + "] is not a to-one relation of [" + rollup.getParent()
                         + "]");
             }
+            requireRollupStatusSeed(rollup, name, issues);
         }
     }
 
@@ -3014,6 +3077,20 @@ public final class IntentParser {
         FieldIntent resolved = fieldByName(entity, field);
         if (resolved == null || !NUMERIC_TYPES.contains(resolved.getType())) {
             issues.add(subject + " " + role + " [" + field + "] is not a numeric field of [" + entityName + "]");
+        }
+    }
+
+    /**
+     * A roll-up {@code status:} moves the parent to the seed of the band its sum is in, so it needs at
+     * least one: {@code statusWhenFull} (the sum reached the capacity) and/or {@code statusWhenPartial}
+     * (the sum is positive but below it). Naming only one is valid - the roll-up then owns only that
+     * band (#7941) - but naming neither leaves it nothing to set.
+     */
+    private static void requireRollupStatusSeed(RollupIntent rollup, String name, List<String> issues) {
+        if (!isBlank(rollup.getStatus()) && rollup.getStatusWhenFull() == null && rollup.getStatusWhenPartial() == null) {
+            issues.add("rollup [" + name + "] declares status [" + rollup.getStatus()
+                    + "] but neither statusWhenFull nor statusWhenPartial - name the status seed the roll-up sets when the sum"
+                    + " reaches the capacity, the one it sets while the sum is below it, or both");
         }
     }
 
@@ -5721,6 +5798,9 @@ public final class IntentParser {
                 if (relation.isLeafOnly()) {
                     validateLeafOnly(entity, relation, byName, issues);
                 }
+                if (relation.isTree() || relation.getTreeMessage() != null) {
+                    validateTree(entity, relation, issues);
+                }
                 if (relation.isCalculated()) {
                     validateRelationCalculatedAction(entity, relation, issues);
                 }
@@ -5993,6 +6073,9 @@ public final class IntentParser {
         }
         if (relation.isLeafOnly()) {
             unsupported.add("leafOnly");
+        }
+        if (relation.isTree()) {
+            unsupported.add("tree");
         }
         if (!isBlank(relation.getWhenMasterDeleted())) {
             unsupported.add("whenMasterDeleted");
@@ -7240,6 +7323,37 @@ public final class IntentParser {
         if (!hasPersonalSurface(byName, byName.get(relation.getTo()), new HashSet<>())) {
             issues.add(subject + " declares personalReadOnly but its master [" + relation.getTo()
                     + "] has no personal surface to inherit - there is no personal surface here to make see-only");
+        }
+    }
+
+    /**
+     * {@code tree: true} declares a self-reference a tree edge (#7988): the generated repository walks
+     * the submitted value's ancestors and refuses the row itself among them. Only a plain, optional
+     * {@code manyToOne} onto the declaring entity is such an edge - another target has no ancestors of
+     * this row to walk, a composition parent is preset rather than picked, and a required edge leaves
+     * no way to create the first row, a root. {@code treeMessage} is checked beside it.
+     */
+    private static void validateTree(EntityIntent entity, RelationIntent relation, List<String> issues) {
+        String subject = "entity [" + entity.getName() + "] relation [" + relation.getName() + "]";
+        if (relation.getTreeMessage() != null && !relation.isTree()) {
+            issues.add(subject
+                    + " declares `treeMessage` without `tree: true` - the message is what a cycle on the tree edge is refused with");
+            return;
+        }
+        if (relation.getTreeMessage() != null && relation.getTreeMessage()
+                                                         .isBlank()) {
+            issues.add(subject + " `treeMessage` is blank - remove it to keep the generated cycle message");
+        }
+        if (!"manyToOne".equals(relation.getKind())) {
+            issues.add(subject + " declares `tree: true` but only a manyToOne self-reference is a tree edge");
+        } else if (relation.isCrossModel() || !entity.getName()
+                                                     .equals(relation.getTo())) {
+            issues.add(subject + " declares `tree: true` but points to [" + relation.getTo() + "] - a tree edge points to its own entity ["
+                    + entity.getName() + "]");
+        } else if (relation.isComposition()) {
+            issues.add(subject + " declares `tree: true` but is a composition parent - a tree edge is an ordinary, picked reference");
+        } else if (relation.isRequired()) {
+            issues.add(subject + " declares `tree: true` but is required - a tree needs roots, rows without a parent");
         }
     }
 
@@ -12853,6 +12967,7 @@ public final class IntentParser {
                         + " an on-demand create-from's cardinality is its event mode (once / append)");
             }
             validateGeneratesFromStatus(g, name, byName, crossModelSource, issues);
+            validateGeneratesWhen(g, name, byName, crossModelSource, issues);
             validateGeneratesItemLines(g, name, source, byName, model.getEntities(), crossModel, issues);
             validateGeneratesPrompt(g, name, byName, crossModel, crossModelSource, issues);
             validateGeneratesLink(g, name, byName, crossModel, crossModelSource, issues);
@@ -12984,6 +13099,53 @@ public final class IntentParser {
         if (!hasStatus) {
             issues.add("generates [" + name + "] fromStatus requires the from entity [" + g.getFrom()
                     + "] to declare a function: EntityStatus relation");
+        }
+    }
+
+    /**
+     * Validate the guard of a create-from on the source's own values (issue #7992): {@code when:} with
+     * its {@code whenMessage:}, the {@code forbidWhen} vocabulary read off the source record.
+     *
+     * <p>
+     * Refused where it would be silent: a condition with no message (the message is all a refused
+     * caller is told), a message with no condition (a promise nothing keeps), a term that does not read
+     * against the source, and - like {@code fromStatus} - a page-scoped action (no record to read) and
+     * an event-driven one with no button (the guard is on the click; the event qualifies its moment
+     * with its own {@code when:}). A cross-model source is refused too: its fields live in the owner's
+     * {@code .model}, where nothing here can type the comparison.
+     */
+    private static void validateGeneratesWhen(GeneratesIntent g, String name, Map<String, EntityIntent> byName, boolean crossModelSource,
+            List<String> issues) {
+        String subject = "generates [" + name + "]";
+        if (!g.hasWhen()) {
+            if (g.getWhenMessage() != null && !g.getWhenMessage()
+                                                .isBlank()) {
+                issues.add(subject + " declares whenMessage with no when - nothing can refuse the click; add the when condition"
+                        + " the message explains");
+            }
+            return;
+        }
+        if (g.getWhenMessage() == null || g.getWhenMessage()
+                                           .isBlank()) {
+            issues.add(subject + " declares when with no whenMessage - the message is what the refused caller is told");
+        }
+        if (!"entity".equals(g.getScope())) {
+            issues.add(subject + " declares when but its scope is [" + g.getScope()
+                    + "] - the guard reads the record the action runs on, and a page-scoped action has none");
+        }
+        if (!g.hasButton()) {
+            issues.add(subject + " declares when but contributes no button (it is event-driven only) - the guard is on the click;"
+                    + " qualify the moment with the event's when: guard instead, or add button: true to keep the click and its guard");
+        }
+        if (crossModelSource) {
+            issues.add(subject + " declares when on a cross-model source (fromUses) - the source's fields live in the owner model,"
+                    + " where the comparison cannot be typed; guard it with fromStatus, or declare the action in the owner model");
+            return;
+        }
+        EntityIntent from = g.getFrom() == null ? null : byName.get(g.getFrom());
+        if (from != null && CheckSupport.conditionTerms(from, byName, g.getWhen()) == null) {
+            issues.add(subject + " when [" + g.getWhen() + "] does not read: each term is \"<field or to-one of " + from.getName()
+                    + "> ==|!= <value | null>\"");
         }
     }
 

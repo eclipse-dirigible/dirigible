@@ -856,6 +856,13 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   filter; a Tree / Table toggle on the toolbar is remembered per user. Each record offers **Add
   child** (#7724), the create form with the parent preset and locked. The server rejects cycles. A
   self-FK alone does NOT imply a hierarchy - declare it.
+- `tree: true` (on a same-entity `manyToOne`, #7988) - declares a self-reference a **tree edge**
+  WITHOUT the tree-table UI of `hierarchy:` (a task's parent task, a cost centre's parent): the
+  generated repository refuses (400, naming the relation) a create or update whose parent is the row
+  itself or one of its descendants, under row locks, so two concurrent moves cannot close a cycle
+  together. Optional `treeMessage: "..."` replaces the generated refusal. Refused on anything but an
+  optional, non-composition `manyToOne` onto its own entity. The `hierarchy:` edge is a tree already -
+  do not add `tree:` to it.
 - `leafOnly: true` (on a to-one relation) - restricts the picker to LEAF nodes of its hierarchical
   target (childless nodes), depth-indents the options, and the generated REST validation rejects an
   FK to a node with children (e.g. a journal line references an analytical account, never a
@@ -3046,6 +3053,9 @@ generates:
                                    # (409 + the button hides elsewhere). A declared sourceStatus
                                    # IMPLIES this guard against itself - no second invoice from an
                                    # already-invoiced proforma.
+    when: ["active == true"]       # optional guard on the SOURCE's own values (forbidWhen grammar:
+    whenMessage: "Activate the template first"   # ==/!=, ANDed list): 409 + this message, button
+                                   # hidden while false. Combines with fromStatus. Click only.
     sourceStatus: 3                # optional completion hook: the SOURCE's EntityStatus seed id
                                    # after the target is created (e.g. proforma -> INVOICED)
     sourceStatusOnRetire: 2        # optional INVERSE of that hook: where the SOURCE returns when the
@@ -5815,9 +5825,13 @@ to also maintain a `balance` field (= `capacity − sum`) and set a `status` rel
 the status back: the first move into one of its two statuses remembers the status it displaced (a
 hidden `Displaced<Status>` column the generator adds to the parent), and a sum that returns to zero -
 the only allocation deleted, amended to 0, re-parented away - restores it, so the invoice is CONFIRMED
-(or ISSUED, if it was paid from there) again instead of PAID with nothing paid. Only a status the
-roll-up itself set is ever relinquished; a manual void or cancel stays. Declare no `statusWhenEmpty`
-- there is none, the remembered status is always the right one:
+(or ISSUED, if it was paid from there) again instead of PAID with nothing paid. A parent that already
+held `statusWhenPartial` when the sum first moved displaced nothing; at zero its `statusWhenFull` falls
+back to `statusWhenPartial`, so a full status never outlives its sum. Only a status the
+roll-up itself set is ever relinquished; a manual void or cancel stays. Either seed may be left out:
+naming only `statusWhenFull` (or only `statusWhenPartial`) makes the roll-up own just that band, and a
+sum outside it gives the status back as a zero sum does; naming neither is refused. Declare no
+`statusWhenEmpty` - there is none, the remembered status is always the right one:
 ```yaml
 rollups:
   # Invoice.paid = sum of its payment allocations; balance = total − paid; Status -> PAID / PARTIAL.
