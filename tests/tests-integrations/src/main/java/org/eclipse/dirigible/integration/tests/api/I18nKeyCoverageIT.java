@@ -27,6 +27,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -188,6 +189,22 @@ class I18nKeyCoverageIT {
         assertNoneMissing(
                 "keys a generated page asks for that the en-US generated.json does not ship in a chrome section " + CHROME_SECTIONS,
                 missing);
+    }
+
+    /**
+     * The shared chrome carries no dead entries (#8780): every key in it is asked for by a generated
+     * page or a shell, literally - no chrome key is built at run time. An entry nothing reads is still
+     * translated, in every language, for nothing.
+     */
+    @Test
+    void everySharedChromeKeyIsAskedFor() {
+        Map<String, Set<String>> used = usedKeys(GENERATED_KEY);
+        List<String> unused = new ArrayList<>();
+        generatedChrome("en-US").keySet()
+                                .stream()
+                                .filter(key -> !used.containsKey(key))
+                                .forEach(key -> unused.add(GENERATED_SECTION + key));
+        assertNoneMissing("keys of the shared chrome no generated page or shell asks for - remove them from every generated.json", unused);
     }
 
     @Test
@@ -501,7 +518,6 @@ class I18nKeyCoverageIT {
                      .putObject("messages")
                      .put("saved", "Записано от модула");
         try (Context context = loadI18n("bg", moduleCatalog, STUB_I18NEXT)) {
-            assertEquals("вашата стъпка", t(context, "orders:orders-model.messages.workflowStep", "your step"));
             assertEquals("очаква вашето действие", t(context, "orders:orders-model.messages.workflowWaiting", "is waiting for you"));
             assertEquals("Запази", t(context, "orders:orders-model.defaults.save", "Save"));
             assertEquals("Записано от модула", t(context, "orders:orders-model.messages.saved", "Saved"),
@@ -512,8 +528,52 @@ class I18nKeyCoverageIT {
             assertEquals("Запази въпреки това", t(context, "application-core:shell.warnings.confirm", "Save anyway"));
         }
         try (Context context = loadI18n("en", moduleCatalog, STUB_I18NEXT)) {
-            assertEquals("your step", t(context, "orders:orders-model.messages.workflowStep", "your step"),
+            assertEquals("is waiting for you", t(context, "orders:orders-model.messages.workflowWaiting", "is waiting for you"),
                     "the default language renders the baked English");
+        }
+    }
+
+    /**
+     * An empty report names itself in the user's language (#8784): the sentence is handed the report's
+     * translated label - the module's catalog entry - never its technical name. Evaluated over the real
+     * i18next, which interpolates the name.
+     */
+    @Test
+    void anEmptyReportInBulgarianNamesItselfByItsLabel() {
+        ObjectNode moduleCatalog = JSON.createObjectNode();
+        moduleCatalog.putObject("orders-model")
+                     .putObject("t")
+                     .put("SALES_BY_REGION_plural", "Продажби по региони");
+        String sentence = "T('orders:orders-model.messages.reportNoRows', 'The {{name}} report returned no rows.',"
+                + " { name: T('orders:orders-model.t.SALES_BY_REGION_plural', 'Sales by Region') })";
+        try (Context context = loadI18n("bg", moduleCatalog, read(resources(I18NEXT).get(0)))) {
+            assertEquals("Справката Продажби по региони не върна редове.", context.eval("js", sentence)
+                                                                                  .asString());
+        }
+        try (Context context = loadI18n("en", moduleCatalog, read(resources(I18NEXT).get(0)))) {
+            assertEquals("The Sales by Region report returned no rows.", context.eval("js", sentence)
+                                                                                .asString());
+        }
+    }
+
+    /**
+     * The first load asks for the active language's catalogs only (#8784) - the service resolves the
+     * platform's 2-letter code to its locale (#8159) - and a page without the locale store stamps that
+     * language on {@code <html lang>} itself, so a screen reader does not read Bulgarian as English.
+     */
+    @Test
+    void theFirstLoadAsksForTheActiveLanguageOnlyAndStampsIt() {
+        try (Context context = loadI18n("bg", JSON.createObjectNode(), STUB_I18NEXT)) {
+            String request = context.eval("js", "__requests[0]")
+                                    .asString();
+            assertEquals(List.of("langs=bg"), Pattern.compile("langs=[^&]*")
+                                                     .matcher(request)
+                                                     .results()
+                                                     .map(MatchResult::group)
+                                                     .toList(),
+                    "the first catalog request: " + request);
+            assertEquals("bg", context.eval("js", "document.documentElement.lang")
+                                      .asString());
         }
     }
 
@@ -730,6 +790,7 @@ class I18nKeyCoverageIT {
                 var window = this;
                 var __listeners = [];
                 var document = {
+                  documentElement: { lang: 'en' },
                   addEventListener: function (type, listener) { if (type === 'alpine:init') __listeners.push(listener); },
                   createElement: function () { return {}; },
                   head: { appendChild: function (script) { Promise.resolve().then(function () { script.onload(); }); } }
@@ -744,7 +805,9 @@ class I18nKeyCoverageIT {
                   }
                 };
                 var App = { config: { projectName: 'orders' } };
+                var __requests = [];
                 var fetch = function (url) {
+                  __requests.push(url);
                   return Promise.resolve({ ok: true, json: function () {
                     return Promise.resolve({ locales: [{ id: 'en-US' }, { id: 'bg-BG' }], translations: JSON.parse(__translations) });
                   } });
