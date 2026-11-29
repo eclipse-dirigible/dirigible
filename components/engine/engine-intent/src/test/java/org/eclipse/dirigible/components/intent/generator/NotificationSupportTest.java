@@ -147,6 +147,18 @@ class NotificationSupportTest {
 
         assertTrue(plan.usesRecordUrl());
         assertFalse(plan.usesInboxUrl(), "an unreferenced link must not be declared - a generated class carries no dead local");
+        assertFalse(plan.usesShareUrl(), "a share link is minted only for a message that carries one");
+    }
+
+    @Test
+    void shareUrlResolvesToTheLocalTheTemplateMintsAndIsReported() {
+        Map<String, EntityIntent> byName = libraryModel();
+        NotificationSupport.Plan plan =
+                NotificationSupport.plan(notification("ops@x.com", "Order {id}: {shareUrl}"), byName.get("Order"), byName, Map.of());
+
+        // A bare identifier: the events template mints the link into it, once per message.
+        assertEquals("\"Order \" + entity.Id + \": \" + shareUrl", plan.subjectExpression());
+        assertTrue(plan.usesShareUrl(), "the plan must report the share link so the template mints it");
     }
 
     @Test
@@ -341,6 +353,35 @@ class NotificationSupportTest {
         NotificationSupport.CrossModelLookup lookup = relation -> new NotificationSupport.CrossModelTarget("Partner", "acme-partners",
                 "acme-partners", java.util.Set.of("Id", "Name", "Email"));
         assertNull(NotificationSupport.plan(notification("partner.ceo", "s"), byName.get("Order"), byName, Map.of(), lookup));
+    }
+
+    /**
+     * With a catalog key the texts are catalog messages (#8787): the authored text is the default, each
+     * resolvable placeholder is passed once as a named parameter - a relation path through its load -
+     * and an unresolvable one is passed none, so it stays the literal text it always degraded to.
+     */
+    @Test
+    void aKeyedPlanResolvesItsTextsThroughTheCatalog() {
+        Map<String, EntityIntent> byName = libraryModel();
+        NotificationIntent n = notification("customer.email", "Order {id} for {customer.name} ({id}) {nobody.name}");
+        n.setBody("Total {total}");
+        NotificationSupport.Plan plan =
+                NotificationSupport.plan(n, byName.get("Order"), null, byName, Map.of(), null, "shop:shop-model.mail.x");
+        assertEquals(GlueRendering.message("shop:shop-model.mail.x.subject", "Order {id} for {customer.name} ({id}) {nobody.name}", "id",
+                "entity.Id", "customer.name", "(customer == null ? null : customer.Name)"), plan.subjectExpression());
+        assertEquals(GlueRendering.message("shop:shop-model.mail.x.body", "Total {total}", "total", "entity.Total"), plan.bodyExpression());
+        assertEquals(1, plan.loads()
+                            .size());
+    }
+
+    /** An absent text stays the empty string, keyed or not - there is nothing to translate. */
+    @Test
+    void aKeyedPlanKeepsAnAbsentTextEmpty() {
+        Map<String, EntityIntent> byName = libraryModel();
+        NotificationSupport.Plan plan = NotificationSupport.plan(notification("ops@x.com", "s"), byName.get("Order"), null, byName,
+                Map.of(), null, "shop:shop-model.mail.x");
+        assertEquals("\"\"", plan.bodyExpression());
+        assertNull(plan.htmlExpression());
     }
 
     @Test
