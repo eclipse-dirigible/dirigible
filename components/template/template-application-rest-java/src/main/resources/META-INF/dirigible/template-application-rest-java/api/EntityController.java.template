@@ -497,6 +497,26 @@ public class ${name}Controller {
         return repository.findOne(saved.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end).orElse(saved);
 #end
     }
+#if($resolveCopies && $resolveCopies.size() > 0)
+
+    /**
+     * What this record's {@code resolves:} lookups copy onto a ${name} not yet written (#7911) - the price
+     * a price list names for the line being entered. The form asks before it shows the value, so the
+     * price the user sees and saves is the list's; the create fills the same fields from the same lookup
+     * when the payload leaves them empty. Only empty fields are answered, and nothing is stored.
+     *
+     * @param entity the record as the form holds it
+     * @return the record with the looked-up fields filled
+     */
+    @Post("/resolve")
+    @Documentation("Resolve the looked-up fields of a ${name}")
+    public ${name}Entity resolve(@Body ${name}Entity entity) {
+#if($needsRoles)
+        checkPermissions("write");
+#end
+        return repository.resolveCopies(entity, null);
+    }
+#end
 #if($duplicable && !$systemWritten && !$attachmentReadOnly)
 ## The server-side Duplicate (intent `duplicable`, #8752): the copy the document page's duplicate() built
 ## from a GET and a create, made in ONE unit of work. The predicate below is the page's clone-strip list
@@ -1978,8 +1998,9 @@ public class ${name}Controller {
 #end
 #if($hasReferenceValidations)
 
-    // Hierarchy reference checks (intent `hierarchy:` / `leafOnly:`). Server-side on purpose - the
-    // pickers mirror these rules client-side, but a hand-crafted request must not bypass them.
+    // Leaf reference checks (intent `leafOnly:`). Server-side on purpose - the pickers mirror these
+    // rules client-side, but a hand-crafted request must not bypass them. The tree edge's own cycle
+    // guard is the repository's (requireAcyclic, #7988), so it holds for every writer.
     private void validateReferences(${name}Entity entity) {
 #foreach($property in $properties)
 #if($property.widgetLeafOnly && $property.leafOnlyRepositoryClass && $property.widgetHierarchyProperty)
@@ -1991,29 +2012,6 @@ public class ${name}Controller {
                     "The '${property.name}' must reference a leaf ${property.relationshipEntityName} - the selected one has children");
         }
 #end
-#end
-#if($hierarchyProperty)
-        // The tree edge must not form a cycle: walk up from the assigned parent; hitting the entity
-        // itself (or an implausible depth) rejects the write.
-        if (entity.${hierarchyProperty} != null) {
-            Object self = entity.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end;
-            Object cursor = entity.${hierarchyProperty};
-            int depth = 0;
-            while (cursor != null && depth++ < 100) {
-                if (cursor.equals(self)) {
-                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                            "The '${hierarchyProperty}' reference would create a cycle in the ${name} hierarchy");
-                }
-                ${name}Entity parent = repository.findOne(cursor).orElse(null);
-                if (parent == null) {
-                    break;
-                }
-                cursor = parent.${hierarchyProperty};
-            }
-            if (depth >= 100) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The ${name} hierarchy is implausibly deep - aborting");
-            }
-        }
 #end
     }
 #end

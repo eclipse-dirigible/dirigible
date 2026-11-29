@@ -856,6 +856,13 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   filter; a Tree / Table toggle on the toolbar is remembered per user. Each record offers **Add
   child** (#7724), the create form with the parent preset and locked. The server rejects cycles. A
   self-FK alone does NOT imply a hierarchy - declare it.
+- `tree: true` (on a same-entity `manyToOne`, #7988) - declares a self-reference a **tree edge**
+  WITHOUT the tree-table UI of `hierarchy:` (a task's parent task, a cost centre's parent): the
+  generated repository refuses (400, naming the relation) a create or update whose parent is the row
+  itself or one of its descendants, under row locks, so two concurrent moves cannot close a cycle
+  together. Optional `treeMessage: "..."` replaces the generated refusal. Refused on anything but an
+  optional, non-composition `manyToOne` onto its own entity. The `hierarchy:` edge is a tree already -
+  do not add `tree:` to it.
 - `leafOnly: true` (on a to-one relation) - restricts the picker to LEAF nodes of its hierarchical
   target (childless nodes), depth-indents the options, and the generated REST validation rejects an
   FK to a node with children (e.g. a journal line references an analytical account, never a
@@ -3037,6 +3044,9 @@ generates:
                                    # (409 + the button hides elsewhere). A declared sourceStatus
                                    # IMPLIES this guard against itself - no second invoice from an
                                    # already-invoiced proforma.
+    when: ["active == true"]       # optional guard on the SOURCE's own values (forbidWhen grammar:
+    whenMessage: "Activate the template first"   # ==/!=, ANDed list): 409 + this message, button
+                                   # hidden while false. Combines with fromStatus. Click only.
     sourceStatus: 3                # optional completion hook: the SOURCE's EntityStatus seed id
                                    # after the target is created (e.g. proforma -> INVOICED)
     sourceStatusOnRetire: 2        # optional INVERSE of that hook: where the SOURCE returns when the
@@ -5806,9 +5816,13 @@ to also maintain a `balance` field (= `capacity − sum`) and set a `status` rel
 the status back: the first move into one of its two statuses remembers the status it displaced (a
 hidden `Displaced<Status>` column the generator adds to the parent), and a sum that returns to zero -
 the only allocation deleted, amended to 0, re-parented away - restores it, so the invoice is CONFIRMED
-(or ISSUED, if it was paid from there) again instead of PAID with nothing paid. Only a status the
-roll-up itself set is ever relinquished; a manual void or cancel stays. Declare no `statusWhenEmpty`
-- there is none, the remembered status is always the right one:
+(or ISSUED, if it was paid from there) again instead of PAID with nothing paid. A parent that already
+held `statusWhenPartial` when the sum first moved displaced nothing; at zero its `statusWhenFull` falls
+back to `statusWhenPartial`, so a full status never outlives its sum. Only a status the
+roll-up itself set is ever relinquished; a manual void or cancel stays. Either seed may be left out:
+naming only `statusWhenFull` (or only `statusWhenPartial`) makes the roll-up own just that band, and a
+sum outside it gives the status back as a zero sum does; naming neither is refused. Declare no
+`statusWhenEmpty` - there is none, the remembered status is always the right one:
 ```yaml
 rollups:
   # Invoice.paid = sum of its payment allocations; balance = total − paid; Status -> PAID / PARTIAL.
@@ -6043,7 +6057,7 @@ resolves:
     match: { vehicle: vehicle }             # register property <- record property or PATH (one or more)
     where: { status: ACTIVE }               # optional: constant register filter (one or more, ANDed)
     between: { start: validFrom, end: validTo, value: violationAt }
-    copy: { rate: rate }                    # optional: register field -> record field, on found only
+    copy: { rate: rate }                    # optional: register field -> record field, filled on the write
     outcome: resolution                     # optional string field stamped found/notFound/ambiguous
     found:     { setStatus: IDENTIFIED }
     notFound:  { setStatus: UNRESOLVED }     # both failures share the routing status;
@@ -6155,6 +6169,18 @@ field the record does not already carry a value in - so a price a person typed s
 of the copy applies. Both sides must be plain fields of the same declared type; a relation on either
 side is refused, because the relation the row points at is what `set:` fills.
 
+**The copy happens on the record's own write, and the form shows it before the save.** The record's
+repository runs the lookup when it creates the record (`onCreate`) or updates it (`onUpdate`), after
+the field defaults and BEFORE the calculated fields and the checks: a line created without a price -
+over REST, by an import, from the form - is stored with the list price, its `net` is computed from
+it, a `required: true` price is satisfied by it, and the document total includes it. In the form, a
+copied field that has a `dependsOn` asks the lookup when the Depends-On fires (the record's
+`POST .../<Entity>Controller/resolve`), so the line dialog shows the list price and its totals before
+the save - the Depends-On value (the product's own price, say) is the fallback when no register row
+covers. So keep the `dependsOn` on the price: it is the default where the list has no row. A field
+without a `dependsOn` is filled on the save. A `defaultValue:` on the copied field counts as a value
+the record carries - the lookup never replaces it.
+
 **Semantics worth knowing:**
 - The value copied is **derived**: the register must have exactly ONE to-one relation to the same
   entity as `set:`. Zero or two is an error - name the register's column unambiguously instead. The
@@ -6162,11 +6188,8 @@ side is refused, because the relation the row points at is what `set:` fills.
   (`set: priceListItem` / `from: PriceListItem`): the row carries the value, so the row is what the
   record links to and the resolved value is that row's own key.
 - A record that already carries the relation is skipped, so a manual correction is never overwritten.
-- **A copied value moves a document's totals, but does not re-fire an `-updated` reaction.** The write
-  is targeted, so a header-items master resums itself from it (a copied line price reaches the
-  document total), but a `rollups:` handler over some other relation binds `-updated` and a targeted
-  write publishes none - deliberately, since an automatic write is not a person's edit. When a
-  consumer must observe a copied value, give the record a `phases:` moment and bind `onPhase`.
+- **A copied value is part of the record's create (or update)**: every reaction to that event sees it,
+  and the generated handler afterwards only links the covering row and records the outcome.
 - `between.start` / `between.end` are register date fields, `between.value` the record's date. Either
   bound may be omitted (open-ended = still valid); the end is **inclusive**, and a date-only bound
   covers its whole day.
