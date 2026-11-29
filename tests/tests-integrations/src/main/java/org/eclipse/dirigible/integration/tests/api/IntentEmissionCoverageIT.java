@@ -4665,7 +4665,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // recomputes that former tuple - otherwise it keeps the moved row's contribution forever.
         String ledgerRepository = contentOf("gen/emission/data/ledger/LedgerRepository.java");
         assertTrue(
-                ledgerRepository.contains("groupingPrevious = findById(entity.Id)")
+                ledgerRepository.contains("groupingPrevious = super.findById(entity.Id)")
                         && ledgerRepository.contains("java.util.Objects.equals(groupingPrevious.Person, entity.Person)")
                         && ledgerRepository.contains("java.util.Objects.equals(groupingPrevious.Unit, entity.Unit)"),
                 "an aggregate source must compare EVERY grouping key against the previous row on update");
@@ -5798,7 +5798,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertTrue(myLeaveCalendar.contains("set viewChoice(value) { if (value === 'table') this.goList(); },"),
                 "picking the table in the personal calendar's view group must open the personal list");
         for (String myBrowse : List.of(myLeaveList, myLeaveView)) {
-            assertTrue(myBrowse.contains("<h1 ") && myBrowse.contains("'My ' + T('"),
+            assertTrue(myBrowse.contains("<h1 ") && myBrowse.contains(".defaults.myEntity', 'My {{name}}'"),
                     "a personal browse page leads its action row with its own title");
             assertTrue(myBrowse.contains("x-h-info-page") && myBrowse.contains("defaults.retry"),
                     "a personal browse page reports a failed load as the info page with Retry");
