@@ -200,8 +200,12 @@
     "checks": {
       "deleteReferenced": "This {entity} is referenced by {references} and cannot be deleted",
       "deleteReference": "{count} {label} records",
+      "deleteReference_one": "{count} {label} record",
+      "deleteReference_other": "{count} {label} records",
       "deleteReferencedByOthers": "This {entity} is referenced by other records and cannot be deleted",
       "deleteHasChildren": "This {entity} still has {children} records - delete those first",
+      "deleteHasChildren_one": "This {entity} still has {count} {children} record - delete it first",
+      "deleteHasChildren_other": "This {entity} still has {count} {children} records - delete those first",
       "leafReferenced": "This {entity} is referenced as a leaf by {references} and cannot be given a child",
       "fieldRequired": "The '{label}' property is required",
       "fieldTooLong": "The '{label}' exceeds the maximum length of {length}",

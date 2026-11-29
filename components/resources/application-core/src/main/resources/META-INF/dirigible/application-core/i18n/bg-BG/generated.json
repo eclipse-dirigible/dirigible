@@ -200,8 +200,12 @@
     "checks": {
       "deleteReferenced": "Записът „{entity}“ се използва от {references} и не може да бъде изтрит",
       "deleteReference": "{label}: {count} запис(а)",
+      "deleteReference_one": "{label}: {count} запис",
+      "deleteReference_other": "{label}: {count} записа",
       "deleteReferencedByOthers": "Записът „{entity}“ се използва от други записи и не може да бъде изтрит",
       "deleteHasChildren": "Записът „{entity}“ все още има {children} - първо изтрийте тях",
+      "deleteHasChildren_one": "Записът „{entity}“ все още има {count} запис от {children} - първо изтрийте него",
+      "deleteHasChildren_other": "Записът „{entity}“ все още има {count} записа от {children} - първо изтрийте тях",
       "leafReferenced": "Записът „{entity}“ се използва като краен от {references} и не може да получи подзапис",
       "fieldRequired": "Полето „{label}“ е задължително",
       "fieldTooLong": "Полето „{label}“ надвишава максималната дължина от {length} знака",

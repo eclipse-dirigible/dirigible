@@ -30,6 +30,7 @@ import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.eclipse.dirigible.sdk.db.DeleteRefusals;
 import org.graalvm.polyglot.Context;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.Resource;
@@ -222,7 +223,9 @@ class I18nKeyCoverageIT {
      * dirigible #8775: the refusal sentences every model shares - a required value, a status move, a
      * locked record - are translated once, in the platform catalog a model's own catalog falls back to
      * on the server. Each sentence the SDK defines ships there in every language with the SDK's own
-     * placeholders, and the default language's text is the SDK's, word for word.
+     * placeholders, and the default language's text is the SDK's, word for word. The sentences that
+     * carry a {@code {count}} ship in their plural forms too (dirigible #8777), so no language reads
+     * "record(s)".
      */
     @Test
     void everySharedRefusalSentenceShipsInEveryLanguage() throws ReflectiveOperationException {
@@ -239,6 +242,10 @@ class I18nKeyCoverageIT {
                 }
             }
         }
+        sdk.put(SHARED_REFUSALS + DeleteRefusals.REFERENCE_KEY + "_one", DeleteRefusals.REFERENCE_ONE_TEXT);
+        sdk.put(SHARED_REFUSALS + DeleteRefusals.REFERENCE_KEY + "_other", DeleteRefusals.REFERENCE_TEXT);
+        sdk.put(SHARED_REFUSALS + DeleteRefusals.HAS_CHILDREN_KEY + "_one", DeleteRefusals.HAS_CHILDREN_COUNT_ONE_TEXT);
+        sdk.put(SHARED_REFUSALS + DeleteRefusals.HAS_CHILDREN_KEY + "_other", DeleteRefusals.HAS_CHILDREN_COUNT_TEXT);
         List<String> problems = new ArrayList<>();
         for (String locale : languages()) {
             Map<String, String> catalog = coreCatalog(locale);
