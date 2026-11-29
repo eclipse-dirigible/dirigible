@@ -155,7 +155,7 @@
         <webjars.locator.core.version>0.59</webjars.locator.core.version>
 
         <!-- GraalVM -->
-        <graalvm.version>25.5.5.0.3</graalvm.version>
+        <graalvm.version>25.6.5.1</graalvm.version>
 
         <!-- Commons -->
         <commons.io>2.22.0</commons.io>
@@ -217,7 +217,7 @@
 
         <!-- AWS SDK v2 - the single line every software.amazon.awssdk artifact in the fat jar
              carries, imported as a BOM below so no consumer pins its own. -->
-        <awssdk.version>2.59.7</awssdk.version>
+        <awssdk.version>2.59.8</awssdk.version>
 
         <!-- QLDB -->
         <qldb.driver.version>2.3.1</qldb.driver.version>
