@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Function;
@@ -359,6 +360,31 @@ public class JavaEntityStore implements WriteTransaction {
     public <T> boolean lockForUpdate(Class<T> type, Object id) {
         UnitOfWork unit = requireUnitForLock(type.getName());
         return lock(unit, resolve(type), id, LockModeType.PESSIMISTIC_WRITE);
+    }
+
+    /**
+     * Locks every row of an entity against every other writer until the current unit of work ends - a
+     * {@code SELECT ... FOR UPDATE} over the whole table, in primary-key order so two lockers queue
+     * rather than deadlock. It is the serialization point of a rule that compares a row with ALL the
+     * others (a period register whose windows must not overlap, dirigible #7829): a writer holding it
+     * makes the next writer wait for its commit, and that writer's own read then sees the row. A table
+     * with no rows locks nothing, so two writers of its very first rows are not serialized by it.
+     *
+     * @param <T> the entity type
+     * @param type the entity class
+     * @return how many rows are now locked
+     * @throws IllegalStateException when no unit of work is open on this thread
+     */
+    public <T> int lockAllForUpdate(Class<T> type) {
+        UnitOfWork unit = requireUnitForLock(type.getName());
+        RegisteredEntity meta = resolve(type);
+        unit.session.flush();
+        return unit.session.createQuery("from " + meta.entityName() + " order by " + meta.idField()
+                                                                                         .getName(),
+                Map.class)
+                           .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                           .getResultList()
+                           .size();
     }
 
     /**
@@ -962,6 +988,25 @@ public class JavaEntityStore implements WriteTransaction {
             Long result = query.getSingleResult();
             return result == null ? 0L : result;
         });
+    }
+
+    /**
+     * Count the rows of a GENERATED entity matching a {@link Criteria}, the entity named by its owner
+     * model and its name rather than typed - for a repository whose model cannot compile against the
+     * owner's classes (a {@code notExists} check, dirigible #8623). Inside a unit of work it sees the
+     * unit's own uncommitted rows.
+     *
+     * @param genFolder the owner model's generated folder name
+     * @param entity the entity's name
+     * @param criteria the query criteria
+     * @return the number of matching rows, or empty when no such entity is registered - its model is
+     *         not deployed
+     */
+    public OptionalLong countGenerated(String genFolder, String entity, Criteria criteria) {
+        Optional<RegisteredEntity> meta = entityManager.findGenerated(genFolder, entity);
+        return meta.isPresent() ? OptionalLong.of(count(meta.get()
+                                                            .entityClass(),
+                criteria)) : OptionalLong.empty();
     }
 
     /**

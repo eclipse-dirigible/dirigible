@@ -52,12 +52,12 @@
       options[name] !== undefined && options[name] !== null ? options[name] : match);
   };
 
-  // The generated pages' chrome labels (the template catalog's aria / state / messages / defaults
-  // sections) are minted into every module's own catalog as '<project>:<prefix>.<section>.<path>'.
-  // The platform ships the same sections, in every language it supports, as
-  // 'application-core:generated.<section>.<path>' (i18n/<locale>/generated.json), so a module whose
-  // catalog predates a template key - or was translated before that key existed - still shows it
-  // in the user's language instead of in English. The module's own entry always wins.
+  // The generated pages ask for their chrome labels (the aria / state / messages / defaults
+  // sections) as '<project>:<prefix>.<section>.<path>', but a module's catalog does not carry them
+  // (#8782): the platform ships them once, in every language it supports, as
+  // 'application-core:generated.<section>.<path>' (i18n/<locale>/generated.json), and such a key
+  // resolves there. A module that translates or overrides one in its own catalog keeps its entry -
+  // the module's own entry always wins.
   const GENERATED_KEY = /^([^:]+):[^.:]+\.((?:aria|state|messages|defaults)\..+)$/;
   const generatedKey = (key) => {
     const match = GENERATED_KEY.exec(key);
@@ -87,8 +87,8 @@
         if (this.ready && window.i18next) {
           const strict = Object.assign({ fallbackLng: false }, options);
           if (i18next.exists(key, strict)) return i18next.t(key, options);
-          // A generated page's chrome key the module's own catalog lacks (an older or partial
-          // translation, #7610) resolves against the platform's copy of the template catalog.
+          // A generated page's chrome key the module's own catalog lacks (#7610, #8782) resolves
+          // against the platform's shared chrome catalog.
           const shared = generatedKey(key);
           if (shared && i18next.exists(shared, strict)) return i18next.t(shared, options);
         }
@@ -148,12 +148,17 @@
   // client stamps the same value as Accept-Language, so the labels follow the data and the server's
   // messages (#8632) - the registered catalogs alone cannot tell, since a language's catalogs ship
   // whether or not the instance offers it. Awaiting alpine:init lets every listener register its
-  // store first. A standalone page that does not load the store has only the saved code to go by.
+  // store first. A standalone page that does not load the store has only the saved code to go by,
+  // and stamps it on <html lang> itself, as the store does (#8784): screen readers, hyphenation and
+  // spell-check read the page's language from there.
   const currentLanguage = async () => {
     await alpineStarted;
     const locale = Alpine.store('locale');
     if (!locale) {
-      try { return localStorage.getItem(STORAGE_KEY) || 'en'; } catch (e) { return 'en'; }
+      let code = 'en';
+      try { code = localStorage.getItem(STORAGE_KEY) || 'en'; } catch (e) { /* storage unavailable */ }
+      try { document.documentElement.lang = code; } catch (e) { /* no document */ }
+      return code;
     }
     await locale.settled();
     return locale.value || 'en';
@@ -164,7 +169,9 @@
       const code = await currentLanguage();
       // The default language renders entirely from the baked-in literals - no catalogs needed.
       if (DEFAULT_LOCALE.indexOf(code + '-') === 0) return false;
-      const [data] = await Promise.all([fetchCatalogs(namespaces), loadScript(I18NEXT_WEBJAR)]);
+      // Only the active language's catalogs: the service resolves the 2-letter code to its locale
+      // (bg -> bg-BG) and keys the translations by that locale's id (#8159, #8784).
+      const [data] = await Promise.all([fetchCatalogs(namespaces, code), loadScript(I18NEXT_WEBJAR)]);
       const locales = Array.isArray(data.locales) ? data.locales : [];
       // Resolve the 2-letter platform code against the registered locale ids (en -> en-US).
       const resolved = locales.find(l => l.id === code) || locales.find(l => (l.id || '').indexOf(code + '-') === 0);
@@ -248,5 +255,17 @@
     } catch (e) {
       console.error('i18n: additional catalogs unavailable', e);
     }
+  };
+
+  // Load the catalogs a set of fully-qualified keys ('<namespace>:<path>') live in. For a surface
+  // listing items of modules it does not know - the Inbox's tasks, Monitoring's processes - whose
+  // keys travel with the items; a missing key, or one naming no namespace, is skipped.
+  window.AppI18nAddNamespacesOf = (keys) => {
+    const namespaces = new Set();
+    (keys || []).forEach((key) => {
+      const separator = key ? key.indexOf(':') : -1;
+      if (separator > 0) namespaces.add(key.substring(0, separator));
+    });
+    return namespaces.size ? window.AppI18nAddNamespaces([...namespaces]) : Promise.resolve();
   };
 })();

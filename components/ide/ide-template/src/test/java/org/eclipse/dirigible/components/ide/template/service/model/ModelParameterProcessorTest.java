@@ -232,6 +232,26 @@ class ModelParameterProcessorTest {
     }
 
     /**
+     * #8328: the month and week refusals are catalog entries only in a model with such a field, so
+     * every other model's catalog stays as it was.
+     */
+    @Test
+    void monthAndWeekRefusalsAreCatalogEntriesOnlyWhereAFieldIsAMonthOrAWeek() {
+        Map<String, Object> period = property("Period", "VARCHAR");
+        period.put("widgetType", "MONTH");
+        Map<String, Object> sprint = property("Sprint", "VARCHAR");
+        sprint.put("widgetType", "WEEK");
+        Map<String, Object> catalog =
+                ModelTranslations.checkMessages(model(entity("Timesheet", "Timesheets", property("Id", "INTEGER"), period, sprint)));
+
+        assertEquals("The value of '{label}' is not a month of the form YYYY-MM", catalog.get("fieldMonth"));
+        assertEquals("The value of '{label}' is not a week of the form YYYY-Www", catalog.get("fieldWeek"));
+        Map<String, Object> plain = ModelTranslations.checkMessages(model(entity("Stay", "Stays", property("Id", "INTEGER"))));
+        assertFalse(plain.containsKey("fieldMonth"));
+        assertFalse(plain.containsKey("fieldWeek"));
+    }
+
+    /**
      * #8101 / #8700: a refusing single flag's conflict is the shared {@code fieldSingleTaken} sentence
      * - {@code fieldSingleTakenInScope} for a scoped flag, naming the scope by its relation's label -
      * so the flag and the scope are named by their labels' catalog keys like the other field refusals.
@@ -900,7 +920,10 @@ class ModelParameterProcessorTest {
         assertEquals("### ### ### ##0.00", amount.get("formatPattern"));
     }
 
-    /** A float without an authored pattern shows as many decimals as it stores (#8701). */
+    /**
+     * A float without an authored pattern shows as many decimals as it stores (#8701), the ones past
+     * two only when the value has them (#8878).
+     */
     @Test
     void derivesTheFloatDisplayPatternFromTheScale() {
         Map<String, Object> rate = property("Rate", "DECIMAL");
@@ -911,17 +934,20 @@ class ModelParameterProcessorTest {
         amount.put("dataScale", "2");
         Map<String, Object> whole = property("Whole", "DECIMAL");
         whole.put("dataScale", "0");
+        Map<String, Object> tenths = property("Tenths", "DECIMAL");
+        tenths.put("dataScale", "1");
         Map<String, Object> authored = property("Price", "DECIMAL");
         authored.put("dataScale", "4");
         authored.put("widgetPattern", "#,##0.0");
         Map<String, Object> unscaled = property("Ratio", "DOUBLE");
-        ModelParameterProcessor.process(model(entity("Currency", "Currencies", rate, quantity, amount, whole, authored, unscaled)),
+        ModelParameterProcessor.process(model(entity("Currency", "Currencies", rate, quantity, amount, whole, tenths, authored, unscaled)),
                 parameters());
 
-        assertEquals("### ### ### ##0.000000", rate.get("formatPattern"));
-        assertEquals("### ### ### ##0.000", quantity.get("formatPattern"));
+        assertEquals("### ### ### ##0.00####", rate.get("formatPattern"));
+        assertEquals("### ### ### ##0.00#", quantity.get("formatPattern"));
         assertEquals("### ### ### ##0.00", amount.get("formatPattern"));
         assertEquals("### ### ### ##0", whole.get("formatPattern"));
+        assertEquals("### ### ### ##0.0", tenths.get("formatPattern"));
         assertEquals("#,##0.0", authored.get("formatPattern"));
         assertEquals("### ### ### ##0.00", unscaled.get("formatPattern"));
     }
@@ -1649,13 +1675,60 @@ class ModelParameterProcessorTest {
         assertNull(entity.get("hasNormalize"));
     }
 
+    /**
+     * A tree edge (#7988) hands the repository its refusal through the catalog, the authored message as
+     * the default-language text; the en-US catalog carries it under {@code <Entity>_tree_<Edge>}.
+     */
     @Test
-    void marksAHierarchicalEntityAsNeedingReferenceValidation() {
-        Map<String, Object> entity = entity("Category", "Categories", property("Name", "VARCHAR"));
+    @SuppressWarnings("unchecked")
+    void collectsATreeEdgeWithItsRefusal() {
+        Map<String, Object> parent = property("Parent", "INTEGER");
+        parent.put("treeEdge", "true");
+        parent.put("treeEdgeMessage", "A task cannot sit under itself");
+        Map<String, Object> task = entity("Task", "Tasks", property("Id", "INTEGER"), property("Name", "VARCHAR"), parent);
+        Map<String, Object> model = model(task);
+        Map<String, Object> parameters = parameters();
+        parameters.put("filePath", "projects.model");
+
+        ModelParameterProcessor.process(model, parameters);
+
+        assertEquals(Boolean.TRUE, task.get("hasTreeEdges"));
+        List<Map<String, Object>> edges = (List<Map<String, Object>>) task.get("treeEdges");
+        assertEquals(1, edges.size());
+        assertEquals("Parent", edges.get(0)
+                                    .get("name"));
+        assertEquals("\"bookstore:projects-model.checks.Task_tree_Parent\", \"A task cannot sit under itself\"", edges.get(0)
+                                                                                                                      .get("messageArgsJava"));
+        assertEquals("A task cannot sit under itself", ModelTranslations.checkMessages(model)
+                                                                        .get("Task_tree_Parent"));
+    }
+
+    /**
+     * A {@code hierarchy:} edge is a tree edge even in a model generated before the flag existed: it
+     * keeps the cycle guard its controllers used to carry, now in the repository - and it no longer
+     * needs the controllers' reference validator for it.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aHierarchyEdgeIsATreeEdgeWithoutTheFlag() {
+        Map<String, Object> entity = entity("Category", "Categories", property("Id", "INTEGER"), property("Parent", "INTEGER"));
         entity.put("hierarchyProperty", "Parent");
         ModelParameterProcessor.process(model(entity), parameters());
 
-        assertTrue(Boolean.TRUE.equals(entity.get("hasReferenceValidations")));
+        List<Map<String, Object>> edges = (List<Map<String, Object>>) entity.get("treeEdges");
+        assertEquals(1, edges.size());
+        assertTrue(((String) edges.get(0)
+                                  .get("messageArgsJava")).contains("'Parent' cannot be this Category itself or one of its descendants"));
+        assertNull(entity.get("hasReferenceValidations"));
+    }
+
+    @Test
+    void anEntityWithoutATreeHasNoTreeEdges() {
+        Map<String, Object> entity = entity("Book", "Books", property("Id", "INTEGER"), property("Name", "VARCHAR"));
+        ModelParameterProcessor.process(model(entity), parameters());
+
+        assertEquals(List.of(), entity.get("treeEdges"));
+        assertEquals(Boolean.FALSE, entity.get("hasTreeEdges"));
     }
 
     /**
@@ -2018,7 +2091,7 @@ class ModelParameterProcessorTest {
 
         Map<String, Object> resolved = registerColumn(currency);
         assertEquals(Boolean.TRUE, resolved.get("float"));
-        assertEquals("### ### ### ##0.000000", resolved.get("pattern"));
+        assertEquals("### ### ### ##0.00####", resolved.get("pattern"));
     }
 
     /**
@@ -2286,6 +2359,33 @@ class ModelParameterProcessorTest {
      * @param entities the entities
      * @return the model
      */
+    /**
+     * #8778: a page names the entity a relation references inside one translated sentence ("New
+     * {{name}}"), so every relation carries that entity's catalog key and label - and a target of
+     * another model, whose label this catalog does not carry, its humanized name.
+     */
+    @Test
+    void aRelationCarriesTheLabelOfTheEntityItReferences() {
+        Map<String, Object> local = property("Currency", "INTEGER");
+        local.put("relationshipEntityName", "Currency");
+        Map<String, Object> foreign = property("Country", "INTEGER");
+        foreign.put("relationshipEntityName", "TaxCountry");
+        Map<String, Object> invoice = entity("Invoice", "Invoices", property("Id", "INTEGER"), local, foreign);
+        Map<String, Object> currency = entity("Currency", "Settings", property("Id", "INTEGER"));
+        currency.put("dataName", "BILLING_CURRENCY");
+        currency.put("entityLabel", "Currency's code");
+        Map<String, Object> parameters = parameters();
+        parameters.put("filePath", "billing.model");
+
+        ModelParameterProcessor.process(model(invoice, currency), parameters);
+
+        assertEquals("bookstore:billing-model.t.BILLING_CURRENCY", local.get("relationshipEntityLabelKeyJs"));
+        assertEquals("Currency\\'s code", local.get("relationshipEntityLabelJs"), "the label is escaped for a JS string");
+        assertEquals("bookstore:billing-model.t.TaxCountry", foreign.get("relationshipEntityLabelKeyJs"),
+                "a foreign target's key resolves to nothing, so its fallback shows");
+        assertEquals("Tax Country", foreign.get("relationshipEntityLabelJs"));
+    }
+
     private static Map<String, Object> model(Map<String, Object>... entities) {
         Map<String, Object> model = new LinkedHashMap<>();
         model.put("entities", List.of(entities));
@@ -2544,6 +2644,26 @@ class ModelParameterProcessorTest {
         assertNull(entity.get("hasGatedRollupGuards"));
     }
 
+    /**
+     * A {@code value: null} term (#7984) tests whether the property is set, in every Java shape - the
+     * by-value comparison of a number would render {@code longValue() == nullL}, which does not
+     * compile.
+     */
+    @Test
+    void aNullFilterTermTestsTheRowInHandForPresence() {
+        Map<String, Object> guard = new LinkedHashMap<>();
+        guard.put("parentEntity", "Payment");
+        guard.put("fitField", "PostedTotal");
+        guard.put("filter", List.of(clause("eq", "Storno", "null", null), clause("ne", "Note", "null", null)));
+        Map<String, Object> entity = entity("Entry", "Entries", property("Storno", "INTEGER"), property("Note", "VARCHAR"));
+        entity.put("rollupGuards", List.of(guard));
+
+        ModelParameterProcessor.process(model(entity), javaParameters());
+
+        assertEquals(".eq(\"Storno\", null).ne(\"Note\", null)", guard.get("filterChain"));
+        assertEquals("(entity.Storno == null) && (entity.Note != null)", guard.get("incomingMatch"));
+    }
+
     private static Map<String, Object> clause(String op, String property, String kind, String text) {
         Map<String, Object> value = new LinkedHashMap<>();
         value.put("kind", kind);
@@ -2560,6 +2680,22 @@ class ModelParameterProcessorTest {
         parameters.put("projectName", "bookstore");
         parameters.put("genFolderName", "sales-order");
         return parameters;
+    }
+
+    /**
+     * #8784: a page names an entity by its menu label inside a single-quoted JavaScript string, so the
+     * label arrives escaped for one; an entity without a menu label gets none.
+     */
+    @Test
+    void theMenuLabelIsEscapedForAJavaScriptString() {
+        Map<String, Object> report = entity("SalesByOwner", "Reports");
+        report.put("menuLabel", "Owner's sales");
+        Map<String, Object> plain = entity("Customer", "Customers");
+
+        ModelParameterProcessor.process(model(report, plain), parameters());
+
+        assertEquals("Owner\\'s sales", report.get("menuLabelJs"));
+        assertNull(plain.get("menuLabelJs"));
     }
 
     /** The condition over the lines (#7560) renders against the loop's `item`, a decimal by value. */
@@ -2637,6 +2773,26 @@ class ModelParameterProcessorTest {
         assertEquals("No limit", texts.get("MEMBER_MAX_LOANS_empty"));
         assertTrue(texts.containsKey("MEMBER_NICKNAME"));
         assertFalse(texts.containsKey("MEMBER_NICKNAME_empty"), "no _empty entry for a property without emptyText");
+    }
+
+    /**
+     * The notify blocks' texts the intent writes onto the model land in the catalog's {@code mail}
+     * section as they are nested (#8787), so a language catalog translates a mail under the key its
+     * generated sender resolves; a model without them gets no section.
+     */
+    @Test
+    void theMailTextsSeedTheCatalogsMailSection() {
+        Map<String, Object> mailTexts = Map.of("transitions", Map.of("VoidInvoice", Map.of("subject", "Invoice {number} was voided")));
+        Map<String, Object> model = model(entity("Invoice", "Invoices", property("Id", "INTEGER")));
+        model.put("mailTexts", mailTexts);
+        Map<String, Object> catalog = new LinkedHashMap<>();
+
+        ModelTranslations.fillEntityCatalog(model, catalog);
+
+        assertEquals(mailTexts, catalog.get("mail"));
+        Map<String, Object> plain = new LinkedHashMap<>();
+        ModelTranslations.fillEntityCatalog(model(entity("Invoice", "Invoices", property("Id", "INTEGER"))), plain);
+        assertFalse(plain.containsKey("mail"));
     }
 
     /**

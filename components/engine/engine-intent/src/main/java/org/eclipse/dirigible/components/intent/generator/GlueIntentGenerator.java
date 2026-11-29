@@ -28,6 +28,7 @@ import org.eclipse.dirigible.components.intent.generator.edm.CrossModelSupport;
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.EscalateIntent;
 import org.eclipse.dirigible.components.intent.model.FieldIntent;
+import org.eclipse.dirigible.components.intent.model.FormIntent;
 import org.eclipse.dirigible.components.intent.model.GenerateChildIntent;
 import org.eclipse.dirigible.components.intent.model.GeneratesIntent;
 import org.eclipse.dirigible.components.intent.model.GeneratesItemsIntent;
@@ -50,6 +51,7 @@ import org.eclipse.dirigible.components.intent.model.RollupIntent;
 import org.eclipse.dirigible.components.intent.model.ScheduleConditionIntent;
 import org.eclipse.dirigible.components.intent.model.ScheduleIntent;
 import org.eclipse.dirigible.components.intent.model.SettlementIntent;
+import org.eclipse.dirigible.components.intent.model.StepIntent;
 import org.eclipse.dirigible.components.intent.model.UniqueKeyIntent;
 import org.eclipse.dirigible.components.intent.model.UsesIntent;
 import org.eclipse.dirigible.components.intent.parser.IntentValidationException;
@@ -143,8 +145,10 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         List<Map<String, Object>> postings = buildPostings(model, byName, compositionParents, settings, context);
         List<Map<String, Object>> postingReopens = buildPostingReopens(postings);
         List<Map<String, Object>> posts = buildPosts(model, byName, compositionParents);
+        List<Map<String, Object>> postReopens = buildPostReopens(posts);
+        List<Map<String, Object>> periodReopenNotices = buildPeriodReopenNotices(model, compositionParents);
         List<Map<String, Object>> aggregates = buildAggregates(model, byName, compositionParents);
-        List<Map<String, Object>> resolves = buildResolves(model, byName, compositionParents, settings, context);
+        List<Map<String, Object>> resolves = buildResolves(model, byName, compositionParents, settings, context, true);
         List<Map<String, Object>> printFeeders = PrintFeederSupport.buildPrintFeeders(model, byName, compositionParents, settings, context);
         List<Map<String, Object>> snapshots =
                 SnapshotSupport.buildSnapshots(model, byName, compositionParents, crossModelLookup(model, context));
@@ -156,7 +160,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 && inboundMessages.isEmpty() && inboundFiles.isEmpty() && imports.isEmpty() && captures.isEmpty() && outbound.isEmpty()
                 && exports.isEmpty() && stepEvents.isEmpty() && rollups.isEmpty() && expansions.isEmpty() && settlements.isEmpty()
                 && generates.isEmpty() && transitions.isEmpty() && printFeeders.isEmpty() && postings.isEmpty() && snapshots.isEmpty()
-                && numbering.isEmpty() && posts.isEmpty() && aggregates.isEmpty() && sends.isEmpty() && resolves.isEmpty()) {
+                && numbering.isEmpty() && posts.isEmpty() && aggregates.isEmpty() && sends.isEmpty() && resolves.isEmpty()
+                && periodReopenNotices.isEmpty()) {
             // No process glue for this intent - any stale .glue is removed by the post-pass scrub.
             return;
         }
@@ -223,6 +228,14 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         glue.put("postings", postings);
         glue.put("postingReopens", postingReopens);
         glue.put("posts", posts);
+        // The posts: sweeps (#8772) and the register relays (#8755) are emitted only when used, so
+        // every other intent's descriptor stays byte-identical.
+        if (!postReopens.isEmpty()) {
+            glue.put("postReopens", postReopens);
+        }
+        if (!periodReopenNotices.isEmpty()) {
+            glue.put("periodReopenNotices", periodReopenNotices);
+        }
         glue.put("aggregates", aggregates);
         glue.put("resolves", resolves);
         glue.put("printFeeders", printFeeders);
@@ -277,6 +290,12 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             // Per to-one relation: enough to build the target controller URL so the task form can resolve
             // each FK to a display name (the form falls back to the raw id when a URL is missing).
             trigger.put("relationLinks", buildRelationLinks(byName.get(entity), model, byName, compositionParents, context));
+            // Per lines table a task form of this process shows (forms[].items, #7907): the controller the
+            // form lists the record's lines from. Absent when no form shows one.
+            List<Map<String, Object>> itemLinks = buildItemLinks(process, entity, model, compositionParents);
+            if (!itemLinks.isEmpty()) {
+                trigger.put("itemLinks", itemLinks);
+            }
             // What a task of this process is ABOUT, wherever it is listed away from its own
             // application: the property names the reader resolves live against the record (#7077).
             trigger.put("subjectFields", TaskSubjectSupport.subjectFields(byName.get(entity)));
@@ -548,6 +567,40 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
+     * One link per composition child a {@code userTask} form of the process lists as its {@code items:}
+     * (issue #7907): the child and its perspective, from which the events template assembles the
+     * child's controller URL - the task form lists the record's lines through it, filtered on the
+     * line's master key. Only a form bound to the trigger entity counts (the parser refuses any other).
+     */
+    private static List<Map<String, Object>> buildItemLinks(ProcessIntent process, String entity, IntentModel model,
+            Map<String, String> compositionParents) {
+        Set<String> taskForms = new LinkedHashSet<>();
+        for (StepIntent step : process.getSteps()) {
+            if ("userTask".equals(step.getKind()) && step.getArgs() != null && step.getArgs()
+                                                                                   .get("form") != null) {
+                taskForms.add(String.valueOf(step.getArgs()
+                                                 .get("form")));
+            }
+        }
+        Set<String> children = new LinkedHashSet<>();
+        for (FormIntent form : model.getForms()) {
+            if (taskForms.contains(form.getName()) && entity.equals(form.getForEntity()) && form.getItems() != null && form.getItems()
+                                                                                                                           .getEntity() != null) {
+                children.add(form.getItems()
+                                 .getEntity());
+            }
+        }
+        List<Map<String, Object>> links = new ArrayList<>();
+        for (String child : children) {
+            Map<String, Object> link = new LinkedHashMap<>();
+            link.put("entity", child);
+            link.put("perspective", IntentEntities.resolvePerspective(child, compositionParents, model));
+            links.add(link);
+        }
+        return links;
+    }
+
+    /**
      * When the trigger entity has a {@code personal: true} owner relation, the listener also seeds the
      * {@code __personalUser} process variable - the identity value (login username) of the record's
      * owner - so user tasks with {@code assignee: personal} land in exactly that person's Inbox. Emits
@@ -639,7 +692,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                         LoggedValue.of(notification.getName()));
                 continue;
             }
-            NotificationSupport.Plan plan = NotificationSupport.plan(notification, byName.get(entity), byName, compositionParents, lookup);
+            NotificationSupport.Plan plan = NotificationSupport.plan(notification, byName.get(entity), null, byName, compositionParents,
+                    lookup, mailTextsKey(model, context, NotifySupport.MAIL_NOTIFICATIONS, notification.getName()));
             if (plan == null) {
                 reportDroppedGlue(context,
                         "Notification [" + notification.getName() + "] recipient [" + notification.getTo() + "]"
@@ -656,6 +710,11 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                     compositionParents, context, "Notification [" + notification.getName() + "]");
             if (reportAttachment == null && NotifySupport.attachesReport(notification)) {
                 continue; // asked for the report but it cannot be scoped - reported above
+            }
+            NotifySupport.Language messageLanguage = messageLanguage(notification, byName.get(entity), model, byName, compositionParents,
+                    context, "Notification [" + notification.getName() + "]");
+            if (messageLanguage == null) {
+                continue; // a languageFrom that does not resolve - reported above
             }
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("name", notification.getName());
@@ -674,7 +733,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             entry.put("subjectExpression", plan.subjectExpression());
             entry.put("bodyExpression", plan.bodyExpression());
             putHtmlExpression(entry, "htmlExpression", plan);
-            entry.putAll(NotifySupport.attachmentFields(attachment, reportAttachment));
+            entry.putAll(NotifySupport.attachmentFields(attachment, reportAttachment, messageLanguage));
             entry.putAll(NotifySupport.deepLinkFields(plan, byName.get(entity)));
             entry.putAll(NotifySupport.outcomeFields(notification, byName.get(entity), compositionParents,
                     IntentEntities.settingEntities(byName.values())));
@@ -708,6 +767,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             boolean crossModelParent = via != null && via.getModel() != null && !via.getModel()
                                                                                     .isBlank();
             CrossModelSupport.TargetInfo parentTarget = null;
+            CrossModelSupport.TargetInfo childTarget = null;
             String childPerspective = null;
             String childProject = "";
             String parentEntity = null;
@@ -718,7 +778,6 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 if (uses == null || localParent == null) {
                     continue; // parser already reported the undeclared alias / non-local parent
                 }
-                CrossModelSupport.TargetInfo childTarget;
                 try {
                     childTarget = CrossModelSupport.resolve(context, uses, rollup.getEntity());
                 } catch (IntentValidationException ex) {
@@ -863,6 +922,10 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             boolean withStatus = withCapacity && rollup.getStatus() != null && !rollup.getStatus()
                                                                                       .isBlank();
             base.put("statusField", withStatus ? IntentNaming.pascalCase(rollup.getStatus()) : "");
+            if (sum) {
+                putIntegralRollupTypes(base, rollup, child, childTarget, crossModelChild ? byName.get(rollup.getParent()) : parent,
+                        parentTarget, withCapacity);
+            }
             base.put("statusWhenFull", withStatus && rollup.getStatusWhenFull() != null ? rollup.getStatusWhenFull()
                                                                                                 .toString()
                     : "");
@@ -921,6 +984,56 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             }
         }
         return rollups;
+    }
+
+    /**
+     * Names the Java class of every INTEGRAL column a sum roll-up reads or writes (#7944) - the summed
+     * child field ({@code sumFieldType}), the parent total ({@code countFieldType}), its capacity
+     * ({@code capacityFieldType}) and balance ({@code balanceFieldType}). The emitter computes in
+     * {@code BigDecimal}, converting an integral read on the way in and narrowing an integral write on
+     * the way out; a key is put only for an integral column, so a decimal roll-up's descriptor and
+     * emitted handler stay byte-identical. A cross-model column is typed from its owner's model, and
+     * one that model does not type is left as the {@code BigDecimal} it always was taken for.
+     *
+     * @param base the roll-up descriptor
+     * @param rollup the roll-up
+     * @param child the local child, or null for a cross-model one
+     * @param childTarget the resolved cross-model child, or null for a local one
+     * @param parent the local parent, or null for a cross-model one
+     * @param parentTarget the resolved cross-model parent, or null for a local one
+     * @param withCapacity whether the capacity and balance are emitted at all
+     */
+    private static void putIntegralRollupTypes(Map<String, Object> base, RollupIntent rollup, EntityIntent child,
+            CrossModelSupport.TargetInfo childTarget, EntityIntent parent, CrossModelSupport.TargetInfo parentTarget,
+            boolean withCapacity) {
+        putIntegralType(base, "sumFieldType", child, childTarget, rollup.getOf());
+        putIntegralType(base, "countFieldType", parent, parentTarget, rollup.getField());
+        if (withCapacity) {
+            putIntegralType(base, "capacityFieldType", parent, parentTarget, rollup.getCapacity());
+            putIntegralType(base, "balanceFieldType", parent, parentTarget, rollup.getBalance());
+        }
+    }
+
+    /**
+     * Puts {@code key} when the named column of the local entity or the cross-model target is integral.
+     */
+    private static void putIntegralType(Map<String, Object> base, String key, EntityIntent local, CrossModelSupport.TargetInfo foreign,
+            String field) {
+        if (field == null || field.isBlank()) {
+            return;
+        }
+        String sqlType = null;
+        if (local != null) {
+            FieldIntent resolved = fieldOf(local, field);
+            sqlType = resolved == null ? null : IntentEntities.sqlType(resolved.getType());
+        } else if (foreign != null && foreign.propertyTypes() != null) {
+            sqlType = foreign.propertyTypes()
+                             .get(IntentNaming.pascalCase(field));
+        }
+        String javaClass = IntentEntities.integralJavaClass(sqlType);
+        if (!javaClass.isEmpty()) {
+            base.put(key, javaClass);
+        }
     }
 
     /**
@@ -1031,6 +1144,10 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             e.put("invoiceTotal", IntentNaming.pascalCase(s.getTotal()));
             e.put("invoiceStatus", s.getStatus() == null ? "" : IntentNaming.pascalCase(s.getStatus()));
             e.put("payableCondition", payableCondition(s.getPayableStatuses()));
+            // The invoice's own "-updated" topic, which the repository publishes under the RAW
+            // perspective: a total raised by a derived write after the invoice became payable is
+            // settled from the money already on account (#8489).
+            e.put("invoiceTopic", context.getProjectName() + "-" + e.get("invoicePerspective") + "-" + s.getInvoice());
             // junction (this project)
             e.put("junctionEntity", s.getJunction());
             e.put("junctionPerspective", IntentEntities.resolvePerspective(s.getJunction(), compositionParents, model));
@@ -1258,13 +1375,15 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             e.put("eventOnly", !g.hasButton());
             putGeneratesEvent(g, e, fromPk, source, context);
             putWithdrawnSource(g, e, model, source, sourceInfo);
-            putSupersededTarget(g, e, model, crossModel ? null : byName.get(g.getTo()), context);
+            putSupersededTarget(g, e, model, crossModel ? null : byName.get(g.getTo()), target, context);
             // Cross-model source: the gen folder and the project that owns the source's topics/views.
             e.put("crossModelSource", crossModelSource);
             e.put("fromModel", crossModelSource ? g.getFromUses() : "");
             e.put("fromProject", crossModelSource ? fromUses.resolveProject() : "");
             e.put("toEntity", g.getTo());
             e.put("toModel", crossModel ? g.getUses() : "");
+            // The project publishing a cross-model target's topics - the one its reopen listens on (#7954).
+            e.put("toProject", crossModel ? uses.resolveProject() : "");
             e.put("toPerspective", toPerspective);
             e.put("toPk", toPk);
             // The role gate of the click (issue #7913): run() changes the source (its sourceStatus flip, a
@@ -1333,6 +1452,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             e.put("guardStatusExpr", guard == null ? "" : guard.expression());
             e.put("guardStatusText", guard == null ? "" : guard.text(g.getFrom()));
             e.put("guardStatuses", guard == null ? "" : guard.statuses());
+            putWhenGuard(g, e, source, byName);
             e.put("sourceStatusProperty", sourceStatusProperty);
             e.put("sourceStatusValue",
                     g.getSourceStatus() == null || sourceStatusProperty.isEmpty() ? "" : String.valueOf(g.getSourceStatus()));
@@ -1420,6 +1540,18 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 // nothing and therefore runs the query this always ran.
                 e.put("itemCriteria", ScheduleSupport.conditions(items.getWhere()));
                 e.put("itemRefuse", items.hasWhere() && items.hasRefuse() ? items.getRefuse() : "");
+                // The mark each consumed source row receives (issue #7956): the template writes the created
+                // target's key into it in the run's unit and selects only the rows still unmarked. A
+                // cross-model source's item is read off the owner .model, where the parser could not look.
+                String itemBackLink = items.hasBackLink() ? IntentNaming.pascalCase(items.getBackLink()) : "";
+                if (!itemBackLink.isEmpty() && itemSource != null && itemSource.propertyNames() != null && !itemSource.propertyNames()
+                                                                                                                      .contains(
+                                                                                                                              itemBackLink)) {
+                    throw new org.eclipse.dirigible.components.intent.parser.IntentValidationException(
+                            List.of("generates [" + g.getName() + "] items backLink [" + items.getBackLink() + "] is not a property of ["
+                                    + items.getFrom() + "], which belongs to model [" + g.getFromUses() + "]"));
+                }
+                e.put("itemBackLink", itemBackLink);
             } else if (hasItemLines) {
                 // The synthetic lines write into the TARGET document's composition line-items child,
                 // resolved automatically (never named in the intent): same-model from this model,
@@ -1458,6 +1590,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 e.put("itemFieldAssignments", new ArrayList<>());
                 e.put("itemWhere", "");
                 e.put("itemRefuse", "");
+                e.put("itemBackLink", "");
                 // Cell expressions are written over the SOURCE record, so the known-property set comes
                 // from wherever the source is defined - locally, or the owner .model for a cross-model
                 // source (an unresolved owner yields an empty set, i.e. no local name check).
@@ -1476,6 +1609,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 e.put("itemLines", new ArrayList<>());
                 e.put("itemWhere", "");
                 e.put("itemRefuse", "");
+                e.put("itemBackLink", "");
             }
             putRefusalNames(g, e, model, context, projectName, crossModelSource, crossModel);
             if (g.readsReport()) {
@@ -1538,6 +1672,33 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
+     * The fully qualified catalog key of one notify block's texts (#8787) -
+     * {@code <project>:<model>-model.mail.<site>.<names>} - which the generated code resolves its
+     * subject, body and marked-up alternative under, in the language the mail is delivered in.
+     */
+    private static String mailTextsKey(IntentModel model, IntentGenerationContext context, String site, String... names) {
+        String contextProject = context == null ? null : context.getProjectName();
+        String projectName = contextProject != null && !contextProject.isBlank() ? contextProject : model.getName();
+        return refusalCatalog(model, context, projectName) + "." + NotifySupport.mailTextsPath(site, names);
+    }
+
+    /**
+     * The language a notify block is delivered in (#8787), or {@code null} - the drop reported - when
+     * the {@code languageFrom:} of a block without an attachment does not resolve: a mail must not go
+     * out in a language its author did not choose. A block with an attachment is delivered in the
+     * attachment's language, which the attachment resolves and reports itself.
+     */
+    private static NotifySupport.Language messageLanguage(NotificationIntent notify, EntityIntent entity, IntentModel model,
+            Map<String, EntityIntent> byName, Map<String, String> compositionParents, IntentGenerationContext context, String subject) {
+        try {
+            return NotifySupport.messageLanguage(notify, entity, byName, compositionParents, crossModelLookup(model, context));
+        } catch (IllegalArgumentException ex) {
+            reportDroppedGlue(context, subject + " " + ex.getMessage() + " - the mail was NOT generated");
+            return null;
+        }
+    }
+
+    /**
      * The model's base name: {@link IntentNaming#baseName} where a context carries the model, else its
      * own name.
      */
@@ -1547,6 +1708,25 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         }
         return model.getName() == null || model.getName()
                                                .isBlank() ? "intent" : model.getName();
+    }
+
+    /**
+     * The guard of a create-from on the source's own values (issue #7992), onto its glue entry: the
+     * {@code when:} terms re-owned onto the {@code source} local the click reads under its row lock,
+     * and the authored refusal. Emitted only where the parser admits the guard - a local source and a
+     * button to click - so a {@code .glue} written before the keys existed renders exactly the
+     * create-from it always had.
+     *
+     * @param g the create-from
+     * @param e the glue entry being built
+     * @param source the source entity, {@code null} for a cross-model one
+     * @param byName the local entities by name
+     */
+    private static void putWhenGuard(GeneratesIntent g, Map<String, Object> e, EntityIntent source, Map<String, EntityIntent> byName) {
+        List<Map<String, Object>> terms = g.hasWhen() && g.hasButton() ? GeneratesGuardSupport.whenTerms(g, source, byName) : null;
+        e.put("hasWhenGuard", terms != null);
+        e.put("whenGuardTerms", terms == null ? new ArrayList<>() : terms);
+        e.put("whenMessage", terms == null ? "" : g.getWhenMessage());
     }
 
     /**
@@ -1828,11 +2008,14 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * say it is deliberate - two vocabularies for "this row no longer counts" could only drift.
      *
      * <p>
-     * Nothing is emitted when the create-from appends (there is no guard to make state-aware), when the
-     * target carries no lifecycle at all (there is no state to read), or for a cross-model target,
-     * whose seeds live in its owner model so no classification is resolvable here. A target that DOES
-     * carry a lifecycle whose nomenclature nobody classified gets the warning - that combination is the
-     * silent one, where the guard looks state-aware and is not.
+     * Nothing is emitted when the create-from appends (there is no guard to make state-aware) or when
+     * the target carries no lifecycle at all (there is no state to read). A cross-model target's seeds
+     * live in its owner model, which publishes their classification on the status property of its
+     * {@code .model} ({@code statusStages}, #8243) - read here exactly as the local one is (#7954). A
+     * target that DOES carry a lifecycle whose nomenclature nobody classified gets the warning - that
+     * combination is the silent one, where the guard looks state-aware and is not - and a reopen of a
+     * cross-model target that cannot be recognised as retired is refused, the parser having had no
+     * owner model to refuse it against.
      *
      * <p>
      * The SAME resolution also drives the declared reopen (issue #6868), which reads the classification
@@ -1845,10 +2028,12 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * @param e the glue entry being built
      * @param model the model being generated
      * @param target the local target entity, {@code null} for a cross-model target
+     * @param crossModelTarget the cross-model target as its owner's {@code .model} describes it,
+     *        {@code null} for a local one
      * @param context the generation context collecting the warnings, may be {@code null}
      */
     private static void putSupersededTarget(GeneratesIntent g, Map<String, Object> e, IntentModel model, EntityIntent target,
-            IntentGenerationContext context) {
+            CrossModelSupport.TargetInfo crossModelTarget, IntentGenerationContext context) {
         e.put("hasRetiredStatus", false);
         e.put("retiredStatusProperty", "");
         e.put("retiredStatusCondition", "");
@@ -1871,22 +2056,50 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         if (!guarded && !g.hasReopen()) {
             return; // a plain button create-from: no guard to make stage-aware, no reopen to emit
         }
-        RelationIntent status = LifecycleStages.statusRelation(target);
-        if (status == null || status.getTo() == null) {
-            return;
+        String property;
+        String nomenclature;
+        Map<String, List<Integer>> stages;
+        if (crossModelTarget != null) {
+            property = crossModelTarget.statusProperty();
+            if (property == null) {
+                if (g.hasReopen()) {
+                    throw new org.eclipse.dirigible.components.intent.parser.IntentValidationException(List.of("generates [" + g.getName()
+                            + "] declares sourceStatusOnRetire but its cross-model target [" + g.getTo() + "] (model [" + g.getUses()
+                            + "]) declares no function: EntityStatus relation in its owner's .model - it can never be"
+                            + " retired, so the reopen could never fire"));
+                }
+                return;
+            }
+            // The owner's nomenclature, in the `model:Entity` form a cross-model reference is written in.
+            nomenclature = g.getUses() + ":" + crossModelTarget.propertyRelations()
+                                                               .getOrDefault(property, property);
+            stages = crossModelTarget.statusStages();
+        } else {
+            RelationIntent status = LifecycleStages.statusRelation(target);
+            if (status == null || status.getTo() == null) {
+                return;
+            }
+            property = IntentNaming.pascalCase(status.getName());
+            nomenclature = status.getTo();
+            stages = status.isCrossModel() ? Map.of() : LifecycleStages.stagesOf(model, status.getTo());
         }
-        Map<String, List<Integer>> stages = status.isCrossModel() ? Map.of() : LifecycleStages.stagesOf(model, status.getTo());
         List<Integer> retired = new ArrayList<>(stages.getOrDefault(LifecycleStages.CANCELLED, List.of()));
         retired.addAll(stages.getOrDefault(LifecycleStages.VOID, List.of()));
+        if (retired.isEmpty() && crossModelTarget != null && g.hasReopen()) {
+            throw new org.eclipse.dirigible.components.intent.parser.IntentValidationException(
+                    List.of("generates [" + g.getName() + "] declares sourceStatusOnRetire but no seed row of [" + nomenclature
+                            + "] is classified `stage: cancelled` or `stage: void` - that classification is what makes a [" + g.getTo()
+                            + "] retired; classify those seed rows with `stage:` in model [" + g.getUses() + "] and generate it first"));
+        }
         if (retired.isEmpty()) {
             String warning = "generates [" + g.getName() + "] " + (guarded ? "is event-driven" : "declares sourceStatusOnRetire")
-                    + " and its target [" + g.getTo() + "] carries a lifecycle status [" + status.getName() + "], but no seed row of ["
-                    + status.getTo() + "] is classified with `stage:` - "
+                    + " and its target [" + g.getTo() + "] carries a lifecycle status [" + property + "], but no seed row of ["
+                    + nomenclature + "] is classified with `stage:` - "
                     + (guarded
                             ? "the at-most-once guard can only ask whether a [" + g.getTo()
                                     + "] exists, so a cancelled or voided one blocks its replacement forever."
                             : "nothing here can tell a retired [" + g.getTo() + "] from a live one, so the source is never returned.")
-                    + " Classify the seed rows of [" + status.getTo()
+                    + " Classify the seed rows of [" + nomenclature
                     + "] with `stage:` (draft/live/cancelled/void) so a retired target can be superseded.";
             LOGGER.warn(LoggedValue.of(warning));
             if (context != null) {
@@ -1894,7 +2107,6 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             }
             return;
         }
-        String property = IntentNaming.pascalCase(status.getName());
         e.put("hasRetiredStatus", guarded);
         e.put("retiredStatusProperty", property);
         // Rendered against the template's loop variable: a retired candidate is stepped over, the first
@@ -2021,49 +2233,62 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             if (field == null || field.isBlank()) {
                 continue; // parser already reported it
             }
-            String prop = IntentNaming.pascalCase(field);
-            String type;
-            // The input's label and its catalog key, the ones a missing required input is refused with
-            // (dirigible #8646). A cross-model target's labels are in its own model's catalog, which this
-            // one cannot name: the input is named by its humanized name.
-            String label = IntentNaming.humanize(field);
-            String labelKey = "";
             if (target != null) {
-                FieldIntent targetField = fieldNamed(target, field);
-                RelationIntent relation = targetField == null ? toOneRelation(target, field) : null;
-                if (targetField == null && relation == null) {
-                    continue; // parser already reported it
+                Map<String, Object> entry = localPromptField(p, target, catalog);
+                if (entry != null) {
+                    out.add(entry);
                 }
-                type = targetField == null ? "relation" : targetField.getType();
-                String authored = targetField != null ? targetField.getLabel() : relation.getLabel();
-                if (authored != null && !authored.isBlank()) {
-                    label = authored.trim();
-                }
-                labelKey = catalog + ".t." + IntentNaming.upperSnake(target.getName()) + "_"
-                        + IntentNaming.upperSnake(targetField != null ? targetField.getName() : relation.getName());
-            } else {
-                type = crossModelPromptType(g, field, prop, crossModelTarget, problems);
-                if (type == null) {
-                    continue;
-                }
-                if (p.hasDefault() && source != null) {
-                    checkCrossModelPromptDefault(g, p, prop, type, crossModelTarget, source, problems);
-                }
+                continue;
             }
-            Map<String, Object> entry = new LinkedHashMap<>();
-            entry.put("prop", prop);
-            entry.put("required", p.isRequired());
-            // The conversion of the posted value to the field's type, as a reading (issue #7425).
-            entry.put("reading", Readings.convert(type));
-            entry.put("defaultProp", p.hasDefault() ? IntentNaming.pascalCase(p.getDefaultFrom()) : "");
-            entry.put("label", label);
-            entry.put("labelKey", labelKey);
-            out.add(entry);
+            String prop = IntentNaming.pascalCase(field);
+            String type = crossModelPromptType(g, field, prop, crossModelTarget, problems);
+            if (type == null) {
+                continue;
+            }
+            if (p.hasDefault() && source != null) {
+                checkCrossModelPromptDefault(g, p, prop, type, crossModelTarget, source, problems);
+            }
+            // A cross-model target's labels are in its own model's catalog, which this one cannot name:
+            // the input is named by its humanized name.
+            out.add(promptField(p, prop, type, IntentNaming.humanize(field), ""));
         }
         if (!problems.isEmpty()) {
             throw new org.eclipse.dirigible.components.intent.parser.IntentValidationException(problems);
         }
         return out;
+    }
+
+    /**
+     * One prompted property of an entity this model declares - a create-from's local target, or the
+     * record a transition moves (#7909) - or {@code null} when it names neither a field nor a to-one
+     * relation (the parser already reported it). Its label and catalog key are the ones a missing
+     * required input is refused with (dirigible #8646).
+     */
+    private static Map<String, Object> localPromptField(org.eclipse.dirigible.components.intent.model.PromptFieldIntent p,
+            EntityIntent entity, String catalog) {
+        FieldIntent field = fieldNamed(entity, p.getField());
+        RelationIntent relation = field == null ? toOneRelation(entity, p.getField()) : null;
+        if (field == null && relation == null) {
+            return null;
+        }
+        String authored = field != null ? field.getLabel() : relation.getLabel();
+        String label = authored != null && !authored.isBlank() ? authored.trim() : IntentNaming.humanize(p.getField());
+        String labelKey = catalog + ".t." + IntentNaming.upperSnake(entity.getName()) + "_"
+                + IntentNaming.upperSnake(field != null ? field.getName() : relation.getName());
+        return promptField(p, IntentNaming.pascalCase(p.getField()), field == null ? "relation" : field.getType(), label, labelKey);
+    }
+
+    private static Map<String, Object> promptField(org.eclipse.dirigible.components.intent.model.PromptFieldIntent p, String prop,
+            String type, String label, String labelKey) {
+        Map<String, Object> entry = new LinkedHashMap<>();
+        entry.put("prop", prop);
+        entry.put("required", p.isRequired());
+        // The conversion of the posted value to the field's type, as a reading (issue #7425).
+        entry.put("reading", Readings.convert(type));
+        entry.put("defaultProp", p.hasDefault() ? IntentNaming.pascalCase(p.getDefaultFrom()) : "");
+        entry.put("label", label);
+        entry.put("labelKey", labelKey);
+        return entry;
     }
 
     /**
@@ -2192,7 +2417,21 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             // resolved against the transitioned record - the same notify block a schedule or a
             // process step authors. Fail-soft in the generated controller: the flip is the contract.
             e.putAll(notifyFields(t.getNotify(), entity, model, byName, compositionParents, context,
-                    "Transition [" + t.getName() + "] notify"));
+                    "Transition [" + t.getName() + "] notify", mailTextsKey(model, context, NotifySupport.MAIL_TRANSITIONS, t.getName())));
+            if (t.hasPrompt()) {
+                // The record's own inputs (#7909), written with the status: converted and refused exactly as
+                // a create-from's prompt is, in the model catalog's language.
+                String catalog = refusalCatalog(model, context, projectName);
+                List<Map<String, Object>> prompted = new ArrayList<>();
+                for (org.eclipse.dirigible.components.intent.model.PromptFieldIntent p : t.getPrompt()) {
+                    Map<String, Object> field = p.getField() == null ? null : localPromptField(p, entity, catalog);
+                    if (field != null) {
+                        prompted.add(field);
+                    }
+                }
+                e.put("promptFields", prompted);
+                e.put("refusalCatalog", catalog);
+            }
             if (t.stampsNumber()) {
                 // The move issues the document (#8493): its stampOn: issue number is drawn and written
                 // with the status, as the NumberStamp delegate draws it at a process's issue step.
@@ -2217,7 +2456,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * dropped rather than mailing garbage).
      */
     private static Map<String, Object> notifyFields(NotificationIntent notify, EntityIntent entity, IntentModel model,
-            Map<String, EntityIntent> byName, Map<String, String> compositionParents, IntentGenerationContext context, String subject) {
+            Map<String, EntityIntent> byName, Map<String, String> compositionParents, IntentGenerationContext context, String subject,
+            String messageKey) {
         Map<String, Object> fields = new LinkedHashMap<>();
         // A fan-out sends one message PER ROW of a related entity, so every path - recipient,
         // placeholders, attached document - resolves against the ROW rather than the record the block
@@ -2237,7 +2477,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         boolean dropped = fanOutRequested && fanOut == null;
         NotificationSupport.Plan plan = notify == null || dropped ? null
                 : NotificationSupport.plan(notify.getTo(), notify.getCc(), notify.getBcc(), notify.getSubject(), notify.getBody(),
-                        notify.getHtml(), null, about, anchor, byName, compositionParents, crossModelLookup(model, context));
+                        notify.getHtml(), null, about, anchor, byName, compositionParents, crossModelLookup(model, context), messageKey);
         if (notify != null && plan == null && !dropped) {
             reportDroppedGlue(context,
                     subject + " recipient [" + notify.getTo() + "]" + copyRecipients(notify)
@@ -2254,7 +2494,9 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         // counterpart the way `recordPrint` is one for a document.
         NotifySupport.ReportAttachment reportAttachment =
                 plan == null ? null : reportAttachment(notify, about, model, byName, compositionParents, context, subject);
-        boolean send = plan != null && (attachment != null || !NotifySupport.attachesPrint(notify))
+        NotifySupport.Language messageLanguage =
+                plan == null ? null : messageLanguage(notify, about, model, byName, compositionParents, context, subject);
+        boolean send = plan != null && messageLanguage != null && (attachment != null || !NotifySupport.attachesPrint(notify))
                 && (reportAttachment != null || !NotifySupport.attachesReport(notify));
         fields.put("notify", String.valueOf(send));
         fields.put("notifyRelationLoads", send ? relationLoads(plan, attachment, reportAttachment) : new ArrayList<>());
@@ -2274,7 +2516,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         // loaded record to their send method, and only then (an argument nothing reads is noise).
         fields.put("notifyRecordScoped", String.valueOf(send && fanOut != null && NotifySupport.usesRecordScope(notify)));
         fields.putAll(NotifySupport.fanOutFields(send ? fanOut : null));
-        fields.putAll(NotifySupport.attachmentFields(send ? attachment : null, send ? reportAttachment : null));
+        fields.putAll(
+                NotifySupport.attachmentFields(send ? attachment : null, send ? reportAttachment : null, send ? messageLanguage : null));
         // The key the print feeder is fed with: the ROW's for `attach: print` (the loop variable is
         // named `entity` in the templates for exactly this reason, so one expression set serves both
         // shapes), the ANCHOR record's for `attach: recordPrint`.
@@ -2454,7 +2697,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             }
             EntityIntent entity = byName.get(sender.entity());
             Map<String, Object> fields = notifyFields(sender.block(), entity, model, byName, compositionParents, context,
-                    "Process [" + sender.process() + "] step [" + sender.step() + "] notify");
+                    "Process [" + sender.process() + "] step [" + sender.step() + "] notify",
+                    mailTextsKey(model, context, NotifySupport.MAIL_STEPS, sender.process(), sender.step()));
             if (!"true".equals(fields.get("notify"))) {
                 continue; // unresolvable recipient / unrenderable attachment - reported by notifyFields
             }
@@ -2629,9 +2873,103 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 assigns.add(pair);
             }
             e.put("assigns", assigns);
+            // The target's period lock (#8772): a row dated in a closed period is refused by the
+            // target's repository inside this listener, after the source committed - redelivered
+            // against a period that stays closed, and never offered again once it reopens. The same
+            // keys a posting carries (#7703, #8755): the handler asks before it writes, and a sweep
+            // re-runs the source when the period reopens. A post that writes nothing locked carries
+            // none of them, so its descriptor is unchanged.
+            putPostingPeriodLock(e, target, byName, compositionParents, model, assigns, "field");
+            if (e.containsKey("periodRegisterEntity")) {
+                // Where the post HOLDS, as for a posting (#8243): the status it fires on, then every
+                // later `live` one - a source issued into a closed period may have moved on by the time
+                // the period reopens.
+                RelationIntent status = LifecycleStages.statusRelation(source);
+                List<Integer> live = status == null || status.isCrossModel() ? List.of()
+                        : LifecycleStages.stagesOf(model, status.getTo())
+                                         .getOrDefault(LifecycleStages.LIVE, List.of());
+                e.put("heldStatusValues",
+                        heldStatusValues(statusProperty, statusValue == null ? "" : String.valueOf(statusValue), statusProperty, live));
+            }
             out.add(e);
         }
         return out;
+    }
+
+    /**
+     * The period-reopen sweeps of the {@code posts:} rows (#8772): one per row whose target carries
+     * {@code immutableInPeriod} and whose rows back-reference their source - two for a register of this
+     * model (its {@code -transitioned} and {@code -updated} channels), one for a register of another
+     * model (the topic its model relays a reopening on). A row with no {@code idempotentBy} gets the
+     * pre-check but no sweep: nothing would tell an offered source that is already posted from one that
+     * is not, and a sweep would book it again on every reopening.
+     *
+     * @param posts the {@code posts:} descriptors
+     * @return the descriptors that also render a sweep, in rule order
+     */
+    private static List<Map<String, Object>> buildPostReopens(List<Map<String, Object>> posts) {
+        List<Map<String, Object>> reopens = new ArrayList<>();
+        for (Map<String, Object> post : posts) {
+            if (post.get("periodRegisterEntity") == null || String.valueOf(post.get("backRef"))
+                                                                  .isEmpty()) {
+                continue;
+            }
+            String className = String.valueOf(post.get("className"));
+            if (post.get("periodRegisterModel") != null) {
+                reopens.add(reopen(post, className + "PostReopen", ""));
+            } else {
+                reopens.add(reopen(post, className + "PostReopen", "-transitioned"));
+                reopens.add(reopen(post, className + "PostReopenOnUpdate", "-updated"));
+            }
+        }
+        return reopens;
+    }
+
+    /** Test hook: the {@code posts:} rows that also render a period-reopen sweep. */
+    static List<Map<String, Object>> buildPostReopensForTest(IntentModel model) {
+        return buildPostReopens(buildPostsForTest(model));
+    }
+
+    /**
+     * The reopening relays of this model's period registers (#8755): two per register - one on its
+     * {@code -transitioned}, one on its {@code -updated} channel - re-announcing every move of a period
+     * into a status that is not closed on {@code PeriodRegisters.reopenedTopic}. A posting of ANOTHER
+     * model whose target this register locks cannot name the register's own topics, nor read its typed
+     * payload, and cannot {@code uses:} this model back; the relay is what lets its sweep hear the
+     * reopening at all.
+     *
+     * @param model the intent
+     * @param compositionParents composition-parent map
+     * @return one descriptor per register and channel, in entity order
+     */
+    private static List<Map<String, Object>> buildPeriodReopenNotices(IntentModel model, Map<String, String> compositionParents) {
+        List<Map<String, Object>> notices = new ArrayList<>();
+        for (EntityIntent register : model.getEntities()) {
+            PeriodIntent period = register.getPeriod();
+            RelationIntent status = LifecycleStages.statusRelation(register);
+            if (period == null || status == null || period.getStart() == null || period.getEnd() == null) {
+                continue; // not a register, or one the parser already refused
+            }
+            for (String[] channel : new String[][] {{"PeriodReopened", "-transitioned"}, {"PeriodReopenedOnUpdate", "-updated"}}) {
+                Map<String, Object> e = new LinkedHashMap<>();
+                e.put("name", register.getName());
+                e.put("className", IntentNaming.pascalIdentifier(register.getName()) + channel[0]);
+                e.put("perspective", IntentEntities.resolvePerspective(register.getName(), compositionParents, model));
+                e.put("keyField", IntentEntities.keyFieldName(register));
+                e.put("startProperty", IntentNaming.pascalCase(period.getStart()));
+                e.put("endProperty", IntentNaming.pascalCase(period.getEnd()));
+                e.put("statusProperty", IntentNaming.pascalCase(status.getName()));
+                e.put("closedValues", closedStatusIds(period.getClosedWhen()));
+                e.put("topicSuffix", channel[1]);
+                notices.add(e);
+            }
+        }
+        return notices;
+    }
+
+    /** Test hook: the reopening relays of the model's period registers. */
+    static List<Map<String, Object>> buildPeriodReopenNoticesForTest(IntentModel model) {
+        return buildPeriodReopenNotices(model, IntentEntities.compositionParents(model));
     }
 
     /** Test hook: build the {@code posts} glue collection without a repository. */
@@ -2723,7 +3061,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * one.
      */
     private static List<Map<String, Object>> buildResolves(IntentModel model, Map<String, EntityIntent> byName,
-            Map<String, String> compositionParents, IntentSettings settings, IntentGenerationContext context) {
+            Map<String, String> compositionParents, IntentSettings settings, IntentGenerationContext context, boolean report) {
         List<Map<String, Object>> out = new ArrayList<>();
         for (org.eclipse.dirigible.components.intent.model.ResolveIntent resolve : model.getResolves()) {
             if (resolve.getName() == null || resolve.getName()
@@ -2765,7 +3103,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                                                          .entrySet()) {
                 ResolvePathSupport.Path path = operand(pair.getValue(), walker);
                 if (path == null) {
-                    reportDroppedGlue(context, "resolve [" + resolve.getName() + "] match value [" + pair.getValue()
+                    reportDroppedGlue(report ? context : null, "resolve [" + resolve.getName() + "] match value [" + pair.getValue()
                             + "] is not a resolvable path off [" + record.getName() + "] - the lookup was NOT generated");
                     pathsResolved = false;
                     break;
@@ -2784,8 +3122,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                                                             .get("value"),
                     walker);
             if (period == null) {
-                reportDroppedGlue(context, "resolve [" + resolve.getName() + "] between.value [" + resolve.getBetween()
-                                                                                                          .get("value")
+                reportDroppedGlue(report ? context : null, "resolve [" + resolve.getName() + "] between.value [" + resolve.getBetween()
+                                                                                                                          .get("value")
                         + "] is not a resolvable path off [" + record.getName() + "] - the lookup was NOT generated");
                 continue;
             }
@@ -2968,7 +3306,41 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
     /** Test hook: build the {@code resolves} glue collection without a repository. */
     static List<Map<String, Object>> buildResolvesForTest(IntentModel model) {
         return buildResolves(model, IntentEntities.byName(model), IntentEntities.compositionParents(model), IntentSettings.parse("{}"),
-                null);
+                null, true);
+    }
+
+    /**
+     * The {@code resolves:} lookups that declare a {@code copy:}, by the record entity they copy onto -
+     * the write-time half (#7911) the record's generated repository runs before it stores the record,
+     * and the form asks before it shows a value. Built from the SAME descriptors the handler is, so the
+     * two cannot disagree about the keys, the period or the register; trimmed to what the repository
+     * reads. Nothing is reported from here - the glue pass reports a lookup it could not generate.
+     *
+     * @param model the intent model
+     * @param settings the project settings
+     * @param context the generation context, or {@code null} in a unit test
+     * @return the copying lookups per record entity name
+     */
+    public static Map<String, List<Map<String, Object>>> resolveCopies(IntentModel model, IntentSettings settings,
+            IntentGenerationContext context) {
+        Map<String, List<Map<String, Object>>> byRecord = new LinkedHashMap<>();
+        for (Map<String, Object> resolve : buildResolves(model, IntentEntities.byName(model), IntentEntities.compositionParents(model),
+                settings, context, false)) {
+            if (!"true".equals(resolve.get("hasCopies"))) {
+                continue;
+            }
+            Map<String, Object> lookup = new LinkedHashMap<>();
+            for (String key : List.of("name", "className", "guardTerms", "registerEntity", "registerPerspective", "matches", "filters",
+                    "startProperty", "endProperty", "valueProperty", "valueExpression", "pathLoads", "copies")) {
+                lookup.put(key, resolve.get(key));
+            }
+            // The event the lookup is bound to: a create-bound one fills the create, an update-bound one the
+            // update.
+            lookup.put("event", "-updated".equals(resolve.get("topicSuffix")) ? "onUpdate" : "onCreate");
+            byRecord.computeIfAbsent((String) resolve.get("entity"), entity -> new ArrayList<>())
+                    .add(lookup);
+        }
+        return byRecord;
     }
 
     /**
@@ -3259,7 +3631,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 }
             }
             e.put("headerAssignments", headerAssignments);
-            putPostingPeriodLock(e, creates, byName, compositionParents, model, headerAssignments);
+            putPostingPeriodLock(e, creates, byName, compositionParents, model, headerAssignments, "targetProp");
             // Item rows: rule(...) refs read the rule row; expressions run through Calc on the source. Each
             // cell and each row guard is a READING (issue #7425) the template layer renders.
             List<Map<String, Object>> itemRows = new ArrayList<>();
@@ -3896,7 +4268,9 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * posting: the handler asks before it writes and says what it skipped, and the reopen sweep built
      * from the same keys re-runs it. A register of ANOTHER model ({@code immutableInPeriod.model},
      * #8687) travels as its model and name only ({@code periodRegisterModel}): the handler asks it at
-     * runtime through {@code PeriodRegisters.isClosed} (#8755), and no sweep is built.
+     * runtime through {@code PeriodRegisters.isClosed}, and the sweep binds the topic the register's
+     * model relays a reopening on, {@code PeriodRegisters.reopenedTopic} (#8755). The same keys serve a
+     * {@code posts:} row (#8772).
      *
      * <p>
      * {@code periodSourceDateProperty} is the source column the locked date is copied FROM, emitted
@@ -3909,21 +4283,23 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * @param byName all local entities by name
      * @param compositionParents composition-parent map
      * @param model the intent
-     * @param headerAssignments the header cells, already built
+     * @param assignments the cells assigned on the target, already built
+     * @param targetKey the key naming each cell's target property ({@code targetProp} for a posting's
+     *        header, {@code field} for a {@code posts:} row)
      */
     private static void putPostingPeriodLock(Map<String, Object> e, EntityIntent creates, Map<String, EntityIntent> byName,
-            Map<String, String> compositionParents, IntentModel model, List<Map<String, Object>> headerAssignments) {
+            Map<String, String> compositionParents, IntentModel model, List<Map<String, Object>> assignments, String targetKey) {
         PeriodLockIntent lock = creates == null ? null : creates.getImmutableInPeriod();
         if (lock != null && lock.getModel() != null && lock.getPeriod() != null && lock.getDate() != null) {
             // A register of another model (#8687, #8755): its facts are not readable from here, so the
             // posting asks it at runtime by model and name (PeriodRegisters.isClosed), exactly as the
-            // target's own repository does. No reopen sweep: it would have to subscribe to the
-            // register's topic, which this model cannot name.
+            // target's own repository does, and its sweep binds the model-agnostic topic the register's
+            // model relays a reopening on (PeriodRegisters.reopenedTopic).
             String dateProperty = IntentNaming.pascalCase(lock.getDate());
             e.put("periodRegisterEntity", lock.getPeriod());
             e.put("periodRegisterModel", lock.getModel());
             e.put("periodDateProperty", dateProperty);
-            e.put("periodSourceDateProperty", sourceCopyOf(headerAssignments, dateProperty));
+            e.put("periodSourceDateProperty", sourceCopyOf(assignments, targetKey, dateProperty));
             return;
         }
         EntityIntent register = lock == null ? null : byName.get(lock.getPeriod());
@@ -3941,7 +4317,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         e.put("periodStatusProperty", IntentNaming.pascalCase(status.getName()));
         e.put("periodClosedValues", closedStatusIds(period.getClosedWhen()));
         e.put("periodDateProperty", dateProperty);
-        e.put("periodSourceDateProperty", sourceCopyOf(headerAssignments, dateProperty));
+        e.put("periodSourceDateProperty", sourceCopyOf(assignments, targetKey, dateProperty));
     }
 
     /**
@@ -3993,13 +4369,13 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
-     * The SOURCE property a header cell copies verbatim into the given target column, or the empty
-     * string when the cell is anything else - a literal, a template, an expression. Only a plain copy
-     * can be asked of the source as a query.
+     * The SOURCE property a cell copies verbatim into the given target column, or the empty string when
+     * the cell is anything else - a literal, a template, an expression, an item's column. Only a plain
+     * copy can be asked of the source as a query.
      */
-    private static String sourceCopyOf(List<Map<String, Object>> headerAssignments, String targetProperty) {
-        for (Map<String, Object> assignment : headerAssignments) {
-            if (!targetProperty.equals(assignment.get("targetProp"))) {
+    private static String sourceCopyOf(List<Map<String, Object>> assignments, String targetKey, String targetProperty) {
+        for (Map<String, Object> assignment : assignments) {
+            if (!targetProperty.equals(assignment.get(targetKey))) {
                 continue;
             }
             if (assignment.get("reading") instanceof Map<?, ?> reading && "read".equals(reading.get("kind"))
@@ -4029,10 +4405,15 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
     private static List<Map<String, Object>> buildPostingReopens(List<Map<String, Object>> postings) {
         List<Map<String, Object>> reopens = new ArrayList<>();
         for (Map<String, Object> posting : postings) {
-            if (posting.get("periodRegisterEntity") == null || posting.get("periodRegisterModel") != null
-                    || Boolean.TRUE.equals(posting.get("followsSource"))) {
-                // ...and no sweep for a register of another model (#8755): its status moves on that
-                // model's topic, which nothing here can name.
+            if (posting.get("periodRegisterEntity") == null || Boolean.TRUE.equals(posting.get("followsSource"))) {
+                continue;
+            }
+            String className = String.valueOf(posting.get("className"));
+            if (posting.get("periodRegisterModel") != null) {
+                // A register of another model (#8755) moves on that model's topics, which nothing here
+                // can name: its model relays every reopening onto ONE topic keyed by the model and the
+                // register (PeriodRegisters.reopenedTopic), whichever channel moved it.
+                reopens.add(reopen(posting, className + "PostingReopen", ""));
                 continue;
             }
             // BOTH channels a register's status moves on, because the two are disjoint: a
@@ -4041,7 +4422,6 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             // One sweep per channel, from the one descriptor (the settlementListeners fan-out), so
             // neither can drift; the sweep is a store-driven recompute, so a period edit that is not
             // a reopening costs one query and nothing else.
-            String className = String.valueOf(posting.get("className"));
             reopens.add(reopen(posting, className + "PostingReopen", "-transitioned"));
             reopens.add(reopen(posting, className + "PostingReopenOnUpdate", "-updated"));
         }
@@ -5448,7 +5828,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 // wording ("a friendly reminder" vs "final notice") a flat schedule cannot express.
                 EntityIntent ladderEntity = escalate == null ? null : byName.get(escalate.getLadder());
                 NotificationSupport.Plan plan = NotificationSupport.plan(schedule.getNotify(), rowEntity, ladderEntity, byName,
-                        compositionParents, crossModelLookup(model, context));
+                        compositionParents, crossModelLookup(model, context),
+                        mailTextsKey(model, context, NotifySupport.MAIL_SCHEDULES, schedule.getName()));
                 if (plan == null) {
                     reportDroppedGlue(context, "Schedule [" + schedule.getName() + "] notify recipient [" + schedule.getNotify()
                                                                                                                     .getTo()
@@ -5490,13 +5871,18 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 if (reportAttachment == null && NotifySupport.attachesReport(schedule.getNotify())) {
                     continue; // asked for the report but it cannot be scoped - reported above
                 }
+                NotifySupport.Language messageLanguage = messageLanguage(schedule.getNotify(), rowEntity, model, byName, compositionParents,
+                        context, "Schedule [" + schedule.getName() + "] notify");
+                if (messageLanguage == null) {
+                    continue; // a languageFrom that does not resolve - reported above
+                }
                 allLoads.addAll(mergedLoads(plan, attachment, reportAttachment));
                 entry.put("toExpression", plan.toExpression());
                 putCopyExpressions(entry, "ccExpression", "bccExpression", plan);
                 entry.put("subjectExpression", plan.subjectExpression());
                 entry.put("bodyExpression", plan.bodyExpression());
                 putHtmlExpression(entry, "htmlExpression", plan);
-                entry.putAll(NotifySupport.attachmentFields(attachment, reportAttachment));
+                entry.putAll(NotifySupport.attachmentFields(attachment, reportAttachment, messageLanguage));
                 entry.putAll(NotifySupport.deepLinkFields(plan, rowEntity));
                 // A schedule already runs once per matched row, so the row IS the record the message is
                 // about and the stamp lands on it - which is what makes a dunning run auditable per
@@ -5946,9 +6332,10 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             return null;
         }
         for (ScheduleConditionIntent condition : conditions) {
+            // a null value is the presence test (#7984), not a status name
             if (condition.getField() != null && condition.getField()
                                                          .equalsIgnoreCase(target.statusProperty())
-                    && !isSeedId(condition.getValue())) {
+                    && condition.getValue() != null && !isSeedId(condition.getValue())) {
                 return condition;
             }
         }

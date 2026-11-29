@@ -191,9 +191,10 @@ public class GeneratesIntent {
      * <p>
      * It is opt-in and refused where it could never fire (see
      * {@code IntentParser.validateGeneratesReopen}): it requires an {@link #event} to re-fire and
-     * {@link #sourceStatus} to invert, must name a status other than that one, needs a LOCAL target
-     * whose nomenclature classifies a retiring {@code stage:}, and - when the source declares a
-     * {@code lifecycle:} - needs that graph to declare the edge back.
+     * {@link #sourceStatus} to invert, must name a status other than that one, needs a target whose
+     * nomenclature classifies a retiring {@code stage:} - a cross-model target's is its owner's, read
+     * off the owner's {@code .model} at generation (#7954) - and, when the source declares a
+     * {@code lifecycle:}, needs that graph to declare the edge back.
      */
     private Integer sourceStatusOnRetire;
 
@@ -217,6 +218,24 @@ public class GeneratesIntent {
      * qualifies its moment with the {@code event.when} status guard.
      */
     private List<Integer> fromStatus;
+
+    /**
+     * Optional guard on the SOURCE's own values (issue #7992): the create-from is refused (409, with
+     * {@link #whenMessage}) unless this condition holds on the source record - one comparison or an
+     * ANDed list, the {@code forbidWhen} vocabulary over the source's own fields and to-ones
+     * ({@code "active == true"}). It is what {@link #fromStatus} is for a source whose eligibility is a
+     * plain field rather than a status: a paused template, a zero-value schedule. Both may be declared;
+     * the click then has to satisfy both.
+     *
+     * <p>
+     * Like {@link #fromStatus} it gates the CLICK - read under the source's row lock, atomic with the
+     * run it admits - and the contributed button stops offering itself on a record the condition
+     * refuses.
+     */
+    private Object when;
+
+    /** The refusal the caller receives when {@link #when} does not hold on the source. */
+    private String whenMessage;
 
     /** Target property -> source property (a field or to-one relation name of {@link #from}). */
     private Map<String, String> map = new LinkedHashMap<>();
@@ -497,6 +516,29 @@ public class GeneratesIntent {
     /** Whether an explicit list of allowed SOURCE statuses is declared (see {@link #fromStatus}). */
     public boolean hasFromStatus() {
         return fromStatus != null && !fromStatus.isEmpty();
+    }
+
+    public Object getWhen() {
+        return when;
+    }
+
+    public void setWhen(Object when) {
+        this.when = when;
+    }
+
+    public String getWhenMessage() {
+        return whenMessage;
+    }
+
+    public void setWhenMessage(String whenMessage) {
+        this.whenMessage = whenMessage;
+    }
+
+    /** Whether a guard on the source's own values is declared (see {@link #when}). */
+    public boolean hasWhen() {
+        return when instanceof List<?> list ? !list.isEmpty()
+                : when != null && !String.valueOf(when)
+                                         .isBlank();
     }
 
     public Integer getSourceStatusOnRetire() {

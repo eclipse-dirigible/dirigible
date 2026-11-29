@@ -14,14 +14,18 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
+import org.eclipse.dirigible.commons.config.ApplicationLanguages;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -112,12 +116,54 @@ public final class Translator {
         if (entity == null || id == null || lang == null) {
             return entity;
         }
-        for (Map<String, Object> row : readLanguageRows(table, lang)) {
-            Object rowId = valueIgnoreCase(row, ID_COLUMN);
-            if (rowId != null && String.valueOf(rowId)
-                                       .equals(String.valueOf(id))) {
-                overlay(entity, row);
-                break;
+        Map<String, Object> row = languageRow(table, lang, id);
+        if (row != null) {
+            overlay(entity, row);
+        }
+        return entity;
+    }
+
+    /**
+     * Put back, onto an entity about to be written to the base table, the stored base value of every
+     * property the read overlay replaces in the given language - the write-side counterpart of
+     * {@link #translateEntity(Object, Object, String, String)}. A record read in a translated language
+     * and saved whole carries the translations; without this they would overwrite the base values.
+     * Exactly the properties the overlay would set are kept: the language row's non-null columns that
+     * match an entity field. A language with no row for the entity, or a null/blank language, keeps
+     * nothing and leaves the stored row unread.
+     *
+     * @param <T> the entity type (public fields named after the model properties)
+     * @param entity the entity about to be updated; may be null
+     * @param id the entity's identifier (matched against the language table's {@code Id})
+     * @param language the language code or locale tag the write is made in; null/blank keeps nothing
+     * @param table the BASE table name (the language table is {@code <table>_LANG})
+     * @param stored reads the stored row, untranslated; asked only when a translation applies
+     * @return the same entity, its translated properties carrying the stored base values
+     */
+    public static <T> T keepBaseValues(T entity, Object id, String language, String table, Supplier<T> stored) {
+        String lang = normalize(language);
+        if (entity == null || id == null || lang == null) {
+            return entity;
+        }
+        Map<String, Object> row = languageRow(table, lang, id);
+        if (row == null) {
+            return entity;
+        }
+        T base = stored.get();
+        if (base == null) {
+            return entity;
+        }
+        for (Map.Entry<String, Object> column : row.entrySet()) {
+            Field field = overlaidField(entity, column.getKey(), column.getValue());
+            if (field == null) {
+                continue;
+            }
+            try {
+                field.set(entity, field.get(base));
+            } catch (IllegalAccessException e) {
+                LOGGER.warn("Cannot keep the base value of field [{}] of [{}]", field.getName(), entity.getClass()
+                                                                                                       .getName(),
+                        e);
             }
         }
         return entity;
@@ -149,6 +195,63 @@ public final class Translator {
             }
         }
         return ids;
+    }
+
+    /**
+     * How completely a multilingual entity is translated: the number of its base rows and, for every
+     * language of the application language set ({@code DIRIGIBLE_APPLICATION_LANGUAGES},
+     * tenant-overridable) except the first, how many of them have no row of that language in the
+     * language table. The first language is the default one, which the base rows themselves hold.
+     * Unlike the read overlay, a database failure is not tolerated: an answer that cannot be read is
+     * not an answer of "nothing translated".
+     *
+     * @param table the BASE table name (the language table is {@code <table>_LANG})
+     * @param idColumn the base table's primary key column, which the language table's {@code Id}
+     *        references
+     * @return the coverage, one {@code COUNT} per language
+     * @throws IllegalStateException when either table cannot be read
+     */
+    public static TranslationCoverage coverage(String table, String idColumn) {
+        String countAll = "SELECT COUNT(*) FROM \"" + table + "\"";
+        String countUntranslated = countAll + " b WHERE NOT EXISTS (SELECT 1 FROM \"" + table + LANGUAGE_TABLE_SUFFIX + "\" l WHERE l.\""
+                + ID_COLUMN + "\" = b.\"" + idColumn + "\" AND l.\"" + LANGUAGE_COLUMN + "\" = ?)";
+        Map<String, Long> untranslated = new LinkedHashMap<>();
+        try (Connection connection = Database.getDefaultDataSource()
+                                             .getConnection()) {
+            long total;
+            try (PreparedStatement statement = connection.prepareStatement(countAll)) {
+                total = count(statement);
+            }
+            try (PreparedStatement statement = connection.prepareStatement(countUntranslated)) {
+                for (String language : translatedLanguages()) {
+                    statement.setString(1, language);
+                    untranslated.put(language, count(statement));
+                }
+            }
+            return new TranslationCoverage(total, untranslated);
+        } catch (SQLException e) {
+            throw new IllegalStateException("Failed to read the translation coverage of [" + table + "]", e);
+        }
+    }
+
+    private static long count(PreparedStatement statement) throws SQLException {
+        try (ResultSet resultSet = statement.executeQuery()) {
+            return resultSet.next() ? resultSet.getLong(1) : 0;
+        }
+    }
+
+    /**
+     * The languages of the application language set a translation can be missing in: every configured
+     * code but the first (the default), normalized and without repetitions.
+     */
+    private static List<String> translatedLanguages() {
+        return ApplicationLanguages.get()
+                                   .stream()
+                                   .map(Translator::normalize)
+                                   .filter(Objects::nonNull)
+                                   .distinct()
+                                   .skip(1)
+                                   .toList();
     }
 
     /**
@@ -203,29 +306,51 @@ public final class Translator {
      */
     private static void overlay(Object entity, Map<String, Object> row) {
         for (Map.Entry<String, Object> column : row.entrySet()) {
-            String name = column.getKey();
             Object value = column.getValue();
-            if (value == null || GUID_COLUMN.equalsIgnoreCase(name) || ID_COLUMN.equalsIgnoreCase(name)
-                    || LANGUAGE_COLUMN.equalsIgnoreCase(name)) {
-                continue;
-            }
-            Field field = fieldIgnoreCase(entity.getClass(), name);
+            Field field = overlaidField(entity, column.getKey(), value);
             if (field == null) {
                 continue;
             }
             try {
-                if (field.getType()
-                         .isAssignableFrom(value.getClass())) {
-                    field.set(entity, value);
-                } else if (field.getType() == String.class) {
-                    field.set(entity, String.valueOf(value));
-                }
+                field.set(entity, field.getType()
+                                       .isAssignableFrom(value.getClass()) ? value : String.valueOf(value));
             } catch (IllegalAccessException e) {
                 LOGGER.warn("Cannot overlay translated value onto field [{}] of [{}]", field.getName(), entity.getClass()
                                                                                                               .getName(),
                         e);
             }
         }
+    }
+
+    /**
+     * The entity field a language-row column overlays, or null when the column overlays nothing: a
+     * bookkeeping column, a null value, a column without a matching field, or a value the field can
+     * take neither as it is nor as a string.
+     */
+    private static Field overlaidField(Object entity, String column, Object value) {
+        if (value == null || GUID_COLUMN.equalsIgnoreCase(column) || ID_COLUMN.equalsIgnoreCase(column)
+                || LANGUAGE_COLUMN.equalsIgnoreCase(column)) {
+            return null;
+        }
+        Field field = fieldIgnoreCase(entity.getClass(), column);
+        if (field == null || !(field.getType()
+                                    .isAssignableFrom(value.getClass())
+                || field.getType() == String.class)) {
+            return null;
+        }
+        return field;
+    }
+
+    /** The language row of the given entity id, or null when the language has none. */
+    private static Map<String, Object> languageRow(String table, String language, Object id) {
+        for (Map<String, Object> row : readLanguageRows(table, language)) {
+            Object rowId = valueIgnoreCase(row, ID_COLUMN);
+            if (rowId != null && String.valueOf(rowId)
+                                       .equals(String.valueOf(id))) {
+                return row;
+            }
+        }
+        return null;
     }
 
     private static Object readField(Object entity, String name) {

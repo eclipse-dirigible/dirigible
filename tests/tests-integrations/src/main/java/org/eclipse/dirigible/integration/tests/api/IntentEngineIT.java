@@ -870,8 +870,16 @@ class IntentEngineIT extends IntegrationTest {
                 notification.contains(
                         "CustomerEntity customer = entity.Customer == null ? null : new CustomerRepository().findById(entity.Customer)"),
                 "the listener should load the one-hop related entity by FK id");
-        assertTrue(notification.contains("\"Order \" + entity.Id + \" for \" + (customer == null ? null : customer.Name)"),
-                "the subject should interpolate the relation.field against the loaded related entity");
+        assertTrue(
+                notification.contains("\"Order {id} for {customer.name}, total {total}\", \"id\", entity.Id, \"customer.name\","
+                        + " (customer == null ? null : customer.Name)"),
+                "the subject should interpolate the relation.field against the loaded related entity: " + notification);
+        // #8787: the subject is the catalog's, resolved in the delivery language - the application's here,
+        // the block declaring none.
+        assertTrue(notification.contains("CheckMessages.messageIn(language, \"intent-test:orders-model.mail.notifications."),
+                "the subject should be resolved through the model catalog: " + notification);
+        assertTrue(notification.contains("String language = org.eclipse.dirigible.sdk.print.Print.defaultLanguage();"),
+                "a notice declaring no language is delivered in the application's: " + notification);
         // {recordUrl}: the ROUTE is the template's knowledge, the entity + key the intent's. What the
         // intent emits is the bare identifier; the local composed here is what makes the link work, and
         // is the whole point of the token over hand-typing a path after {appUrl}.
@@ -879,7 +887,7 @@ class IntentEngineIT extends IntegrationTest {
                 notification.contains("String recordUrl = Configurations.appBaseUrl()")
                         && notification.contains("\"/services/web/intent-test/gen/orders/index.html#/Order/\" + entity.Id"),
                 "the notification should declare the recordUrl local composed from the project, gen folder, entity and key");
-        assertTrue(notification.contains("+ recordUrl"), "the body should read the declared link local, not an entity field");
+        assertTrue(notification.contains("\"recordUrl\", recordUrl)"), "the body should read the declared link local, not an entity field");
         assertFalse(notification.contains("entity.RecordUrl"),
                 "recordUrl is reserved - it must never fall through to a (non-existent) entity property");
         assertFalse(notification.contains("String inboxUrl"),
@@ -909,7 +917,8 @@ class IntentEngineIT extends IntegrationTest {
                 "the job should compose the per-row record link from the queried entity and its key");
         assertTrue(job.contains("\"/services/web/intent-test/gen/orders/index.html#/inbox\""),
                 "the job should compose the Inbox link from the same base");
-        assertTrue(job.contains("+ recordUrl") && job.contains("+ inboxUrl"), "the body should read both declared link locals");
+        assertTrue(job.contains("\"recordUrl\", recordUrl") && job.contains("\"inboxUrl\", inboxUrl"),
+                "the body should read both declared link locals");
 
         // The integration is a self-describing @Component MessageHandler that forwards the entity JSON to
         // an external endpoint.
@@ -1060,7 +1069,7 @@ class IntentEngineIT extends IntegrationTest {
         assertTrue(lookup.contains("if (entity.SalesRep != null)"),
                 "an already-resolved record should be skipped, so a manual correction is never overwritten");
         assertTrue(
-                lookup.contains("stamp(entity, \"found\", resolved, java.util.Map.of())") && lookup.contains("\"notFound\"")
+                lookup.contains("stamp(entity, \"found\", resolved)") && lookup.contains("\"notFound\"")
                         && lookup.contains("\"ambiguous\""),
                 "all three outcomes should be generated - an ambiguous register is never resolved by picking one");
         // The RESULT - the relation and the trace - is one targeted update. The routing status is a
@@ -1347,12 +1356,9 @@ class IntentEngineIT extends IntegrationTest {
         assertTrue(lookup.contains("Integer resolved = covered.Id;"),
                 "a lookup whose set: is the register must resolve to the covering row's own key, got: " + lookup);
 
-        // The copy is per field and never overwrites, and it rides the RESULT write rather than one of
-        // its own: a partial commit would leave a line pointing at a price-list item with no price.
-        assertTrue(lookup.contains("if (entity.Price == null) {\n            values.put(\"Price\", covered.Price);"),
-                "a copy must skip a field the record already carries a value in, got: " + lookup);
-        assertTrue(lookup.contains("values.putAll(copied);"), "the copied scalars must ride the result write, got: " + lookup);
-        assertFalse(lookup.contains("updateProperty(id, \"Price\""), "a copy must not be a write of its own, got: " + lookup);
+        // The copy is NOT this handler's (#7911): the line's repository fills the price on the write
+        // itself, before the line's calculated fields read it - IntentResolveCopyOnWriteIT runs that.
+        assertFalse(lookup.contains("\"Price\""), "the handler must not write the copied price, got: " + lookup);
     }
 
     @Test
@@ -3082,6 +3088,19 @@ class IntentEngineIT extends IntegrationTest {
         // side, or it settles a VOIDED invoice (#7668).
         assertTrue(onInvoice.contains("Integer s = invoice.Status;") && onInvoice.contains("s == 3 || s == 4 || s == 6"),
                 "the onInvoice delegate should only settle an invoice still in a payable status");
+        assertTrue(onInvoice.contains("invoices.lockForUpdate(invoiceId)") && onInvoice.contains("UnitOfWork.callRetryingDeadlock"),
+                "the pull should run as one unit under a lock on the invoice, so two settlements never spend one open amount twice");
+
+        // A total that grows after the invoice became payable is settled from the money on account
+        // (#8489): a derived write of the TOTAL re-runs the same pull. The paid roll-up's own write - a
+        // hand-deleted allocation - moves the paid column only and must not put the allocation back.
+        String onInvoiceUpdated = codeOf("gen/events/settle/AutoSettleOnInvoiceUpdated.java");
+        assertTrue(onInvoiceUpdated.contains("return \"" + PROJECT + "-Invoice-Invoice-updated\";"),
+                "the growth listener should bind the invoice's update topic");
+        assertTrue(onInvoiceUpdated.contains("if (written == null || !written.contains(\"Total\")) {"),
+                "only a derived write of the total should re-settle the invoice");
+        assertTrue(onInvoiceUpdated.contains("AutoSettleOnInvoice.settle(invoice.Id)"),
+                "the growth listener should run the very pull the on-invoice delegate runs");
 
         // What an invoice can still take is re-summed from its allocation ROWS - the rows the capacity
         // guard counts - never read off the paid roll-up column, which lags them (#7559). Sized from the
@@ -4288,9 +4307,13 @@ class IntentEngineIT extends IntegrationTest {
                 "the run endpoint must read the source's status before creating anything");
         assertTrue(generate.contains("if (!(currentStatus != 3))"), "the implied guard is the completion hook's own status");
         assertTrue(generate.contains("Response.setStatus(409)"), "a barred status must be refused with 409");
-        // BEFORE the create: a guard that runs after the document exists is not a guard.
-        assertTrue(generate.indexOf("Response.setStatus(409)") < generate.indexOf("= create(req.id"),
-                "the status guard must be asked before the create-from runs");
+        // BEFORE the create: a guard that runs after the document exists is not a guard. And under the
+        // source's row lock, in the create's own unit (#7827): concurrent clicks take turns instead of
+        // all reading the unflipped status.
+        int sourceLock = generate.indexOf("sourceRepository.lockForUpdate(req.id)");
+        int guard = generate.indexOf("throw new WrongStatus(currentStatus)");
+        assertTrue(sourceLock >= 0 && sourceLock < guard, "the status guard must read the source under its row lock");
+        assertTrue(guard < generate.indexOf("return create(req.id"), "the status guard must be asked before the create-from runs");
 
         // The custom-action BUTTON localizes like every other label: the descriptor carries the
         // model-catalog translation key (the renderer shows T(translation.key, label)), and the
@@ -4694,12 +4717,24 @@ class IntentEngineIT extends IntegrationTest {
                 "the multilingual repository should overlay translations on findById");
         assertTrue(repository.contains("public java.util.Optional<CountryEntity> findOne(Object id)"),
                 "the multilingual repository must also override findOne - the generated controller reads single records through it");
+        // The Settings report of untranslated records reads the language table, through the controller
+        // (#8789).
+        assertTrue(repository.contains("return Translator.coverage(\"ORDERS_COUNTRY\", \""),
+                "the multilingual repository should count its untranslated rows");
+        assertTrue(codeOf("gen/orders/api/settings/CountryController.java").contains("@Get(\"/translations\")"),
+                "the multilingual controller should answer its translation coverage");
         String customerRepository = codeOf("gen/orders/data/customer/CustomerRepository.java");
         assertFalse(customerRepository.contains("Translator."), "a non-multilingual repository must stay untouched");
+        assertFalse(codeOf("gen/orders/api/customer/CustomerController.java").contains("/translations"),
+                "a non-multilingual controller has no translation coverage");
 
-        // Shell config: the offered data languages feed the Region & Language setting.
+        // Shell config: the offered data languages feed the Region & Language setting, and the
+        // multilingual entities the report of their untranslated records.
         String config = contentOf("gen/orders/js/config.js");
         assertTrue(config.contains("languages: [\"en\",\"bg\"]"), "config.js should carry the app's data languages");
+        assertTrue(config.contains("translatableEntities: [{\"key\":\"" + PROJECT + ":orders-model.t.ORDERS_COUNTRY_plural\",\"label\":\"")
+                && config.contains("\"url\":\"/services/java/" + PROJECT + "/gen/orders/api/settings/CountryController/translations\"}]"),
+                "config.js should list the multilingual entity, and only it: " + config);
     }
 
     @Test
@@ -4770,7 +4805,9 @@ class IntentEngineIT extends IntegrationTest {
                 "the report should carry the Refresh with its Updated stamp");
         assertTrue(page.contains("conditions.length ? 'no-results' : 'empty'"),
                 "rows excluded by the column filters should read as no match, not as an empty report");
-        assertTrue(page.contains("this.actionError = App.services.apiErrors.refusalMessageFor(e, 'Export failed.')"),
+        assertTrue(
+                page.contains("this.actionError = App.services.apiErrors.refusalMessageFor(e, T(")
+                        && page.contains(".messages.error.exportFailed', 'Could not export the data.'))"),
                 "a failed export should be shown beside the rows rather than lost in the error state");
         assertTrue(page.contains("align: 'right'"), "decimal measures should be right-aligned");
         assertTrue(page.contains("pattern: '### ### ### ##0.00'"), "the page metadata should carry the money pattern for decimal columns");
@@ -6017,10 +6054,11 @@ class IntentEngineIT extends IntegrationTest {
         assertTrue(index.contains("x-text=\"" + prefix + "Number', 'Number')\""), "a field label should resolve through the catalog");
         assertTrue(index.contains("x-text=\"" + prefix + "Approve', 'Approve')\""),
                 "an action button caption should resolve through the catalog");
-        // The step's `label` stays the untranslated seed name - it is what the record's status value is
-        // matched against - and the displayed `title` is the translated one.
+        // A step is matched on its seed id - the record's status holds the id, its name is a variable of
+        // its own (#8912) - and the displayed `title` is the translated name.
         assertTrue(index.contains("title: " + prefix + "DRAFT', 'DRAFT')"), "a status step should carry its translated title");
-        assertTrue(index.contains("{ label: 'DRAFT'"), "the step label must stay untranslated for the active-status match");
+        assertTrue(index.contains("{ id: '1', label: 'DRAFT'"), "a status step should carry its seed id");
+        assertTrue(index.contains("findIndex(s => s.id === String(model.Status))"), "the active step should be matched on the status id");
         assertTrue(index.contains("x-text=\"step.title\""), "the step indicator should render the translated title");
 
         String formJs = contentOf("gen/ApproveInvoice/forms/ApproveInvoice/form.js");

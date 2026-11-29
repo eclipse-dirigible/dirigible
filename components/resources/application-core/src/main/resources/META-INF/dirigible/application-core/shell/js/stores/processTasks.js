@@ -414,16 +414,7 @@ document.addEventListener('alpine:init', () => {
     // namespaces the tasks actually reference are added to the translator on arrival; already
     // rendered T() bindings re-evaluate when they land.
     loadTaskLabelCatalogs(tasks) {
-      if (!window.AppI18nAddNamespaces) return;
-      const namespaces = [];
-      tasks.forEach((t) => {
-        const separator = t.nameKey ? t.nameKey.indexOf(':') : -1;
-        if (separator > 0) {
-          const namespace = t.nameKey.substring(0, separator);
-          if (namespaces.indexOf(namespace) < 0) namespaces.push(namespace);
-        }
-      });
-      if (namespaces.length) AppI18nAddNamespaces(namespaces);
+      if (window.AppI18nAddNamespacesOf) AppI18nAddNamespacesOf(tasks.map((t) => t.nameKey));
     },
 
     // The display names, in the user's language. A generated process carries the i18n key of every
@@ -431,7 +422,7 @@ document.addEventListener('alpine:init', () => {
     // deployment — carries none and keeps rendering the raw BPMN name it always did. One rule here so
     // the Inbox, the bell, the task dialog and the in-record buttons cannot drift apart.
     taskName(task) {
-      const name = (task && task.name) || 'Task';
+      const name = (task && task.name) || (window.T ? T('application-core:shell.inbox.task', 'Task') : 'Task');
       return window.T ? T(task && task.nameKey, name) : name;
     },
 
@@ -476,7 +467,7 @@ document.addEventListener('alpine:init', () => {
                    + '&processInstanceId=' + encodeURIComponent(task.processInstanceId);
       // The dialog title is bound as T(formTitleKey, formTitle), so it keeps following the language
       // (and the catalogs, which may still be loading) rather than being resolved once here.
-      this.formTitle = task.name || 'Task';
+      this.formTitle = task.name || (window.T ? T('application-core:shell.inbox.task', 'Task') : 'Task');
       this.formTitleKey = task.nameKey || '';
       this.formTaskId = task.id;
       this.formProcessInstanceId = task.processInstanceId || '';

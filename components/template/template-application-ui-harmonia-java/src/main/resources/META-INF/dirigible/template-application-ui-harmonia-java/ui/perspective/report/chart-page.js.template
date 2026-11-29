@@ -27,6 +27,9 @@ document.addEventListener('alpine:init', () => {
     // Re-read the report, keeping the chart on screen meanwhile.
     refresh() { return this.load(true); },
 
+    // The report's name in the user's language, as the breadcrumb names it (#8784).
+    reportLabel() { return T('$projectName:${tprefix}.t.${dataName}_plural', '#if($menuLabelJs)${menuLabelJs}#{else}${name}#end'); },
+
     async load(quiet) {
       const keepChart = quiet && (this.state === 'default' || this.state === 'empty');
       if (keepChart) this.reloading = true;
@@ -38,7 +41,7 @@ document.addEventListener('alpine:init', () => {
         if (rows.length) this.chartConfig = this.buildConfig(rows);
         this.lastUpdated = new Date();
       } catch (e) {
-        this.error = App.services.apiErrors.messageFor(e, 'Could not run the ${name} report.');
+        this.error = App.services.apiErrors.messageFor(e, T('$projectName:${tprefix}.messages.error.runReport', 'Could not run the report.'));
         this.state = 'error';
       } finally {
         this.reloading = false;
@@ -90,10 +93,11 @@ document.addEventListener('alpine:init', () => {
       const data = await Harmonia.chartToImage(el);
       const w = window.open('', '_blank');
       if (!w) return;
-      w.document.write('<!doctype html><html><head><title>${name}</title><style>'
+      const title = this.reportLabel().replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      w.document.write('<!doctype html><html><head><title>' + title + '</title><style>'
         + 'body{font-family:system-ui,-apple-system,sans-serif;margin:24px;color:#111}'
         + 'h1{font-size:18px;margin:0 0 16px}img{max-width:100%}'
-        + '</style></head><body><h1>${name}</h1>'
+        + '</style></head><body><h1>' + title + '</h1>'
         + '<img src="' + data + '" onload="window.focus();window.print()" /></body></html>');
       w.document.close();
     },

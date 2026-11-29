@@ -43,6 +43,13 @@ import org.eclipse.dirigible.sdk.utils.Json;
  * pre-check snapshot and revert concurrent writes) - and the "-transitioned" notice rides that write
  * into the outbox, so the flip and its announcement commit together and posting glue / integrations
  * can never miss a transition whose row is durable.
+ * The record is read under a row lock held until the flip commits (#7827), so the same transition
+ * fired at once moves it once: every later request reads the moved status and is refused 409.
+#if($promptFields.size() > 0)
+ *
+ * The move asks for input (intent `prompt:`): the answers posted as "values" are written in the same
+ * targeted write as the status, and a required one left out is a 400 that moves nothing.
+#end
  *
  * Generated from the intent transitions block - do not edit; it is re-generated with the application.
  * Entity access goes ONLY through the generated repositories.
@@ -82,6 +89,10 @@ public class ${controllerClass} {
 #end
     public static class Request {
         public Integer id;
+#if($promptFields.size() > 0)
+        // The declared `prompt:` inputs (issue #7909), keyed by the record's PascalCase property names.
+        public java.util.Map<String, Object> values;
+#end
     }
 
     @Post("/run")
@@ -112,68 +123,115 @@ public class ${controllerClass} {
         }
         gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository repository =
                 new gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository();
-        gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Entity source = repository.findById(req.id);
+        // The guards and the write they admit are ONE unit (#7827): the ${entity} is locked BEFORE the
+        // guards read it and stays locked until the status write commits, so the same transition fired
+        // at once takes turns - the first moves the record, each later one reads the moved status and is
+        // refused 409. Read apart from the write, every concurrent click read the record in its
+        // from-status and each one moved it. A refusal is answered from inside the unit, which has
+        // written nothing by then.
+        String refusal = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+            if (!repository.lockForUpdate(req.id)) {
+                Response.setStatus(404);
+                return "{\"error\": \"${entity} not found\"}";
+            }
+            gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Entity source = repository.findById(req.id);
 #if($personal)
-        // A colleague's record is the same 404 as a missing one - before any guard, so the answer never
-        // says which status someone else's record is in.
-        if (source == null || !me.equals(source.${personalFkProperty})) {
+            // A colleague's record is the same 404 as a missing one - before any guard, so the answer never
+            // says which status someone else's record is in.
+            if (source == null || !me.equals(source.${personalFkProperty})) {
 #else
-        if (source == null) {
+            if (source == null) {
 #end
-            Response.setStatus(404);
-            return "{\"error\": \"${entity} not found\"}";
-        }
-        // The status FK read with the Calc semantics (null reads as 0 - never an allowed seed id).
-        int currentStatus = org.eclipse.dirigible.sdk.utils.Calc.eval("${statusProperty}", source, 0).intValue();
-        if (!(${allowedExpr})) {
-            Response.setStatus(409);
-            return "{\"error\": \"${name} is allowed only from status [${fromStatuses}] - current status is [" + currentStatus + "]\"}";
-        }
+                Response.setStatus(404);
+                return "{\"error\": \"${entity} not found\"}";
+            }
+            // The status FK read with the Calc semantics (null reads as 0 - never an allowed seed id).
+            int currentStatus = org.eclipse.dirigible.sdk.utils.Calc.eval("${statusProperty}", source, 0).intValue();
+            if (!(${allowedExpr})) {
+                Response.setStatus(409);
+                return "{\"error\": \"${name} is allowed only from status [${fromStatuses}] - current status is [" + currentStatus + "]\"}";
+            }
 #if($guardExpr != "")
-        if (!(${guardExpr})) {
-            Response.setStatus(409);
-            return "{\"error\": \"${name} requires ${guardText}\"}";
-        }
-#end
-        // The status write and its "-transitioned" notice commit together: the topic rides the
-        // targeted write into the outbox, so a broker outage delays the announcement instead of losing
-        // it, and the event payload is the row exactly as the statement left it - never a re-read a
-        // concurrent write could have moved on.
-#if($stampNumbers && $stampNumbers.size() > 0)
-        // This move ISSUES the ${entity} (issue #8493): its stampOn: issue number is drawn here, as the
-        // NumberStamp delegate draws it at a process's issue step, and written in the SAME statement as
-        // the status. The move is asked first, so a refused one spends no value of the series (#7577):
-        // the lifecycle edge, the gated capacity guards and the gated checks the write applies. The
-        // draw joins the write's unit of work (#8113), so a write refused after it takes the number
-        // back. A ${entity} already numbered keeps its number.
-        repository.checkFor(source, ${setStatus});
-        gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Entity issued = source;
-        org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> {
-            java.util.Map<String, Object> values = new java.util.LinkedHashMap<>();
-            values.put("${statusProperty}", ${setStatus});
-#foreach($number in $stampNumbers)
-            if (unnumbered(issued.${number.field})) {
-#if($number.per && $number.per != "")
-#if($number.perDefault && $number.perDefault != "")
-                values.put("${number.field}", org.eclipse.dirigible.sdk.numbering.DocumentNumbers.next("${number.seriesJavaLiteral}",
-                        issued.${number.per} == null ? "${number.perDefaultJavaLiteral}" : String.valueOf(issued.${number.per})));
-#else
-                values.put("${number.field}", org.eclipse.dirigible.sdk.numbering.DocumentNumbers.next("${number.seriesJavaLiteral}",
-                        issued.${number.per} == null ? null : String.valueOf(issued.${number.per})));
-#end
-#else
-                values.put("${number.field}", org.eclipse.dirigible.sdk.numbering.DocumentNumbers.next("${number.seriesJavaLiteral}"));
-#end
+            if (!(${guardExpr})) {
+                Response.setStatus(409);
+                return "{\"error\": \"${name} requires ${guardText}\"}";
             }
 #end
-            return repository.updateAuthored(req.id, values, "${projectName}-${perspective}-${entity}-transitioned");
-        });
-#else
-        repository.updateAuthored(req.id, java.util.Map.of("${statusProperty}", ${setStatus}),
-                "${projectName}-${perspective}-${entity}-transitioned");
+#if($promptFields.size() > 0)
+            // The record's own inputs (intent `prompt:`, issue #7909), asked once the move itself is allowed.
+            // A required one left out is the field's 400 and nothing is written - the dialog checks the same
+            // thing, and this is what makes it hold for any other caller. An answer is set on the loaded
+            // record too, so the checks gated on the target status read it before the move is accepted, and
+            // it is written in the same targeted write as the status - which an immutableWhen lock, a rule
+            // about user edits, does not refuse. An optional one left out keeps the stored value.
+            java.util.Map<String, Object> prompted = new java.util.LinkedHashMap<>();
+#foreach($p in $promptFields)
+            {
+                Object raw = req.values == null ? null : req.values.get("${p.prop}");
+                if (!(raw == null || String.valueOf(raw).isBlank())) {
+                    source.${p.prop} = ${p.expr};
+                    prompted.put("${p.prop}", source.${p.prop});
+#if($p.required)
+                } else {
+                    // A field refusal (#8646): answered 400 in the reader's language, naming the input it is about.
+                    throw org.eclipse.dirigible.sdk.db.FieldRefusals.required(${refusalCatalogJava}, "${p.prop}", ${p.labelJava}, ${p.labelKeyJava});
 #end
+                }
+            }
+#end
+#end
+            // The status write and its "-transitioned" notice commit together: the topic rides the
+            // targeted write into the outbox, so a broker outage delays the announcement instead of losing
+            // it, and the event payload is the row exactly as the statement left it - never a re-read a
+            // concurrent write could have moved on.
+#if($stampNumbers && $stampNumbers.size() > 0)
+            // This move ISSUES the ${entity} (issue #8493): its stampOn: issue number is drawn here, as the
+            // NumberStamp delegate draws it at a process's issue step, and written in the SAME statement as
+            // the status. The move is asked first, so a refused one spends no value of the series (#7577):
+            // the lifecycle edge, the gated capacity guards and the gated checks the write applies. The
+            // draw joins the write's unit of work (#8113), so a write refused after it takes the number
+            // back. A ${entity} already numbered keeps its number.
+            repository.checkFor(source, ${setStatus});
+            gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Entity issued = source;
+            org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> {
+                java.util.Map<String, Object> values = new java.util.LinkedHashMap<>();
+                values.put("${statusProperty}", ${setStatus});
+#if($promptFields.size() > 0)
+                values.putAll(prompted);
+#end
+#foreach($number in $stampNumbers)
+                if (unnumbered(issued.${number.field})) {
+#if($number.per && $number.per != "")
+#if($number.perDefault && $number.perDefault != "")
+                    values.put("${number.field}", org.eclipse.dirigible.sdk.numbering.DocumentNumbers.next("${number.seriesJavaLiteral}",
+                            issued.${number.per} == null ? "${number.perDefaultJavaLiteral}" : String.valueOf(issued.${number.per})));
+#else
+                    values.put("${number.field}", org.eclipse.dirigible.sdk.numbering.DocumentNumbers.next("${number.seriesJavaLiteral}",
+                            issued.${number.per} == null ? null : String.valueOf(issued.${number.per})));
+#end
+#else
+                    values.put("${number.field}", org.eclipse.dirigible.sdk.numbering.DocumentNumbers.next("${number.seriesJavaLiteral}"));
+#end
+                }
+#end
+                return repository.updateAuthored(req.id, values, "${projectName}-${perspective}-${entity}-transitioned");
+            });
+#elseif($promptFields.size() > 0)
+            java.util.Map<String, Object> values = new java.util.LinkedHashMap<>();
+            values.put("${statusProperty}", ${setStatus});
+            values.putAll(prompted);
+            repository.updateAuthored(req.id, values, "${projectName}-${perspective}-${entity}-transitioned");
+#else
+            repository.updateAuthored(req.id, java.util.Map.of("${statusProperty}", ${setStatus}),
+                    "${projectName}-${perspective}-${entity}-transitioned");
+#end
+            return null;
+        });
+        if (refusal != null) {
+            return refusal;
+        }
         // Reload so the response (and the notify block) carries the committed row, not the pre-check snapshot.
-        source = repository.findById(req.id);
+        gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Entity source = repository.findById(req.id);
 #if($notify == "true")
         // The mail is fail-soft - the flip is this endpoint's contract and has already committed - but
         // its outcome RIDES THE RESPONSE, so the person who pressed the button is told when nothing
@@ -239,9 +297,18 @@ public class ${controllerClass} {
         // can be given what the message promises, so nothing is mailed (a mail claiming an attachment
         // it lacks is worse than none) and the transition itself still stands.
         java.util.Map document = null;
+        String language = null;
         if (!rows.isEmpty()) {
             try {
-                document = renderDocument(source);
+#if($attachLanguageFkProperty != "")
+                gen.${attachLanguageJavaGenFolder}.data.${attachLanguageJavaTargetPerspective}.${attachLanguageTargetEntity}Entity attachLanguageSource =
+                        source.${attachLanguageFkProperty} == null ? null
+                                : new gen.${attachLanguageJavaGenFolder}.data.${attachLanguageJavaTargetPerspective}.${attachLanguageTargetEntity}Repository().findById(source.${attachLanguageFkProperty});
+#end
+                // The record's document decides the language every row's mail is delivered in (#8787): the
+                // subject and the body of each are resolved in the language the document renders in.
+                language = ${attachLanguageExpression};
+                document = renderDocument(source, language);
             } catch (Exception ex) {
                 LOG.error("Transition ${name}: the ${attachEntity} document could not be rendered - no mail was sent", ex);
                 return outcome("failed", "the document could not be rendered: " + notifyFailureReason(ex));
@@ -253,7 +320,7 @@ public class ${controllerClass} {
         int failed = 0;
         String firstFailure = null;
         for (gen.${javaGenFolderName}.data.${javaForEachPerspective}.${forEach}Entity entity : rows) {
-            String result = sendOne(${recordArgument}entity#if($attach == "recordPrint"), document#end);
+            String result = sendOne(${recordArgument}entity#if($attach == "recordPrint"), document, language#end);
             if (SENT.equals(result)) {
                 sent++;
             } else if (SKIPPED.equals(result)) {
@@ -280,27 +347,18 @@ public class ${controllerClass} {
     /**
      * The transitioned ${attachEntity}'s own document, rendered once for the whole fan-out.
      */
-    private static java.util.Map renderDocument(gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Entity source) {
-#if($attachLanguageFkProperty != "")
-        gen.${attachLanguageJavaGenFolder}.data.${attachLanguageJavaTargetPerspective}.${attachLanguageTargetEntity}Entity attachLanguageSource =
-                source.${attachLanguageFkProperty} == null ? null
-                        : new gen.${attachLanguageJavaGenFolder}.data.${attachLanguageJavaTargetPerspective}.${attachLanguageTargetEntity}Repository().findById(source.${attachLanguageFkProperty});
-#end
-        String language = ${attachLanguageExpression};
+    private static java.util.Map renderDocument(gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Entity source, String language) {
         java.util.Map document = new java.util.HashMap();
         document.put("type", "attachment");
         document.put("contentType", "application/pdf");
         document.put("fileName", ${attachFileNameExpression});
         // Bind the render language to the thread so the feeder's multilingual overlay resolves nomenclature
         // values in the SAME language as the template - there is no request here to carry Accept-Language
-        // (dirigible #6947). Cleared in the finally so the pooled worker thread never leaks it.
+        // (dirigible #6947). Bound for the block only: the language bound before it (an event handler's) comes back after.
         byte[] data;
-        org.eclipse.dirigible.sdk.security.User.setLanguage(language);
-        try {
+        try (org.eclipse.dirigible.sdk.security.User.LanguageBinding binding = org.eclipse.dirigible.sdk.security.User.bindLanguage(language)) {
             data = org.eclipse.dirigible.sdk.print.Print.render("${attachEntity}", language,
                     new ${attachEntity}PrintFeeder().feed(source.${attachKeyProperty}));
-        } finally {
-            org.eclipse.dirigible.sdk.security.User.clearLanguage();
         }
         document.put("data", data);
         return document;
@@ -312,7 +370,7 @@ public class ${controllerClass} {
      * failure reason. Three outcomes rather than a boolean, because "nobody to mail" and "the mail
      * could not be sent" are different facts and only the second one is a problem to report.
      */
-    private static String sendOne(${recordParameter}gen.${javaGenFolderName}.data.${javaForEachPerspective}.${forEach}Entity entity#if($attach == "recordPrint"), java.util.Map document#end) {
+    private static String sendOne(${recordParameter}gen.${javaGenFolderName}.data.${javaForEachPerspective}.${forEach}Entity entity#if($attach == "recordPrint"), java.util.Map document, String language#end) {
         try {
 #else
     private static java.util.Map<String, Object> sendNotification(gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Entity entity) {
@@ -362,9 +420,29 @@ public class ${controllerClass} {
                 return outcome(SKIPPED, "no recipient on the record");
 #end
             }
+#if($attachLanguageExpression != "" && $attach != "recordPrint")
+#if($attachLanguageFkProperty != "")
+            gen.${attachLanguageJavaGenFolder}.data.${attachLanguageJavaTargetPerspective}.${attachLanguageTargetEntity}Entity attachLanguageSource =
+                    entity.${attachLanguageFkProperty} == null ? null
+                            : new gen.${attachLanguageJavaGenFolder}.data.${attachLanguageJavaTargetPerspective}.${attachLanguageTargetEntity}Repository().findById(entity.${attachLanguageFkProperty});
+#end
+            // The language the mail is delivered in (#8787) - the recipient's, as language: / languageFrom:
+            // declare it, else the application's: the subject and the body are resolved in it, and an
+            // attachment renders in it.
+            String language = ${attachLanguageExpression};
+#end
             java.util.Map part = new java.util.HashMap();
             part.put("type", "text");
             part.put("contentType", "text/plain");
+#if($usesShareUrl == "true")
+            // {shareUrl} (#8616) - a share link to the issued copy of the record this message is about, minted
+            // HERE: once per message, after the recipient is known, so a record with nobody to mail gets none.
+            // The generated repository applies the entity's share: exactly as the Share action does; a record it
+            // refuses fails this send like an unreachable mailbox - never a mail without its link. The URL is
+            // built on the configured base URL and is never logged.
+            String shareUrl = gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository.createShareUrl(entity,
+                    "system (notify ${name})");
+#end
             part.put("text", ${notifyBodyExpression});
             java.util.List<java.util.Map> parts = new java.util.ArrayList<>();
             parts.add(part);
@@ -378,26 +456,17 @@ public class ${controllerClass} {
 #if($attach == "print")
             // attach: print - the record's own print template rendered to PDF server-side, so the
             // counterparty receives the document (the voided invoice itself), not just a notice.
-#if($attachLanguageFkProperty != "")
-            gen.${attachLanguageJavaGenFolder}.data.${attachLanguageJavaTargetPerspective}.${attachLanguageTargetEntity}Entity attachLanguageSource =
-                    entity.${attachLanguageFkProperty} == null ? null
-                            : new gen.${attachLanguageJavaGenFolder}.data.${attachLanguageJavaTargetPerspective}.${attachLanguageTargetEntity}Repository().findById(entity.${attachLanguageFkProperty});
-#end
-            String language = ${attachLanguageExpression};
             java.util.Map document = new java.util.HashMap();
             document.put("type", "attachment");
             document.put("contentType", "application/pdf");
             document.put("fileName", ${attachFileNameExpression});
             // Bind the render language to the thread so the feeder's multilingual overlay resolves nomenclature
             // values in the SAME language as the template - there is no request here to carry Accept-Language
-            // (dirigible #6947). Cleared in the finally so the pooled worker thread never leaks it.
+            // (dirigible #6947). Bound for the block only: the language bound before it (an event handler's) comes back after.
             byte[] data;
-            org.eclipse.dirigible.sdk.security.User.setLanguage(language);
-            try {
+            try (org.eclipse.dirigible.sdk.security.User.LanguageBinding binding = org.eclipse.dirigible.sdk.security.User.bindLanguage(language)) {
                 data = org.eclipse.dirigible.sdk.print.Print.render("${attachEntity}", language,
                         new ${attachEntity}PrintFeeder().feed(entity.${attachKeyProperty}));
-            } finally {
-                org.eclipse.dirigible.sdk.security.User.clearLanguage();
             }
             document.put("data", data);
             parts.add(document);
@@ -409,12 +478,6 @@ public class ${controllerClass} {
             // attach: { report, bind } - run the declared report scoped to THIS recipient and attach the
             // rendered PDF. The bindings ARE the report's parameters, which is what makes the rows this
             // recipient's own: a customer statement is a period of rows, not one record's document.
-#if($attachLanguageFkProperty != "")
-            gen.${attachLanguageJavaGenFolder}.data.${attachLanguageJavaTargetPerspective}.${attachLanguageTargetEntity}Entity attachLanguageSource =
-                    entity.${attachLanguageFkProperty} == null ? null
-                            : new gen.${attachLanguageJavaGenFolder}.data.${attachLanguageJavaTargetPerspective}.${attachLanguageTargetEntity}Repository().findById(entity.${attachLanguageFkProperty});
-#end
-            String language = ${attachLanguageExpression};
             java.util.Map<String, Object> reportFilter = new java.util.HashMap<>();
 #foreach($binding in $attachReportBindings)
             reportFilter.put("${binding.parameter}", reportValue(${binding.expression}));
@@ -425,10 +488,9 @@ public class ${controllerClass} {
             document.put("fileName", ${attachFileNameExpression});
             // Bind the render language to the thread so the report query's :language overlay resolves the
             // translatable dimensions in the SAME language as the template - there is no request here to carry
-            // Accept-Language (dirigible #6947). Cleared in the finally so the pooled worker thread never leaks it.
+            // Accept-Language (dirigible #6947). Bound for the block only: the language bound before it (an event handler's) comes back after.
             byte[] data;
-            org.eclipse.dirigible.sdk.security.User.setLanguage(language);
-            try {
+            try (org.eclipse.dirigible.sdk.security.User.LanguageBinding binding = org.eclipse.dirigible.sdk.security.User.bindLanguage(language)) {
                 java.util.Map<String, Object> reportData = new java.util.HashMap<>();
                 // The bound values double as the rendered header, so the PDF states which slice it is - a
                 // table of rows never does.
@@ -437,8 +499,6 @@ public class ${controllerClass} {
                         .findAll(null, null, reportFilter));
                 data = org.eclipse.dirigible.sdk.print.Print.render("${attachReport}", language,
                         org.eclipse.dirigible.sdk.utils.Json.stringify(reportData));
-            } finally {
-                org.eclipse.dirigible.sdk.security.User.clearLanguage();
             }
             document.put("data", data);
             parts.add(document);

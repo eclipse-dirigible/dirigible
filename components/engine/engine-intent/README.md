@@ -324,8 +324,10 @@ the register is read at generation time: the register's generated repository ans
 name, with the same semantics - 409 on user writes, the repository's refusal on system writes. While
 the owner model is not deployed, the record is not locked. A POSTING into a record locked this way is
 pre-checked the same way before it writes (#8755: it waits with a warning instead of failing into
-its target's refusal), but is not re-run when the period reopens - the sweep listens on the
-register's own topic, which only a local register lets the posting name.
+its target's refusal), and re-run when the period reopens: the register's model relays every
+reopening onto `PeriodRegisters.reopenedTopic(model, register)`, which the posting's sweep binds
+without naming anything of that model but its name. A `posts:` row into a period-locked target
+gets the same pre-check and sweep (#8772).
 
 ## lifecycle - the legal status graph
 
@@ -449,11 +451,32 @@ A cross-model source declares its phases in its own model, so the name cannot be
 - { name: Account, kind: manyToOne, to: Account, model: accounts, leafOnly: true }
 ```
 
+A node that leaf-only references already point at cannot gain a child (#7826): the child would turn
+the referenced leaf into a group with the references still on it, so a create or re-parent under it
+is refused with a 400 naming the referencing records (catalog key `checks.leafReferenced`). The
+referencing side contributes the count, so a leaf-only relation of another model counts too.
+
 The list renders as a tree-table - the list's own columns, the first one indented under an expand
 chevron - and as the flat table while no record has a parent, for a search or a filter, or when the
 user picks Table on the toolbar toggle. Each record's row menu and its sheet offer **Add child**,
 which opens the create form with the parent preset and locked; the edit form's picker re-parents.
 The server rejects cycles and leaf-only references to a node with children.
+
+A self-reference that is a tree but wants no tree-table - a task's parent task - declares the edge
+alone with `tree: true` (#7988):
+
+```yaml
+- name: ProjectTask
+  relations:
+    - { name: Parent, kind: manyToOne, to: ProjectTask, tree: true, treeMessage: "A task cannot sit under itself" }
+```
+
+The generated repository refuses (400) a create or update whose parent is the row itself or one of
+its descendants, and locks every ancestor it walks until the write commits, so two concurrent moves
+(A under B, B under A) cannot both pass. A cycle already in the data ends the walk instead of looping
+it. `treeMessage:` replaces the generated refusal (catalog key `checks.<Entity>_tree_<Relation>`).
+`tree:` is refused on anything but an optional, non-composition `manyToOne` onto its own entity; the
+`hierarchy:` edge is a tree without it.
 
 ## label - the stored display name
 
@@ -515,6 +538,16 @@ included. For logic beyond an expression, a hand-written `CalculatedField` compo
 - { name: days, type: decimal, readOnly: true,
     calculatedOnCreate: "businessDaysBetween(FromDate, ToDate)" }     # also daysBetween, monthsBetween
 - { name: number, type: string, calculatedActionOnCreate: SalesInvoiceNumberAction }  # + entity imports:
+```
+
+A money amount rounds to the minor units of the currency the record is stated in with `roundTo:` - a
+to-one path ending in the currency's integer digits column (#8307 / #8327). Typed, calculated (evaluated
+straight to those digits) and document totals alike, never to more than the column's `scale`, and to the
+`scale` when the record reaches no currency:
+
+```yaml
+- { name: net, type: decimal, scale: 4, roundTo: SalesInvoice.Currency.rounding,   # JPY 3 x 333.33 -> 1000
+    calculatedOnCreate: "Quantity * Price", calculatedOnUpdate: "Quantity * Price" }
 ```
 
 ## view - calendar, range, slots
@@ -714,6 +747,8 @@ generates:
     defaults: { InvoiceDate: now }
     items: { from: ProjectTimesheetItem, to: SalesInvoiceItem, map: { Description: Description } }
     fromStatus: [2]                   # optional guard: the SOURCE statuses the action may run from
+    when: "active == true"            # optional guard on the SOURCE's own values (forbidWhen grammar)
+    whenMessage: "Activate the template first"   # the 409 a refused click receives
     sourceStatus: 3                   # optional completion hook: the SOURCE's EntityStatus after creation
     sourceStatusOnRetire: 2           # optional INVERSE: where the SOURCE returns when the target is retired
 ```
@@ -748,6 +783,14 @@ is refused where it cannot mean anything - a `page` scope, a source with no `fun
 relation, an event-only create-from (guard the moment with `event.when:`), and an allow-list that
 contains the `sourceStatus` the action itself writes.
 
+`when:` + `whenMessage:` (#7992) guard the CLICK on the source's own values where `fromStatus` reads a
+status - `active == true` on an invoice template. The condition is the `forbidWhen` record-local
+grammar (`==` / `!=`, an ANDed list, statuses by seeded name, `null` tests), read under the same row
+lock before anything is created; a refusal is **409** with the message, and the button hides while
+the condition fails on the record the page holds. Both may be declared (AND). Refused at parse
+without its message (and the reverse), on a term that does not read, a `page` scope, an event-only
+create-from, a cross-model source and a scheduled generation.
+
 `event: { onTransition: <Source>, when: "Status == <status>" }` (or `onCreate`, or a process step)
 mints the target with nobody clicking; the `map:` entry copying the source's key is then the
 **at-most-once guard**, and a target retired into a `cancelled`/`void` `stage:` stops blocking, so the
@@ -757,8 +800,10 @@ targeted write carrying the source's `-transitioned` - so the ordinary trigger r
 replacement. It fires only while the source still stands at `sourceStatus` and no target of it still
 counts, so a redelivered retirement is a no-op. Without it, a source flipped by `sourceStatus:` can never re-qualify and only a shared
 `button: true` can reissue. It needs an `event:` to re-fire, `sourceStatus:` (a different
-status), a local target whose nomenclature classifies a retiring stage, `mode: once`, and - when the
-source declares a `lifecycle:` - the edge back.
+status), a target whose nomenclature classifies a retiring stage, `mode: once`, and - when the
+source declares a `lifecycle:` - the edge back. A cross-model target (#7954) is classified in its
+owner model, read off the `statusStages` its `.model` publishes: the reopen is generated in the
+source's module and binds the owner project's `-transitioned` topic.
 
 `prompt:` (#6685) declares a small input form shown before the target is created - the values the
 source cannot derive (which payment, how much). Entries name fields / to-one relations of the
@@ -834,8 +879,14 @@ A status the roll-up sets, it also lets go of: the first move into `statusWhenFu
 `statusWhenPartial` remembers the status it displaced in a hidden parent column (`Displaced<Status>`),
 and a sum back at zero - the only allocation deleted, amended to 0 or re-parented away - restores
 it, so a paid invoice returns to CONFIRMED (or to ISSUED, if it was paid straight from there) rather
-than staying PAID with nothing paid. A status the roll-up did not set (a manual void of a partially
-paid document) is never touched.
+than staying PAID with nothing paid. A parent that was already in `statusWhenPartial` when the sum
+first moved (an asset whose default is ACTIVE) displaced nothing, so at a zero sum its `statusWhenFull`
+falls back to `statusWhenPartial`: a full status never outlives the sum that produced it. A status the
+roll-up did not set (a manual void of a partially paid document) is never touched.
+
+Either seed may be left out: a roll-up naming only `statusWhenFull` (an asset fully depreciated) owns
+only the full band, and one naming only `statusWhenPartial` only the partial one - a sum outside the
+named band gives the status back exactly as a zero sum does. A `status:` naming neither seed is refused.
 
 Roll-ups compose transitively across a multi-level composition (leaf edit -> mid total -> top
 total); recomputation stops when values stop changing.

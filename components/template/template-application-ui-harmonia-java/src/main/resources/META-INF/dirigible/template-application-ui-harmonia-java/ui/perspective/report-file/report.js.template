@@ -427,7 +427,7 @@ document.addEventListener('alpine:init', () => {
         else this.state = conditions.length ? 'no-results' : 'empty';
         this.lastUpdated = new Date();
       } catch (e) {
-        this.error = App.services.apiErrors.refusalMessageFor(e, 'Could not run the ${name} report.');
+        this.error = App.services.apiErrors.refusalMessageFor(e, T('$projectName:${tprefix}.messages.error.runReport', 'Could not run the report.'));
         this.state = 'error';
       } finally {
         this.reloading = false;
@@ -618,7 +618,7 @@ document.addEventListener('alpine:init', () => {
         a.click();
         URL.revokeObjectURL(a.href);
       } catch (e) {
-        this.actionError = App.services.apiErrors.refusalMessageFor(e, 'Export failed.');
+        this.actionError = App.services.apiErrors.refusalMessageFor(e, T('$projectName:${tprefix}.messages.error.exportFailed', 'Could not export the data.'));
       }
     },
 
@@ -636,15 +636,19 @@ document.addEventListener('alpine:init', () => {
         // Fixed table layout + column-count font scaling so a wide table fits the page instead of
         // being clipped at the right edge (mirrors the server-side XslFoRenderer PDF path).
         const fontSize = Math.max(6, 10 - Math.max(0, cols.length - 3));
-        const html = '<!doctype html><html><head><title>' + esc(this.displayName) + '</title><style>'
+        // The report's name in the user's language, as its page title names it (#8784).
+        const title = esc(T('$projectName:${tprefix}.t.${tId}', this.displayName));
+        const rowCount = T('application-core:shell.report.rows', '{{count}} rows', { count: rows.length })
+          + (this.activeFilterCount ? ' ' + T('application-core:shell.report.filtered', '(filtered)') : '');
+        const html = '<!doctype html><html><head><title>' + title + '</title><style>'
           + 'body{font-family:system-ui,-apple-system,sans-serif;margin:24px;color:#111}'
           + 'h1{font-size:18px;margin:0 0 4px}'
           + '.meta{font-size:11px;color:#555;margin:0 0 16px}'
           + 'table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:' + fontSize + 'pt}'
           + 'th,td{border:1px solid #999;padding:2pt;text-align:left;overflow-wrap:anywhere;word-break:break-word}'
           + 'th{background:#eee}.text-right{text-align:right}'
-          + '</style></head><body><h1>' + esc(this.displayName) + '</h1>'
-          + '<p class="meta">' + rows.length + ' rows' + (this.activeFilterCount ? ' (filtered)' : '') + ' - ' + esc(HarmoniaFormat.value(new Date(), true)) + '</p>'
+          + '</style></head><body><h1>' + title + '</h1>'
+          + '<p class="meta">' + esc(rowCount) + ' - ' + esc(HarmoniaFormat.value(new Date(), true)) + '</p>'
           + '<table><thead><tr>' + th + '</tr></thead><tbody>' + body + '</tbody></table></body></html>';
         const w = window.open('', '_blank');
         if (!w) return;
@@ -653,7 +657,7 @@ document.addEventListener('alpine:init', () => {
         w.focus();
         w.print();
       } catch (e) {
-        this.actionError = App.services.apiErrors.refusalMessageFor(e, 'Print failed.');
+        this.actionError = App.services.apiErrors.refusalMessageFor(e, T('$projectName:${tprefix}.messages.error.printFailed', 'Could not print.'));
       }
     },
   }));

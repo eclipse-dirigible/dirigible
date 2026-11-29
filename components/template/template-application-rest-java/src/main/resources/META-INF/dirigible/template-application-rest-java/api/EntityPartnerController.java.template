@@ -986,6 +986,64 @@ public class ${name}PartnerController {
         // "+359 898 123 456" meets a `pattern:` that demands "+359898123456".
         ${name}Repository.normalize(entity);
 #end
+## The values come first (#8909): whether each field is there and well-formed is decided before the
+## row checks read it. A required relation left empty is a null hop, and a forbidWhen over it
+## (`Store.Status != 1`) is true there - it answered a missing Store with "This store is not active",
+## no field marked, instead of the required-field refusal naming Store.
+## The refusals of one property's value are resolved for the reader's language (#8596): the model's
+## catalog, the entity's label and its key - each as the processor derived it, else the bare names.
+#set($refusalCatalog = "null")
+#if($messageCatalogJava)#set($refusalCatalog = $messageCatalogJava)#end
+#set($refusalEntityLabel = '"' + $name + '"')
+#if($entityLabelJava)#set($refusalEntityLabel = $entityLabelJava)#end
+#set($refusalEntityLabelKey = "null")
+#if($labelCatalogKeyJava)#set($refusalEntityLabelKey = $labelCatalogKeyJava)#end
+#foreach($property in $properties)
+#set($refusalField = '"' + $property.name + '", "' + $property.name + '", null')
+#if($property.refusalFieldArgsJava)#set($refusalField = $property.refusalFieldArgsJava)#end
+## A required value the PLATFORM supplies is not the caller's to send: the generated repository fills a
+## document number and a uuid on insert, so demanding them here would refuse every create of a numbered
+## document with a message about a field no form has (#7099). A relation defaulting from a flag
+## (`init: { flag: }`, #8683) is filled there too; with no holder the repository refuses it by name.
+#set($requiredChecked = $property.isRequiredProperty && !$property.dataDefaultValue && !$property.relationshipInitFlag && !$property.numberStampOnCreate && !$property.generatedUuid)
+#if($requiredChecked)
+## A whitespace-only text value is no value (#7719) - the repository trims it to empty on the write.
+        if (entity.${property.name} == null#if($property.dataTypeJavaClass == "String") || org.eclipse.dirigible.sdk.db.Normalize.isBlank(entity.${property.name})#end) {
+            throw org.eclipse.dirigible.sdk.db.FieldRefusals.required(${refusalCatalog}, ${refusalField});
+        }
+#end
+#if($property.dataTypeJavaClass == "String" && $property.dataLength && $property.dataTypeJava != "time")
+## The null guard only where the required check above did not already refuse a null (#7696).
+        if (#if(!$requiredChecked)entity.${property.name} != null && #{end}entity.${property.name}.length() > ${property.dataLength}) {
+            throw org.eclipse.dirigible.sdk.db.FieldRefusals.tooLong(${refusalCatalog}, ${refusalField}, ${property.dataLength});
+        }
+#end
+#if($property.dataTypeJavaClass == "String" && ($property.widgetType == "MONTH" || $property.widgetType == "WEEK"))
+## A month / week field is a string column (#8328): only YYYY-MM with a month 01-12, or an ISO YYYY-Www
+## that exists in its year, is a value - "2026-5" next to "2026-05" would open one month twice under a
+## unique key, and "2026-13" breaks every reader that parses it. Blank is "no value" as for a pattern.
+        if (entity.${property.name} != null#if($property.isRequiredProperty != "true") && !entity.${property.name}.isBlank()#end && !org.eclipse.dirigible.sdk.db.FieldFormats.#if($property.widgetType == "MONTH")isMonth#{else}isWeek#end(entity.${property.name})) {
+            throw org.eclipse.dirigible.sdk.db.FieldRefusals.#if($property.widgetType == "MONTH")month#{else}week#end(${refusalCatalog}, ${refusalField});
+        }
+#end
+#if($property.inputFormat == "IBAN")
+## format: iban (#8302): the shape AND the ISO 7064 check digits, which a regex cannot check - so a
+## value whose check digits fail is refused like one off the shape, and blank is "no value" as above.
+        if (entity.${property.name} != null#if($property.isRequiredProperty != "true") && !entity.${property.name}.isBlank()#end && !org.eclipse.dirigible.sdk.db.FieldFormats.isIban(entity.${property.name})) {
+            throw org.eclipse.dirigible.sdk.db.FieldRefusals.iban(${refusalCatalog}, ${refusalField});
+        }
+#elseif($property.widgetPattern && $property.widgetPattern != "")
+## A format constraint describes what a value must look like WHEN THERE IS ONE - on an OPTIONAL
+## property a blank string is "no value", exactly as on the power surface.
+        if (entity.${property.name} != null#if($property.isRequiredProperty != "true") && !entity.${property.name}.toString().isBlank()#end && !entity.${property.name}.toString().matches("${property.widgetPatternJava}")) {
+#if($property.patternMessageArgsJava)
+            throw org.eclipse.dirigible.sdk.db.FieldRefusals.authoredPattern(${property.patternMessageArgsJava}, ${refusalField}, "${property.widgetPatternJava}");
+#else
+            throw org.eclipse.dirigible.sdk.db.FieldRefusals.pattern(${refusalCatalog}, ${refusalField}, "${property.widgetPatternJava}");
+#end
+        }
+#end
+#end
 #set($checksLoadHops = false)
 #foreach($check in $rowChecks)
 #if($check.pathLoads && $check.pathLoads.size() > 0)
@@ -1027,7 +1085,7 @@ public class ${name}PartnerController {
                             hopKey -> new ${load.repositoryClass}().findById(${load.local}Fk));
 #end
             if (${check.guardJavaExpression}) {
-                throw org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${check.messageArgsJava});
+                throw #if($check.refusalJava)${check.refusalJava}#{else}org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${check.messageArgsJava})#end;
             }
         }
 #elseif($check.kind == "agree")
@@ -1049,7 +1107,7 @@ public class ${name}PartnerController {
 #else
             if (agreeLeft != null && agreeRight != null && !agreeLeft.equals(agreeRight)) {
 #end
-                throw org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${check.messageArgsJava});
+                throw #if($check.refusalJava)${check.refusalJava}#{else}org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${check.messageArgsJava})#end;
             }
         }
 #elseif($check.kind == "exists")
@@ -1119,52 +1177,6 @@ public class ${name}PartnerController {
 #end
 #end
 #end
-## The refusals of one property's value are resolved for the reader's language (#8596): the model's
-## catalog, the entity's label and its key - each as the processor derived it, else the bare names.
-#set($refusalCatalog = "null")
-#if($messageCatalogJava)#set($refusalCatalog = $messageCatalogJava)#end
-#set($refusalEntityLabel = '"' + $name + '"')
-#if($entityLabelJava)#set($refusalEntityLabel = $entityLabelJava)#end
-#set($refusalEntityLabelKey = "null")
-#if($labelCatalogKeyJava)#set($refusalEntityLabelKey = $labelCatalogKeyJava)#end
-#foreach($property in $properties)
-#set($refusalField = '"' + $property.name + '", "' + $property.name + '", null')
-#if($property.refusalFieldArgsJava)#set($refusalField = $property.refusalFieldArgsJava)#end
-## A required value the PLATFORM supplies is not the caller's to send: the generated repository fills a
-## document number and a uuid on insert, so demanding them here would refuse every create of a numbered
-## document with a message about a field no form has (#7099). A relation defaulting from a flag
-## (`init: { flag: }`, #8683) is filled there too; with no holder the repository refuses it by name.
-#set($requiredChecked = $property.isRequiredProperty && !$property.dataDefaultValue && !$property.relationshipInitFlag && !$property.numberStampOnCreate && !$property.generatedUuid)
-#if($requiredChecked)
-## A whitespace-only text value is no value (#7719) - the repository trims it to empty on the write.
-        if (entity.${property.name} == null#if($property.dataTypeJavaClass == "String") || org.eclipse.dirigible.sdk.db.Normalize.isBlank(entity.${property.name})#end) {
-            throw org.eclipse.dirigible.sdk.db.FieldRefusals.required(${refusalCatalog}, ${refusalField});
-        }
-#end
-#if($property.dataTypeJavaClass == "String" && $property.dataLength && $property.dataTypeJava != "time")
-## The null guard only where the required check above did not already refuse a null (#7696).
-        if (#if(!$requiredChecked)entity.${property.name} != null && #{end}entity.${property.name}.length() > ${property.dataLength}) {
-            throw org.eclipse.dirigible.sdk.db.FieldRefusals.tooLong(${refusalCatalog}, ${refusalField}, ${property.dataLength});
-        }
-#end
-#if($property.inputFormat == "IBAN")
-## format: iban (#8302): the shape AND the ISO 7064 check digits, which a regex cannot check - so a
-## value whose check digits fail is refused like one off the shape, and blank is "no value" as above.
-        if (entity.${property.name} != null#if($property.isRequiredProperty != "true") && !entity.${property.name}.isBlank()#end && !org.eclipse.dirigible.sdk.db.FieldFormats.isIban(entity.${property.name})) {
-            throw org.eclipse.dirigible.sdk.db.FieldRefusals.iban(${refusalCatalog}, ${refusalField});
-        }
-#elseif($property.widgetPattern && $property.widgetPattern != "")
-## A format constraint describes what a value must look like WHEN THERE IS ONE - on an OPTIONAL
-## property a blank string is "no value", exactly as on the power surface.
-        if (entity.${property.name} != null#if($property.isRequiredProperty != "true") && !entity.${property.name}.toString().isBlank()#end && !entity.${property.name}.toString().matches("${property.widgetPatternJava}")) {
-#if($property.patternMessageArgsJava)
-            throw org.eclipse.dirigible.sdk.db.FieldRefusals.authoredPattern(${property.patternMessageArgsJava}, ${refusalField}, "${property.widgetPatternJava}");
-#else
-            throw org.eclipse.dirigible.sdk.db.FieldRefusals.pattern(${refusalCatalog}, ${refusalField}, "${property.widgetPatternJava}");
-#end
-        }
-#end
-#end
     }
 #if($deleteChecks && $deleteChecks.size() > 0)
     /**
@@ -1217,9 +1229,9 @@ public class ${name}PartnerController {
 #if($hasReferenceValidations)
     /**
      * The same hierarchy reference checks the power surface applies
-     * (${name}Controller.validateReferences): a {@code leafOnly:} relation must point at a leaf, and a
-     * {@code hierarchy:} parent must not close a cycle. The pickers mirror both rules client-side, but
-     * a hand-crafted request must not bypass them on THIS door either - referential integrity is
+     * (${name}Controller.validateReferences): a {@code leafOnly:} relation must point at a leaf (a
+     * {@code hierarchy:} parent's cycle guard is the repository's, #7988). The pickers mirror the rule
+     * client-side, but a hand-crafted request must not bypass it on THIS door either - referential integrity is
      * deliberately business-layer-only, so nothing downstream would refuse the row (#7153).
      */
     private void validateReferences(${name}Entity entity) {
@@ -1233,29 +1245,6 @@ public class ${name}PartnerController {
                     "The '${property.name}' must reference a leaf ${property.relationshipEntityName} - the selected one has children");
         }
 #end
-#end
-#if($hierarchyProperty)
-        // The tree edge must not form a cycle: walk up from the assigned parent; hitting the entity
-        // itself (or an implausible depth) rejects the write.
-        if (entity.${hierarchyProperty} != null) {
-            Object self = entity.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end;
-            Object cursor = entity.${hierarchyProperty};
-            int depth = 0;
-            while (cursor != null && depth++ < 100) {
-                if (cursor.equals(self)) {
-                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                            "The '${hierarchyProperty}' reference would create a cycle in the ${name} hierarchy");
-                }
-                ${name}Entity parent = repository.findOne(cursor).orElse(null);
-                if (parent == null) {
-                    break;
-                }
-                cursor = parent.${hierarchyProperty};
-            }
-            if (depth >= 100) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The ${name} hierarchy is implausibly deep - aborting");
-            }
-        }
 #end
     }
 #end

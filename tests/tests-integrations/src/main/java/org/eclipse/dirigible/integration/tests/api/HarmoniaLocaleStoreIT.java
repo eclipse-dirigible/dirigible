@@ -129,6 +129,8 @@ class HarmoniaLocaleStoreIT {
         try (Context context = load("bg", "stores/locale.js", "services/i18n.js")) {
             eval(context, "__releaseLanguages(['en', 'bg']);");
             assertEquals(1, catalogRequests(context));
+            assertTrue(eval(context, "__catalogUrl").contains("&langs=bg&"),
+                    "the first load asks for the settled language's catalogs only (#8784): " + eval(context, "__catalogUrl"));
             assertEquals("bg-BG", eval(context, "i18next.language"));
             assertEquals("Създаване", eval(context, "T('application-core:shell.nav.create', 'Create')"));
         }
@@ -230,12 +232,14 @@ class HarmoniaLocaleStoreIT {
                           services: { formatter: { add: function () {} } }
                         };
                         var __catalogRequests = 0;
+                        var __catalogUrl = null;
                         var __requests = [];
                         var __releaseLanguages;
                         var __failLanguages;
                         var fetch = function (url, init) {
                           if (url.indexOf('/services/platform/extensions/locales') >= 0) {
                             __catalogRequests++;
+                            __catalogUrl = url;
                             var catalogs = { locales: [{ id: 'en-US' }, { id: 'bg-BG' }],
                               translations: { 'bg-BG': { 'application-core': { 'shell.nav.create': 'Създаване' } } } };
                             return Promise.resolve({ ok: true, json: function () { return Promise.resolve(catalogs); } });

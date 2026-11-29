@@ -9,7 +9,6 @@
  */
 package org.eclipse.dirigible.components.intent.generator.generates;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,9 +21,9 @@ import org.eclipse.dirigible.components.intent.generator.IntentGenerationContext
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
 import org.eclipse.dirigible.components.intent.generator.ReportItemsSupport;
 import org.eclipse.dirigible.components.intent.generator.IntentTargetGenerator;
+import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.GeneratesIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
-import org.eclipse.dirigible.components.intent.model.PromptFieldIntent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.annotation.Order;
@@ -70,6 +69,10 @@ public class GeneratesIntentGenerator implements IntentTargetGenerator {
             return;
         }
         String project = context.getProjectName();
+        Map<String, EntityIntent> byName = new LinkedHashMap<>();
+        for (EntityIntent entity : model.getEntities()) {
+            byName.put(entity.getName(), entity);
+        }
         for (GeneratesIntent g : model.getGenerates()) {
             String name = g.getName();
             if (name == null || name.isBlank()) {
@@ -104,6 +107,7 @@ public class GeneratesIntentGenerator implements IntentTargetGenerator {
                     buildDescriptorModule(project, IntentNaming.javaModule(context), g,
                             IntentNaming.customActionTranslationKey(project, context, name),
                             GeneratesGuardSupport.of(g, GeneratesGuardSupport.statusProperty(g, model, context)),
+                            GeneratesGuardSupport.whenDescriptor(g, g.isCrossModelSource() ? null : byName.get(g.getFrom()), byName),
                             PromptColumns.of(g, model, context)));
             if (g.hasUndo() && g.readsReport()) {
                 // The undo of what a run generated (#8329): a second button on the same record, served by
@@ -149,7 +153,7 @@ public class GeneratesIntentGenerator implements IntentTargetGenerator {
     }
 
     private static String buildDescriptorModule(String project, String javaModule, GeneratesIntent g, String translationKey,
-            GeneratesGuardSupport.Guard guard, List<Map<String, Object>> promptColumns) {
+            GeneratesGuardSupport.Guard guard, List<Map<String, Object>> whenGuard, List<Map<String, Object>> promptColumns) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("id", project + "-" + g.getForEntity() + "-" + g.getName());
         String label = IntentNaming.customActionLabel(g.getName(), g.getLabel());
@@ -181,6 +185,13 @@ public class GeneratesIntentGenerator implements IntentTargetGenerator {
             // the generated controller's 409 stays the contract for every other caller.
             view.put("guard", guard.descriptor());
         }
+        if (whenGuard != null) {
+            // The guard on the source's own values (issue #7992): the button stops offering itself on a
+            // record the condition refuses - a paused template must not carry a live "Create now". Its
+            // terms are compared as text off the record the page already holds; the generated
+            // controller's 409 stays the contract for every other caller.
+            view.put("when", whenGuard);
+        }
         if (g.hasPrompt()) {
             // Declared input form (issue #6685): the customActions store opens a dialog instead of the
             // plain confirm, rendering one control per entry. For a target that is a detail of this view
@@ -188,23 +199,7 @@ public class GeneratesIntentGenerator implements IntentTargetGenerator {
             // names) - control types, lookups and dependsOn metadata are resolved AT RUNTIME from the
             // target's own detail registration (App.detailsFor(view)); any other target carries its
             // controls in promptColumns below.
-            List<Map<String, Object>> prompt = new ArrayList<>();
-            for (PromptFieldIntent p : g.getPrompt()) {
-                if (p.getField() == null || p.getField()
-                                             .isBlank()) {
-                    continue;
-                }
-                Map<String, Object> entry = new LinkedHashMap<>();
-                entry.put("name", IntentNaming.pascalCase(p.getField()));
-                entry.put("required", p.isRequired());
-                if (p.hasDefault()) {
-                    // The SOURCE property the input defaults to (issue #7748): the dialog pre-fills it from
-                    // the record it is opened on; the controller applies it to an input left empty.
-                    entry.put("default", IntentNaming.pascalCase(p.getDefaultFrom()));
-                }
-                prompt.add(entry);
-            }
-            view.put("prompt", prompt);
+            view.put("prompt", PromptColumns.entries(g.getPrompt()));
             view.put("promptEntity", g.getTo());
             if (promptColumns != null) {
                 // A target that is not a detail of this view - a standalone or a cross-model one (issue

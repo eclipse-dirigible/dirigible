@@ -224,7 +224,12 @@ document.addEventListener('alpine:init', () => {
     // the SAME record, so a rule that differs between them makes the two disagree on one row. String
     // comparison is the rule (issue #7150) - the earlier `Number()` conversion made this guard fail
     // open on any status value that is not numeric, leaving the button live while the server 409s it.
+    //
+    // A create-from may also carry a `when` guard over the source's own values (issue #7992): ANDed
+    // terms ({ property, equal, value }) compared as text, the way the master-detail panel reads a
+    // forbidWhen. A term whose property the record does not carry fails open, like the status guard.
     isAvailable(action, record) {
+      if (!this.whenHolds(action, record)) return false;
       const guard = action && action.guard;
       if (!guard || !guard.property || !record || typeof record !== 'object') return true;
       const current = record[guard.property];
@@ -238,8 +243,21 @@ document.addEventListener('alpine:init', () => {
       return true;
     },
 
+    // Whether a create-from's `when` guard (issue #7992) holds on the record - true when the action
+    // carries none, when there is no record, and for every term whose property the record lacks.
+    whenHolds(action, record) {
+      const terms = action && action.when;
+      if (!Array.isArray(terms) || !terms.length || !record || typeof record !== 'object') return true;
+      return terms.every((t) => {
+        const current = record[t.property];
+        if (current === undefined) return true;
+        const eq = String(current === null ? '' : current) === String(t.value);
+        return t.equal ? eq : !eq;
+      });
+    },
+
     // Whether an action's offer depends on the record's status - a transition's `from:` or a
-    // create-from's `guard` - i.e. exactly the actions appliesTo / isAvailable would consult the record
+    // create-from's `guard` (or its `when`, #7992) - i.e. exactly the actions appliesTo / isAvailable would consult the record
     // for. A page whose record is still LOADING holds no status yet, and both checks fail open on an
     // unknown one, so such a page leaves these actions out until the record arrives rather than
     // offering one the server then refuses (issue #7605). A caller with no row at all keeps the
@@ -247,7 +265,8 @@ document.addEventListener('alpine:init', () => {
     isGuarded(action) {
       if (!action) return false;
       const transition = Array.isArray(action.from) && action.from.length && action.statusProperty;
-      return Boolean(transition || (action.guard && action.guard.property));
+      const when = Array.isArray(action.when) && action.when.length;
+      return Boolean(transition || (action.guard && action.guard.property) || when);
     },
 
     // Whether an action destroys data (`destructive: true`, issue #8364). Every menu that lists a
@@ -319,7 +338,7 @@ document.addEventListener('alpine:init', () => {
         url += (url.indexOf('?') >= 0 ? '&' : '?') + 'id=' + encodeURIComponent(id);
       }
       this.dialogUrl = url;
-      this.dialogTitle = action.label || 'Action';
+      this.dialogTitle = action.label || this.t('shell.customActions.action', 'Action');
       this.dialogOpen = true;
     },
 
@@ -332,7 +351,7 @@ document.addEventListener('alpine:init', () => {
       this.confirmBusy = true;
       try {
         const outcome = await this.run(action, this.confirmId);
-        if (!outcome.ok) this.notify(action.label || 'Action', outcome.message, 'negative');
+        if (!outcome.ok) this.notify(action.label || this.t('shell.customActions.action', 'Action'), outcome.message, 'negative');
       } finally {
         this.confirmBusy = false;
         this.cancelConfirm();
@@ -376,6 +395,12 @@ document.addEventListener('alpine:init', () => {
         // input left empty, so a defaulted input is never missing.
         return p.default ? { ...typed, sourceDefault: p.default } : typed;
       });
+      // A caption is keyed in the catalog of the model declaring its property (#7820): a cross-model
+      // target's in its owner's, which this shell need not have loaded (nor its own, where a cross-model
+      // source's view hosts the action). Already loaded namespaces are skipped.
+      if (window.AppI18nAddNamespaces) {
+        AppI18nAddNamespaces([...new Set(this.promptCols.map((c) => (c.tkey || '').split(':')[0]).filter(Boolean))]);
+      }
       this.promptValues = {};
       // Pre-fill the defaults from the record the dialog is opened on, when the view handed it over.
       // A value the dialog's control cannot hold as it is (a date the backend serialised as an array)
@@ -638,7 +663,7 @@ document.addEventListener('alpine:init', () => {
       if (!this.promptAction || this.promptBusy) return;
       const missing = this.promptCols.filter((c) => c.required && !c.sourceDefault && this.isEmptyInput(this.promptValues[c.name]));
       if (missing.length) {
-        this.promptError = missing.map((c) => c.label || c.name).join(', ');
+        this.promptError = missing.map((c) => (c.tkey && window.T ? T(c.tkey, c.label) : c.label) || c.name).join(', ');
         return;
       }
       // An address the forms would refuse is never sent (#8366): its line shows, and Run waits for it.
@@ -653,7 +678,7 @@ document.addEventListener('alpine:init', () => {
         outcome = await this.run(action, this.promptId, this.promptValues);
       } catch (e) {
         console.error('customActions: the prompted run failed', e);
-        outcome = { ok: false, message: 'Action failed' };
+        outcome = { ok: false, message: this.t('shell.customActions.failed', 'The action failed.') };
       } finally {
         this.promptBusy = false;
       }
@@ -662,7 +687,7 @@ document.addEventListener('alpine:init', () => {
       } else if (this.showsPromptRefusal()) {
         this.promptRefusal = outcome.message;
       } else {
-        this.notify(action.label || 'Action', outcome.message, 'negative');
+        this.notify(action.label || this.t('shell.customActions.action', 'Action'), outcome.message, 'negative');
         this.cancelPrompt();
       }
     },
@@ -713,11 +738,13 @@ document.addEventListener('alpine:init', () => {
       return action.call ? this.runCall(action, id, values) : this.runEndpoint(action, id, values);
     },
 
-    // The user-facing reason a run failed: a 400/409's own message, else the catalog line.
+    // The user-facing reason a run failed: a 400/409's own message, else the catalog line. No sentence
+    // of its own is handed over: the notification's title already names the action, and for a fault
+    // the catalog line says what went wrong (the server, the connection).
     failureMessage(e) {
       return (App.services.apiErrors && App.services.apiErrors.refusalMessageFor)
-        ? App.services.apiErrors.refusalMessageFor(e, 'Action failed')
-        : 'Action failed';
+        ? App.services.apiErrors.refusalMessageFor(e)
+        : this.t('shell.customActions.failed', 'The action failed.');
     },
 
     // Send a `call` action's request to the application's own endpoint (issue #8090). `{id}` in the
@@ -726,7 +753,7 @@ document.addEventListener('alpine:init', () => {
     // toasts the authored `success`; a failure resolves to the endpoint's own message for a 400/409,
     // the catalog line for anything else.
     async runCall(action, id, values) {
-      const label = action.label || 'Action';
+      const label = action.label || this.t('shell.customActions.action', 'Action');
       const call = action.call;
       const key = (id !== undefined && id !== null) ? String(id) : '';
       const url = call.path.split('{id}').join(encodeURIComponent(key));
@@ -736,7 +763,7 @@ document.addEventListener('alpine:init', () => {
       } catch (e) {
         return { ok: false, message: this.failureMessage(e) };
       }
-      this.notify(label, action.success || (label + ' completed'), 'positive');
+      this.notify(label, action.success || this.t('shell.customActions.completedNamed', '{{name}} completed', { name: label }), 'positive');
       window.dispatchEvent(new CustomEvent('harmonia:action-done'));
       return { ok: true };
     },
@@ -780,7 +807,7 @@ document.addEventListener('alpine:init', () => {
     // message for the caller (issue #8365). The endpoint is an absolute
     // same-origin path (it targets gen/events, not the entity api base), so we prepend no baseUrl.
     async runEndpoint(action, id, values) {
-      const label = action.label || 'Action';
+      const label = action.label || this.t('shell.customActions.action', 'Action');
       const body = {};
       if (id !== undefined && id !== null && id !== '') body.id = id;
       if (values && Object.keys(values).length) body.values = values;
@@ -801,17 +828,19 @@ document.addEventListener('alpine:init', () => {
       const notified = action.notifies && created ? created.notify : null;
       const record = (action.notifies && created && created.record !== undefined) ? created.record : created;
       const ref = record && (record.Number || record.Name || record.Id || record.id);
+      const prefix = ref ? ref + ': ' : '';
       if (notified && notified.status === 'failed') {
-        this.notify(label, (ref ? ref + ': ' : '') + 'e-mail not sent - '
-          + (notified.message || 'unknown error'), 'warning');
+        // The mail server's own reason is passed on as it came; the sentence around it is ours.
+        this.notify(label, prefix + this.t('shell.customActions.mailFailed', 'e-mail not sent - {{reason}}',
+          { reason: notified.message || this.t('shell.customActions.mailFailedUnknown', 'unknown error') }), 'warning');
       } else if (notified && notified.status === 'skipped') {
-        this.notify(label, (ref ? ref + ': ' : '') + 'no e-mail address on the record - nothing was sent', 'warning');
+        this.notify(label, prefix + this.t('shell.customActions.mailSkipped', 'no e-mail address on the record - nothing was sent'), 'warning');
       } else {
         // A transition moved a record that already existed; a generate/create-from made a new one.
         // Reporting a status flip as "Created INV-1" is how the Void toast read before #7073.
         const done = action.kind === 'transition'
-          ? (ref ? 'Done - ' + ref : 'Done')
-          : (ref ? 'Created ' + ref : 'Completed');
+          ? (ref ? this.t('shell.customActions.doneRef', 'Done - {{ref}}', { ref }) : this.t('shell.customActions.done', 'Done'))
+          : (ref ? this.t('shell.customActions.createdRef', 'Created {{ref}}', { ref }) : this.t('shell.customActions.completed', 'Completed'));
         this.notify(label, done, 'positive');
       }
       window.dispatchEvent(new CustomEvent('harmonia:action-done'));
@@ -842,12 +871,12 @@ document.addEventListener('alpine:init', () => {
     // message listener in init); the dialog's own X calls this with nothing, and a dismissal is not
     // an outcome worth announcing.
     closeDialog(outcome) {
-      const label = this.dialogTitle || 'Action';
+      const label = this.dialogTitle || this.t('shell.customActions.action', 'Action');
       this.dialogOpen = false;
       this.dialogUrl = '';
       if (outcome) {
         const failed = outcome.status === 'error';
-        this.notify(label, outcome.message || (failed ? 'Action failed' : 'Completed'),
+        this.notify(label, outcome.message || (failed ? this.t('shell.customActions.failed', 'The action failed.') : this.t('shell.customActions.completed', 'Completed')),
           failed ? 'negative' : 'positive');
       }
       // Let the originating view refresh after a (possibly) mutating action.
