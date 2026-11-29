@@ -346,11 +346,14 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 entry.put(key, document.get(key));
             }
         }
-        // Only a KPI tile reads the columns (a list widget shows the report's selected ones), so a
-        // report without a widget does not carry them into every page of the shell.
+        List<Map<String, Object>> columns = columnsOf(document);
+        // The dashboard sizes a report's tile by how many columns it shows; a single integer is all
+        // it needs, so only a widget report carries the column list itself (a list widget shows the
+        // report's selected ones) rather than copying it into every page of the shell.
+        entry.put("columnCount", columns.size());
         if (document.containsKey("widget")) {
             entry.put("widget", document.get("widget"));
-            entry.put("columns", columnsOf(document));
+            entry.put("columns", columns);
         }
         // A list tile links each row to the records it counts (#8374).
         if (document.containsKey("drill")) {
@@ -4058,9 +4061,10 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
     /**
      * The report's read gate. A {@code permissions[].can: [<Report>:read]} token names the roles that
      * may open it, in which case the convention role is neither the gate nor declared; a report no
-     * token names keeps the convention {@code <project>.Report.<Report>ReadOnly}. Either gate also
-     * admits the deployment's extra roles ({@code .settings} {@code access.extraRoles}), appended after
-     * its own. A report has no write gate - it is a query.
+     * token names keeps the convention {@code <project>.Report.<Report>ReadOnly} - and so does one only
+     * {@code additive: true} entries name, whose roles are added after it (issue #8852). Either gate
+     * also admits the deployment's extra roles ({@code .settings} {@code access.extraRoles}), appended
+     * after its own. A report has no write gate - it is a query.
      *
      * @param context the generation context
      * @param reportName the report's declared name
@@ -4073,8 +4077,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         security.put("generateDefaultRoles", authoredRead != null ? "false" : "true");
         String project = context.getProjectName();
         String prefix = project == null || project.isEmpty() ? IntentNaming.baseName(context) : project;
-        security.put("roleRead",
-                gates.appendRead(reportName, authoredRead != null ? authoredRead : prefix + ".Report." + reportName + "ReadOnly"));
+        security.put("roleRead", gates.readGate(reportName, prefix + ".Report." + reportName + "ReadOnly"));
         return security;
     }
 
