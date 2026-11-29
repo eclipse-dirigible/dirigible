@@ -39,12 +39,12 @@
     <div x-h-info-page-header>
       <div x-h-info-page-media.icon><svg role="presentation" x-h-lucide data-lucide="inbox"></svg></div>
       <div x-h-info-page-title x-text="T('$projectName:${tprefix}.messages.noDataTitle', 'No data')"></div>
-      <div x-h-info-page-description x-text="T('$projectName:${tprefix}.messages.reportNoRows', 'The ${name} report returned no rows.', { name: '${name}' })"></div>
+      <div x-h-info-page-description x-text="T('$projectName:${tprefix}.messages.reportNoRows', 'The {{name}} report returned no rows.', { name: reportLabel() })"></div>
     </div>
   </div>
   <!-- The chart, named for assistive technology by its report (Harmonia exposes it as a figure with a
        visually hidden table of its values). -->
   <div x-show="state === 'default'" class="flex-1" style="min-height: 20rem;">
-    <div x-ref="chartEl" ${chartDirective}="chartConfig" class="size-full" aria-label="${name}"></div>
+    <div x-ref="chartEl" ${chartDirective}="chartConfig" class="size-full" :aria-label="reportLabel()"></div>
   </div>
 </div>
