@@ -57,7 +57,6 @@
       "immutablePeriod": "This record is read-only - its accounting period is closed; book the correction in an open period.",
       "requiredLegend": "Fields marked * are required",
       "workflowWaiting": "is waiting for you",
-      "workflowAssigned": "assigned",
       "workflowEditing": "save or cancel your changes to continue",
       "noFiles": "No attachments",
       "noFilesHint": "Upload files to attach them to this record.",

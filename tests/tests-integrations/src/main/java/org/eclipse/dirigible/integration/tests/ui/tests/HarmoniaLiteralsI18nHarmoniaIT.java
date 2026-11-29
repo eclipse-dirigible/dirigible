@@ -118,7 +118,7 @@ class HarmoniaLiteralsI18nHarmoniaIT extends UserInterfaceIntegrationTest {
         assertTrue(buttons.contains("Създаване на валута"), "the empty list must offer \"Създаване на валута\": " + buttons);
 
         // A failed custom action's toast, and a tenant export's time in the application's format.
-        assertEquals("Действието е неуспешно",
+        assertEquals("Нещо се обърка. Моля, опитайте отново.",
                 Selenide.executeJavaScript("return Alpine.store('customActions').failureMessage({ httpStatus: 500 });"));
         String exported = Selenide.executeJavaScript("return Alpine.store('tenantExport').time('2026-11-19T22:30:00Z');");
         assertTrue(exported != null && exported.matches("\\d{2}\\.\\d{2}\\.2026 \\d{2}:\\d{2}"),
