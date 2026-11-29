@@ -77,6 +77,19 @@ public final class IntentNaming {
     }
 
     /**
+     * The key, under the model catalog's {@code checks}, of a create-from's authored
+     * {@code whenMessage:} (dirigible #8775, the guard of #7992): {@code invoice-template} ->
+     * {@code invoiceTemplateWhenRefused}. One rule for the {@code .model} that writes the sentence into
+     * the catalog and the {@code .glue} whose generated code resolves it.
+     *
+     * @param name the create-from's name
+     * @return the key
+     */
+    public static String generateWhenRefusedKey(String name) {
+        return camelCase(pascalIdentifier(name)) + "WhenRefused";
+    }
+
+    /**
      * The i18n catalog key of a custom action's label: {@code <project>:<model>-model.actions.<name>} -
      * the same {@code <model>-model} namespace the generated translation catalog is emitted under
      * (mirrors the template engine's translation prefix for the {@code .model} file).

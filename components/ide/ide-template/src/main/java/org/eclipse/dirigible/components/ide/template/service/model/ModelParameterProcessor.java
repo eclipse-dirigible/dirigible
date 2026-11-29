@@ -115,6 +115,7 @@ final class ModelParameterProcessor {
         }
         markCollectionColumnRendering(entities);
         resolveDependentWidgets(entities);
+        resolveRelationshipLabels(entities, parameters);
         collectPerspectives(entities, parameters);
         collectRoles(entities, parameters);
     }
@@ -154,8 +155,10 @@ final class ModelParameterProcessor {
         }
         entity.put("referencedProjections", new ArrayList<>());
         splitChecks(entity, parameters);
+        resolveResolveCopies(entity, parameters);
         resolveUniqueConstraintLiterals(entity, parameters);
         resolveFixedProperties(entity, parameters);
+        resolveTreeEdges(entity, parameters);
         resolveRefusalCatalog(entity, parameters);
         for (Map<String, Object> flag : asMaps(entity.get("singleFlags"))) {
             resolveSingleFlagRefusals(entity, flag, parameters);
@@ -698,6 +701,33 @@ final class ModelParameterProcessor {
     }
 
     /**
+     * Hands every relation the name of the entity it references, for a page to put into a sentence
+     * ("New {{name}}", #8778): {@code relationshipEntityLabelKeyJs} and
+     * {@code relationshipEntityLabelJs}, the catalog key and the default-language label as JavaScript
+     * string contents, which the page passes to {@code T()} when it renders. An entity another model
+     * owns has no label in this catalog: its key resolves to nothing, and the humanized name is shown.
+     *
+     * @param entities every entity in the model
+     * @param parameters the generation parameters
+     */
+    private static void resolveRelationshipLabels(List<Map<String, Object>> entities, Map<String, Object> parameters) {
+        for (Map<String, Object> entity : entities) {
+            for (Map<String, Object> property : asMaps(entity.get("properties"))) {
+                String targetName = str(property, "relationshipEntityName");
+                if (targetName == null || targetName.isEmpty()) {
+                    continue;
+                }
+                Map<String, Object> target = findEntity(entities, targetName);
+                String dataName = target == null ? null : str(target, "dataName");
+                String label = target == null ? NamingHelper.humanizeIdentifier(targetName) : ModelTranslations.entityLabel(target);
+                property.put("relationshipEntityLabelKeyJs",
+                        JsLiterals.escape(ModelTranslations.catalogKey(parameters, "t." + (dataName == null ? targetName : dataName))));
+                property.put("relationshipEntityLabelJs", JsLiterals.escape(label));
+            }
+        }
+    }
+
+    /**
      * Derives the Java twins of a check's NEUTRAL halves - the literal a {@code compare} tests against
      * and the condition a {@code requiredWhen} / {@code forbidWhen} is gated by (issue #7405).
      *
@@ -874,6 +904,42 @@ final class ModelParameterProcessor {
         }
     }
 
+    /**
+     * Collects the entity's tree edges (#7988) into {@code treeEdges}: every self-reference the
+     * repository keeps acyclic, each with its name and the arguments its refusal hands
+     * {@code CheckMessages} - the catalog key and the default-language text. An edge is a property
+     * carrying {@code treeEdge} (intent {@code tree: true}, or the {@code hierarchy:} edge), and the
+     * entity's {@code hierarchyProperty} also when a model generated before the flag existed does not
+     * carry it, so its hierarchy keeps the cycle guard it had. Always present, empty when the entity
+     * has no tree; {@code hasTreeEdges} says which.
+     *
+     * @param entity the entity
+     * @param parameters the generation parameters (project name and model file path)
+     */
+    private static void resolveTreeEdges(Map<String, Object> entity, Map<String, Object> parameters) {
+        List<Map<String, Object>> edges = new ArrayList<>();
+        String hierarchyProperty = str(entity, "hierarchyProperty");
+        for (Map<String, Object> property : asMaps(entity.get("properties"))) {
+            String name = str(property, "name");
+            if (!ModelValues.isTrue(property, "treeEdge") && (name == null || !name.equals(hierarchyProperty))) {
+                continue;
+            }
+            String messageKey = ModelTranslations.treeMessageKey(entity, property);
+            String catalogKey = ModelTranslations.catalogKey(parameters, ModelTranslations.CHECKS_CATALOG + "." + messageKey);
+            String message = str(property, "treeEdgeMessage");
+            if (message == null || message.isBlank()) {
+                message = "'" + name + "' cannot be this " + str(entity, "name") + " itself or one of its descendants - the "
+                        + str(entity, "name") + " hierarchy would become a cycle";
+            }
+            Map<String, Object> edge = new LinkedHashMap<>();
+            edge.put("name", name);
+            edge.put("messageArgsJava", "\"" + JavaLiterals.escape(catalogKey) + "\", \"" + JavaLiterals.escape(message) + "\"");
+            edges.add(edge);
+        }
+        entity.put("treeEdges", edges);
+        entity.put("hasTreeEdges", !edges.isEmpty());
+    }
+
     private static List<Map<String, Object>> fixedProperties(Map<String, Object> entity, Map<String, Object> parameters, String flag) {
         List<Map<String, Object>> fixed = new ArrayList<>();
         for (Map<String, Object> property : asMaps(entity.get("properties"))) {
@@ -1033,6 +1099,17 @@ final class ModelParameterProcessor {
         if (hops.isEmpty()) {
             return;
         }
+        check.put("pathLoads", resolvedPathLoads(hops, parameters));
+    }
+
+    /**
+     * Each declared path hop with the generated classes that load it.
+     *
+     * @param hops the hops as the intent generator declares them
+     * @param parameters the generation parameters
+     * @return the hops the templates render
+     */
+    private static List<Object> resolvedPathLoads(List<Map<String, Object>> hops, Map<String, Object> parameters) {
         List<Object> loads = new ArrayList<>();
         for (Map<String, Object> hop : hops) {
             String qualified = generatedClass(hop, parameters);
@@ -1043,7 +1120,39 @@ final class ModelParameterProcessor {
             load.put("repositoryClass", qualified + "Repository");
             loads.add(load);
         }
-        check.put("pathLoads", loads);
+        return loads;
+    }
+
+    /**
+     * Resolves the {@code resolves:} lookups that copy a scalar onto this record (#7911) to what the
+     * generated repository runs at write time: the register's and each path hop's generated classes,
+     * and the event guard as Java. Every copied property is marked {@code resolveCopied}, which is what
+     * makes the forms ask the lookup before they show the value.
+     *
+     * @param entity the record entity
+     * @param parameters the generation parameters
+     */
+    private static void resolveResolveCopies(Map<String, Object> entity, Map<String, Object> parameters) {
+        Set<String> copied = new HashSet<>();
+        for (Map<String, Object> lookup : asMaps(entity.get("resolveCopies"))) {
+            Map<String, Object> register = new LinkedHashMap<>();
+            register.put("entity", lookup.get("registerEntity"));
+            register.put("perspective", lookup.get("registerPerspective"));
+            String registerClass = generatedClass(register, parameters);
+            lookup.put("registerEntityClass", registerClass + "Entity");
+            lookup.put("registerRepositoryClass", registerClass + "Repository");
+            lookup.put("pathLoads", resolvedPathLoads(asMaps(lookup.get("pathLoads")), parameters));
+            String guard = JavaLiterals.conditionExpression(asMaps(lookup.get("guardTerms")));
+            lookup.put("guardExpression", guard == null ? "true" : guard);
+            for (Map<String, Object> copy : asMaps(lookup.get("copies"))) {
+                copied.add(str(copy, "recordProperty"));
+            }
+        }
+        for (Map<String, Object> property : asMaps(entity.get("properties"))) {
+            if (copied.contains(str(property, "name"))) {
+                property.put("resolveCopied", "true");
+            }
+        }
     }
 
     /**
@@ -2825,10 +2934,6 @@ final class ModelParameterProcessor {
                 if (resolveNormalizeLiterals(property)) {
                     entity.put("hasNormalize", Boolean.TRUE);
                 }
-            }
-            // A hierarchical entity guards its own tree edge against a cycle.
-            if (entity.get("hierarchyProperty") != null) {
-                entity.put("hasReferenceValidations", Boolean.TRUE);
             }
         }
     }

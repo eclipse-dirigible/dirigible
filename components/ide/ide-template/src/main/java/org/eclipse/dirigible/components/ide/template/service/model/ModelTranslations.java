@@ -252,11 +252,6 @@ final class ModelTranslations {
             Map.entry("shareNoIssuedCopy",
                     "This {entity} has no issued copy yet - a link serves the stored copy, which is minted when the document is issued"));
 
-    /** The refusals of a parent reference in a {@code hierarchy:}. */
-    static final List<Map.Entry<String, String>> HIERARCHY_MESSAGES = List.of( //
-            Map.entry("fieldHierarchyCycle", "The '{label}' reference would create a cycle in the {entity} hierarchy"), //
-            Map.entry("hierarchyTooDeep", "The {entity} hierarchy is implausibly deep - aborting"));
-
     /** The refusal of a {@code leafOnly} reference to a record with children. */
     static final Map.Entry<String, String> LEAF_ONLY_MESSAGE =
             Map.entry("fieldLeafOnly", "The '{label}' must reference a leaf {target} - the selected one has children");
@@ -353,6 +348,18 @@ final class ModelTranslations {
         }
         String infix = "fixedAfterCreate".equals(flag) ? "_fixed_" : "_" + flag + "_";
         return str(entity, "name") + infix + str(property, "name");
+    }
+
+    /**
+     * The catalog key of a tree edge's cycle refusal (intent {@code tree: true} or the
+     * {@code hierarchy:} edge, #7988): {@code <Entity>_tree_<Property>}.
+     *
+     * @param entity the entity
+     * @param property the tree edge's FK property
+     * @return the key, relative to the catalog's {@code checks} sub-object
+     */
+    static String treeMessageKey(Map<String, Object> entity, Map<String, Object> property) {
+        return str(entity, "name") + "_tree_" + str(property, "name");
     }
 
     /**
@@ -676,6 +683,10 @@ final class ModelTranslations {
                         messages.put(fixedKey, property.get(flag + "Message"));
                     }
                 }
+                String treeMessage = str(property, "treeEdgeMessage");
+                if (ModelValues.isTrue(property, "treeEdge") && treeMessage != null && !treeMessage.isBlank()) {
+                    messages.put(treeMessageKey(entity, property), treeMessage);
+                }
                 if ("IBAN".equals(str(property, "inputFormat"))) {
                     messages.put(IBAN_REFUSAL_MESSAGE.getKey(), IBAN_REFUSAL_MESSAGE.getValue());
                 }
@@ -719,7 +730,6 @@ final class ModelTranslations {
         boolean workflowOwned = false;
         boolean inFlow = false;
         boolean share = false;
-        boolean hierarchy = false;
         boolean leafOnly = false;
         boolean selection = false;
         for (Map<String, Object> entity : entities) {
@@ -731,7 +741,6 @@ final class ModelTranslations {
             workflowOwned |= ModelValues.truthy(entity, "workflowStatusProperty");
             inFlow |= ModelValues.truthy(entity, "processDeleteGuards");
             share |= entity.get("share") != null;
-            hierarchy |= ModelValues.truthy(entity, "hierarchyProperty");
             for (Map<String, Object> property : asMaps(entity.get("properties"))) {
                 status |= "DOCUMENT_STATUS".equals(str(property, "widgetType"));
                 leafOnly |= ModelValues.isTrue(property, "widgetLeafOnly");
@@ -745,7 +754,6 @@ final class ModelTranslations {
         putAll(messages, workflowOwned, List.of(WORKFLOW_OWNED_MESSAGE));
         putAll(messages, inFlow, List.of(IN_FLOW_MESSAGE));
         putAll(messages, share, SHARE_MESSAGES);
-        putAll(messages, hierarchy, HIERARCHY_MESSAGES);
         putAll(messages, leafOnly, List.of(LEAF_ONLY_MESSAGE));
         putAll(messages, selection, List.of(SELECTION_MESSAGE));
     }

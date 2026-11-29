@@ -133,15 +133,6 @@ public final class FieldRefusals {
      */
     public static final String LEAF_ONLY_TEXT = "The '{label}' must reference a leaf {target} - the selected one has children";
 
-    /** The key, under a catalog's {@code checks}, of the sentence refusing a hierarchy cycle. */
-    public static final String HIERARCHY_CYCLE_KEY = "fieldHierarchyCycle";
-
-    /**
-     * The default-language sentence refusing a parent reference that would close a cycle:
-     * {@code {entity}} is the hierarchy's entity label (dirigible #8775).
-     */
-    public static final String HIERARCHY_CYCLE_TEXT = "The '{label}' reference would create a cycle in the {entity} hierarchy";
-
     /** The key, under a catalog's {@code checks}, of the sentence refusing a direct status edit. */
     public static final String WORKFLOW_OWNED_KEY = "fieldWorkflowOwned";
 
@@ -406,25 +397,6 @@ public final class FieldRefusals {
         String language = CheckMessages.language();
         return refusal(language, CheckMessages::readCatalog, catalog, LEAF_ONLY_KEY, LEAF_ONLY_TEXT, field, label, labelKey, "target",
                 CheckMessages.resolve(language, CheckMessages::readCatalog, targetLabelKey, targetLabel, Map.of()));
-    }
-
-    /**
-     * The refusal of a parent reference that would make a record its own ancestor.
-     *
-     * @param catalog the entity's model catalog, or {@code null}
-     * @param field the parent reference property
-     * @param label the property's default-language label
-     * @param labelKey the fully qualified catalog key of that label, or {@code null}
-     * @param entityLabel the hierarchy's entity default-language label
-     * @param entityLabelKey the fully qualified catalog key of that label, or {@code null}
-     * @return the exception to throw - mapped to HTTP 400 carrying the key, the parameters and the
-     *         field
-     */
-    public static ValidationException hierarchyCycle(String catalog, String field, String label, String labelKey, String entityLabel,
-            String entityLabelKey) {
-        String language = CheckMessages.language();
-        return refusal(language, CheckMessages::readCatalog, catalog, HIERARCHY_CYCLE_KEY, HIERARCHY_CYCLE_TEXT, field, label, labelKey,
-                "entity", CheckMessages.resolve(language, CheckMessages::readCatalog, entityLabelKey, entityLabel, Map.of()));
     }
 
     /**

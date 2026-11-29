@@ -143,12 +143,6 @@ public final class RecordRefusals {
     public static final String NO_ISSUED_COPY_TEXT =
             "This {entity} has no issued copy yet - a link serves the stored copy, which is minted when the document is issued";
 
-    /** The key of the sentence refusing a hierarchy too deep to walk. */
-    public static final String HIERARCHY_TOO_DEEP_KEY = "hierarchyTooDeep";
-
-    /** The default-language sentence refusing a hierarchy too deep to walk. */
-    public static final String HIERARCHY_TOO_DEEP_TEXT = "The {entity} hierarchy is implausibly deep - aborting";
-
     private RecordRefusals() {}
 
     /**
@@ -362,17 +356,6 @@ public final class RecordRefusals {
      */
     public static ValidationException noIssuedCopy(String catalog, Label entity) {
         return refusal(catalog, NO_ISSUED_COPY_KEY, NO_ISSUED_COPY_TEXT, null, "entity", entity);
-    }
-
-    /**
-     * The refusal of a hierarchy reference whose chain of parents is too deep to walk.
-     *
-     * @param catalog the model catalog, or {@code null}
-     * @param entity the hierarchy's entity
-     * @return the refusal, carrying the key and the parameters
-     */
-    public static ValidationException hierarchyTooDeep(String catalog, Label entity) {
-        return refusal(catalog, HIERARCHY_TOO_DEEP_KEY, HIERARCHY_TOO_DEEP_TEXT, null, "entity", entity);
     }
 
     /**

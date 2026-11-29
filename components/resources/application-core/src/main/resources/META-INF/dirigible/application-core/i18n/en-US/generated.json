@@ -57,7 +57,6 @@
       "immutablePeriod": "This record is read-only - its accounting period is closed; book the correction in an open period.",
       "requiredLegend": "Fields marked * are required",
       "workflowWaiting": "is waiting for you",
-      "workflowAssigned": "assigned",
       "workflowEditing": "save or cancel your changes to continue",
       "noFiles": "No attachments",
       "noFilesHint": "Upload files to attach them to this record.",
@@ -66,7 +65,8 @@
       "noCopiesHint": "A copy is stored automatically when the document is issued.",
       "unsavedChanges": "Unsaved changes",
       "unsavedChangesConfirm": "This form has changes that have not been saved yet.",
-      "saved": "Saved"
+      "saved": "Saved",
+      "workflowAssignedAt": "assigned {{time}}"
     },
     "defaults": {
       "yes": "Yes",
@@ -155,7 +155,15 @@
       "newTitle": "New {{name}}",
       "newEntity": "New {{name}}",
       "editTitle": "Edit {{name}}",
-      "deleteLine": "Delete line"
+      "deleteLine": "Delete line",
+      "chooseMonth": "Choose month",
+      "chooseWeek": "Choose week",
+      "chooseDateTime": "Choose date and time",
+      "rowActions": "Row actions",
+      "download": "Download",
+      "dismiss": "Dismiss",
+      "myEntity": "My {{name}}",
+      "deleteNamed": "Delete {{name}}"
     },
     "checks": {
       "deleteReferenced": "This {entity} is referenced by {references} and cannot be deleted",
@@ -179,7 +187,6 @@
       "fieldSingleTakenInScope": "Another {entity} is already '{label}' for this {scope}",
       "fieldSelection": "The '{label}' selection must be the chosen ids, comma-separated",
       "fieldLeafOnly": "The '{label}' must reference a leaf {target} - the selected one has children",
-      "fieldHierarchyCycle": "The '{label}' reference would create a cycle in the {entity} hierarchy",
       "fieldWorkflowOwned": "'{label}' changes through the workflow, not a direct edit",
       "actionStatusNotAllowed": "{action} is allowed only from {allowed} - this {entity} is {status}",
       "actionConditionNotMet": "{action} requires {condition}",
@@ -198,7 +205,6 @@
       "shareNotShareable": "This {entity} cannot be shared in its current state",
       "shareSwitchedOff": "Sharing documents through a link is switched off",
       "shareNoIssuedCopy": "This {entity} has no issued copy yet - a link serves the stored copy, which is minted when the document is issued",
-      "hierarchyTooDeep": "The {entity} hierarchy is implausibly deep - aborting",
       "generateReportValueMissing": "{entity} [{id}] has no {property}, which report {report} is run with as {parameter}",
       "generateNothingQualifies": "no row of report {report} qualifies for {action}, so there is nothing to generate",
       "generateNoItemQualifies": "no {item} row of the {entity} qualifies for {action}, so the {target} would have no lines",
