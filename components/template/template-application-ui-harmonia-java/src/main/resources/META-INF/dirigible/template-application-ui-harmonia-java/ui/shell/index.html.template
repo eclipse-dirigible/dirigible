@@ -620,9 +620,11 @@
 #end
 #if($entity.personalProperty && $entity.layoutType == "MANAGE_DOCUMENT")
     <template x-route="/my/${entity.name}/create" x-template.target.app="./views/my/${entity.name}-document.html"></template>
+    <template x-route="/my/${entity.name}/:id/preview" x-template.target.app="./views/my/${entity.name}-document.html"></template>
     <template x-route="/my/${entity.name}/:id/edit" x-template.target.app="./views/my/${entity.name}-document.html"></template>
 #elseif($entity.personalProperty || $entity.personalParent)
     <template x-route="/my/${entity.name}/create" x-template.target.app="./views/my/${entity.name}-form.html"></template>
+    <template x-route="/my/${entity.name}/:id/preview" x-template.target.app="./views/my/${entity.name}-form.html"></template>
     <template x-route="/my/${entity.name}/:id/edit" x-template.target.app="./views/my/${entity.name}-form.html"></template>
 #end
 #end
@@ -677,6 +679,8 @@
     <script src="/services/web/application-core/shell/js/services/apiError.js" defer></script>
     <script src="/services/web/application-core/shell/js/services/formValidation.js" defer></script>
     <script src="/services/web/application-core/shell/js/services/format.js"></script>
+    <!-- column spans of the dashboard tiles (pure functions; read when dashboardPage computes its layout) -->
+    <script src="/services/web/application-core/shell/js/services/dashboardLayout.js"></script>
     <!-- rows -> x-h-calendar events (the document line-item calendars share this mapping) -->
     <script src="/services/web/application-core/shell/js/services/calendarEvents.js"></script>
     <!-- Instance branding (same DIRIGIBLE_BRANDING_* env vars as the AngularJS shell): the platform
