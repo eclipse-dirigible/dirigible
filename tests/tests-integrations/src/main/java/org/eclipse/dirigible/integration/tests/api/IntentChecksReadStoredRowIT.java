@@ -13,7 +13,6 @@ import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
-import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.nio.charset.StandardCharsets;
@@ -199,8 +198,9 @@ class IntentChecksReadStoredRowIT extends IntegrationTest {
                                                              .body("messageKey", equalTo(CATALOG + "fieldRequired"));
         refused("POST", PARTNER_DELIVERIES, "{}", "bg").body("field", equalTo("Store"))
                                                        .body("message", equalTo("Полето „Обект“ е задължително"));
-        // A store that is there but inactive is still the check's own refusal.
-        refused("POST", RECEIPTS, "{\"Store\":3,\"Quantity\":1,\"Employee\":1}", "en").body("field", nullValue())
+        // A store that is there but inactive is still the check's own refusal, naming the one property
+        // its condition reads (#8911).
+        refused("POST", RECEIPTS, "{\"Store\":3,\"Quantity\":1,\"Employee\":1}", "en").body("field", equalTo("Store"))
                                                                                       .body("messageKey", endsWith(".Receipt_activeStore"));
         refused("POST", PARTNER_DELIVERIES, "{\"Store\":3}", "en").body("messageKey", endsWith(".Delivery_activeStore"));
 
