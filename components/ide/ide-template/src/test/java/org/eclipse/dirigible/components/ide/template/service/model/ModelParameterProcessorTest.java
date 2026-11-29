@@ -1675,13 +1675,60 @@ class ModelParameterProcessorTest {
         assertNull(entity.get("hasNormalize"));
     }
 
+    /**
+     * A tree edge (#7988) hands the repository its refusal through the catalog, the authored message as
+     * the default-language text; the en-US catalog carries it under {@code <Entity>_tree_<Edge>}.
+     */
     @Test
-    void marksAHierarchicalEntityAsNeedingReferenceValidation() {
-        Map<String, Object> entity = entity("Category", "Categories", property("Name", "VARCHAR"));
+    @SuppressWarnings("unchecked")
+    void collectsATreeEdgeWithItsRefusal() {
+        Map<String, Object> parent = property("Parent", "INTEGER");
+        parent.put("treeEdge", "true");
+        parent.put("treeEdgeMessage", "A task cannot sit under itself");
+        Map<String, Object> task = entity("Task", "Tasks", property("Id", "INTEGER"), property("Name", "VARCHAR"), parent);
+        Map<String, Object> model = model(task);
+        Map<String, Object> parameters = parameters();
+        parameters.put("filePath", "projects.model");
+
+        ModelParameterProcessor.process(model, parameters);
+
+        assertEquals(Boolean.TRUE, task.get("hasTreeEdges"));
+        List<Map<String, Object>> edges = (List<Map<String, Object>>) task.get("treeEdges");
+        assertEquals(1, edges.size());
+        assertEquals("Parent", edges.get(0)
+                                    .get("name"));
+        assertEquals("\"bookstore:projects-model.checks.Task_tree_Parent\", \"A task cannot sit under itself\"", edges.get(0)
+                                                                                                                      .get("messageArgsJava"));
+        assertEquals("A task cannot sit under itself", ModelTranslations.checkMessages(model)
+                                                                        .get("Task_tree_Parent"));
+    }
+
+    /**
+     * A {@code hierarchy:} edge is a tree edge even in a model generated before the flag existed: it
+     * keeps the cycle guard its controllers used to carry, now in the repository - and it no longer
+     * needs the controllers' reference validator for it.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aHierarchyEdgeIsATreeEdgeWithoutTheFlag() {
+        Map<String, Object> entity = entity("Category", "Categories", property("Id", "INTEGER"), property("Parent", "INTEGER"));
         entity.put("hierarchyProperty", "Parent");
         ModelParameterProcessor.process(model(entity), parameters());
 
-        assertTrue(Boolean.TRUE.equals(entity.get("hasReferenceValidations")));
+        List<Map<String, Object>> edges = (List<Map<String, Object>>) entity.get("treeEdges");
+        assertEquals(1, edges.size());
+        assertTrue(((String) edges.get(0)
+                                  .get("messageArgsJava")).contains("'Parent' cannot be this Category itself or one of its descendants"));
+        assertNull(entity.get("hasReferenceValidations"));
+    }
+
+    @Test
+    void anEntityWithoutATreeHasNoTreeEdges() {
+        Map<String, Object> entity = entity("Book", "Books", property("Id", "INTEGER"), property("Name", "VARCHAR"));
+        ModelParameterProcessor.process(model(entity), parameters());
+
+        assertEquals(List.of(), entity.get("treeEdges"));
+        assertEquals(Boolean.FALSE, entity.get("hasTreeEdges"));
     }
 
     /**
@@ -2312,6 +2359,33 @@ class ModelParameterProcessorTest {
      * @param entities the entities
      * @return the model
      */
+    /**
+     * #8778: a page names the entity a relation references inside one translated sentence ("New
+     * {{name}}"), so every relation carries that entity's catalog key and label - and a target of
+     * another model, whose label this catalog does not carry, its humanized name.
+     */
+    @Test
+    void aRelationCarriesTheLabelOfTheEntityItReferences() {
+        Map<String, Object> local = property("Currency", "INTEGER");
+        local.put("relationshipEntityName", "Currency");
+        Map<String, Object> foreign = property("Country", "INTEGER");
+        foreign.put("relationshipEntityName", "TaxCountry");
+        Map<String, Object> invoice = entity("Invoice", "Invoices", property("Id", "INTEGER"), local, foreign);
+        Map<String, Object> currency = entity("Currency", "Settings", property("Id", "INTEGER"));
+        currency.put("dataName", "BILLING_CURRENCY");
+        currency.put("entityLabel", "Currency's code");
+        Map<String, Object> parameters = parameters();
+        parameters.put("filePath", "billing.model");
+
+        ModelParameterProcessor.process(model(invoice, currency), parameters);
+
+        assertEquals("bookstore:billing-model.t.BILLING_CURRENCY", local.get("relationshipEntityLabelKeyJs"));
+        assertEquals("Currency\\'s code", local.get("relationshipEntityLabelJs"), "the label is escaped for a JS string");
+        assertEquals("bookstore:billing-model.t.TaxCountry", foreign.get("relationshipEntityLabelKeyJs"),
+                "a foreign target's key resolves to nothing, so its fallback shows");
+        assertEquals("Tax Country", foreign.get("relationshipEntityLabelJs"));
+    }
+
     private static Map<String, Object> model(Map<String, Object>... entities) {
         Map<String, Object> model = new LinkedHashMap<>();
         model.put("entities", List.of(entities));
@@ -2606,6 +2680,22 @@ class ModelParameterProcessorTest {
         parameters.put("projectName", "bookstore");
         parameters.put("genFolderName", "sales-order");
         return parameters;
+    }
+
+    /**
+     * #8784: a page names an entity by its menu label inside a single-quoted JavaScript string, so the
+     * label arrives escaped for one; an entity without a menu label gets none.
+     */
+    @Test
+    void theMenuLabelIsEscapedForAJavaScriptString() {
+        Map<String, Object> report = entity("SalesByOwner", "Reports");
+        report.put("menuLabel", "Owner's sales");
+        Map<String, Object> plain = entity("Customer", "Customers");
+
+        ModelParameterProcessor.process(model(report, plain), parameters());
+
+        assertEquals("Owner\\'s sales", report.get("menuLabelJs"));
+        assertNull(plain.get("menuLabelJs"));
     }
 
     /** The condition over the lines (#7560) renders against the loop's `item`, a decimal by value. */

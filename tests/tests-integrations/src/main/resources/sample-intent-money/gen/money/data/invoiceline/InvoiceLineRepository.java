@@ -60,8 +60,9 @@ public class InvoiceLineRepository extends JavaRepository<InvoiceLineEntity> {
 
     @Override
     public InvoiceLineEntity update(InvoiceLineEntity entity) {
-        // One unit with the header total(s) it moves - see save() (#8096) - and with the row lock the
-        // carried-over system-owned columns are read under (#8109).
+        // One unit with the header total(s) it moves - see save() (#8096) - with the row lock the
+        // carried-over system-owned columns are read under (#8109), and with the lock a capacity guard
+        // holds on its parent (#7827).
         return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> updateInUnit(entity));
     }
 
@@ -84,7 +85,9 @@ public class InvoiceLineRepository extends JavaRepository<InvoiceLineEntity> {
         // user-update edition: read the stored row once and take the system-owned values from THERE,
         // never from the payload. System writers stay on the targeted primitives (updateProperty /
         // updateProperties / updateDerived), so this preservation cannot fight a workflow write.
-        InvoiceLineEntity existingRow = entity.Id == null ? null : findById(entity.Id);
+        // Read through the BASE find: on a multilingual entity the overridden read overlays the caller's
+        // language, and a translation carried over from it would be written into the base row (#8735).
+        InvoiceLineEntity existingRow = entity.Id == null ? null : super.findById(entity.Id);
         if (existingRow != null) {
             // ...but a caller that computed a DIFFERENT value for one of them is not sending a partial
             // payload - it is a system writer on the wrong path, and its work is being thrown away.
