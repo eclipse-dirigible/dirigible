@@ -71,6 +71,16 @@ class JdtLsManagerWorkspaceTest {
     }
 
     @Test
+    void repeatsARefusedWorkspaceNameWithoutItsControlCharacters() {
+        assertThatThrownBy(() -> manager.getOrStart("admin", "missing\r\nINFO forged")).isInstanceOf(UnknownWorkspaceException.class)
+                                                                                       .hasMessage(
+                                                                                               "Workspace [missing__INFO forged] does not exist");
+        assertThatThrownBy(() -> manager.getOrStart("admin", "../x\nINFO forged")).isInstanceOf(InvalidWorkspacePathException.class)
+                                                                                  .hasMessageContaining(
+                                                                                          "Workspace name [../x_INFO forged]");
+    }
+
+    @Test
     void passesTheUsersOwnWorkspaceOnToTheServerStart() {
         // the distribution is not installed in this test, so the start itself is what refuses
         assertThatThrownBy(() -> manager.getOrStart("admin", "workspace")).isInstanceOf(IllegalStateException.class)

@@ -9,6 +9,7 @@
  */
 package org.eclipse.dirigible.components.ide.lsp.java.process;
 
+import org.eclipse.dirigible.components.workspace.domain.WorkspacePaths;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.ResponseStatus;
 
@@ -24,9 +25,10 @@ public class UnknownWorkspaceException extends RuntimeException {
     /**
      * Instantiates a new exception.
      *
-     * @param workspace the workspace name the caller gave
+     * @param workspace the workspace name the caller gave; the message repeats it with its control
+     *        characters replaced
      */
     public UnknownWorkspaceException(String workspace) {
-        super("Workspace [" + workspace + "] does not exist");
+        super("Workspace [" + WorkspacePaths.printable(workspace) + "] does not exist");
     }
 }

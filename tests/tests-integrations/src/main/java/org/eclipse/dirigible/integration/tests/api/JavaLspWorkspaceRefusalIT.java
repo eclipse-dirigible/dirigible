@@ -12,6 +12,7 @@ package org.eclipse.dirigible.integration.tests.api;
 import static io.restassured.RestAssured.given;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.equalTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -128,6 +129,19 @@ class JavaLspWorkspaceRefusalIT extends IntegrationTest {
         assertEquals(POLICY_VIOLATION, closed.status());
         assertEquals("Workspace [" + missing + "] does not exist", closed.reason());
         assertFalse(manager.isRunning("admin", missing));
+    }
+
+    @Test
+    void repeatsARefusedWorkspaceNameWithoutItsControlCharacters() throws Exception {
+        String missing = unique();
+
+        Response response = asDeveloper(() -> post(TYPE_HIERARCHY, "\"" + missing + "\\r\\nINFO forged\""));
+        Closed closed = openEditorSession(missing + "\nINFO forged");
+
+        assertEquals(404, response.statusCode(), response.asString());
+        response.then()
+                .body("message", equalTo("Workspace [" + missing + "__INFO forged] does not exist"));
+        assertEquals("Workspace [" + missing + "_INFO forged] does not exist", closed.reason());
     }
 
     private static String unique() {
