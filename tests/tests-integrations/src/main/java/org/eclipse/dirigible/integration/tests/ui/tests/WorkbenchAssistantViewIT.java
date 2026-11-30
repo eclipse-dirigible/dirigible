@@ -107,8 +107,8 @@ public class WorkbenchAssistantViewIT extends UserInterfaceIntegrationTest {
         repository.createResource(IRepositoryStructure.PATH_USERS + "/admin/workspace/" + project + "/" + FOLDER + "/Other.java",
                 SOURCE.replace("OrderNumber", "Other")
                       .getBytes(StandardCharsets.UTF_8));
-        conversationService.append(new ConversationKey(project, ConversationSurface.WORKBENCH, FILE_PATH),
-                List.of(new MessageDraft(ConversationRole.USER, request), new MessageDraft(ConversationRole.ASSISTANT, "assistant-only-needle")));
+        conversationService.append(new ConversationKey(project, ConversationSurface.WORKBENCH, FILE_PATH), List.of(
+                new MessageDraft(ConversationRole.USER, request), new MessageDraft(ConversationRole.ASSISTANT, "assistant-only-needle")));
 
         ide.openHomePage();
         Workbench workbench = ide.openWorkbench();
@@ -137,8 +137,23 @@ public class WorkbenchAssistantViewIT extends UserInterfaceIntegrationTest {
         Selenide.$$(".session-row")
                 .shouldBe(CollectionCondition.empty);
 
-        // Exercise the real publisher's model transitions without calling a paid AI provider.
-        setAssistantState(true, false);
+        // Hold only the AI response; sending, source lookup, proposal review and persistence stay real.
+        openAssistant();
+        Selenide.executeJavaScript("""
+                var injector = angular.element(document.querySelector('[ng-app="assistant"]')).injector();
+                var http = injector.get('$http'), originalPost = http.post;
+                window.pendingAssist = injector.get('$q').defer();
+                http.post = function (url) {
+                    if (url === '/services/ide/intent/assist') return window.pendingAssist.promise;
+                    return originalPost.apply(this, arguments);
+                };
+                """);
+        Selenide.$(".as-input textarea")
+                .setValue("Continue WI-456[core]");
+        Selenide.$("button[aria-label='Send']")
+                .click();
+        Selenide.$("button[aria-label='Send']")
+                .shouldBe(Condition.disabled);
         workbench.openFile("Other.java");
         browser.findElementInAllFrames(By.cssSelector(".as-target-file"), Condition.visible);
         Selenide.$(".as-target-file")
@@ -148,7 +163,16 @@ public class WorkbenchAssistantViewIT extends UserInterfaceIntegrationTest {
         openSessions();
         Selenide.$(".session-row")
                 .shouldHave(Condition.text("working"), Condition.text(FILE_PATH));
-        setAssistantState(false, true);
+        openAssistant();
+        Selenide.executeJavaScript("""
+                var injector = angular.element(document.querySelector('[ng-app="assistant"]')).injector();
+                var source = arguments[0];
+                injector.get('$rootScope').$apply(function () {
+                    window.pendingAssist.resolve({data: {reply: 'Review the proposed change.', proposedSource: source}});
+                });
+                """, SOURCE);
+        Selenide.$(".as-proposal")
+                .shouldBe(Condition.visible);
         openSessions();
         Selenide.$(".session-row")
                 .shouldHave(Condition.text("waiting"));
@@ -158,7 +182,8 @@ public class WorkbenchAssistantViewIT extends UserInterfaceIntegrationTest {
         Selenide.$(".as-target-file")
                 .shouldHave(Condition.text(FILE_PATH));
 
-        setAssistantState(false, false);
+        Selenide.$(".as-proposal button[title='Discard the proposal']")
+                .click();
         openSessions();
         Selenide.$$(".session-row")
                 .shouldBe(CollectionCondition.empty);
@@ -168,7 +193,7 @@ public class WorkbenchAssistantViewIT extends UserInterfaceIntegrationTest {
                 .shouldHave(CollectionCondition.size(1));
 
         // Removing the publisher iframe must remove its row, not leave a stale active conversation.
-        setAssistantState(false, false);
+        openAssistant();
         Selenide.executeJavaScript("new LayoutHub().openView({id: 'ai-sessions'}); window.frameElement.remove();");
         Selenide.switchTo()
                 .defaultContent();
@@ -182,16 +207,8 @@ public class WorkbenchAssistantViewIT extends UserInterfaceIntegrationTest {
         browser.findElementInAllFrames(By.cssSelector(".sessions-pane"), Condition.visible);
     }
 
-    private void setAssistantState(boolean busy, boolean waiting) {
+    private void openAssistant() {
         Selenide.executeJavaScript("new LayoutHub().openView({id: 'assistant'});");
         browser.findElementInAllFrames(By.cssSelector(".as-pane"), Condition.visible);
-        Selenide.executeJavaScript("""
-                var scope = angular.element(document.querySelector('[ng-app="assistant"]')).scope();
-                var busy = arguments[0], waiting = arguments[1];
-                scope.$apply(function () {
-                    scope.chat.busy = busy;
-                    scope.chat.proposalPending = waiting;
-                });
-                """, busy, waiting);
     }
 }
