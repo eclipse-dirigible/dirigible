@@ -2112,14 +2112,22 @@ process tasks.
     fields:
       - { name: id, type: integer, primaryKey: true, generated: true }
       - { name: at, type: timestamp }
+    relations:
+      - { name: customer, kind: manyToOne, to: Customer, required: true }
+      - { name: employee, kind: manyToOne, to: Employee }
     slots:
       start: at              # the datetime field a picked slot writes to (REQUIRED)
       open: "08:00"          # first slot of the day (default 08:00)
       close: "18:00"         # exclusive end of the day (default 18:00)
       step: 30               # slot length in minutes (default 30)
       disabledDays: [0, 6]   # weekdays always closed (0 = Sunday .. 6 = Saturday)
-      resource: Employee     # optional to-one: a slot is booked per value of it
+      resource: employee     # optional to-one: a slot is booked per value of it
+      title: customer        # optional: what a booked slot reads as - a field, or a to-one (its label)
   ```
+  A booked slot reads as its `title` (a to-one shows the referenced record's label, like
+  `calendar.title`). Without `title:` the entity's one required to-one other than `resource` is used;
+  with none or several, a booked slot reads `<Entity> #<id>` - so name `title:` whenever a booking has
+  a customer, patient or subject a user would look for.
   The generated controllers hold every user write to what the picker offers: a timestamp start on a
   closed weekday, outside `open`-`close` or off the `step` grid is refused 400, and a start another
   record already holds (for the same `resource`, when declared) 409 - so do not restate the window in
@@ -2130,7 +2138,8 @@ which the generated pages send; the server's for a REST call that names none). E
 
 **Rules:** `view` is one of `calendar` / `range` / `slots`. `calendar.start` (calendar/range) and
 `slots.start` (slots) are required and must name a declared `date`/`timestamp` field (`slots.open` /
-`close` are `HH:MM`, `step` at least 1, `resource` a declared to-one relation); `calendar.end`
+`close` are `HH:MM`, `step` at least 1, `resource` a declared to-one relation, `title` a declared
+field or to-one relation); `calendar.end`
 likewise when set; `calendar.title`/`color` must be a declared field or relation; `calendar.scope` a
 declared to-one relation. `function: Calendar` cannot be combined with a different `view:`.
 

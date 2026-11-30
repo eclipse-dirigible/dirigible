@@ -173,6 +173,7 @@ class ModelParameterProcessorTest {
         appointment.put("slotClose", "18:00");
         appointment.put("slotStep", "30");
         appointment.put("slotResourceProperty", "Employee");
+        appointment.put("slotTitleProperty", "Customer");
         Map<String, Object> visit = entity("Visit", "Visit", property("Id", "INTEGER"), property("Day", "DATE"));
         visit.put("slotsView", "true");
         visit.put("slotStartProperty", "Day");
@@ -185,6 +186,8 @@ class ModelParameterProcessorTest {
         assertEquals(540, appointment.get("slotOpenMinute"));
         assertEquals(1080, appointment.get("slotCloseMinute"));
         assertEquals(30, appointment.get("slotStepMinutes"));
+        // #8936: the picker's title reaches the slots page as authored - the page resolves the FK.
+        assertEquals("Customer", appointment.get("slotTitleProperty"));
         Map<String, Object> args = (Map<String, Object>) appointment.get("slotMessageArgs");
         assertEquals(
                 "\"bookstore:clinic-model.checks.Appointment_slots_booked\", \"This Appointment slot is already booked for this Employee\"",

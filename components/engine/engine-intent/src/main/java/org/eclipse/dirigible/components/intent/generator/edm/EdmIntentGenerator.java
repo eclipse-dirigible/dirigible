@@ -414,6 +414,12 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                     if (slotResource != null) {
                         entityMap.put("slotResourceProperty", IntentNaming.pascalCase(slotResource.getName()));
                     }
+                    // What a booked slot reads as (#8936) - the picker labelled every booking
+                    // "<Entity> #<id>". A to-one's FK is resolved to its referenced label by the page.
+                    String slotTitle = slotTitle(entity, slotsCfg, slotResource);
+                    if (slotTitle != null) {
+                        entityMap.put("slotTitleProperty", IntentNaming.pascalCase(slotTitle));
+                    }
                     entityMap.put("slotOpen", notBlank(slotsCfg.getOpen()) ? slotsCfg.getOpen()
                                                                                      .trim()
                             : "08:00");
@@ -4869,6 +4875,41 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         List<String> relations = check.getRelations();
         return "The " + IntentNaming.humanize(relations.get(0)) + " and the " + IntentNaming.humanize(relations.get(1))
                 + " must have the same " + IntentNaming.humanize(check.getOnProperty());
+    }
+
+    /**
+     * The authored name of what a booked slot reads as (#8936): {@code slots.title} - a field or a
+     * to-one, as declared - and, when that is unset, the entity's one required to-one relation other
+     * than the {@code resource} (an appointment's customer). Null when there is no such single choice:
+     * the picker then keeps its "&lt;Entity&gt; #&lt;id&gt;" label.
+     */
+    private static String slotTitle(EntityIntent entity, SlotsIntent slots, RelationIntent resource) {
+        if (notBlank(slots.getTitle())) {
+            String title = slots.getTitle()
+                                .trim();
+            RelationIntent relation = CheckSupport.toOne(entity, title);
+            if (relation != null) {
+                return relation.getName();
+            }
+            for (FieldIntent field : entity.getFields()) {
+                if (title.equalsIgnoreCase(field.getName())) {
+                    return field.getName();
+                }
+            }
+            return title;
+        }
+        String candidate = null;
+        for (RelationIntent relation : entity.getRelations()) {
+            if (relation == resource || !relation.isRequired() || relation.getName() == null
+                    || CheckSupport.toOne(entity, relation.getName()) != relation) {
+                continue;
+            }
+            if (candidate != null) {
+                return null;
+            }
+            candidate = relation.getName();
+        }
+        return candidate;
     }
 
     /** The entity's to-one relation with the given authored name, or null when there is none. */
