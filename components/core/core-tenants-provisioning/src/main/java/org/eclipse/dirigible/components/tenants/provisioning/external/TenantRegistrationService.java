@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.tenants.provisioning.external;
 
 import java.util.Optional;
 
+import org.eclipse.dirigible.components.tenants.domain.TenantIds;
 import org.eclipse.dirigible.components.tenants.domain.Tenant;
 import org.eclipse.dirigible.components.tenants.domain.TenantStatus;
 import org.eclipse.dirigible.components.tenants.service.TenantService;

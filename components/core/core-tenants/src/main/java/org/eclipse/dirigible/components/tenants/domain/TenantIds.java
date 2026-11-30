@@ -7,7 +7,7 @@
  *
  * SPDX-FileCopyrightText: Eclipse Dirigible contributors SPDX-License-Identifier: EPL-2.0
  */
-package org.eclipse.dirigible.components.tenants.provisioning.external;
+package org.eclipse.dirigible.components.tenants.domain;
 
 import java.util.regex.Pattern;
 
@@ -27,7 +27,7 @@ import java.util.regex.Pattern;
  * at registration is the only place where the answer is still cheap - afterwards the id is spread
  * across the identity provider, the database and the data source registry.
  */
-final class TenantIds {
+public final class TenantIds {
 
     /** A DNS label: no dots, no leading or trailing hyphen, 1 to 63 characters. */
     private static final Pattern VALID = Pattern.compile("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$");
@@ -38,7 +38,7 @@ final class TenantIds {
      * @param tenantId the tenant id, may be null
      * @return true, if the id may be used as a tenant id
      */
-    static boolean isValid(String tenantId) {
+    public static boolean isValid(String tenantId) {
         return tenantId != null && VALID.matcher(tenantId)
                                         .matches();
     }
@@ -55,7 +55,7 @@ final class TenantIds {
      * @param subdomain the refused subdomain
      * @return the message
      */
-    static String invalidSubdomainMessage(String subdomain) {
+    public static String invalidSubdomainMessage(String subdomain) {
         return "Invalid subdomain [" + subdomain
                 + "]. A subdomain must be a DNS label - letters, digits and inner hyphens, at most 63 characters - since it is matched out of"
                 + " a request's host name.";
@@ -67,7 +67,7 @@ final class TenantIds {
      * @param tenantId the refused tenant id
      * @return the message
      */
-    static String invalidMessage(String tenantId) {
+    public static String invalidMessage(String tenantId) {
         return "Invalid tenant id [" + tenantId
                 + "]. A tenant id must be a DNS label - letters, digits and inner hyphens, at most 63 characters - and must not contain a dot,"
                 + " since it is also the tenant's subdomain, the prefix of its data source name and the first segment of the identity provider"
