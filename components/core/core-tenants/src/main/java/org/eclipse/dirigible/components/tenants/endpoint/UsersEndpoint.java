@@ -15,12 +15,14 @@ import java.util.List;
 import java.util.UUID;
 
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
+import org.eclipse.dirigible.components.base.endpoint.RequiredFields;
 import org.eclipse.dirigible.components.tenants.domain.Tenant;
 import org.eclipse.dirigible.components.tenants.domain.TenantStatus;
 import org.eclipse.dirigible.components.tenants.domain.User;
 import org.eclipse.dirigible.components.tenants.exceptions.TenantNotFoundException;
 import org.eclipse.dirigible.components.tenants.service.UserService;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,6 +33,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.validation.Valid;
@@ -75,8 +78,7 @@ public class UsersEndpoint {
      */
     @GetMapping("/{id}")
     public ResponseEntity<User> get(@PathVariable("id") String id) {
-        return ResponseEntity.ok(userService.findById(id)
-                                            .get());
+        return ResponseEntity.ok(findExisting(id));
     }
 
     /**
@@ -90,7 +92,8 @@ public class UsersEndpoint {
     public ResponseEntity<User> findUserByUsernameAndTenant(@RequestParam("username") String username,
             @RequestParam("tenant") String tenant) {
         return ResponseEntity.ok(userService.findUserByUsernameAndTenantId(username, tenant)
-                                            .get());
+                                            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                                                    "There is no user [" + username + "] in tenant [" + tenant + "]")));
     }
 
     /**
@@ -102,8 +105,13 @@ public class UsersEndpoint {
      */
     @PostMapping
     public ResponseEntity<URI> createUser(@Valid @RequestBody UserParameter userParameter) throws URISyntaxException {
-        User user = userService.createNewUser(userParameter.getUsername(), userParameter.getPassword(), userParameter.getTenant());
-        userService.assignUserRolesByIds(user, userParameter.getRoles());
+        RequiredFields.of()
+                      .field("username", userParameter.getUsername())
+                      .field("password", userParameter.getPassword())
+                      .field("tenant", userParameter.getTenant())
+                      .check();
+        User user = userService.createUser(userParameter.getUsername(), userParameter.getPassword(), userParameter.getTenant(),
+                userParameter.getRoles());
         return ResponseEntity.created(new URI(BaseEndpoint.PREFIX_ENDPOINT_SECURITY + "users/" + user.getId()))
                              .build();
     }
@@ -119,8 +127,12 @@ public class UsersEndpoint {
     @PutMapping("{id}")
     public ResponseEntity<URI> updateUser(@PathVariable("id") String id, @Valid @RequestBody UserParameter userParameter)
             throws URISyntaxException {
-        User user = userService.updateUser(id, userParameter.getUsername(), userParameter.getPassword(), userParameter.getTenant());
-        userService.assignUserRolesByIds(user, userParameter.getRoles());
+        RequiredFields.of()
+                      .field("username", userParameter.getUsername())
+                      .field("tenant", userParameter.getTenant())
+                      .check();
+        User user = userService.updateUser(id, userParameter.getUsername(), userParameter.getPassword(), userParameter.getTenant(),
+                userParameter.getRoles());
         return ResponseEntity.created(new URI(BaseEndpoint.PREFIX_ENDPOINT_SECURITY + "users/" + user.getId()))
                              .build();
     }
@@ -134,9 +146,20 @@ public class UsersEndpoint {
      */
     @DeleteMapping("{id}")
     public ResponseEntity<String> deleteUser(@PathVariable("id") String id) throws URISyntaxException {
-        userService.deleteUser(id);
+        userService.deleteUser(findExisting(id).getId());
         return ResponseEntity.noContent()
                              .build();
     }
 
+    /**
+     * Finds a user by id.
+     *
+     * @param id the id
+     * @return the user
+     * @throws ResponseStatusException 404 when there is none
+     */
+    private User findExisting(String id) {
+        return userService.findById(id)
+                          .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "There is no user with id [" + id + "]"));
+    }
 }

@@ -14,9 +14,11 @@ import java.net.URISyntaxException;
 import java.util.List;
 import java.util.UUID;
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
+import org.eclipse.dirigible.components.base.endpoint.RequiredFields;
 import org.eclipse.dirigible.components.security.oauth.domain.ClientRegistration;
 import org.eclipse.dirigible.components.security.oauth.service.DynamicClientRegistrationRepository;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -27,6 +29,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.validation.Valid;
@@ -71,8 +74,7 @@ public class ClientRegistrationEndpoint {
      */
     @GetMapping("/{id}")
     public ResponseEntity<ClientRegistration> get(@PathVariable("id") String id) {
-        return ResponseEntity.ok(repository.findById(id)
-                                           .get());
+        return ResponseEntity.ok(findExisting(id));
     }
 
     /**
@@ -84,7 +86,8 @@ public class ClientRegistrationEndpoint {
     @GetMapping("/search")
     public ResponseEntity<ClientRegistration> findByName(@RequestParam("clientId") String clientId) {
         return ResponseEntity.ok(repository.findByClientId(clientId)
-                                           .get());
+                                           .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                                                   "There is no client registration with client id [" + clientId + "]")));
     }
 
     /**
@@ -97,6 +100,7 @@ public class ClientRegistrationEndpoint {
     @PostMapping
     public ResponseEntity<URI> createRegistration(@Valid @RequestBody ClientRegistrationParameter registrationParameter)
             throws URISyntaxException {
+        validate(registrationParameter, true, null);
         ClientRegistration registration = new ClientRegistration(registrationParameter.getName(), registrationParameter.getName(), "",
                 registrationParameter.getClientId(), registrationParameter.getClientSecret(), registrationParameter.getRedirectUri(),
                 registrationParameter.getAuthorizationGrantType(), registrationParameter.getScope(), registrationParameter.getTokenUri(),
@@ -122,8 +126,8 @@ public class ClientRegistrationEndpoint {
     @PutMapping("{id}")
     public ResponseEntity<URI> updateRegistration(@PathVariable("id") String id,
             @Valid @RequestBody ClientRegistrationParameter registrationParameter) throws URISyntaxException {
-        ClientRegistration registration = repository.findById(id)
-                                                    .get();
+        ClientRegistration registration = findExisting(id);
+        validate(registrationParameter, false, id);
         registration.setName(registrationParameter.getName());
         registration.setClientId(registrationParameter.getClientId());
         if (registrationParameter.getClientSecret() != null) {
@@ -154,12 +158,67 @@ public class ClientRegistrationEndpoint {
      */
     @DeleteMapping("{id}")
     public ResponseEntity<String> deleteDataSource(@PathVariable("id") String id) throws URISyntaxException {
-        ClientRegistration registration = repository.findById(id)
-                                                    .get();
+        ClientRegistration registration = findExisting(id);
         repository.delete(registration);
         return ResponseEntity.noContent()
                              .build();
     }
 
+    /**
+     * Finds a registration by id.
+     *
+     * @param id the id
+     * @return the registration
+     * @throws ResponseStatusException 404 when there is none
+     */
+    private ClientRegistration findExisting(String id) {
+        return repository.findById(id)
+                         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                                 "There is no client registration with id [" + id + "]"));
+    }
 
+    /**
+     * Refuses a registration body with an empty field, or with a name or client id another registration
+     * holds. Every field is a NOT NULL column; the client secret alone may be left out of an update,
+     * which then keeps the stored one.
+     *
+     * @param parameter the body
+     * @param secretRequired whether the client secret is required
+     * @param id the id of the registration being updated, null on create
+     * @throws ResponseStatusException 400 naming the empty fields, 409 naming the taken value
+     */
+    private void validate(ClientRegistrationParameter parameter, boolean secretRequired, String id) {
+        RequiredFields required = RequiredFields.of()
+                                                .field("name", parameter.getName())
+                                                .field("clientId", parameter.getClientId());
+        if (secretRequired) {
+            required.field("clientSecret", parameter.getClientSecret());
+        }
+        required.field("redirectUri", parameter.getRedirectUri())
+                .field("authorizationGrantType", parameter.getAuthorizationGrantType())
+                .field("scope", parameter.getScope())
+                .field("tokenUri", parameter.getTokenUri())
+                .field("authorizationUri", parameter.getAuthorizationUri())
+                .field("userInfoUri", parameter.getUserInfoUri())
+                .field("issuerUri", parameter.getIssuerUri())
+                .field("jwkSetUri", parameter.getJwkSetUri())
+                .field("userNameAttributeName", parameter.getUserNameAttributeName())
+                .check();
+        for (ClientRegistration other : repository.getAll()) {
+            if (other.getId()
+                     .equals(id)) {
+                continue;
+            }
+            if (other.getName()
+                     .equals(parameter.getName())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "A client registration named [" + parameter.getName() + "] already exists");
+            }
+            if (other.getClientId()
+                     .equals(parameter.getClientId())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "A client registration with client id [" + parameter.getClientId() + "] already exists");
+            }
+        }
+    }
 }

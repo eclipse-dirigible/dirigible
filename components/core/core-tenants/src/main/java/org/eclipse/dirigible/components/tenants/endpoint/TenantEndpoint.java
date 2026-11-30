@@ -17,7 +17,9 @@ import java.util.Set;
 import java.util.UUID;
 
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
+import org.eclipse.dirigible.components.base.endpoint.RequiredFields;
 import org.eclipse.dirigible.components.tenants.domain.Tenant;
+import org.eclipse.dirigible.components.tenants.domain.TenantIds;
 import org.eclipse.dirigible.components.tenants.domain.TenantStatus;
 import org.eclipse.dirigible.components.tenants.service.TenantService;
 import org.eclipse.dirigible.components.tenants.service.UserService;
@@ -82,8 +84,7 @@ public class TenantEndpoint {
      */
     @GetMapping("/{id}")
     public ResponseEntity<Tenant> get(@PathVariable("id") String id) {
-        return ResponseEntity.ok(tenantService.findById(id)
-                                              .get());
+        return ResponseEntity.ok(findExisting(id));
     }
 
     /**
@@ -95,7 +96,8 @@ public class TenantEndpoint {
     @GetMapping("/search")
     public ResponseEntity<Tenant> findByName(@RequestParam("subdomain") String subdomain) {
         return ResponseEntity.ok(tenantService.findBySubdomain(subdomain)
-                                              .get());
+                                              .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                                                      "There is no tenant with subdomain [" + subdomain + "]")));
     }
 
     /**
@@ -107,6 +109,7 @@ public class TenantEndpoint {
      */
     @PostMapping
     public ResponseEntity<URI> createTenant(@Valid @RequestBody TenantParameter tenantParameter) throws URISyntaxException {
+        validate(tenantParameter, null);
         Tenant tenant = new Tenant("API_" + tenantParameter.getName(), tenantParameter.getName(), "", tenantParameter.getSubdomain(),
                 TenantStatus.INITIAL);
         tenant.setId(UUID.randomUUID()
@@ -128,8 +131,8 @@ public class TenantEndpoint {
     @PutMapping("{id}")
     public ResponseEntity<URI> updateTenant(@PathVariable("id") String id, @Valid @RequestBody TenantParameter tenantParameter)
             throws URISyntaxException {
-        Tenant tenant = tenantService.findById(id)
-                                     .get();
+        Tenant tenant = findExisting(id);
+        validate(tenantParameter, id);
         tenant.setName(tenantParameter.getName());
         tenant.setSubdomain(tenantParameter.getSubdomain());
         tenant.updateKey();
@@ -158,9 +161,7 @@ public class TenantEndpoint {
      */
     @DeleteMapping("{id}")
     public ResponseEntity<String> deleteTenant(@PathVariable("id") String id) throws URISyntaxException {
-        Tenant tenant = tenantService.findById(id)
-                                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
-                                             "There is no tenant with id [" + id + "]"));
+        Tenant tenant = findExisting(id);
         if (DELETABLE_STATUSES.contains(tenant.getStatus())) {
             userService.findUsersByTenantId(tenant.getId())
                        .forEach(user -> userService.deleteUser(user.getId()));
@@ -172,5 +173,43 @@ public class TenantEndpoint {
                              .body("Deletion of already provisioned tenants is currently not supported");
     }
 
+    /**
+     * Finds a tenant by id.
+     *
+     * @param id the id
+     * @return the tenant
+     * @throws ResponseStatusException 404 when there is none
+     */
+    private Tenant findExisting(String id) {
+        return tenantService.findById(id)
+                            .orElseThrow(
+                                    () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "There is no tenant with id [" + id + "]"));
+    }
+
+    /**
+     * Refuses a tenant body the platform could not serve: a missing name or subdomain, a subdomain no
+     * host name can carry, or one another tenant holds.
+     *
+     * @param tenantParameter the body
+     * @param id the id of the tenant being updated, null on create
+     * @throws ResponseStatusException 400 or 409, naming the field
+     */
+    private void validate(TenantParameter tenantParameter, String id) {
+        RequiredFields.of()
+                      .field("name", tenantParameter.getName())
+                      .field("subdomain", tenantParameter.getSubdomain())
+                      .check();
+        String subdomain = tenantParameter.getSubdomain();
+        if (!TenantIds.isValid(subdomain)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, TenantIds.invalidSubdomainMessage(subdomain));
+        }
+        tenantService.findBySubdomain(subdomain)
+                     .filter(owner -> !owner.getId()
+                                            .equals(id))
+                     .ifPresent(owner -> {
+                         throw new ResponseStatusException(HttpStatus.CONFLICT,
+                                 "Subdomain [" + subdomain + "] is already used by tenant [" + owner.getId() + "]");
+                     });
+    }
 
 }
