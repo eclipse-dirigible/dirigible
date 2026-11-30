@@ -140,10 +140,17 @@ document.addEventListener('alpine:init', () => {
       const top = segments[0];
       const crumbs = [];
 
-      const SHELL = { inbox: 'Inbox', documents: 'Documents', settings: 'Settings', reports: 'Reports' };
+      // Named through the same keys as their sidebar entries (#8950).
+      const SHELL = {
+        inbox: ['application-core:shell.nav.inbox', 'Inbox'],
+        documents: ['application-core:shell.nav.documents', 'Documents'],
+        settings: ['application-core:shell.nav.settings', 'Settings'],
+        reports: ['application-core:shell.nav.reports', 'Reports'],
+      };
       if (SHELL[top]) {
+        const [key, fallback] = SHELL[top];
         const selectedReport = top === 'reports' && this.$store.reports && this.$store.reports.selected;
-        crumbs.push({ label: SHELL[top], route: selectedReport ? '/' + top : null });
+        crumbs.push({ label: window.T ? T(key, fallback) : fallback, route: selectedReport ? '/' + top : null });
         if (selectedReport) crumbs.push({ label: this.$store.reports.displayLabel(this.$store.reports.selected), route: null });
         return crumbs;
       }
@@ -157,11 +164,15 @@ document.addEventListener('alpine:init', () => {
 
       // The personal surface: /my/<Entity> (or /my/<Entity>/list beside a personal calendar) is the
       // browse page, named as its sidebar entry is ("My Invoices") - there is no page at /my, so "My"
-      // is no crumb of its own - and /create and /:id/edit add the action after it (#7390).
+      // is no crumb of its own - and /create and /:id/edit add the action after it (#7390). The phrase
+      // is the sidebar's catalog one, a language may word it otherwise than "My <label>" (#8940).
       if (top === 'my' && segments.length > 1) {
         const entity = segments[1];
         const isBrowse = segments.length === 2 || (segments.length === 3 && segments[2] === 'list');
-        crumbs.push({ label: 'My ' + entityLabel(entity), route: isBrowse ? null : '/my/' + entity });
+        const label = window.T
+                ? T('application-core:generated.defaults.myEntity', 'My {{name}}', { name: entityLabel(entity) })
+                : 'My ' + entityLabel(entity);
+        crumbs.push({ label, route: isBrowse ? null : '/my/' + entity });
         if (!isBrowse) crumbs.push({ label: actionLabel(segments[segments.length - 1]), route: null });
         return crumbs;
       }
