@@ -44,6 +44,9 @@ import com.google.gson.JsonParser;
  * translates it under the same key. The text is resolved in this order:
  * <ol>
  * <li>the request language's own catalog - an overlay a translator maintains;</li>
+ * <li>for a sentence the platform shares between every model (a {@code checks.<key>} the platform
+ * catalog {@code application-core:generated.checks} carries - a required value, a status move, a
+ * locked record, dirigible #8775), the platform's translation in that language;</li>
  * <li>the default-language text, the one the model authors.</li>
  * </ol>
  * Placeholders ({@code {count}}, {@code {match}}, a value of the record such as
@@ -87,6 +90,16 @@ public final class CheckMessages {
 
     /** The language of the default texts: the generated code and the SDK author them in English. */
     private static final String DEFAULT_LANGUAGE = "en";
+
+    /** The segment of a fully qualified key that starts a catalog's check messages. */
+    private static final String CHECKS_SEGMENT = ".checks.";
+
+    /**
+     * The platform catalog the sentences shared by every model are translated in - the
+     * {@code generated} section of {@code application-core/i18n/<locale>/generated.json}, the same
+     * catalog a generated page's own catalog falls back to.
+     */
+    static final String PLATFORM_CATALOG = "application-core:generated";
 
     /** Reads the request language's own catalog entry for a key. */
     @FunctionalInterface
@@ -191,6 +204,20 @@ public final class CheckMessages {
     }
 
     /**
+     * The platform catalog's key of a model's check message - {@code <project>:<prefix>.checks.<key>}
+     * becomes {@code application-core:generated.checks.<key>}; {@code null} for a key that names no
+     * check message. A message the platform does not share (an authored one, keyed by its entity) is
+     * simply not found there.
+     *
+     * @param catalogKey the model's fully qualified key
+     * @return the platform's key, or {@code null}
+     */
+    static String platformKey(String catalogKey) {
+        int checks = catalogKey.lastIndexOf(CHECKS_SEGMENT);
+        return checks < 0 ? null : PLATFORM_CATALOG + catalogKey.substring(checks);
+    }
+
+    /**
      * Resolves a message whose default text has plural forms: the language's catalog - the entry of the
      * plural category {@code count} falls into, else the plain one - else the default text of that
      * category, and interpolates the placeholders into the winner.
@@ -208,9 +235,10 @@ public final class CheckMessages {
         String normalized = normalize(language);
         if (normalized != null && catalogKey != null && catalogKey.indexOf(':') > 0) {
             String category = count == null ? null : PluralCategories.of(normalized, count);
-            String resolved = category == null ? null : read(catalogs, normalized, catalogKey + "_" + category);
-            if (isBlank(resolved)) {
-                resolved = read(catalogs, normalized, catalogKey);
+            String resolved = readEntry(catalogs, normalized, catalogKey, category);
+            String shared = platformKey(catalogKey);
+            if (isBlank(resolved) && shared != null) {
+                resolved = readEntry(catalogs, normalized, shared, category);
             }
             if (!isBlank(resolved)) {
                 return interpolate(resolved, params, normalized);
@@ -219,6 +247,12 @@ public final class CheckMessages {
         String category = count == null ? null : PluralCategories.of(DEFAULT_LANGUAGE, count);
         String text = category == null ? null : texts.get(category);
         return interpolate(text == null ? texts.get(PluralCategories.OTHER) : text, params, DEFAULT_LANGUAGE);
+    }
+
+    /** A key's entry of a plural category, else its plain entry. */
+    private static String readEntry(CatalogReader catalogs, String language, String catalogKey, String category) {
+        String resolved = category == null ? null : read(catalogs, language, catalogKey + "_" + category);
+        return isBlank(resolved) ? read(catalogs, language, catalogKey) : resolved;
     }
 
     /** One catalog entry; a catalog that cannot be read is no entry. */
