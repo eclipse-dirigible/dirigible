@@ -9,16 +9,25 @@
  * Free slots (from ${slotOpen} to ${slotClose}, every ${slotStep} min) are bookable; picking one opens
  * the shared ${name}FormPage create form prefilled with the chosen datetime (?${slotStartProperty}=).
  * The bookings of the days in view are loaded (range-change) and shown taken; a taken slot opens its
- * booking.
+ * booking, and reads as the booking's slots.title (#8936) or, without one, as "<Entity> #<id>".
  */
 ## The Java type of the start column decides how a day boundary is written into the range search:
 ## an Instant is an absolute moment (the browser's local midnight), a LocalDateTime / LocalDate is not.
 #set($slotStartType = "")
+## When the slot title property is a RELATION, resolve the FK to its referenced label exactly like the
+## calendar page does - otherwise every booked slot would read as a raw id (#8936).
+#set($titleRelation = false)
 #foreach($property in $properties)
 #if($property.name == "${slotStartProperty}")
 #set($slotStartType = "$!{property.dataTypeJavaClass}")
 #end
+#if($property.name == "$!{slotTitleProperty}" && ($property.widgetType == "DROPDOWN" || $property.widgetType == "DOCUMENT_STATUS"))
+#set($titleRelation = $property)
 #end
+#end
+## A relation labelled by a number: { stampOn: issue } field shows the draft marker, never its UUID
+## placeholder (#7722).
+#macro(labelOf $dnProp $dnRow)#if($dnProp.widgetDropDownDocumentNumber)window.HarmoniaFormat.documentNumber(${dnRow}.${dnProp.widgetDropDownValue})#else${dnRow}.${dnProp.widgetDropDownValue}#end#end
 document.addEventListener('alpine:init', () => {
   Alpine.data('${name}SlotsPage', () => ({
     ...basePage(),
@@ -58,6 +67,44 @@ document.addEventListener('alpine:init', () => {
       // a record) through its own endpoint, not this page's editing path. Re-read on every action so
       // what is on screen agrees with the server (issue #7073) - quietly, keeping the picker up.
       this.onActionDone(() => this.load(true));
+#if($titleRelation)
+      // Read once, beside the first range: the picker paints at once and the booked slots re-label as
+      // the map arrives.
+      this.loadTitleLookup();
+#end
+    },
+#if($titleRelation)
+
+    titleLookup: {},   // title relation FK -> referenced label
+    async loadTitleLookup() {
+      try {
+        const rows = await App.services.api.getAll('${titleRelation.widgetDropdownControllerUrl}', { baseUrl: '' });
+        const map = {};
+        (rows || []).forEach((r) => { map[r.${titleRelation.widgetDropDownKey}] = #labelOf($titleRelation "r"); });
+        this.titleLookup = map;
+        this.slotCfg = { ...this.slotCfg, slots: this.bookedSlots() };
+      } catch (e) {
+        // Fail-soft: a booked slot keeps its "<Entity> #<id>" label.
+        console.warn('[${name}SlotsPage] the slot titles could not be read', e);
+      }
+    },
+#end
+
+    // What a booked slot reads as (slots.title: a field's value, a to-one's referenced label); null
+    // leaves it the "<Entity> #<id>" fallback.
+    titleFor(row) {
+#if($slotTitleProperty)
+      const t = row.${slotTitleProperty};
+      if (t === undefined || t === null || String(t) === '') return null;
+#if($titleRelation)
+      const resolved = this.titleLookup[t];
+      return resolved !== undefined && resolved !== null && String(resolved) !== '' ? String(resolved) : null;
+#else
+      return String(t);
+#end
+#else
+      return null;
+#end
     },
 
     // range-change: the user paged, picked a date or pressed Today. The picker stays on screen.
@@ -136,16 +183,17 @@ document.addEventListener('alpine:init', () => {
 
     // Explicit slots for the days that have a booking: the day's full grid (open..close by step), each
     // booked start taken - coloured, labelled and still clickable, so it opens its booking. A booking
-    // off the grid gets a slot of its own. Days with no booking fall back to the shorthand schedule
+    // off the grid gets a slot of its own. A booked slot reads as its booking's title (titleFor), and
+    // as "<Entity> #<id>" when it has none. Days with no booking fall back to the shorthand schedule
     // (fillEmptyDays). Harmonia renders a clickable taken slot as a plain button, without
     // aria-disabled, so it carries data-booking="<id>" as the stable mark of a booked slot (#7919).
     bookedSlots() {
-      const booked = {};   // day -> HH:MM -> booking id
+      const booked = {};   // day -> HH:MM -> { id, title } of the first booking there
       for (const row of this.items) {
         const at = this.localSlot(row.${slotStartProperty});
         if (!at) continue;
         const day = (booked[at.date] = booked[at.date] || {});
-        if (!(at.time in day)) day[at.time] = row.${primaryKeysString};
+        if (!(at.time in day)) day[at.time] = { id: row.${primaryKeysString}, title: this.titleFor(row) };
       }
       const p = n => String(n).padStart(2, '0');
       const hhmm = minutes => p(Math.floor(minutes / 60)) + ':' + p(minutes % 60);
@@ -164,9 +212,10 @@ document.addEventListener('alpine:init', () => {
           const [sh, sm] = start.split(':').map(Number);
           const slot = { date: date, start: start, end: hhmm(Math.min(sh * 60 + sm + step, 24 * 60 - 1)) };
           if (start in day) {
-            const label = entity + ' #' + day[start];
-            Object.assign(slot, { available: false, clickable: true, color: 'blue', description: label, tooltip: label, bookingId: day[start],
-              data: { booking: String(day[start]) } });
+            const booking = day[start];
+            const label = booking.title || (entity + ' #' + booking.id);
+            Object.assign(slot, { available: false, clickable: true, color: 'blue', description: label, tooltip: label, bookingId: booking.id,
+              data: { booking: String(booking.id) } });
           }
           out.push(slot);
         }

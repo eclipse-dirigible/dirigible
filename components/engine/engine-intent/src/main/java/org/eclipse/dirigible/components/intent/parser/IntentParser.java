@@ -1261,6 +1261,15 @@ public final class IntentParser {
                     issues.add(
                             "entity [" + name + "] slots.resource [" + slotsCfg.getResource() + "] is not a manyToOne/oneToOne relation");
                 }
+                // What a booked slot reads as (#8936): a field's value, or a to-one's referenced label.
+                String slotTitle = slotsCfg.getTitle() == null ? ""
+                        : slotsCfg.getTitle()
+                                  .trim();
+                if (!slotTitle.isEmpty() && !fieldNames.contains(slotTitle.toLowerCase())
+                        && CheckSupport.toOne(entity, slotTitle) == null) {
+                    issues.add(
+                            "entity [" + name + "] slots.title [" + slotTitle + "] is not a declared field or manyToOne/oneToOne relation");
+                }
                 continue;
             }
             // calendar or range

@@ -79,6 +79,7 @@ class SlotPickerHarmoniaIT extends UserInterfaceIntegrationTest {
             "/services/ide/intent/generate?workspace=" + WORKSPACE + "&project=" + PROJECT + "&path=app.intent";
     private static final String APP = "/services/web/" + PROJECT + "/gen/clinic/index.html#";
     private static final String API = "/services/java/" + PROJECT + "/gen/clinic/api/appointment/AppointmentController";
+    private static final String CUSTOMER_API = "/services/java/" + PROJECT + "/gen/clinic/api/customer/CustomerController";
 
     private static final long POLL_TIMEOUT_MILLIS = 60_000;
 
@@ -88,14 +89,22 @@ class SlotPickerHarmoniaIT extends UserInterfaceIntegrationTest {
     private static final String INTENT_YAML = """
             name: clinic
             entities:
+              - name: Customer
+                fields:
+                  - { name: id, type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, length: 60 }
               - name: Appointment
                 view: slots
-                slots: { start: startsAt, open: "09:00", close: "12:00", step: 60 }
+                slots: { start: startsAt, open: "09:00", close: "12:00", step: 60, title: customer }
                 fields:
                   - { name: id, type: integer, primaryKey: true, generated: true }
                   - { name: startsAt, type: timestamp, required: true }
                   - { name: title, type: string, length: 60 }
+                relations:
+                  - { name: customer, kind: manyToOne, to: Customer }
             """;
+
+    private static final String CUSTOMER_NAME = "Ada Lovelace";
 
     private static final String FREE_DAY = "free=09:00,10:00,11:00 taken=";
 
@@ -161,9 +170,12 @@ class SlotPickerHarmoniaIT extends UserInterfaceIntegrationTest {
         assertTrue(showsSchedule(summary, bookedDate),
                 "a booking on " + bookedDate + " must take its own slot and leave every other day bookable, the picker shows:\n" + summary);
 
-        // The taken slot is the booking's way in: a click opens it.
-        Selenide.$("[data-slot=slot-picker-cell][data-booking='" + bookingId + "']")
-                .click();
+        // The taken slot reads as its booking's slots.title - the customer's name, resolved from the FK
+        // - instead of "Appointment #<id>" (#8936), and it is the booking's way in: a click opens it.
+        SelenideElement booked = Selenide.$("[data-slot=slot-picker-cell][data-booking='" + bookingId + "']");
+        booked.shouldHave(Condition.text(CUSTOMER_NAME), Duration.ofSeconds(30));
+        booked.shouldNotHave(Condition.text("#" + bookingId));
+        booked.click();
         Selenide.webdriver()
                 .shouldHave(WebDriverConditions.urlContaining("/Appointment/" + bookingId + "/edit"), Duration.ofSeconds(30));
     }
@@ -311,9 +323,19 @@ class SlotPickerHarmoniaIT extends UserInterfaceIntegrationTest {
     }
 
     private int book(String startsAt) {
+        AtomicReference<Integer> customer = new AtomicReference<>();
+        restAssuredExecutor.execute(() -> customer.set(given().contentType("application/json")
+                                                              .body("{\"Name\":\"" + CUSTOMER_NAME + "\"}")
+                                                              .when()
+                                                              .post(CUSTOMER_API)
+                                                              .then()
+                                                              .statusCode(200)
+                                                              .extract()
+                                                              .path("Id")));
         AtomicReference<Integer> id = new AtomicReference<>();
         restAssuredExecutor.execute(() -> id.set(given().contentType("application/json")
-                                                        .body("{\"StartsAt\":\"" + startsAt + "\",\"Title\":\"Booked\"}")
+                                                        .body("{\"StartsAt\":\"" + startsAt + "\",\"Title\":\"Booked\",\"Customer\":"
+                                                                + customer.get() + "}")
                                                         .when()
                                                         .post(API)
                                                         .then()

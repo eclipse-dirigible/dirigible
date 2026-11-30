@@ -3575,6 +3575,66 @@ class EdmIntentGeneratorTest {
         assertEquals("09:00", appointment.get("slotOpen"));
         assertEquals("17:00", appointment.get("slotClose"));
         assertEquals("15", appointment.get("slotStep"));
+        assertNull(appointment.get("slotTitleProperty"), "no title and no to-one: the picker keeps <Entity> #<id>");
+    }
+
+    @Test
+    void slotsTitleNamesWhatABookedSlotReadsAs() {
+        // #8936: the picker labelled every booking "Appointment #11". slots.title names a field or a
+        // to-one (whose referenced label the page resolves), like calendar.title; unset, the one
+        // required to-one other than the resource is used, and with two candidates there is no default.
+        String yaml = """
+                name: clinic
+                entities:
+                  - name: Customer
+                    fields:
+                      - { name: id,   type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string, length: 100 }
+                  - name: Employee
+                    fields:
+                      - { name: id,   type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string, length: 100 }
+                  - name: Appointment
+                    view: slots
+                    slots: { start: startsAt, title: Customer }
+                    fields:
+                      - { name: id,       type: integer, primaryKey: true, generated: true }
+                      - { name: startsAt, type: timestamp, required: true }
+                    relations:
+                      - { name: customer, kind: manyToOne, to: Customer, required: true }
+                  - name: Visit
+                    view: slots
+                    slots: { start: startsAt, title: note }
+                    fields:
+                      - { name: id,       type: integer, primaryKey: true, generated: true }
+                      - { name: startsAt, type: timestamp, required: true }
+                      - { name: note,     type: string, length: 100 }
+                  - name: Session
+                    view: slots
+                    slots: { start: startsAt, resource: employee }
+                    fields:
+                      - { name: id,       type: integer, primaryKey: true, generated: true }
+                      - { name: startsAt, type: timestamp, required: true }
+                    relations:
+                      - { name: employee, kind: manyToOne, to: Employee, required: true }
+                      - { name: customer, kind: manyToOne, to: Customer, required: true }
+                  - name: Consult
+                    view: slots
+                    slots: { start: startsAt }
+                    fields:
+                      - { name: id,       type: integer, primaryKey: true, generated: true }
+                      - { name: startsAt, type: timestamp, required: true }
+                    relations:
+                      - { name: employee, kind: manyToOne, to: Employee, required: true }
+                      - { name: customer, kind: manyToOne, to: Customer, required: true }
+                """;
+        List<Map<String, Object>> entities = entities(EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml), "clinic"));
+
+        assertEquals("Customer", entityByName(entities, "Appointment").get("slotTitleProperty"), "an explicit to-one, as declared");
+        assertEquals("Note", entityByName(entities, "Visit").get("slotTitleProperty"), "an explicit field");
+        assertEquals("Customer", entityByName(entities, "Session").get("slotTitleProperty"),
+                "unset: the one required to-one besides the resource");
+        assertNull(entityByName(entities, "Consult").get("slotTitleProperty"), "two candidates: no default");
     }
 
     @SuppressWarnings("unchecked")

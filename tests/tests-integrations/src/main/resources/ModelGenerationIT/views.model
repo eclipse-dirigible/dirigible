@@ -168,6 +168,7 @@
                 "type": "PRIMARY",
                 "slotsView": "true",
                 "slotStartProperty": "StartsAt",
+                "slotTitleProperty": "Note",
                 "slotOpen": "09:00",
                 "slotClose": "17:00",
                 "slotStep": "30"

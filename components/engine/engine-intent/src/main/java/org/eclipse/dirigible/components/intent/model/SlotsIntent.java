@@ -47,6 +47,11 @@ public class SlotsIntent {
     private List<Integer> disabledDays = new ArrayList<>();
     /** A to-one relation a slot is booked per - two records may share a start for different values. */
     private String resource;
+    /**
+     * What a booked slot reads as: a field, or a to-one relation whose referenced record's label the
+     * picker shows (#8936). Like {@code calendar.title}; unset, a single required to-one is used.
+     */
+    private String title;
 
     public String getStart() {
         return start;
@@ -94,5 +99,13 @@ public class SlotsIntent {
 
     public void setResource(String resource) {
         this.resource = resource;
+    }
+
+    public String getTitle() {
+        return title;
+    }
+
+    public void setTitle(String title) {
+        this.title = title;
     }
 }
