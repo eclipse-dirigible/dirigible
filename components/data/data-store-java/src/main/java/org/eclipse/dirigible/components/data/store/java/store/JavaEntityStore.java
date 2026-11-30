@@ -14,6 +14,7 @@ import java.sql.SQLException;
 import java.sql.Savepoint;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -698,7 +699,7 @@ public class JavaEntityStore implements WriteTransaction {
                  .any()) {
             return values;
         }
-        Instant now = Instant.now();
+        Instant now = auditNow();
         String user = currentUserSafely();
         for (RegisteredEntity.PropertyInfo p : meta.properties()) {
             if (p.updatedAt()) {
@@ -1383,7 +1384,7 @@ public class JavaEntityStore implements WriteTransaction {
             return;
         }
         try {
-            Instant now = Instant.now();
+            Instant now = auditNow();
             String user = currentUserSafely();
             for (RegisteredEntity.PropertyInfo p : meta.properties()) {
                 if (p.createdAt()) {
@@ -1441,7 +1442,7 @@ public class JavaEntityStore implements WriteTransaction {
             return;
         }
         try {
-            Instant now = Instant.now();
+            Instant now = auditNow();
             String user = currentUserSafely();
             for (RegisteredEntity.PropertyInfo p : meta.properties()) {
                 if (p.updatedAt()) {
@@ -1456,6 +1457,17 @@ public class JavaEntityStore implements WriteTransaction {
         } catch (ReflectiveOperationException e) {
             LOGGER.warn("Failed to apply update-audit fields: {}", e.getMessage());
         }
+    }
+
+    /**
+     * The moment an audit stamp records, at the precision the databases store a timestamp in
+     * (microseconds on H2 and PostgreSQL). {@link Instant#now()} carries nanoseconds where the clock
+     * has them (Linux), so a stamp written at full precision was answered to the caller with digits the
+     * stored row does not have, and the same record read back carried another value.
+     */
+    private static Instant auditNow() {
+        return Instant.now()
+                      .truncatedTo(ChronoUnit.MICROS);
     }
 
     private static String currentUserSafely() {

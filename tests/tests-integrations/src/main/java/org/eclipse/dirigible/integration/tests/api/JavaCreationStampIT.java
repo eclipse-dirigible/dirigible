@@ -12,6 +12,7 @@ package org.eclipse.dirigible.integration.tests.api;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import java.sql.Connection;
@@ -77,8 +78,23 @@ class JavaCreationStampIT extends IntegrationTest {
                                                               .jsonPath(),
                 TIMEOUT_SECONDS);
         int id = created[0].getInt("Id");
-        String createdAt = created[0].getString("CreatedAt");
+
+        // The reference is the stamp as STORED, read back - and the create answered exactly that: the
+        // store stamps at the precision the column keeps (microseconds), so the answer carries no
+        // digits the row does not have (a Linux clock gives nanoseconds).
+        String[] stored = new String[1];
+        restAssuredExecutor.execute(() -> stored[0] = given().when()
+                                                             .get(ITEMS + "/" + id)
+                                                             .then()
+                                                             .statusCode(200)
+                                                             .body("CreatedBy", equalTo("admin"))
+                                                             .extract()
+                                                             .jsonPath()
+                                                             .getString("CreatedAt"),
+                TIMEOUT_SECONDS);
+        String createdAt = stored[0];
         assertNotNull(createdAt);
+        assertEquals(createdAt, created[0].getString("CreatedAt"), "the create answers the stamp as stored");
 
         // A body that sends another stamp: the stored one is answered and kept.
         put(id, "{\"Name\":\"sent\",\"CreatedBy\":\"someone-else\",\"CreatedAt\":\"2000-01-01T00:00:00Z\","

@@ -126,6 +126,17 @@ class JavaEntityStoreKeepCreateAuditTest {
                                                           .isBefore(Instant.parse("2026-01-01T00:00:00Z")));
     }
 
+    @Test
+    void theStampsCarryNoDigitsTheColumnDoesNotKeep() {
+        Audited edit = new Audited();
+        edit.Id = 9;
+
+        Map<String, Object> written = update(edit);
+
+        assertEquals(0, ((Timestamp) written.get("CreatedAt")).getNanos() % 1000);
+        assertEquals(0, ((Timestamp) written.get("UpdatedAt")).getNanos() % 1000);
+    }
+
     private void storedRow(int id) {
         Map<String, Object> stored = new HashMap<>();
         stored.put("Id", id);
