@@ -44,9 +44,9 @@
                 </bk-form-group>
                 <bk-form-group>
                     <bk-form-item>
-                        <bk-form-label for="clientSecret" required colon="true">Client Secret</bk-form-label>
-                        <bk-input id="clientSecret" name="clientSecret" type="text" placeholder="Enter client secret" ng-model="clientRegistration.clientSecret" input-rules="inputRules" ng-trim="false"
-                            state="{{ forms.clientRegistrationForm['clientSecret'].$valid ? '' : 'error' }}" ng-required="true"></bk-input>
+                        <bk-form-label for="clientSecret" required="!editMode" colon="true">Client Secret</bk-form-label>
+                        <bk-input id="clientSecret" name="clientSecret" type="password" autocomplete="new-password" placeholder="{{ editMode ? 'Leave empty to keep the current secret' : 'Enter client secret' }}" ng-model="clientRegistration.clientSecret" input-rules="inputRules" ng-trim="false"
+                            state="{{ forms.clientRegistrationForm['clientSecret'].$valid ? '' : 'error' }}" ng-required="!editMode"></bk-input>
                     </bk-form-item>
                 </bk-form-group>
                 <bk-form-group>

@@ -151,7 +151,9 @@ public class DataSourceEndpoint extends BaseEndpoint {
     }
 
     /**
-     * Updates the data source.
+     * Updates the data source. The password is write-only: no read answers it back, so an update that
+     * omits it keeps the stored one, and only a password the caller sends (an empty one included)
+     * replaces it.
      *
      * @param id the id of the data source
      * @param datasourceParameter the datasource parameter
@@ -161,9 +163,11 @@ public class DataSourceEndpoint extends BaseEndpoint {
     @PutMapping("{id}")
     public ResponseEntity<URI> updateDataSource(@PathVariable("id") Long id, @Valid @RequestBody DataSourceParameter datasourceParameter)
             throws URISyntaxException {
-        DataSource datasource =
-                new DataSource("API_" + datasourceParameter.getName(), datasourceParameter.getName(), "", datasourceParameter.getDriver(),
-                        datasourceParameter.getUrl(), datasourceParameter.getUsername(), datasourceParameter.getPassword());
+        String password = datasourceParameter.getPassword() != null ? datasourceParameter.getPassword()
+                : datasourceService.findById(id)
+                                   .getPassword();
+        DataSource datasource = new DataSource("API_" + datasourceParameter.getName(), datasourceParameter.getName(), "",
+                datasourceParameter.getDriver(), datasourceParameter.getUrl(), datasourceParameter.getUsername(), password);
         datasource.setId(id);
         datasource.updateKey();
         datasource = datasourceService.save(datasource);

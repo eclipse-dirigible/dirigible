@@ -54,7 +54,6 @@ clientRegistrationsView.controller('ClientRegistrationsController', ($scope, $ht
             id: clientRegistration.id,
             name: clientRegistration.name,
             clientId: clientRegistration.clientId,
-            clientSecret: clientRegistration.clientSecret,
             redirectUri: clientRegistration.redirectUri,
             authorizationGrantType: clientRegistration.authorizationGrantType,
             scope: clientRegistration.scope,
@@ -74,7 +73,7 @@ clientRegistrationsView.controller('ClientRegistrationsController', ($scope, $ht
                     id: '',
                     name: clientRegistration.name,
                     clientId: clientRegistration.clientId,
-                    clientSecret: clientRegistration.clientSecret,
+                    clientSecret: '',
                     redirectUri: clientRegistration.redirectUri,
                     authorizationGrantType: clientRegistration.authorizationGrantType,
                     scope: clientRegistration.scope,
@@ -97,6 +96,8 @@ clientRegistrationsView.controller('ClientRegistrationsController', ($scope, $ht
         handler: (data) => {
             let clientRegistration = data;
             clientRegistration.name = $scope.clientRegistration.name;
+            // The stored secret is never read back; an empty field keeps it.
+            if (!clientRegistration.clientSecret) delete clientRegistration.clientSecret;
             $http.put('/services/security/client-registrations/' + $scope.clientRegistration.id, JSON.stringify(clientRegistration)).then(() => {
                 $scope.listClientRegistrations();
                 // Dialogs.triggerEvent('ide-security.explorer.refresh');

@@ -57,7 +57,7 @@
                 <bk-form-group>
                     <bk-form-item>
                         <bk-form-label for="password" colon="true">Password</bk-form-label>
-                        <bk-input id="password" name="password" type="password" autocomplete="new-password" placeholder="Enter password" ng-model="database.password"></bk-input>
+                        <bk-input id="password" name="password" type="password" autocomplete="new-password" placeholder="{{ dataParameters.editMode ? 'Leave empty to keep the current password' : 'Enter password' }}" ng-model="database.password"></bk-input>
                     </bk-form-item>
                 </bk-form-group>
                 <bk-form-group>
