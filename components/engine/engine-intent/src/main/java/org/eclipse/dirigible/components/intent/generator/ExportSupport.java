@@ -616,6 +616,7 @@ public final class ExportSupport {
         }
         entry.put("parameters", parameters(export, source));
         Map<String, NotificationSupport.RelationLoad> loads = new LinkedHashMap<>();
+        Map<String, Map<String, Object>> withheld = new LinkedHashMap<>();
         List<Map<String, Object>> aggregates = new ArrayList<>();
         Map<String, List<Map<String, Object>>> records = new LinkedHashMap<>();
         for (String type : RECORD_TYPES) {
@@ -632,7 +633,7 @@ public final class ExportSupport {
             int index = 0;
             for (ExportFieldIntent field : record.getFields()) {
                 index++;
-                fields.add(field(model, field, index, source, byName, loads, aggregates));
+                fields.add(field(model, field, index, source, byName, loads, aggregates, withheld));
             }
             layout.put("fields", fields);
             ofType.add(layout);
@@ -645,6 +646,7 @@ public final class ExportSupport {
         entry.put("lineRecords", records.get("line"));
         entry.put("trailerRecords", records.get("trailer"));
         entry.put("aggregates", aggregates);
+        entry.put("withheld", new ArrayList<>(withheld.values()));
         List<Map<String, Object>> loadList = new ArrayList<>();
         for (NotificationSupport.RelationLoad load : loads.values()) {
             Map<String, Object> descriptor = new LinkedHashMap<>();
@@ -702,7 +704,8 @@ public final class ExportSupport {
     }
 
     private static Map<String, Object> field(IntentModel model, ExportFieldIntent field, int index, Source source,
-            Map<String, EntityIntent> byName, Map<String, NotificationSupport.RelationLoad> loads, List<Map<String, Object>> aggregates) {
+            Map<String, EntityIntent> byName, Map<String, NotificationSupport.RelationLoad> loads, List<Map<String, Object>> aggregates,
+            Map<String, Map<String, Object>> withheld) {
         Map<String, Object> descriptor = new LinkedHashMap<>();
         String name = effectiveName(field);
         descriptor.put("name", name == null ? "Field" + index : name);
@@ -745,7 +748,47 @@ public final class ExportSupport {
             descriptor.put("failOnLoss", true);
         }
         descriptor.put("reading", valueReading(model, field, source, byName, loads, aggregates));
+        List<String> guards = withheldGuards(model, field.getFrom(), source, byName, withheld);
+        if (!guards.isEmpty()) {
+            descriptor.put("withheldBy", guards);
+        }
         return descriptor;
+    }
+
+    /**
+     * The guards a field's value is written behind: one per {@code visibleTo:} field its {@code from:}
+     * reads - off the entity source, one hop from it, or behind a report column - registered in
+     * {@code withheld} once per export. A caller the property is withheld from (the entity's
+     * {@code isWithheldFromCaller}, the rule its controller applies) gets the field written empty.
+     */
+    private static List<String> withheldGuards(IntentModel model, String from, Source source, Map<String, EntityIntent> byName,
+            Map<String, Map<String, Object>> withheld) {
+        EntityIntent root = source.isReport() ? byName.get(source.report()
+                                                                 .getSource())
+                : source.entity();
+        if (from == null || root == null) {
+            return List.of();
+        }
+        List<String> guards = new ArrayList<>();
+        for (ReportIntentGenerator.RestrictedField restricted : ReportIntentGenerator.restrictedFields(model, root, List.of(from))) {
+            String entity = restricted.entity()
+                                      .getName();
+            String property = IntentNaming.pascalCase(restricted.field()
+                                                                .getName());
+            String local = "withheld" + IntentNaming.pascalCase(entity) + property;
+            withheld.computeIfAbsent(local, key -> {
+                Map<String, Object> guard = new LinkedHashMap<>();
+                guard.put("local", key);
+                guard.put("entity", entity);
+                guard.put("perspective", IntentEntities.resolvePerspective(entity, IntentEntities.compositionParents(model), model));
+                guard.put("property", property);
+                guard.put("label", entity + "." + restricted.field()
+                                                            .getName());
+                return guard;
+            });
+            guards.add(local);
+        }
+        return guards;
     }
 
     private static Map<String, Object> valueReading(IntentModel model, ExportFieldIntent field, Source source,

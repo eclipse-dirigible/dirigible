@@ -42,8 +42,25 @@ import javax.xml.stream.XMLStreamWriter;
  */
 public final class ExportFile {
 
+    /**
+     * The value of a field withheld from the caller - a role-scoped property the caller may not read.
+     * It is written empty and keeps its place in the layout: a positional field is padded, a delimited
+     * one left empty, an XML element or attribute written without content, where an absent
+     * ({@code null}) value leaves them out.
+     */
+    public static final Object WITHHELD = new Withheld();
+
     private enum Format {
         FIXED_WIDTH, DELIMITED, XML
+    }
+
+    /** The type of {@link #WITHHELD}. */
+    private static final class Withheld {
+
+        @Override
+        public String toString() {
+            return "";
+        }
     }
 
     private final Format format;
@@ -157,7 +174,7 @@ public final class ExportFile {
      * @return the new total
      */
     public static BigDecimal add(BigDecimal total, Object value) {
-        if (value == null) {
+        if (value == null || value == WITHHELD) {
             return total;
         }
         if (value instanceof BigDecimal decimal) {
@@ -278,7 +295,7 @@ public final class ExportFile {
             if (index > 0) {
                 line.append(delimiter);
             }
-            line.append(quoted(element, fields[index], texts.get(index), values[index] == null));
+            line.append(quoted(element, fields[index], texts.get(index), values[index] == null || values[index] == WITHHELD));
         }
         text.append(line)
             .append(lineEnding);

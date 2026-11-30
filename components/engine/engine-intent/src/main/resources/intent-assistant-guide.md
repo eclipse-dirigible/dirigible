@@ -5785,6 +5785,10 @@ append-only and serves its file at its own `/{id}/download`.
 - `ledger:` names an entity with no fields and no relations. `<Export>:read` in `permissions` is who
   may run it; with no token naming it, whoever may read its `source:` may - the entity's read or
   write gate, or the report's read gate.
+- A field whose `from:` reads a `visibleTo:` field is written EMPTY (its place in the layout kept) for
+  a user who does not hold one of the listed roles - the same people the entity's pages hide it from.
+  A job or custom code calling the export bean gets every value. Say so when an export carries a
+  restricted figure: the file a clerk downloads is not the file payroll downloads.
 
 **Say these out loud:** nothing is written approximately. A value wider than its field, a character
 the encoding cannot represent or one XML does not allow FAILS the run (422, recorded FAILED with the

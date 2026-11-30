@@ -308,13 +308,13 @@ public final class ExportField {
 
     /**
      * The value as this field writes it: in its date pattern or decimal scale when it declares one,
-     * empty for {@code null}.
+     * empty for {@code null} and for {@link ExportFile#WITHHELD}.
      *
      * @param value the value
      * @return the text
      */
     String text(Object value) {
-        if (value == null) {
+        if (value == null || value == ExportFile.WITHHELD) {
             return "";
         }
         if (pattern != null) {

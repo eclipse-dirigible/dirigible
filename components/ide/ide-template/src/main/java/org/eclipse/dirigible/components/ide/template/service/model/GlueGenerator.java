@@ -747,6 +747,11 @@ class GlueGenerator {
                     Map<String, Object> boundField = new LinkedHashMap<>();
                     boundField.put("specExpression", exportFieldSpec(field));
                     boundField.put("valueExpression", JavaExpressions.qualifiedExpression(field.get("reading")));
+                    if (field.get("withheldBy") instanceof List<?> guards && !guards.isEmpty()) {
+                        List<String> locals = new ArrayList<>();
+                        guards.forEach(guard -> locals.add(String.valueOf(guard)));
+                        boundField.put("withheldCondition", String.join(" || ", locals));
+                    }
                     fields.add(boundField);
                 }
                 record.put("fields", fields);
@@ -765,6 +770,18 @@ class GlueGenerator {
             aggregates.add(aggregate);
         }
         context.put("aggregates", aggregates);
+        List<Object> withheld = new ArrayList<>();
+        for (Map<String, Object> declared : asMaps(item.get("withheld"))) {
+            Map<String, Object> guard = new LinkedHashMap<>();
+            guard.put("local", str(declared, "local"));
+            guard.put("entityClass", "gen." + str(parameters, "javaGenFolderName") + ".data." + sanitize(declared, "perspective") + "."
+                    + str(declared, "entity") + "Entity");
+            guard.put("propertyJavaLiteral", JavaLiterals.escape(str(declared, "property")));
+            guard.put("labelJavaLiteral", JavaLiterals.escape(str(declared, "label")));
+            withheld.add(guard);
+        }
+        context.put("withheldGuards", withheld);
+        context.put("hasWithheld", !withheld.isEmpty());
         context.put("fileNameExpression", JavaExpressions.qualifiedExpression(item.get("fileNameReading")));
         String roles = str(item, "roles");
         List<String> quotedRoles = new ArrayList<>();

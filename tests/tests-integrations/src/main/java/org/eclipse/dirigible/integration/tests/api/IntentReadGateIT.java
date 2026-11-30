@@ -41,7 +41,8 @@ import org.springframework.test.annotation.DirtiesContext;
  * A field withheld from the caller by {@code visibleTo:} is redacted from every response, and a
  * search or a count may not take a condition on it either: a predicate over the value answers the
  * value. An export no {@code permissions:} entry names hands out the rows of its source, so it
- * demands what the source's own controller demands on a read.
+ * demands what the source's own controller demands on a read; and it writes a withheld field empty,
+ * in its place, for a caller it is withheld from.
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class IntentReadGateIT extends IntegrationTest {
@@ -51,6 +52,7 @@ class IntentReadGateIT extends IntegrationTest {
     private static final String PROJECT_PATH = IRepositoryStructure.PATH_USERS + "/admin/" + WORKSPACE + "/" + PROJECT;
     private static final String CLAIMS = "/services/java/" + PROJECT + "/gen/" + PROJECT + "/api/claim/ClaimController";
     private static final String EXPORT = "/services/java/" + PROJECT + "/gen/events/" + PROJECT + "/ClaimNotesExport/download";
+    private static final String REPORT_EXPORT = "/services/java/" + PROJECT + "/gen/events/" + PROJECT + "/ClaimBonusTotalsExport/download";
     private static final long TIMEOUT_SECONDS = 90;
 
     private static final String PASSWORD = "read-gate-it-password";
@@ -60,6 +62,10 @@ class IntentReadGateIT extends IntegrationTest {
     private static final String CLERK = "read-gate-it-clerk";
     /** Reads and writes claims, as {@link #CLERK} - its own user, see {@link #deploy()}. */
     private static final String EXPORTER = "read-gate-it-exporter";
+    /** Reads and writes claims, as {@link #CLERK}, and runs their exports - its own user. */
+    private static final String FILER = "read-gate-it-filer";
+    /** Reads and writes claims, their bonus included, as {@link #PAYROLL} - its own user. */
+    private static final String PAYROLL_FILER = "read-gate-it-payroll-filer";
     /** Reads and writes claims, their bonus included. */
     private static final String PAYROLL = "read-gate-it-payroll";
 
@@ -75,9 +81,15 @@ class IntentReadGateIT extends IntegrationTest {
                   - { name: bonus, type: decimal, precision: 18, scale: 2, visibleTo: [ReadGatePayroll] }
               - name: ExportRun
 
+            reports:
+              - name: ClaimBonuses
+                source: Claim
+                dimensions: [note]
+                measures: [sum(bonus)]
+
             permissions:
-              - { role: ReadGateClerk, can: [Claim:write] }
-              - { role: ReadGatePayroll, can: [Claim:write] }
+              - { role: ReadGateClerk, can: [Claim:write, ClaimBonuses:read] }
+              - { role: ReadGatePayroll, can: [Claim:write, ClaimBonuses:read] }
 
             exports:
               - name: ClaimNotes
@@ -88,7 +100,16 @@ class IntentReadGateIT extends IntegrationTest {
                 ledger: ExportRun
                 records:
                   - type: line
-                    fields: [{ from: note }]
+                    fields: [{ from: note }, { from: bonus }]
+              - name: ClaimBonusTotals
+                source: ClaimBonuses
+                format: delimited
+                delimiter: ';'
+                lineEnding: lf
+                ledger: ExportRun
+                records:
+                  - type: line
+                    fields: [{ from: note }, { from: sum(bonus) }]
             """;
 
     @Autowired
@@ -131,7 +152,8 @@ class IntentReadGateIT extends IntegrationTest {
 
         // Whoever sees the bonus filters on it.
         restAssuredExecutor.execute(() -> given().contentType("application/json")
-                                                 .body("{\"conditions\":[{\"propertyName\":\"Bonus\",\"operator\":\"GTE\",\"value\":1000}]}")
+                                                 .body("{\"conditions\":[{\"propertyName\":\"Note\",\"operator\":\"EQ\",\"value\":\"n-1\"},"
+                                                         + "{\"propertyName\":\"Bonus\",\"operator\":\"GTE\",\"value\":1000}]}")
                                                  .when()
                                                  .post(CLAIMS + "/count")
                                                  .then()
@@ -167,6 +189,32 @@ class IntentReadGateIT extends IntegrationTest {
                                                  .statusCode(200)
                                                  .body(containsString("n-export")),
                 EXPORTER, PASSWORD, TIMEOUT_SECONDS);
+    }
+
+    @Test
+    void an_export_writes_a_withheld_field_empty_for_a_caller_it_is_withheld_from() {
+        deploy();
+        securityUtil.ensureUserInDefaultTenant(FILER, PASSWORD, "ReadGateClerk");
+        securityUtil.ensureUserInDefaultTenant(PAYROLL_FILER, PASSWORD, "ReadGatePayroll");
+
+        create(PAYROLL_FILER, "{\"Note\":\"n-withheld\",\"Bonus\":1234.56}");
+
+        // An entity export and an export over a report that sums the field: the column stays in its
+        // place, written empty for the caller who may not read the bonus...
+        download(FILER, EXPORT, "n-withheld;\n");
+        download(FILER, REPORT_EXPORT, "n-withheld;\n");
+        // ...and with its value for the caller who may.
+        download(PAYROLL_FILER, EXPORT, "n-withheld;1234.56\n");
+        download(PAYROLL_FILER, REPORT_EXPORT, "n-withheld;1234.56\n");
+    }
+
+    private void download(String user, String export, String line) {
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(export)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body(containsString(line)),
+                user, PASSWORD, TIMEOUT_SECONDS);
     }
 
     /**
