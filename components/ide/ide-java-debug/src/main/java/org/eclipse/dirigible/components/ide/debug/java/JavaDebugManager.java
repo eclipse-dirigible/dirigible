@@ -19,6 +19,8 @@ import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.file.Paths;
 import java.util.Map;
@@ -181,9 +183,19 @@ public class JavaDebugManager implements DisposableBean {
                                      .normalize()
                                      .toString()
                 + "/";
-        logger.info("[java-debug] Connecting to DAP server on localhost:{}", port);
-        Socket dapSocket = new Socket("localhost", port);
+        InetSocketAddress dapAddress = dapServerAddress(port);
+        logger.info("[java-debug] Connecting to DAP server on {}", dapAddress);
+        Socket dapSocket = new Socket(dapAddress.getAddress(), dapAddress.getPort());
         return new JavaDebugBridge(dapSocket, virtualPathPrefix, realPathPrefix);
+    }
+
+    /**
+     * The address of the DAP server on the given port: the loopback address, which is the one the
+     * installed debug plugin binds ({@code DebugAdapterLoopbackBinding}). A host name such as
+     * {@code localhost} could resolve to the other IP family's loopback address.
+     */
+    static InetSocketAddress dapServerAddress(int port) {
+        return new InetSocketAddress(InetAddress.getLoopbackAddress(), port);
     }
 
     private static String sanitize(String value) {

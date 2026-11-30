@@ -41,6 +41,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.jar.JarFile;
 import java.util.stream.Stream;
@@ -69,6 +70,8 @@ import java.util.stream.Stream;
 public class JdtLsManager implements DisposableBean, ApplicationRunner, ApplicationListener<JavaCompiledEvent> {
 
     private static final Logger logger = LoggerFactory.getLogger(JdtLsManager.class);
+
+    private static final String PREFER_IPV6_ADDRESSES = "java.net.preferIPv6Addresses";
 
     /** key = "username/workspace" → running instance */
     private final Map<String, JdtLsInstance> instances = new ConcurrentHashMap<>();
@@ -430,6 +433,7 @@ public class JdtLsManager implements DisposableBean, ApplicationRunner, Applicat
         cmd.add("-Dlog.level=ALL");
         cmd.add("-noverify");
         cmd.add("-Xmx" + DirigibleConfig.JAVA_LSP_MAX_HEAP.getStringValue());
+        cmd.addAll(loopbackPreferenceArguments(System.getProperties()));
         cmd.add("-jar");
         cmd.add(launcherJar);
         cmd.add("-configuration");
@@ -442,6 +446,21 @@ public class JdtLsManager implements DisposableBean, ApplicationRunner, Applicat
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    /**
+     * The JVM arguments that make JDT.LS pick the same loopback address as this JVM. The debug adapter
+     * binds {@code InetAddress.getLoopbackAddress()} in JDT.LS and the debugger connects to
+     * {@code InetAddress.getLoopbackAddress()} here; {@code java.net.preferIPv6Addresses} is the
+     * property that decides between {@code 127.0.0.1} and {@code ::1}, and a child process does not
+     * inherit it.
+     *
+     * @param properties this JVM's system properties
+     * @return the arguments, empty when the property is not set
+     */
+    static List<String> loopbackPreferenceArguments(Properties properties) {
+        String preferIpv6 = properties.getProperty(PREFER_IPV6_ADDRESSES);
+        return preferIpv6 == null ? List.of() : List.of("-D" + PREFER_IPV6_ADDRESSES + "=" + preferIpv6);
+    }
 
     private static String instanceKey(String username, String workspace) {
         return username + "/" + workspace;
@@ -538,6 +557,11 @@ public class JdtLsManager implements DisposableBean, ApplicationRunner, Applicat
      * bundles explicitly listed there are installed — placing a JAR in the {@code plugins/} directory
      * alone is not sufficient. This method therefore both copies the JAR and appends the bundle
      * reference to every platform-specific {@code config.ini}.
+     *
+     * <p>
+     * The jar is installed as rewritten by {@link DebugAdapterLoopbackBinding}, so its Debug Adapter
+     * Protocol server listens on the loopback interface only; a plugin that cannot be rewritten is not
+     * installed.
      */
     private void installDebugPlugin() {
         try (InputStream bundled = getClass().getClassLoader()
@@ -581,14 +605,18 @@ public class JdtLsManager implements DisposableBean, ApplicationRunner, Applicat
             }
 
             Path target = pluginsDir.resolve(targetFileName);
-            Files.move(staging, target, StandardCopyOption.REPLACE_EXISTING);
-            logger.info("[java-lsp] Installed debug plugin at {}", target);
+            try {
+                DebugAdapterLoopbackBinding.rewritePlugin(staging, target);
+            } finally {
+                Files.deleteIfExists(staging);
+            }
+            logger.info("[java-lsp] Installed debug plugin at {} with its debug adapter bound to the loopback interface", target);
 
             // Register in config.ini — required because JDT.LS/Equinox ignores JARs that are not
             // listed in the osgi.bundles property of config_<platform>/config.ini.
             registerInConfigIni(targetFileName);
         } catch (Exception e) {
-            logger.warn("[java-lsp] Could not install debug plugin: {}", e.getMessage());
+            logger.error("[java-lsp] Could not install the debug plugin - the Java debugger is unavailable", e);
         }
     }
 
