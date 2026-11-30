@@ -20,10 +20,10 @@ import java.util.zip.ZipInputStream;
 
 import org.apache.commons.codec.DecoderException;
 import org.eclipse.dirigible.components.api.utils.UrlFacade;
+import org.eclipse.dirigible.components.workspace.domain.Folder;
 import org.eclipse.dirigible.components.workspace.domain.InvalidWorkspacePathException;
 import org.eclipse.dirigible.components.workspace.domain.Project;
 import org.eclipse.dirigible.components.workspace.domain.Workspace;
-import org.eclipse.dirigible.repository.api.ICollection;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.slf4j.Logger;
@@ -97,15 +97,15 @@ public class TransportService {
     }
 
     /**
-     * Import project in path.
+     * Imports a zip archive into a folder of one of the caller's own workspaces.
      *
-     * @param path the path
-     * @param content the content
+     * @param path the repository path of the folder, {@code /users/<caller>/<workspace>[/<folder>]}
+     * @param content the archive
+     * @throws InvalidWorkspacePathException when the path is not inside one of the caller's workspaces
      */
     public void importProjectInPath(String path, InputStream content) {
-        ICollection importedZipFolder = getOrCreateCollection(path);
-        String importedZipFolderPath = importedZipFolder.getPath();
-        importProject(importedZipFolderPath, content);
+        Folder target = getWorkspaceService().getFolderInUserWorkspaces(path);
+        importProject(target.getPath(), content);
     }
 
     /**
@@ -117,23 +117,6 @@ public class TransportService {
     private void importProject(String path, InputStream content) {
         ZipInputStream str = new ZipInputStream(content);
         getRepository().importZip(str, path, true);
-    }
-
-    /**
-     * Gets the or create collection.
-     *
-     * @param path the path
-     * @return the or create collection
-     */
-    private ICollection getOrCreateCollection(String path) {
-        ICollection repositoryRootCollection = getRepository().getRoot();
-        ICollection importedZipFolder = repositoryRootCollection.getCollection(path);
-
-        if (!importedZipFolder.exists()) {
-            importedZipFolder = repositoryRootCollection.createCollection(path);
-        }
-
-        return importedZipFolder;
     }
 
     /**

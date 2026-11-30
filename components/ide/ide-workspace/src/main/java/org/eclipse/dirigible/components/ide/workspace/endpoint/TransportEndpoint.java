@@ -60,7 +60,8 @@ public class TransportEndpoint {
     /**
      * Import project in a given path.
      *
-     * @param path the path
+     * @param path the repository path of a folder in one of the caller's own workspaces,
+     *        {@code /users/<caller>/<workspace>[/<folder>]}
      * @param file the file
      * @return the response
      */
@@ -200,7 +201,8 @@ public class TransportEndpoint {
     }
 
     /**
-     * Import snapshot.
+     * Imports a repository snapshot. It writes anywhere in the repository - every user's workspaces,
+     * the registry - so only an administrator may run it.
      *
      * @param file the file
      * @return the response
@@ -208,6 +210,7 @@ public class TransportEndpoint {
      * @throws IOException Signals that an I/O exception has occurred.
      */
     @PostMapping(value = "/snapshot", consumes = "multipart/form-data", produces = "application/json")
+    @RolesAllowed("ADMINISTRATOR")
     public ResponseEntity<?> importSnapshot(@Validated @RequestParam("file") MultipartFile file)
             throws RepositoryImportException, IOException {
 

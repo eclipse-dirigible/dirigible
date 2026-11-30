@@ -24,6 +24,7 @@ import org.eclipse.dirigible.components.base.script.ScriptExecutor;
 import org.eclipse.dirigible.components.workspace.domain.File;
 import org.eclipse.dirigible.components.workspace.domain.Folder;
 import org.eclipse.dirigible.components.workspace.domain.Project;
+import org.eclipse.dirigible.components.workspace.domain.InvalidWorkspacePathException;
 import org.eclipse.dirigible.components.workspace.domain.Workspace;
 import org.eclipse.dirigible.components.workspace.domain.WorkspacePaths;
 import org.eclipse.dirigible.components.ide.workspace.json.*;
@@ -46,6 +47,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -130,6 +132,27 @@ public class WorkspaceService implements UserWorkspaces {
         StringBuilder workspacePath = generateWorkspacePath(WorkspacePaths.name("Workspace", name), null, null);
         ICollection collection = getRepository().getCollection(workspacePath.toString());
         return new Workspace(collection);
+    }
+
+    /**
+     * Resolves a repository path that must name a folder in one of the caller's own workspaces,
+     * {@code /users/<caller>/<workspace>[/<folder>]}.
+     *
+     * @param repositoryPath the repository path
+     * @return the folder, which need not exist yet
+     * @throws InvalidWorkspacePathException when the path is not inside one of the caller's workspaces
+     */
+    public Folder getFolderInUserWorkspaces(String repositoryPath) {
+        String[] segments = WorkspacePaths.relative(repositoryPath)
+                                          .split(IRepositoryStructure.SEPARATOR);
+        if (segments.length < 3 || !IRepositoryStructure.KEYWORD_USERS.equals(segments[0]) || !UserFacade.getName()
+                                                                                                         .equals(segments[1])) {
+            throw new InvalidWorkspacePathException("Path [" + repositoryPath + "] is not inside one of your workspaces, "
+                    + IRepositoryStructure.PATH_USERS + "/" + UserFacade.getName() + "/<workspace>");
+        }
+        Workspace workspace = getWorkspace(segments[2]);
+        String folder = String.join(IRepositoryStructure.SEPARATOR, Arrays.copyOfRange(segments, 3, segments.length));
+        return folder.isEmpty() ? workspace : workspace.getFolder(folder);
     }
 
     /**

@@ -804,6 +804,14 @@ public enum DirigibleConfig {
     REPOSITORY_SEARCH_ROOT_FOLDER_IS_ABSOLUTE("DIRIGIBLE_REPOSITORY_SEARCH_ROOT_FOLDER_IS_ABSOLUTE", null), //
     REPOSITORY_SEARCH_INDEX_LOCATION("DIRIGIBLE_REPOSITORY_SEARCH_INDEX_LOCATION", null), //
     REPOSITORY_VERSIONING_ENABLED("DIRIGIBLE_REPOSITORY_VERSIONING_ENABLED", null), //
+    /**
+     * Largest total, in bytes, an imported zip archive may expand to. An import reads the whole archive
+     * into memory before it writes any of it, so this bounds the heap one import takes; the bytes are
+     * counted as they are read, never taken from the archive's own declarations. 512 MiB.
+     */
+    REPOSITORY_IMPORT_MAX_UNCOMPRESSED_SIZE("DIRIGIBLE_REPOSITORY_IMPORT_MAX_UNCOMPRESSED_SIZE", "536870912"), //
+    /** Most entries an imported zip archive may carry. */
+    REPOSITORY_IMPORT_MAX_ENTRIES("DIRIGIBLE_REPOSITORY_IMPORT_MAX_ENTRIES", "100000"), //
     DATABASE_PROVIDER("DIRIGIBLE_DATABASE_PROVIDER", null), //
     DATABASE_DEFAULT_SET_AUTO_COMMIT("DIRIGIBLE_DATABASE_DEFAULT_SET_AUTO_COMMIT", null, meta().deprecated()), //
     DATABASE_DEFAULT_MAX_CONNECTIONS_COUNT("DIRIGIBLE_DATABASE_DEFAULT_MAX_CONNECTIONS_COUNT", null, meta().deprecated()), //

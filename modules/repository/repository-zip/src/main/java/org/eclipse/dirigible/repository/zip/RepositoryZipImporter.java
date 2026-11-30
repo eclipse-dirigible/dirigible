@@ -9,6 +9,7 @@
  */
 package org.eclipse.dirigible.repository.zip;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -18,6 +19,7 @@ import java.util.zip.ZipException;
 import java.util.zip.ZipInputStream;
 
 import org.eclipse.dirigible.commons.api.helpers.ContentTypeHelper;
+import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.RepositoryArchiveRefusedException;
 import org.eclipse.dirigible.repository.api.RepositoryImportException;
@@ -117,19 +119,26 @@ public class RepositoryZipImporter {
      * @param excludeRootFolderName whether the archive's first entry is a root folder to drop
      * @param filter map of old/new string for replacement in paths
      * @return the entries to write, in archive order
-     * @throws RepositoryArchiveRefusedException when the stream is not a zip archive, or an entry
-     *         points outside the target folder
+     * @throws RepositoryArchiveRefusedException when the stream is not a zip archive, an entry points
+     *         outside the target folder, or the archive carries more entries or expands to more bytes
+     *         than the configured limits allow
      * @throws RepositoryImportException when the archive cannot be read
      */
     private static List<ArchivedEntry> readArchive(ZipInputStream zipInputStream, String relativeRoot, boolean excludeRootFolderName,
             Map<String, String> filter) throws RepositoryImportException {
+        int maxEntries = DirigibleConfig.REPOSITORY_IMPORT_MAX_ENTRIES.getIntValue();
+        long maxBytes = DirigibleConfig.REPOSITORY_IMPORT_MAX_UNCOMPRESSED_SIZE.getIntValue();
+        long remainingBytes = maxBytes;
         List<ArchivedEntry> entries = new ArrayList<>();
-        boolean archived = false;
+        int entryCount = 0;
         String parentFolder = null;
         try (zipInputStream) {
             ZipEntry entry;
             while ((entry = zipInputStream.getNextEntry()) != null) {
-                archived = true;
+                if (++entryCount > maxEntries) {
+                    throw new RepositoryArchiveRefusedException("The archive has more than " + maxEntries + " entries, the most "
+                            + DirigibleConfig.REPOSITORY_IMPORT_MAX_ENTRIES.getKey() + " allows");
+                }
                 String name = entry.getName();
                 if (ifEntryIsAddedByMac(name)) {
                     continue;
@@ -156,17 +165,44 @@ public class RepositoryZipImporter {
                 if (logger.isDebugEnabled()) {
                     logger.debug("importZip outpath: " + outpath);
                 }
-                entries.add(new ArchivedEntry(name, outpath, zipInputStream.readAllBytes()));
+                byte[] content = readEntry(zipInputStream, remainingBytes, maxBytes);
+                remainingBytes -= content.length;
+                entries.add(new ArchivedEntry(name, outpath, content));
             }
         } catch (ZipException e) {
             throw new RepositoryArchiveRefusedException("The file is not a readable zip archive: " + e.getMessage(), e);
         } catch (IOException e) {
             throw new RepositoryImportException(e);
         }
-        if (!archived) {
+        if (entryCount == 0) {
             throw new RepositoryArchiveRefusedException("The file is not a zip archive, or the archive has no entries");
         }
         return entries;
+    }
+
+    /**
+     * Reads the current entry, counting the bytes as they are inflated - the size an archive declares
+     * for an entry is not trusted.
+     *
+     * @param zipInputStream the archive, positioned at the entry
+     * @param budget how many bytes the archive may still expand to
+     * @param maxBytes the configured limit, for the message
+     * @return the entry's bytes
+     * @throws RepositoryArchiveRefusedException when the entry exceeds the budget
+     * @throws IOException when the archive cannot be read
+     */
+    private static byte[] readEntry(ZipInputStream zipInputStream, long budget, long maxBytes) throws IOException {
+        ByteArrayOutputStream content = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        int read;
+        while ((read = zipInputStream.read(buffer)) != -1) {
+            if (content.size() + (long) read > budget) {
+                throw new RepositoryArchiveRefusedException("The archive expands to more than " + maxBytes + " bytes, the most "
+                        + DirigibleConfig.REPOSITORY_IMPORT_MAX_UNCOMPRESSED_SIZE.getKey() + " allows");
+            }
+            content.write(buffer, 0, read);
+        }
+        return content.toByteArray();
     }
 
     /**
