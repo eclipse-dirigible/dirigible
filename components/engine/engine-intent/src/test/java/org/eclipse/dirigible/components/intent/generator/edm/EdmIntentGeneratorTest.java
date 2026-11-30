@@ -85,6 +85,35 @@ class EdmIntentGeneratorTest {
     }
 
     /**
+     * A unique {@code identity:} field is a key in any letter case: the identity is matched to the
+     * login ignoring case, so two records differing only in case would name one login. A non-unique
+     * identity gets no key.
+     */
+    @Test
+    void aUniqueIdentityIsAKeyInAnyLetterCase() {
+        String yaml = """
+                name: staff
+                entities:
+                  - name: Employee
+                    identity: email
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: email, type: string, length: 100, unique: true }
+                      - { name: code, type: string, length: 10, unique: true }
+                  - name: Contact
+                    identity: email
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: email, type: string, length: 100 }
+                """;
+        List<Map<String, Object>> entities = entities(EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml), "staff"));
+        Map<String, Object> employee = entityByName(entities, "Employee");
+        assertEquals("true", propertyByName(employee, "Email").get("dataUniqueIgnoreCase"));
+        assertNull(propertyByName(employee, "Code").get("dataUniqueIgnoreCase"));
+        assertNull(propertyByName(entityByName(entities, "Contact"), "Email").get("dataUniqueIgnoreCase"));
+    }
+
+    /**
      * {@code unique: { ignoreCase: true }} (#8095) keeps the column's UNIQUE and adds the marker the
      * repository's case-insensitive check is generated from; {@code unique: true} is the same key
      * without it, and the object form is refused on a field with no letter case.

@@ -16,6 +16,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 import org.eclipse.dirigible.components.base.context.OriginatingUser;
@@ -307,6 +308,19 @@ class BpmServiceCompleteTaskTest {
 
         assertEquals(HttpStatus.FORBIDDEN, claim.getStatusCode());
         assertEquals("You cannot approve your own leave request", claim.getReason());
+        assertEquals(HttpStatus.FORBIDDEN, completion.getStatusCode());
+        assertEquals(approve, taskOf(instance), "the approval stays open for another member of the group");
+    }
+
+    @Test
+    void anOwnerWhoseIdentityIsStoredInAnotherLetterCaseIsKeptOffToo() {
+        ProcessInstance instance = start(OWNER_SEPARATED_PROCESS, Map.of("__personalUser", " " + USER.toUpperCase(Locale.ROOT) + " "));
+        String approve = taskOf(instance);
+
+        ResponseStatusException claim = assertThrows(ResponseStatusException.class, () -> bpmService.claimTask(approve, USER));
+        ResponseStatusException completion = assertThrows(ResponseStatusException.class, () -> bpmService.completeTask(approve, null));
+
+        assertEquals(HttpStatus.FORBIDDEN, claim.getStatusCode());
         assertEquals(HttpStatus.FORBIDDEN, completion.getStatusCode());
         assertEquals(approve, taskOf(instance), "the approval stays open for another member of the group");
     }

@@ -1494,7 +1494,7 @@ never what the server allows.
 
 **Personal surfaces (`identity` / `personal` / `sensitive`):** an entity representing the person
 declares `identity: <string field>` (conventionally the unique e-mail matched against the login
-username). A record-owning to-one relation to it may declare `personal: true` (at most one per
+username, ignoring letter case; `unique: true` on it is a key in any letter case). A record-owning to-one relation to it may declare `personal: true` (at most one per
 entity, target must declare `identity`; never on a composition parent - children inherit the
 scope through their parent). The entity then gets an ADDITIONAL generated `<Entity>MyController`
 scoped to the logged-in user: reads filtered to the mapped identity record, the owner FK forced
@@ -6313,7 +6313,7 @@ or a seeded name.
 - "deleting a document under approval must kill the approval / must be refused while it runs" -> **processes** (`whenDeleted: abort | refuse`; the cancelling `-deleted` listener is generated regardless)
 - "deleting a header must delete its lines / must be refused while it has lines" -> the child's **composition relation** (`whenMasterDeleted: cascade | refuse`; cascade is the default, so nothing is ever orphaned)
 - "the user picks it when creating the record and it must never move afterwards" (a timesheet's project-month, an order's customer) -> the relation's `fixedAfterCreate: true`
-- "one account per login / e-mail, whatever the letter case" (a username, an e-mail address, an `identity:` field) -> the field's `unique: { ignoreCase: true }` (not `unique: true`, which compares case-sensitively)
+- "one account per login / e-mail, whatever the letter case" (a username, an e-mail address) -> the field's `unique: { ignoreCase: true }` (not `unique: true`, which compares case-sensitively; on the `identity:` field `unique: true` already ignores case)
 - "the code is entered when the record is created and must never change afterwards" (a customer code, an external reference, a file-name key) -> the field's `fixedAfterCreate: true` (not `readOnly:`, not `immutableWhen`)
 - "once other records use it, its code / IBAN / type must not change any more" (a currency's code, a bank account's currency, a product's type) -> the field's or the to-one's `fixedWhenReferenced: true` (not `fixedAfterCreate`, which fixes it before anything uses it)
 - "a master that is still in use must not be deletable" (a category, an employee, a customer referenced by documents - in this module or another) -> nothing to write: `whenTargetDeleted: restrict` is the default on every to-one; "deleting it should clear / delete the records pointing at it" -> the referencing **to-one relation** (`whenTargetDeleted: nullify | cascade`)

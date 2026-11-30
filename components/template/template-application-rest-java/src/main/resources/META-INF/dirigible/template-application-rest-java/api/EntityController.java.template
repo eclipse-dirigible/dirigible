@@ -918,8 +918,9 @@ public class ${name}Controller {
         if (username == null || username.isBlank()) {
             return null;
         }
-        var matches = ownerIdentityRepository.findAll(Criteria.create().eq("${ownerIdentityProperty}", username));
-        return matches.isEmpty() ? null : matches.get(0).Id;
+        return ownerIdentityRepository.findByIdentity("${ownerIdentityProperty}", username)
+                                      .map(identity -> identity.Id)
+                                      .orElse(null);
     }
 
 #end

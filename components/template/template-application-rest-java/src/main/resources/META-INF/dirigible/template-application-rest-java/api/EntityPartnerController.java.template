@@ -411,7 +411,7 @@ public class ${name}PartnerController {
 
     /**
      * The current user's identity record id: the ${partnerIdentityProperty} of the identity entity
-     * matched against the logged-in username. Null when no record maps (the partner surface is then
+     * matched (ignoring letter case) against the logged-in username. Null when no record maps (the partner surface is then
      * empty, never an error).
      */
     private #if($partnerParent)${partnerParent.partnerFkJavaClass}#else${partnerFkJavaClass}#end me() {
@@ -419,8 +419,9 @@ public class ${name}PartnerController {
         if (username == null || username.isBlank()) {
             return null;
         }
-        var matches = identityRepository.findAll(Criteria.create().eq("${partnerIdentityProperty}", username));
-        return matches.isEmpty() ? null : matches.get(0).Id;
+        return identityRepository.findByIdentity("${partnerIdentityProperty}", username)
+                                 .map(identity -> identity.Id)
+                                 .orElse(null);
     }
 
     /**
@@ -435,10 +436,9 @@ public class ${name}PartnerController {
         String username = User.getName();
         result.put("name", username);
         if (username != null && !username.isBlank()) {
-            var matches = identityRepository.findAll(Criteria.create().eq("${partnerIdentityProperty}", username));
-            if (!matches.isEmpty() && matches.get(0).${partnerIdentityLabel} != null) {
-                result.put("name", String.valueOf(matches.get(0).${partnerIdentityLabel}));
-            }
+            identityRepository.findByIdentity("${partnerIdentityProperty}", username)
+                              .map(identity -> identity.${partnerIdentityLabel})
+                              .ifPresent(label -> result.put("name", String.valueOf(label)));
         }
         return result;
     }
