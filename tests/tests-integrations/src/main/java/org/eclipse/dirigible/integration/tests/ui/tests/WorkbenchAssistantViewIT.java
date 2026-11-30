@@ -194,7 +194,10 @@ public class WorkbenchAssistantViewIT extends UserInterfaceIntegrationTest {
 
         // Removing the publisher iframe must remove its row, not leave a stale active conversation.
         openAssistant();
-        Selenide.executeJavaScript("new LayoutHub().openView({id: 'ai-sessions'}); window.frameElement.remove();");
+        Selenide.switchTo()
+                .parentFrame();
+        Selenide.executeJavaScript("new LayoutHub().openView({id: 'ai-sessions'}); arguments[0].remove();",
+                Selenide.$("iframe[src*='view-assistant/assistant.html']"));
         Selenide.switchTo()
                 .defaultContent();
         browser.findElementInAllFrames(By.cssSelector(".sessions-pane"), Condition.visible);
