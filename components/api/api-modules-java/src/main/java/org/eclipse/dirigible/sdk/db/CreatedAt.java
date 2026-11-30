@@ -17,7 +17,7 @@ import java.lang.annotation.Target;
 /**
  * Marks a timestamp field that the store automatically populates with the current instant on
  * insert. The field type should be {@code java.sql.Timestamp}, {@code java.time.Instant}, or
- * {@code java.util.Date}.
+ * {@code java.util.Date}. An update keeps the stored value, whatever the entity it writes carries.
  */
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.FIELD)

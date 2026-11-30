@@ -1,0 +1,41 @@
+{
+    "name": "STAMP_ITEM",
+    "type": "TABLE",
+    "columns": [
+        {
+            "type": "INTEGER",
+            "primaryKey": true,
+            "identity": true,
+            "nullable": false,
+            "name": "ITEM_ID"
+        },
+        {
+            "type": "VARCHAR",
+            "length": "255",
+            "nullable": true,
+            "name": "ITEM_NAME"
+        },
+        {
+            "type": "TIMESTAMP",
+            "nullable": true,
+            "name": "ITEM_CREATED_AT"
+        },
+        {
+            "type": "VARCHAR",
+            "length": "128",
+            "nullable": true,
+            "name": "ITEM_CREATED_BY"
+        },
+        {
+            "type": "TIMESTAMP",
+            "nullable": true,
+            "name": "ITEM_UPDATED_AT"
+        },
+        {
+            "type": "VARCHAR",
+            "length": "128",
+            "nullable": true,
+            "name": "ITEM_UPDATED_BY"
+        }
+    ]
+}
