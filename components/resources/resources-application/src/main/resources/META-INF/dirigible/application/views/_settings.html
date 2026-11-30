@@ -337,7 +337,7 @@
         <div x-show="settingsSelected === 'print-templates'" class="flex-1 min-h-0 overflow-auto" x-html="$store.printTemplates ? $store.printTemplates.markup : ''"></div>
         <!-- Data export detail: the shared fragment of the tenantExport store (application-core/shell/views/_tenant-export.html). -->
         <div x-show="settingsSelected === 'tenant-export'" class="flex-1 min-h-0 overflow-auto" x-html="$store.tenantExport ? $store.tenantExport.markup : ''"></div>
-        <iframe data-settings-frame x-show="settingsUrl" x-init="if (settingsUrl) $el.src = settingsUrl" title="Settings"
+        <iframe data-settings-frame x-show="settingsUrl" x-init="if (settingsUrl) $el.src = settingsUrl" :title="T('application-core:shell.nav.settings', 'Settings')"
                 @load="onIframeLoad($event, true)"
                 style="position:absolute; inset:0; width:100%; height:100%; border:0;"></iframe>
       </div>

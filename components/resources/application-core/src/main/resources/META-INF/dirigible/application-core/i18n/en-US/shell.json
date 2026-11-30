@@ -146,12 +146,22 @@
         "addRule": "Could not add the rule.",
         "removeRule": "Could not remove the rule.",
         "upload": "Could not upload the files."
-      }
+      },
+      "forward": "Forward",
+      "findItem": "Find item",
+      "deleteSelected": "Delete selected",
+      "downloadZip": "Download folder as zip",
+      "selectAll": "Select all",
+      "selectNamed": "Select {{name}}",
+      "itemActions": "Item actions",
+      "deleteConfirm_one": "Delete {{name}}? This cannot be undone.",
+      "deleteConfirm_other": "Delete {{count}} items? This cannot be undone."
     },
     "reports": {
       "select": "Select a report",
       "selectHint": "Choose a report from the sidebar to view it here.",
-      "back": "Back"
+      "back": "Back",
+      "report": "Report"
     },
     "report": {
       "rows": "{{count}} rows",

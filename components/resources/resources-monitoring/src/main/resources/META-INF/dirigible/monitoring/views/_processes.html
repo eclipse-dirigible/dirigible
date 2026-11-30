@@ -75,7 +75,7 @@
                   x-text="state.selected.businessKey"></span>
             <div x-h-toolbar-spacer></div>
             <button x-h-button data-variant="transparent" data-size="icon-sm" @click="state.clearSelection()"
-                    aria-label="Close" :title="T('monitoring:processes.close', 'Close')">
+                    :aria-label="T('monitoring:processes.close', 'Close')" :title="T('monitoring:processes.close', 'Close')">
               <svg role="presentation" x-h-lucide data-lucide="x"></svg>
             </button>
           </div>
@@ -132,13 +132,13 @@
               </div>
               <!-- The zoom controls act on the diagram, so they show with its tab only. -->
               <div x-h-tab-list-actions.end x-show="tab === 'diagram'">
-                <button x-h-tab-list-action data-variant="transparent" @click="zoomOut()" aria-label="Zoom out">
+                <button x-h-tab-list-action data-variant="transparent" @click="zoomOut()" :aria-label="T('monitoring:processes.zoomOut', 'Zoom out')">
                   <svg role="presentation" x-h-lucide data-lucide="zoom-out"></svg>
                 </button>
-                <button x-h-tab-list-action data-variant="transparent" @click="zoomIn()" aria-label="Zoom in">
+                <button x-h-tab-list-action data-variant="transparent" @click="zoomIn()" :aria-label="T('monitoring:processes.zoomIn', 'Zoom in')">
                   <svg role="presentation" x-h-lucide data-lucide="zoom-in"></svg>
                 </button>
-                <button x-h-tab-list-action data-variant="transparent" @click="fit()" aria-label="Fit">
+                <button x-h-tab-list-action data-variant="transparent" @click="fit()" :aria-label="T('monitoring:processes.fit', 'Fit')">
                   <svg role="presentation" x-h-lucide data-lucide="maximize"></svg>
                 </button>
               </div>
