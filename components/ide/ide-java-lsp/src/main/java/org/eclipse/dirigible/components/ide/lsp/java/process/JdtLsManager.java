@@ -538,6 +538,11 @@ public class JdtLsManager implements DisposableBean, ApplicationRunner, Applicat
      * bundles explicitly listed there are installed — placing a JAR in the {@code plugins/} directory
      * alone is not sufficient. This method therefore both copies the JAR and appends the bundle
      * reference to every platform-specific {@code config.ini}.
+     *
+     * <p>
+     * The jar is installed as rewritten by {@link DebugAdapterLoopbackBinding}, so its Debug Adapter
+     * Protocol server listens on the loopback interface only; a plugin that cannot be rewritten is not
+     * installed.
      */
     private void installDebugPlugin() {
         try (InputStream bundled = getClass().getClassLoader()
@@ -581,14 +586,18 @@ public class JdtLsManager implements DisposableBean, ApplicationRunner, Applicat
             }
 
             Path target = pluginsDir.resolve(targetFileName);
-            Files.move(staging, target, StandardCopyOption.REPLACE_EXISTING);
-            logger.info("[java-lsp] Installed debug plugin at {}", target);
+            try {
+                DebugAdapterLoopbackBinding.rewritePlugin(staging, target);
+            } finally {
+                Files.deleteIfExists(staging);
+            }
+            logger.info("[java-lsp] Installed debug plugin at {} with its debug adapter bound to the loopback interface", target);
 
             // Register in config.ini — required because JDT.LS/Equinox ignores JARs that are not
             // listed in the osgi.bundles property of config_<platform>/config.ini.
             registerInConfigIni(targetFileName);
         } catch (Exception e) {
-            logger.warn("[java-lsp] Could not install debug plugin: {}", e.getMessage());
+            logger.error("[java-lsp] Could not install the debug plugin - the Java debugger is unavailable", e);
         }
     }
 

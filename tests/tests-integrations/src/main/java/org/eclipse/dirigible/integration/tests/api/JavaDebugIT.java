@@ -22,11 +22,17 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
 import java.net.Socket;
+import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -112,7 +118,37 @@ class JavaDebugIT extends IntegrationTest {
         try (Socket dap = new Socket("localhost", port)) {
             assertTrue(dap.isConnected(), "Could not connect to DAP server on port " + port);
         }
+        assertNotReachableFromOtherInterfaces(port);
         LOGGER.info("[JavaDebugIT] DAP server is reachable — Java debugger integration test passed");
+    }
+
+    /**
+     * The DAP server answers anyone who can open a connection to it, so it must listen on the loopback
+     * interface only: a connection to the same port through any other address of this host is refused.
+     */
+    private static void assertNotReachableFromOtherInterfaces(int port) throws Exception {
+        List<InetAddress> addresses = NetworkInterface.networkInterfaces()
+                                                      .filter(JavaDebugIT::isUp)
+                                                      .flatMap(NetworkInterface::inetAddresses)
+                                                      .filter(address -> !address.isLoopbackAddress() && !address.isLinkLocalAddress())
+                                                      .toList();
+        assertFalse(addresses.isEmpty(), "This host has no non-loopback address to check the DAP server's bind address against");
+        for (InetAddress address : addresses) {
+            try (Socket socket = new Socket()) {
+                assertThrows(IOException.class, () -> socket.connect(new InetSocketAddress(address, port), 5000),
+                        "The DAP server on port " + port + " accepts connections on " + address.getHostAddress()
+                                + " - it must listen on the loopback interface only");
+            }
+        }
+        LOGGER.info("[JavaDebugIT] DAP server refuses connections on {}", addresses);
+    }
+
+    private static boolean isUp(NetworkInterface networkInterface) {
+        try {
+            return networkInterface.isUp() && !networkInterface.isLoopback();
+        } catch (SocketException e) {
+            throw new IllegalStateException("Cannot read the state of " + networkInterface.getName(), e);
+        }
     }
 
     // -------------------------------------------------------------------------
