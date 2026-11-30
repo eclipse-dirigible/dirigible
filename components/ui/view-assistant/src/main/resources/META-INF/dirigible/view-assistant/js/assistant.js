@@ -36,6 +36,20 @@ assistantApp.controller('AssistantController', ($scope, $http, $q) => {
     $scope.chat = { busy: false, input: '', messages: [], turns: [], proposalPending: false };
     $scope.diagnostics = [];
 
+    const session = new AiSessionsHub().track(() => $scope.target && ({
+        workspace: $scope.target.workspace,
+        project: $scope.target.project,
+        path: $scope.target.path,
+        surface: SURFACE,
+        state: $scope.chat.busy ? 'working' : $scope.chat.proposalPending ? 'waiting' : 'idle',
+        requests: $scope.chat.messages.filter((message) => message.role === 'user').map((message) => message.text)
+    }), () => {
+        if ($scope.target) layoutHub.focusEditor({ path: $scope.target.filePath });
+        layoutHub.openView({ id: 'assistant' });
+    });
+    $scope.$watchGroup(['target', 'chat.busy', 'chat.proposalPending', 'chat.messages', 'chat.messages.length'], session.update);
+    $scope.$on('$destroy', session.dispose);
+
     let proposedSource = null;
     let currentSource = '';
     /** What the proposal is diffed against: the file itself, or for a port the Java file it writes. */
@@ -162,6 +176,8 @@ assistantApp.controller('AssistantController', ($scope, $http, $q) => {
     const setTarget = (filePath) => {
         if (!filePath) return;
         lastEditorPath = filePath;
+        // Keep the request and its eventual proposal attached to the file it was sent for.
+        if ($scope.chat.busy) return;
         const resolved = resolve(filePath);
         if (!resolved) return;
         if (resolved.reason) {
@@ -210,6 +226,7 @@ assistantApp.controller('AssistantController', ($scope, $http, $q) => {
     };
 
     $scope.retrack = () => {
+        if ($scope.chat.busy) return;
         $scope.target = null;
         $scope.unsupported = null;
         probeOpenEditors();

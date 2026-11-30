@@ -21,6 +21,7 @@
         <title config-title></title>
         <script type="text/javascript" src="/services/platform/extensions/modules/view-assistant/configs/assistant-view.json?global=viewData"></script>
         <meta name="platform-links" category="ng-view">
+        <script type="text/javascript" src="/services/web/platform-core/ui/platform/ai-sessions-hub.js"></script>
         <link type="text/css" rel="stylesheet" href="/webjars/monaco-editor/min/vs/editor/editor.main.css">
         <script type="text/javascript" src="/webjars/monaco-editor/min/vs/loader.js"></script>
         <script type="text/javascript" src="js/assistant.js"></script>
@@ -149,7 +150,7 @@
             <div class="as-target">
                 <span class="as-target-file" ng-if="target" title="{{target.workspace}}/{{target.label}}">{{target.label}}</span>
                 <span class="as-target-file" ng-if="!target">No file selected</span>
-                <bk-button state="transparent" glyph="sap-icon--refresh" title="Re-check which file is open" aria-label="Re-check which file is open" ng-click="retrack()"></bk-button>
+                <bk-button state="transparent" glyph="sap-icon--refresh" title="Re-check which file is open" aria-label="Re-check which file is open" ng-click="retrack()" ng-disabled="chat.busy"></bk-button>
             </div>
 
             <div class="as-messages" id="as-messages">

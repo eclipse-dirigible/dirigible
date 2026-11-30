@@ -358,6 +358,23 @@ editorView.controller('IntentEditorController', ($scope, $http, ViewParameters, 
     // `messages` is the display list (may hold UI-only notes and errors); `turns` is the clean
     // user/assistant transcript sent upstream - the model API requires strictly alternating roles.
     $scope.chat = { open: false, busy: false, input: '', messages: [], turns: [], proposalPending: false };
+    const session = new AiSessionsHub().track(() => {
+        if (!$scope.dataParameters || !$scope.dataParameters.filePath) return null;
+        const location = fileLocation();
+        return {
+            workspace: location.workspace,
+            project: location.project,
+            path: location.path,
+            surface: 'intent-editor',
+            state: $scope.chat.busy ? 'working' : $scope.chat.proposalPending ? 'waiting' : 'idle',
+            requests: $scope.chat.messages.filter((message) => message.role === 'user').map((message) => message.text)
+        };
+    }, () => {
+        $scope.$evalAsync(() => { $scope.chat.open = true; });
+        layoutHub.focusEditor({ path: $scope.dataParameters.filePath });
+    });
+    $scope.$watchGroup(['dataParameters.filePath', 'chat.busy', 'chat.proposalPending', 'chat.messages', 'chat.messages.length'], session.update);
+    $scope.$on('$destroy', session.dispose);
     let proposedYaml = null;
     let diffEditor = null;
     // How many of chat.messages the server has accepted; everything past it is still unsaved.

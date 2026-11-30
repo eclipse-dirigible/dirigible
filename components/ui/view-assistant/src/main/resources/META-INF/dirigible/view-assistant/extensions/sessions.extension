@@ -1,0 +1,5 @@
+{
+    "module": "view-assistant/configs/sessions-view.json",
+    "extensionPoint": "platform-views",
+    "description": "Open AI Sessions View"
+}

@@ -121,6 +121,18 @@ public class IntentEditorLoadsIT extends UserInterfaceIntegrationTest {
         Selenide.$(By.xpath("//div[contains(@class, 'intent-chat-msg') and contains(text(), '" + RESTORED_MESSAGE + "')]"))
                 .shouldBe(Condition.visible);
 
+        Selenide.executeJavaScript("new LayoutHub().openView({id: 'ai-sessions'});");
+        browser.findElementInAllFrames(By.cssSelector(".sessions-pane"), Condition.visible);
+        Selenide.$("input[type='search']")
+                .setValue(RESTORED_MESSAGE.toUpperCase());
+        Selenide.$(".session-row")
+                .shouldHave(Condition.text(PROJECT), Condition.text("intent-editor"));
+        Selenide.$(".session-row button")
+                .click();
+        browser.findElementInAllFrames(By.cssSelector(".intent-monaco .monaco-editor"), Condition.visible);
+        Selenide.$("#intent-chat-messages")
+                .shouldBe(Condition.visible);
+
         // Generate writes the model files into the workspace project.
         Selenide.$(By.xpath("//button[contains(normalize-space(.), 'Generate')]"))
                 .shouldBe(Condition.enabled)

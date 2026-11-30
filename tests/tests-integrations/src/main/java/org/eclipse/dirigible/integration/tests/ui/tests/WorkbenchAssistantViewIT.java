@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
+import com.codeborne.selenide.CollectionCondition;
 import com.codeborne.selenide.Condition;
 import com.codeborne.selenide.Selenide;
 
@@ -95,5 +96,102 @@ public class WorkbenchAssistantViewIT extends UserInterfaceIntegrationTest {
                 .shouldBe(Condition.visible);
         Selenide.$(By.xpath("//div[contains(@class, 'as-msg') and contains(text(), '" + RESTORED_MESSAGE + "')]"))
                 .shouldBe(Condition.visible);
+    }
+
+    @Test
+    void sessionsView_discovers_loaded_requests_and_tracks_working_and_waiting() {
+        String project = "assistant-session-test";
+        String request = "Investigate WI-456[core]";
+        repository.createResource(IRepositoryStructure.PATH_USERS + "/admin/workspace/" + project + "/" + FILE_PATH,
+                SOURCE.getBytes(StandardCharsets.UTF_8));
+        repository.createResource(IRepositoryStructure.PATH_USERS + "/admin/workspace/" + project + "/" + FOLDER + "/Other.java",
+                SOURCE.replace("OrderNumber", "Other")
+                      .getBytes(StandardCharsets.UTF_8));
+        conversationService.append(new ConversationKey(project, ConversationSurface.WORKBENCH, FILE_PATH),
+                List.of(new MessageDraft(ConversationRole.USER, request), new MessageDraft(ConversationRole.ASSISTANT, "assistant-only-needle")));
+
+        ide.openHomePage();
+        Workbench workbench = ide.openWorkbench();
+        workbench.openFile(project, FOLDER);
+        workbench.openFile(FILE);
+        browser.findElementInAllFrames(By.cssSelector(".as-msg.user"), Condition.visible);
+        Selenide.$(".as-msg.user")
+                .shouldHave(Condition.text(request));
+
+        // The discovery pane opens after the conversation was loaded.
+        openSessions();
+        Selenide.$("input[type='search']")
+                .setValue(" wi-456[CORE] ");
+        Selenide.$$(".session-row")
+                .shouldHave(CollectionCondition.size(1));
+        Selenide.$(".session-row")
+                .shouldHave(Condition.text(project), Condition.text("idle"));
+        Selenide.$("input[type='search']")
+                .setValue("assistant-only-needle");
+        Selenide.$$(".session-row")
+                .shouldBe(CollectionCondition.empty);
+        Selenide.$("input[type='search']")
+                .setValue(project.toUpperCase());
+        Selenide.$("input[type='checkbox']")
+                .setSelected(true);
+        Selenide.$$(".session-row")
+                .shouldBe(CollectionCondition.empty);
+
+        // Exercise the real publisher's model transitions without calling a paid AI provider.
+        setAssistantState(true, false);
+        workbench.openFile("Other.java");
+        browser.findElementInAllFrames(By.cssSelector(".as-target-file"), Condition.visible);
+        Selenide.$(".as-target-file")
+                .shouldHave(Condition.text(FILE_PATH));
+        Selenide.$("button[aria-label='Re-check which file is open']")
+                .shouldBe(Condition.disabled);
+        openSessions();
+        Selenide.$(".session-row")
+                .shouldHave(Condition.text("working"), Condition.text(FILE_PATH));
+        setAssistantState(false, true);
+        openSessions();
+        Selenide.$(".session-row")
+                .shouldHave(Condition.text("waiting"));
+        Selenide.$(".session-row button")
+                .click();
+        browser.findElementInAllFrames(By.cssSelector(".as-pane"), Condition.visible);
+        Selenide.$(".as-target-file")
+                .shouldHave(Condition.text(FILE_PATH));
+
+        setAssistantState(false, false);
+        openSessions();
+        Selenide.$$(".session-row")
+                .shouldBe(CollectionCondition.empty);
+        Selenide.$("input[type='checkbox']")
+                .setSelected(false);
+        Selenide.$$(".session-row")
+                .shouldHave(CollectionCondition.size(1));
+
+        // Removing the publisher iframe must remove its row, not leave a stale active conversation.
+        setAssistantState(false, false);
+        Selenide.executeJavaScript("new LayoutHub().openView({id: 'ai-sessions'}); window.frameElement.remove();");
+        Selenide.switchTo()
+                .defaultContent();
+        browser.findElementInAllFrames(By.cssSelector(".sessions-pane"), Condition.visible);
+        Selenide.$$(".session-row")
+                .shouldBe(CollectionCondition.empty);
+    }
+
+    private void openSessions() {
+        Selenide.executeJavaScript("new LayoutHub().openView({id: 'ai-sessions'});");
+        browser.findElementInAllFrames(By.cssSelector(".sessions-pane"), Condition.visible);
+    }
+
+    private void setAssistantState(boolean busy, boolean waiting) {
+        Selenide.executeJavaScript("new LayoutHub().openView({id: 'assistant'});");
+        browser.findElementInAllFrames(By.cssSelector(".as-pane"), Condition.visible);
+        Selenide.executeJavaScript("""
+                var scope = angular.element(document.querySelector('[ng-app="assistant"]')).scope();
+                var busy = arguments[0], waiting = arguments[1];
+                scope.$apply(function () {
+                    scope.chat.busy = busy;
+                    scope.chat.proposalPending = waiting;
+                });
+                """, busy, waiting);
     }
 }

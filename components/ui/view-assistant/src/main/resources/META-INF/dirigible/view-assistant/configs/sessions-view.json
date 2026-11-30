@@ -1,0 +1,8 @@
+{
+    "id": "ai-sessions",
+    "region": "right",
+    "label": "AI Sessions",
+    "lazyLoad": true,
+    "autoFocusTab": false,
+    "path": "/services/web/view-assistant/sessions.html"
+}

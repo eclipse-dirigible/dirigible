@@ -1,0 +1,46 @@
+<!--
+    Copyright (c) 2010-2026 Eclipse Dirigible contributors
+
+    All rights reserved. This program and the accompanying materials
+    are made available under the terms of the Eclipse Public License v2.0
+    which accompanies this distribution, and is available at
+    http://www.eclipse.org/legal/epl-v20.html
+
+    SPDX-FileCopyrightText: Eclipse Dirigible contributors
+    SPDX-License-Identifier: EPL-2.0
+-->
+<!DOCTYPE HTML>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml" ng-app="aiSessions" ng-controller="AiSessionsController">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <link rel="icon" sizes="any" href="data:;base64,iVBORw0KGgo=">
+        <title config-title></title>
+        <script type="text/javascript" src="/services/platform/extensions/modules/view-assistant/configs/sessions-view.json?global=viewData"></script>
+        <meta name="platform-links" category="ng-view">
+        <script type="text/javascript" src="/services/web/platform-core/ui/platform/ai-sessions-hub.js"></script>
+        <script type="text/javascript" src="js/sessions.js"></script>
+        <style>
+            .sessions-pane { height: 100%; overflow: auto; padding: 8px; box-sizing: border-box; }
+            .sessions-filters { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+            .session-row { border-bottom: 1px solid var(--sapList_BorderColor, #e5e5e5); padding: 8px 0; overflow-wrap: anywhere; }
+            .session-row p { margin: 4px 0; white-space: pre-wrap; }
+        </style>
+    </head>
+    <body class="bk-vbox">
+        <div class="sessions-pane">
+            <div class="sessions-filters">
+                <input class="fd-input" type="search" ng-model="query" aria-label="Search AI sessions" placeholder="Project, file or loaded request text">
+                <label><input type="checkbox" ng-model="inProgressOnly"> Working / waiting only</label>
+            </div>
+            <p>Open conversations in this IDE window only. Waiting means a proposal needs your review.</p>
+            <div role="status" ng-if="!visibleSessions.length">No matching open AI sessions.</div>
+            <div class="session-row" ng-repeat="session in visibleSessions = (sessions | filter:matches | orderBy:['project','path','surface']) track by session.id">
+                <bk-button state="transparent" label="{{session.project}} / {{session.path}}" title="Open conversation" ng-click="open(session)"></bk-button>
+                <div>{{session.workspace}} &middot; {{session.surface}} &middot; {{session.state}}</div>
+                <p ng-if="session.requests.length">{{session.requests[session.requests.length - 1]}}</p>
+            </div>
+        </div>
+        <theme></theme>
+    </body>
+</html>
