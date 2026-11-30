@@ -66,7 +66,7 @@ class TenantDeprovisioningServiceTest {
         rows = new RecordingParticipant("rows", 300);
         // registered out of order on purpose: the service sorts them
         service = new TenantDeprovisioningService(tenantService, userService, initializationService, List.of(rows, runtime, dataSource),
-                "default-tenant", Clock.fixed(NOW, ZoneOffset.UTC));
+                new DefaultTenantGuard("default-tenant"), Clock.fixed(NOW, ZoneOffset.UTC));
         when(tenantService.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(initializationService.find(any())).thenReturn(Optional.empty());
     }

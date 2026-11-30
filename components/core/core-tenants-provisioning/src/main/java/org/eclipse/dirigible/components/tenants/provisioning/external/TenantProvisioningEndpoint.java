@@ -150,7 +150,7 @@ class TenantProvisioningEndpoint extends BaseEndpoint {
      */
     @PostMapping("/{tenantId}/activation")
     ResponseEntity<TenantInitializationState> activateTenant(@PathVariable("tenantId") String tenantId) {
-        Tenant tenant = registrationService.requireTenant(tenantId);
+        Tenant tenant = registrationService.requireProvisionedByCaller(tenantId, "be activated");
         activationService.activate(tenant);
         return ResponseEntity.accepted()
                              .location(URI.create(
