@@ -124,11 +124,7 @@ final class PrintFeederSupport {
             String entity = entry.getKey()
                                  .getName();
             String rolePerspective = IntentEntities.compositionPerspective(entity, compositionParents);
-            Set<String> readRoles = new LinkedHashSet<>(List.of(gates.readGate(projectName, rolePerspective, entity)
-                                                                     .split(",")));
-            readRoles.addAll(List.of(gates.writeGate(projectName, rolePerspective, entity)
-                                          .split(",")));
-            feeder.put("readRoles", String.join(",", readRoles));
+            feeder.put("readRoles", gates.readAccess(projectName, rolePerspective, entity));
             feeders.add(feeder);
         }
         return feeders;

@@ -143,6 +143,29 @@ class GlueExportsTest {
                                        .get("roles"));
     }
 
+    /**
+     * An entity export no {@code can:} token names hands out the entity's rows, so it demands what the
+     * entity's controller does on a read - its read gate or its write gate - never no gate at all.
+     */
+    @Test
+    void anEntityExportNoTokenNamesDemandsTheEntitysReadAccess() {
+        List<Map<String, Object>> exports = GlueIntentGenerator.buildExportsForTest(
+                IntentParser.parse(INTENT.replace("permissions:\n  - { role: Accountant, can: [\"VatPurchaseLedger:read\"] }\n", "")));
+
+        assertEquals("vat.PurchaseInvoice.PurchaseInvoiceReadOnly,vat.PurchaseInvoice.PurchaseInvoiceFullAccess", exports.get(0)
+                                                                                                                         .get("roles"));
+    }
+
+    /** An export of an entity an authored role reads demands that role, not the convention one. */
+    @Test
+    void anEntityExportFollowsItsSourcesAuthoredReadGate() {
+        List<Map<String, Object>> exports = GlueIntentGenerator.buildExportsForTest(IntentParser.parse(INTENT.replace(
+                "- { role: Accountant, can: [\"VatPurchaseLedger:read\"] }", "- { role: Clerk, can: [\"PurchaseInvoice:read\"] }")));
+
+        assertEquals("Clerk,vat.PurchaseInvoice.PurchaseInvoiceFullAccess", exports.get(0)
+                                                                                   .get("roles"));
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void aReportExportReadsItsRowsByColumnAlias() {
@@ -154,7 +177,8 @@ class GlueExportsTest {
         assertEquals("PurchasesBySupplier", export.get("report"));
         assertEquals("SupplierTotals.xml", JavaExpressions.expression(export.get("fileNameReading"))
                                                           .replace("\"", ""));
-        assertFalse(export.containsKey("roles"), "no can: token names it, so no role gates it");
+        assertEquals("vat.Report.PurchasesBySupplierReadOnly", export.get("roles"),
+                "no can: token names it, so it demands the read gate of the report it reads");
         Map<String, Object> line = ((List<Map<String, Object>>) export.get("lineRecords")).get(0);
         assertEquals("Supplier", line.get("element"));
         Map<String, Object> field = ((List<Map<String, Object>>) line.get("fields")).get(0);

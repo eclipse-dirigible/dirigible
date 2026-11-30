@@ -552,6 +552,9 @@ public final class ExportSupport {
             IntentSettings settings, IntentGenerationContext context) {
         List<Map<String, Object>> exports = new ArrayList<>();
         PermissionSupport.Gates gates = PermissionSupport.gates(model, settings);
+        // The same project name the EDM and report generators prefix the convention roles with.
+        String contextProject = context == null ? null : context.getProjectName();
+        String projectName = contextProject != null && !contextProject.isBlank() ? contextProject : model.getName();
         for (ExportIntent export : model.getExports()) {
             if (isBlank(export.getName())) {
                 continue;
@@ -560,7 +563,7 @@ public final class ExportSupport {
                 continue;
             }
             try {
-                exports.add(descriptor(model, export, byName, compositionParents, gates));
+                exports.add(descriptor(model, export, byName, compositionParents, gates, projectName));
             } catch (IllegalArgumentException ex) {
                 String message = "Export [" + export.getName() + "]: " + ex.getMessage() + " - the export was NOT generated";
                 if (context != null) {
@@ -572,7 +575,7 @@ public final class ExportSupport {
     }
 
     private static Map<String, Object> descriptor(IntentModel model, ExportIntent export, Map<String, EntityIntent> byName,
-            Map<String, String> compositionParents, PermissionSupport.Gates gates) {
+            Map<String, String> compositionParents, PermissionSupport.Gates gates, String projectName) {
         List<String> issues = new ArrayList<>();
         Source source = validateSource(model, export, "", issues);
         if (source == null) {
@@ -653,13 +656,27 @@ public final class ExportSupport {
         }
         entry.put("loads", loadList);
         entry.put("fileNameReading", fileNameReading(export));
-        // An export has no convention role, so an additive grant has nothing to keep beside it: the
-        // roles of every entry naming the export are its gate (#8852).
+        entry.put("roles", roles(export, source, gates, projectName, compositionParents));
+        return entry;
+    }
+
+    /**
+     * The roles the export's download demands. An export has no convention role, so an additive grant
+     * has nothing to keep beside it: the roles of every entry naming the export are its gate (#8852).
+     * An export no entry names hands out the rows of its source, so it demands what the source's own
+     * controller does - the entity's read or write gate, the report's read gate - and never answers
+     * what that controller refuses.
+     */
+    private static String roles(ExportIntent export, Source source, PermissionSupport.Gates gates, String projectName,
+            Map<String, String> compositionParents) {
         String granted = gates.grantedRead(export.getName());
         if (granted != null) {
-            entry.put("roles", gates.appendRead(export.getName(), granted));
+            return gates.appendRead(export.getName(), granted);
         }
-        return entry;
+        if (source.isReport()) {
+            return gates.reportReadGate(projectName, source.name());
+        }
+        return gates.readAccess(projectName, IntentEntities.compositionPerspective(source.name(), compositionParents), source.name());
     }
 
     private static List<Map<String, Object>> parameters(ExportIntent export, Source source) {

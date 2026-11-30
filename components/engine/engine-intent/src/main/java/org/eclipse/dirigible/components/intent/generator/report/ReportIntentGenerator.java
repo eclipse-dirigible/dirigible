@@ -4077,7 +4077,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         security.put("generateDefaultRoles", authoredRead != null ? "false" : "true");
         String project = context.getProjectName();
         String prefix = project == null || project.isEmpty() ? IntentNaming.baseName(context) : project;
-        security.put("roleRead", gates.readGate(reportName, prefix + ".Report." + reportName + "ReadOnly"));
+        security.put("roleRead", gates.reportReadGate(prefix, reportName));
         return security;
     }
 
