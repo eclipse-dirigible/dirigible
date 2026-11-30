@@ -31,7 +31,7 @@ about to do; run each step as a separate, visible tool call; surface the key res
 4. **Implement.** Surgical changes traceable to the issue. For a template or generator change, grep
    the sibling templates and the other branches of the same template for the same code shape and fix
    them all. Write the test that reproduces the defect first when that is feasible. Every text a
-   person reads that the change adds is a catalog key in `en-US` and `bg-BG` (`T(...)` in the UI,
+   person reads that the change adds is a catalog key in every shipped language - each `i18n/<locale>/` folder, today `en-US` and `bg-BG` - (`T(...)` in the UI,
    `CheckMessages` on the server), never an English literal - `conventions.md`, "Every new text a
    person reads is translatable".
 

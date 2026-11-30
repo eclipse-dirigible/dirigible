@@ -131,7 +131,7 @@ Never `mvn install` while an IT run is in progress in any worktree (`pgrep -fl m
 6. No new English text a person reads (`conventions.md`, "Every new text a person reads is
    translatable"). `git diff origin/master -U0 | grep -E '^\+.*(aria-label="[A-Z][a-z]|title="[A-Z][a-z]|placeholder="[A-Z][a-z]|ValidationException\("[A-Z])'`
    comes back empty, the added JS builds no sentence by concatenation, and every key the change adds is
-   in both the `en-US` and the `bg-BG` catalog. An issue whose fix adds a message names its key in
+   in every shipped language's catalog (each `i18n/<locale>/` folder; today `en-US` and `bg-BG`). An issue whose fix adds a message names its key in
    "Done when".
 7. Say plainly in the PR what was verified and what was not. Never describe a check you did not run.
 
