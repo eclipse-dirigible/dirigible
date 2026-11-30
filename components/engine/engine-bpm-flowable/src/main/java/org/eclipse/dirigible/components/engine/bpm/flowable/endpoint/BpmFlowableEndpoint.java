@@ -355,22 +355,12 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
             @RequestParam(value = "type", required = false) String type, @RequestParam(value = "limit", required = false) Integer limit) {
         // One instance's open tasks are a handful; the limit is still honoured, before the per-task
         // mapping (dirigible #7982).
-        List<TaskDTO> taskDTOS = bpmService.findTasks(id, extractPrincipalType(type))
+        List<TaskDTO> taskDTOS = bpmService.findTasks(id, TaskListingType.operator(type))
                                            .stream()
                                            .limit(limit != null && limit > 0 ? limit : Long.MAX_VALUE)
                                            .map(this::mapToDTO)
                                            .collect(Collectors.toList());
         return ResponseEntity.ok(taskDTOS);
-    }
-
-    private static PrincipalType extractPrincipalType(String type) {
-        PrincipalType principalType;
-        try {
-            principalType = PrincipalType.fromString(type);
-        } catch (IllegalArgumentException e) {
-            principalType = PrincipalType.ASSIGNEE;
-        }
-        return principalType;
     }
 
     private TaskDTO mapToDTO(Task task) {
@@ -397,7 +387,7 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
 
     @GetMapping(value = "/bpm-processes/tasks")
     public ResponseEntity<List<TaskDTO>> getTasks(@RequestParam(value = "type", required = false) String type) {
-        List<TaskDTO> taskDTOS = bpmService.findTasks(extractPrincipalType(type))
+        List<TaskDTO> taskDTOS = bpmService.findTasks(TaskListingType.operator(type))
                                            .stream()
                                            .map(this::mapToDTO)
                                            .collect(Collectors.toList());
