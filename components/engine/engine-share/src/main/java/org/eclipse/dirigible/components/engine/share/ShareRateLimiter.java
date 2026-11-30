@@ -18,14 +18,23 @@ import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.springframework.stereotype.Component;
 
 /**
- * Bounds what one remote address, and one link, may ask the public share route for (issue #8613).
+ * Bounds how often the public share route is asked for one link, and how often one remote address
+ * may ask it for links that do not answer (issue #8613).
  *
  * <p>
- * Three fixed windows, counted in memory: requests per address and requests per link, each over a
- * minute, and the MISSES of an address - unknown, expired and revoked links - over ten minutes. An
- * address past its miss limit is refused for the rest of that window, which is what makes guessing
- * tokens slow rather than merely pointless. The per-link window is keyed by the hash of whatever
- * was presented, existing link or not, so a refusal says nothing about whether the link exists.
+ * Two fixed windows, counted in memory. The per-link window counts every request for a link, over a
+ * minute, BEFORE the link is looked up: it is keyed by the hash of whatever was presented, existing
+ * link or not, so a refusal says nothing about whether the link exists. The miss window counts the
+ * MISSES of an address - unknown, expired and revoked links - over ten minutes, AFTER the lookup:
+ * an address past its miss limit has every further miss answered 429 for the rest of that window.
+ *
+ * <p>
+ * A link that answers is never refused because of the address it is opened from. That address is
+ * the proxy's for every reader behind an ingress or a TLS-terminating proxy that is not configured
+ * as trusted ({@code server.forward-headers-strategy}), so a throttle that refused the address
+ * outright would let a few made-up tokens shut every reader of the instance out of their documents.
+ * What keeps a link from being guessed is its 256 random bits; the miss window keeps the noise of
+ * guessing from being answered as anything but a refusal.
  *
  * <p>
  * The counters are per node. That is deliberate: they are a throttle, not a decision about a link -
@@ -62,31 +71,26 @@ class ShareRateLimiter {
     }
 
     /**
-     * Counts a request and says whether it may be answered.
+     * Counts a request for a link, before it is looked up, and says whether it may be looked up.
      *
-     * @param address the remote address
      * @param tokenHash the hash of the presented token
-     * @return the seconds the caller is asked to wait, {@code 0} when the request may be answered
+     * @return the seconds the caller is asked to wait, {@code 0} when the link may be looked up
      */
-    long acquire(String address, String tokenHash) {
+    long acquire(String tokenHash) {
         long now = clock.getAsLong();
         purgeWhenLarge(now);
-        long missWait = remaining("miss:" + address, missLimit, now);
-        if (missWait > 0) {
-            return missWait;
-        }
-        long addressWait = count("address:" + address, REQUEST_WINDOW, requestLimit, now);
-        long tokenWait = count("token:" + tokenHash, REQUEST_WINDOW, requestLimit, now);
-        return Math.max(addressWait, tokenWait);
+        return count("token:" + tokenHash, REQUEST_WINDOW, requestLimit, now);
     }
 
     /**
-     * Records that an address asked for a link that does not answer.
+     * Counts a request for a link that does not answer, and says whether the address is past its miss
+     * limit.
      *
      * @param address the remote address
+     * @return the seconds the caller is asked to wait, {@code 0} when the miss may be answered as one
      */
-    void miss(String address) {
-        count("miss:" + address, MISS_WINDOW, Integer.MAX_VALUE, clock.getAsLong());
+    long miss(String address) {
+        return count("miss:" + address, MISS_WINDOW, missLimit, clock.getAsLong());
     }
 
     /** Counts one hit in a window and answers the wait once the window is over its limit. */
@@ -95,12 +99,6 @@ class ShareRateLimiter {
                 windows.compute(key, (k, current) -> current == null || current.endsAt <= now ? new Window(now + length.toMillis(), 1)
                         : new Window(current.endsAt, current.count + 1));
         return window.count > limit ? secondsUntil(window.endsAt, now) : 0;
-    }
-
-    /** The wait of a window that already reached its limit, without counting a hit. */
-    private long remaining(String key, int limit, long now) {
-        Window window = windows.get(key);
-        return window != null && window.endsAt > now && window.count >= limit ? secondsUntil(window.endsAt, now) : 0;
     }
 
     private void purgeWhenLarge(long now) {

@@ -59,23 +59,27 @@ class ShareEndpoint {
     /**
      * Serves the document a token was created for.
      *
+     * <p>
+     * A link that answers is served whatever the address has asked for before; only a miss is counted
+     * against the address, and only a miss is answered 429 once the address is past its miss limit.
+     *
      * @param token the link's token
      * @param request the request, read for the remote address and the user agent only
-     * @return the stored file, 404 when the token does not answer, 429 when the caller is throttled
+     * @return the stored file, 404 when the token does not answer, 429 when the link is asked for too
+     *         often or the address keeps asking for links that do not answer
      */
     @GetMapping("/{token}")
     ResponseEntity<byte[]> open(@PathVariable("token") String token, HttpServletRequest request) {
-        String address = request.getRemoteAddr();
         // Hashed before anything looks at it: the limiter keys on a bounded value whatever was sent.
-        long wait = rateLimiter.acquire(address, ShareTokens.hash(token));
+        long wait = rateLimiter.acquire(ShareTokens.hash(token));
         if (wait > 0) {
-            return hardened(ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)).header(HttpHeaders.RETRY_AFTER, Long.toString(wait))
-                                                                                .build();
+            return tooManyRequests(wait);
         }
+        String address = request.getRemoteAddr();
         Optional<ShareLinkService.Opened> opened = service.open(token, address, request.getHeader(HttpHeaders.USER_AGENT));
         if (opened.isEmpty()) {
-            rateLimiter.miss(address);
-            return hardened(ResponseEntity.status(HttpStatus.NOT_FOUND)).build();
+            long missWait = rateLimiter.miss(address);
+            return missWait > 0 ? tooManyRequests(missWait) : hardened(ResponseEntity.status(HttpStatus.NOT_FOUND)).build();
         }
         ShareLink link = opened.get()
                                .link();
@@ -92,6 +96,11 @@ class ShareEndpoint {
                                                                                                 .toString())
                                             .body(opened.get()
                                                         .content());
+    }
+
+    private static ResponseEntity<byte[]> tooManyRequests(long wait) {
+        return hardened(ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)).header(HttpHeaders.RETRY_AFTER, Long.toString(wait))
+                                                                            .build();
     }
 
     /**
