@@ -10,9 +10,11 @@
 package org.eclipse.dirigible.components.ide.workspace.deprecation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
 
 import org.eclipse.dirigible.components.ide.workspace.deprecation.ServerSideScripts.Kind;
 import org.eclipse.dirigible.repository.api.IRepository;
@@ -122,6 +124,16 @@ class ServerSideScriptDetectorTest {
         assertThat(scripts.count(Kind.ROUTE)).isEqualTo(1);
         assertThat(scripts.skippedWithoutEngine()).isEqualTo(5);
         assertThat(scripts.describe()).isEqualTo("1 job, 1 listener, 1 websocket, 1 process, 1 route");
+    }
+
+    @Test
+    void aJobWithAJavaHandlerAndALongDescriptionIsReadInLinearTime() {
+        write("/jobs/long.job", "{\"expression\": \"0 0 0 1 1 ? 2099\", \"handler\": \"shop/Nope.java\", \"description\": \""
+                + "a".repeat(4 * 1024 * 1024) + "\"}");
+
+        ServerSideScripts scripts = assertTimeoutPreemptively(Duration.ofSeconds(10), this::detect);
+
+        assertThat(scripts.isEmpty()).isTrue();
     }
 
     @Test

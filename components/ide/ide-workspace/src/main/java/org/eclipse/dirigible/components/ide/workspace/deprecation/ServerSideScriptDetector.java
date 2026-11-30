@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.ide.workspace.deprecation;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -17,7 +18,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
@@ -79,13 +79,15 @@ final class ServerSideScriptDetector {
     private static final Map<String, Kind> HANDLER_ARTEFACTS =
             Map.of(".job", Kind.JOB, ".listener", Kind.LISTENER, ".websocket", Kind.WEBSOCKET, ".bpmn", Kind.PROCESS, ".camel", Kind.ROUTE);
 
-    /** An import, a dynamic import or a require of a module of the platform's JavaScript SDK. */
-    private static final Pattern SDK_IMPORT = Pattern.compile("\\b(?:from|import|require)\\s*\\(?\\s*['\"](?:@aerokit/)?sdk/");
-
     /**
-     * A script file named in an artefact - {@code orders/handler.ts}, but not a Java package segment.
+     * An import, a dynamic import or a require of a module of the platform's JavaScript SDK. The
+     * whitespace around the optional parenthesis is one {@code \s*} on each side of it, never two
+     * adjacent ones: two would split a long run of blanks every possible way before failing.
      */
-    private static final Pattern SCRIPT_FILE = Pattern.compile("[\\w$@./-]+\\.(?:m?js|ts)(?![\\w.])");
+    static final Pattern SDK_IMPORT = Pattern.compile("\\b(?:from|import|require)\\s*(?:\\(\\s*)?['\"](?:@aerokit/)?sdk/");
+
+    /** The extensions of a script file named in an artefact, the longer one first. */
+    private static final List<String> SCRIPT_EXTENSIONS = List.of(".mjs", ".js", ".ts");
 
     private ServerSideScriptDetector() {}
 
@@ -172,8 +174,7 @@ final class ServerSideScriptDetector {
         if (name.endsWith(EXTENSION)) {
             return isScriptModule(resource) ? Optional.of(Kind.EXTENSION_MODULE) : Optional.empty();
         }
-        return handlerArtefact(name).filter(kind -> SCRIPT_FILE.matcher(content(resource))
-                                                               .find());
+        return handlerArtefact(name).filter(kind -> !scriptFilesIn(content(resource)).isEmpty());
     }
 
     private static boolean isServerSideJavaScript(IResource resource, Set<String> siblings) {
@@ -215,12 +216,78 @@ final class ServerSideScriptDetector {
      * @return the named scripts, in order of appearance, each once
      */
     static List<String> scriptsNamedIn(IResource artefact) {
-        Set<String> scripts = new LinkedHashSet<>();
-        Matcher matcher = SCRIPT_FILE.matcher(content(artefact));
-        while (matcher.find()) {
-            scripts.add(matcher.group());
+        return List.copyOf(new LinkedHashSet<>(scriptFilesIn(content(artefact))));
+    }
+
+    /**
+     * The script files a text names - {@code orders/handler.ts}, but not a Java package segment such as
+     * {@code gen.process.shop.ts.ShipDelegate}.
+     *
+     * <p>
+     * A name is a run of word characters and {@code $ @ . / -}. The script file of a run is its longest
+     * prefix that ends in {@code .js}, {@code .mjs} or {@code .ts} - with at least one character before
+     * the dot - at the end of the run or before one of {@code $ @ / -}; a run has one at most. This is
+     * the set the expression {@code [\w$@./-]+\.(?:m?js|ts)(?![\w.])} finds, computed in one pass over
+     * the text: the expression backtracks over every start position of a run, which takes time
+     * quadratic in the run's length.
+     *
+     * @param text the text
+     * @return the script files, in order of appearance
+     */
+    static List<String> scriptFilesIn(String text) {
+        List<String> scripts = new ArrayList<>();
+        int length = text.length();
+        int runStart = 0;
+        while (runStart < length) {
+            if (!isNameCharacter(text.charAt(runStart))) {
+                runStart++;
+                continue;
+            }
+            int runEnd = runStart;
+            while (runEnd < length && isNameCharacter(text.charAt(runEnd))) {
+                runEnd++;
+            }
+            int scriptEnd = lastScriptEnd(text, runStart, runEnd);
+            if (scriptEnd > runStart) {
+                scripts.add(text.substring(runStart, scriptEnd));
+            }
+            runStart = runEnd;
         }
-        return List.copyOf(scripts);
+        return scripts;
+    }
+
+    /**
+     * Where the longest script file starting a run ends.
+     *
+     * @return the end, or -1 when the run names no script file
+     */
+    private static int lastScriptEnd(String text, int runStart, int runEnd) {
+        for (int end = runEnd; end > runStart; end--) {
+            if ((end == runEnd || isNameSeparator(text.charAt(end))) && endsWithScriptExtension(text, runStart, end)) {
+                return end;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean endsWithScriptExtension(String text, int runStart, int end) {
+        for (String extension : SCRIPT_EXTENSIONS) {
+            int dot = end - extension.length();
+            if (dot > runStart && text.startsWith(extension, dot)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** A character of a name: a word character ({@code \w}) or one of {@code $ @ . / -}. */
+    private static boolean isNameCharacter(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || isNameSeparator(c);
+    }
+
+    /** A character of a name that may follow a script file inside it: {@code $ @ / -}. */
+    private static boolean isNameSeparator(char c) {
+        return c == '$' || c == '@' || c == '/' || c == '-';
     }
 
     static String content(IResource resource) {
