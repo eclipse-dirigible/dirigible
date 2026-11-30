@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -171,19 +172,21 @@ public class CmsAccessService {
         try {
             store.removeAll(carried);
         } catch (SQLException e) {
-            LOGGER.error("Moved [{}] to [{}] with its access grants, but the grants could not be removed from the old paths", source,
-                    target, e);
+            LOGGER.error("Moved [{}] to [{}] with its access grants, but the grants could not be removed from the old paths",
+                    LogSanitizer.sanitize(source), LogSanitizer.sanitize(target), e);
         } finally {
             invalidate();
         }
-        LOGGER.info("Carried {} access grant(s) from [{}] to [{}] for [{}]", carried.size(), source, target, user);
+        LOGGER.info("Carried {} access grant(s) from [{}] to [{}] for [{}]", carried.size(), LogSanitizer.sanitize(source),
+                LogSanitizer.sanitize(target), LogSanitizer.sanitize(user));
     }
 
     private void takeBack(List<CmsAccessGrant> added, Exception cause) {
         try {
             store.removeAll(added);
         } catch (SQLException e) {
-            LOGGER.error("Failed to remove the access grants copied for a move that failed: {}", added, e);
+            LOGGER.error("Failed to remove the {} access grant(s) copied for a move that failed: {}", added.size(),
+                    LogSanitizer.sanitize(added), e);
             cause.addSuppressed(e);
         } finally {
             invalidate();
