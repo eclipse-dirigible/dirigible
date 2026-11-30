@@ -376,6 +376,7 @@ public class DataStore implements DisposableBean {
         Map<String, Object> data = JsonTypeConverter.normalizeForEntity(object, type);
         try (Session session = getSessionFactory().openSession()) {
             Transaction transaction = session.beginTransaction();
+            keepCreateAudit(session, type, data);
             session.merge(type, data);
             transaction.commit();
         }
@@ -403,6 +404,7 @@ public class DataStore implements DisposableBean {
         Map<String, Object> data = JsonTypeConverter.normalizeForEntity(object, type);
         try (Session session = getSessionFactory().openSession()) {
             Transaction transaction = session.beginTransaction();
+            keepCreateAudit(session, type, data);
             session.merge(type, data);
             transaction.commit();
         }
@@ -669,6 +671,41 @@ public class DataStore implements DisposableBean {
                 String propertyName = field.getPropertyName();
                 data.put(propertyName, UserFacade.getName());
             }
+        }
+    }
+
+    /**
+     * Puts the stored creation stamp back on a row about to be merged: the store is the only writer of
+     * the {@code @CreatedAt} / {@code @CreatedBy} properties, so neither a payload that omits them nor
+     * one that sends other values reaches the row. A row that does not exist yet is inserted by the
+     * merge, so it is stamped as a create.
+     */
+    private static void keepCreateAudit(Session session, String entityName, Map<String, Object> data) {
+        EntityMetadata metadata = EntityParser.ENTITIES.get(entityName);
+        if (metadata == null) {
+            return;
+        }
+        List<String> stamps = metadata.getFields()
+                                      .stream()
+                                      .filter(field -> field.isCreatedAt() || field.isCreatedBy())
+                                      .map(EntityFieldMetadata::getPropertyName)
+                                      .toList();
+        if (stamps.isEmpty()) {
+            return;
+        }
+        Object id = metadata.getFields()
+                            .stream()
+                            .filter(EntityFieldMetadata::isIdentifier)
+                            .findFirst()
+                            .map(field -> data.get(field.getPropertyName()))
+                            .orElse(null);
+        Map<?, ?> stored = id == null ? null : (Map<?, ?>) session.find(entityName, id);
+        if (stored == null) {
+            setAuditFieldsCreate(entityName, data);
+            return;
+        }
+        for (String stamp : stamps) {
+            data.put(stamp, stored.get(stamp));
         }
     }
 

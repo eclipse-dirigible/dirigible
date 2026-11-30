@@ -14,6 +14,7 @@ import java.sql.SQLException;
 import java.sql.Savepoint;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -69,7 +70,8 @@ import jakarta.persistence.PessimisticLockException;
  * <p>
  * Audit fields ({@code @CreatedAt}, {@code @UpdatedAt}, {@code @CreatedBy}, {@code @UpdatedBy}) are
  * populated automatically on {@link #save(Object)} / {@link #update(Object)} from
- * {@link UserFacade#getName()} and {@link Instant#now()}.
+ * {@link UserFacade#getName()} and {@link Instant#now()}; an update keeps the stored creation stamp
+ * whatever the entity it is given carries.
  */
 @Component
 public class JavaEntityStore implements WriteTransaction {
@@ -494,7 +496,9 @@ public class JavaEntityStore implements WriteTransaction {
     }
 
     /**
-     * Update an existing entity by id.
+     * Update an existing entity by id. Its {@code @UpdatedAt} / {@code @UpdatedBy} properties are
+     * stamped and its {@code @CreatedAt} / {@code @CreatedBy} properties are set back to the stored
+     * values, on the given object too, whatever it carried.
      *
      * @param <T> the entity type
      * @param entity the entity to update
@@ -531,9 +535,10 @@ public class JavaEntityStore implements WriteTransaction {
     public <T> T update(T entity, String eventTopic, List<DomainEvent> additionalEvents) {
         RegisteredEntity meta = resolve(entity.getClass());
         applyUpdateAudit(entity, meta);
-        Map<String, Object> data = EntityBeanMapper.toMap(entity, meta);
         prepareOutbox(eventTopic != null || !additionalEvents.isEmpty());
         return write((session, events) -> {
+            keepCreateAudit(session, entity, meta);
+            Map<String, Object> data = EntityBeanMapper.toMap(entity, meta);
             // Hibernate 7: update(entityName, ...) is gone. merge() is the standardized
             // replacement — copies state from the detached map onto the managed instance.
             session.merge(meta.entityName(), data);
@@ -694,7 +699,7 @@ public class JavaEntityStore implements WriteTransaction {
                  .any()) {
             return values;
         }
-        Instant now = Instant.now();
+        Instant now = auditNow();
         String user = currentUserSafely();
         for (RegisteredEntity.PropertyInfo p : meta.properties()) {
             if (p.updatedAt()) {
@@ -1379,7 +1384,7 @@ public class JavaEntityStore implements WriteTransaction {
             return;
         }
         try {
-            Instant now = Instant.now();
+            Instant now = auditNow();
             String user = currentUserSafely();
             for (RegisteredEntity.PropertyInfo p : meta.properties()) {
                 if (p.createdAt()) {
@@ -1396,13 +1401,48 @@ public class JavaEntityStore implements WriteTransaction {
         }
     }
 
+    /**
+     * Puts the stored creation stamp back on an entity about to be written as a full row. The store is
+     * the only writer of the {@code @CreatedAt} / {@code @CreatedBy} properties, as it is of the
+     * update-audit ones: an update carries whatever the caller's object holds, so without this a body
+     * that omits the stamp nulls both columns and a body that sends one rewrites who created the row
+     * and when. Read on the write's own session, so inside a unit of work it sees a row the unit
+     * created. A row that does not exist yet is inserted by the merge, so it is stamped as a create.
+     */
+    private void keepCreateAudit(Session session, Object entity, RegisteredEntity meta) {
+        RegisteredEntity.AuditFlags audit = meta.audit();
+        if (audit.createdAtProperty() == null && audit.createdByProperty() == null) {
+            return;
+        }
+        Object id = EntityBeanMapper.toMap(entity, meta)
+                                    .get(meta.idField()
+                                             .getName());
+        Map<String, Object> stored = id == null ? null : mapById(session, meta, id);
+        if (stored == null) {
+            applyCreateAudit(entity, meta);
+            return;
+        }
+        Object storedEntity = toBean(entity.getClass(), meta, stored);
+        try {
+            for (RegisteredEntity.PropertyInfo p : meta.properties()) {
+                if (p.createdAt() || p.createdBy()) {
+                    Field field = p.field();
+                    field.setAccessible(true);
+                    field.set(entity, field.get(storedEntity));
+                }
+            }
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException("Cannot keep the creation stamp of [" + meta.entityName() + "] with id [" + id + "]", e);
+        }
+    }
+
     private void applyUpdateAudit(Object entity, RegisteredEntity meta) {
         if (!meta.audit()
                  .any()) {
             return;
         }
         try {
-            Instant now = Instant.now();
+            Instant now = auditNow();
             String user = currentUserSafely();
             for (RegisteredEntity.PropertyInfo p : meta.properties()) {
                 if (p.updatedAt()) {
@@ -1417,6 +1457,17 @@ public class JavaEntityStore implements WriteTransaction {
         } catch (ReflectiveOperationException e) {
             LOGGER.warn("Failed to apply update-audit fields: {}", e.getMessage());
         }
+    }
+
+    /**
+     * The moment an audit stamp records, at the precision the databases store a timestamp in
+     * (microseconds on H2 and PostgreSQL). {@link Instant#now()} carries nanoseconds where the clock
+     * has them (Linux), so a stamp written at full precision was answered to the caller with digits the
+     * stored row does not have, and the same record read back carried another value.
+     */
+    private static Instant auditNow() {
+        return Instant.now()
+                      .truncatedTo(ChronoUnit.MICROS);
     }
 
     private static String currentUserSafely() {

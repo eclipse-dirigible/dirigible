@@ -119,6 +119,8 @@ public class DataStoreTest {
         dataStore.addMapping("CustomerAddress", mappingCustomerAddress);
         dataStore.addMapping("Order", mappingOrder);
         dataStore.addMapping("OrderItem", mappingOrderItem);
+        dataStore.addMapping("Audited",
+                IOUtils.toString(DataStoreTest.class.getResourceAsStream("/typescript/AuditedEntity.ts"), StandardCharsets.UTF_8));
         dataStore.recreate();
     }
 
@@ -162,6 +164,37 @@ public class DataStoreTest {
         }
 
 
+    }
+
+    /**
+     * An update keeps the stored creation stamp, whether the payload omits it or sends another one.
+     */
+    @Test
+    public void updateKeepsTheCreationStamp() {
+        try {
+            Long id = (Long) dataStore.save("Audited", "{\"name\":\"original\"}");
+            Map stored = dataStore.get("Audited", id);
+            Object createdAt = stored.get("createdAt");
+            Object createdBy = stored.get("createdBy");
+            assertNotNull(createdAt);
+            assertNotNull(createdBy);
+
+            dataStore.update("Audited", "{\"id\":" + id + ",\"name\":\"omitted\"}");
+            Map omitted = dataStore.get("Audited", id);
+            assertEquals("omitted", omitted.get("name"));
+            assertEquals(createdAt, omitted.get("createdAt"));
+            assertEquals(createdBy, omitted.get("createdBy"));
+
+            dataStore.update("Audited",
+                    "{\"id\":" + id + ",\"name\":\"sent\",\"createdAt\":\"2000-01-01T00:00:00Z\",\"createdBy\":\"someone-else\"}");
+            Map sent = dataStore.get("Audited", id);
+            assertEquals("sent", sent.get("name"));
+            assertEquals(createdAt, sent.get("createdAt"));
+            assertEquals(createdBy, sent.get("createdBy"));
+        } finally {
+            dataStore.list("Audited")
+                     .forEach(row -> dataStore.delete("Audited", (Long) ((Map) row).get("id")));
+        }
     }
 
     /**

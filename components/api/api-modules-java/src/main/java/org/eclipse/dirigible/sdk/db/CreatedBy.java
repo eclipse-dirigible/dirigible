@@ -16,7 +16,8 @@ import java.lang.annotation.Target;
 
 /**
  * Marks a {@code String} field that the store automatically populates with the calling user's name
- * on insert (via {@code UserFacade.getName()}).
+ * on insert (via {@code UserFacade.getName()}). An update keeps the stored value, whatever the
+ * entity it writes carries.
  */
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.FIELD)
