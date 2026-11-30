@@ -13,11 +13,19 @@ import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Predicate;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.components.base.http.roles.Roles;
@@ -62,6 +70,14 @@ class CmsAccessControlIT extends IntegrationTest {
     private static final String SWITCH_FILE_NAME = "kill-switch.txt";
     private static final String GRANTED_ROLE = "cms-access-it-role";
 
+    /** A parent no rule covers, holding a folder a rule restricts - the subtree tests' tree. */
+    private static final String PARENT = "cms-access-it-parent";
+    private static final String PARENT_PATH = "/" + PARENT;
+    private static final String RENAMED = "cms-access-it-renamed";
+    private static final String RENAMED_PATH = "/" + RENAMED;
+    private static final String LOCKED = "locked";
+    private static final String OPEN_FILE_NAME = "open.txt";
+
     /** A path only the second tenant ever writes a rule for. */
     private static final String OTHER_TENANT_PATH = "/cms-access-it-other";
 
@@ -104,7 +120,121 @@ class CmsAccessControlIT extends IntegrationTest {
      */
     @AfterEach
     void revokeGrants() {
-        restAssuredExecutor.execute(() -> revoke(FOLDER_PATH, "READ", GRANTED_ROLE), ADMIN, PASSWORD);
+        restAssuredExecutor.execute(() -> {
+            revoke(FOLDER_PATH, "READ", GRANTED_ROLE);
+            // the subtree tests' rules, wherever the rename left them, then their tree
+            for (String parent : List.of(PARENT_PATH, RENAMED_PATH)) {
+                revoke(parent + "/" + LOCKED, "READ", GRANTED_ROLE);
+                revoke(parent + "/" + LOCKED, "WRITE", GRANTED_ROLE);
+                given().contentType(ContentType.JSON)
+                       .body("[\"" + parent + "\"]")
+                       .when()
+                       .delete(DOCUMENTS + "?forceDelete=true");
+            }
+        }, ADMIN, PASSWORD);
+    }
+
+    /**
+     * A rule on a folder governs it inside an archive of its parent too. The archive applies the same
+     * rule as the parent's listing: what the listing does not show the caller, the archive leaves out.
+     */
+    @Test
+    void an_archive_of_a_parent_leaves_out_the_folder_the_caller_may_not_read() {
+        restAssuredExecutor.execute(() -> {
+            createSubtree();
+            grant(PARENT_PATH + "/" + LOCKED, "READ", GRANTED_ROLE);
+        }, ADMIN, PASSWORD);
+
+        restAssuredExecutor.execute(() -> {
+            given().when()
+                   .get(DOCUMENTS + "?path=" + PARENT_PATH)
+                   .then()
+                   .statusCode(200)
+                   .body("children.name", not(hasItem(LOCKED)));
+
+            byte[] archive = given().when()
+                                    .get(DOCUMENTS + "/zip?path=" + PARENT_PATH)
+                                    .then()
+                                    .statusCode(200)
+                                    .extract()
+                                    .asByteArray();
+            assertEquals(List.of(OPEN_FILE_NAME), entryNames(archive));
+        }, PLAIN, PASSWORD);
+    }
+
+    /**
+     * A rename of an unrestricted parent moves the restricted folder under it to a new path; its rules
+     * move with it, so it stays exactly as restricted as before - in the listing, the content paths, a
+     * delete and an archive. And a parent holding a folder the caller may not write is not deleted
+     * through the parent.
+     */
+    @Test
+    void a_rename_of_a_parent_carries_the_rules_of_the_folders_under_it() {
+        restAssuredExecutor.execute(() -> {
+            createSubtree();
+            grant(PARENT_PATH + "/" + LOCKED, "READ", GRANTED_ROLE);
+            grant(PARENT_PATH + "/" + LOCKED, "WRITE", GRANTED_ROLE);
+        }, ADMIN, PASSWORD);
+
+        String lockedFile = RENAMED_PATH + "/" + LOCKED + "/" + FILE_NAME;
+        restAssuredExecutor.execute(() -> {
+            // the parent itself is unrestricted, so renaming it is allowed
+            given().contentType(ContentType.JSON)
+                   .body("{\"path\":\"" + PARENT_PATH + "\",\"name\":\"" + RENAMED + "\"}")
+                   .when()
+                   .put(DOCUMENTS)
+                   .then()
+                   .statusCode(204);
+
+            given().when()
+                   .get(DOCUMENTS + "/download?path=" + lockedFile)
+                   .then()
+                   .statusCode(403);
+            given().when()
+                   .get(CMS + lockedFile)
+                   .then()
+                   .statusCode(403);
+            given().when()
+                   .get(DOCUMENTS + "?path=" + RENAMED_PATH)
+                   .then()
+                   .statusCode(200)
+                   .body("children.name", not(hasItem(LOCKED)));
+            assertEquals(List.of(OPEN_FILE_NAME), entryNames(given().when()
+                                                                    .get(DOCUMENTS + "/zip?path=" + RENAMED_PATH)
+                                                                    .then()
+                                                                    .statusCode(200)
+                                                                    .extract()
+                                                                    .asByteArray()));
+
+            given().contentType(ContentType.JSON)
+                   .body("[\"" + RENAMED_PATH + "/" + LOCKED + "\"]")
+                   .when()
+                   .delete(DOCUMENTS)
+                   .then()
+                   .statusCode(403);
+            given().contentType(ContentType.JSON)
+                   .body("[\"" + RENAMED_PATH + "\"]")
+                   .when()
+                   .delete(DOCUMENTS + "?forceDelete=true")
+                   .then()
+                   .statusCode(403);
+        }, PLAIN, PASSWORD);
+
+        restAssuredExecutor.execute(() -> {
+            given().when()
+                   .get(ACCESS + "?path=" + RENAMED_PATH + "/" + LOCKED)
+                   .then()
+                   .statusCode(200)
+                   .body("own.method", hasItem("READ"))
+                   .body("own.method", hasItem("WRITE"))
+                   .body("own.role", hasItem(GRANTED_ROLE));
+            // nothing is left behind on the old path
+            given().when()
+                   .get(ACCESS + "?path=" + PARENT_PATH + "/" + LOCKED)
+                   .then()
+                   .statusCode(200)
+                   .body("own", equalTo(List.of()));
+        }, ADMIN, PASSWORD);
     }
 
     @Test
@@ -341,6 +471,44 @@ class CmsAccessControlIT extends IntegrationTest {
                .body("{\"parentFolder\":\"/\",\"name\":\"" + FOLDER + "\"}")
                .when()
                .post(DOCUMENTS + "/folder");
+    }
+
+    /** {@code /PARENT/open.txt} and {@code /PARENT/locked/secret.txt}. */
+    private static void createSubtree() {
+        createFolder("/", PARENT);
+        createFolder(PARENT_PATH, LOCKED);
+        upload(PARENT_PATH, OPEN_FILE_NAME);
+        upload(PARENT_PATH + "/" + LOCKED, FILE_NAME);
+    }
+
+    private static void createFolder(String parent, String name) {
+        given().contentType(ContentType.JSON)
+               .body("{\"parentFolder\":\"" + parent + "\",\"name\":\"" + name + "\"}")
+               .when()
+               .post(DOCUMENTS + "/folder")
+               .then()
+               .statusCode(200);
+    }
+
+    private static void upload(String folder, String fileName) {
+        given().multiPart("file", fileName, "secret".getBytes(StandardCharsets.UTF_8))
+               .when()
+               .post(DOCUMENTS + "?path=" + folder)
+               .then()
+               .statusCode(200);
+    }
+
+    private static List<String> entryNames(byte[] archive) {
+        List<String> names = new ArrayList<>();
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(archive))) {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                names.add(entry.getName());
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return names;
     }
 
     private static void upload(String fileName) {

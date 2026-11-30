@@ -25,6 +25,7 @@ import java.util.Optional;
 import org.eclipse.dirigible.components.engine.cms.CmisDocument;
 import org.eclipse.dirigible.components.engine.cms.CmisFolder;
 import org.eclipse.dirigible.components.engine.cms.ObjectType;
+import org.eclipse.dirigible.components.engine.cms.access.CmsAccessService;
 import org.eclipse.dirigible.components.engine.cms.service.CmsService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -46,7 +47,8 @@ class DocumentsServiceWriteGuardTest {
         DocumentAccessEvaluator accessEvaluator = mock(DocumentAccessEvaluator.class);
         when(accessEvaluator.isWritable(anyString(), any())).thenReturn(true);
         DocumentWriteGuard guard = path -> path.endsWith("@1.28.0.print") ? Optional.of("it is shipped") : Optional.empty();
-        documentsService = new DocumentsService(cmsService, accessEvaluator, mock(ContentTypeResolver.class), List.of(guard));
+        documentsService = new DocumentsService(cmsService, accessEvaluator, mock(CmsAccessService.class), mock(ContentTypeResolver.class),
+                List.of(guard));
         when(document.getType()).thenReturn(ObjectType.DOCUMENT);
         when(cmsService.getObjectByPath(anyString())).thenReturn(document);
     }
