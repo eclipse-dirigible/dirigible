@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.ide.workspace.service;
 
 import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.components.api.security.UserFacade;
+import org.eclipse.dirigible.components.workspace.domain.WorkspacePaths;
 import org.eclipse.dirigible.components.base.publisher.PublisherHandler;
 import org.eclipse.dirigible.components.base.registry.RegistryMutationTracker;
 import org.eclipse.dirigible.components.workspace.service.ProjectPublisher;
@@ -98,10 +99,11 @@ public class PublisherService implements ProjectPublisher {
         if (Boolean.parseBoolean(Configuration.get(DIRIGIBLE_PUBLISH_DISABLED, Boolean.FALSE.toString()))) {
             return;
         }
-        StringBuilder workspacePath = generateWorkspacePath(user, workspace, null, null);
+        StringBuilder workspacePath = generateWorkspacePath(user, WorkspacePaths.name("Workspace", workspace), null, null);
         if ("*".equals(project)) {
             project = "";
         }
+        WorkspacePaths.relative(project + IRepositoryStructure.SEPARATOR + path);
 
         String sourceLocation = new RepositoryPath(workspacePath.toString(), project, path).toString();
         ICollection collection = getRepository().getCollection(sourceLocation);
@@ -298,7 +300,7 @@ public class PublisherService implements ProjectPublisher {
         if (Boolean.parseBoolean(Configuration.get(DIRIGIBLE_PUBLISH_DISABLED, Boolean.FALSE.toString()))) {
             return;
         }
-        String targetLocation = new RepositoryPath(IRepositoryStructure.PATH_REGISTRY_PUBLIC, path).toString();
+        String targetLocation = new RepositoryPath(IRepositoryStructure.PATH_REGISTRY_PUBLIC, WorkspacePaths.relative(path)).toString();
         unpublishResource(targetLocation);
         forgetPublishedFiles(new RepositoryPath(path));
     }

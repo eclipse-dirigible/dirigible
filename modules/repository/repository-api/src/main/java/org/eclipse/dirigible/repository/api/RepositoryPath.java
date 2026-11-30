@@ -12,6 +12,7 @@ package org.eclipse.dirigible.repository.api;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.StringTokenizer;
 
 /**
@@ -263,6 +264,37 @@ public class RepositoryPath {
             }
         }
         return normalizedPath;
+    }
+
+    /**
+     * Normalizes a path that is meant to stay inside the folder it is resolved against: both {@code /}
+     * and {@code \} separate segments, empty and {@code .} segments are dropped, and {@code ..} removes
+     * the segment before it. A path that climbs above its starting folder, or carries a NUL character,
+     * has no normalized form.
+     *
+     * @param path the relative path; a leading separator is read as relative too
+     * @return the normalized path, its segments joined by {@code /} without a leading separator (empty
+     *         for the folder itself), or empty when the path leaves the folder
+     */
+    public static Optional<String> normalizeRelative(String path) {
+        if (path.indexOf('\0') >= 0) {
+            return Optional.empty();
+        }
+        List<String> normalized = new ArrayList<>();
+        for (String segment : path.split("[/\\\\]")) {
+            if (segment.isEmpty() || ".".equals(segment)) {
+                continue;
+            }
+            if ("..".equals(segment)) {
+                if (normalized.isEmpty()) {
+                    return Optional.empty();
+                }
+                normalized.remove(normalized.size() - 1);
+            } else {
+                normalized.add(segment);
+            }
+        }
+        return Optional.of(String.join(IRepository.SEPARATOR, normalized));
     }
 
     /**
