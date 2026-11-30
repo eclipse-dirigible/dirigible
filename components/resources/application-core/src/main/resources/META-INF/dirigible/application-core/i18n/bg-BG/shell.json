@@ -747,12 +747,6 @@
       "saveFailed": "Записът не можа да бъде запазен.",
       "deleteFailed": "Записът не можа да бъде изтрит.",
       "deleteConfirm": "Да изтрия ли {{name}} {{id}}?"
-    },
-    "taskForm": {
-      "submitted": "Задачата е изпратена",
-      "completed": "Задачата е изпълнена ({{action}}).",
-      "submitFailed": "Задачата не можа да бъде изпратена.",
-      "submitFailedTitle": "Неуспешно изпращане"
     }
   }
 }
