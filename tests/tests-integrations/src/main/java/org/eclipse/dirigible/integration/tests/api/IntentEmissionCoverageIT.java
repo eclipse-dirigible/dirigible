@@ -4942,7 +4942,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // personal: the ADDITIONAL scoped controller exists, resolves the current user through the
         // identity entity's repository, and scrubs the sensitive field from responses.
         String claimMy = contentOf("gen/emission/api/claim/ClaimMyController.java");
-        assertTrue(claimMy.contains("eq(\"Email\", username)"), "personal must emit the identity match against the logged-in username");
+        assertTrue(claimMy.contains("findByIdentity(\"Email\", username)"),
+                "personal must emit the identity match against the logged-in username");
         assertTrue(claimMy.contains("entity.Rate = null"), "sensitive must emit the response scrub in the personal controller");
         assertTrue(claimMy.contains("entity.Person = me"), "personal must force the owner FK server-side on create");
         // act-as (delegated entry): the identity resolution reads the EFFECTIVE user, so an armed
@@ -5514,7 +5515,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // partner: the EXTERNAL-partner surface - an ADDITIONAL scoped controller (identity match +
         // forced owner FK + sensitive strip) and a perspective on the DISJOINT Partner-shell point.
         String partnerController = contentOf("gen/emission/api/partnerticket/PartnerTicketPartnerController.java");
-        assertTrue(partnerController.contains("eq(\"Email\", username)"),
+        assertTrue(partnerController.contains("findByIdentity(\"Email\", username)"),
                 "partner must emit the identity match against the logged-in username");
         assertTrue(partnerController.contains("entity.Person = me"), "partner must force the owner FK server-side on create");
         assertTrue(partnerController.contains("entity.Secret = null"), "sensitive must be stripped in the partner controller");

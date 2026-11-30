@@ -12,11 +12,13 @@ package org.eclipse.dirigible.integration.tests.api;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -49,6 +51,7 @@ class IntentSeparateFromPersonalIT extends IntegrationTest {
     private static final String PROJECT_PATH = IRepositoryStructure.PATH_USERS + "/admin/" + WORKSPACE + "/" + PROJECT;
     private static final String EMPLOYEES = "/services/java/" + PROJECT + "/gen/" + PROJECT + "/api/employee/EmployeeController";
     private static final String LEAVES = "/services/java/" + PROJECT + "/gen/" + PROJECT + "/api/leaverequest/LeaveRequestController";
+    private static final String MY_LEAVES = "/services/java/" + PROJECT + "/gen/" + PROJECT + "/api/leaverequest/LeaveRequestMyController";
     private static final String TASKS = "/services/inbox/tasks";
     private static final long TIMEOUT_SECONDS = 90;
 
@@ -57,6 +60,11 @@ class IntentSeparateFromPersonalIT extends IntegrationTest {
     private static final String OWNER = "leave-owner";
     /** Another member of the approving group. */
     private static final String APPROVER = "leave-approver";
+    /**
+     * A manager whose employee record stores the e-mail in another letter case than the login: the
+     * identity is the same person, so the separation applies to them as well.
+     */
+    private static final String CASED_OWNER = "leave-cased-owner";
     /** Files requests on the employees' behalf, approves none. */
     private static final String CLERK = "leave-clerk";
 
@@ -104,7 +112,7 @@ class IntentSeparateFromPersonalIT extends IntegrationTest {
     private SecurityUtil securityUtil;
 
     @Test
-    void the_records_owner_may_neither_claim_nor_complete_its_approval_whoever_filed_it() {
+    void the_records_owner_may_neither_claim_nor_complete_its_approval_whoever_filed_it_in_whatever_letter_case() {
         generateAndPublish();
         securityUtil.createUserInDefaultTenant(OWNER, PASSWORD, "Manager");
         securityUtil.createUserInDefaultTenant(APPROVER, PASSWORD, "Manager");
@@ -119,19 +127,50 @@ class IntentSeparateFromPersonalIT extends IntegrationTest {
         // Filed by a clerk on the owner's behalf: still the owner's request.
         int onBehalf = createLeave(CLERK, employee);
         assertOwnerKeptOffAndAnotherManagerApproves(taskFor(onBehalf));
+
+        // An owner whose employee record stores the address in another letter case than the login is
+        // the same person: the clerk types it in capitals, the login is in lower case.
+        securityUtil.createUserInDefaultTenant(CASED_OWNER, PASSWORD, "Manager");
+        int casedEmployee = createEmployee(CASED_OWNER.toUpperCase(Locale.ROOT));
+
+        // The identity is unique in any letter case: the same address typed differently is refused, so
+        // the login cannot end up mapped to two employees.
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .body("{\"Email\":\"" + CASED_OWNER + "\"}")
+                                                 .when()
+                                                 .post(EMPLOYEES)
+                                                 .then()
+                                                 .statusCode(409),
+                "localhost", CLERK, PASSWORD);
+
+        int casedRequest = createLeave(CLERK, casedEmployee);
+
+        // The same rule maps the login to its records: the owner's personal list shows the request.
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(MY_LEAVES)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("Id", hasItem(casedRequest)),
+                "localhost", CASED_OWNER, PASSWORD);
+
+        assertOwnerKeptOffAndAnotherManagerApproves(taskFor(casedRequest), CASED_OWNER);
     }
 
     private void assertOwnerKeptOffAndAnotherManagerApproves(String approve) {
+        assertOwnerKeptOffAndAnotherManagerApproves(approve, OWNER);
+    }
+
+    private void assertOwnerKeptOffAndAnotherManagerApproves(String approve, String owner) {
         // Each refusal is attempted ONCE: a retried 200 would have claimed or completed the task.
         restAssuredExecutor.execute(() -> act(approve, "{\"action\":\"CLAIM\"}").then()
                                                                                 .statusCode(403)
                                                                                 .body(containsString(
                                                                                         "You cannot approve your own leave request")),
-                "localhost", OWNER, PASSWORD);
+                "localhost", owner, PASSWORD);
         restAssuredExecutor.execute(() -> act(approve, completion()).then()
                                                                     .statusCode(403)
                                                                     .body(containsString("You cannot approve your own leave request")),
-                "localhost", OWNER, PASSWORD);
+                "localhost", owner, PASSWORD);
         restAssuredExecutor.execute(() -> act(approve, completion()).then()
                                                                     .statusCode(200),
                 "localhost", APPROVER, PASSWORD);

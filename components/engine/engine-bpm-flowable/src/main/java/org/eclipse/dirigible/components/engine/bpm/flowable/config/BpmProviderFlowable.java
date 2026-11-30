@@ -28,6 +28,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.apache.commons.io.IOUtils;
+import org.eclipse.dirigible.components.base.context.LoginIdentity;
 import org.eclipse.dirigible.components.base.tenant.Tenant;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.engine.bpm.BpmProvider;
@@ -772,7 +773,8 @@ public class BpmProviderFlowable implements BpmProvider {
      * {@code taskSeparateFrom} - the tasks of the same instance whose completer it keeps out, so a
      * document's submitter never approves it - and the user completed one of them (issue #8111), or the
      * list names {@code personal} and the user is the record's owner, as its trigger seeded them into
-     * {@code __personalUser} (issue #8560).
+     * {@code __personalUser} (issue #8560). The user is matched by {@link LoginIdentity}, ignoring
+     * letter case.
      *
      * @param taskId the task id
      * @param user the user about to act on it
@@ -790,7 +792,11 @@ public class BpmProviderFlowable implements BpmProvider {
                                                       .getVariables(task.getProcessInstanceId(), separateFrom.stream()
                                                                                                              .map(BpmProviderFlowable::separatedUserVariable)
                                                                                                              .toList());
-        if (!completers.containsValue(user)) {
+        // A completer is a login the platform recorded, the owner an identity value somebody typed in
+        // (an e-mail address in whatever case): both are matched to the user by the one identity rule.
+        if (completers.values()
+                      .stream()
+                      .noneMatch(completer -> completer instanceof String name && LoginIdentity.matches(name, user))) {
             return null;
         }
         return property(userTask, TASK_SEPARATION_MESSAGE_PROPERTY).orElse("You cannot complete a task separated from one you completed");

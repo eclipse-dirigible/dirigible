@@ -650,6 +650,14 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                     continue;
                 }
                 Map<String, Object> property = propertyMap(name, field);
+                // The identity is matched to the login ignoring letter case (LoginIdentity), so a unique
+                // identity is a key in any letter case: two records differing only in case would both
+                // name one login, which then maps to neither.
+                if (field.getName()
+                         .equals(entity.getIdentity())
+                        && property.containsKey("dataUnique")) {
+                    property.put("dataUniqueIgnoreCase", "true");
+                }
                 // A roll-up target is derived whether or not the author wrote readOnly (#8442): the flag
                 // is what keeps it out of a REST create and preserves it on a full-row update, while the
                 // roll-up handler writes it through the targeted updateDerived.

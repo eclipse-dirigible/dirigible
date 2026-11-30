@@ -257,7 +257,7 @@ public class ${controllerClass} {
 
     /**
      * The caller's identity record id, resolved exactly as ${entity}MyController resolves it: the
-     * ${personalIdentityProperty} of the identity entity matched against the EFFECTIVE username - the
+     * ${personalIdentityProperty} of the identity entity matched (ignoring letter case) against the EFFECTIVE username - the
      * acting identity when an entitled user armed "act as", else the real login. Null when no record maps.
      */
     private static Object me() {
@@ -265,10 +265,9 @@ public class ${controllerClass} {
         if (username == null || username.isBlank()) {
             return null;
         }
-        var matches = new ${personalIdentityRepositoryClass}().findAll(
-                org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()
-                                                                                   .eq("${personalIdentityProperty}", username));
-        return matches.isEmpty() ? null : matches.get(0).Id;
+        return new ${personalIdentityRepositoryClass}().findByIdentity("${personalIdentityProperty}", username)
+                                                       .map(identity -> identity.Id)
+                                                       .orElse(null);
     }
 #end
 #if($notify == "true")
