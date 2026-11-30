@@ -25,6 +25,7 @@ import org.eclipse.dirigible.components.workspace.domain.File;
 import org.eclipse.dirigible.components.workspace.domain.Folder;
 import org.eclipse.dirigible.components.workspace.domain.Project;
 import org.eclipse.dirigible.components.workspace.domain.Workspace;
+import org.eclipse.dirigible.components.workspace.domain.WorkspacePaths;
 import org.eclipse.dirigible.components.ide.workspace.json.*;
 import org.eclipse.dirigible.components.workspace.json.FileDescriptor;
 import org.eclipse.dirigible.components.workspace.json.FolderDescriptor;
@@ -126,7 +127,7 @@ public class WorkspaceService implements UserWorkspaces {
      */
     @Override
     public Workspace getWorkspace(String name) {
-        StringBuilder workspacePath = generateWorkspacePath(name, null, null);
+        StringBuilder workspacePath = generateWorkspacePath(WorkspacePaths.name("Workspace", name), null, null);
         ICollection collection = getRepository().getCollection(workspacePath.toString());
         return new Workspace(collection);
     }
@@ -829,19 +830,6 @@ public class WorkspaceService implements UserWorkspaces {
     public List<File> find(String workspace, String pattern) {
         Workspace workspaceObject = getWorkspace(workspace);
         return workspaceObject.find(pattern);
-    }
-
-    /**
-     * Link project.
-     *
-     * @param workspace the workspace
-     * @param sourceProject the source project
-     * @param targetPath the target path
-     * @throws IOException Signals that an I/O exception has occurred.
-     */
-    public void linkProject(String workspace, String sourceProject, String targetPath) throws IOException {
-        Workspace workspaceObject = getWorkspace(workspace);
-        workspaceObject.linkProject(sourceProject, targetPath);
     }
 
     // Other
