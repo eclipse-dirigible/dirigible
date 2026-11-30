@@ -6113,7 +6113,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 "the stamp must be a TARGETED write of the trace column only, got: " + sendBill);
         assertTrue(sendBill.contains("failure == null ? null : \"" + PROJECT + "-Bill-Bill-notifyFailed\""),
                 "only the FAILURE may announce itself, and it must ride the write into the outbox, got: " + sendBill);
-        assertTrue(sendBill.contains("\"{\\\"record\\\": \" + Json.stringify(source) + \", \\\"notify\\\": \""),
+        assertTrue(sendBill.contains("\"{\\\"record\\\": \" + Json.stringify(WithheldFields.redact(source)) + \", \\\"notify\\\": \""),
                 "a transition that mails must report the delivery outcome in its response, got: " + sendBill);
         // #7369: the no-recipient branch stamps `skipped` too, so the outcome field is never empty for
         // a record the handler actually processed.

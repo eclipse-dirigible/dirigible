@@ -32,6 +32,9 @@ import org.eclipse.dirigible.sdk.http.Controller;
 import org.eclipse.dirigible.sdk.http.Post;
 import org.eclipse.dirigible.sdk.http.Response;
 import org.eclipse.dirigible.sdk.security.User;
+#if(!$personal)
+import org.eclipse.dirigible.sdk.security.WithheldFields;
+#end
 import org.eclipse.dirigible.sdk.utils.Json;
 
 /**
@@ -249,13 +252,15 @@ public class ${controllerClass} {
         // The record as the personal surface serves it: its sensitive and role-scoped fields withheld.
         return "{\"record\": " + Json.stringify(personalController.getById(req.id)) + ", \"notify\": " + Json.stringify(notified) + "}";
 #else
-        return "{\"record\": " + Json.stringify(source) + ", \"notify\": " + Json.stringify(notified) + "}";
+        // The record as its controller serves it: a field withheld from the caller is not read back from the move.
+        return "{\"record\": " + Json.stringify(WithheldFields.redact(source)) + ", \"notify\": " + Json.stringify(notified) + "}";
 #end
 #elseif($personal)
         // The record as the personal surface serves it: its sensitive and role-scoped fields withheld.
         return Json.stringify(personalController.getById(req.id));
 #else
-        return Json.stringify(source);
+        // The record as its controller serves it: a field withheld from the caller is not read back from the move.
+        return Json.stringify(WithheldFields.redact(source));
 #end
     }
 #if($personal)

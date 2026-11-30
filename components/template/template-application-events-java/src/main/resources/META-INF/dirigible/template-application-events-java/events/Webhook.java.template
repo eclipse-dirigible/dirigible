@@ -314,6 +314,8 @@ public class ${className}Webhook {
 #else
         ${entity}Entity saved = new ${entity}Repository().save(entity);
 #end
-        return Json.stringify(saved);
+        // Answered as the ${entity}'s controller answers it: a field withheld from the caller is not read
+        // back from the ingest.
+        return Json.stringify(org.eclipse.dirigible.sdk.security.WithheldFields.redact(saved));
     }
 }

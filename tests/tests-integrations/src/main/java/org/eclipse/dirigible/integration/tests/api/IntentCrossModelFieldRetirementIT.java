@@ -176,7 +176,7 @@ class IntentCrossModelFieldRetirementIT extends IntegrationTest {
 
         // One hop past the owner's record (#7752): followed at runtime from what the owner's entity
         // declares - so neither the owner's relation nor its target is named here.
-        assertTrue(feeder.contains("PrintRecords.expandReferences(invoice, invoiceMap, loadedReferences)"),
+        assertTrue(feeder.contains("PrintRecords.expandReferences(invoice, invoiceMap, loadedReferences, forCaller)"),
                 "the owner's own relations are followed at runtime; feeder was:\n" + feeder);
         assertFalse(feeder.contains("invoice.City") || feeder.contains("CityRepository"),
                 "the owner's relation and its target must NOT be named here - they are the owner's schema too");
