@@ -51,10 +51,11 @@ class TenantSuspensionServiceTest {
     void wire() {
         jobs = new RecordingParticipant("jobs", 100);
         listeners = new RecordingParticipant("listeners", 200);
-        TenantRegistrationService registrationService =
-                new TenantRegistrationService(tenantService, mock(TenantInitializationStatusCalculator.class));
+        TenantRegistrationService registrationService = new TenantRegistrationService(tenantService,
+                mock(TenantInitializationStatusCalculator.class), new DefaultTenantGuard("default-tenant"));
         // registered out of order on purpose: the service sorts them
-        service = new TenantSuspensionService(tenantService, registrationService, List.of(listeners, jobs), "default-tenant");
+        service = new TenantSuspensionService(tenantService, registrationService, List.of(listeners, jobs),
+                new DefaultTenantGuard("default-tenant"));
         when(tenantService.save(any())).thenAnswer(invocation -> {
             Tenant saved = invocation.getArgument(0);
             calls.add("save " + saved.getStatus());

@@ -1037,10 +1037,19 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   - `{ kind: duplicate, fields: [name], message: "A customer with this name already exists" }`:
     another record already carries the same values. Use it where a hard `unique:` would be wrong -
     two companies may share a registered name under different registration numbers. Fields are own
-    fields or to-one relations; it is always a warning (`severity: error` is refused - that is `unique:`).
-    A text field is compared ignoring case and surrounding spaces ("ACME Ltd" repeats "Acme Ltd "), and
-    `{match}` in the message is replaced with the existing record's label (its `name`, else its id) -
-    `message: "A customer with this name already exists: {match}"`.
+    fields or to-one relations; ungated it is always a warning (`severity: error` is refused - that is
+    `unique:`). A text field is compared ignoring case and surrounding spaces ("ACME Ltd" repeats "Acme
+    Ltd "), and `{match}` in the message is replaced with the existing record's label (its `name`, else
+    its id) - `message: "A customer with this name already exists: {match}"`.
+    **With a `status:` gate it REFUSES instead (#7750)** - the hard twin at a transition: `{ kind:
+    duplicate, fields: [Supplier, supplierNumber], status: APPROVED, among: [APPROVED, PARTIAL, PAID],
+    message: "This supplier invoice number is already approved for this supplier: {match}" }`. The move
+    into `status` (a transition button, a workflow step, an update carrying it) is refused with 400 while
+    ANOTHER row with the same values holds one of `among`; drafts with the same values still coexist, and
+    a row in a status not listed (a cancelled bill) never counts. `among` is required with the gate
+    (statuses by name), `severity: warn` is refused with it (nobody to confirm at a transition), and
+    `severity: error` is optional. Declare the ungated warning beside it to ask at drafting time too.
+    Two such moves at once take turns on a row lock, so only one passes.
   - `{ kind: itemsCompare, field: price, op: gt, value: 0, message: "{count} line(s) at price zero" }`
     on the DOCUMENT (the master): every line's `field` compared with the `value` literal, asked ONCE
     when the document is saved for all the lines that break it - not once per line. `{count}` in the
@@ -1494,7 +1503,8 @@ never what the server allows.
 
 **Personal surfaces (`identity` / `personal` / `sensitive`):** an entity representing the person
 declares `identity: <string field>` (conventionally the unique e-mail matched against the login
-username). A record-owning to-one relation to it may declare `personal: true` (at most one per
+username; it is stored trimmed and lower-cased, so `unique: true` on it refuses the same address
+in another case, and its `normalize:` may not list `upper` or `strip`). A record-owning to-one relation to it may declare `personal: true` (at most one per
 entity, target must declare `identity`; never on a composition parent - children inherit the
 scope through their parent). The entity then gets an ADDITIONAL generated `<Entity>MyController`
 scoped to the logged-in user: reads filtered to the mapped identity record, the owner FK forced
@@ -6313,7 +6323,7 @@ or a seeded name.
 - "deleting a document under approval must kill the approval / must be refused while it runs" -> **processes** (`whenDeleted: abort | refuse`; the cancelling `-deleted` listener is generated regardless)
 - "deleting a header must delete its lines / must be refused while it has lines" -> the child's **composition relation** (`whenMasterDeleted: cascade | refuse`; cascade is the default, so nothing is ever orphaned)
 - "the user picks it when creating the record and it must never move afterwards" (a timesheet's project-month, an order's customer) -> the relation's `fixedAfterCreate: true`
-- "one account per login / e-mail, whatever the letter case" (a username, an e-mail address, an `identity:` field) -> the field's `unique: { ignoreCase: true }` (not `unique: true`, which compares case-sensitively)
+- "one account per login / e-mail, whatever the letter case" (a username, an e-mail address) -> the field's `unique: { ignoreCase: true }` (not `unique: true`, which compares case-sensitively; the `identity:` field is stored lower-cased, so `unique: true` already does it there)
 - "the code is entered when the record is created and must never change afterwards" (a customer code, an external reference, a file-name key) -> the field's `fixedAfterCreate: true` (not `readOnly:`, not `immutableWhen`)
 - "once other records use it, its code / IBAN / type must not change any more" (a currency's code, a bank account's currency, a product's type) -> the field's or the to-one's `fixedWhenReferenced: true` (not `fixedAfterCreate`, which fixes it before anything uses it)
 - "a master that is still in use must not be deletable" (a category, an employee, a customer referenced by documents - in this module or another) -> nothing to write: `whenTargetDeleted: restrict` is the default on every to-one; "deleting it should clear / delete the records pointing at it" -> the referencing **to-one relation** (`whenTargetDeleted: nullify | cascade`)

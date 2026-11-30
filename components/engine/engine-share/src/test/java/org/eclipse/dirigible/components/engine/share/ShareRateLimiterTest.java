@@ -24,43 +24,48 @@ class ShareRateLimiterTest {
     private final ShareRateLimiter limiter = new ShareRateLimiter(now::get, 3, 2);
 
     @Test
-    void anAddressIsAnsweredUpToItsLimitAndThenAskedToWait() {
-        for (int i = 0; i < 3; i++) {
-            assertEquals(0, limiter.acquire("10.0.0.1", "hash-" + i));
-        }
-        long wait = limiter.acquire("10.0.0.1", "hash-3");
-        assertTrue(wait > 0 && wait <= 60, "the wait is what is left of the minute, was " + wait);
-        // Another address is not affected by it.
-        assertEquals(0, limiter.acquire("10.0.0.2", "hash-9"));
-    }
-
-    @Test
     void aLinkIsThrottledWhoeverAsksForIt() {
         for (int i = 0; i < 3; i++) {
-            assertEquals(0, limiter.acquire("10.0.1." + i, "one-link"));
+            assertEquals(0, limiter.acquire("one-link"));
         }
-        assertTrue(limiter.acquire("10.0.1.9", "one-link") > 0);
+        long wait = limiter.acquire("one-link");
+        assertTrue(wait > 0 && wait <= 60, "the wait is what is left of the minute, was " + wait);
+        // Another link is not affected by it.
+        assertEquals(0, limiter.acquire("another-link"));
     }
 
     @Test
-    void theWindowEndsAndTheAddressIsAnsweredAgain() {
+    void theWindowEndsAndTheLinkIsAnsweredAgain() {
         for (int i = 0; i < 4; i++) {
-            limiter.acquire("10.0.0.1", "hash-" + i);
+            limiter.acquire("one-link");
         }
         now.addAndGet(ShareRateLimiter.REQUEST_WINDOW.toMillis());
-        assertEquals(0, limiter.acquire("10.0.0.1", "hash-5"));
+        assertEquals(0, limiter.acquire("one-link"));
     }
 
     @Test
-    void anAddressThatKeepsMissingIsRefusedForTheRestOfTheMissWindow() {
-        limiter.miss("10.0.0.7");
-        assertEquals(0, limiter.acquire("10.0.0.7", "guess-1"));
-        limiter.miss("10.0.0.7");
-        // Two misses is the limit: a third guess is not even looked up, and a minute does not lift it.
-        assertTrue(limiter.acquire("10.0.0.7", "guess-2") > 0);
+    void anAddressThatKeepsMissingHasEveryFurtherMissRefusedForTheRestOfTheMissWindow() {
+        assertEquals(0, limiter.miss("10.0.0.7"));
+        assertEquals(0, limiter.miss("10.0.0.7"));
+        // Two misses is the limit: the third is refused, and a minute does not lift it.
+        assertTrue(limiter.miss("10.0.0.7") > 0);
         now.addAndGet(ShareRateLimiter.REQUEST_WINDOW.toMillis());
-        assertTrue(limiter.acquire("10.0.0.7", "guess-3") > 60);
+        assertTrue(limiter.miss("10.0.0.7") > 60);
+        // Another address is not affected by it.
+        assertEquals(0, limiter.miss("10.0.0.8"));
         now.addAndGet(ShareRateLimiter.MISS_WINDOW.toMillis());
-        assertEquals(0, limiter.acquire("10.0.0.7", "guess-4"));
+        assertEquals(0, limiter.miss("10.0.0.7"));
+    }
+
+    /**
+     * Readers behind one proxy share its address, so an address past its miss limit must not take the
+     * links that answer away from them: a lookup is never refused for the address it comes from.
+     */
+    @Test
+    void anAddressPastItsMissLimitStillHasItsLinksLookedUp() {
+        for (int i = 0; i < 5; i++) {
+            limiter.miss("10.0.0.7");
+        }
+        assertEquals(0, limiter.acquire("valid-link"));
     }
 }

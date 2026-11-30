@@ -132,7 +132,8 @@ class IntentGeneratesWhenGuardIT extends IntegrationTest {
         assertEquals(0, countInvoices(), "a refused create-from must create nothing");
 
         // It combines with fromStatus: an active template still has to stand in an allowed status.
-        refused(draft, "allowed only from status [" + APPROVED + "]");
+        // The status guard names the statuses by their labels, from the catalog (#8775).
+        refused(draft, "is allowed only from APPROVED - this Invoice Template is DRAFT");
         assertEquals(0, countInvoices());
 
         // Both admit the click: the invoice is created from the template.

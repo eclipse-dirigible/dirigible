@@ -85,6 +85,47 @@ class EdmIntentGeneratorTest {
     }
 
     /**
+     * An {@code identity:} field is stored trimmed and lower-cased - the form the login is compared in
+     * - through the repository's normalize, so its plain unique key refuses the same address typed in
+     * another case. A transform that leaves another form is refused.
+     */
+    @Test
+    void anIdentityIsStoredTrimmedAndLowerCased() {
+        String yaml = """
+                name: staff
+                entities:
+                  - name: Employee
+                    identity: email
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: email, type: string, length: 100, unique: true }
+                      - { name: code, type: string, length: 10, unique: true }
+                  - name: Contact
+                    identity: email
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: email, type: string, length: 100 }
+                """;
+        List<Map<String, Object>> entities = entities(EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml), "staff"));
+        Map<String, Object> email = propertyByName(entityByName(entities, "Employee"), "Email");
+        assertEquals("true", email.get("dataUnique"));
+        assertNull(email.get("dataUniqueIgnoreCase"));
+        assertEquals("true", email.get("normalizeTrim"));
+        assertEquals("lower", email.get("normalizeCase"));
+        assertNull(propertyByName(entityByName(entities, "Employee"), "Code").get("normalizeCase"));
+        assertEquals("lower", propertyByName(entityByName(entities, "Contact"), "Email").get("normalizeCase"));
+
+        IntentValidationException upper = assertThrows(IntentValidationException.class,
+                () -> IntentParser.parse(yaml.replace("{ name: email, type: string, length: 100 }",
+                        "{ name: email, type: string, length: 100, normalize: upper }")));
+        assertTrue(upper.getIssues()
+                        .contains("entity [Contact] identity [email] is stored trimmed and lower-cased to match the login"
+                                + " - its normalize may not list upper or strip"),
+                upper.getIssues()
+                     .toString());
+    }
+
+    /**
      * {@code unique: { ignoreCase: true }} (#8095) keeps the column's UNIQUE and adds the marker the
      * repository's case-insensitive check is generated from; {@code unique: true} is the same key
      * without it, and the object form is refused on a field with no letter case.
@@ -2457,6 +2498,43 @@ class EdmIntentGeneratorTest {
         assertEquals(List.of("Code", "Note", "Shelf", "Warehouse"), duplicate.get("fields"));
         assertEquals(List.of("Code", "Note"), duplicate.get("normalizedFields"));
         assertEquals("Id", duplicate.get("matchProperty"));
+    }
+
+    /**
+     * #7750: a gated {@code duplicate} is no warning - it carries no severity or confirmation code, but
+     * the gate status, the status property it is read from and the {@code among} seed ids the
+     * repository counts.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aGatedDuplicateCarriesItsGateAndAmongInsteadOfAWarningCode() {
+        String yaml = """
+                name: purchases
+                entities:
+                  - name: BillStatus
+                    kind: setting
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string }
+                  - name: Bill
+                    checks:
+                      - { kind: duplicate, fields: [supplierNumber], status: 2, among: [2, 3], message: "Already approved: {match}" }
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: supplierNumber, type: string }
+                    relations:
+                      - { name: Status, kind: manyToOne, to: BillStatus, function: EntityStatus, init: 1 }
+                """;
+        Map<String, Object> model = EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml), "purchases");
+
+        Map<String, Object> duplicate = ((List<Map<String, Object>>) entityByName(entities(model), "Bill").get("checks")).get(0);
+        assertEquals("duplicate", duplicate.get("kind"));
+        assertNull(duplicate.get("severity"));
+        assertNull(duplicate.get("code"));
+        assertEquals("2", duplicate.get("status"));
+        assertEquals("Status", duplicate.get("statusProperty"));
+        assertEquals(List.of("2", "3"), duplicate.get("among"));
+        assertEquals(List.of("SupplierNumber"), duplicate.get("normalizedFields"));
     }
 
     /**

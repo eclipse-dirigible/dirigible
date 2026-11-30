@@ -1,4 +1,10 @@
 package gen.${javaGenFolderName}.api.${javaPerspectiveName};
+## The refusals resolve their sentence and the names they quote from the model's catalog (#8775); a
+## context rendered without one refuses in the default language, naming the entities by their names.
+#set($catalogJava = "null")
+#if($messageCatalogJava)#set($catalogJava = $messageCatalogJava)#end
+#if(!$entityRefusalLabelJava)#set($entityRefusalLabelJava = 'new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label("' + $name + '", null)')#end
+#macro(lockRefusalLabel $level)#if($level.labelJava)${level.labelJava}#{else}new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label("${level.entity}", null)#end#end
 
 #foreach ($property in $properties)
 #if($property.roleRead || $property.roleWrite)
@@ -368,17 +374,15 @@ public class ${name}Controller {
         ${name}Entity entity = repository.findOne(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "${name} not found"));
         if (!${name}Repository.isShareable(entity)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "This ${name} cannot be shared in its current state");
+            throw new org.eclipse.dirigible.sdk.db.ConflictException(org.eclipse.dirigible.sdk.db.RecordRefusals.notShareable(${catalogJava}, ${entityRefusalLabelJava}));
         }
         if (!org.eclipse.dirigible.sdk.share.ShareLinks.enabled()) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Sharing documents through a link is switched off");
+            throw new org.eclipse.dirigible.sdk.db.ConflictException(org.eclipse.dirigible.sdk.db.RecordRefusals.sharingOff(${catalogJava}));
         }
         // The newest stored copy, and only a stored one: a link never renders the live record.
         var issued = ${name}Repository.issuedCopy(id);
         if (issued == null) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "This ${name} has no issued copy yet - a link serves the stored copy, which is minted when the document is issued");
+            throw new org.eclipse.dirigible.sdk.db.ConflictException(org.eclipse.dirigible.sdk.db.RecordRefusals.noIssuedCopy(${catalogJava}, ${entityRefusalLabelJava}));
         }
         org.eclipse.dirigible.sdk.http.Response.setStatus(201);
         return org.eclipse.dirigible.sdk.share.ShareLinks.create(${name}Repository.SHARE_SUBJECT, id, issued.StoragePath, issued.FileName,
@@ -918,8 +922,9 @@ public class ${name}Controller {
         if (username == null || username.isBlank()) {
             return null;
         }
-        var matches = ownerIdentityRepository.findAll(Criteria.create().eq("${ownerIdentityProperty}", username));
-        return matches.isEmpty() ? null : matches.get(0).Id;
+        return ownerIdentityRepository.findByIdentity("${ownerIdentityProperty}", username)
+                                      .map(identity -> identity.Id)
+                                      .orElse(null);
     }
 
 #end
@@ -1260,13 +1265,11 @@ public class ${name}Controller {
             return;
         }
 #if($immutableAlways)
-        throw new ResponseStatusException(HttpStatus.CONFLICT,
-                "This ${name} is append-only - records can neither be edited nor deleted");
+        throw new org.eclipse.dirigible.sdk.db.ConflictException(org.eclipse.dirigible.sdk.db.RecordRefusals.appendOnly(${catalogJava}, ${entityRefusalLabelJava}));
 #else
 #if($immutableStatusProperty)
         if (!isStatusMutable(existing)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "This ${name} is immutable in its current status - corrections go through the workflow");
+            throw new org.eclipse.dirigible.sdk.db.ConflictException(org.eclipse.dirigible.sdk.db.RecordRefusals.immutable(${catalogJava}, ${entityRefusalLabelJava}));
         }
 #end
 #if($periodLock)
@@ -1309,7 +1312,7 @@ public class ${name}Controller {
             return;
         }
 #end
-        throw new ResponseStatusException(HttpStatus.CONFLICT, WORKFLOW_STATUS_REFUSAL);
+        throw workflowStatusRefusal();
     }
 
     // An absent value is not a change - a caller PUTs the fields its form edits - so it is taken from
@@ -1332,7 +1335,7 @@ public class ${name}Controller {
         }
         if (!java.util.Objects.equals(entity.${workflowStatusProperty}, stored.${workflowStatusProperty})#if($workflowStatusValues)
                 && isButtonOwnedStatus(entity.${workflowStatusProperty})#{end}) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, WORKFLOW_STATUS_REFUSAL);
+            throw workflowStatusRefusal();
         }
     }
 #if($workflowStatusValues)
@@ -1347,8 +1350,15 @@ public class ${name}Controller {
     }
 #end
 
-    private static final String WORKFLOW_STATUS_REFUSAL =
-            "'${workflowStatusProperty}' changes through the workflow, not a direct edit";
+#set($workflowStatusField = '"' + $workflowStatusProperty + '", "' + $workflowStatusProperty + '", null')
+#foreach($property in $properties)
+#if($property.name == $workflowStatusProperty && $property.refusalFieldArgsJava)#set($workflowStatusField = $property.refusalFieldArgsJava)#end
+#end
+    // A direct edit of the flow's column, answered 409 in the reader's language with the column as its
+    // field (#8775).
+    private static org.eclipse.dirigible.sdk.db.ConflictException workflowStatusRefusal() {
+        return new org.eclipse.dirigible.sdk.db.ConflictException(org.eclipse.dirigible.sdk.db.FieldRefusals.workflowOwned(${catalogJava}, ${workflowStatusField}));
+    }
 
 #end
 #if($fixedAfterCreateProperties && $fixedAfterCreateProperties.size() > 0)
@@ -1383,7 +1393,7 @@ public class ${name}Controller {
 #else
         } else if (!java.util.Objects.equals(entity.${fixed.name}, stored.${fixed.name})) {
 #end
-            throw new ResponseStatusException(HttpStatus.CONFLICT, org.eclipse.dirigible.sdk.db.CheckMessages.message(${fixed.messageArgsJava}));
+            throw new org.eclipse.dirigible.sdk.db.ConflictException(org.eclipse.dirigible.sdk.db.CheckMessages.fieldRefusal("${fixed.name}", ${fixed.messageArgsJava}));
         }
 #end
     }
@@ -1423,7 +1433,7 @@ public class ${name}Controller {
             if (referenced && entity.${fixed.name} == null) {
                 entity.${fixed.name} = stored.${fixed.name};
             } else if (referenced) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, org.eclipse.dirigible.sdk.db.CheckMessages.message(${fixed.messageArgsJava}));
+                throw new org.eclipse.dirigible.sdk.db.ConflictException(org.eclipse.dirigible.sdk.db.CheckMessages.fieldRefusal("${fixed.name}", ${fixed.messageArgsJava}));
             }
         }
 #end
@@ -1445,8 +1455,8 @@ public class ${name}Controller {
                 instance = existing.ProcessId;
             }
             if (instance != null && !instance.isBlank() && org.eclipse.dirigible.sdk.bpm.Process.isRunning(instance)) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT,
-                        "This ${name} is still in its " + label + " flow - complete or cancel it before deleting");
+                throw new org.eclipse.dirigible.sdk.db.ConflictException(org.eclipse.dirigible.sdk.db.RecordRefusals.inFlow(${catalogJava}, ${entityRefusalLabelJava},
+                        new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label(label, #if($catalogJava != "null")${catalogJava} + ".processes." + process#{else}null#end)));
             }
         }
     }
@@ -1474,8 +1484,7 @@ public class ${name}Controller {
         if (isPeriodOpen(date)) {
             return;
         }
-        throw new ResponseStatusException(HttpStatus.CONFLICT,
-                "The ${periodLock.entity} covering this date is closed - book the correction in an open period");
+        throw new org.eclipse.dirigible.sdk.db.ConflictException(org.eclipse.dirigible.sdk.db.RecordRefusals.periodClosed(${catalogJava}, #lockRefusalLabel($periodLock)));
     }
 
     // A date covered by no period at all is open: periods are declared as they are needed, and an
@@ -1549,18 +1558,15 @@ public class ${name}Controller {
 #if($masterLock.always || $masterLock.statusProperty)
         if (!isMasterMutable(master)) {
 #if($masterLock.always)
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "This ${name} belongs to an append-only ${masterLock.entity} and can no longer be changed");
+            throw new org.eclipse.dirigible.sdk.db.ConflictException(org.eclipse.dirigible.sdk.db.RecordRefusals.masterAppendOnly(${catalogJava}, ${entityRefusalLabelJava}, #lockRefusalLabel($masterLock)));
 #else
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "The ${masterLock.entity} of this ${name} is immutable in its current status - corrections go through the workflow");
+            throw new org.eclipse.dirigible.sdk.db.ConflictException(org.eclipse.dirigible.sdk.db.RecordRefusals.masterImmutable(${catalogJava}, ${entityRefusalLabelJava}, #lockRefusalLabel($masterLock)));
 #end
         }
 #end
 #if($masterLock.period)
         if (!isMasterPeriodOpen(master.${masterLock.period.dateProperty})) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "The ${masterLock.period.entity} covering this ${masterLock.entity} is closed - book the correction in an open period");
+            throw new org.eclipse.dirigible.sdk.db.ConflictException(org.eclipse.dirigible.sdk.db.RecordRefusals.masterPeriodClosed(${catalogJava}, #lockRefusalLabel($masterLock), #lockRefusalLabel($masterLock.period)));
         }
 #end
 #foreach($ancestor in $masterLock.ancestors)
@@ -1584,18 +1590,15 @@ public class ${name}Controller {
 #if($ancestor.always || $ancestor.statusProperty)
         if (!isAncestor${ancestorIndex}Mutable(ancestor${ancestorIndex})) {
 #if($ancestor.always)
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "This ${name} belongs to an append-only ${ancestor.entity} and can no longer be changed");
+            throw new org.eclipse.dirigible.sdk.db.ConflictException(org.eclipse.dirigible.sdk.db.RecordRefusals.masterAppendOnly(${catalogJava}, ${entityRefusalLabelJava}, #lockRefusalLabel($ancestor)));
 #else
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "The ${ancestor.entity} of this ${name} is immutable in its current status - corrections go through the workflow");
+            throw new org.eclipse.dirigible.sdk.db.ConflictException(org.eclipse.dirigible.sdk.db.RecordRefusals.masterImmutable(${catalogJava}, ${entityRefusalLabelJava}, #lockRefusalLabel($ancestor)));
 #end
         }
 #end
 #if($ancestor.period)
         if (!isAncestor${ancestorIndex}PeriodOpen(ancestor${ancestorIndex}.${ancestor.period.dateProperty})) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "The ${ancestor.period.entity} covering this ${ancestor.entity} is closed - book the correction in an open period");
+            throw new org.eclipse.dirigible.sdk.db.ConflictException(org.eclipse.dirigible.sdk.db.RecordRefusals.masterPeriodClosed(${catalogJava}, #lockRefusalLabel($ancestor), #lockRefusalLabel($ancestor.period)));
         }
 #end
 #end
@@ -2008,8 +2011,11 @@ public class ${name}Controller {
         if (entity.${property.name} != null && !new ${property.leafOnlyRepositoryClass}().findAll(
                 org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()
                         .eq("${property.widgetHierarchyProperty}", entity.${property.name})).isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "The '${property.name}' must reference a leaf ${property.relationshipEntityName} - the selected one has children");
+#set($leafField = '"' + $property.name + '", "' + $property.name + '", null')
+#if($property.refusalFieldArgsJava)#set($leafField = $property.refusalFieldArgsJava)#end
+#set($leafTarget = '"' + $property.relationshipEntityName + '", null')
+#if($property.leafOnlyTargetLabelArgsJava)#set($leafTarget = $property.leafOnlyTargetLabelArgsJava)#end
+            throw org.eclipse.dirigible.sdk.db.FieldRefusals.leafOnly(${catalogJava}, ${leafField}, ${leafTarget});
         }
 #end
 #end

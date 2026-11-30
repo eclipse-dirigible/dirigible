@@ -18,7 +18,6 @@ import java.util.Optional;
 
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
-import org.eclipse.dirigible.components.base.tenant.DefaultTenant;
 import org.eclipse.dirigible.components.base.tenant.TenantTeardownParticipant;
 import org.eclipse.dirigible.components.tenants.domain.TenantIds;
 import org.eclipse.dirigible.components.tenants.domain.Tenant;
@@ -79,8 +78,8 @@ class TenantDeprovisioningService {
     /** Every participant, in the order they run. */
     private final List<TenantTeardownParticipant> participants;
 
-    /** The default tenant's id - the one tenant that can never be deprovisioned. */
-    private final String defaultTenantId;
+    /** Keeps the default tenant out of this API: it can never be deprovisioned. */
+    private final DefaultTenantGuard defaultTenantGuard;
 
     /** The clock the staleness of an activation is measured with. */
     private final Clock clock;
@@ -92,13 +91,12 @@ class TenantDeprovisioningService {
      * @param userService the user service
      * @param initializationService the initialization of each activated tenant
      * @param participants every teardown participant
-     * @param defaultTenant the default tenant
+     * @param defaultTenantGuard keeps the default tenant out of this API
      */
     @Autowired
     TenantDeprovisioningService(TenantService tenantService, UserService userService, TenantInitializationService initializationService,
-            List<TenantTeardownParticipant> participants,
-            @DefaultTenant org.eclipse.dirigible.components.base.tenant.Tenant defaultTenant) {
-        this(tenantService, userService, initializationService, participants, defaultTenant.getId(), Clock.systemUTC());
+            List<TenantTeardownParticipant> participants, DefaultTenantGuard defaultTenantGuard) {
+        this(tenantService, userService, initializationService, participants, defaultTenantGuard, Clock.systemUTC());
     }
 
     /**
@@ -108,18 +106,18 @@ class TenantDeprovisioningService {
      * @param userService the user service
      * @param initializationService the initialization of each activated tenant
      * @param participants every teardown participant
-     * @param defaultTenantId the default tenant's id
+     * @param defaultTenantGuard keeps the default tenant out of this API
      * @param clock the clock
      */
     TenantDeprovisioningService(TenantService tenantService, UserService userService, TenantInitializationService initializationService,
-            List<TenantTeardownParticipant> participants, String defaultTenantId, Clock clock) {
+            List<TenantTeardownParticipant> participants, DefaultTenantGuard defaultTenantGuard, Clock clock) {
         this.tenantService = tenantService;
         this.userService = userService;
         this.initializationService = initializationService;
         this.participants = participants.stream()
                                         .sorted(Comparator.comparingInt(TenantTeardownParticipant::order))
                                         .toList();
-        this.defaultTenantId = defaultTenantId;
+        this.defaultTenantGuard = defaultTenantGuard;
         this.clock = clock;
     }
 
@@ -133,9 +131,7 @@ class TenantDeprovisioningService {
         if (!TenantIds.isValid(tenantId)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, TenantIds.invalidMessage(tenantId));
         }
-        if (defaultTenantId.equals(tenantId)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The default tenant [" + tenantId + "] can never be deprovisioned");
-        }
+        defaultTenantGuard.rejectDefaultTenant(tenantId, "be deprovisioned");
         Optional<Tenant> found = tenantService.findById(tenantId);
         if (found.isEmpty()) {
             LOGGER.info("There is no tenant [{}] - nothing to deprovision.", LogSanitizer.sanitize(tenantId));

@@ -47,7 +47,7 @@ class SelfServiceReferenceValidationTemplateIT {
     private static final List<String> SELF_SERVICE_SURFACES =
             List.of("EntityMyController.java.template", "EntityPartnerController.java.template");
 
-    private static final String LEAF_REFUSAL = "The 'Account' must reference a leaf Account - the selected one has children";
+    private static final String LEAF_REFUSAL = "FieldRefusals.leafOnly(null, \"Account\", \"Account\", null, \"Account\", null)";
 
     private final VelocityGenerationEngine velocityGenerationEngine = new VelocityGenerationEngine();
 

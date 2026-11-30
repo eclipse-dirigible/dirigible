@@ -274,15 +274,6 @@ angular.module('WorkspaceService', []).provider('WorkspaceService', function Wor
             return $http.post(url, {});
         }.bind(this);
 
-        // TODO: Check if this API works
-        // const linkProject = function (workspace, projectName, path) {
-        //     const url = UriBuilder().path(this.workspaceManagerServiceUrl.split('/')).path(workspace).path('linkProject').build();
-        //     return $http.post(url, {
-        //         sources: Array.isArray(projectName) ? projectName : [projectName],
-        //         target: path
-        //     });
-        // }.bind(this);
-
         /**
          * Deletes a project inside a workspace.
          * @param {string} workspace - Workspace name.
@@ -333,7 +324,6 @@ angular.module('WorkspaceService', []).provider('WorkspaceService', function Wor
             createWorkspace: createWorkspace,
             deleteWorkspace: deleteWorkspace,
             createProject: createProject,
-            // linkProject: linkProject,
             deleteProject: deleteProject,
             search: search,
             getFullURL: getFullURL,

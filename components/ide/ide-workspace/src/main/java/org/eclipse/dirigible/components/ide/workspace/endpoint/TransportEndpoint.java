@@ -11,10 +11,12 @@ package org.eclipse.dirigible.components.ide.workspace.endpoint;
 
 import org.apache.commons.codec.DecoderException;
 import org.apache.commons.io.IOUtils;
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.api.utils.UrlFacade;
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
 import org.eclipse.dirigible.components.ide.workspace.service.TransportService;
 import org.eclipse.dirigible.repository.api.IRepository;
+import org.eclipse.dirigible.repository.api.RepositoryArchiveRefusedException;
 import org.eclipse.dirigible.repository.api.RepositoryExportException;
 import org.eclipse.dirigible.repository.api.RepositoryImportException;
 import org.slf4j.Logger;
@@ -58,7 +60,8 @@ public class TransportEndpoint {
     /**
      * Import project in a given path.
      *
-     * @param path the path
+     * @param path the repository path of a folder in one of the caller's own workspaces,
+     *        {@code /users/<caller>/<workspace>[/<folder>]}
      * @param file the file
      * @return the response
      */
@@ -111,10 +114,14 @@ public class TransportEndpoint {
     private ResponseEntity<?> importProject(String path, boolean isPathWorkspace, MultipartFile file) throws IOException {
 
         InputStream is = file.getInputStream();
-        if (isPathWorkspace) {
-            transportService.importProjectInWorkspace(path, is);
-        } else {
-            transportService.importProjectInPath(path, is);
+        try {
+            if (isPathWorkspace) {
+                transportService.importProjectInWorkspace(path, is);
+            } else {
+                transportService.importProjectInPath(path, is);
+            }
+        } catch (RepositoryArchiveRefusedException e) {
+            throw refused(file, e);
         }
         return ResponseEntity.ok()
                              .build();
@@ -146,7 +153,11 @@ public class TransportEndpoint {
             relativePath = UrlFacade.decode(folder, null);
         }
 
-        transportService.importZipToPath(workspace, project, relativePath, file.getBytes(), true);
+        try {
+            transportService.importZipToPath(workspace, project, relativePath, file.getBytes(), true);
+        } catch (RepositoryArchiveRefusedException e) {
+            throw refused(file, e);
+        }
         return ResponseEntity.ok()
                              .build();
     }
@@ -190,7 +201,8 @@ public class TransportEndpoint {
     }
 
     /**
-     * Import snapshot.
+     * Imports a repository snapshot. It writes anywhere in the repository - every user's workspaces,
+     * the registry - so only an administrator may run it.
      *
      * @param file the file
      * @return the response
@@ -198,10 +210,15 @@ public class TransportEndpoint {
      * @throws IOException Signals that an I/O exception has occurred.
      */
     @PostMapping(value = "/snapshot", consumes = "multipart/form-data", produces = "application/json")
+    @RolesAllowed("ADMINISTRATOR")
     public ResponseEntity<?> importSnapshot(@Validated @RequestParam("file") MultipartFile file)
             throws RepositoryImportException, IOException {
 
-        transportService.importSnapshot(file.getBytes());
+        try {
+            transportService.importSnapshot(file.getBytes());
+        } catch (RepositoryArchiveRefusedException e) {
+            throw refused(file, e);
+        }
         return ResponseEntity.ok()
                              .build();
     }
@@ -254,6 +271,19 @@ public class TransportEndpoint {
         transportService.importFileToPath(workspace, project, relativePath + IRepository.SEPARATOR + file.getOriginalFilename(), bytes);
         return ResponseEntity.ok()
                              .build();
+    }
+
+    /**
+     * Answers an archive the import refused for its own content as the caller's error.
+     *
+     * @param file the uploaded file
+     * @param e the refusal
+     * @return the {@code 400 Bad Request} to throw, carrying the refusal's message
+     */
+    private static ResponseStatusException refused(MultipartFile file, RepositoryArchiveRefusedException e) {
+        logger.warn("Import of [{}] refused: {}", LogSanitizer.sanitize(file.getOriginalFilename()), LogSanitizer.sanitize(e.getMessage()),
+                e);
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage(), e);
     }
 
     /**

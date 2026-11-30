@@ -329,7 +329,7 @@ public class Folder implements ICollection {
      * @return the string
      */
     protected String constructPath(String path) {
-        return new RepositoryPath(this.getPath(), path).build();
+        return new RepositoryPath(this.getPath(), WorkspacePaths.relative(path)).build();
     }
 
     /**

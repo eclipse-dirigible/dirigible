@@ -22,6 +22,7 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.Supplier;
 
+import org.eclipse.dirigible.components.base.context.LoginIdentity;
 import org.eclipse.dirigible.components.base.spring.BeanProvider;
 import org.eclipse.dirigible.components.data.store.java.store.JavaEntityStore;
 import org.eclipse.dirigible.sdk.db.ConcurrentWriteException;
@@ -427,6 +428,25 @@ public abstract class JavaRepository<T> {
      */
     public List<T> findAll(Criteria criteria, int limit, int offset) {
         return store().findAll(entityClass, criteria, limit, offset);
+    }
+
+    /**
+     * The record a login maps to through the entity's identity property - the person behind the
+     * personal, partner and owner surfaces. The generated repository stores the identity value in its
+     * {@link LoginIdentity} canonical form (trimmed, lower-cased) whatever case it was typed in, so the
+     * login is brought to that form once and matched exactly.
+     *
+     * @param identityProperty the entity's identity property
+     * @param login the login to resolve
+     * @return the identity record, or empty when the login is blank or maps to no record
+     */
+    public Optional<T> findByIdentity(String identityProperty, String login) {
+        if (login == null || login.isBlank()) {
+            return Optional.empty();
+        }
+        return findAll(Criteria.create()
+                               .eq(identityProperty, LoginIdentity.canonical(login))).stream()
+                                                                                     .findFirst();
     }
 
     /**

@@ -747,12 +747,6 @@
       "saveFailed": "Could not save the record.",
       "deleteFailed": "Could not delete the record.",
       "deleteConfirm": "Delete {{name}} {{id}}?"
-    },
-    "taskForm": {
-      "submitted": "Task submitted",
-      "completed": "The task was completed ({{action}}).",
-      "submitFailed": "Could not submit the task.",
-      "submitFailedTitle": "Submit failed"
     }
   }
 }

@@ -182,6 +182,10 @@ class GeneratesWhenGuardTest {
 
         assertEquals(true, e.get("hasWhenGuard"));
         assertEquals("Activate the template first", e.get("whenMessage"));
+        // The refusal is read from the model catalog, where the .model writes the sentence (#8775).
+        assertTrue(String.valueOf(e.get("whenMessageKey"))
+                         .endsWith(".checks.invoiceFromTemplateWhenRefused"),
+                String.valueOf(e.get("whenMessageKey")));
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> terms = (List<Map<String, Object>>) e.get("whenGuardTerms");
         assertEquals(2, terms.size());

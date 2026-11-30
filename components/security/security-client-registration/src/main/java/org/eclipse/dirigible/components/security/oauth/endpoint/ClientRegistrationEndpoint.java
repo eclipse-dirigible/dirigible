@@ -115,7 +115,8 @@ public class ClientRegistrationEndpoint {
     }
 
     /**
-     * Updates the registration.
+     * Updates the registration. The client secret is write-only: no read answers it back, so an update
+     * that omits it keeps the stored one.
      *
      * @param id the id of the registration
      * @param registrationParameter the registration parameter

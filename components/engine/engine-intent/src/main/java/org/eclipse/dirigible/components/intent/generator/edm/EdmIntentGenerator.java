@@ -86,6 +86,7 @@ import org.eclipse.dirigible.components.intent.model.PostIntent;
 import org.eclipse.dirigible.components.intent.model.PostingIntent;
 import org.eclipse.dirigible.components.intent.model.RelatedIntent;
 import org.eclipse.dirigible.components.intent.model.RelationIntent;
+import org.eclipse.dirigible.components.intent.model.ReversalRefusalIntent;
 import org.eclipse.dirigible.components.intent.model.ShareIntent;
 import org.eclipse.dirigible.components.intent.model.RollupIntent;
 import org.eclipse.dirigible.components.intent.model.SettlementIntent;
@@ -650,6 +651,15 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                     continue;
                 }
                 Map<String, Object> property = propertyMap(name, field);
+                // The identity is stored in its LoginIdentity canonical form - trimmed and lower-cased -
+                // by the repository's normalize, the one writer of every write path, so the login,
+                // brought to the same form, is matched exactly, and a plain unique key refuses the
+                // same address typed in another case.
+                if (field.getName()
+                         .equals(entity.getIdentity())) {
+                    property.put("normalizeTrim", "true");
+                    property.put("normalizeCase", "lower");
+                }
                 // A roll-up target is derived whether or not the author wrote readOnly (#8442): the flag
                 // is what keeps it out of a REST create and preserves it on a full-row update, while the
                 // roll-up handler writes it through the targeted updateDerived.
@@ -1113,7 +1123,10 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     /**
      * The authored {@code items: refuse:} sentences of the create-froms, by the key the generated run
      * resolves them under ({@link IntentNaming#generateItemsRefusedKey}) - only for a rule that
-     * refuses, the same condition {@code GlueIntentGenerator} emits the sentence on.
+     * refuses, the same condition {@code GlueIntentGenerator} emits the sentence on - and the authored
+     * {@code refuse:} sentences of the reversals, under
+     * {@link IntentNaming#generateReversalRefusedKey}, and the authored {@code whenMessage:} of a
+     * source guard, under {@link IntentNaming#generateWhenRefusedKey} (#8775).
      */
     private static Map<String, String> buildGenerateRefusals(IntentModel model) {
         Map<String, String> refusals = new LinkedHashMap<>();
@@ -1123,6 +1136,23 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                                                          .isBlank()
                     && items != null && items.hasWhere() && items.hasRefuse()) {
                 refusals.put(IntentNaming.generateItemsRefusedKey(generates.getName()), items.getRefuse());
+            }
+            // The authored refusal of the guard on the source's own values (#8775, the when: of #7992).
+            if (generates.getName() != null && !generates.getName()
+                                                         .isBlank()
+                    && generates.hasWhen() && generates.hasButton()) {
+                refusals.put(IntentNaming.generateWhenRefusedKey(generates.getName()), generates.getWhenMessage());
+            }
+            // A reversal's authored refusals (#8775), each under its position in the refuse: list.
+            if (generates.getName() != null && !generates.getName()
+                                                         .isBlank()
+                    && generates.getReversal() != null) {
+                List<ReversalRefusalIntent> refuse = generates.getReversal()
+                                                              .getRefuse();
+                for (int index = 0; index < refuse.size(); index++) {
+                    refusals.put(IntentNaming.generateReversalRefusedKey(generates.getName(), index), refuse.get(index)
+                                                                                                            .getMessage());
+                }
             }
         }
         return refusals;
@@ -3403,9 +3433,25 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             if ("duplicate".equals(check.getKind())) {
                 // Another record already carrying the same values (#7466) - a warning, never a
                 // refusal: that is `unique:`. Each field is an own field or a to-one (compared by FK).
+                // With a status gate it is the refusal of the move into that status while another row
+                // with the same values holds one of `among` (#7750) - the repository's, like every
+                // other gated check.
                 if (check.getFields() == null || check.getFields()
                                                       .isEmpty()) {
                     continue; // the parser already reported it
+                }
+                if (check.getStatus() != null) {
+                    RelationIntent gate = entityStatusRelation(entity);
+                    if (gate == null || check.getAmong() == null || check.getAmong()
+                                                                         .isEmpty()) {
+                        continue; // the parser already reported it
+                    }
+                    checkMap.put("status", String.valueOf(check.getStatus()));
+                    checkMap.put("statusProperty", IntentNaming.pascalCase(gate.getName()));
+                    checkMap.put("among", check.getAmong()
+                                               .stream()
+                                               .map(String::valueOf)
+                                               .toList());
                 }
                 checkMap.put("fields", check.getFields()
                                             .stream()
