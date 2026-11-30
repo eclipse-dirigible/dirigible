@@ -76,7 +76,7 @@
         <div class="vbox gap-1">
           <span x-h-text.muted class="text-sm" x-text="T('application-core:shell.settings.language', 'Language')"></span>
           <div x-h-select>
-            <input x-h-select-input x-model="language" placeholder="Language" />
+            <input x-h-select-input x-model="language" :placeholder="T('application-core:shell.settings.language', 'Language')" />
             <div x-h-select-content>
               <div x-h-select-list>
                 <template x-for="opt in languageOptions()" :key="opt.value">
@@ -183,7 +183,7 @@
     </div>
     <!-- Print Templates detail: the shared fragment of the printTemplates store (application-core/shell/views/_print-templates.html). -->
     <div x-show="settingsSelected === 'print-templates'" class="size-full overflow-auto" x-html="$store.printTemplates ? $store.printTemplates.markup : ''"></div>
-    <iframe x-show="settingsUrl" :src="settingsUrl" title="Settings"
+    <iframe x-show="settingsUrl" :src="settingsUrl" :title="T('application-core:shell.nav.settings', 'Settings')"
             style="position:absolute; inset:0; width:100%; height:100%; border:0;"></iframe>
   </div>
 </div>

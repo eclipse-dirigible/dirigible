@@ -102,7 +102,7 @@
               <span x-text="T('monitoring:logs.download', 'Download')"></span>
             </a>
             <button x-h-button data-variant="transparent" data-size="icon-sm"
-                    @click="state.selectFile(state.selectedFile)" aria-label="Reload">
+                    @click="state.selectFile(state.selectedFile)" :aria-label="T('monitoring:logs.reload', 'Reload')">
               <svg role="presentation" x-h-lucide data-lucide="refresh-cw"></svg>
             </button>
           </div>

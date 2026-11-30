@@ -95,7 +95,10 @@ class I18nKeyCoverageIT {
             "classpath*:" + DIRIGIBLE + "application/**/*.js", "classpath*:" + DIRIGIBLE + "application/**/*.html",
             "classpath*:" + DIRIGIBLE + "admin/**/*.js", "classpath*:" + DIRIGIBLE + "admin/**/*.html",
             "classpath*:" + DIRIGIBLE + "partner/**/*.js", "classpath*:" + DIRIGIBLE + "partner/**/*.html",
-            "classpath*:" + DIRIGIBLE + "personal/**/*.js", "classpath*:" + DIRIGIBLE + "personal/**/*.html");
+            "classpath*:" + DIRIGIBLE + "personal/**/*.js", "classpath*:" + DIRIGIBLE + "personal/**/*.html",
+            "classpath*:" + DIRIGIBLE + "builder/**/*.js", "classpath*:" + DIRIGIBLE + "builder/**/*.html",
+            "classpath*:" + DIRIGIBLE + "database/**/*.js", "classpath*:" + DIRIGIBLE + "database/**/*.html",
+            "classpath*:" + DIRIGIBLE + "monitoring/**/*.js", "classpath*:" + DIRIGIBLE + "monitoring/**/*.html");
 
     /**
      * A generated page's own key: {@code T('$projectName:${tprefix}.<path>', ...)} with a literal path.
@@ -644,6 +647,22 @@ class I18nKeyCoverageIT {
                                                                                      .asString());
             assertEquals("Валути: 3 от 160 записа нямат превод на български.", context.eval("js", count.formatted(3))
                                                                                       .asString());
+        }
+    }
+
+    /**
+     * The Documents delete confirmation (#8941) reads in the user's language for one item and for
+     * several: one key, whose plural forms the shell catalog carries - evaluated over the real i18next,
+     * whose plural rules decide.
+     */
+    @Test
+    void aDocumentsDeleteInBulgarianPicksItsPluralForm() {
+        String confirm = "T('application-core:shell.documents.deleteConfirm', 'x', { count: %d, name: 'offer.pdf' })";
+        try (Context context = loadI18n("bg", JSON.createObjectNode(), read(resources(I18NEXT).get(0)))) {
+            assertEquals("Да се изтрие ли offer.pdf? Това не може да бъде отменено.", context.eval("js", confirm.formatted(1))
+                                                                                             .asString());
+            assertEquals("Да се изтрият ли 3 елемента? Това не може да бъде отменено.", context.eval("js", confirm.formatted(3))
+                                                                                               .asString());
         }
     }
 

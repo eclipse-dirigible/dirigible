@@ -136,7 +136,7 @@
 
         <!-- Claimed + has a form: render the standalone form inline. -->
         <template x-if="selected && selected.mine && selected.formKey">
-          <iframe :src="formSrc(selected)" title="Task form" class="flex-1" style="width:100%; border:0;"></iframe>
+          <iframe :src="formSrc(selected)" :title="T('application-core:shell.inbox.taskForm', 'Task form')" class="flex-1" style="width:100%; border:0;"></iframe>
         </template>
         <div x-show="selected && selected.mine && !selected.formKey" x-h-text.muted class="p-4" x-text="T('application-core:shell.inbox.noForm', 'This task has no form.')"></div>
       </div>
