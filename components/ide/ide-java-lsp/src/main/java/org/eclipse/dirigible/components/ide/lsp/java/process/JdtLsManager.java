@@ -41,6 +41,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.jar.JarFile;
 import java.util.stream.Stream;
@@ -69,6 +70,8 @@ import java.util.stream.Stream;
 public class JdtLsManager implements DisposableBean, ApplicationRunner, ApplicationListener<JavaCompiledEvent> {
 
     private static final Logger logger = LoggerFactory.getLogger(JdtLsManager.class);
+
+    private static final String PREFER_IPV6_ADDRESSES = "java.net.preferIPv6Addresses";
 
     /** key = "username/workspace" → running instance */
     private final Map<String, JdtLsInstance> instances = new ConcurrentHashMap<>();
@@ -430,6 +433,7 @@ public class JdtLsManager implements DisposableBean, ApplicationRunner, Applicat
         cmd.add("-Dlog.level=ALL");
         cmd.add("-noverify");
         cmd.add("-Xmx" + DirigibleConfig.JAVA_LSP_MAX_HEAP.getStringValue());
+        cmd.addAll(loopbackPreferenceArguments(System.getProperties()));
         cmd.add("-jar");
         cmd.add(launcherJar);
         cmd.add("-configuration");
@@ -442,6 +446,21 @@ public class JdtLsManager implements DisposableBean, ApplicationRunner, Applicat
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    /**
+     * The JVM arguments that make JDT.LS pick the same loopback address as this JVM. The debug adapter
+     * binds {@code InetAddress.getLoopbackAddress()} in JDT.LS and the debugger connects to
+     * {@code InetAddress.getLoopbackAddress()} here; {@code java.net.preferIPv6Addresses} is the
+     * property that decides between {@code 127.0.0.1} and {@code ::1}, and a child process does not
+     * inherit it.
+     *
+     * @param properties this JVM's system properties
+     * @return the arguments, empty when the property is not set
+     */
+    static List<String> loopbackPreferenceArguments(Properties properties) {
+        String preferIpv6 = properties.getProperty(PREFER_IPV6_ADDRESSES);
+        return preferIpv6 == null ? List.of() : List.of("-D" + PREFER_IPV6_ADDRESSES + "=" + preferIpv6);
+    }
 
     private static String instanceKey(String username, String workspace) {
         return username + "/" + workspace;

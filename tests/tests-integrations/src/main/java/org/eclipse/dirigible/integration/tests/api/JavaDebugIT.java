@@ -115,7 +115,7 @@ class JavaDebugIT extends IntegrationTest {
 
         // Step 5 — verify the DAP server is actually listening on that port.
         LOGGER.info("[JavaDebugIT] Connecting to DAP server on port {}", port);
-        try (Socket dap = new Socket("localhost", port)) {
+        try (Socket dap = new Socket(InetAddress.getLoopbackAddress(), port)) {
             assertTrue(dap.isConnected(), "Could not connect to DAP server on port " + port);
         }
         assertNotReachableFromOtherInterfaces(port);
