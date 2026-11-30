@@ -10,6 +10,9 @@
 package org.eclipse.dirigible.components.security.oauth.domain;
 
 import org.eclipse.dirigible.components.base.artefact.Artefact;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
@@ -34,8 +37,12 @@ public class ClientRegistration extends Artefact {
     @Column(name = "CLIENT_REGISTRATION_CLIENT_ID", nullable = false)
     private String clientId;
 
-    /** The OAuth Client Secret. */
+    /**
+     * The OAuth Client Secret. Write-only in the REST API: a stored credential is never answered back
+     * to a reader.
+     */
     @Column(name = "CLIENT_REGISTRATION_CLIENT_SECRET", nullable = false)
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private String clientSecret;
 
     /** The OAuth Redirect URI. */

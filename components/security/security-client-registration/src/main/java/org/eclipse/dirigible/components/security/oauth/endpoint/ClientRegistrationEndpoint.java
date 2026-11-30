@@ -111,7 +111,8 @@ public class ClientRegistrationEndpoint {
     }
 
     /**
-     * Updates the registration.
+     * Updates the registration. The client secret is write-only: no read answers it back, so an update
+     * that omits it keeps the stored one.
      *
      * @param id the id of the registration
      * @param registrationParameter the registration parameter
@@ -125,7 +126,9 @@ public class ClientRegistrationEndpoint {
                                                     .get();
         registration.setName(registrationParameter.getName());
         registration.setClientId(registrationParameter.getClientId());
-        registration.setClientSecret(registrationParameter.getClientSecret());
+        if (registrationParameter.getClientSecret() != null) {
+            registration.setClientSecret(registrationParameter.getClientSecret());
+        }
         registration.setRedirectUri(registrationParameter.getRedirectUri());
         registration.setAuthorizationGrantType(registrationParameter.getAuthorizationGrantType());
         registration.setScope(registrationParameter.getScope());

@@ -9,6 +9,7 @@
  */
 package org.eclipse.dirigible.components.data.sources.domain;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.gson.annotations.Expose;
 import jakarta.persistence.*;
 import org.eclipse.dirigible.components.base.artefact.Artefact;
@@ -48,10 +49,13 @@ public class DataSource extends Artefact {
     @Expose
     private String username;
 
-    /** The password. */
+    /**
+     * The password. Write-only in the REST API: a stored credential is never answered back to a reader.
+     */
     @Column(name = "DS_PASSWORD", columnDefinition = "VARCHAR", nullable = true, length = 255)
     @Expose
     @Encrypted
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private String password;
 
     /** The schema. */

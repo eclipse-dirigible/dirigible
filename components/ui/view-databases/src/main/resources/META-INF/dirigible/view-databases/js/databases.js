@@ -58,6 +58,8 @@ databasesView.controller('DatabaseController', ($scope, $http, Dialogs, ButtonSt
             } else {
                 let database = data.database;
                 database.name = $scope.database.name;
+                // The stored password is never read back; an empty field keeps it.
+                if (!database.password) delete database.password;
                 $http.put('/services/data/sources/' + $scope.database.id, JSON.stringify(database)).then(() => {
                     $scope.listDatabases();
                     Dialogs.triggerEvent('view-db-explorer.refresh');
@@ -89,7 +91,7 @@ databasesView.controller('DatabaseController', ($scope, $http, Dialogs, ButtonSt
                     driver: database.driver,
                     url: database.url,
                     username: database.username,
-                    password: database.password,
+                    password: '',
                     parameters: $scope.joinParameters(database.properties),
                 }
             },
