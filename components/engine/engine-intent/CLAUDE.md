@@ -211,7 +211,10 @@ specification and its website split in mid-2026:
    2026-08-17: a new construct, a changed meaning or a behaviour the generator now decides is a new
    `proposals/NNNN-<slug>.md` (next free number — check for a duplicate, the folder has had them)
    carrying the `Specification text`, its `Anchor` and the `DSL index` row, on a branch
-   `proposal/NNNN-<slug>`, PR body `Closes #<issue>`. **Never edit `versions/`** — a release folds the
+   `proposal/NNNN-<slug>`, PR body `Closes #<issue>` for an issue of the spec repository, and `Refs
+   https://github.com/eclipse-dirigible/dirigible/issues/NNNN` (never `Closes`/`Fixes`) for the platform
+   issue - a cross-repository `Closes` shuts the platform issue when the proposal merges, before the
+   platform PR does (#8775). **Never edit `versions/`** — a release folds the
    accepted proposals into the next version document. A `[proposal]` *issue* there is a bookmark,
    not the deliverable: in October 2026 seven issues (#131-#137) sat as "done" for two weeks, and
    six site pages shipped with no proposal at all, until an audit filed #138-#166 for a month of

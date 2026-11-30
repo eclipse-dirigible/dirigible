@@ -30,7 +30,10 @@ about to do; run each step as a separate, visible tool call; surface the key res
 
 4. **Implement.** Surgical changes traceable to the issue. For a template or generator change, grep
    the sibling templates and the other branches of the same template for the same code shape and fix
-   them all. Write the test that reproduces the defect first when that is feasible.
+   them all. Write the test that reproduces the defect first when that is feasible. Every text a
+   person reads that the change adds is a catalog key in `en-US` and `bg-BG` (`T(...)` in the UI,
+   `CheckMessages` on the server), never an English literal - `conventions.md`, "Every new text a
+   person reads is translatable".
 
 5. **Verify.** In this order, each as its own visible step:
    - `mvn formatter:format` on the changed modules (`-pl <modules> -am`);
@@ -60,7 +63,8 @@ about to do; run each step as a separate, visible tool call; surface the key res
 7a. **Docs, when the change touches the intent DSL** (a key in `IntentParser` / an `*Intent` class, a
    refusal or default the generated application makes, `intent-dsl-features.md`, the assistant
    guide — whatever the issue was titled): open the spec proposal PR in `IntentFile/intent-specification`
-   (`proposals/NNNN-<slug>.md`, `Closes #<issue>`, never `versions/`), the `IntentFile/intentfile.github.io`
+   (`proposals/NNNN-<slug>.md`, never `versions/`; the body says `Refs <platform issue URL>` - never
+   `Closes`/`Fixes` with it, which would close the platform issue when the proposal merges), the `IntentFile/intentfile.github.io`
    page and the `dirigible-io/dirigible-io.github.io` page, per `components/engine/engine-intent/CLAUDE.md`
    "Documentation sync", and add their URLs to the platform PR body. A spec issue alone is not this step.
 
