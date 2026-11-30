@@ -312,6 +312,13 @@ class IntentShareLinkIT extends IntegrationTest {
                    .statusCode(409);
         });
 
+        // A link of another issued document, which has to keep answering through the throttle below.
+        int kept = createInvoice("Kept invoice");
+        awaitCopy(kept);
+        moveTo(kept, ISSUED);
+        String keptToken = createLink(kept);
+        assertOpens(keptToken);
+
         // (11) An address that keeps asking for links that do not answer is throttled - 429 with a
         // Retry-After - well before it could try a meaningful number of tokens.
         boolean throttled = false;
@@ -333,6 +340,16 @@ class IntentShareLinkIT extends IntegrationTest {
             }
         }
         assertTrue(throttled, "repeated misses from one address must be throttled");
+
+        // (12) The throttle is for the misses only: every reader behind one proxy shares its address, so
+        // a link that answers still opens from the throttled address, while the next guess is refused.
+        assertOpens(keptToken);
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(PUBLIC_SHARE + "guess-after-a-hit")
+                                                 .then()
+                                                 .statusCode(429)
+                                                 .header("Retry-After", notNullValue()),
+                HOST);
     }
 
     private void assertOpens(String token) {

@@ -213,14 +213,15 @@ public enum DirigibleConfig {
                                                                                             .tenant(16)),
 
     /**
-     * How many requests a minute the public share route answers per remote address, and per link - the
-     * rest are answered 429 until the minute ends.
+     * How many requests a minute the public share route answers per link - the rest are answered 429
+     * until the minute ends.
      */
     DOCUMENTS_SHARE_RATE_LIMIT_PER_MINUTE("DIRIGIBLE_DOCUMENTS_SHARE_RATE_LIMIT_PER_MINUTE", "60"),
 
     /**
      * How many unknown, expired or revoked links one remote address may ask the public share route for
-     * within ten minutes before it is answered 429 for the rest of them.
+     * within ten minutes before every further one is answered 429 for the rest of them. A link that
+     * answers is served whatever the address has missed.
      */
     DOCUMENTS_SHARE_MISS_LIMIT("DIRIGIBLE_DOCUMENTS_SHARE_MISS_LIMIT", "10"),
 
