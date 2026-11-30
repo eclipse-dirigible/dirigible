@@ -10,42 +10,41 @@
 package org.eclipse.dirigible.components.base.context;
 
 import java.util.Locale;
+import java.util.Set;
 
 /**
- * The one rule by which a stored identity value - the field an application maps its people to the
- * login with, typically an e-mail address or a username typed in by whoever registered the person -
- * names a login: equal once surrounding spaces are dropped and letter case is folded. Such a value
- * is case-insensitive by nature, and a comparison letter for letter both hides a person's own
- * records from them and lets a separation rule (an owner kept off their own approval) silently not
- * apply.
- *
- * <p>
- * The database side of the same rule is {@code upper(trim(column)) = upper(trim(:value))}, which is
- * what {@link #canonical(String)} computes in Java, so a lookup and an in-memory comparison agree.
+ * The form in which an application's identity value - the field it maps its people to the login
+ * with, typically an e-mail address - is stored and compared: trimmed and lower-cased. The
+ * generated repository stores the identity field in this form whatever case it was typed in, and
+ * every place that maps a login to it (the personal, partner and owner lookups, a
+ * {@code separateFrom: personal} refusal, a task assigned to the record's owner) brings the login
+ * to the same form once and then compares exactly.
  */
 public final class LoginIdentity {
 
     private LoginIdentity() {}
 
     /**
-     * Whether the stored identity value names the given login.
-     *
-     * @param identity the stored identity value
-     * @param login the login (user name) to compare it with
-     * @return true when both are present and equal under the rule; false when either is null
-     */
-    public static boolean matches(String identity, String login) {
-        return identity != null && login != null && canonical(identity).equals(canonical(login));
-    }
-
-    /**
-     * The form two identity values are compared in: trimmed and upper-cased in the root locale.
+     * The canonical form of an identity value or login.
      *
      * @param value an identity value or login, not null
-     * @return its canonical form
+     * @return the value trimmed and lower-cased in the root locale
      */
     public static String canonical(String value) {
         return value.trim()
-                    .toUpperCase(Locale.ROOT);
+                    .toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * The assignees a task addressed to the given login may carry: the login as signed in (what a claim
+     * records) and its canonical form (what an assignment to a record's owner records, from the stored
+     * identity value).
+     *
+     * @param login the login, not null
+     * @return one or two values, compared exactly
+     */
+    public static Set<String> assigneesOf(String login) {
+        String canonical = canonical(login);
+        return canonical.equals(login) ? Set.of(login) : Set.of(login, canonical);
     }
 }

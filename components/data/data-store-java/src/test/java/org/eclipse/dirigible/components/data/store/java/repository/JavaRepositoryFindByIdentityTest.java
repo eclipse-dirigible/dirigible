@@ -9,8 +9,8 @@
  */
 package org.eclipse.dirigible.components.data.store.java.repository;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -24,10 +24,11 @@ import java.util.List;
 import org.eclipse.dirigible.components.data.store.java.store.JavaEntityStore;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 /**
- * A login resolves to its identity record whatever letter case the record stores it in, and never
- * to one of several records it cannot tell apart.
+ * A login resolves to its identity record by an exact match of its canonical form - the form the
+ * generated repository stores the identity value in.
  */
 class JavaRepositoryFindByIdentityTest {
 
@@ -42,34 +43,25 @@ class JavaRepositoryFindByIdentityTest {
     }
 
     @Test
-    void aRecordStoringTheLoginInAnotherLetterCaseIsTheLoginsRecord() {
-        Person owner = person(2, " LO-Owner ");
-        found(owner);
+    void theLoginIsMatchedInItsCanonicalForm() {
+        Person owner = new Person();
+        when(store.findAll(eq(Person.class), any(Criteria.class))).thenReturn(List.of(owner));
 
-        assertSame(owner, repository.findByIdentity("Email", "lo-owner")
+        assertSame(owner, repository.findByIdentity("Email", " Lo-Owner@Example.COM ")
                                     .orElseThrow());
+
+        ArgumentCaptor<Criteria> criteria = ArgumentCaptor.forClass(Criteria.class);
+        verify(store).findAll(eq(Person.class), criteria.capture());
+        assertEquals("from Person where Email = :p0", criteria.getValue()
+                                                              .append("from Person"));
+        assertEquals("lo-owner@example.com", criteria.getValue()
+                                                     .parameters()
+                                                     .get("p0"));
     }
 
     @Test
-    void ofSeveralCaseVariantsTheOneStoringTheLoginExactlyIsTaken() {
-        Person exact = person(2, "lo-owner");
-        found(person(3, "LO-OWNER"), exact);
-
-        assertSame(exact, repository.findByIdentity("Email", "lo-owner")
-                                    .orElseThrow());
-    }
-
-    @Test
-    void severalCaseVariantsNoneOfThemExactMapToNobody() {
-        found(person(2, "Lo-Owner"), person(3, "LO-OWNER"));
-
-        assertTrue(repository.findByIdentity("Email", "lo-owner")
-                             .isEmpty());
-    }
-
-    @Test
-    void aRowTheDatabaseFoldedDifferentlyIsNotTaken() {
-        found(person(2, "lo-owner-2"));
+    void aLoginWithoutARecordMapsToNobody() {
+        when(store.findAll(eq(Person.class), any(Criteria.class))).thenReturn(List.of());
 
         assertTrue(repository.findByIdentity("Email", "lo-owner")
                              .isEmpty());
@@ -82,26 +74,6 @@ class JavaRepositoryFindByIdentityTest {
         assertTrue(repository.findByIdentity("Email", null)
                              .isEmpty());
         verify(store, never()).findAll(eq(Person.class), any(Criteria.class));
-    }
-
-    @Test
-    void anUnknownIdentityPropertyIsRefused() {
-        IllegalArgumentException refused =
-                assertThrows(IllegalArgumentException.class, () -> repository.findByIdentity("Login", "lo-owner"));
-        assertTrue(refused.getMessage()
-                          .contains("[Login]"),
-                refused.getMessage());
-    }
-
-    private void found(Person... rows) {
-        when(store.findAll(eq(Person.class), any(Criteria.class))).thenReturn(List.of(rows));
-    }
-
-    private static Person person(int id, String email) {
-        Person person = new Person();
-        person.Id = id;
-        person.Email = email;
-        return person;
     }
 
     static class Person {

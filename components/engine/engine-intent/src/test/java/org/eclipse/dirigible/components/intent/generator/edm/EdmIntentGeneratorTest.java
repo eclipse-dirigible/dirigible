@@ -85,12 +85,12 @@ class EdmIntentGeneratorTest {
     }
 
     /**
-     * A unique {@code identity:} field is a key in any letter case: the identity is matched to the
-     * login ignoring case, so two records differing only in case would name one login. A non-unique
-     * identity gets no key.
+     * An {@code identity:} field is stored trimmed and lower-cased - the form the login is compared in
+     * - through the repository's normalize, so its plain unique key refuses the same address typed in
+     * another case. A transform that leaves another form is refused.
      */
     @Test
-    void aUniqueIdentityIsAKeyInAnyLetterCase() {
+    void anIdentityIsStoredTrimmedAndLowerCased() {
         String yaml = """
                 name: staff
                 entities:
@@ -107,10 +107,22 @@ class EdmIntentGeneratorTest {
                       - { name: email, type: string, length: 100 }
                 """;
         List<Map<String, Object>> entities = entities(EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml), "staff"));
-        Map<String, Object> employee = entityByName(entities, "Employee");
-        assertEquals("true", propertyByName(employee, "Email").get("dataUniqueIgnoreCase"));
-        assertNull(propertyByName(employee, "Code").get("dataUniqueIgnoreCase"));
-        assertNull(propertyByName(entityByName(entities, "Contact"), "Email").get("dataUniqueIgnoreCase"));
+        Map<String, Object> email = propertyByName(entityByName(entities, "Employee"), "Email");
+        assertEquals("true", email.get("dataUnique"));
+        assertNull(email.get("dataUniqueIgnoreCase"));
+        assertEquals("true", email.get("normalizeTrim"));
+        assertEquals("lower", email.get("normalizeCase"));
+        assertNull(propertyByName(entityByName(entities, "Employee"), "Code").get("normalizeCase"));
+        assertEquals("lower", propertyByName(entityByName(entities, "Contact"), "Email").get("normalizeCase"));
+
+        IntentValidationException upper = assertThrows(IntentValidationException.class,
+                () -> IntentParser.parse(yaml.replace("{ name: email, type: string, length: 100 }",
+                        "{ name: email, type: string, length: 100, normalize: upper }")));
+        assertTrue(upper.getIssues()
+                        .contains("entity [Contact] identity [email] is stored trimmed and lower-cased to match the login"
+                                + " - its normalize may not list upper or strip"),
+                upper.getIssues()
+                     .toString());
     }
 
     /**

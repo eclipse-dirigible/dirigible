@@ -61,8 +61,8 @@ class IntentSeparateFromPersonalIT extends IntegrationTest {
     /** Another member of the approving group. */
     private static final String APPROVER = "leave-approver";
     /**
-     * A manager whose employee record stores the e-mail in another letter case than the login: the
-     * identity is the same person, so the separation applies to them as well.
+     * A manager whose address the clerk types in capitals: the identity is stored lower-cased, so it is
+     * the same person as the login, and the separation and the personal assignment apply to them.
      */
     private static final String CASED_OWNER = "leave-cased-owner";
     /** Files requests on the employees' behalf, approves none. */
@@ -90,6 +90,7 @@ class IntentSeparateFromPersonalIT extends IntegrationTest {
                 trigger: { onCreate: LeaveRequest }
                 steps:
                   - { name: approve, kind: userTask, args: { assignee: manager, form: ApproveLeave, separateFrom: personal } }
+                  - { name: acknowledge, kind: userTask, args: { assignee: personal } }
 
             forms:
               - { name: ApproveLeave, forEntity: LeaveRequest, fields: [days], actions: [approve] }
@@ -128,13 +129,15 @@ class IntentSeparateFromPersonalIT extends IntegrationTest {
         int onBehalf = createLeave(CLERK, employee);
         assertOwnerKeptOffAndAnotherManagerApproves(taskFor(onBehalf));
 
-        // An owner whose employee record stores the address in another letter case than the login is
-        // the same person: the clerk types it in capitals, the login is in lower case.
+        // The clerk types the owner's address in capitals: the identity is stored trimmed and
+        // lower-cased, the form the login is compared in.
         securityUtil.createUserInDefaultTenant(CASED_OWNER, PASSWORD, "Manager");
-        int casedEmployee = createEmployee(CASED_OWNER.toUpperCase(Locale.ROOT));
+        AtomicReference<String> stored = new AtomicReference<>();
+        int casedEmployee = create(CLERK, EMPLOYEES, "{\"Email\":\" " + CASED_OWNER.toUpperCase(Locale.ROOT) + " \"}", stored);
+        assertEquals(CASED_OWNER, stored.get());
 
-        // The identity is unique in any letter case: the same address typed differently is refused, so
-        // the login cannot end up mapped to two employees.
+        // So the same address typed in another case is the same key and is refused: the login cannot
+        // end up mapped to two employees.
         restAssuredExecutor.execute(() -> given().contentType("application/json")
                                                  .body("{\"Email\":\"" + CASED_OWNER + "\"}")
                                                  .when()
@@ -145,7 +148,7 @@ class IntentSeparateFromPersonalIT extends IntegrationTest {
 
         int casedRequest = createLeave(CLERK, casedEmployee);
 
-        // The same rule maps the login to its records: the owner's personal list shows the request.
+        // The login maps to its records: the owner's personal list shows the request...
         restAssuredExecutor.execute(() -> given().when()
                                                  .get(MY_LEAVES)
                                                  .then()
@@ -153,7 +156,29 @@ class IntentSeparateFromPersonalIT extends IntegrationTest {
                                                  .body("Id", hasItem(casedRequest)),
                 "localhost", CASED_OWNER, PASSWORD);
 
+        // ...the owner is kept off its approval...
         assertOwnerKeptOffAndAnotherManagerApproves(taskFor(casedRequest), CASED_OWNER);
+
+        // ...and the task assigned to the owner personally reaches their Inbox and is theirs to complete.
+        String acknowledge = acknowledgeFor(casedRequest);
+        restAssuredExecutor.execute(() -> act(acknowledge, "{\"action\":\"COMPLETE\"}").then()
+                                                                                       .statusCode(200),
+                "localhost", CASED_OWNER, PASSWORD);
+    }
+
+    /** The owner's open Acknowledge task of this request's instance, as their own Inbox lists it. */
+    private String acknowledgeFor(int leave) {
+        String match = "find { it.processInstanceBusinessKey == '" + leave + "' && it.name == 'Acknowledge' }";
+        AtomicReference<String> task = new AtomicReference<>();
+        restAssuredExecutor.execute(() -> task.set(given().when()
+                                                          .get(TASKS + "?type=assignee")
+                                                          .then()
+                                                          .statusCode(200)
+                                                          .body(match, notNullValue())
+                                                          .extract()
+                                                          .path(match + ".id")),
+                CASED_OWNER, PASSWORD, TIMEOUT_SECONDS);
+        return task.get();
     }
 
     private void assertOwnerKeptOffAndAnotherManagerApproves(String approve) {
@@ -185,16 +210,21 @@ class IntentSeparateFromPersonalIT extends IntegrationTest {
     }
 
     private int create(String user, String url, String body) {
+        return create(user, url, body, new AtomicReference<>());
+    }
+
+    private int create(String user, String url, String body, AtomicReference<String> storedEmail) {
         AtomicInteger id = new AtomicInteger();
-        restAssuredExecutor.execute(() -> id.set(given().contentType("application/json")
-                                                        .body(body)
-                                                        .when()
-                                                        .post(url)
-                                                        .then()
-                                                        .statusCode(200)
-                                                        .extract()
-                                                        .path("Id")),
-                user, PASSWORD, TIMEOUT_SECONDS);
+        restAssuredExecutor.execute(() -> {
+            Response created = given().contentType("application/json")
+                                      .body(body)
+                                      .when()
+                                      .post(url);
+            created.then()
+                   .statusCode(200);
+            id.set(created.path("Id"));
+            storedEmail.set(created.path("Email"));
+        }, user, PASSWORD, TIMEOUT_SECONDS);
         return id.get();
     }
 
