@@ -14,14 +14,12 @@ import java.util.List;
 import java.util.Set;
 
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
-import org.eclipse.dirigible.components.base.tenant.DefaultTenant;
 import org.eclipse.dirigible.components.base.tenant.TenantSuspensionParticipant;
 import org.eclipse.dirigible.components.tenants.domain.Tenant;
 import org.eclipse.dirigible.components.tenants.domain.TenantStatus;
 import org.eclipse.dirigible.components.tenants.service.TenantService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -73,8 +71,8 @@ class TenantSuspensionService {
     /** Every participant, in the order they suspend. */
     private final List<TenantSuspensionParticipant> participants;
 
-    /** The default tenant's id - the one tenant that can never be suspended. */
-    private final String defaultTenantId;
+    /** Keeps the default tenant out of this API: it can never be suspended. */
+    private final DefaultTenantGuard defaultTenantGuard;
 
     /**
      * Instantiates a new tenant suspension service.
@@ -82,32 +80,16 @@ class TenantSuspensionService {
      * @param tenantService the tenant service
      * @param registrationService renders the tenant
      * @param participants every suspension participant
-     * @param defaultTenant the default tenant
-     */
-    @Autowired
-    TenantSuspensionService(TenantService tenantService, TenantRegistrationService registrationService,
-            List<TenantSuspensionParticipant> participants,
-            @DefaultTenant org.eclipse.dirigible.components.base.tenant.Tenant defaultTenant) {
-        this(tenantService, registrationService, participants, defaultTenant.getId());
-    }
-
-    /**
-     * Instantiates a new tenant suspension service with a given default tenant id - the seam the tests
-     * use.
-     *
-     * @param tenantService the tenant service
-     * @param registrationService renders the tenant
-     * @param participants every suspension participant
-     * @param defaultTenantId the default tenant's id
+     * @param defaultTenantGuard keeps the default tenant out of this API
      */
     TenantSuspensionService(TenantService tenantService, TenantRegistrationService registrationService,
-            List<TenantSuspensionParticipant> participants, String defaultTenantId) {
+            List<TenantSuspensionParticipant> participants, DefaultTenantGuard defaultTenantGuard) {
         this.tenantService = tenantService;
         this.registrationService = registrationService;
         this.participants = participants.stream()
                                         .sorted(Comparator.comparingInt(TenantSuspensionParticipant::order))
                                         .toList();
-        this.defaultTenantId = defaultTenantId;
+        this.defaultTenantGuard = defaultTenantGuard;
     }
 
     /**
@@ -122,9 +104,7 @@ class TenantSuspensionService {
         if (!TenantIds.isValid(tenantId)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, TenantIds.invalidMessage(tenantId));
         }
-        if (defaultTenantId.equals(tenantId)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The default tenant [" + tenantId + "] can never be suspended");
-        }
+        defaultTenantGuard.rejectDefaultTenant(tenantId, "be suspended");
         if (requested == null || !REQUESTABLE.contains(requested)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid status [" + requested + "]. A tenant is suspended with ["
                     + TenantStatus.SUSPENDED + "] and resumed with [" + TenantStatus.PROVISIONED + "].");
