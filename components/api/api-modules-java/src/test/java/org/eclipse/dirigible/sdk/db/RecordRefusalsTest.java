@@ -12,6 +12,7 @@ package org.eclipse.dirigible.sdk.db;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+import java.time.LocalDate;
 import java.util.Map;
 
 import org.eclipse.dirigible.sdk.db.GenerateRefusals.Label;
@@ -77,6 +78,19 @@ class RecordRefusalsTest {
 
         assertEquals("Фактурата не може от Чернова в Платена", refusal.getMessage());
         assertEquals("Status", refusal.getField());
+    }
+
+    @Test
+    void anOverlappingPeriodNamesTheRegisterTheOtherRowAndBothWindows() {
+        ValidationException refusal = RecordRefusals.refusal(null, CATALOGS, CATALOG, RecordRefusals.PERIOD_OVERLAP_KEY,
+                RecordRefusals.PERIOD_OVERLAP_TEXT, "StartDate", "period", new Label("Fiscal Period", null), "start",
+                LocalDate.of(2026, 3, 15), "end", LocalDate.of(2026, 4, 15), "other", "March 2026", "otherStart", LocalDate.of(2026, 3, 1),
+                "otherEnd", LocalDate.of(2026, 3, 31));
+
+        assertEquals("The Fiscal Period 2026-03-15 - 2026-04-15 overlaps Fiscal Period March 2026 (2026-03-01 - 2026-03-31)"
+                + " - a date can fall in only one Fiscal Period", refusal.getMessage());
+        assertEquals(CATALOG + ".checks.periodOverlap", refusal.getMessageKey());
+        assertEquals("StartDate", refusal.getField());
     }
 
     @Test
