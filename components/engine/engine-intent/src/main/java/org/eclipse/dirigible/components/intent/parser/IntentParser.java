@@ -5898,6 +5898,7 @@ public final class IntentParser {
                 Set<String> checkIds = new java.util.HashSet<>();
                 for (CheckIntent check : entity.getChecks()) {
                     validateCheck(entity, check, byName, model.getEntities(), model.getAggregates(), usesAliases, issues);
+                    validateSeverity(entity, check, model.getGenerates(), issues);
                     String checkSubject =
                             "entity [" + entity.getName() + "] check [" + (check.getKind() == null ? "?" : check.getKind()) + "]";
                     validateCheckId(checkSubject, check, checkIds, issues);
@@ -7845,7 +7846,6 @@ public final class IntentParser {
             Set<String> usesAliases, List<String> issues) {
         String subject = "entity [" + entity.getName() + "] check [" + (check.getKind() == null ? "?" : check.getKind()) + "]";
         String kind = check.getKind();
-        validateSeverity(check, subject, issues);
         validateVerbs(check, subject, issues);
         // A message may name the record's values (#8665): each {field} / {Relation.field} must resolve.
         for (String placeholder : CheckMessageParams.placeholders(check.getMessage())) {
@@ -8031,11 +8031,17 @@ public final class IntentParser {
     /**
      * {@code severity:} (#7466) is {@code error} (the default, a refusal) or {@code warn} (the soft
      * tier: the person writing is told and confirms). A warning is asked of a PERSON, so it lives where
-     * a person writes - the generated controllers - which is why only the ungated row-level kinds take
-     * it: a gated check fires inside a workflow transition, where there is nobody to answer a prompt,
-     * and a guard already has its own soft outcomes ({@code task}, {@code reject}).
+     * a person writes - the generated controllers - which is why only the row-level kinds take it: a
+     * gated check fires inside a workflow transition, where there is nobody to answer a prompt, and a
+     * guard already has its own soft outcomes ({@code task}, {@code reject}).
+     *
+     * <p>
+     * The one gated warning (#9050) is the one whose status a create-from BUTTON writes: a
+     * {@code generates:} action of this model, from this entity, whose {@code sourceStatus} is the
+     * gate. A person clicks that button, so its endpoint asks the question before it creates anything.
      */
-    private static void validateSeverity(CheckIntent check, String subject, List<String> issues) {
+    private static void validateSeverity(EntityIntent entity, CheckIntent check, List<GeneratesIntent> generates, List<String> issues) {
+        String subject = "entity [" + entity.getName() + "] check [" + (check.getKind() == null ? "?" : check.getKind()) + "]";
         String severity = check.getSeverity();
         if (severity == null) {
             return;
@@ -8068,9 +8074,44 @@ public final class IntentParser {
                 issues.add(subject + " cannot carry `severity: warn` - only the row-level kinds compare, requiredWhen, forbidWhen,"
                         + " exactlyOne and agree (and duplicate, itemsCompare) are warnings a person can confirm");
             } else if (check.getStatus() != null) {
-                issues.add(subject + " carries both `severity: warn` and a `status` gate - a gated check runs inside the workflow"
-                        + " transition, where there is nobody to confirm a warning; drop the gate or the severity");
+                validateGatedWarning(entity, check, generates, subject, issues);
             }
+        }
+    }
+
+    /** The kinds a gated warning (#9050) may be: the ones read off the record alone, and gateable. */
+    private static final Set<String> GATED_WARNABLE_KINDS = Set.of("compare", "requiredWhen", "forbidWhen");
+
+    /**
+     * A {@code severity: warn} check carrying a {@code status} gate (#9050) is asked on the click of
+     * the create-from button that moves the record into that status, so one must exist: a
+     * {@code generates:} entry of this model with this entity as its {@code from}, the gate as its
+     * {@code sourceStatus}, and a button. Any other writer of the status - a transition, a process
+     * step, an event-driven create-from - has nobody to ask.
+     */
+    private static void validateGatedWarning(EntityIntent entity, CheckIntent check, List<GeneratesIntent> generates, String subject,
+            List<String> issues) {
+        if (!GATED_WARNABLE_KINDS.contains(check.getKind())) {
+            issues.add(subject + " carries both `severity: warn` and a `status` gate - only compare, requiredWhen and forbidWhen are"
+                    + " warnings a create-from button can ask at the status it writes; drop the gate or the severity");
+            return;
+        }
+        if (ResolvePathSupport.isPath(check.getThan())) {
+            issues.add(subject + " carries `severity: warn` and compares with [" + check.getThan() + "], a value of another record -"
+                    + " a warning compares the record's own fields or a literal; drop the severity");
+            return;
+        }
+        boolean asked = generates != null && generates.stream()
+                                                      .anyMatch(g -> !g.isCrossModelSource() && entity.getName()
+                                                                                                      .equals(g.getFrom())
+                                                              && check.getStatus()
+                                                                      .equals(g.getSourceStatus())
+                                                              && g.hasButton());
+        if (!asked) {
+            issues.add(subject + " carries both `severity: warn` and a `status` gate no create-from button writes - a gated warning"
+                    + " is asked on the click of a `generates:` action from [" + entity.getName() + "] whose `sourceStatus` is ["
+                    + check.getStatus() + "]; anywhere else a gated check runs inside the workflow transition, where there is nobody"
+                    + " to confirm a warning; drop the gate or the severity");
         }
     }
 

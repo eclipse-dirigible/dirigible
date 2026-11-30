@@ -389,6 +389,7 @@ final class ModelParameterProcessor {
         List<Object> forbidWhenGuards = new ArrayList<>();
         List<Object> deleteChecks = new ArrayList<>();
         List<Object> warningChecks = new ArrayList<>();
+        List<Object> gatedWarningChecks = new ArrayList<>();
         int index = -1;
         for (Map<String, Object> check : checks) {
             index++;
@@ -403,7 +404,9 @@ final class ModelParameterProcessor {
                 // nothing, so it reaches neither validate(), nor the delete verb, nor the transition.
                 String code = str(check, "code");
                 check.put("codeJavaLiteral", JavaLiterals.escape(code == null ? str(entity, "name") + "." + kind : code));
-                warningChecks.add(check);
+                // A gated one (#9050) is asked only by the create-from button that writes its status,
+                // never on a save - the controllers do not see it.
+                (str(check, "status") == null || str(check, "status").isEmpty() ? warningChecks : gatedWarningChecks).add(check);
             } else if ("exactlyOne".equals(kind) || "agree".equals(kind)) {
                 // Both hold from the first save and take no gate: one relates the row's own fields, the
                 // other the two records a junction row links (#7409).
@@ -473,6 +476,7 @@ final class ModelParameterProcessor {
         entity.put("forbidWhenGuards", forbidWhenGuards);
         entity.put("deleteChecks", deleteChecks);
         entity.put("warningChecks", warningChecks);
+        entity.put("gatedWarningChecks", gatedWarningChecks);
     }
 
     /**

@@ -1457,6 +1457,10 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                                                               .isEmpty());
             e.put("guardStatuses", guard == null ? "" : guard.statuses());
             putWhenGuard(g, e, source, byName);
+            // The source's warnings gated on the status this button writes (#9050): the click asks them
+            // before anything is created. Only a local source - another model's repository is the
+            // owner's to generate - and only a button, an event-driven run having nobody to ask.
+            e.put("hasSourceWarnings", guard != null && hasGatedSourceWarning(g, source));
             e.put("sourceStatusProperty", sourceStatusProperty);
             e.put("sourceStatusValue",
                     g.getSourceStatus() == null || sourceStatusProperty.isEmpty() ? "" : String.valueOf(g.getSourceStatus()));
@@ -1716,6 +1720,23 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         }
         return model.getName() == null || model.getName()
                                                .isBlank() ? "intent" : model.getName();
+    }
+
+    /**
+     * Whether the source declares a warning gated on the status this create-from's button writes
+     * (#9050) - the warnings its click asks before it creates anything.
+     */
+    private static boolean hasGatedSourceWarning(GeneratesIntent g, EntityIntent source) {
+        if (!g.hasButton() || g.getSourceStatus() == null || source == null || source.getChecks() == null) {
+            return false;
+        }
+        for (org.eclipse.dirigible.components.intent.model.CheckIntent check : source.getChecks()) {
+            if (check.isWarning() && g.getSourceStatus()
+                                      .equals(check.getStatus())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

@@ -883,7 +883,9 @@ public final class CheckSupport {
         if (check.getStatus() != null) {
             return check.getStatus();
         }
-        if (!"requiredWhen".equals(check.getKind()) || systemTargets == null || systemTargets.isEmpty()) {
+        // A warning takes no implied gate (#9050): it refuses nothing a system writer would bypass, and
+        // gated it would be asked only where a create-from button writes that status.
+        if (check.isWarning() || !"requiredWhen".equals(check.getKind()) || systemTargets == null || systemTargets.isEmpty()) {
             return null;
         }
         RelationIntent status = IntentEntities.entityStatusRelation(entity);
