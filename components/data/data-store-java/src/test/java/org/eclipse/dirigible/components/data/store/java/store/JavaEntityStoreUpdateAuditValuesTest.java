@@ -18,6 +18,7 @@ import static org.mockito.Mockito.when;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import java.util.Optional;
 
@@ -56,7 +57,9 @@ class JavaEntityStoreUpdateAuditValuesTest {
 
     @Test
     void stampsTheUpdateAuditPropertiesWithTheActingUser() {
-        Instant before = Instant.now();
+        // the stamp is taken at the microsecond the column keeps, so compare at that precision
+        Instant before = Instant.now()
+                                .truncatedTo(ChronoUnit.MICROS);
         Map<String, Object> values;
         try (OriginatingUser.Binding approver = OriginatingUser.bind("approver")) {
             values = store.updateAuditValues(Audited.class);
