@@ -59,6 +59,12 @@ window.javaLspDiagnosticsChanged = () => {
     javaProblemsChangedTimer = setTimeout(() => layoutHub.triggerEvent('java.problems.changed'), 300);
 };
 
+// The Java LSP client calls this when the server closes its session with a reason: the language server
+// was refused or failed, and the editor goes on with basic support only.
+window.javaLspUnavailable = (reason) => {
+    statusBarHub.showError(`Java language support is unavailable: ${reason}`);
+};
+
 // Persists a Java cross-file rename computed by the LSP client: writes the edited files (CSRF-guarded),
 // performs any file rename the refactor implies (a public type renames its own .java file), switches the
 // current tab when the file being edited is the one renamed, and asks other open editors to reload.
