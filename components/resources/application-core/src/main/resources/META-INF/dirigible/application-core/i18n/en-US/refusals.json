@@ -1,0 +1,9 @@
+{
+  "refusals": {
+    "request": {
+      "invalidValue": "The value entered is not valid.",
+      "wholeNumber": "Enter a whole number.",
+      "unreadable": "The request could not be read."
+    }
+  }
+}

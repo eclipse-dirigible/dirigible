@@ -16,8 +16,9 @@ const reportHttp = {
   // controller rejected) is quoted, anything else keeps the neutral fallback (#7151, #7263).
   async failure(r) {
     const text = await r.text().catch(() => '');
-    let reason = text;
-    try { const j = JSON.parse(text); reason = j.errorMessage || j.message || text; } catch (_) { /* non-JSON */ }
+    let reason = '';
+    // The body's one sentence, read as every client reads it (#8856); a non-JSON body carries none.
+    try { reason = App.services.apiErrors.messageOf(JSON.parse(text)); } catch (_) { /* non-JSON */ }
     const err = new Error('HTTP ' + r.status);
     err.httpStatus = r.status;
     err.errorMessage = reason;

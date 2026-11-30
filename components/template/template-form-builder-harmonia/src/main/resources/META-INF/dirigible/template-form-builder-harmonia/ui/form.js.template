@@ -56,8 +56,9 @@ const harmoniaHttp = {
     });
     if (!r.ok) {
       const text = await r.text().catch(() => '');
-      let message = text;
-      try { const j = JSON.parse(text); message = j.errorMessage || j.message || text; } catch (_) { /* non-JSON */ }
+      let message = '';
+      // The body's one sentence, read as every client reads it (#8856); a non-JSON body carries none.
+      try { message = App.services.apiErrors.messageOf(JSON.parse(text)); } catch (_) { /* non-JSON */ }
       const err = new Error(message || (r.status + ' ' + r.statusText));
       err.httpStatus = r.status;
       // The shape App.services.apiErrors reads: the page shows the server's text only through its

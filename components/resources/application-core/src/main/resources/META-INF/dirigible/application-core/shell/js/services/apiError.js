@@ -97,6 +97,23 @@
     },
 
     /**
+     * The sentence an error body carries - the ONE field every client reads (dirigible #8856): the
+     * body's `message`, which the server translated into the request's language. Two older shapes
+     * are read only when the body has no `message` at all: `errorMessage`, and `error`, in which an
+     * application generated before #8850 answers a transition or a generate refusal (elsewhere
+     * `error` is the HTTP reason phrase). A body that is not JSON has no sentence - the platform
+     * answers none in plain text.
+     *
+     * Not a gate: the text is shown only through `refusalText`, i.e. for a 400 or a 409.
+     */
+    messageOf(body) {
+      if (!body || typeof body !== 'object') return '';
+      if (typeof body.message === 'string') return body.message;
+      if (typeof body.errorMessage === 'string') return body.errorMessage;
+      return typeof body.error === 'string' ? body.error : '';
+    },
+
+    /**
      * The server's own text when - and only when - the response is a refusal we may quote, else ''.
      *
      * The gate is the whole safety of every caller that shows or reads the server's message: with

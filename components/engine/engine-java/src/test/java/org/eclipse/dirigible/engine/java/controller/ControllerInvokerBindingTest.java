@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import org.eclipse.dirigible.components.base.refusal.RefusalMessages;
 import org.eclipse.dirigible.sdk.http.Body;
 import org.eclipse.dirigible.sdk.http.Controller;
 import org.eclipse.dirigible.sdk.http.Get;
@@ -170,8 +171,9 @@ class ControllerInvokerBindingTest {
     }
 
     /**
-     * #8099: a query or path value that does not parse is refused naming the parameter and the shape it
-     * must have - never with the JDK's {@code NumberFormatException} text ({@code For input string}).
+     * #8099, #8856: a query or path value that does not parse is refused with the platform catalog's
+     * sentence about the parameter it names - never with the JDK's {@code NumberFormatException} text
+     * ({@code For input string}) or the value itself.
      */
     @Test
     void an_unparsable_query_or_path_value_is_refused_without_the_exception_text() throws Exception {
@@ -188,10 +190,10 @@ class ControllerInvokerBindingTest {
         FakeResponse queryResponse = new FakeResponse();
         invoker.invoke(new RouteMatch(entry, list, Map.of()), request, queryResponse);
         assertEquals(HttpStatus.BAD_REQUEST.value(), queryResponse.getStatus(), queryResponse.body());
-        assertEquals("Invalid value for query parameter [limit]: abc (expected a whole number)",
-                new ObjectMapper().readValue(queryResponse.body(), Map.class)
-                                  .get("message"),
-                queryResponse.body());
+        Map<?, ?> queryBody = new ObjectMapper().readValue(queryResponse.body(), Map.class);
+        assertEquals("The value entered is not valid.", queryBody.get("message"), queryResponse.body());
+        assertEquals("application-core:refusals.request.invalidValue", queryBody.get("messageKey"), queryResponse.body());
+        assertEquals("limit", queryBody.get("field"), queryResponse.body());
 
         Route byId = entry.routes()
                           .stream()
@@ -203,10 +205,9 @@ class ControllerInvokerBindingTest {
         FakeResponse pathResponse = new FakeResponse();
         invoker.invoke(new RouteMatch(entry, byId, Map.of("id", "99999999999999999999")), mockRequest(null), pathResponse);
         assertEquals(HttpStatus.BAD_REQUEST.value(), pathResponse.getStatus(), pathResponse.body());
-        assertEquals("Invalid value for path parameter [id]: 99999999999999999999 (expected a whole number)",
-                new ObjectMapper().readValue(pathResponse.body(), Map.class)
-                                  .get("message"),
-                pathResponse.body());
+        Map<?, ?> pathBody = new ObjectMapper().readValue(pathResponse.body(), Map.class);
+        assertEquals("The value entered is not valid.", pathBody.get("message"), pathResponse.body());
+        assertEquals("id", pathBody.get("field"), pathResponse.body());
     }
 
     @Test
@@ -226,15 +227,21 @@ class ControllerInvokerBindingTest {
         assertTrue(response.body()
                            .contains("\"status\":400"),
                 response.body());
+        // what Jackson said goes to the log only (#8856)
+        assertTrue(response.body()
+                           .contains("\"message\":\"The request could not be read.\""),
+                response.body());
     }
 
     /**
-     * A fraction sent for a whole-number field is refused naming the field, never truncated (#8178).
-     * Built through the Spring constructor, which is where production configures the mapper.
+     * A fraction sent for a whole-number field is refused about that field, never truncated (#8178) -
+     * the sentence from the platform catalog, the field in the body's {@code field} (#8856). Built
+     * through the Spring constructor, which is where production configures the mapper.
      */
     @Test
     void a_fraction_for_a_whole_number_field_yields_400_naming_the_field() {
-        ControllerInvoker springInvoker = new ControllerInvoker(new StaticListableBeanFactory().getBeanProvider(ObjectMapper.class));
+        ControllerInvoker springInvoker = new ControllerInvoker(new StaticListableBeanFactory().getBeanProvider(ObjectMapper.class),
+                new StaticListableBeanFactory().getBeanProvider(RefusalMessages.class));
         ControllerEntry entry = consumer.build(loaded(Demo.class));
         Route route = entry.routes()
                            .stream()
@@ -249,7 +256,10 @@ class ControllerInvokerBindingTest {
             springInvoker.invoke(new RouteMatch(entry, route, Map.of()), mockRequest("{\"count\":" + fraction + "}"), response);
             assertEquals(HttpStatus.BAD_REQUEST.value(), response.getStatus(), fraction + ": " + response.body());
             assertTrue(response.body()
-                               .contains("\"message\":\"The 'count' must be a whole number\""),
+                               .contains("\"message\":\"Enter a whole number.\""),
+                    response.body());
+            assertTrue(response.body()
+                               .contains("\"field\":\"count\""),
                     response.body());
         }
 
