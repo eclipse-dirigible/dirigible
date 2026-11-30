@@ -3782,11 +3782,39 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         expressions.add(report.getDebit());
         expressions.add(report.getCredit());
         expressions.add(report.getAccount());
+        for (RestrictedField restricted : restrictedFields(model, source, expressions)) {
+            warnRestrictedColumn(context, report, restricted.entity()
+                                                            .getName(),
+                    restricted.field());
+        }
+    }
+
+    /**
+     * A {@code visibleTo:} field an expression reads.
+     *
+     * @param entity the entity that declares, and restricts, the field
+     * @param field the field
+     */
+    public record RestrictedField(EntityIntent entity, FieldIntent field) {
+    }
+
+    /**
+     * The {@code visibleTo:} fields the expressions read off a source entity: its own fields, and the
+     * fields of a same-model entity one {@code relation.field} hop away. A token is matched as a whole
+     * word, so {@code supplier.name} reads the supplier's name and not the source's own.
+     *
+     * @param model the intent
+     * @param source the entity the expressions are rooted at
+     * @param expressions the expressions; null entries are skipped
+     * @return the restricted fields read, own fields first, without repeats
+     */
+    public static List<RestrictedField> restrictedFields(IntentModel model, EntityIntent source, List<String> expressions) {
+        List<RestrictedField> restricted = new ArrayList<>();
         for (FieldIntent field : source.getFields()) {
             if (!field.getVisibleTo()
                       .isEmpty()
                     && mentions(expressions, field.getName())) {
-                warnRestrictedColumn(context, report, source.getName(), field);
+                restricted.add(new RestrictedField(source, field));
             }
         }
         for (RelationIntent relation : source.getRelations()) {
@@ -3798,10 +3826,11 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 if (!field.getVisibleTo()
                           .isEmpty()
                         && mentions(expressions, relation.getName() + "." + field.getName())) {
-                    warnRestrictedColumn(context, report, target.getName(), field);
+                    restricted.add(new RestrictedField(target, field));
                 }
             }
         }
+        return restricted;
     }
 
     /** The report re-exposes one restricted field - say which, and to whom the entity restricts it. */
@@ -4077,7 +4106,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         security.put("generateDefaultRoles", authoredRead != null ? "false" : "true");
         String project = context.getProjectName();
         String prefix = project == null || project.isEmpty() ? IntentNaming.baseName(context) : project;
-        security.put("roleRead", gates.readGate(reportName, prefix + ".Report." + reportName + "ReadOnly"));
+        security.put("roleRead", gates.reportReadGate(prefix, reportName));
         return security;
     }
 

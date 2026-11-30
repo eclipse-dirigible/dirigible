@@ -52,6 +52,36 @@ class ExportFileTest {
         assertEquals(2, file.getRecords());
     }
 
+    /**
+     * A withheld value is written empty and keeps its place in every format: padded positionally, empty
+     * between its delimiters, an element or attribute without content in XML - where an absent value is
+     * left out.
+     */
+    @Test
+    void aWithheldValueIsWrittenEmptyInItsPlace() {
+        ExportFile positional = ExportFile.fixedWidth("UTF-8", "\n");
+        positional.record("line", LINE, "BG1234", LocalDate.of(2026, 3, 9), ExportFile.WITHHELD);
+        assertEquals("BG1234    09032026         \n", new String(positional.content(), StandardCharsets.UTF_8));
+
+        ExportFile delimited = ExportFile.delimited("UTF-8", "\n", ";", "\"", true);
+        delimited.record("line", new ExportField[] {ExportField.named("Name"), ExportField.named("Bonus")
+                                                                                          .scale(2)},
+                "Ann", ExportFile.WITHHELD);
+        assertEquals("\"Ann\";\n", new String(delimited.content(), StandardCharsets.UTF_8));
+
+        ExportFile xml = ExportFile.xml("UTF-8", "Claims");
+        xml.record("Claim", new ExportField[] {ExportField.named("Code")
+                                                          .attribute(),
+                ExportField.named("Bonus")
+                           .scale(2),
+                ExportField.named("Note")}, ExportFile.WITHHELD, ExportFile.WITHHELD, null);
+        assertEquals(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Claims>\n  <Claim Code=\"\">\n    <Bonus></Bonus>\n  </Claim>\n</Claims>\n",
+                new String(xml.content(), StandardCharsets.UTF_8));
+
+        assertEquals(BigDecimal.ONE, ExportFile.add(BigDecimal.ONE, ExportFile.WITHHELD));
+    }
+
     @Test
     void aValueWiderThanItsFieldIsRefusedNamingTheRecordAndTheField() {
         ExportFile file = ExportFile.fixedWidth("UTF-8", "\n");

@@ -16,6 +16,11 @@ package gen.${javaGenFolderName}.api.${javaPerspectiveName};
 #if($property.roleRead || $property.roleDisplay)
 #set($hasRestrictedReads = "true")
 #end
+## A property whose VALUE is withheld (roleRead / `visibleTo:`) is redacted from every response and may not
+## be filtered or counted on either - see isWithheldFromCaller.
+#if($property.roleRead)
+#set($hasWithheldReads = "true")
+#end
 ## A single-column `unique: true` is a column-level UNIQUE the SCHEMA leaves for the database to name,
 ## so - unlike a composite key - there is no authored constraint name to match on. The name every
 ## dialect generates is built from the column, which is the handle the duplicate mapping keys on.
@@ -291,7 +296,7 @@ public class ${name}Controller {
         List<String> restricted = new java.util.ArrayList<>();
 #foreach ($property in $properties)
 #if($property.roleRead)
-        if (!isInAnyRole("${property.roleRead}")) {
+        if (${name}Entity.isWithheldFromCaller("${property.name}")) {
             restricted.add("${property.name}");
         }
 #elseif($property.roleDisplay)
@@ -1133,6 +1138,14 @@ public class ${name}Controller {
         if (!FILTER_FIELDS.contains(field)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown filter field: " + field);
         }
+#if($hasWithheldReads)
+        // A value withheld from the caller (${name}Entity.isWithheldFromCaller, the rule every response
+        // applies) stays withheld in a condition too: a search or a count over it would answer the value
+        // one predicate at a time.
+        if (${name}Entity.isWithheldFromCaller(field)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not allowed to filter by: " + field);
+        }
+#end
         return field;
     }
 
@@ -1218,7 +1231,7 @@ public class ${name}Controller {
     private void redactRead(${name}Entity entity) {
 #foreach ($property in $properties)
 #if($property.roleRead)
-        if (!isInAnyRole("${property.roleRead}")) {
+        if (${name}Entity.isWithheldFromCaller("${property.name}")) {
             entity.${property.name} = null;
         }
 #end

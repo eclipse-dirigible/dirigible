@@ -886,7 +886,7 @@ public class ${name}PartnerController {
 #end
 #foreach($property in $properties)
 #if($property.roleRead)
-        if (!isInAnyRole("${property.roleRead}")) {
+        if (${name}Entity.isWithheldFromCaller("${property.name}")) {
             entity.${property.name} = null;
         }
 #end
@@ -901,7 +901,7 @@ public class ${name}PartnerController {
         List<String> restricted = new java.util.ArrayList<>();
 #foreach($property in $properties)
 #if($property.roleRead)
-        if (!isInAnyRole("${property.roleRead}")) {
+        if (${name}Entity.isWithheldFromCaller("${property.name}")) {
             restricted.add("${property.name}");
         }
 #end

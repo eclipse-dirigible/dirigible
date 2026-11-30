@@ -143,6 +143,83 @@ class GlueExportsTest {
                                        .get("roles"));
     }
 
+    /**
+     * An entity export no {@code can:} token names hands out the entity's rows, so it demands what the
+     * entity's controller does on a read - its read gate or its write gate - never no gate at all.
+     */
+    @Test
+    void anEntityExportNoTokenNamesDemandsTheEntitysReadAccess() {
+        List<Map<String, Object>> exports = GlueIntentGenerator.buildExportsForTest(
+                IntentParser.parse(INTENT.replace("permissions:\n  - { role: Accountant, can: [\"VatPurchaseLedger:read\"] }\n", "")));
+
+        assertEquals("vat.PurchaseInvoice.PurchaseInvoiceReadOnly,vat.PurchaseInvoice.PurchaseInvoiceFullAccess", exports.get(0)
+                                                                                                                         .get("roles"));
+    }
+
+    /** An export of an entity an authored role reads demands that role, not the convention one. */
+    @Test
+    void anEntityExportFollowsItsSourcesAuthoredReadGate() {
+        List<Map<String, Object>> exports = GlueIntentGenerator.buildExportsForTest(IntentParser.parse(INTENT.replace(
+                "- { role: Accountant, can: [\"VatPurchaseLedger:read\"] }", "- { role: Clerk, can: [\"PurchaseInvoice:read\"] }")));
+
+        assertEquals("Clerk,vat.PurchaseInvoice.PurchaseInvoiceFullAccess", exports.get(0)
+                                                                                   .get("roles"));
+    }
+
+    /**
+     * A field whose {@code from:} reads a {@code visibleTo:} property - directly, in a total, or behind
+     * a report column - carries the guard it is written behind, and the export declares each guard
+     * once.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aFieldReadingAWithheldPropertyIsWrittenBehindItsGuard() {
+        List<Map<String, Object>> exports = GlueIntentGenerator.buildExportsForTest(IntentParser.parse(
+                INTENT.replace("- { name: taxBase, type: decimal }", "- { name: taxBase, type: decimal, visibleTo: [Accountant] }")));
+
+        Map<String, Object> ledger = exports.get(0);
+        List<Map<String, Object>> guards = (List<Map<String, Object>>) ledger.get("withheld");
+        assertEquals(1, guards.size());
+        assertEquals("withheldPurchaseInvoiceTaxBase", guards.get(0)
+                                                             .get("local"));
+        assertEquals("PurchaseInvoice", guards.get(0)
+                                              .get("entity"));
+        assertEquals("TaxBase", guards.get(0)
+                                      .get("property"));
+        assertEquals("PurchaseInvoice.taxBase", guards.get(0)
+                                                      .get("label"));
+        List<Map<String, Object>> line = (List<Map<String, Object>>) ((List<Map<String, Object>>) ledger.get("lineRecords")).get(0)
+                                                                                                                            .get("fields");
+        assertFalse(line.get(0)
+                        .containsKey("withheldBy"),
+                "the supplier's VAT number is not restricted");
+        assertEquals(List.of("withheldPurchaseInvoiceTaxBase"), line.get(1)
+                                                                    .get("withheldBy"));
+        List<Map<String, Object>> trailer = (List<Map<String, Object>>) ((List<Map<String, Object>>) ledger.get("trailerRecords")).get(0)
+                                                                                                                                  .get("fields");
+        assertFalse(trailer.get(0)
+                           .containsKey("withheldBy"),
+                "a count reads no value");
+        assertEquals(List.of("withheldPurchaseInvoiceTaxBase"), trailer.get(1)
+                                                                       .get("withheldBy"),
+                "a total of a withheld value is withheld");
+
+        Map<String, Object> report = exports.get(1);
+        Map<String, Object> reportField = ((List<Map<String, Object>>) ((List<Map<String, Object>>) report.get("lineRecords")).get(0)
+                                                                                                                              .get("fields")).get(
+                                                                                                                                      0);
+        assertEquals(List.of("withheldPurchaseInvoiceTaxBase"), reportField.get("withheldBy"), "a report column summing it is withheld");
+    }
+
+    /** An export reading no restricted property declares no guard. */
+    @Test
+    @SuppressWarnings("unchecked")
+    void anExportReadingNoRestrictedPropertyDeclaresNoGuard() {
+        Map<String, Object> export = GlueIntentGenerator.buildExportsForTest(IntentParser.parse(INTENT))
+                                                        .get(0);
+        assertEquals(List.of(), export.get("withheld"));
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void aReportExportReadsItsRowsByColumnAlias() {
@@ -154,7 +231,8 @@ class GlueExportsTest {
         assertEquals("PurchasesBySupplier", export.get("report"));
         assertEquals("SupplierTotals.xml", JavaExpressions.expression(export.get("fileNameReading"))
                                                           .replace("\"", ""));
-        assertFalse(export.containsKey("roles"), "no can: token names it, so no role gates it");
+        assertEquals("vat.Report.PurchasesBySupplierReadOnly", export.get("roles"),
+                "no can: token names it, so it demands the read gate of the report it reads");
         Map<String, Object> line = ((List<Map<String, Object>>) export.get("lineRecords")).get(0);
         assertEquals("Supplier", line.get("element"));
         Map<String, Object> field = ((List<Map<String, Object>>) line.get("fields")).get(0);
