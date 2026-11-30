@@ -216,9 +216,9 @@ document.addEventListener('alpine:init', () => {
       target.location.replace(target.location.pathname);
     },
 
-    /** Translate a shell key; the fallback where the page carries no i18n service (Home). */
-    t(key, fallback) {
-      return typeof window.T === 'function' ? T('application-core:' + key, fallback) : fallback;
+    /** Translate a shell key for this store's fragment, with {{name}} placeholders. */
+    t(key, fallback, options) {
+      return App.utils.shellT(key, fallback, options);
     },
   });
 }, { once: true });

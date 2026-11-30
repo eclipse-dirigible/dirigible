@@ -57,7 +57,7 @@ function shareLinksPanel(apiPath, recordId) {
     },
 
     t(key, fallback, options) {
-      return window.T ? T('application-core:shell.shareLinks.' + key, fallback, options) : fallback;
+      return T('application-core:shell.shareLinks.' + key, fallback, options);
     },
 
     async load() {

@@ -201,7 +201,7 @@ document.addEventListener('alpine:init', () => {
       const [oh, om] = '${slotOpen}'.split(':').map(Number);
       const [ch, cm] = '${slotClose}'.split(':').map(Number);
       const open = oh * 60 + om, close = ch * 60 + cm;
-      const entity = window.T ? window.T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}') : '${entityLabel}';
+      const entity = T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}');
       const out = [];
       for (const date of Object.keys(booked)) {
         const day = booked[date];

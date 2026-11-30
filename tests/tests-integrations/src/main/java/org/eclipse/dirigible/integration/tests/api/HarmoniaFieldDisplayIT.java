@@ -270,9 +270,9 @@ class HarmoniaFieldDisplayIT {
     }
 
     /**
-     * Evaluate the shipped format.js and basePage.js over the stubs they touch - a {@code window} to
-     * publish on and a {@code localStorage} holding a day-first instance pattern and the English number
-     * separators.
+     * Evaluate the shipped app.js, format.js and basePage.js over the stubs they touch - a
+     * {@code window} to publish on, a {@code document} to listen on and a {@code localStorage} holding
+     * a day-first instance pattern and the English number separators.
      */
     private static Context load() {
         return load("dd.MM.yyyy HH:mm");
@@ -292,8 +292,9 @@ class HarmoniaFieldDisplayIT {
         context.eval("js",
                 "var window = this; var __stored = { 'codbex.harmonia.format.date': 'dd.MM.yyyy'," + " 'codbex.harmonia.format.datetime': '"
                         + dateTimePattern + "', 'codbex.harmonia.format.number': '" + numberPattern + "' };"
-                        + " var localStorage = { getItem: function (k) { return __stored[k] || null; } };");
-        for (String script : List.of("services/format.js", "components/pages/basePage.js")) {
+                        + " var localStorage = { getItem: function (k) { return __stored[k] || null; } };"
+                        + " var document = { addEventListener: function () {} };");
+        for (String script : List.of("app.js", "services/format.js", "components/pages/basePage.js")) {
             try {
                 context.eval("js", read(SHELL + script));
             } catch (Exception ex) {

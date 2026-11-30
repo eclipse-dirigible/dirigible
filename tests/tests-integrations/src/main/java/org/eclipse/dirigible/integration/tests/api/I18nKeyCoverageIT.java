@@ -109,10 +109,10 @@ class I18nKeyCoverageIT {
     private static final Pattern CORE_KEY = Pattern.compile("['\"]application-core:([A-Za-z0-9_.]+)['\"]");
 
     /**
-     * The shell stores' helpers ({@code $store.tenant.t('shell...')}, the warnings dialog's
-     * {@code t('shell...')}) prefix {@code application-core:} themselves.
+     * The shell stores' helpers ({@code $store.tenant.t('shell...')}) and the one they delegate to
+     * ({@code App.utils.shellT('shell...')}) prefix {@code application-core:} themselves.
      */
-    private static final Pattern SHELL_HELPER_KEY = Pattern.compile("(?<![\\w$])t\\(\\s*'(shell\\.[A-Za-z0-9_.]+)'");
+    private static final Pattern SHELL_HELPER_KEY = Pattern.compile("(?<![\\w$])(?:t|shellT)\\(\\s*'(shell\\.[A-Za-z0-9_.]+)'");
 
     /**
      * A placeholder's name, with or without the format a language applies to its value

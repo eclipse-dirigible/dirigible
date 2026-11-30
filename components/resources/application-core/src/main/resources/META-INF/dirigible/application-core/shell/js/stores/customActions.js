@@ -298,10 +298,9 @@ document.addEventListener('alpine:init', () => {
       return this.t('shell.customActions.confirmBody', 'Run {{name}} for the selected record?', options);
     },
 
-    /** Translate a shell key, with {{name}} placeholders; the fallback where the page carries no i18n service. */
+    /** Translate a shell key for this store's fragment, with {{name}} placeholders. */
     t(key, fallback, options) {
-      if (typeof window.T === 'function') return T('application-core:' + key, fallback, options);
-      return String(fallback).replace(/\{\{(\w+)\}\}/g, (match, name) => (options && name in options ? options[name] : match));
+      return App.utils.shellT(key, fallback, options);
     },
 
     // Trigger a contributed action. Two flavours, decided by the descriptor:
@@ -663,7 +662,7 @@ document.addEventListener('alpine:init', () => {
       if (!this.promptAction || this.promptBusy) return;
       const missing = this.promptCols.filter((c) => c.required && !c.sourceDefault && this.isEmptyInput(this.promptValues[c.name]));
       if (missing.length) {
-        this.promptError = missing.map((c) => (c.tkey && window.T ? T(c.tkey, c.label) : c.label) || c.name).join(', ');
+        this.promptError = missing.map((c) => (c.tkey ? T(c.tkey, c.label) : c.label) || c.name).join(', ');
         return;
       }
       // An address the forms would refuse is never sent (#8366): its line shows, and Run waits for it.

@@ -142,6 +142,8 @@
 
     <!-- Instance branding (DIRIGIBLE_BRANDING_*): sets window.PlatformBranding before Alpine starts. -->
     <script src="/services/platform/branding.js" defer></script>
+    <!-- T() and App.utils, which the tenant store translates through (#8943). -->
+    <script src="/services/web/application-core/shell/js/app.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/tenant.js" defer></script>
     <script src="./js/home.js" defer></script>
 

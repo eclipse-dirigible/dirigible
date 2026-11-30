@@ -185,8 +185,7 @@ document.addEventListener('alpine:init', () => {
     },
     printList() {
       this.printRows(this.items, this.columns, (r, c) => this.exportCell(r, c),
-        window.T ? window.T('$projectName:${tprefix}.defaults.myEntity', 'My {{name}}', { name: window.T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') })
-          : 'My ${menuLabel}');
+        T('$projectName:${tprefix}.defaults.myEntity', 'My {{name}}', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') }));
     },
 
 #if($calendarView)

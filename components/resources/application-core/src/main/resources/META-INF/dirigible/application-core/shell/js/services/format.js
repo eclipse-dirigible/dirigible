@@ -327,6 +327,9 @@
       if (v === null || v === undefined) return '';
       const uuid = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
       if (!uuid.test(String(v))) return v;
+      // The one shell file that still checks for T (#8943): a task form generated before #6706 and a report
+      // page generated before #6531 load it without app.js and i18n.js, and keep that page until their
+      // next Generate.
       return typeof window.T === 'function' ? window.T('application-core:shell.defaults.draftNumber', '(draft)') : '(draft)';
     },
 
@@ -440,8 +443,9 @@
       if (!read) return;
       if (read.refused) {
         event.stopPropagation();
-        // The browser's own bubble reads it, so it is translated like any other message (#8778); the BPM
-        // task form loads this file without i18n.js, and keeps the English sentence.
+        // The browser's own bubble reads it, so it is translated like any other message (#8778); a task
+        // form generated before #6706 loads this file without T (see documentNumber), and keeps the English
+        // sentence.
         const hint = { pattern: HarmoniaFormat.dateHint() };
         input.setCustomValidity(typeof window.T === 'function'
           ? window.T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', hint)

@@ -272,19 +272,19 @@ function detailPanel(def, masterId, master) {
     },
     // The Create dialog names what it adds, as the Edit / Preview dialogs do.
     createTitle() {
-      const name = window.T ? T(this.def.tkey, this.def.label) : this.def.label;
-      return window.T ? T("application-core:shell.related.addNewNamed", "{{name}}: new record", { name }) : name + ": new record";
+      const name = T(this.def.tkey, this.def.label);
+      return T("application-core:shell.related.addNewNamed", "{{name}}: new record", { name });
     },
     addRow() {
       const q = "?" + this.masterQuery() + "&embedded=1&dialog=1";
       this.openForm("/" + this.def.entity + "/create" + q, this.createTitle());
     },
     editRow(row) {
-      this.openForm("/" + this.def.entity + "/" + encodeURIComponent(row[this.def.primaryKey]) + "/edit?" + this.masterQuery() + "&embedded=1&dialog=1", window.T ? T(this.def.tkey, this.def.label) : this.def.label);
+      this.openForm("/" + this.def.entity + "/" + encodeURIComponent(row[this.def.primaryKey]) + "/edit?" + this.masterQuery() + "&embedded=1&dialog=1", T(this.def.tkey, this.def.label));
     },
     // Read-only view of the detail record (the routed form page in preview mode).
     previewRow(row) {
-      this.openForm("/" + this.def.entity + "/" + encodeURIComponent(row[this.def.primaryKey]) + "/preview?" + this.masterQuery() + "&embedded=1&dialog=1", window.T ? T(this.def.tkey, this.def.label) : this.def.label);
+      this.openForm("/" + this.def.entity + "/" + encodeURIComponent(row[this.def.primaryKey]) + "/preview?" + this.masterQuery() + "&embedded=1&dialog=1", T(this.def.tkey, this.def.label));
     },
 
     // A row's record's own contributed actions (#8289), for the row menu: the child entity's actions its
@@ -387,7 +387,7 @@ function detailPanel(def, masterId, master) {
     onEventClick(e) {
       const id = e && e.detail && e.detail.event ? e.detail.event.id : null;
       if (!id) return;
-      this.openForm("/" + this.def.entity + "/" + encodeURIComponent(id) + "/edit?" + this.masterQuery() + "&embedded=1&dialog=1", window.T ? T(this.def.tkey, this.def.label) : this.def.label);
+      this.openForm("/" + this.def.entity + "/" + encodeURIComponent(id) + "/edit?" + this.masterQuery() + "&embedded=1&dialog=1", T(this.def.tkey, this.def.label));
     },
     onDateClick(e) {
       const cal = this.def.calendar;

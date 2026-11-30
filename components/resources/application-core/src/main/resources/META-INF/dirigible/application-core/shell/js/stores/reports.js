@@ -291,18 +291,18 @@ document.addEventListener('alpine:init', () => {
 
     // Translated display labels. Reports ship per-project catalogs under the '<Name>-report'
     // translation prefix (the report template's translate action); the fully-qualified i18next key
-    // is '<project>:<Name>-report.t.<tId>'. In the default language the baked label wins (window.T's
-    // contract), and without the i18n service (or a tId off an older .report) the raw label renders.
+    // is '<project>:<Name>-report.t.<tId>'. In the default language the baked label wins (T's
+    // contract), and a tId off an older .report renders the raw label.
     tkey(it, tId) { return it.project + ':' + it.name + '-report.t.' + tId; },
     displayLabel(it) {
-      return (window.T && it.tId) ? T(this.tkey(it, it.tId), it.label) : it.label;
+      return it.tId ? T(this.tkey(it, it.tId), it.label) : it.label;
     },
     displayDescription(it) {
-      return (window.T && it.descriptionTId) ? T(this.tkey(it, it.descriptionTId), it.description) : it.description;
+      return it.descriptionTId ? T(this.tkey(it, it.descriptionTId), it.description) : it.description;
     },
     widgetLabel(it) {
       const w = it.widget || {};
-      return (window.T && w.tId) ? T(this.tkey(it, w.tId), w.label) : w.label;
+      return w.tId ? T(this.tkey(it, w.tId), w.label) : w.label;
     },
     // The window a period report's tile shows (#8506) - its default preset, which is what the tile's
     // unparameterized read covers - translated; '' for a report without one or a custom default.
@@ -315,7 +315,7 @@ document.addEventListener('alpine:init', () => {
         previousYear: 'Previous year',
       };
       const label = fallback[preset] || preset;
-      return window.T ? T('application-core:shell.report.periods.' + preset, label) : label;
+      return T('application-core:shell.report.periods.' + preset, label);
     },
     // A dashboard tile's title: the label with the window it covers - "Sales By Product (Last 30 days)",
     // so a number on the dashboard is never read without its period.
@@ -328,7 +328,7 @@ document.addEventListener('alpine:init', () => {
     // A list tile's column header: the report catalog carries one entry per column (its tId), the
     // same label the report page itself shows - never the raw column alias (#7610).
     widgetColumnLabel(it, c) {
-      return (window.T && c.tId) ? T(this.tkey(it, c.tId), c.label) : c.label;
+      return c.tId ? T(this.tkey(it, c.tId), c.label) : c.label;
     },
 
     // Load a KPI widget's data from the report's generated controller. Returns

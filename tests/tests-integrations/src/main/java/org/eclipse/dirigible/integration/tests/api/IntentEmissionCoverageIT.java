@@ -10075,10 +10075,14 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         try (Context context = Context.newBuilder("js")
                                       .option("engine.WarnInterpreterOnly", "false")
                                       .build()) {
-            context.eval("js", "var pages = {}; var window = this; var localStorage = { getItem: () => null };"
-                    + " var document = { addEventListener: (event, callback) => callback() };"
-                    + " var Alpine = { data: (name, factory) => { pages[name] = factory; } };" + " window.location = { hash: '" + hash
-                    + "', pathname: '/' };" + " var App = { services: {} }; var __posts = []; var __lists = 0;" + " App.services.api = {"
+            context.eval("js",
+                    "var pages = {}; var window = this; var localStorage = { getItem: () => null };"
+                            + " var document = { addEventListener: (event, callback) => callback() };"
+                            + " var Alpine = { data: (name, factory) => { pages[name] = factory; }, directive: () => {} };"
+                            + " window.location = { hash: '" + hash + "', pathname: '/' };");
+            // the shared runtime a generated index.html loads first: T() and App
+            context.eval("js", classpathResource("/META-INF/dirigible/application-core/shell/js/app.js"));
+            context.eval("js", "var __posts = []; var __lists = 0;" + " App.services.api = {"
                     + "   getAll: (url, options) => { if (options && options.baseUrl === '') return Promise.resolve(" + lookupRows
                     + "); __lists++; return Promise.resolve([]); },"
                     + "   post: (url, body) => { __posts.push(JSON.stringify(body.conditions)); return Promise.resolve([{ Id: 9 }]); } };");

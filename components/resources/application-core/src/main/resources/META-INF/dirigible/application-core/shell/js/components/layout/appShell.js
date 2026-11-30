@@ -120,7 +120,7 @@ document.addEventListener('alpine:init', () => {
 
     get pageTitle() {
       const trail = this.breadcrumbTrail;
-      return trail.length ? trail[trail.length - 1].label : (window.T ? T('application-core:shell.nav.home', 'Home') : 'Home');
+      return trail.length ? trail[trail.length - 1].label : T('application-core:shell.nav.home', 'Home');
     },
 
     get isDashboard() {
@@ -134,7 +134,7 @@ document.addEventListener('alpine:init', () => {
       // The dashboard names itself like every other page: the home icon ahead of it is the route,
       // this crumb is the label - the page itself carries no heading of its own.
       if (this.isDashboard) {
-        return [{ label: window.T ? T('application-core:shell.nav.dashboard', 'Dashboard') : 'Dashboard', route: null }];
+        return [{ label: T('application-core:shell.nav.dashboard', 'Dashboard'), route: null }];
       }
       const segments = this.currentPath.split('/').filter(Boolean);
       const top = segments[0];
@@ -156,10 +156,10 @@ document.addEventListener('alpine:init', () => {
       }
 
       const navKeys = window.__harmoniaNavKeys || {};
-      const entityLabel = (entity) => window.T ? T(navKeys[entity], this.navLabel(this.navLabels[entity] || entity)) : this.navLabel(this.navLabels[entity] || entity);
-      const actionLabel = (last) => last === 'create' ? (window.T ? T('application-core:shell.nav.create', 'Create') : 'Create')
-              : last === 'edit' ? (window.T ? T('application-core:shell.nav.edit', 'Edit') : 'Edit')
-              : last === 'preview' ? (window.T ? T('application-core:shell.nav.preview', 'Preview') : 'Preview')
+      const entityLabel = (entity) => T(navKeys[entity], this.navLabel(this.navLabels[entity] || entity));
+      const actionLabel = (last) => last === 'create' ? T('application-core:shell.nav.create', 'Create')
+              : last === 'edit' ? T('application-core:shell.nav.edit', 'Edit')
+              : last === 'preview' ? T('application-core:shell.nav.preview', 'Preview')
               : this.navLabel(last);
 
       // The personal surface: /my/<Entity> (or /my/<Entity>/list beside a personal calendar) is the

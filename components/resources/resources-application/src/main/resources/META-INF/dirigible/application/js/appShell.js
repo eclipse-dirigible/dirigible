@@ -78,7 +78,7 @@ document.addEventListener('alpine:init', () => {
 
     /** A localized heading for a configuration group, falling back to the server's label. */
     tenantConfigGroupLabel(group) {
-      return window.T ? T('application-core:shell.settings.tenantConfigGroups.' + group.group, group.label) : group.label;
+      return T('application-core:shell.settings.tenantConfigGroups.' + group.group, group.label);
     },
 
     /** The input a key gets: 'boolean' (default / on / off) when its name or platform value says so, else 'text'. */
@@ -90,7 +90,7 @@ document.addEventListener('alpine:init', () => {
 
     /** The "not overridden" option of a boolean key, naming the platform value it falls back to. */
     tenantConfigDefaultLabel(entry) {
-      const label = window.T ? T('application-core:shell.settings.tenantConfigDefault', 'Platform default') : 'Platform default';
+      const label = T('application-core:shell.settings.tenantConfigDefault', 'Platform default');
       return entry.defaultValue ? label + ' (' + entry.defaultValue + ')' : label;
     },
 
@@ -114,9 +114,7 @@ document.addEventListener('alpine:init', () => {
         DIRIGIBLE_CMS_ROLES_ENABLED: 'cmsRoles',
         DIRIGIBLE_DOCUMENTS_EXT_CONTENT_TYPE_MS_ENABLED: 'msOfficeContentTypes',
       }[key];
-      return (suffix && window.T)
-        ? T('application-core:shell.settings.tenantConfigLabels.' + suffix, derived)
-        : derived;
+      return suffix ? T('application-core:shell.settings.tenantConfigLabels.' + suffix, derived) : derived;
     },
 
     /** Load the predefined properties and the current tenant's value for each. */
@@ -955,13 +953,13 @@ document.addEventListener('alpine:init', () => {
      *  its own breadcrumb, so this trail is the only one on screen. The last crumb is the current page;
      *  a crumb with `open` links back. */
     get breadcrumbTrail() {
-      if (this.isDashboard) return [{ label: this.tr('application-core:shell.nav.dashboard', 'Dashboard') }];
+      if (this.isDashboard) return [{ label: T('application-core:shell.nav.dashboard', 'Dashboard') }];
       if (this.currentPath.indexOf('/app/') === 0) return this.hostedAppTrail();
       const [top, rest, ...inner] = this.currentPath.split('/').filter(Boolean);
       if (top === 'settings') return this.settingsTrail(rest ? decodeURIComponent(rest) : '', inner.join('/'));
       const BUILTIN = { inbox: 'Inbox', issues: 'Issues', documents: 'Documents', reports: 'Reports' };
       if (!BUILTIN[top]) return [];
-      const label = this.tr('application-core:shell.nav.' + top, BUILTIN[top]);
+      const label = T('application-core:shell.nav.' + top, BUILTIN[top]);
       const reports = Alpine.store('reports');
       const report = top === 'reports' && reports.selected;
       if (!report) return [{ label }];
@@ -978,7 +976,7 @@ document.addEventListener('alpine:init', () => {
         'print-templates': ['printTemplates', 'Print Templates'],
         'tenant-export': ['tenantExport', 'Data export'],
       };
-      return BUILTIN[id] ? this.tr('application-core:shell.settings.' + BUILTIN[id][0], BUILTIN[id][1]) : '';
+      return BUILTIN[id] ? T('application-core:shell.settings.' + BUILTIN[id][0], BUILTIN[id][1]) : '';
     },
 
     /** The name of the selected setting, built-in or an app's entity ('' with none selected). */
@@ -991,7 +989,7 @@ document.addEventListener('alpine:init', () => {
     /** Settings > the selected setting [> the page its app shows]. Settings itself does not link: its list
      *  stays beside the detail. The entity links back to its list in place, like a hosted app's landing. */
     settingsTrail(id, inner) {
-      const crumbs = [{ label: this.tr('application-core:shell.nav.settings', 'Settings') }];
+      const crumbs = [{ label: T('application-core:shell.nav.settings', 'Settings') }];
       const builtin = this.builtinSettingLabel(id);
       const item = !builtin && this.settingsItems.find(i => i.id === id);
       if (builtin) {
@@ -1031,8 +1029,8 @@ document.addEventListener('alpine:init', () => {
       const rest = segments.slice(landing.length);
       if (rest.length === 0 || (rest.length === 1 && rest[0] !== 'create')) return '';
       const last = rest[rest.length - 1];
-      if (last === 'create') return this.tr('application-core:shell.nav.create', 'Create');
-      if (last === 'edit') return this.tr('application-core:shell.nav.edit', 'Edit');
+      if (last === 'create') return T('application-core:shell.nav.create', 'Create');
+      if (last === 'edit') return T('application-core:shell.nav.edit', 'Edit');
       return last.charAt(0).toUpperCase() + last.slice(1);
     },
 
@@ -1073,8 +1071,7 @@ document.addEventListener('alpine:init', () => {
       else win.location.hash = '#' + route;
     },
 
-    itemLabel(it) { return it.tkey ? this.tr(it.tkey, it.label) : it.label; },
-    tr(key, fallback) { return window.T ? T(key, fallback) : fallback; },
+    itemLabel(it) { return it.tkey ? T(it.tkey, it.label) : it.label; },
 
     isBuiltinActive(route) { return !this.hostedUrl && this.currentPath === route; },
     isAppActive(item) { return this.hostedId === item.id; },

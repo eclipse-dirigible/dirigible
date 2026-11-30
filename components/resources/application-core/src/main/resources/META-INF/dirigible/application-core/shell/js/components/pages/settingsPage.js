@@ -100,8 +100,7 @@ document.addEventListener('alpine:init', () => {
     onFragmentError(url, status) {
       console.error('settings: failed to load the view for ' + url + (status ? ' (HTTP ' + status + ')' : ''));
       this.loading = false;
-      this.error = window.T ? T('application-core:shell.settings.loadFailed', 'Could not load this setting.')
-              : 'Could not load this setting.';
+      this.error = T('application-core:shell.settings.loadFailed', 'Could not load this setting.');
     },
 
     destroy() {
@@ -118,8 +117,7 @@ document.addEventListener('alpine:init', () => {
       } catch (e) {
         console.error('settings: failed to load the view for ' + url, e);
         this.content = '';
-        this.error = window.T ? T('application-core:shell.settings.loadFailed', 'Could not load this setting.')
-                : 'Could not load this setting.';
+        this.error = T('application-core:shell.settings.loadFailed', 'Could not load this setting.');
       } finally {
         this.loading = false;
       }

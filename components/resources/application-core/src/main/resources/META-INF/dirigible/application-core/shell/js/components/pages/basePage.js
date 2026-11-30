@@ -153,7 +153,7 @@ function basePage() {
      * it like a label; `message` is the default-language text it falls back to.
      */
     pickableMessage(rule) {
-      return rule.messageCatalogKey && typeof window.T === 'function' ? window.T(rule.messageCatalogKey, rule.message) : rule.message;
+      return rule.messageCatalogKey ? T(rule.messageCatalogKey, rule.message) : rule.message;
     },
 
     /**
@@ -608,7 +608,6 @@ function basePage() {
           return window.HarmoniaFormat.date(value);
         case 'CHECKBOX':
           if (options) return label(Boolean(value));
-          if (typeof window.T !== 'function') return value ? 'Yes' : 'No';
           return value ? T('application-core:generated.defaults.yes', 'Yes') : T('application-core:generated.defaults.no', 'No');
         default:
           return pattern ? window.HarmoniaFormat.number(value, pattern, '') : String(value);
@@ -627,7 +626,7 @@ function basePage() {
       const yes = value === true || value === 1 || String(value) === 'true';
       const key = yes ? trueKey : falseKey;
       const text = yes ? trueText : falseText;
-      return window.T && key ? window.T(key, text) : text;
+      return key ? T(key, text) : text;
     },
 
     /**
@@ -640,7 +639,7 @@ function basePage() {
     orEmptyText(value, shown, tkey, text) {
       const empty = value === null || value === undefined || value === '' || (Array.isArray(value) && !value.length);
       if (!empty) return shown;
-      return tkey && window.T ? window.T(tkey, text) : text;
+      return tkey ? T(tkey, text) : text;
     },
 
     /**
@@ -726,7 +725,7 @@ function basePage() {
      * design-time label, exactly like the table headers render them.
      */
     columnHeader(col) {
-      return (window.T && col.tkey) ? window.T(col.tkey, col.label) : col.label;
+      return col.tkey ? T(col.tkey, col.label) : col.label;
     },
 
     /**

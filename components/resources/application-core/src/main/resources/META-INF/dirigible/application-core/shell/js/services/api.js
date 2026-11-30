@@ -350,9 +350,8 @@ App.services.api = {
 App.services.confirmWarnings = function (warnings) {
   // The shell catalog's keys are namespaced: a bare 'warnings.title' resolved against no catalog and
   // the dialog stayed English in every language (#7610).
-  const t = (key, fallback) => (typeof window.T === 'function' ? window.T('application-core:' + key, fallback) : fallback);
-  const title = t('shell.warnings.title', 'Please confirm');
-  const question = t('shell.warnings.question', 'Do you want to save anyway?');
+  const title = App.utils.shellT('shell.warnings.title', 'Please confirm');
+  const question = App.utils.shellT('shell.warnings.question', 'Do you want to save anyway?');
   const messages = warnings.map(w => w.message);
   if (!window.Alpine || typeof document === 'undefined') {
     return Promise.resolve(window.confirm(title + '\n\n' + messages.join('\n') + '\n\n' + question));
