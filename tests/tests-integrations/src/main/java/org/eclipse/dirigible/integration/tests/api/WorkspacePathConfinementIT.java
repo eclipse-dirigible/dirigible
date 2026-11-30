@@ -22,9 +22,13 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.function.Supplier;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
+import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.components.base.callable.CallableResultAndNoException;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
@@ -55,6 +59,9 @@ class WorkspacePathConfinementIT extends IntegrationTest {
     private static final String OWN = IRepositoryStructure.PATH_USERS + "/" + DEVELOPER + "/" + WORKSPACE + "/" + OWN_PROJECT;
     private static final String OTHERS = IRepositoryStructure.PATH_USERS + "/admin/" + WORKSPACE + "/" + OTHER_PROJECT;
     private static final String SECRET = "admin's unpublished source";
+    /** The import limits, set through the configuration by their keys. */
+    private static final String MAX_UNCOMPRESSED_SIZE = "DIRIGIBLE_REPOSITORY_IMPORT_MAX_UNCOMPRESSED_SIZE";
+    private static final String MAX_ENTRIES = "DIRIGIBLE_REPOSITORY_IMPORT_MAX_ENTRIES";
     private static final String INTENT = """
             name: confined
             entities:
@@ -228,6 +235,78 @@ class WorkspacePathConfinementIT extends IntegrationTest {
         assertFalse(Files.exists(outside.resolve("planted.txt")));
     }
 
+    @Test
+    void projectImportIntoAPathRefusesOneOutsideTheCallersWorkspaces() throws IOException {
+        byte[] archive = zipOf("planted/planted.txt");
+
+        Response anotherUser = asDeveloper(
+                () -> upload("/services/ide/transport/project?path=" + IRepositoryStructure.PATH_USERS + "/admin/" + WORKSPACE, archive));
+        Response theRegistry =
+                asDeveloper(() -> upload("/services/ide/transport/project?path=" + IRepositoryStructure.PATH_REGISTRY_PUBLIC, archive));
+
+        assertRefused(anotherUser, "is not inside one of your workspaces");
+        assertRefused(theRegistry, "is not inside one of your workspaces");
+        assertFalse(repository.hasResource(IRepositoryStructure.PATH_USERS + "/admin/" + WORKSPACE + "/planted/planted.txt"));
+        assertFalse(repository.hasResource(IRepositoryStructure.PATH_REGISTRY_PUBLIC + "/planted/planted.txt"));
+    }
+
+    @Test
+    void projectImportIntoAPathOfTheCallersOwnWorkspaceStillWorks() throws IOException {
+        byte[] archive = zipOf("imported/a.txt");
+        String workspacePath = IRepositoryStructure.PATH_USERS + "/" + DEVELOPER + "/" + WORKSPACE;
+
+        Response response = asDeveloper(() -> upload("/services/ide/transport/project?path=" + workspacePath, archive));
+
+        assertEquals(200, response.statusCode(), response.asString());
+        assertTrue(repository.hasResource(workspacePath + "/imported/a.txt"));
+    }
+
+    @Test
+    void snapshotImportIsForAdministratorsOnly() throws IOException {
+        byte[] byDeveloper = zipOf("snapshot-by-developer/a.txt");
+        byte[] byAdministrator = zipOf("snapshot-by-administrator/a.txt");
+
+        Response developer = asDeveloper(() -> upload("/services/ide/transport/snapshot", byDeveloper));
+        Response administrator = restAssuredExecutor.executeWithResult(() -> upload("/services/ide/transport/snapshot", byAdministrator));
+
+        assertEquals(403, developer.statusCode(), developer.asString());
+        assertFalse(repository.hasResource("/snapshot-by-developer/a.txt"));
+        assertEquals(200, administrator.statusCode(), administrator.asString());
+        assertTrue(repository.hasResource("/snapshot-by-administrator/a.txt"));
+    }
+
+    @Test
+    void zipImportRefusesAnArchiveThatExpandsBeyondTheLimit() throws IOException {
+        byte[] archive = zipOf(Map.of("small.txt", new byte[10], "large.bin", new byte[4096]));
+
+        Response response = withConfiguration(MAX_UNCOMPRESSED_SIZE, "1024",
+                () -> asDeveloper(() -> upload("/services/ide/transport/zipimport/" + WORKSPACE + "/" + OWN_PROJECT + "/sub", archive)));
+
+        assertRefused(response, "The archive expands to more than 1024 bytes, the most " + MAX_UNCOMPRESSED_SIZE + " allows");
+        assertFalse(repository.hasResource(OWN + "/sub/small.txt"));
+        assertFalse(repository.hasResource(OWN + "/sub/large.bin"));
+    }
+
+    @Test
+    void zipImportRefusesAnArchiveWithMoreEntriesThanTheLimit() throws IOException {
+        byte[] archive = zipOf("one.txt", "two.txt", "three.txt");
+
+        Response response = withConfiguration(MAX_ENTRIES, "2",
+                () -> asDeveloper(() -> upload("/services/ide/transport/zipimport/" + WORKSPACE + "/" + OWN_PROJECT + "/sub", archive)));
+
+        assertRefused(response, "The archive has more than 2 entries, the most " + MAX_ENTRIES + " allows");
+        assertFalse(repository.hasResource(OWN + "/sub/one.txt"));
+    }
+
+    private static Response withConfiguration(String key, String value, Supplier<Response> request) {
+        Configuration.set(key, value);
+        try {
+            return request.get();
+        } finally {
+            Configuration.remove(key);
+        }
+    }
+
     private Response copy(String source, String target, String sourceWorkspace, String targetWorkspace) {
         return given().contentType("application/json")
                       .body("{\"sources\":[\"" + source + "\"],\"target\":\"" + target + "\",\"sourceWorkspace\":\"" + sourceWorkspace
@@ -252,6 +331,18 @@ class WorkspacePathConfinementIT extends IntegrationTest {
 
     private Path internal(String repositoryPath) {
         return Paths.get(repository.getInternalResourcePath(repositoryPath));
+    }
+
+    private static byte[] zipOf(Map<String, byte[]> entries) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+            for (Map.Entry<String, byte[]> entry : new TreeMap<>(entries).entrySet()) {
+                zip.putNextEntry(new ZipEntry(entry.getKey()));
+                zip.write(entry.getValue());
+                zip.closeEntry();
+            }
+        }
+        return bytes.toByteArray();
     }
 
     private static byte[] zipOf(String... entries) throws IOException {

@@ -20,6 +20,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
+import org.eclipse.dirigible.commons.config.Configuration;
+import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.repository.api.RepositoryArchiveRefusedException;
 import org.junit.Before;
 import org.junit.Test;
@@ -69,6 +71,46 @@ public class LocalRepositoryImportZipRefusalTest {
                 assertThrows(RepositoryArchiveRefusedException.class, () -> repository.importZip(text, "/refusal/target"));
 
         assertEquals("The file is not a zip archive, or the archive has no entries", refused.getMessage());
+    }
+
+    @Test
+    public void refusesAnArchiveThatExpandsBeyondTheLimitCountingTheBytesRead() throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+            zip.putNextEntry(new ZipEntry("small.txt"));
+            zip.write(new byte[16]);
+            zip.closeEntry();
+            zip.putNextEntry(new ZipEntry("zeros.bin"));
+            zip.write(new byte[64 * 1024]);
+            zip.closeEntry();
+        }
+        DirigibleConfig.REPOSITORY_IMPORT_MAX_UNCOMPRESSED_SIZE.setStringValue("1024");
+        try {
+            RepositoryArchiveRefusedException refused = assertThrows(RepositoryArchiveRefusedException.class,
+                    () -> repository.importZip(bytes.toByteArray(), "/refusal/target"));
+
+            assertEquals("The archive expands to more than 1024 bytes, the most DIRIGIBLE_REPOSITORY_IMPORT_MAX_UNCOMPRESSED_SIZE allows",
+                    refused.getMessage());
+            assertFalse(repository.hasResource("/refusal/target/small.txt"));
+        } finally {
+            Configuration.remove(DirigibleConfig.REPOSITORY_IMPORT_MAX_UNCOMPRESSED_SIZE.getKey());
+        }
+    }
+
+    @Test
+    public void refusesAnArchiveWithMoreEntriesThanTheLimit() throws IOException {
+        byte[] archive = zip("one.txt", "two.txt", "three.txt");
+        DirigibleConfig.REPOSITORY_IMPORT_MAX_ENTRIES.setStringValue("2");
+        try {
+            RepositoryArchiveRefusedException refused =
+                    assertThrows(RepositoryArchiveRefusedException.class, () -> repository.importZip(archive, "/refusal/target"));
+
+            assertEquals("The archive has more than 2 entries, the most DIRIGIBLE_REPOSITORY_IMPORT_MAX_ENTRIES allows",
+                    refused.getMessage());
+            assertFalse(repository.hasResource("/refusal/target/one.txt"));
+        } finally {
+            Configuration.remove(DirigibleConfig.REPOSITORY_IMPORT_MAX_ENTRIES.getKey());
+        }
     }
 
     @Test
