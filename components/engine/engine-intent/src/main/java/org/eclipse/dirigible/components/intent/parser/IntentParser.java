@@ -6707,7 +6707,8 @@ public final class IntentParser {
     /**
      * {@code identity: <field>} names the field of this entity matched against the logged-in username
      * (the personal-surface mapping). It must be an own string field - the natural shape is a unique
-     * e-mail/username column.
+     * e-mail/username column - and is stored trimmed and lower-cased, so its {@code normalize:} may not
+     * fold to upper case or strip characters.
      */
     private static void validateIdentity(EntityIntent entity, List<String> issues) {
         String subject = "entity [" + entity.getName() + "] identity [" + entity.getIdentity() + "]";
@@ -6730,6 +6731,11 @@ public final class IntentParser {
                        .toLowerCase(Locale.ROOT);
         if (!"string".equals(type) && !"text".equals(type)) {
             issues.add(subject + " must be a string field (it is matched against the login username), got [" + field.getType() + "]");
+        }
+        // The identity is stored trimmed and lower-cased, the form the login is compared in; a
+        // transform that leaves another form would store a value no login can match.
+        if ("upper".equals(field.normalizeCase()) || field.normalizeStrip() != null) {
+            issues.add(subject + " is stored trimmed and lower-cased to match the login - its normalize may not list upper or strip");
         }
     }
 

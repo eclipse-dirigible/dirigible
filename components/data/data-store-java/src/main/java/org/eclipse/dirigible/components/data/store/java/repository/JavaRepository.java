@@ -432,47 +432,21 @@ public abstract class JavaRepository<T> {
 
     /**
      * The record a login maps to through the entity's identity property - the person behind the
-     * personal, partner and owner surfaces, and the owner a {@code separateFrom: personal} approval is
-     * kept from. The value is matched by {@link LoginIdentity}: surrounding spaces and letter case do
-     * not count, because the value is typed in by whoever registered the person (an e-mail address in
-     * whatever case) while the login is what the identity provider says. Of several records matching
-     * that way, the one storing the login exactly is taken; when none or more than one does, the login
-     * maps to nobody and a warning names the records, since taking any of them could hand one person
-     * another's records.
+     * personal, partner and owner surfaces. The generated repository stores the identity value in its
+     * {@link LoginIdentity} canonical form (trimmed, lower-cased) whatever case it was typed in, so the
+     * login is brought to that form once and matched exactly.
      *
      * @param identityProperty the entity's identity property
      * @param login the login to resolve
-     * @return the identity record, or empty when the login is blank or maps to no single record
+     * @return the identity record, or empty when the login is blank or maps to no record
      */
     public Optional<T> findByIdentity(String identityProperty, String login) {
         if (login == null || login.isBlank()) {
             return Optional.empty();
         }
-        Field field = fieldOf(identityProperty);
-        if (field == null) {
-            throw new IllegalArgumentException(label() + " has no identity property [" + identityProperty + "]");
-        }
-        List<T> matches = findAll(Criteria.create()
-                                          .eqNormalized(identityProperty, login)).stream()
-                                                                                 .filter(candidate -> LoginIdentity.matches(
-                                                                                         Objects.toString(read(field, candidate), null),
-                                                                                         login))
-                                                                                 .toList();
-        if (matches.size() <= 1) {
-            return matches.stream()
-                          .findFirst();
-        }
-        List<T> exact = matches.stream()
-                               .filter(candidate -> login.equals(read(field, candidate)))
-                               .toList();
-        if (exact.size() == 1) {
-            return Optional.of(exact.get(0));
-        }
-        LOGGER.warn(
-                "{} records of {} have a {} matching the login [{}] in another letter case, so the login maps to none of them;"
-                        + " keep one of them, or declare the identity unique ignoring case",
-                matches.size(), label(), identityProperty, login);
-        return Optional.empty();
+        return findAll(Criteria.create()
+                               .eq(identityProperty, LoginIdentity.canonical(login))).stream()
+                                                                                     .findFirst();
     }
 
     /**
