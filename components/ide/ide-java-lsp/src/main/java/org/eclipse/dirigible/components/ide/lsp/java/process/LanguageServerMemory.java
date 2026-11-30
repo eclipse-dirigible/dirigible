@@ -60,17 +60,18 @@ final class LanguageServerMemory {
         if (!matcher.matches()) {
             return OptionalLong.empty();
         }
-        long amount = Long.parseLong(matcher.group(1));
         long unit = switch (matcher.group(2)) {
             case "k" -> 1024L;
             case "m" -> MIB;
             case "g" -> 1024L * MIB;
             default -> 1L;
         };
-        if (amount == 0 || amount > Long.MAX_VALUE / unit) {
+        try {
+            long size = Math.multiplyExact(Long.parseLong(matcher.group(1)), unit);
+            return size == 0 ? OptionalLong.empty() : OptionalLong.of(size);
+        } catch (NumberFormatException | ArithmeticException tooLarge) {
             return OptionalLong.empty();
         }
-        return OptionalLong.of(amount * unit);
     }
 
     /**
