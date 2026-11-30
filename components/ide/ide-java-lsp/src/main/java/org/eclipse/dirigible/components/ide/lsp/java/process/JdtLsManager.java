@@ -31,6 +31,7 @@ import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitOption;
 import java.nio.file.FileVisitResult;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -318,7 +319,16 @@ public class JdtLsManager implements DisposableBean, ApplicationRunner, Applicat
      * @return the workspace's folder
      */
     private static Path existingWorkspaceRoot(String username, String workspace) {
-        Path root = workspaceRoot(username, WorkspacePaths.name("Workspace", workspace));
+        String name = WorkspacePaths.name("Workspace", workspace);
+        Path root;
+        try {
+            root = workspaceRoot(username, name);
+        } catch (InvalidPathException notAFolderName) {
+            // A name the file system cannot hold (a line break on Windows) names no workspace. The
+            // exception is not chained: its message repeats the name as the caller gave it.
+            logger.debug("[java-lsp] Workspace name [{}] is not a valid folder name", WorkspacePaths.printable(workspace));
+            throw new UnknownWorkspaceException(workspace);
+        }
         if (!Files.isDirectory(root)) {
             throw new UnknownWorkspaceException(workspace);
         }
