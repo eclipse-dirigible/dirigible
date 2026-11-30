@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.base.refusal;
 
 import java.util.Map;
 
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.Ordered;
@@ -48,8 +49,8 @@ class RefusalExceptionHandler {
      */
     @ExceptionHandler(Refusal.class)
     ResponseEntity<Map<String, Object>> handle(Refusal refusal, HttpServletRequest request) {
-        LOGGER.debug("Refused [{} {}] with {}: {}", request.getMethod(), request.getRequestURI(), refusal.getStatus(), refusal.getMessage(),
-                refusal);
+        LOGGER.debug("Refused [{} {}] with {}: {}", request.getMethod(), LogSanitizer.sanitize(request.getRequestURI()),
+                refusal.getStatus(), LogSanitizer.sanitize(refusal.getMessage()), refusal);
         return ResponseEntity.status(refusal.getStatus())
                              .contentType(MediaType.APPLICATION_JSON)
                              .body(messages.body(refusal, request));

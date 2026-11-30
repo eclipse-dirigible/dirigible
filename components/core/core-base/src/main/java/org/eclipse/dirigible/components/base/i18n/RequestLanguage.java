@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.base.context.ThreadLanguage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -67,7 +68,7 @@ public final class RequestLanguage {
                     : Optional.of(ranges.get(0)
                                         .getRange());
         } catch (IllegalArgumentException e) {
-            LOGGER.warn("Malformed Accept-Language header [{}] - ignoring it", header, e);
+            LOGGER.warn("Malformed Accept-Language header [{}] - ignoring it", LogSanitizer.sanitize(header), e);
             return Optional.empty();
         }
     }
