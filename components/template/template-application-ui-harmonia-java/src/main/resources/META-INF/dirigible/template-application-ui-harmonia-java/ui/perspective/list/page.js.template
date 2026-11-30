@@ -289,7 +289,7 @@ document.addEventListener('alpine:init', () => {
     },
     printList(scope) {
       this.printRows(this.exportScopeRows(scope), this.exportColumns, (r, c) => this.exportCell(r, c),
-        window.T ? window.T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') : '${menuLabel}');
+        T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}'));
     },
 #if($calendarView)
 

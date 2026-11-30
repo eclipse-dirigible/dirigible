@@ -43,6 +43,8 @@ class CustomActionsCallIT {
 
     private static final String STORE = "/META-INF/dirigible/application-core/shell/js/stores/customActions.js";
 
+    private static final String APP = "/META-INF/dirigible/application-core/shell/js/app.js";
+
     private static final String API_ERRORS = "/META-INF/dirigible/application-core/shell/js/services/apiError.js";
 
     private static final String FORM_VALIDATION = "/META-INF/dirigible/application-core/shell/js/services/formValidation.js";
@@ -587,24 +589,29 @@ class CustomActionsCallIT {
                         var document = { addEventListener: function (type, fn) { (__documentListeners[type] = __documentListeners[type] || []).push(fn); },
                                          querySelector: function (selector) { return selector === '[data-prompt-refusal]' ? __refusalSlot : null; } };
                         var __stores = {};
-                        var Alpine = { store: function (name, value) { if (value !== undefined) { __stores[name] = value; } return __stores[name]; }, data: function () {} };
+                        var Alpine = { store: function (name, value) { if (value !== undefined) { __stores[name] = value; } return __stores[name]; }, data: function () {},
+                                       directive: function () {} };
                         var console = { log: function () {}, warn: function () {}, error: function () {} };
                         var __sent = '', __announced = '', __answer = null, __got = '', __all = '';
                         Alpine.store('notifications', { announce: function (n) { __announced = n.title + ': ' + n.description; } });
-                        var App = { config: {}, services: {
-                          api: { getAll: function (url, opts) {
-                            __all = opts.baseUrl + url;
-                            return Promise.resolve([{ Id: 42, Name: 'Ledger' }]);
-                          }, get: function (url, opts) {
-                            __got = opts.baseUrl + url;
-                            return Promise.resolve({ Id: 7, Name: 'Ann' });
-                          }, request: function (method, url, body, opts) {
-                            __sent = method + ' ' + opts.baseUrl + url + ' ' + (body === undefined ? 'undefined' : JSON.stringify(body));
-                            return __answer || Promise.resolve('');
-                          } },
-                          apiErrors: { refusalMessageFor: function (e, fallback) { return (e && e.errorMessage) || fallback; } }
-                        } };
                         """);
+        // the shared runtime every shell loads first: T(), App and App.utils.shellT
+        context.eval("js", read(APP));
+        context.eval("js", """
+                Object.assign(App.services, {
+                  api: { getAll: function (url, opts) {
+                    __all = opts.baseUrl + url;
+                    return Promise.resolve([{ Id: 42, Name: 'Ledger' }]);
+                  }, get: function (url, opts) {
+                    __got = opts.baseUrl + url;
+                    return Promise.resolve({ Id: 7, Name: 'Ann' });
+                  }, request: function (method, url, body, opts) {
+                    __sent = method + ' ' + opts.baseUrl + url + ' ' + (body === undefined ? 'undefined' : JSON.stringify(body));
+                    return __answer || Promise.resolve('');
+                  } },
+                  apiErrors: { refusalMessageFor: function (e, fallback) { return (e && e.errorMessage) || fallback; } }
+                });
+                """);
         context.eval("js", read(FORM_VALIDATION));
         context.eval("js", read(STORE));
         context.eval("js",

@@ -173,8 +173,7 @@ document.addEventListener('alpine:init', () => {
     },
 
     t(key, fallback, options) {
-      if (typeof window.T === 'function') return T('application-core:' + key, fallback, options);
-      return String(fallback).replace(/\{\{(\w+)\}\}/g, (match, name) => (options && name in options ? options[name] : match));
+      return App.utils.shellT(key, fallback, options);
     },
   });
 });

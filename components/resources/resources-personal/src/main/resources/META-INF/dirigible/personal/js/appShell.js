@@ -75,7 +75,7 @@ document.addEventListener('alpine:init', () => {
 
     /** A localized heading for a configuration group, falling back to the server's label. */
     tenantConfigGroupLabel(group) {
-      return window.T ? T('application-core:shell.settings.tenantConfigGroups.' + group.group, group.label) : group.label;
+      return T('application-core:shell.settings.tenantConfigGroups.' + group.group, group.label);
     },
 
     /** The input a key gets: 'boolean' (default / on / off) when its name or platform value says so, else 'text'. */
@@ -87,7 +87,7 @@ document.addEventListener('alpine:init', () => {
 
     /** The "not overridden" option of a boolean key, naming the platform value it falls back to. */
     tenantConfigDefaultLabel(entry) {
-      const label = window.T ? T('application-core:shell.settings.tenantConfigDefault', 'Platform default') : 'Platform default';
+      const label = T('application-core:shell.settings.tenantConfigDefault', 'Platform default');
       return entry.defaultValue ? label + ' (' + entry.defaultValue + ')' : label;
     },
 
@@ -109,9 +109,7 @@ document.addEventListener('alpine:init', () => {
         DIRIGIBLE_BRANDING_ANALYTICS: 'analytics',
         DIRIGIBLE_APPLICATION_LANGUAGES: 'languages',
       }[key];
-      return (suffix && window.T)
-        ? T('application-core:shell.settings.tenantConfigLabels.' + suffix, derived)
-        : derived;
+      return suffix ? T('application-core:shell.settings.tenantConfigLabels.' + suffix, derived) : derived;
     },
 
     /** Load the predefined properties and the current tenant's value for each. */

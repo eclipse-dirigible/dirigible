@@ -487,7 +487,7 @@ document.addEventListener('alpine:init', () => {
       const named = App.services.apiErrors.namedProperty(e, columns.map((c) => c.name));
       if (named) {
         const labels = {};
-        for (const col of columns) labels[col.name] = window.T ? window.T(col.tkey, col.label) : col.label;
+        for (const col of columns) labels[col.name] = T(col.tkey, col.label);
         this.itemFieldError = named;
         this.itemError = App.services.apiErrors.messageWithLabels(e, labels);
         return;

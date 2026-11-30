@@ -67,7 +67,7 @@ document.addEventListener('alpine:init', () => {
     get scopeLabel() {
 #if($scopeRelation)
       const label = '#if($scopeRelation.widgetLabel)${scopeRelation.widgetLabelJs}#else${scopeRelation.name}#end';
-      return window.T ? window.T('$projectName:${tprefix}.t.${scopeRelation.dataName}', label) : label;
+      return T('$projectName:${tprefix}.t.${scopeRelation.dataName}', label);
 #else
       return '${calendarScopeProperty}';
 #end

@@ -9,10 +9,12 @@
  * SPDX-FileCopyrightText: Eclipse Dirigible contributors
  * SPDX-License-Identifier: EPL-2.0
  */
-// Safety net for apps generated before label i18n existed: their index.html does not load
-// services/i18n.js, but the SHARED views (inbox/documents/reports) now bind labels through T().
-// The stub returns the English fallback (with {{name}}-style placeholders interpolated, matching
-// the real translator's fallback path); i18n.js overwrites it with the real translator when loaded.
+// T(key, fallback, options) is defined on every page that loads this file or services/i18n.js, so the
+// shell and the templates call it directly, never behind a `window.T ?` check (#8943). This stub is the
+// safety net for apps generated before label i18n existed: their index.html does not load
+// services/i18n.js, but the SHARED views (inbox/documents/reports) bind labels through T(). It returns
+// the English fallback (with {{name}}-style placeholders interpolated, matching the real translator's
+// fallback path); i18n.js overwrites it with the real translator when loaded.
 window.T = window.T || ((key, fallback, options) => {
   const text = fallback !== undefined ? fallback : key;
   if (!options) return text;
@@ -24,6 +26,12 @@ window.App = {
   services: {},
   routes: {},
   utils: {
+    // Translate a key of the shell's own catalog ('shell.<path>', in the application-core namespace) -
+    // what a store hands its fragment's markup as `$store.<name>.t(...)`.
+    shellT(key, fallback, options) {
+      return T('application-core:' + key, fallback, options);
+    },
+
     // Build the embedded create-page URL for a related entity, so an FK combobox's "Add" button can
     // open the target's OWN generated create form in an iframe dialog - even when the target lives in
     // another project (cross-model association). `embedded` is set in BOTH the search (the shell hides
