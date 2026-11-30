@@ -98,6 +98,17 @@ public final class RecordRefusals {
     /** The default-language sentence refusing a change in a closed accounting period. */
     public static final String PERIOD_CLOSED_TEXT = "The {period} covering this date is closed - book the correction in an open period";
 
+    /** The key of the sentence refusing a period whose window overlaps another of its register. */
+    public static final String PERIOD_OVERLAP_KEY = "periodOverlap";
+
+    /**
+     * The default-language sentence refusing a period whose window overlaps another of its register:
+     * {@code {start}} - {@code {end}} is the window asked for, {@code {other}} the row already holding
+     * part of it and {@code {otherStart}} - {@code {otherEnd}} that row's window.
+     */
+    public static final String PERIOD_OVERLAP_TEXT =
+            "The {period} {start} - {end} overlaps {period} {other} ({otherStart} - {otherEnd}) - a date can fall in only one {period}";
+
     /** The key of the sentence refusing a change to the detail of an append-only master. */
     public static final String MASTER_APPEND_ONLY_KEY = "masterAppendOnly";
 
@@ -275,6 +286,26 @@ public final class RecordRefusals {
      */
     public static ValidationException periodClosed(String catalog, Label period) {
         return refusal(catalog, PERIOD_CLOSED_KEY, PERIOD_CLOSED_TEXT, null, "period", period);
+    }
+
+    /**
+     * The refusal of a period whose window overlaps another row of its register - a date falls in at
+     * most one period.
+     *
+     * @param catalog the model catalog, or {@code null}
+     * @param period the period register's entity
+     * @param field the property holding the window's start
+     * @param start the start of the window asked for
+     * @param end the end of the window asked for
+     * @param other the label of the row already holding part of the window, or its id
+     * @param otherStart the start of that row's window
+     * @param otherEnd the end of that row's window
+     * @return the refusal, carrying the key, the parameters and the field
+     */
+    public static ValidationException periodOverlap(String catalog, Label period, String field, Object start, Object end, Object other,
+            Object otherStart, Object otherEnd) {
+        return refusal(catalog, PERIOD_OVERLAP_KEY, PERIOD_OVERLAP_TEXT, field, "period", period, "start", start, "end", end, "other",
+                other, "otherStart", otherStart, "otherEnd", otherEnd);
     }
 
     /**

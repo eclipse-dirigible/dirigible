@@ -10,7 +10,8 @@
 package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
-import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.endsWith;
+import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -47,15 +48,18 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
 
+import io.restassured.response.ValidatableResponse;
+
 /**
  * A period register partitions time (intent {@code period:}, dirigible #7829).
  *
  * <p>
  * The register accepted overlapping rows, so one date could be covered by an OPEN and a CLOSED
  * period at once and "the period covering this date" had no single answer. The generated repository
- * now refuses a create or an update whose window overlaps another row with a 409 naming that row.
- * Both bounds are inclusive, as for the period lock: windows that share a day overlap, windows that
- * only touch (the 31st and the 1st) do not. An update that keeps its window stays writable, and
+ * now refuses a create or an update whose window overlaps another row with a 409 naming that row by
+ * its name, in the request's language, from the shared catalog sentence (dirigible #8944). Both
+ * bounds are inclusive, as for the period lock: windows that share a day overlap, windows that only
+ * touch (the 31st and the 1st) do not. An update that keeps its window stays writable, and
  * concurrent creates of one window cannot all pass - the register's rows are locked from the check
  * to the commit.
  */
@@ -64,7 +68,8 @@ class IntentPeriodOverlapIT extends IntegrationTest {
     private static final String WORKSPACE = "workspace";
     private static final String PROJECT = "povjournal";
     private static final String PERIODS = "/services/java/" + PROJECT + "/gen/" + PROJECT + "/api/fiscalperiod/FiscalPeriodController";
-    private static final String OVERLAPS = "overlaps FiscalPeriod ";
+    private static final String OVERLAP_KEY = ".checks.periodOverlap";
+    private static final String MARCH = "March 2031";
     private static final int CONCURRENT_CREATES = 12;
     private static final long TIMEOUT_SECONDS = 90;
 
@@ -85,6 +90,7 @@ class IntentPeriodOverlapIT extends IntegrationTest {
                   - { name: id,        type: integer, primaryKey: true, generated: true }
                   - { name: startDate, type: date, required: true }
                   - { name: endDate,   type: date, required: true }
+                  - { name: name,      type: string, length: 50 }
                 relations:
                   - { name: Status, kind: manyToOne, to: PeriodStatus, function: EntityStatus, init: 1 }
 
@@ -115,13 +121,17 @@ class IntentPeriodOverlapIT extends IntegrationTest {
     @Test
     void a_window_overlapping_another_period_is_refused_and_a_touching_one_is_not() throws Exception {
         deploy();
-        int march = create(window("2031-03-01", "2031-03-31", 1));
+        create("{\"StartDate\":\"2031-03-01\",\"EndDate\":\"2031-03-31\",\"Status\":1,\"Name\":\"" + MARCH + "\"}");
 
-        // Overlapping the middle, and sharing only the last day - both inclusive bounds.
-        refusedCreate(window("2031-03-15", "2031-04-15", 2), march);
-        refusedCreate(window("2031-03-31", "2031-04-30", 1), march);
+        // Overlapping the middle, and sharing only the last day - both inclusive bounds. The refusal names
+        // the row by its name, in the reader's language.
+        refusedCreate(window("2031-03-15", "2031-04-15", 2), "en").body("message", equalTo(
+                "The Fiscal Period 2031-03-15 - 2031-04-15 overlaps Fiscal Period March 2031 (2031-03-01 - 2031-03-31) - a date can fall in only one Fiscal Period"));
+        refusedCreate(window("2031-03-15", "2031-04-15", 2), "bg").body("message", equalTo(
+                "Периодът 2031-03-15 - 2031-04-15 се застъпва с „Fiscal Period“ March 2031 (2031-03-01 - 2031-03-31) - една дата може да попада само в един период"));
+        refusedCreate(window("2031-03-31", "2031-04-30", 1), "en");
         // Enclosing it.
-        refusedCreate(window("2031-02-01", "2031-04-30", 1), march);
+        refusedCreate(window("2031-02-01", "2031-04-30", 1), "en");
 
         // Touching without overlapping: the 31st ends March, the 1st starts April.
         int april = create(window("2031-04-01", "2031-04-30", 1));
@@ -133,7 +143,8 @@ class IntentPeriodOverlapIT extends IntegrationTest {
                                                  .put(PERIODS + "/" + april)
                                                  .then()
                                                  .statusCode(409)
-                                                 .body(containsString(OVERLAPS + march)));
+                                                 .body("messageKey", endsWith(OVERLAP_KEY))
+                                                 .body("messageParams.other", equalTo(MARCH)));
         restAssuredExecutor.execute(() -> given().contentType("application/json")
                                                  .body(withId(april, window("2031-04-01", "2031-04-30", 1)))
                                                  .when()
@@ -218,14 +229,19 @@ class IntentPeriodOverlapIT extends IntegrationTest {
         }
     }
 
-    private void refusedCreate(String body, int overlapped) {
-        restAssuredExecutor.execute(() -> given().contentType("application/json")
-                                                 .body(body)
-                                                 .when()
-                                                 .post(PERIODS)
-                                                 .then()
-                                                 .statusCode(409)
-                                                 .body(containsString(OVERLAPS + overlapped)));
+    private ValidatableResponse refusedCreate(String body, String language) {
+        AtomicReference<ValidatableResponse> response = new AtomicReference<>();
+        restAssuredExecutor.execute(() -> response.set(given().contentType("application/json")
+                                                              .header("Accept-Language", language)
+                                                              .body(body)
+                                                              .when()
+                                                              .post(PERIODS)
+                                                              .then()
+                                                              .statusCode(409)
+                                                              .body("messageKey", endsWith(OVERLAP_KEY))
+                                                              .body("messageParams.other", equalTo(MARCH))
+                                                              .body("field", equalTo("StartDate"))));
+        return response.get();
     }
 
     private int create(String body) {

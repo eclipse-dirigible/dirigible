@@ -209,6 +209,7 @@
       "recordAppendOnly": "This {entity} is append-only - records can neither be edited nor deleted",
       "recordImmutable": "This {entity} is immutable in its current status - corrections go through the workflow",
       "recordPeriodClosed": "The {period} covering this date is closed - book the correction in an open period",
+      "periodOverlap": "The {period} {start} - {end} overlaps {period} {other} ({otherStart} - {otherEnd}) - a date can fall in only one {period}",
       "masterAppendOnly": "This {entity} belongs to an append-only {master} and can no longer be changed",
       "masterImmutable": "The {master} of this {entity} is immutable in its current status - corrections go through the workflow",
       "masterPeriodClosed": "The {period} covering this {master} is closed - book the correction in an open period",

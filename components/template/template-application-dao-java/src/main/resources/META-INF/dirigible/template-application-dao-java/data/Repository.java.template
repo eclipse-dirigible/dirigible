@@ -3804,9 +3804,17 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
                                                                                                                          .ne("${pkPropertyName}", entity.${pkPropertyName}));
         if (!overlapping.isEmpty()) {
             ${name}Entity other = overlapping.get(0);
-            throw new org.eclipse.dirigible.sdk.db.DuplicateKeyException(new org.eclipse.dirigible.sdk.db.ValidationException("The ${name} from "
-                    + start + " to " + end + " overlaps ${name} " + other.${pkPropertyName} + " (" + other.${periodStartProperty} + " to "
-                    + other.${periodEndProperty} + ") - a date can fall in only one ${name}", null, null, "${periodStartProperty}"));
+## The row already holding the window is named as a dropdown names it - by its Name - and by its id
+## when the register has none.
+#set($periodRow = "other.${pkPropertyName}")
+#foreach($property in $properties)
+#if($property.name.equalsIgnoreCase("Name") && !$property.dataPrimaryKey)
+#set($periodRow = "other.${property.name} == null ? other.${pkPropertyName} : other.${property.name}")
+#end
+#end
+            throw new org.eclipse.dirigible.sdk.db.DuplicateKeyException(org.eclipse.dirigible.sdk.db.RecordRefusals.periodOverlap(${catalogJava},
+                    ${entityRefusalLabelJava}, "${periodStartProperty}", start, end, ${periodRow}, other.${periodStartProperty},
+                    other.${periodEndProperty}));
         }
     }
 

@@ -237,6 +237,10 @@ final class ModelTranslations {
                     "The {master} of this {entity} is immutable in its current status - corrections go through the workflow"), //
             Map.entry("masterPeriodClosed", "The {period} covering this {master} is closed - book the correction in an open period"));
 
+    /** The refusal of a period register's row whose window overlaps another (dirigible #8944). */
+    static final Map.Entry<String, String> PERIOD_OVERLAP_MESSAGE = Map.entry("periodOverlap",
+            "The {period} {start} - {end} overlaps {period} {other} ({otherStart} - {otherEnd}) - a date can fall in only one {period}");
+
     /** The refusal of a direct edit of a workflow-owned status. */
     static final Map.Entry<String, String> WORKFLOW_OWNED_MESSAGE =
             Map.entry("fieldWorkflowOwned", "'{label}' changes through the workflow, not a direct edit");
@@ -727,6 +731,7 @@ final class ModelTranslations {
         boolean lifecycle = false;
         boolean capacity = false;
         boolean locks = false;
+        boolean periodOverlap = false;
         boolean workflowOwned = false;
         boolean inFlow = false;
         boolean share = false;
@@ -738,6 +743,7 @@ final class ModelTranslations {
                                                           .anyMatch(guard -> rollupGuardMessageKey(entity, guard) == null);
             locks |= ModelValues.isTrue(entity, "immutableAlways") || ModelValues.truthy(entity, "immutableStatusProperty")
                     || ModelValues.truthy(entity, "periodLockEntity");
+            periodOverlap |= ModelValues.truthy(entity, "periodStatusProperty");
             workflowOwned |= ModelValues.truthy(entity, "workflowStatusProperty");
             inFlow |= ModelValues.truthy(entity, "processDeleteGuards");
             share |= entity.get("share") != null;
@@ -751,6 +757,7 @@ final class ModelTranslations {
         putAll(messages, lifecycle, LIFECYCLE_MESSAGES);
         putAll(messages, capacity, List.of(CAPACITY_MESSAGE));
         putAll(messages, locks, LOCK_MESSAGES);
+        putAll(messages, periodOverlap, List.of(PERIOD_OVERLAP_MESSAGE));
         putAll(messages, workflowOwned, List.of(WORKFLOW_OWNED_MESSAGE));
         putAll(messages, inFlow, List.of(IN_FLOW_MESSAGE));
         putAll(messages, share, SHARE_MESSAGES);
