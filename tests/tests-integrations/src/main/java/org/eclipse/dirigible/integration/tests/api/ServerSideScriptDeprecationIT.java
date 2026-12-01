@@ -155,8 +155,10 @@ class ServerSideScriptDeprecationIT extends IntegrationTest {
                                                  .then()
                                                  .statusCode(200));
 
+        // the registry is read where the IDE reads it: the web endpoint refuses a .job whether or not it
+        // exists, since it is not web content
         restAssuredExecutor.execute(() -> given().when()
-                                                 .get("/services/web" + MIGRATED_JOB)
+                                                 .get("/services/core/repository/registry/public" + MIGRATED_JOB)
                                                  .then()
                                                  .statusCode(404));
         restAssuredExecutor.execute(() -> given().when()

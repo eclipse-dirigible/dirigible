@@ -1,0 +1,7 @@
+{
+    "expression": "0 0 0 1 1 ? 2099",
+    "group": "defined",
+    "handler": "web-content-it/jobs/nightly-handler.ts",
+    "description": "web-content-it job descriptor",
+    "parameters": []
+}
