@@ -2733,22 +2733,11 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
     }
 #end
-#if($warningChecks && $warningChecks.size() > 0)
-
-    /**
-     * The soft checks (intent {@code checks:} with {@code severity: warn}, a {@code duplicate} or an
-     * {@code itemsCompare} - issue #7466): what this write would WARN about, never a refusal. The
-     * generated controllers hand the list to {@code Warnings.requireConfirmed} before they persist, so
-     * the person saving is asked first and a REST caller is told the same thing (428 with the codes it
-     * confirms in {@code X-Confirm-Warnings}). Nothing else calls it: a process step or a job writes on
-     * nobody's behalf, and a warning is a question for a person.
-     *
-     * @param entity the record about to be written (carrying its id on an update)
-     * @return the warnings, in declaration order; empty when there is nothing to confirm
-     */
-    public java.util.List<org.eclipse.dirigible.sdk.db.Warning> warnings(${name}Entity entity) {
+## The body of a warnings method: every check of the given list, in declaration order. A gated check
+## (#9050) reads the `status` local of the method it is rendered into.
+#macro(warningChecksBody $checks)
 #set($checksLoadHops = false)
-#foreach($check in $warningChecks)
+#foreach($check in $checks)
 #if($check.pathLoads && $check.pathLoads.size() > 0)
 #set($checksLoadHops = true)
 #end
@@ -2759,7 +2748,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         java.util.Map<String, Object> loadedHops = new java.util.HashMap<>();
 #end
 #set($duplicateWarnings = false)
-#foreach($check in $warningChecks)
+#foreach($check in $checks)
 #if($check.kind == "duplicate")
 #set($duplicateWarnings = true)
 #end
@@ -2770,7 +2759,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         ${name}Entity duplicateStored = entity.${pkPropertyName} == null ? null : super.findById(entity.${pkPropertyName});
 #end
         java.util.List<org.eclipse.dirigible.sdk.db.Warning> warnings = new java.util.ArrayList<>();
-#foreach($check in $warningChecks)
+#foreach($check in $checks)
+#if($check.status && $check.status != "")
+        if (status == ${check.status})
+#end
 #if($check.kind == "duplicate")
         // Another record carrying the same values (intent `checks: duplicate`): legitimate - two companies
         // may share a registered name - so asked, not refused. An unset value repeats nothing, and a text
@@ -2899,6 +2891,41 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         }
 #end
 #end
+#end
+#if($warningChecks && $warningChecks.size() > 0)
+
+    /**
+     * The soft checks (intent {@code checks:} with {@code severity: warn}, a {@code duplicate} or an
+     * {@code itemsCompare} - issue #7466): what this write would WARN about, never a refusal. The
+     * generated controllers hand the list to {@code Warnings.requireConfirmed} before they persist, so
+     * the person saving is asked first and a REST caller is told the same thing (428 with the codes it
+     * confirms in {@code X-Confirm-Warnings}). Nothing else calls it: a process step or a job writes on
+     * nobody's behalf, and a warning is a question for a person.
+     *
+     * @param entity the record about to be written (carrying its id on an update)
+     * @return the warnings, in declaration order; empty when there is nothing to confirm
+     */
+    public java.util.List<org.eclipse.dirigible.sdk.db.Warning> warnings(${name}Entity entity) {
+#warningChecksBody($warningChecks)
+        return warnings;
+    }
+#end
+#if($gatedWarningChecks && $gatedWarningChecks.size() > 0)
+
+    /**
+     * The soft checks gated on a status (intent {@code checks:} with {@code severity: warn} and a
+     * {@code status} - issue #9050): what moving this record into that status would WARN about. The
+     * question is asked by the create-from button that writes the status - its generated endpoint
+     * hands the list to {@code Warnings.requireConfirmed} before it creates anything - and by nothing
+     * else: a save never enters a status on a person's behalf, and a transition, a process step or an
+     * event-driven run has nobody to ask.
+     *
+     * @param entity the record as it stands before the move
+     * @param status the status the record is about to enter
+     * @return the warnings, in declaration order; empty when there is nothing to confirm
+     */
+    public java.util.List<org.eclipse.dirigible.sdk.db.Warning> warningsOnEntering(${name}Entity entity, int status) {
+#warningChecksBody($gatedWarningChecks)
         return warnings;
     }
 #end

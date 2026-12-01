@@ -205,7 +205,8 @@ zero. Those are **warnings** (#7466):
 
 - `severity: warn` softens an ungated row-level check (`compare`, `requiredWhen`, `forbidWhen`,
   `exactlyOne`, `agree`). A gated check runs inside a workflow transition, where nobody can answer a
-  question, so the two are refused together.
+  question, so the two are refused together - except at the status a create-from button writes, see
+  "A warning a create-from button asks" below.
 - `duplicate` - another record already carries the same `fields` (own fields or to-one relations).
   A `string`/`text` field is compared ignoring case and surrounding spaces, so "ACME Ltd" is asked
   about when "Acme Ltd " exists; `{match}` in the message is the existing record's label (its `name`,
@@ -230,6 +231,35 @@ the repeat is asked about again. The generated UI does this for every form and l
 shared API service: one confirm dialog listing all the warnings, then the repeat. A write with no HTTP
 caller (a process step, a job) is never stopped, and each confirmation is logged with the user who
 gave it.
+
+#### A warning a create-from button asks (`severity: warn` + `status:`, #9050)
+
+A rule about the moment a `generates:` action runs - "this month has not ended yet, invoice it
+anyway?" - is a `severity: warn` check **gated on the status that action writes**:
+
+```yaml
+- name: ProjectMonth
+  checks:
+    - { kind: compare, field: periodEnd, op: lt, value: CURRENT_DATE, status: INVOICED, severity: warn,
+        message: "This month has not ended yet - invoice it anyway?" }
+generates:
+  - name: generate-invoice
+    from: ProjectMonth
+    to: Invoice
+    sourceStatus: INVOICED      # the gate of the warning above
+```
+
+`<Action>Generate.run` evaluates those warnings on the source - under its row lock, after the
+`fromStatus` / `when` guards, before anything is created - and answers the same **428** until the
+request confirms their codes in `X-Confirm-Warnings`; the generated button shows the confirm dialog
+a save shows and repeats the click. Nothing is created, flipped or numbered by an unconfirmed click.
+
+- Kinds: `compare` (a literal or a field of the same record), `requiredWhen`, `forbidWhen`.
+- The gate must be the `sourceStatus` of a `generates:` action **of the same model, from this
+  entity, with a button**; a gated warning no such button writes the status of is a validation error.
+- It is asked on that click only: a save is not asked (the warning is about the move, not the
+  draft), and a transition, a process step or an event-driven run writing the same status has nobody
+  to ask. A gated check NOT marked `warn` keeps refusing the move as before.
 
 **A duplicate refused at a status gate (#7750).** Two draft bills from one supplier with the same
 supplier invoice number may coexist (a recurring schedule drafts with a placeholder, a clerk re-keys a

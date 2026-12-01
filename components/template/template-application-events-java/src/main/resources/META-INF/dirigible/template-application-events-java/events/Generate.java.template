@@ -132,6 +132,13 @@ import org.eclipse.dirigible.sdk.http.Response;
  * The guard reads the source under a row lock held until the run commits (#7827), so concurrent
  * clicks take turns: one creates the ${toEntity}, the others find the flipped status and are refused.
 #end
+#if($hasSourceWarnings)
+ *
+ * Confirmable warnings (issue #9050): the ${fromEntity}'s `severity: warn` checks gated on status
+ * ${sourceStatusValue} are asked on the click - 428 with the warnings until the request confirms their
+ * codes in X-Confirm-Warnings, the contract the entity controllers use for a save. An event-driven run
+ * asks nobody.
+#end
 #if($hasWhenGuard)
  *
  * Source guard (intent `when:` - issue #7992): the endpoint refuses the run with 409 and the authored
@@ -314,6 +321,15 @@ public class ${className}Generate {
                 if (!(${whenGuardCondition})) {
                     throw new Refused(org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${whenMessageKeyJava}, "${whenMessage}"));
                 }
+#end
+#if($hasSourceWarnings)
+                // The ${fromEntity}'s warnings gated on status ${sourceStatusValue} (intent `checks:` with
+                // `severity: warn` and that `status` - #9050): the run is legitimate, but the person
+                // clicking is asked first. Unconfirmed, the click is answered 428 listing them and nothing
+                // is created; the same request naming their codes in X-Confirm-Warnings goes through.
+                // Asked under the lock and after the guards, so a click that would be refused is never
+                // asked, and a confirmed one is judged on the ${fromEntity} it then generates from.
+                org.eclipse.dirigible.sdk.http.Warnings.requireConfirmed(sourceRepository.warningsOnEntering(source, ${sourceStatusValue}));
 #end
                 return ${runCall};
             });

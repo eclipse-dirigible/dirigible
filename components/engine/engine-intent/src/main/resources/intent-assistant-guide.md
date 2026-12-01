@@ -1034,6 +1034,15 @@ a `required` text field is refused when it is blank after that trim - spaces alo
     `exactlyOne`, `agree`: `{ kind: compare, field: discount, op: le, value: 50, severity: warn,
     message: "A discount above 50%" }`. Refused with a `status:` gate (a transition has nobody to
     ask) and on the document-level kinds and `guard` (a guard has its own soft `outcome: task|reject`).
+    **The one gated warning is the one a create-from button asks (#9050):** `compare`, `requiredWhen`
+    or `forbidWhen` with `severity: warn` AND `status: <S>`, where `<S>` is the `sourceStatus` of a
+    `generates:` action of the same model from this entity (with a button). "Generate Invoice on a
+    month that has not ended - warn, let me confirm": `{ kind: compare, field: periodEnd, op: lt,
+    value: CURRENT_DATE, status: INVOICED, severity: warn, message: "This month has not ended yet -
+    invoice it anyway?" }` beside `generates: [{ ..., from: ProjectMonth, sourceStatus: INVOICED }]`.
+    The click is answered 428 until confirmed (same dialog, same `X-Confirm-Warnings` header) and
+    creates nothing before that. It is NOT asked on a save, nor by a transition, a process step or
+    an event-driven run writing that status; any other gate is refused at validation.
   - `{ kind: duplicate, fields: [name], message: "A customer with this name already exists" }`:
     another record already carries the same values. Use it where a hard `unique:` would be wrong -
     two companies may share a registered name under different registration numbers. Fields are own

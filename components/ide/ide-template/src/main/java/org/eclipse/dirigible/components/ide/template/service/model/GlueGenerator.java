@@ -1184,7 +1184,9 @@ class GlueGenerator {
                 // currentStatus local, the status FK it reads and the human half of the 409. Gated on
                 // the boolean - a .glue written before these keys existed carries none and renders the
                 // unguarded run() it always had.
-                "hasStatusGuard", "guardStatusProperty", "guardStatusExpr", "guardStatusText", "guardStatuses");
+                "hasStatusGuard", "guardStatusProperty", "guardStatusExpr", "guardStatusText", "guardStatuses",
+                // The source's warnings gated on the status the button writes (#9050), asked on the click.
+                "hasSourceWarnings");
         // Which refusal the from-status guard answers with (#8775). A .glue written before the key tells
         // the implied guard by the sentence it carried.
         context.put("guardStatusImplied", item.containsKey("guardStatusImplied") ? truthy(item, "guardStatusImplied")

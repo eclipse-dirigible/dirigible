@@ -1478,6 +1478,39 @@ class ModelParameterProcessorTest {
     }
 
     /**
+     * A warning gated on a status (#9050) is asked by the create-from button writing that status, so it
+     * is kept apart from the warnings the controllers ask on a save - and refuses nothing.
+     */
+    @Test
+    void aGatedWarningIsNotAskedOnASave() {
+        Map<String, Object> onSave = new LinkedHashMap<>();
+        onSave.put("kind", "exactlyOne");
+        onSave.put("severity", "warn");
+        onSave.put("code", "Month.exactlyOne.0");
+        Map<String, Object> gated = new LinkedHashMap<>();
+        gated.put("kind", "compare");
+        gated.put("severity", "warn");
+        gated.put("code", "Month.compare.1");
+        gated.put("status", "2");
+        gated.put("statusProperty", "Status");
+        Map<String, Object> entity = entity("Month", "Months", property("Total", "DECIMAL"));
+        entity.put("checks", List.of(onSave, gated));
+
+        ModelParameterProcessor.process(model(entity), parameters());
+
+        assertEquals(1, ModelValues.asList(entity.get("warningChecks"))
+                                   .size());
+        List<Map<String, Object>> gatedWarnings = ModelValues.asMaps(entity.get("gatedWarningChecks"));
+        assertEquals(1, gatedWarnings.size());
+        assertEquals("Month.compare.1", gatedWarnings.get(0)
+                                                     .get("codeJavaLiteral"));
+        assertEquals(0, ModelValues.asList(entity.get("documentChecks"))
+                                   .size());
+        assertEquals(0, ModelValues.asList(entity.get("rowChecks"))
+                                   .size());
+    }
+
+    /**
      * A gated duplicate (#7750) refuses the move into its status, so it is the repository's document
      * check, beside the ungated warning on the same values - never a warning itself.
      */
