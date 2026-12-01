@@ -12,6 +12,7 @@ package org.eclipse.dirigible.engine.java.endpoint;
 import java.util.Optional;
 
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.engine.java.controller.ControllerInvoker;
 import org.eclipse.dirigible.engine.java.controller.ControllerRouter;
 import org.eclipse.dirigible.engine.java.controller.RouteMatch;
@@ -138,8 +139,8 @@ public class JavaEndpoint extends BaseEndpoint {
         } catch (Exception e) {
             LOGGER.error("Java handler [{}/{}] failed: {}", sanitizeForLog(project), sanitizeForLog(classFqn),
                     sanitizeForLog(e.getMessage()), e);
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Java handler [" + classFqn + "] failed: " + e.getMessage(),
-                    e);
+            // a fault: logged above with its stack trace, its text never reaches the body (#8856)
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, null, e);
         } finally {
             Thread.currentThread()
                   .setContextClassLoader(previousTccl);
@@ -149,7 +150,7 @@ public class JavaEndpoint extends BaseEndpoint {
     private static String toFqn(String classPath) {
         String trimmed = classPath.startsWith("/") ? classPath.substring(1) : classPath;
         if (trimmed.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Class path is empty");
+            throw Refusal.badRequest("application-core:refusals.request.unreadable", "The request could not be read.");
         }
         return trimmed.replace('/', '.');
     }

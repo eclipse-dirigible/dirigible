@@ -297,6 +297,39 @@ class I18nKeyCoverageIT {
         assertNoneMissing("shared refusal sentences out of step with the SDK", problems);
     }
 
+    /**
+     * dirigible #8856: the platform's refusals - the {@code refusals} section of the application-core
+     * catalog, which the server translates - ship in every language with the same {@code {name}}
+     * placeholders, so no language drops a value the sentence names. {@code RefusalSourcesTest}
+     * (core-base) holds the en-US text to the code's.
+     */
+    @Test
+    void everyPlatformRefusalShipsInEveryLanguageWithItsPlaceholders() {
+        Map<String, String> reference = coreCatalog("en-US");
+        List<String> problems = new ArrayList<>();
+        long refusals = reference.keySet()
+                                 .stream()
+                                 .filter(key -> key.startsWith("refusals."))
+                                 .count();
+        assertTrue(refusals > 0, "no platform refusal found - the catalog stopped loading");
+        for (String locale : languages()) {
+            Map<String, String> catalog = coreCatalog(locale);
+            reference.forEach((key, text) -> {
+                if (!key.startsWith("refusals.")) {
+                    return;
+                }
+                String translated = catalog.get(key);
+                if (translated == null || translated.isBlank()) {
+                    problems.add(locale + ": " + key + " missing");
+                } else if (!singleBracePlaceholders(translated).equals(singleBracePlaceholders(text))) {
+                    problems.add(locale + ": " + key + " placeholders " + singleBracePlaceholders(translated) + " != "
+                            + singleBracePlaceholders(text));
+                }
+            });
+        }
+        assertNoneMissing("platform refusals out of step across languages", problems);
+    }
+
     private static Set<String> singleBracePlaceholders(String text) {
         Set<String> names = new TreeSet<>();
         Matcher matcher = SINGLE_BRACE_PLACEHOLDER.matcher(text);

@@ -12,8 +12,6 @@ package org.eclipse.dirigible.components.api.security;
 import static java.text.MessageFormat.format;
 
 import java.util.Collection;
-import java.util.List;
-import java.util.Locale;
 import java.util.Optional;
 
 import org.eclipse.dirigible.commons.config.Configuration;
@@ -22,6 +20,7 @@ import org.eclipse.dirigible.components.api.http.HttpSessionFacade;
 import org.eclipse.dirigible.components.base.context.ContextException;
 import org.eclipse.dirigible.components.base.context.OriginatingUser;
 import org.eclipse.dirigible.components.base.context.ThreadLanguage;
+import org.eclipse.dirigible.components.base.i18n.RequestLanguage;
 import org.eclipse.dirigible.components.base.context.ThreadContextFacade;
 import org.eclipse.dirigible.components.base.http.roles.Roles;
 import org.eclipse.dirigible.components.base.util.AuthoritiesUtil;
@@ -405,22 +404,11 @@ public class UserFacade {
         if (HttpRequestFacade.isValid()) {
             String language = HttpRequestFacade.getHeader(LANGUAGE_HEADER);
             if (language == null || language.isEmpty()) {
-                language = ANY_LANGUAGE;
+                return ANY_LANGUAGE;
             }
-            List<Locale.LanguageRange> ranges;
-            try {
-                ranges = Locale.LanguageRange.parse(language);
-            } catch (IllegalArgumentException e) {
-                // The header is client-controlled: a malformed value must degrade to "no language
-                // preference", never turn every localized read on this request into a 500.
-                if (logger.isWarnEnabled()) {
-                    logger.warn("Malformed Accept-Language header [{}] - ignoring it", language);
-                }
-                return "";
-            }
-            return ranges == null || ranges.isEmpty() ? ""
-                    : ranges.get(0)
-                            .getRange();
+            // A malformed value degrades to "no language preference", never to a failed request.
+            return RequestLanguage.firstRange(language)
+                                  .orElse("");
         } else {
             if (logger.isErrorEnabled()) {
                 logger.error(NO_VALID_REQUEST);

@@ -278,10 +278,9 @@ App.services.api = {
       ? new ApiError({
           httpStatus: r.status,
           errorType: parsed.errorType || parsed.code || this.typeFromStatus(r.status),
-          // `error` is what the generated transition/check controllers answer a refusal with
-          // (dirigible #7073); without it their authored "allowed only from status [3, 4]" text was
-          // dropped on the floor and the caller was left with the bare status line.
-          errorMessage: parsed.errorMessage || parsed.message || parsed.error || r.statusText,
+          // The body's one sentence (#8856), read the way every client reads it - including the
+          // `error` an application generated before #8850 answers a refusal in (#7073).
+          errorMessage: App.services.apiErrors.messageOf(parsed) || r.statusText,
           errorCauses: parsed.errorCauses,
           requestId,
           field: parsed.field,

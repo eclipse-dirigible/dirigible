@@ -13,6 +13,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import org.eclipse.dirigible.components.base.i18n.PluralCategories;
+
 /**
  * Builds the refusal of a delete that other records still reference (intent
  * {@code whenTargetDeleted: restrict}, dirigible #7547), its message resolved for the language of

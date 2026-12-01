@@ -8608,16 +8608,16 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .then()
                                                  .statusCode(200)
                                                  .body("$", hasSize(1)));
-        // A parent id that is not a number is the caller's mistake (#8099): a 400 naming the parameter
-        // and the shape it must have, on the personal and the power list of the child alike - never a
-        // 500, and never the JDK's NumberFormatException text.
+        // A parent id that is not a number is the caller's mistake (#8099): a 400 about the parameter,
+        // the platform catalog's sentence with the parameter in `field` (#8856), on the personal and the
+        // power list of the child alike - never a 500, and never the JDK's NumberFormatException text.
         for (String list : List.of("/claim/ClaimLineMyController?Claim=abc", "/claim/ClaimLineController?Claim=abc")) {
             restAssuredExecutor.execute(() -> given().when()
                                                      .get(API + list)
                                                      .then()
                                                      .statusCode(400)
-                                                     .body("message", equalTo(
-                                                             "Invalid value for query parameter [Claim]: abc (expected a whole number)"))
+                                                     .body("message", equalTo("The value entered is not valid."))
+                                                     .body("field", equalTo("Claim"))
                                                      .body(not(containsString("For input string")))
                                                      .body(not(containsString("Exception"))));
         }
@@ -8938,8 +8938,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .get(API + "/partnerticket/PartnerTicketStampPartnerController?PartnerTicket=abc")
                                                  .then()
                                                  .statusCode(400)
-                                                 .body("message", equalTo(
-                                                         "Invalid value for query parameter [PartnerTicket]: abc (expected a whole number)"))
+                                                 .body("message", equalTo("The value entered is not valid."))
+                                                 .body("field", equalTo("PartnerTicket"))
                                                  .body(not(containsString("For input string"))));
         AtomicReference<Integer> partnerTicket = new AtomicReference<>();
         restAssuredExecutor.execute(() -> partnerTicket.set(given().when()

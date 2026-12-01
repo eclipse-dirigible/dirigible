@@ -252,7 +252,8 @@ class IntentRecordPaymentFromInvoiceIT extends IntegrationTest {
         int paymentsBefore = count(PAYMENTS);
         assertRunRefused("{\"id\":987654}", 404, "Invoice 987654 does not exist");
         assertRunRefused("{}", 400, "missing source id");
-        assertRunRefused("{\"id\":\"not-a-number\"}", 400, "Failed to parse request body");
+        // a body that does not bind is the input refused, from the platform catalog (#8856)
+        assertRunRefused("{\"id\":\"not-a-number\"}", 400, "The value entered is not valid.");
         assertEquals(paymentsBefore, count(PAYMENTS), "a refused run must create no payment");
 
         // The same endpoint still records a payment for an invoice that exists.
