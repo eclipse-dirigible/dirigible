@@ -10,10 +10,12 @@
 package org.eclipse.dirigible.components.tenants.users;
 
 import java.util.List;
+import java.util.Optional;
 
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
 import org.eclipse.dirigible.components.base.http.roles.ApplicationRoles;
 import org.eclipse.dirigible.components.base.http.roles.Roles.RoleNames;
+import org.eclipse.dirigible.components.base.i18n.RequestLanguage;
 import org.eclipse.dirigible.components.tenants.domain.Tenant;
 import org.eclipse.dirigible.components.tenants.service.TenantService;
 import org.springframework.context.annotation.Conditional;
@@ -30,6 +32,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import jakarta.annotation.security.RolesAllowed;
+import jakarta.servlet.http.HttpServletRequest;
 
 /**
  * The users of the current tenant, for its owners: who they are and where each stands, and the
@@ -67,6 +70,9 @@ class TenantUsersEndpoint extends BaseEndpoint {
     /** The tenant registry, for the tenant's name. */
     private final TenantService tenants;
 
+    /** Why a change was not applied, in the caller's language. */
+    private final TenantUserOutcomes outcomes;
+
     /**
      * Instantiates the endpoint.
      *
@@ -75,14 +81,16 @@ class TenantUsersEndpoint extends BaseEndpoint {
      * @param commands the commands
      * @param roles the roles an Owner may give
      * @param tenants the tenant registry, for the tenant's name
+     * @param outcomes why a change was not applied, in the caller's language
      */
     TenantUsersEndpoint(TenantUsersAccess access, TenantUserReplicaService replica, TenantUserCommands commands, TenantUserRoles roles,
-            TenantService tenants) {
+            TenantService tenants, TenantUserOutcomes outcomes) {
         this.access = access;
         this.replica = replica;
         this.commands = commands;
         this.roles = roles;
         this.tenants = tenants;
+        this.outcomes = outcomes;
     }
 
     /**
@@ -122,14 +130,20 @@ class TenantUsersEndpoint extends BaseEndpoint {
     }
 
     /**
-     * The users of the current tenant, removed ones hidden.
+     * The users of the current tenant, removed ones hidden - each one's outcome in the caller's
+     * language.
      *
+     * @param request the request, for its language
      * @return the users, by email
      */
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
     @RolesAllowed({ApplicationRoles.OWNER, RoleNames.DEVELOPER, RoleNames.ADMINISTRATOR, RoleNames.OPERATOR})
-    ResponseEntity<List<TenantUserView>> list() {
-        return ResponseEntity.ok(replica.list(access.requireTenant(), false));
+    ResponseEntity<List<TenantUserView>> list(HttpServletRequest request) {
+        Optional<String> language = RequestLanguage.of(request);
+        return ResponseEntity.ok(replica.list(access.requireTenant(), false)
+                                        .stream()
+                                        .map(user -> outcomes.translated(user, language))
+                                        .toList());
     }
 
     /**

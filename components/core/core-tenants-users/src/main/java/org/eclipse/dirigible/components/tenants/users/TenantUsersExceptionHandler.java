@@ -9,9 +9,15 @@
  */
 package org.eclipse.dirigible.components.tenants.users;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 import org.eclipse.dirigible.components.base.http.roles.ApplicationRoles;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
+import org.eclipse.dirigible.components.base.refusal.RefusalMessages;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
@@ -20,21 +26,45 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.server.ResponseStatusException;
 
+import jakarta.servlet.http.HttpServletRequest;
+
 /**
- * Answers the tenant users endpoints' refusals with a reason the page can translate.
+ * Answers the tenant users endpoints' failures with a reason a page may react to. A refusal a
+ * person reads ({@code 400} / {@code 409}) is the platform's refusal body, its sentence translated
+ * by the server (#8856), with the reason beside its key; any other status carries no catalog key,
+ * and the page shows its own sentence for it.
  */
 @RestControllerAdvice(assignableTypes = {TenantUsersEndpoint.class})
 @Conditional(TenantUsersEnabledCondition.class)
 class TenantUsersExceptionHandler {
 
+    /** The catalog key of an unreadable request body - the platform's own. */
+    private static final String UNREADABLE_KEY = "application-core:refusals.request.unreadable";
+
+    /** The platform's refusal translation. */
+    private final RefusalMessages messages;
+
     /**
-     * Renders a refusal of these endpoints.
+     * Instantiates the handler.
      *
-     * @param ex the refusal
+     * @param messages the platform's refusal translation
+     */
+    TenantUsersExceptionHandler(RefusalMessages messages) {
+        this.messages = messages;
+    }
+
+    /**
+     * Renders a failure of these endpoints.
+     *
+     * @param ex the failure
+     * @param request the request it answers
      * @return the body
      */
     @ExceptionHandler(TenantUsersException.class)
-    ResponseEntity<TenantUsersRefusal> handleRefusal(TenantUsersException ex) {
+    ResponseEntity<?> handleRefusal(TenantUsersException ex, HttpServletRequest request) {
+        if (ex.refusal() != null) {
+            return refused(ex.refusal(), ex.reason(), request);
+        }
         return ResponseEntity.status(ex.status())
                              .body(new TenantUsersRefusal(ex.status()
                                                             .value(),
@@ -93,13 +123,22 @@ class TenantUsersExceptionHandler {
     /**
      * Refuses a body that is not readable JSON.
      *
+     * @param request the request it answers
      * @return 400
      */
     @ExceptionHandler(HttpMessageNotReadableException.class)
-    ResponseEntity<TenantUsersRefusal> handleUnreadable() {
-        HttpStatus status = HttpStatus.BAD_REQUEST;
-        return ResponseEntity.status(status)
-                             .body(new TenantUsersRefusal(status.value(), status.getReasonPhrase(), "The request body is not valid JSON",
-                                     "BAD_REQUEST"));
+    ResponseEntity<Map<String, Object>> handleUnreadable(HttpServletRequest request) {
+        return refused(Refusal.badRequest(UNREADABLE_KEY, "The request could not be read."), "BAD_REQUEST", request);
+    }
+
+    /**
+     * The platform's refusal body in the request's language, with the reason beside its key.
+     */
+    private ResponseEntity<Map<String, Object>> refused(Refusal refusal, String reason, HttpServletRequest request) {
+        Map<String, Object> body = new LinkedHashMap<>(messages.body(refusal, request));
+        body.put("reason", reason);
+        return ResponseEntity.status(refusal.getStatus())
+                             .contentType(MediaType.APPLICATION_JSON)
+                             .body(body);
     }
 }

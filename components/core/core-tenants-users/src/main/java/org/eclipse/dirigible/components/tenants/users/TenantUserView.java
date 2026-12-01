@@ -32,7 +32,30 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 record TenantUserView(Long id, String email, String status, long revision, List<TenantUserSync.RoleState> roles, String invitedBy,
-        String invitedAt, String lastChangedBy, String lastChangedAt, TenantUserSync.LastError lastError, String lastSignInAt) {
+        String invitedAt, String lastChangedBy, String lastChangedAt, Outcome lastError, String lastSignInAt) {
+
+    /**
+     * Why the latest change was not applied, as the provisioning system reported it - and, for a code
+     * the platform knows, the sentence it reads in the caller's language.
+     *
+     * @param code the provisioning system's code
+     * @param message the sentence: the provisioning system's own, or the platform's translation
+     * @param messageKey the catalog key of a translated sentence, or null for the provisioning system's
+     *        own
+     */
+    record Outcome(String code, String message, @JsonInclude(JsonInclude.Include.NON_NULL) String messageKey) {
+    }
+
+    /**
+     * This view with another outcome.
+     *
+     * @param outcome the outcome
+     * @return the view
+     */
+    TenantUserView withLastError(Outcome outcome) {
+        return new TenantUserView(id, email, status, revision, roles, invitedBy, invitedAt, lastChangedBy, lastChangedAt, outcome,
+                lastSignInAt);
+    }
 
     /**
      * The view of a row. Reads the roles, so it is called inside the transaction that loaded it.
@@ -47,8 +70,7 @@ record TenantUserView(Long id, String email, String status, long revision, List<
                                                                                                                  .name(),
                                                            role.getGrantedBy(), text(role.getGrantedAt())))
                                                    .toList();
-        TenantUserSync.LastError lastError =
-                user.getLastErrorCode() == null ? null : new TenantUserSync.LastError(user.getLastErrorCode(), user.getLastErrorMessage());
+        Outcome lastError = user.getLastErrorCode() == null ? null : new Outcome(user.getLastErrorCode(), user.getLastErrorMessage(), null);
         return new TenantUserView(user.getId(), user.getEmail(), user.getStatus()
                                                                      .name(),
                 user.getRevision(), roles, user.getInvitedBy(), text(user.getInvitedAt()), user.getLastChangedBy(),
