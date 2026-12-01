@@ -4,6 +4,40 @@
       "invalidValue": "The value entered is not valid.",
       "wholeNumber": "Enter a whole number.",
       "unreadable": "The request could not be read."
+    },
+    "tenantUsers": {
+      "invalidEmail": "Enter a valid email address.",
+      "invalidRole": "Choose one of the offered roles: {offered}.",
+      "noRoles": "Choose at least one role.",
+      "revisionRequired": "The request names no revision of this person. Reload the list and try again.",
+      "defaultTenant": "Select a tenant to manage its users.",
+      "tenantDeprovisioning": "This tenant is being removed. Its users can no longer be changed.",
+      "alreadyMember": "This person is already a member - change their roles instead.",
+      "requestPending": "A change for this person is still in progress. Wait for it to finish.",
+      "notAMember": "This person is not a member whose roles can be changed.",
+      "staleRevision": "This person changed since the list was loaded. Reload and try again.",
+      "noChange": "This person already has exactly these roles.",
+      "lastOwner": "This person is the only owner of the tenant. Make someone else an owner first.",
+      "seatLimit": "Every seat of this tenant is taken. Remove someone to free a seat, or ask your administrator for more seats.",
+      "outcome": {
+        "FAILED": "The change could not be carried out.",
+        "FAILED_DETAIL": "The change could not be carried out: {detail}",
+        "REVISION_CONFLICT": "The user changed in the meantime. Reload and try again.",
+        "ALREADY_MEMBER": "The person is already a member of this tenant.",
+        "NOT_A_MEMBER": "The person is not a member of this tenant.",
+        "LAST_OWNER": "The tenant would be left without an owner.",
+        "INVALID_ROLE": "One of the roles is not a role of this application.",
+        "NO_ROLES": "No role was chosen.",
+        "TENANT_NOT_ACTIVE": "The tenant is not active.",
+        "WORKSPACE_NOT_PROVISIONED": "The application is not provisioned for this tenant yet.",
+        "ACCOUNT_MISSING": "The person has no account.",
+        "SEAT_LIMIT": "Every seat of the tenant was taken.",
+        "IDENTITY_MISSING": "The person has no sign-in.",
+        "ORGANIZATION_NOT_ACTIVE": "The organization is not active.",
+        "ACCOUNT_NOT_PROVISIONED": "The application is not provisioned for this tenant yet.",
+        "ACCOUNT_SUSPENDED": "This tenant is suspended. Users cannot be changed until it is resumed.",
+        "WRONG_APPLICATION": "The request came from another application than the tenant's, so it was not applied."
+      }
     }
   }
 }

@@ -27,6 +27,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.base.tenant.TenantUserForgetParticipant;
 import org.eclipse.dirigible.components.tenants.domain.Tenant;
 import org.eclipse.dirigible.components.tenants.domain.TenantProperties;
@@ -309,10 +310,10 @@ class TenantUserReplicaServiceTest {
         when(deprovisioning.getStatus()).thenReturn(TenantStatus.DEPROVISIONING);
         when(tenants.findById(TENANT)).thenReturn(Optional.of(deprovisioning));
 
-        ResponseStatusException refused =
-                assertThrows(ResponseStatusException.class, () -> service.apply(TENANT, changed(user("ann@example.com", 1, "INVITED"))));
+        Refusal refused = assertThrows(Refusal.class, () -> service.apply(TENANT, changed(user("ann@example.com", 1, "INVITED"))));
 
-        assertEquals(HttpStatus.CONFLICT, refused.getStatusCode());
+        assertEquals(HttpStatus.CONFLICT, refused.getStatus());
+        assertEquals("application-core:refusals.tenantUsers.tenantDeprovisioning", refused.getMessageKey());
         verify(users, never()).findForUpdateByTenantIdAndEmail(any(), any());
     }
 
@@ -388,9 +389,10 @@ class TenantUserReplicaServiceTest {
         when(deprovisioning.getStatus()).thenReturn(TenantStatus.DEPROVISIONING);
         when(tenants.findById(TENANT)).thenReturn(Optional.of(deprovisioning));
 
-        ResponseStatusException refused = assertThrows(ResponseStatusException.class, () -> service.forget(TENANT, "ann@example.com"));
+        Refusal refused = assertThrows(Refusal.class, () -> service.forget(TENANT, "ann@example.com"));
 
-        assertEquals(HttpStatus.CONFLICT, refused.getStatusCode());
+        assertEquals(HttpStatus.CONFLICT, refused.getStatus());
+        assertEquals("application-core:refusals.tenantUsers.tenantDeprovisioning", refused.getMessageKey());
         verifyNoInteractions(users, platformUsers);
     }
 
