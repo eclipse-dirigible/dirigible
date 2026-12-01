@@ -192,8 +192,8 @@ public class JobEndpoint extends BaseEndpoint {
         try {
             return ResponseEntity.ok(jobService.trigger(job, parametersMap));
         } catch (IllegalArgumentException ex) {
-            // An unknown job name or an undeclared parameter - the caller's mistake, not the server's.
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ex.getMessage(), ex);
+            // An unknown job name; an undeclared parameter is a Refusal the platform answers itself.
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, null, ex);
         }
     }
 

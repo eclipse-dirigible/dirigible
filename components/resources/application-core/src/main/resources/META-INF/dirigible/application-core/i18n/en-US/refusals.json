@@ -4,6 +4,49 @@
       "invalidValue": "The value entered is not valid.",
       "wholeNumber": "Enter a whole number.",
       "unreadable": "The request could not be read."
+    },
+    "issues": {
+      "subjectRequired": "Enter a subject.",
+      "messageRequired": "Enter a message.",
+      "fileNameRequired": "The file has no name.",
+      "subjectTooLong": "The subject is too long: enter at most {max} characters.",
+      "descriptionTooLong": "The description is too long: enter at most {max} characters.",
+      "categoryTooLong": "The category is too long: enter at most {max} characters.",
+      "assigneeTooLong": "The assignee's name is too long: enter at most {max} characters.",
+      "messageTooLong": "The message is too long: enter at most {max} characters.",
+      "fileNameTooLong": "The file name is too long: it may be at most {max} characters.",
+      "decisionRequired": "Choose a decision: confirm, reject, resolve or ask the reporter.",
+      "requestNeedsMessage": "Write what you need from the reporter.",
+      "attachmentEmpty": "The file is empty.",
+      "attachmentTooLarge": "The file is too large: an issue attachment may be at most {max} bytes.",
+      "closed": "Issue #{id} is closed and can no longer be changed.",
+      "notTriaged": "Issue #{id} is new: confirm or reject it first.",
+      "alreadyConfirmed": "Issue #{id} is already confirmed.",
+      "waitingForReporter": "Issue #{id} is waiting for the reporter's answer.",
+      "completeFromIssuesPage": "This task belongs to an issue: decide it on the Issues page of the Monitoring shell, which records the outcome on the issue."
+    },
+    "numbering": {
+      "seriesRequired": "Choose a number series.",
+      "seriesNotDeclared": "The number series {series} is not declared for this tenant.",
+      "sizeTooSmall": "Make the total width larger than the prefix, so the number has room for its digits.",
+      "sizeTooLarge": "The total width may be at most {max}."
+    },
+    "print": {
+      "shippedNotChanged": "The print template {name} is a shipped version and cannot be changed: duplicate it into a tenant template to customise it.",
+      "alreadyExists": "The print template {name} already exists.",
+      "shippedNotDeleted": "The print template {name} is a shipped version, and shipped versions are never deleted.",
+      "activeNotDeleted": "The print template {name} is the active one: select another template before deleting it.",
+      "invalidLanguage": "{language} is not a valid language.",
+      "invalidDocumentType": "{type} is not a valid document type.",
+      "empty": "The print template is empty.",
+      "doesNotParse": "The print template does not parse: {error}",
+      "invalidName": "{name} is not a valid template name: use letters, digits, '.', '-' and '_', starting with a letter or digit."
+    },
+    "jobs": {
+      "undeclaredParameters": "This job takes no parameter named {names}."
+    },
+    "nativeApps": {
+      "notStartable": "The native app {name} runs outside this instance, so it cannot be started from here."
     }
   }
 }
