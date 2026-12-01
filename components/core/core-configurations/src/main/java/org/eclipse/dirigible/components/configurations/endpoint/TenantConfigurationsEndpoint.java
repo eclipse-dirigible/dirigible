@@ -12,6 +12,7 @@ package org.eclipse.dirigible.components.configurations.endpoint;
 import java.sql.SQLException;
 import java.util.List;
 
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.commons.config.ConfigDescriptors;
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
 import org.eclipse.dirigible.components.base.http.roles.ApplicationRoles;
@@ -159,7 +160,7 @@ public class TenantConfigurationsEndpoint extends BaseEndpoint {
             return ResponseEntity.ok()
                                  .build();
         } catch (SQLException ex) {
-            LOGGER.error("Failed to store the tenant configuration [{}]", configuration.key(), ex);
+            LOGGER.error("Failed to store the tenant configuration [{}]", LogSanitizer.sanitize(configuration.key()), ex);
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
         }
     }
@@ -182,7 +183,7 @@ public class TenantConfigurationsEndpoint extends BaseEndpoint {
             return ResponseEntity.noContent()
                                  .build();
         } catch (SQLException ex) {
-            LOGGER.error("Failed to delete the tenant configuration [{}]", key, ex);
+            LOGGER.error("Failed to delete the tenant configuration [{}]", LogSanitizer.sanitize(key), ex);
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
         }
     }
