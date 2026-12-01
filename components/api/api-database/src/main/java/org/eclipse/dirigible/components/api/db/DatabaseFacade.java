@@ -50,6 +50,7 @@ import org.eclipse.dirigible.components.database.params.ParametersSetter;
 import org.eclipse.dirigible.database.persistence.processors.identity.PersistenceNextValueIdentityProcessor;
 import org.eclipse.dirigible.database.sql.SqlFactory;
 import org.eclipse.dirigible.database.sql.builders.schema.CreateSchemaBuilder;
+import org.eclipse.dirigible.database.sql.builders.user.CredentialStatements;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.InitializingBean;
@@ -1005,7 +1006,7 @@ public class DatabaseFacade implements InitializingBean {
                                        .create()
                                        .user(userId, password)
                                        .build();
-                executeStatements(connection, sql);
+                CredentialStatements.execute(connection, sql, password, "create user [" + userId + "]");
             } catch (Exception ex) {
                 logger.error("Failed to create user [{}] in data source [{}].", userId, datasourceName, ex);
                 throw ex;
@@ -1042,7 +1043,7 @@ public class DatabaseFacade implements InitializingBean {
                                        .alter()
                                        .user(userId, password)
                                        .build();
-                executeStatements(connection, sql);
+                CredentialStatements.execute(connection, sql, password, "set the password of user [" + userId + "]");
             } catch (Exception ex) {
                 logger.error("Failed to set the password of user [{}] in data source [{}].", userId, datasourceName, ex);
                 throw ex;

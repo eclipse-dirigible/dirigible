@@ -23,6 +23,7 @@ import org.eclipse.dirigible.components.data.sources.service.DataSourceService;
 import org.eclipse.dirigible.components.database.DatabaseSystem;
 import org.eclipse.dirigible.components.database.DirigibleDataSource;
 import org.eclipse.dirigible.database.sql.SqlFactory;
+import org.eclipse.dirigible.database.sql.builders.user.CredentialStatements;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -119,13 +120,9 @@ class DefaultDataSourceProvisioning implements TenantProvisioningStep {
                                    .create()
                                    .user(userId, password)
                                    .build();
-
-            try (PreparedStatement prepareStatement = connection.prepareStatement(sql)) {
-                prepareStatement.execute();
-            }
+            CredentialStatements.execute(connection, sql, password, "create user [" + userId + "]");
         } catch (SQLException ex) {
-            throw new TenantProvisioningException(
-                    "Failed to create user with id [" + userId + "] and pass [" + password + "] for tenant " + tenant, ex);
+            throw new TenantProvisioningException("Failed to create user with id [" + userId + "] for tenant " + tenant, ex);
         }
     }
 
