@@ -18,6 +18,8 @@ import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 
+import jakarta.servlet.http.HttpServletRequest;
+
 /**
  * The refusals of the "Manage access" dialog: each names the input it is about, and none reaches
  * the store (dirigible #8856).
@@ -26,6 +28,7 @@ class CmsAccessEndpointTest {
 
     private final CmsAccessService accessService = mock(CmsAccessService.class);
     private final CmsAccessEndpoint endpoint = new CmsAccessEndpoint(accessService);
+    private final HttpServletRequest request = mock(HttpServletRequest.class);
 
     @Test
     void aGrantWithoutARoleIsRefusedAboutTheRole() {
@@ -48,8 +51,8 @@ class CmsAccessEndpointTest {
     }
 
     private void assertRefused(CmsAccessGrant grant, String name, String field) {
-        Refusal granted = assertThrows(Refusal.class, () -> endpoint.grant(grant, null));
-        Refusal revoked = assertThrows(Refusal.class, () -> endpoint.revoke(grant, null));
+        Refusal granted = assertThrows(Refusal.class, () -> endpoint.grant(grant, request));
+        Refusal revoked = assertThrows(Refusal.class, () -> endpoint.revoke(grant, request));
 
         assertEquals(HttpStatus.BAD_REQUEST, granted.getStatus());
         assertEquals("application-core:refusals.cms." + name, granted.getMessageKey());
