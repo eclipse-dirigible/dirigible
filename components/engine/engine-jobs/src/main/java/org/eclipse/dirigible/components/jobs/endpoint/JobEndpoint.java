@@ -16,6 +16,8 @@ import java.util.Map;
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.validation.Valid;
 
+import org.eclipse.dirigible.components.jobs.service.UndeclaredJobParametersException;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.commons.api.helpers.NameValuePair;
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
 import org.eclipse.dirigible.components.jobs.domain.Job;
@@ -191,8 +193,14 @@ public class JobEndpoint extends BaseEndpoint {
         }
         try {
             return ResponseEntity.ok(jobService.trigger(job, parametersMap));
+        } catch (UndeclaredJobParametersException ex) {
+            // The caller's mistake, refused in the user's language; the SDK reads the same exception.
+            throw Refusal.badRequest("application-core:refusals.jobs.undeclaredParameters", "This job takes no parameter named {names}.",
+                    "names", String.join(", ", ex.getUndeclared()))
+                         .about("parameters")
+                         .causedBy(ex);
         } catch (IllegalArgumentException ex) {
-            // An unknown job name; an undeclared parameter is a Refusal the platform answers itself.
+            // An unknown job name.
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, null, ex);
         }
     }

@@ -15,7 +15,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
-import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.components.base.artefact.BaseArtefactService;
 import org.eclipse.dirigible.components.jobs.domain.Job;
@@ -153,8 +152,8 @@ public class JobService extends BaseArtefactService<Job, Long> {
      * @param name the name
      * @param parametersMap the parameters, keyed by the declared parameter name
      * @return true, if successful
-     * @throws IllegalArgumentException if the job does not exist
-     * @throws Refusal 400 for a parameter the job does not declare was passed
+     * @throws IllegalArgumentException if the job does not exist, or an
+     *         {@link UndeclaredJobParametersException} when a parameter it does not declare was passed
      * @throws Exception the exception
      */
     // The run itself must not sit in this service's transaction: the execution log is written as the
@@ -201,9 +200,7 @@ public class JobService extends BaseArtefactService<Job, Long> {
                                             .sorted()
                                             .toList();
         if (!undeclared.isEmpty()) {
-            throw Refusal.badRequest("application-core:refusals.jobs.undeclaredParameters", "This job takes no parameter named {names}.",
-                    "names", String.join(", ", undeclared))
-                         .about("parameters");
+            throw new UndeclaredJobParametersException(job.getName(), undeclared, declared);
         }
     }
 

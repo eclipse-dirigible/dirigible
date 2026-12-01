@@ -19,12 +19,12 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.dirigible.commons.config.Configuration;
-import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.jobs.domain.Job;
 import org.eclipse.dirigible.components.jobs.domain.JobParameter;
 import org.eclipse.dirigible.components.jobs.email.JobEmailProcessor;
@@ -82,12 +82,11 @@ class JobTriggerParametersTest {
     void anUndeclaredParameterIsRejectedAndTheJobNeverRuns() {
         registerJob(job(JOB_NAME, "REPORT_DATE"));
 
-        Refusal refusal = assertThrows(Refusal.class,
+        // still an IllegalArgumentException, as the SDK's Scheduler.trigger documents it
+        UndeclaredJobParametersException refused = assertThrows(UndeclaredJobParametersException.class,
                 () -> jobService.trigger(TRIGGER_PATH, Map.of(INFRASTRUCTURE_KEY, "http://attacker.example.com")));
 
-        assertEquals("application-core:refusals.jobs.undeclaredParameters", refusal.getMessageKey());
-        assertEquals(Map.of("names", INFRASTRUCTURE_KEY), refusal.getMessageParams());
-        assertEquals("parameters", refusal.getField());
+        assertEquals(List.of(INFRASTRUCTURE_KEY), refused.getUndeclared());
 
         assertNull(Configuration.get(INFRASTRUCTURE_KEY), "an undeclared key must never reach the configuration");
         verifyNoInteractions(jobExecutionService);
