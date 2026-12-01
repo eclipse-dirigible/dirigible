@@ -367,6 +367,15 @@ public class ${className}Generate {
         if (saved == null) {
             return sourceNotFound(req.id); // no such ${fromEntity}, or deleted since it was asked for
         }
+#if($targetWithholdsReads)
+        // Answered as the ${toEntity}'s controller answers it: a field withheld from the caller is not read
+        // back from the run.
+#if($hasReportRows)
+        saved.forEach(org.eclipse.dirigible.sdk.security.WithheldFields::redact);
+#else
+        org.eclipse.dirigible.sdk.security.WithheldFields.redact(saved);
+#end
+#end
         return Json.stringify(saved);
     }
 #if($hasUndo)
@@ -396,6 +405,9 @@ public class ${className}Generate {
         if (reversals == null) {
             return sourceNotFound(req.id);
         }
+#if($targetWithholdsReads)
+        reversals.forEach(org.eclipse.dirigible.sdk.security.WithheldFields::redact);
+#end
         return Json.stringify(reversals);
     }
 #end

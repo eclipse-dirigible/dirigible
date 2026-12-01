@@ -1393,6 +1393,11 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             // no role at all included.
             e.put("sourceWriteRoles", createFromWriteGate(g.getFrom(), fromUses, sourceInfo, gates, projectName, compositionParents));
             e.put("targetWriteRoles", createFromWriteGate(g.getTo(), uses, target, gates, projectName, compositionParents));
+            // What the run answers is the created target, stripped as its controller strips it. Recorded only
+            // when the target withholds something (another model's: when its owner says so, or cannot be read).
+            if (target != null ? target.withholdsReads() : crossModel || IntentEntities.withholdsReads(byName.get(g.getTo()))) {
+                e.put("targetWithholdsReads", true);
+            }
             // A hop reads the related row, which the create-from must load first: the resolver renders the
             // null-guarded access and accumulates one load per distinct relation, and `relationLoads`
             // hands those to the template - the same pair a notification's relation.field recipient uses.
@@ -2420,6 +2425,12 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             // The role gate of the click (issue #7913): the flip writes the record, so its caller must hold
             // the record's WRITE gate - the roles its generated controller demands for the same write.
             e.put("writeRoles", createFromWriteGate(t.getForEntity(), null, null, gates, projectName, compositionParents));
+            // The record is answered as its controller answers it: stripped of what it withholds from the
+            // caller. Recorded only when it withholds something, so an entity without a visibleTo: field
+            // generates what it always did.
+            if (IntentEntities.withholdsReads(entity)) {
+                e.put("withholdsReads", true);
+            }
             List<String> terms = new ArrayList<>();
             List<String> fromIds = new ArrayList<>();
             for (Integer from : t.getFrom()) {

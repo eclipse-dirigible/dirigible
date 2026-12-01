@@ -503,7 +503,15 @@ public class ${name}Controller {
 #else
         ${name}Entity saved = repository.save(entity);
 #end
+#if($hasWithheldReads)
+        // Answered as a GET would answer it: a value the caller may not read - a default, a calculated or
+        // an onCreate one - is not read back from the create.
+        ${name}Entity created = repository.findOne(saved.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end).orElse(saved);
+        redactRead(created);
+        return created;
+#else
         return repository.findOne(saved.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end).orElse(saved);
+#end
 #end
     }
 #if($resolveCopies && $resolveCopies.size() > 0)
@@ -523,7 +531,14 @@ public class ${name}Controller {
 #if($needsRoles)
         checkPermissions("write");
 #end
+#if($hasWithheldReads)
+        // A looked-up value lands in this record's fields, so it is answered as the record is.
+        ${name}Entity resolved = repository.resolveCopies(entity, null);
+        redactRead(resolved);
+        return resolved;
+#else
         return repository.resolveCopies(entity, null);
+#end
     }
 #end
 #if($duplicable && !$systemWritten && !$attachmentReadOnly)
@@ -792,7 +807,22 @@ public class ${name}Controller {
         // until the request confirms their codes - and only then persisted.
         org.eclipse.dirigible.sdk.http.Warnings.requireConfirmed(repository.warnings(checked));
 #end
+#if($hasWithheldReads)
+        // The stored row merged with what the caller may write, answered as a GET would answer it: a value
+        // withheld from the caller is not read back from the write.
 #if($hasDuplicateKeys && !$lockedUpdate)
+        ${name}Entity updated;
+        try {
+            updated = repository.update(existing);
+        } catch (RuntimeException e) {
+            throw repository.duplicateKeyOr(e);
+        }
+#else
+        ${name}Entity updated = repository.update(existing);
+#end
+        redactRead(updated);
+        return updated;
+#elseif($hasDuplicateKeys && !$lockedUpdate)
         try {
             return repository.update(existing);
         } catch (RuntimeException e) {

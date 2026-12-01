@@ -1221,6 +1221,9 @@ class GlueGenerator {
         // never the ungated one it used to be.
         context.put("sourceWriteRolesJavaLiteral", JavaLiterals.escape(strOr(item, "sourceWriteRoles", "")));
         context.put("targetWriteRolesJavaLiteral", JavaLiterals.escape(strOr(item, "targetWriteRoles", "")));
+        // Whether the created target withholds a field from its caller, so the answer strips it as its
+        // controller does.
+        context.put("targetWithholdsReads", Boolean.TRUE.equals(item.get("targetWithholdsReads")));
         context.put("fromJavaPerspective", sanitize(item, "fromPerspective"));
         // The SOURCE's gen folder / owning project: this project unless the source belongs to another
         // model (intent `fromUses:`). That is what lets a create-from be authored on the module owning
@@ -1439,6 +1442,9 @@ class GlueGenerator {
         // The role gate of the click (issue #7913), as for a create-from: a .glue written before the key
         // existed renders an empty gate that no caller satisfies, never the ungated run() it used to be.
         context.put("writeRolesJavaLiteral", JavaLiterals.escape(strOr(item, "writeRoles", "")));
+        // Whether the record withholds a field from its caller, so the answer strips it as its controller
+        // does.
+        context.put("withholdsReads", Boolean.TRUE.equals(item.get("withholdsReads")));
         // What the guards' refusals are translated through (#8775); a .glue written before the keys has no
         // catalog and names the action and the entity by their humanized names.
         context.put("refusalCatalogJava", javaStringOrNull(strOr(item, "refusalCatalog", "")));
@@ -1771,6 +1777,8 @@ class GlueGenerator {
         // The role gate of the endpoint (issue #7921), as for a click (#7913): a .glue written before the
         // key existed renders an empty gate that no caller satisfies, never the ungated endpoint.
         context.put("readRolesJavaLiteral", JavaLiterals.escape(strOr(item, "readRoles", "")));
+        // Whether a record of the payload may withhold a field from the caller, so serve() strips it.
+        context.put("withholdsReads", Boolean.TRUE.equals(item.get("withholdsReads")));
         List<Object> itemNodes = feederNodes(item.get("itemNodes"), parameters, false);
         List<Object> nodes = feederNodes(item.get("nodes"), parameters, true);
         context.put("itemNodes", itemNodes);

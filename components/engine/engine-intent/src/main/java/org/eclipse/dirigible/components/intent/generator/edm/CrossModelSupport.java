@@ -117,13 +117,17 @@ public final class CrossModelSupport {
      *        flag property with its scoping relation's property, {@code ""} when fleet-wide. A relation
      *        defaulting from one ({@code init: { flag: }}, issue #8683) is checked against it; empty
      *        when the owner declares none, {@code null} when the model was not resolved
+     * @param withholdsReads whether the owner withholds a property of the target from callers outside
+     *        its roles (a {@code roleRead} - the owner's {@code visibleTo:}), so a surface answering
+     *        the target's records to a caller must strip them; {@code true} when the model was not
+     *        resolved, since nothing then says it withholds nothing
      */
     public record TargetInfo(boolean resolved, String perspectiveName, String tableDataName, String keyField, String keyColumn,
             String labelField, String fkType, java.util.Set<String> propertyNames, String hierarchyProperty, String identityProperty,
             java.util.Map<String, String> propertyWidgets, String statusProperty, java.util.Map<String, String> propertyRelations,
             java.util.Set<String> translatedProperties, java.util.Map<String, String> propertyTypes,
             java.util.Set<String> draftNumberProperties, String hierarchyColumn, String writeRoles,
-            java.util.Map<String, List<Integer>> statusStages, java.util.Map<String, String> singleFlags) {
+            java.util.Map<String, List<Integer>> statusStages, java.util.Map<String, String> singleFlags, boolean withholdsReads) {
     }
 
     @SuppressWarnings("unchecked")
@@ -603,7 +607,8 @@ public final class CrossModelSupport {
                         hierarchyProperty, identityProperty, propertyWidgets, statusProperty, propertyRelations,
                         translatedProperties("true".equals(String.valueOf(entity.get("multilingual"))), properties), propertyTypes,
                         draftNumberProperties(properties), hierarchyProperty == null ? null : propertyColumns.get(hierarchyProperty),
-                        str(entity.get("roleWrite"), null), statusStages, singleFlags(entity.get("singleFlags")));
+                        str(entity.get("roleWrite"), null), statusStages, singleFlags(entity.get("singleFlags")),
+                        withholdsReads(properties));
             }
         } catch (RuntimeException e) {
             LOGGER.warn("Failed to read owner model [{}] for cross-model target [{}]", LoggedValue.of(modelPath),
@@ -694,7 +699,17 @@ public final class CrossModelSupport {
         String table = IntentNaming.upperSnake(alias) + "_" + IntentNaming.upperSnake(targetEntity);
         String keyColumn = IntentNaming.upperSnake(targetEntity) + "_ID";
         return new TargetInfo(false, targetEntity, table, "Id", keyColumn, "Name", "INTEGER", null, null, null, null, null, null,
-                java.util.Set.of(), null, java.util.Set.of(), null, null, java.util.Map.of(), null);
+                java.util.Set.of(), null, java.util.Set.of(), null, null, java.util.Map.of(), null, true);
+    }
+
+    /** Whether a property of the owner's entity carries a read role ({@code roleRead}). */
+    private static boolean withholdsReads(List<Map<String, Object>> properties) {
+        return properties != null && properties.stream()
+                                               .anyMatch(property -> {
+                                                   Object roleRead = property.get("roleRead");
+                                                   return roleRead != null && !String.valueOf(roleRead)
+                                                                                     .isBlank();
+                                               });
     }
 
     /**
