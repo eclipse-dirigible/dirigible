@@ -38,6 +38,7 @@ import org.eclipse.dirigible.components.intent.generator.CaptureSupport;
 import org.eclipse.dirigible.components.intent.generator.capture.CaptureIntentGenerator;
 import org.eclipse.dirigible.components.intent.generator.ImportSupport;
 import org.eclipse.dirigible.components.intent.generator.IntentEntities;
+import org.eclipse.dirigible.components.intent.generator.DashboardPlacement;
 import org.eclipse.dirigible.components.intent.generator.IntentGenerationContext;
 import org.eclipse.dirigible.components.intent.generator.ReportItemsSupport;
 import org.eclipse.dirigible.components.intent.generator.CheckMessageParams;
@@ -167,6 +168,10 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     @Override
     public void generate(IntentGenerationContext context) {
         IntentModel model = context.getModel();
+        // Before the entities guard: an intent of nothing but custom widgets has no model to write, and
+        // its widgets still owe the author the word that they are not shown.
+        DashboardPlacement.advisories(model)
+                          .forEach(context::addAdvisory);
         if (model.getEntities()
                  .isEmpty()) {
             return;
@@ -1507,6 +1512,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                                               .replace(".", "")
                                               .replace(":", ""));
             entry.put("icon", notBlank(widget.getIcon()) ? widget.getIcon() : "gauge");
+            DashboardPlacement.put(entry, widget.getOrder(), widget.getSize(), widget.getSection());
             if (notBlank(widget.getDescription())) {
                 entry.put("description", widget.getDescription());
             }

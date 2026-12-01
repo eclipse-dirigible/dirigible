@@ -40,7 +40,7 @@ filters) are covered at the generation layer by `IntentEngineIT` and the parser 
 | [`expansions`](#expansions--child-rows-from-a-date-span) | generated child rows per day/week/month |
 | [`rollups`](#rollups--denormalised-parent-totals) | counts, sums, balance + status maintenance, transitive chains |
 | [`settlements`](#settlements--payment-allocation) | auto-allocation of payments across open invoices |
-| [`reports`](#reports--read-only-aggregations) | aggregations, charts, dashboard KPI tiles, balance reports |
+| [`reports`](#reports--read-only-aggregations) | aggregations, charts, dashboard tiles, balance reports |
 | [`widgets`](#widgets--custom-dashboard-tiles) | custom KPI / embedded-page dashboard tiles |
 | [`seeds`](#seeds--initial-data) | initial data, CSV-backed sets, translations |
 | [`notifications`](#notifications--email-on-change) | email on create/update/delete |
@@ -1012,7 +1012,7 @@ reports:
     measures: ["count(*)", "sum(total)"]
     filter: "total > 0"
     chart: bar                                # render as a chart page
-    widget: { value: "sum(total)", at: { "month(orderDate)": now }, label: Revenue (this month) }
+    widget: { value: "sum(total)", at: { "month(orderDate)": now }, label: Revenue (this month), section: Sales }
   - name: TrialBalance
     kind: balance                             # opening / period / closing debit+credit per dimension
     source: JournalEntryItem
@@ -1038,9 +1038,12 @@ name passes into the SQL untranslated.
 
 ```yaml
 widgets:
-  - { name: SystemHealth, kind: kpi,  url: /services/js/myapp/custom/health.js, icon: activity }
-  - { name: SalesFunnel,  kind: page, url: /services/web/myapp/custom/funnel/index.html }
+  - { name: SystemHealth, kind: kpi,  url: /services/js/myapp/custom/health.js, icon: activity, section: Operations }
+  - { name: SalesFunnel,  kind: page, url: /services/web/myapp/custom/funnel/index.html, section: Operations, size: wide }
 ```
+
+A widget (this one or a report's `widget:`) is shown only inside its `section:` (a dashboard tab);
+`order:` and `size:` (`narrow | wide | full`) place it within the tab.
 
 ## seeds - initial data
 
