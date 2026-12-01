@@ -320,6 +320,21 @@ public final class IntentEntities {
 
     /** The entity's primary-key field, or null when none is declared. */
     /**
+     * Whether the entity withholds a field from callers outside its roles - a {@code visibleTo:} field,
+     * a derived total's inherited one included - so a surface answering its records to a caller must
+     * strip them.
+     *
+     * @param entity the entity; {@code null} withholds nothing
+     * @return whether a field of the entity is read-scoped
+     */
+    public static boolean withholdsReads(EntityIntent entity) {
+        return entity != null && entity.getFields()
+                                       .stream()
+                                       .anyMatch(field -> !field.getVisibleTo()
+                                                                .isEmpty());
+    }
+
+    /**
      * The property a to-one target's records are LABELED by, resolving broader than the authored
      * {@code name} field so a document back-reference labels as its number: (1) an authored
      * {@code name} field; (2) the stored {@code Name} a {@code label:} expression generates; (3) the

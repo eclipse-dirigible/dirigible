@@ -154,6 +154,12 @@ final class PrintFeederSupport {
         feeder.put("itemNodes", buildItemNodes(items, master, model, byName, compositionParents, context, usedVars));
         // Drives the one reflective copy helper the template emits - only when a cross-model node needs it.
         feeder.put("hasCrossModel", hasCrossModel(feeder));
+        // The payload is answered to its caller stripped, record by record, of what each entity withholds
+        // from them. Recorded only when a record it loads may withhold something, so a feeder over entities
+        // without a visibleTo: field generates what it always did.
+        if (withholdsReads(master, items, model, byName, context)) {
+            feeder.put("withholdsReads", true);
+        }
         return feeder;
     }
 
@@ -208,6 +214,48 @@ final class PrintFeederSupport {
             itemNodes.add(node);
         }
         return itemNodes;
+    }
+
+    /**
+     * Whether a record the feeder loads may withhold a field from its caller: the document, its lines,
+     * a record of this model they relate to, or one of another model whose owner restricts a field of
+     * it (or cannot be read, since nothing then says it does not). A record reached through another
+     * model's own references is the owner's to know about, and is stripped at runtime whenever this
+     * says so.
+     */
+    private static boolean withholdsReads(EntityIntent master, EntityIntent items, IntentModel model, Map<String, EntityIntent> byName,
+            IntentGenerationContext context) {
+        if (IntentEntities.withholdsReads(master) || IntentEntities.withholdsReads(items)) {
+            return true;
+        }
+        Set<String> visited = new LinkedHashSet<>();
+        visited.add(master.getName());
+        visited.add(items.getName());
+        List<RelationIntent> pending = new ArrayList<>(master.getRelations());
+        pending.addAll(items.getRelations());
+        while (!pending.isEmpty()) {
+            RelationIntent relation = pending.remove(0);
+            if (!isToOne(relation) || relation.getTo() == null) {
+                continue;
+            }
+            if (relation.getModel() != null && !relation.getModel()
+                                                        .isBlank()) {
+                UsesIntent uses = findUses(model, relation.getModel());
+                if (uses == null || CrossModelSupport.resolve(context, uses, relation.getTo())
+                                                     .withholdsReads()) {
+                    return true;
+                }
+            } else if (visited.add(relation.getTo())) {
+                EntityIntent target = byName.get(relation.getTo());
+                if (IntentEntities.withholdsReads(target)) {
+                    return true;
+                }
+                if (target != null) {
+                    pending.addAll(target.getRelations());
+                }
+            }
+        }
+        return false;
     }
 
     /** Whether any header or item node is cross-model - drives the one reflective copy helper. */
