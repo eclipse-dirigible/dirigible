@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.engine.java.endpoint;
 
 import java.util.List;
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
 import org.eclipse.dirigible.components.base.refusal.RefusalBody;
 import org.eclipse.dirigible.engine.java.runtime.ClientBeanResolver;
@@ -65,23 +66,27 @@ public class ProcessTriggerRestartEndpoint extends BaseEndpoint {
     @PostMapping("/restart")
     public ResponseEntity<?> restart(@RequestParam("process") String process, @RequestParam("id") String id) {
         ProcessTrigger trigger = triggerOf(process);
-        LOGGER.info("Restarting process [{}] for {} [{}] on request", process, trigger.entity(), id);
+        // both come from the request: logged only as sanitized
+        String loggedProcess = LogSanitizer.sanitize(process);
+        String loggedId = LogSanitizer.sanitize(id);
+        LOGGER.info("Restarting process [{}] for {} [{}] on request", loggedProcess, trigger.entity(), loggedId);
         try {
             String processInstanceId = trigger.restart(id);
-            LOGGER.info("Restarted process [{}] for {} [{}] as instance [{}]", process, trigger.entity(), id, processInstanceId);
+            LOGGER.info("Restarted process [{}] for {} [{}] as instance [{}]", loggedProcess, trigger.entity(), loggedId,
+                    processInstanceId);
             return ResponseEntity.ok(processInstanceId);
         } catch (ConflictException ex) {
             // the trigger's refusal, already in the request's language from the application's catalog
-            LOGGER.info("Restart of process [{}] for {} [{}] refused: {}", process, trigger.entity(), id, ex.getMessage(), ex);
+            LOGGER.info("Restart of process [{}] for {} [{}] refused: {}", loggedProcess, trigger.entity(), loggedId, ex.getMessage(), ex);
             return ResponseEntity.status(HttpStatus.CONFLICT)
                                  .contentType(MediaType.APPLICATION_JSON)
                                  .body(RefusalBody.of(HttpStatus.CONFLICT, ex.getMessage(), ex.getMessageKey(), ex.getMessageParams(),
                                          ex.getField()));
         } catch (IllegalArgumentException ex) {
-            LOGGER.info("Restart of process [{}] for {} [{}] found no record", process, trigger.entity(), id, ex);
+            LOGGER.info("Restart of process [{}] for {} [{}] found no record", loggedProcess, trigger.entity(), loggedId, ex);
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, null, ex);
         } catch (IllegalStateException ex) {
-            LOGGER.error("Restart of process [{}] for {} [{}] failed", process, trigger.entity(), id, ex);
+            LOGGER.error("Restart of process [{}] for {} [{}] failed", loggedProcess, trigger.entity(), loggedId, ex);
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, null, ex);
         }
     }
