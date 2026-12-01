@@ -80,6 +80,10 @@ class DocumentsServiceSubtreeAccessTest {
     @Test
     void aRenameMovesTheGrantsOfTheWholeSubtreeWithIt() throws Exception {
         when(request.getRemoteUser()).thenReturn("someone");
+        CmisFolder root = mock(CmisFolder.class);
+        doReturn(List.of(parent)).when(root)
+                                 .getChildren();
+        when(cmsService.getRootFolder()).thenReturn(root);
 
         documentsService.rename("/parent", "renamed", request);
 

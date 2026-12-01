@@ -14,7 +14,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Optional;
 
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 
 /**
  * Only a shipped print template version is protected from the Documents perspective (#7755).
@@ -42,5 +44,17 @@ class ShippedPrintTemplateGuardTest {
         assertEquals(Optional.empty(), guard.refusal("/Templates/Print/logo.png"));
         assertEquals(Optional.empty(), guard.refusal("/Other/SalesInvoice/Print/en/standard@1.28.0.print"));
         assertEquals(Optional.empty(), guard.refusal("/Templates/SalesInvoice/Print/en"));
+    }
+
+    @Test
+    void theRefusalNamesTheVersionInACatalogSentence() {
+        Refusal refused = guard.refuse("/Templates/SalesInvoice/Print/en/standard@1.28.0.print")
+                               .orElseThrow();
+
+        assertEquals(HttpStatus.CONFLICT, refused.getStatus());
+        assertEquals("application-core:refusals.print.shippedTemplate", refused.getMessageKey());
+        assertEquals("standard@1.28.0", refused.getMessageParams()
+                                               .get("name"));
+        assertEquals(Optional.empty(), guard.refuse("/Templates/SalesInvoice/Print/en/acme.print"));
     }
 }

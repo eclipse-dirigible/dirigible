@@ -13,6 +13,8 @@ import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.equalTo;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.UUID;
 
 import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
 import org.eclipse.dirigible.repository.api.IRepository;
@@ -22,6 +24,8 @@ import org.eclipse.dirigible.tests.framework.restassured.RestAssuredExecutor;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.annotation.DirtiesContext;
+
+import io.restassured.http.ContentType;
 
 /**
  * Every refusal a person reads is translated by the server from the platform catalog, in one error
@@ -77,5 +81,57 @@ class PlatformRefusalsI18nIT extends IntegrationTest {
                                                  .body("field", equalTo("limit"))
                                                  .body("error", equalTo("Bad Request")),
                 TIMEOUT_SECONDS);
+    }
+
+    /** A folder name with a separator is refused before anything is written - about the name input. */
+    @Test
+    void aDocumentsFolderNameWithASeparatorIsRefusedInBulgarian() {
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", BG)
+                                                 .contentType(ContentType.JSON)
+                                                 .body("{\"parentFolder\": \"/\", \"name\": \"a/b\"}")
+                                                 .when()
+                                                 .post("/services/documents/folder")
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("message", equalTo("Името не може да съдържа / или \\."))
+                                                 .body("messageKey", equalTo("application-core:refusals.cms.nameHasSeparator"))
+                                                 .body("field", equalTo("name")),
+                TIMEOUT_SECONDS);
+    }
+
+    /** A second folder of the same name is a 409; the folder is removed again, so no state is left. */
+    @Test
+    void aDocumentsFolderNameAlreadyTakenIsRefusedInBulgarian() {
+        String name = "refusal-" + UUID.randomUUID();
+        String body = "{\"parentFolder\": \"/\", \"name\": \"" + name + "\"}";
+        restAssuredExecutor.execute(() -> given().contentType(ContentType.JSON)
+                                                 .body(body)
+                                                 .when()
+                                                 .post("/services/documents/folder")
+                                                 .then()
+                                                 .statusCode(200),
+                TIMEOUT_SECONDS);
+        try {
+            restAssuredExecutor.execute(() -> given().header("Accept-Language", BG)
+                                                     .contentType(ContentType.JSON)
+                                                     .body(body)
+                                                     .when()
+                                                     .post("/services/documents/folder")
+                                                     .then()
+                                                     .statusCode(409)
+                                                     .body("message", equalTo("В тази папка вече има елемент с име " + name + "."))
+                                                     .body("messageKey", equalTo("application-core:refusals.cms.nameTaken"))
+                                                     .body("messageParams.name", equalTo(name))
+                                                     .body("field", equalTo("name")),
+                    TIMEOUT_SECONDS);
+        } finally {
+            restAssuredExecutor.execute(() -> given().contentType(ContentType.JSON)
+                                                     .body(List.of("/" + name))
+                                                     .when()
+                                                     .delete("/services/documents")
+                                                     .then()
+                                                     .statusCode(204),
+                    TIMEOUT_SECONDS);
+        }
     }
 }
