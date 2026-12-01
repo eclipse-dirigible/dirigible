@@ -13,7 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Dashboard KPI attached to a report ({@code reports[].widget}). The report supplies the data
+ * Dashboard tile attached to a report ({@code reports[].widget}). The report supplies the data
  * (source, dimensions, measures, filter); the widget only says which single number the dashboard
  * tile shows:
  * <ul>
@@ -21,12 +21,20 @@ import java.util.Map;
  * <li>{@code kind: value} — one aggregate cell: {@link #value} names a declared measure and
  * {@link #at} pins dimension columns to a predefined token ({@code now}, resolved client-side and
  * type-aware) or a literal;</li>
- * <li>{@code kind: list} — the report's first {@link #limit} rows as a compact table tile.</li>
+ * <li>{@code kind: list} — the report's first {@link #limit} rows as a compact table tile;</li>
+ * <li>{@code kind: chart} — the report's chart (the report must declare {@code chart:}).</li>
  * </ul>
+ *
+ * <p>
+ * {@link #section} puts the tile on a dashboard tab - a tile without one is not shown - and
+ * {@link #order} / {@link #size} place it within the tab.
  */
 public class WidgetIntent {
 
-    /** {@code count} (default), {@code value} or {@code list}. */
+    /** The sizes a widget may name; absent, the dashboard sizes the tile by what it shows. */
+    public static final java.util.Set<String> SIZES = java.util.Set.of("narrow", "wide", "full");
+
+    /** {@code count} (default), {@code value}, {@code list} or {@code chart}. */
     private String kind;
     /** For {@code kind: value}: the declared measure supplying the number, e.g. {@code sum(total)}. */
     private String value;
@@ -38,6 +46,16 @@ public class WidgetIntent {
     private String icon;
     /** For {@code kind: list}: how many rows the tile shows (default 5). */
     private Integer limit;
+
+    /** Placement on the dashboard: position within the section, lower first (unordered ones follow). */
+    private Integer order;
+    /**
+     * Placement on the dashboard: {@code narrow}, {@code wide} or {@code full}; absent = by what it
+     * shows.
+     */
+    private String size;
+    /** The dashboard section (tab) the tile belongs to. A widget without one is not shown. */
+    private String section;
 
     public String getKind() {
         return kind;
@@ -85,5 +103,29 @@ public class WidgetIntent {
 
     public void setLimit(Integer limit) {
         this.limit = limit;
+    }
+
+    public Integer getOrder() {
+        return order;
+    }
+
+    public void setOrder(Integer order) {
+        this.order = order;
+    }
+
+    public String getSize() {
+        return size;
+    }
+
+    public void setSize(String size) {
+        this.size = size;
+    }
+
+    public String getSection() {
+        return section;
+    }
+
+    public void setSection(String section) {
+        this.section = section;
     }
 }

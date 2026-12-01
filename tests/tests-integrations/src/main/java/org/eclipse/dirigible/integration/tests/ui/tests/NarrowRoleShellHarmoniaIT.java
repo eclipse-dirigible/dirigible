@@ -82,7 +82,7 @@ class NarrowRoleShellHarmoniaIT extends UserInterfaceIntegrationTest {
                 source: Customer
                 dimensions: [name]
                 measures: ["count(*)"]
-                widget: { kind: list, limit: 5 }
+                widget: { kind: list, limit: 5, section: Sales }
               - name: InvoiceTotals
                 source: Invoice
                 dimensions: [number]
