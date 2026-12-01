@@ -493,8 +493,15 @@ public enum DirigibleConfig {
     /** Directory where the JDT Language Server is installed (or will be extracted to). */
     JAVA_LSP_INSTALL_DIR("DIRIGIBLE_JAVA_LSP_INSTALL_DIR", null),
 
-    /** Max heap (-Xmx) for the JDT.LS process; 512m OOMs when indexing the full platform classpath. */
-    JAVA_LSP_MAX_HEAP("DIRIGIBLE_JAVA_LSP_MAX_HEAP", "2g"),
+    /**
+     * Max heap (-Xmx, JVM syntax such as {@code 1536m} or {@code 2g}) of each JDT.LS process. Unset, it
+     * is sized from the memory the instance has left beside the platform's own heap, at most 2g; set,
+     * it is still refused when it does not fit into that memory.
+     */
+    JAVA_LSP_MAX_HEAP("DIRIGIBLE_JAVA_LSP_MAX_HEAP", null),
+
+    /** The most JDT.LS processes one instance runs at a time. */
+    JAVA_LSP_MAX_INSTANCES("DIRIGIBLE_JAVA_LSP_MAX_INSTANCES", "8"),
 
     /** Default JDWP port the Java debug adapter attaches to. */
     JAVA_DEBUG_JDWP_PORT("DIRIGIBLE_JAVA_DEBUG_JDWP_PORT", "8000"),

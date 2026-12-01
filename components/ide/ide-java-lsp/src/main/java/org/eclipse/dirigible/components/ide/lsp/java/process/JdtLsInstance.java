@@ -15,6 +15,7 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 
@@ -26,8 +27,12 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -47,7 +52,26 @@ public class JdtLsInstance {
 
     private static final Logger logger = LoggerFactory.getLogger(JdtLsInstance.class);
 
+    /** How many of the process's last stderr lines are kept for the log entry of an unexpected exit. */
+    private static final int STDERR_TAIL_LINES = 40;
+
+    /** The reason an editor's session is closed with when the process ends unexpectedly. */
+    static final String STOPPED_REASON = "The Java language server stopped unexpectedly - see the server log";
+
     private final Process process;
+    /** The process's heap, counted against the memory the instance has left for language servers. */
+    private final long heap;
+    /** {@code username/workspace}, for the log. */
+    private final String label;
+    /** The process's last stderr lines, written by the stderr drain only. */
+    private final Deque<String> stderrTail = new ArrayDeque<>();
+    /**
+     * Guards {@link #exited} against {@link #sessions}: a session attached after the process ended is
+     * closed at once rather than kept open and silent.
+     */
+    private final Object lifecycle = new Object();
+    private boolean exited;
+    private volatile boolean stopping;
     private final OutputStream stdin;
     private final Map<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
 
@@ -91,8 +115,10 @@ public class JdtLsInstance {
      */
     private volatile boolean lspInitialized = false;
 
-    JdtLsInstance(Process process, String virtualRoot, String realRoot, Path workspaceRootPath) {
+    JdtLsInstance(Process process, String virtualRoot, String realRoot, Path workspaceRootPath, long heap, String label) {
         this.process = process;
+        this.heap = heap;
+        this.label = label;
         this.stdin = process.getOutputStream();
         this.virtualRoot = virtualRoot;
         this.realRoot = realRoot;
@@ -101,9 +127,21 @@ public class JdtLsInstance {
         startStderrDrain();
     }
 
+    /**
+     * Attaches an editor's session. When the process has already ended the session is closed with a
+     * reason instead, so the editor does not wait on a server that will never answer.
+     *
+     * @param session the editor's session
+     */
     public void addSession(WebSocketSession session) {
-        sessions.put(session.getId(), session);
-        logger.debug("[java-lsp] Session {} attached (total: {})", session.getId(), sessions.size());
+        synchronized (lifecycle) {
+            if (!exited) {
+                sessions.put(session.getId(), session);
+                logger.debug("[java-lsp] Session {} attached (total: {})", session.getId(), sessions.size());
+                return;
+            }
+        }
+        EditorSessions.close(session, CloseStatus.SERVER_ERROR, STOPPED_REASON);
     }
 
     public void removeSession(String sessionId) {
@@ -219,7 +257,13 @@ public class JdtLsInstance {
     }
 
     void destroy() {
+        stopping = true;
         process.destroyForcibly();
+    }
+
+    /** What this process may take in all, its heap and the overhead of a JVM beside it. */
+    long footprint() {
+        return LanguageServerMemory.footprint(heap);
     }
 
     /**
@@ -431,18 +475,58 @@ public class JdtLsInstance {
         t.start();
     }
 
+    /**
+     * Relays the process's stderr to the log and, once it closes, waits for the process to end and
+     * reports the end: the stderr is complete by then, so an unexpected exit is logged with it.
+     */
     private void startStderrDrain() {
         Thread t = new Thread(() -> {
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getErrorStream(), StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = reader.readLine()) != null) {
                     logger.info("[java-lsp] {}", line);
+                    if (stderrTail.size() == STDERR_TAIL_LINES) {
+                        stderrTail.removeFirst();
+                    }
+                    stderrTail.addLast(line);
                 }
-            } catch (IOException ignored) {
+            } catch (IOException e) {
+                logger.debug("[java-lsp] Stderr of JDT.LS for {} closed", label, e);
+            }
+            try {
+                onExit(process.waitFor());
+            } catch (InterruptedException e) {
+                Thread.currentThread()
+                      .interrupt();
+                logger.debug("[java-lsp] Interrupted waiting for JDT.LS for {} to end", label, e);
             }
         }, "jdtls-stderr-drain");
         t.setDaemon(true);
         t.start();
+    }
+
+    /**
+     * Closes every attached editor session with a reason and fails the requests still waiting for an
+     * answer. An end this instance did not ask for is logged as an error with the process's stderr.
+     */
+    private void onExit(int exitCode) {
+        List<WebSocketSession> attached;
+        synchronized (lifecycle) {
+            exited = true;
+            attached = new ArrayList<>(sessions.values());
+            sessions.clear();
+        }
+        if (stopping) {
+            logger.info("[java-lsp] JDT.LS for {} stopped", label);
+            return;
+        }
+        logger.error("[java-lsp] JDT.LS for {} ended unexpectedly with exit code {}; its last stderr lines:{}{}", label, exitCode,
+                System.lineSeparator(), String.join(System.lineSeparator(), stderrTail));
+        IllegalStateException ended = new IllegalStateException("[java-lsp] JDT.LS ended with exit code " + exitCode);
+        pendingRequests.values()
+                       .forEach(request -> request.completeExceptionally(ended));
+        pendingRequests.clear();
+        attached.forEach(session -> EditorSessions.close(session, CloseStatus.SERVER_ERROR, STOPPED_REASON));
     }
 
     private void broadcast(String json) {

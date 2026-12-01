@@ -36,7 +36,8 @@ public final class WorkspacePaths {
     public static String name(String kind, String name) {
         if (name == null || name.isBlank() || ".".equals(name) || "..".equals(name) || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0
                 || name.indexOf('\0') >= 0) {
-            throw new InvalidWorkspacePathException(kind + " name [" + name + "] must be a single folder name, without path separators");
+            throw new InvalidWorkspacePathException(
+                    kind + " name [" + printable(name) + "] must be a single folder name, without path separators");
         }
         return name;
     }
@@ -53,7 +54,25 @@ public final class WorkspacePaths {
             return "";
         }
         return RepositoryPath.normalizeRelative(path)
-                             .orElseThrow(
-                                     () -> new InvalidWorkspacePathException("Path [" + path + "] points outside its project or folder"));
+                             .orElseThrow(() -> new InvalidWorkspacePathException(
+                                     "Path [" + printable(path) + "] points outside its project or folder"));
+    }
+
+    /**
+     * A name or path as a caller gave it, fit to be repeated in a message, a log line or a response:
+     * every control character (a line break, a tab, a NUL) is replaced with {@code _}, so the value can
+     * neither forge a log line nor break the text it is quoted in.
+     *
+     * @param value the value as given
+     * @return the value with its control characters replaced, {@code null} as {@code null}
+     */
+    public static String printable(String value) {
+        if (value == null) {
+            return null;
+        }
+        StringBuilder printable = new StringBuilder(value.length());
+        value.codePoints()
+             .forEach(codePoint -> printable.appendCodePoint(Character.isISOControl(codePoint) ? '_' : codePoint));
+        return printable.toString();
     }
 }

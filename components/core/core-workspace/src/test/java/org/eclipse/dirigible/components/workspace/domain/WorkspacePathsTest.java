@@ -30,7 +30,21 @@ class WorkspacePathsTest {
     void refusesAnythingButASingleFolderName(String name) {
         InvalidWorkspacePathException refused =
                 assertThrows(InvalidWorkspacePathException.class, () -> WorkspacePaths.name("Workspace", name));
-        assertEquals("Workspace name [" + name + "] must be a single folder name, without path separators", refused.getMessage());
+        assertEquals("Workspace name [" + name.replace('\0', '_') + "] must be a single folder name, without path separators",
+                refused.getMessage());
+    }
+
+    @Test
+    void repeatsARefusedNameWithoutItsControlCharacters() {
+        InvalidWorkspacePathException refused =
+                assertThrows(InvalidWorkspacePathException.class, () -> WorkspacePaths.name("Workspace", "../x\r\nINFO forged\tline"));
+        assertEquals("Workspace name [../x__INFO forged_line] must be a single folder name, without path separators", refused.getMessage());
+    }
+
+    @Test
+    void makesAValuePrintable() {
+        assertEquals("a_b_c_d", WorkspacePaths.printable("a\nb\rc\u0007d"));
+        assertEquals("plain-name.1", WorkspacePaths.printable("plain-name.1"));
     }
 
     @Test
@@ -54,6 +68,6 @@ class WorkspacePathsTest {
     @ValueSource(strings = {"..", "../x", "../../../admin/workspace/p/app.intent", "a/../../b", "/../x", "..\\..\\x", "a\0b"})
     void refusesPathsThatLeave(String path) {
         InvalidWorkspacePathException refused = assertThrows(InvalidWorkspacePathException.class, () -> WorkspacePaths.relative(path));
-        assertEquals("Path [" + path + "] points outside its project or folder", refused.getMessage());
+        assertEquals("Path [" + path.replace('\0', '_') + "] points outside its project or folder", refused.getMessage());
     }
 }

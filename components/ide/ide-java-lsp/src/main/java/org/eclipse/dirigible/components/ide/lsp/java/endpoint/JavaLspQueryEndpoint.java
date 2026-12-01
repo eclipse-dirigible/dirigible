@@ -16,6 +16,9 @@ import jakarta.annotation.security.RolesAllowed;
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
 import org.eclipse.dirigible.components.ide.lsp.java.process.JdtLsInstance;
 import org.eclipse.dirigible.components.ide.lsp.java.process.JdtLsManager;
+import org.eclipse.dirigible.components.ide.lsp.java.process.LanguageServerCapacityException;
+import org.eclipse.dirigible.components.ide.lsp.java.process.UnknownWorkspaceException;
+import org.eclipse.dirigible.components.workspace.domain.InvalidWorkspacePathException;
 import org.eclipse.dirigible.components.workspace.domain.Workspace;
 import org.eclipse.dirigible.components.ide.workspace.service.WorkspaceService;
 import org.eclipse.dirigible.engine.java.synchronizer.JavaSynchronizer;
@@ -52,6 +55,11 @@ import java.util.concurrent.TimeUnit;
  * URIs travel as the browser's virtual form ({@code file:///workspace/<ws>/...}); the bridge
  * translates to/from the real on-disk paths, so responses come back virtual and are usable by the
  * views as-is.
+ *
+ * <p>
+ * Every request names a workspace, and a language server is only looked up or started over one of
+ * the caller's own existing workspaces ({@link JdtLsManager#getOrStart}): any other name is
+ * answered {@code 400} or {@code 404} and starts nothing.
  */
 @RestController
 @RequestMapping(BaseEndpoint.PREFIX_ENDPOINT_IDE + "java-lsp")
@@ -144,6 +152,8 @@ public class JavaLspQueryEndpoint {
             instance.ensureInitialized()
                     .get(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             return json(instance.diagnosticsSnapshot());
+        } catch (InvalidWorkspacePathException | UnknownWorkspaceException | LanguageServerCapacityException refused) {
+            throw refusal(refused);
         } catch (IllegalStateException notReady) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, notReady.getMessage(), notReady);
         } catch (InterruptedException ie) {
@@ -184,6 +194,8 @@ public class JavaLspQueryEndpoint {
             JsonNode response = instance.sendRequest(method, mapper.writeValueAsString(params))
                                         .get(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             return response.path("result");
+        } catch (InvalidWorkspacePathException | UnknownWorkspaceException | LanguageServerCapacityException refused) {
+            throw refusal(refused);
         } catch (IllegalStateException notReady) {
             // JDT.LS still starting up or not bundled in this build.
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, notReady.getMessage(), notReady);
@@ -195,6 +207,21 @@ public class JavaLspQueryEndpoint {
             logger.warn("[java-lsp] {} failed for workspace {}", method, workspace, e);
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "JDT.LS request failed", e);
         }
+    }
+
+    /**
+     * Answers a workspace that is not the caller's, or no room for another server, with its own status.
+     */
+    private static ResponseStatusException refusal(RuntimeException refused) {
+        HttpStatus status;
+        if (refused instanceof InvalidWorkspacePathException) {
+            status = HttpStatus.BAD_REQUEST;
+        } else if (refused instanceof UnknownWorkspaceException) {
+            status = HttpStatus.NOT_FOUND;
+        } else {
+            status = HttpStatus.SERVICE_UNAVAILABLE;
+        }
+        return new ResponseStatusException(status, refused.getMessage(), refused);
     }
 
     private static String workspaceOf(JsonNode body) {
