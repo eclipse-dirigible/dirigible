@@ -9,6 +9,7 @@
  */
 package org.eclipse.dirigible.components.engine.bpm.flowable.endpoint;
 
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.api.security.ActAsFacade;
 import org.eclipse.dirigible.components.api.security.UserFacade;
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
@@ -282,7 +283,8 @@ public class BpmInboxEndpoint extends BaseEndpoint {
                 // completion has rolled back with it, so the task is still in the inbox: answer the
                 // person who acted with the authored message instead of a 500 (issue #7014), in the
                 // refusal body (dirigible #8856).
-                logger.debug("Completion of task [{}] was rejected: {}", taskId, rejection.message(), ex);
+                logger.debug("Completion of task [{}] was rejected: {}", LogSanitizer.sanitize(taskId),
+                        LogSanitizer.sanitize(rejection.message()), ex);
                 return rejection.answer();
             }
         } else {
@@ -304,7 +306,8 @@ public class BpmInboxEndpoint extends BaseEndpoint {
         } catch (RuntimeException ex) {
             ClientValidationFailure rejection = ClientValidationFailure.of(ex)
                                                                        .orElseThrow(() -> ex);
-            logger.debug("Claim change of task [{}] was rejected: {}", taskId, rejection.message(), ex);
+            logger.debug("Claim change of task [{}] was rejected: {}", LogSanitizer.sanitize(taskId),
+                    LogSanitizer.sanitize(rejection.message()), ex);
             return rejection.answer();
         }
         return ResponseEntity.ok()
