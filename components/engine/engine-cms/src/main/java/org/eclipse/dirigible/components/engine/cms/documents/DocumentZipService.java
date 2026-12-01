@@ -51,7 +51,7 @@ public class DocumentZipService {
     }
 
     /**
-     * Writes a folder and everything under it into the given stream as a zip.
+     * Writes a folder and everything under it the caller may list into the given stream as a zip.
      *
      * @param folderPath the folder to pack
      * @param output where the archive is written
@@ -62,8 +62,11 @@ public class DocumentZipService {
         CmisFolder folder = documentsService.folderOrRoot(folderPath);
         // Reuse the listing gate: a folder the caller may not read must not be packable either.
         documentsService.list(folder.getPath(), request);
+        // ... and below it the listing's rule for each child: what browsing the folder does not show,
+        // its archive leaves out - silently, exactly as the listing does, rather than refusing the
+        // whole archive for a caller who may read everything else in it.
         try (ZipOutputStream zip = new ZipOutputStream(output)) {
-            packFolder(folder, "", zip, path -> false);
+            packFolder(folder, "", zip, path -> !documentsService.isVisible(path, request));
         }
     }
 

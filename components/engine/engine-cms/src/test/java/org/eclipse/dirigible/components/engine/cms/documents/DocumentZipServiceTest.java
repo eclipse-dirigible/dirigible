@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.engine.cms.documents;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -112,6 +113,7 @@ class DocumentZipServiceTest {
     @Test
     void aRequestStillPacksTheFolderItMayList() throws IOException {
         HttpServletRequest request = mock(HttpServletRequest.class);
+        when(documentsService.isVisible(any(), any())).thenReturn(true);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
 
         zipService.pack("/contracts", out, request);
@@ -119,6 +121,18 @@ class DocumentZipServiceTest {
         // the listing gate is asked for the folder, with the caller's request
         verify(documentsService).list("/contracts", request);
         assertEquals(List.of("acme.pdf", "2026/q1.pdf"), List.copyOf(entries(out).keySet()));
+    }
+
+    @Test
+    void aRequestPacksOnlyWhatTheListingShowsTheCallerAtEveryDepth() throws IOException {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(documentsService.isVisible(any(), eq(request))).thenAnswer(invocation -> !"/contracts/2026".equals(invocation.getArgument(0)));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+        zipService.pack("/contracts", out, request);
+
+        // the restricted subfolder is left out with everything under it, as its parent's listing hides it
+        assertEquals(List.of("acme.pdf"), List.copyOf(entries(out).keySet()));
     }
 
     @Test
