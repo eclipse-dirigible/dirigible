@@ -182,10 +182,12 @@ document.addEventListener('alpine:init', () => {
     },
 
     /**
-     * The picker's own wording for a refused selection, keyed by the status the endpoint answers
-     * with; a 409 carries the reason that tells a tenant being prepared from one never registered.
+     * The words for a refused selection: the server's own sentence for a 400 / 409, which it
+     * translated (#9057), else the picker's wording, keyed by the status the endpoint answers with.
      */
     messageFor(status, refusal) {
+      const quoted = status === 400 || status === 409 ? App.services.apiErrors.messageOf(refusal) : '';
+      if (quoted) return quoted;
       switch (status) {
         case 401: return this.t('shell.tenant.sessionExpired', 'Your session has expired. Reload the page to sign in again.');
         case 403: return this.t('shell.tenant.notAMember', 'You are no longer assigned to this tenant.');

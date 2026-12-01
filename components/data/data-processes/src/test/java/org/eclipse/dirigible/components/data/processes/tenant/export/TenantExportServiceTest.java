@@ -38,6 +38,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import org.eclipse.dirigible.components.base.callable.CallableResultAndException;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.base.tenant.TenantNotFoundException;
 import org.junit.jupiter.api.BeforeEach;
@@ -157,6 +158,7 @@ class TenantExportServiceTest {
         long first = service.request(ACME, "ann@example.com")
                             .id();
         assertEquals(HttpStatus.CONFLICT, refusal(() -> service.request(ACME, "ben@example.com")));
+        assertEquals("application-core:refusals.tenantExport.running", refusalKey(() -> service.request(ACME, "ben@example.com")));
 
         service.markRunning(first);
         assertEquals(HttpStatus.CONFLICT, refusal(() -> service.request(ACME, "ben@example.com")));
@@ -178,6 +180,7 @@ class TenantExportServiceTest {
             service.complete(last, "/__EXPORTS/tenant-exports/" + last + "/acme.zip", 10);
         }
         assertEquals(HttpStatus.CONFLICT, refusal(() -> service.request(ACME, "ann@example.com")));
+        assertEquals("application-core:refusals.tenantExport.limitReached", refusalKey(() -> service.request(ACME, "ann@example.com")));
         // the limit is each tenant's own
         service.request(GLOBEX, "cid@example.com");
 
@@ -206,6 +209,16 @@ class TenantExportServiceTest {
     }
 
     @Test
+    void aFailedExportHasNoArchiveToDownload() {
+        long id = service.request(ACME, "ann@example.com")
+                         .id();
+        service.fail(id, "the CMS is away");
+
+        assertEquals(HttpStatus.CONFLICT, refusal(() -> service.downloadable(ACME, id)));
+        assertEquals("application-core:refusals.tenantExport.failed", refusalKey(() -> service.downloadable(ACME, id)));
+    }
+
+    @Test
     void anUnknownExportAndOneOfAnotherTenantAreNotFound() {
         long acmes = service.request(ACME, "ann@example.com")
                             .id();
@@ -226,6 +239,7 @@ class TenantExportServiceTest {
         assertEquals(HttpStatus.CONFLICT, refusal(() -> service.downloadable(ACME, id)), "requested: no archive yet");
         service.markRunning(id);
         assertEquals(HttpStatus.CONFLICT, refusal(() -> service.downloadable(ACME, id)), "running: no archive yet");
+        assertEquals("application-core:refusals.tenantExport.running", refusalKey(() -> service.downloadable(ACME, id)));
 
         service.complete(id, "/__EXPORTS/tenant-exports/1/acme.zip", 2048);
 
@@ -413,8 +427,15 @@ class TenantExportServiceTest {
     }
 
     private static HttpStatus refusal(Executable call) {
-        ResponseStatusException refused = assertThrows(ResponseStatusException.class, call);
-        return HttpStatus.resolve(refused.getStatusCode()
-                                         .value());
+        RuntimeException refused = assertThrows(RuntimeException.class, call);
+        if (refused instanceof Refusal catalogued) {
+            return catalogued.getStatus();
+        }
+        return HttpStatus.resolve(((ResponseStatusException) refused).getStatusCode()
+                                                                     .value());
+    }
+
+    private static String refusalKey(Executable call) {
+        return assertThrows(Refusal.class, call).getMessageKey();
     }
 }
