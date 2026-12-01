@@ -24,11 +24,8 @@ import org.flowable.identitylink.api.IdentityLinkInfo;
 import org.flowable.task.api.Task;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.*;
 import java.util.stream.Collectors;
@@ -228,9 +225,6 @@ public class BpmInboxEndpoint extends BaseEndpoint {
                              .body(page);
     }
 
-    /** The answer to completing a task whose record has been deleted (issue #8108). */
-    static final String RECORD_GONE = "The record this task is about no longer exists";
-
     /** The response header carrying the number of tasks the whole inbox holds, on a paged listing. */
     public static final String TOTAL_COUNT_HEADER = "X-Total-Count";
 
@@ -242,7 +236,7 @@ public class BpmInboxEndpoint extends BaseEndpoint {
         // A task's variables carry its business payload (the record id and the locators a task form
         // resolves), so reading them is gated exactly like acting on the task - the inbox is scoped
         // to the tasks the caller is assigned to or a candidate for, never addressable by bare id.
-        verifyCurrentUserHasPermissionForTask(taskId);
+        TaskRefusals.verifyAddressedToCaller(taskId, bpmService);
         try {
             Map<String, Object> variables = bpmService.getTaskVariables(taskId);
             TaskVariablesDTO taskVariables = new TaskVariablesDTO(variables);
@@ -256,14 +250,14 @@ public class BpmInboxEndpoint extends BaseEndpoint {
     }
 
     @PostMapping(value = "/tasks/{id}")
-    public ResponseEntity<String> executeTaskAction(@PathVariable("id") String taskId, @RequestBody TaskActionData actionData) {
-        verifyCurrentUserHasPermissionForTask(taskId);
+    public ResponseEntity<?> executeTaskAction(@PathVariable("id") String taskId, @RequestBody TaskActionData actionData) {
+        TaskRefusals.verifyAddressedToCaller(taskId, bpmService);
         // A second request acting on the task at the same moment (a double click) loses the race inside
         // the engine: answered 409, not the engine's optimistic-lock failure (issue #8104).
         return TaskActionConflict.unlessTaskGone(taskId, bpmService, () -> performTaskAction(taskId, actionData));
     }
 
-    private ResponseEntity<String> performTaskAction(String taskId, TaskActionData actionData) {
+    private ResponseEntity<?> performTaskAction(String taskId, TaskActionData actionData) {
         if (CLAIM.getActionName()
                  .equals(actionData.getAction())) {
             return rejectedOrOk(taskId, () -> bpmService.claimTask(taskId, claimantFor(taskId)));
@@ -275,37 +269,24 @@ public class BpmInboxEndpoint extends BaseEndpoint {
             if (bpmService.retireIfRecordGone(taskId)) {
                 // The record this task is about was deleted: its steps would run over a row that no
                 // longer exists, so the task is refused and its process retired (issue #8108).
-                return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                                     .body(RECORD_GONE);
+                throw TaskRefusals.recordGone();
             }
-            String unoffered = unofferedAction(taskId, actionData.getData());
-            if (unoffered != null) {
-                return ResponseEntity.badRequest()
-                                     .contentType(MediaType.TEXT_PLAIN)
-                                     .body(unoffered);
-            }
+            refuseUnofferedAction(taskId, actionData.getData());
             try {
                 bpmService.completeTask(taskId, actionData.getData());
             } catch (RuntimeException ex) {
-                String rejection = ClientValidationFailure.messageOf(ex);
-                if (rejection == null) {
-                    throw ex;
-                }
+                ClientValidationFailure rejection = ClientValidationFailure.of(ex)
+                                                                           .orElseThrow(() -> ex);
                 // A declarative gate refused the transition the completion drives (an intent
                 // `checks:` rule - a document with no line items, an unbalanced entry). The
                 // completion has rolled back with it, so the task is still in the inbox: answer the
-                // person who acted with the authored message instead of a 500 (issue #7014). The
-                // message is the BODY, not a ResponseStatusException reason - Spring Boot strips the
-                // reason from the default error payload, and the task form reads the body.
-                logger.debug("Completion of task [{}] was rejected: {}", taskId, rejection, ex);
-                return ResponseEntity.badRequest()
-                                     .contentType(MediaType.TEXT_PLAIN)
-                                     .body(rejection);
+                // person who acted with the authored message instead of a 500 (issue #7014), in the
+                // refusal body (dirigible #8856).
+                logger.debug("Completion of task [{}] was rejected: {}", taskId, rejection.message(), ex);
+                return rejection.answer();
             }
         } else {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                                 .contentType(MediaType.TEXT_PLAIN)
-                                 .body("Invalid action id provided [" + actionData.getAction() + "]");
+            throw TaskRefusals.unknownAction();
         }
         return ResponseEntity.ok()
                              .build();
@@ -317,51 +298,44 @@ public class BpmInboxEndpoint extends BaseEndpoint {
      * record's lifecycle may refuse it: the claim rolls back and the person who acted is told why, as a
      * refused completion is.
      */
-    private ResponseEntity<String> rejectedOrOk(String taskId, Runnable action) {
+    private ResponseEntity<?> rejectedOrOk(String taskId, Runnable action) {
         try {
             action.run();
         } catch (RuntimeException ex) {
-            String rejection = ClientValidationFailure.messageOf(ex);
-            if (rejection == null) {
-                throw ex;
-            }
-            logger.debug("Claim change of task [{}] was rejected: {}", taskId, rejection, ex);
-            return ResponseEntity.badRequest()
-                                 .contentType(MediaType.TEXT_PLAIN)
-                                 .body(rejection);
+            ClientValidationFailure rejection = ClientValidationFailure.of(ex)
+                                                                       .orElseThrow(() -> ex);
+            logger.debug("Claim change of task [{}] was rejected: {}", taskId, rejection.message(), ex);
+            return rejection.answer();
         }
         return ResponseEntity.ok()
                              .build();
     }
 
     /**
-     * Why a completion's {@code action} is not one the task's form offers, or null when it is (or when
-     * the task declares no actions - a hand-authored process decides for itself). A decision after the
-     * task branches on that value, so an action the form does not list took whatever branch was left
-     * over - an unknown "approve" on a confirm/reject triage cancelled the ticket - and a missing one
-     * failed the gateway's expression with a 500 (issue #7551). Refused before anything is completed,
-     * so the task stays in the inbox.
+     * Refuses a completion whose {@code action} is not one the task's form offers; a task that declares
+     * no actions takes any (a hand-authored process decides for itself). A decision after the task
+     * branches on that value, so an action the form does not list took whatever branch was left over -
+     * an unknown "approve" on a confirm/reject triage cancelled the ticket - and a missing one failed
+     * the gateway's expression with a 500 (issue #7551). Refused before anything is completed, so the
+     * task stays in the inbox.
      *
      * @param taskId the task being completed
      * @param data the completion's variables
-     * @return the refusal naming the offered actions, or null
+     * @throws org.eclipse.dirigible.components.base.refusal.Refusal 400 naming the offered actions
      */
-    private String unofferedAction(String taskId, Map<String, Object> data) {
+    private void refuseUnofferedAction(String taskId, Map<String, Object> data) {
         List<String> offered = bpmService.getTaskActions(taskId);
         if (offered.isEmpty()) {
-            return null;
+            return;
         }
         Object action = data == null ? null : data.get("action");
         if (action == null || String.valueOf(action)
                                     .isBlank()) {
-            return "This task is completed with an action - one of: " + String.join(", ", offered);
+            throw TaskRefusals.actionRequired(offered);
         }
         if (!offered.contains(String.valueOf(action))) {
-            // The refusal names what the task offers, never the value it was sent: echoing request input
-            // into a response body is a reflected XSS vector.
-            return "The action is not one this task offers - use one of: " + String.join(", ", offered);
+            throw TaskRefusals.actionNotOffered(offered);
         }
-        return null;
     }
 
     /**
@@ -409,30 +383,6 @@ public class BpmInboxEndpoint extends BaseEndpoint {
 
     /** The Inbox's act-as state: the armed acting identity and the real user's tasks it hides. */
     public record ActAsInboxState(String actingAs, long hiddenTasks) {
-    }
-
-    private void verifyCurrentUserHasPermissionForTask(String id) {
-        Set<String> userTaskIds = getUserTaskIds();
-        if (!userTaskIds.contains(id)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "Current user [" + UserFacade.getName() + "] doesn't have permissions for task with id " + id);
-        }
-    }
-
-    private Set<String> getUserTaskIds() {
-        Set<String> userRolesTasks = bpmService.findTasks(PrincipalType.CANDIDATE_GROUPS)
-                                               .stream()
-                                               .map(Task::getId)
-                                               .collect(Collectors.toSet());
-
-        Set<String> userAssignedTasks = bpmService.findTasks(PrincipalType.ASSIGNEE)
-                                                  .stream()
-                                                  .map(Task::getId)
-                                                  .collect(Collectors.toSet());
-
-        Set<String> allTasks = new HashSet<>(userRolesTasks);
-        allTasks.addAll(userAssignedTasks);
-        return Collections.unmodifiableSet(allTasks);
     }
 
 }

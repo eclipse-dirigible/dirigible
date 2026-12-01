@@ -734,6 +734,47 @@ public class BpmProviderFlowable implements BpmProvider {
     }
 
     /**
+     * Whether an active task of the current tenant is offered to the user - as a candidate user or
+     * through one of the groups - and has been claimed by someone, which is how a task the user could
+     * have taken looks once another candidate took it first (dirigible #8856).
+     *
+     * @param taskId the task id
+     * @param user the user
+     * @param groups the user's groups (roles)
+     * @return true when the task is claimed and offered to the user
+     */
+    public boolean isTaskClaimedAmongCandidates(String taskId, String user, Collection<String> groups) {
+        if (groups.isEmpty()) {
+            return false;
+        }
+        return processEngine.getTaskService()
+                            .createTaskQuery()
+                            .taskTenantId(getTenantId())
+                            .taskId(taskId)
+                            .taskAssigned()
+                            .taskCandidateGroupIn(groups)
+                            .taskCandidateUser(user)
+                            .ignoreAssigneeValue()
+                            .count() > 0;
+    }
+
+    /**
+     * Whether the task of the current tenant has been completed (dirigible #8856). Read from the
+     * history, so with the history level {@code none} no task reads as completed.
+     *
+     * @param taskId the task id
+     * @return true when the history records the task as finished
+     */
+    public boolean isTaskCompleted(String taskId) {
+        return processEngine.getHistoryService()
+                            .createHistoricTaskInstanceQuery()
+                            .taskTenantId(getTenantId())
+                            .taskId(taskId)
+                            .finished()
+                            .count() > 0;
+    }
+
+    /**
      * The actions a task's form completes it with, as its user task declares them:
      *
      * <pre>

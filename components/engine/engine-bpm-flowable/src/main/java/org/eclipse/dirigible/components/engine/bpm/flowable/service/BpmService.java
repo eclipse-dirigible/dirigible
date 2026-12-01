@@ -509,6 +509,27 @@ public class BpmService {
         return bpmProviderFlowable.isTaskActive(taskId);
     }
 
+    /**
+     * Whether the task is offered to the current user and someone has already claimed it - another
+     * candidate took it first (dirigible #8856).
+     *
+     * @param taskId the task id
+     * @return true when the task is claimed and the current user is one of its candidates
+     */
+    public boolean isTaskClaimedByAnotherCandidate(String taskId) {
+        return bpmProviderFlowable.isTaskClaimedAmongCandidates(taskId, UserFacade.getName(), UserFacade.getUserRoles());
+    }
+
+    /**
+     * Whether the task of the current tenant has been completed (dirigible #8856).
+     *
+     * @param taskId the task id
+     * @return true when the history records the task as finished
+     */
+    public boolean isTaskCompleted(String taskId) {
+        return bpmProviderFlowable.isTaskCompleted(taskId);
+    }
+
     public List<IdentityLink> getTaskIdentityLinks(String taskId) {
         return bpmProviderFlowable.getTaskService()
                                   .getTaskIdentityLinks(taskId);

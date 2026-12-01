@@ -9,9 +9,8 @@
  */
 package org.eclipse.dirigible.components.engine.bpm.flowable.endpoint;
 
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.PrincipalType;
-import org.springframework.http.HttpStatus;
-import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Reads the {@code type} of a task listing request. The Inbox, open to every signed-in user,
@@ -29,13 +28,14 @@ final class TaskListingType {
      *
      * @param type the requested type
      * @return the caller-scoped principal type
-     * @throws ResponseStatusException 400 for {@code all}, which this listing does not serve
+     * @throws Refusal 400 for {@code all}, which this listing does not serve
      */
     static PrincipalType callerScoped(String type) {
         PrincipalType principalType = operator(type);
         if (principalType == PrincipalType.ALL) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "This listing answers the caller's own tasks - type is assignee or groups; every task of an instance is listed by the process instance view");
+            throw Refusal.badRequest("application-core:refusals.bpm.listingType",
+                    "This list shows only your own tasks - choose assignee or groups.")
+                         .about("type");
         }
         return principalType;
     }

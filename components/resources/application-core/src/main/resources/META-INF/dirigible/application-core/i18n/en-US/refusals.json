@@ -4,6 +4,17 @@
       "invalidValue": "The value entered is not valid.",
       "wholeNumber": "Enter a whole number.",
       "unreadable": "The request could not be read."
+    },
+    "bpm": {
+      "taskCompleted": "This task has already been completed.",
+      "taskClaimed": "Someone else has already claimed this task.",
+      "recordGone": "The record this task is about no longer exists.",
+      "actionRequired": "This task is completed with an action - one of: {actions}.",
+      "actionNotOffered": "The action is not one this task offers - use one of: {actions}.",
+      "unknownTaskAction": "A task can only be claimed, unclaimed or completed.",
+      "listingType": "This list shows only your own tasks - choose assignee or groups.",
+      "unknownInstanceAction": "A process instance can only be retried or have its failed step skipped.",
+      "nothingToRetry": "This process instance has no failed step to retry."
     }
   }
 }

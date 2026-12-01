@@ -21,12 +21,14 @@ import static org.mockito.Mockito.when;
 import java.util.List;
 import java.util.Map;
 
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.bpm.flowable.dto.TaskActionData;
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.BpmService;
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.PrincipalType;
 import org.eclipse.dirigible.sdk.db.ValidationException;
 import org.flowable.common.engine.api.FlowableObjectNotFoundException;
 import org.flowable.common.engine.api.FlowableOptimisticLockingException;
+import org.flowable.common.engine.api.FlowableTaskAlreadyClaimedException;
 import org.flowable.task.api.Task;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,9 +36,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
 /**
- * A task action that loses the race against another request acting on the same task is answered 409
- * "This task has already been completed", not with the engine's optimistic-lock failure as a 500
- * (issue #8104).
+ * A task action that loses the race against another request acting on the same task is refused 409
+ * "This task has already been completed.", not with the engine's optimistic-lock failure as a 500
+ * (issue #8104), from the catalog (dirigible #8856).
  */
 class BpmInboxEndpointTaskConflictTest {
 
@@ -61,10 +63,11 @@ class BpmInboxEndpointTaskConflictTest {
                                                                                                        .completeTask(anyString(), any());
         when(bpmService.isTaskActive(TASK_ID)).thenReturn(false);
 
-        ResponseEntity<String> response = endpoint.executeTaskAction(TASK_ID, complete("resolve"));
+        Refusal refusal = assertThrows(Refusal.class, () -> endpoint.executeTaskAction(TASK_ID, complete("resolve")));
 
-        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
-        assertEquals("This task has already been completed", response.getBody());
+        assertEquals(HttpStatus.CONFLICT, refusal.getStatus());
+        assertEquals("application-core:refusals.bpm.taskCompleted", refusal.getMessageKey());
+        assertEquals("This task has already been completed.", refusal.getMessage());
     }
 
     @Test
@@ -73,9 +76,9 @@ class BpmInboxEndpointTaskConflictTest {
                                                                                            .completeTask(anyString(), any());
         when(bpmService.isTaskActive(TASK_ID)).thenReturn(false);
 
-        ResponseEntity<String> response = endpoint.executeTaskAction(TASK_ID, complete("resolve"));
+        Refusal refusal = assertThrows(Refusal.class, () -> endpoint.executeTaskAction(TASK_ID, complete("resolve")));
 
-        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
+        assertEquals("application-core:refusals.bpm.taskCompleted", refusal.getMessageKey());
     }
 
     @Test
@@ -83,9 +86,21 @@ class BpmInboxEndpointTaskConflictTest {
         doThrow(new IllegalArgumentException("Task with id [" + TASK_ID + "] not found")).when(bpmService)
                                                                                          .claimTask(anyString(), any());
         when(bpmService.isTaskActive(TASK_ID)).thenReturn(false);
-        ResponseEntity<String> response = endpoint.executeTaskAction(TASK_ID, action("CLAIM", null));
+        Refusal refusal = assertThrows(Refusal.class, () -> endpoint.executeTaskAction(TASK_ID, action("CLAIM", null)));
 
-        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
+        assertEquals("application-core:refusals.bpm.taskCompleted", refusal.getMessageKey());
+    }
+
+    @Test
+    void aClaimLosingToAnotherCandidatesClaimIsAConflict() {
+        doThrow(new FlowableTaskAlreadyClaimedException(TASK_ID, "colleague")).when(bpmService)
+                                                                              .claimTask(anyString(), any());
+        when(bpmService.isTaskActive(TASK_ID)).thenReturn(true);
+
+        Refusal refusal = assertThrows(Refusal.class, () -> endpoint.executeTaskAction(TASK_ID, action("CLAIM", null)));
+
+        assertEquals(HttpStatus.CONFLICT, refusal.getStatus());
+        assertEquals("application-core:refusals.bpm.taskClaimed", refusal.getMessageKey());
     }
 
     @Test
@@ -107,10 +122,10 @@ class BpmInboxEndpointTaskConflictTest {
                                                                                               .completeTask(anyString(), any());
         when(bpmService.isTaskActive(TASK_ID)).thenReturn(true);
 
-        ResponseEntity<String> response = endpoint.executeTaskAction(TASK_ID, complete("resolve"));
+        ResponseEntity<?> response = endpoint.executeTaskAction(TASK_ID, complete("resolve"));
 
         assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
-        assertEquals("A ticket needs a description", response.getBody());
+        assertEquals("A ticket needs a description", ((Map<?, ?>) response.getBody()).get("message"));
     }
 
     private static TaskActionData complete(String chosen) {

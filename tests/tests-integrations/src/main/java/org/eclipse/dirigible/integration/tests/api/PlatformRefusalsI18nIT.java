@@ -23,6 +23,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.annotation.DirtiesContext;
 
+import io.restassured.http.ContentType;
+
 /**
  * Every refusal a person reads is translated by the server from the platform catalog, in one error
  * body (dirigible #8856): one method per module whose refusals moved to the catalog, each answering
@@ -76,6 +78,38 @@ class PlatformRefusalsI18nIT extends IntegrationTest {
                                                  .body("messageKey", equalTo("application-core:refusals.request.invalidValue"))
                                                  .body("field", equalTo("limit"))
                                                  .body("error", equalTo("Bad Request")),
+                TIMEOUT_SECONDS);
+    }
+
+    /**
+     * The Inbox lists the caller's own tasks only; asking it for every task is refused about the type.
+     */
+    @Test
+    void anInboxListingOfEveryTaskIsRefusedInBulgarian() {
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", BG)
+                                                 .when()
+                                                 .get("/services/inbox/tasks?type=all")
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("message",
+                                                         equalTo("Този списък показва само вашите задачи - изберете assignee или groups."))
+                                                 .body("messageKey", equalTo("application-core:refusals.bpm.listingType"))
+                                                 .body("field", equalTo("type")),
+                TIMEOUT_SECONDS);
+    }
+
+    /** Retrying a process instance with no failed step is a 409 the Processes page shows. */
+    @Test
+    void aRetryOfAProcessInstanceWithNoFailedStepIsRefusedInBulgarian() {
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", BG)
+                                                 .contentType(ContentType.JSON)
+                                                 .body("{\"action\": \"RETRY\"}")
+                                                 .when()
+                                                 .post("/services/bpm/bpm-processes/instance/platform-refusals-it-no-such-instance")
+                                                 .then()
+                                                 .statusCode(409)
+                                                 .body("message", equalTo("Тази инстанция на процес няма неуспешна стъпка за повторение."))
+                                                 .body("messageKey", equalTo("application-core:refusals.bpm.nothingToRetry")),
                 TIMEOUT_SECONDS);
     }
 }

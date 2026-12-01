@@ -159,7 +159,8 @@ class BpmInboxConcurrentCompletionIT extends IntegrationTest {
      * The double click: several COMPLETE calls on one task at the same moment. One of them completes
      * it; the others either lose the race inside the engine - answered 409 "This task has already been
      * completed" rather than Flowable's optimistic-lock failure as a 500 (issue #8104) - or arrive
-     * after the task left the caller's inbox, which the permission check answers 403 as before.
+     * after the task left the caller's inbox, which the permission check answers with the same 409
+     * since the task is completed (#9058).
      */
     @Test
     void concurrent_completions_of_one_task_complete_it_once_and_answer_the_rest_409() throws Exception {
@@ -201,10 +202,9 @@ class BpmInboxConcurrentCompletionIT extends IntegrationTest {
                 Map<Integer, Long> counts = statuses.stream()
                                                     .collect(Collectors.groupingBy(status -> status, Collectors.counting()));
                 assertEquals(1L, counts.getOrDefault(200, 0L), "exactly one completion of task " + taskId + " wins: " + statuses);
-                assertTrue(Set.of(200, 403, 409)
+                assertTrue(Set.of(200, 409)
                               .containsAll(counts.keySet()),
-                        "a losing completion of task " + taskId + " is a 409 (or a 403 once the task left the inbox), never a 500: "
-                                + statuses);
+                        "a losing completion of task " + taskId + " is a 409, never a 403 or a 500: " + statuses);
             }
         } finally {
             clicks.shutdownNow();
