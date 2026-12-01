@@ -25,23 +25,11 @@ import org.eclipse.dirigible.components.base.refusal.Refusal;
 public interface DocumentWriteGuard {
 
     /**
-     * Why the document at a path must not be changed through the Documents perspective.
-     *
-     * @param path the absolute CMS path of the document
-     * @return the reason, in English, or empty when this guard does not protect the path
-     */
-    Optional<String> refusal(String path);
-
-    /**
-     * The refusal the person reads when the document at a path must not be changed. The default answers
-     * the generic "protected" sentence whenever {@link #refusal(String)} gives a reason; a guard whose
-     * reason the person should read overrides it with a catalog sentence of its own.
+     * The refusal the person reads when the document at a path must not be changed through the
+     * Documents perspective - a {@code 409} with a catalog sentence of the guard's own.
      *
      * @param path the absolute CMS path of the document
      * @return the refusal, or empty when this guard does not protect the path
      */
-    default Optional<Refusal> refuse(String path) {
-        return refusal(path).map(reason -> Refusal.conflict("application-core:refusals.cms.documentProtected",
-                "The document {name} is protected and cannot be changed here.", "name", path.substring(path.lastIndexOf('/') + 1)));
-    }
+    Optional<Refusal> refuse(String path);
 }

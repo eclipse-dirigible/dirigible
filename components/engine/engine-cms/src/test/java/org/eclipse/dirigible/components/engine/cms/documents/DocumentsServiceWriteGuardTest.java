@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.engine.cms.documents;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -41,6 +42,11 @@ class DocumentsServiceWriteGuardTest {
 
     private static final String PROTECTED = "/Templates/SalesInvoice/Print/en/standard@1.28.0.print";
 
+    /** The guard's own catalog sentence - a guard answers with it, the service passes it on. */
+    private static final Refusal SHIPPED = Refusal.conflict("application-core:refusals.print.shippedTemplate",
+            "{name} is a shipped print template version, which cannot be changed. Duplicate it in Settings > Print Templates and customise the copy.",
+            "name", "standard@1.28.0");
+
     private final CmsService cmsService = mock(CmsService.class);
     private final CmisDocument document = mock(CmisDocument.class);
     private DocumentsService documentsService;
@@ -49,7 +55,7 @@ class DocumentsServiceWriteGuardTest {
     void setUp() throws Exception {
         DocumentAccessEvaluator accessEvaluator = mock(DocumentAccessEvaluator.class);
         when(accessEvaluator.isWritable(anyString(), any())).thenReturn(true);
-        DocumentWriteGuard guard = path -> path.endsWith("@1.28.0.print") ? Optional.of("it is shipped") : Optional.empty();
+        DocumentWriteGuard guard = path -> path.endsWith("@1.28.0.print") ? Optional.of(SHIPPED) : Optional.empty();
         documentsService = new DocumentsService(cmsService, accessEvaluator, mock(CmsAccessService.class), mock(ContentTypeResolver.class),
                 List.of(guard));
         when(document.getType()).thenReturn(ObjectType.DOCUMENT);
@@ -59,9 +65,8 @@ class DocumentsServiceWriteGuardTest {
     @Test
     void aProtectedDocumentIsNeitherRenamedNorDeleted() throws Exception {
         Refusal refusal = assertThrows(Refusal.class, () -> documentsService.rename(PROTECTED, "mine.print", null));
-        assertEquals("application-core:refusals.cms.documentProtected", refusal.getMessageKey());
+        assertSame(SHIPPED, refusal);
         assertEquals(HttpStatus.CONFLICT, refusal.getStatus());
-        assertEquals("The document standard@1.28.0.print is protected and cannot be changed here.", refusal.getMessage());
         assertThrows(Refusal.class, () -> documentsService.delete(List.of(PROTECTED), false, null));
 
         verify(document, never()).rename(anyString());

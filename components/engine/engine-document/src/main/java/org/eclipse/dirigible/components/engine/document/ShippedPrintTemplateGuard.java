@@ -28,12 +28,6 @@ import org.springframework.stereotype.Component;
 class ShippedPrintTemplateGuard implements DocumentWriteGuard {
 
     @Override
-    public Optional<String> refusal(String path) {
-        return shippedVersion(path).map(name -> "[" + name.reference() + "] is a shipped print template version, which is immutable"
-                + " - duplicate it in Settings > Print Templates and customise the copy");
-    }
-
-    @Override
     public Optional<Refusal> refuse(String path) {
         return shippedVersion(path).map(name -> Refusal.conflict("application-core:refusals.print.shippedTemplate",
                 "{name} is a shipped print template version, which cannot be changed. Duplicate it in Settings > Print Templates and customise the copy.",
