@@ -596,7 +596,8 @@ public class BpmService {
             return false;
         }
         LOGGER.warn("Task [{}] belongs to process instance [{}] of [{}], whose record [{}] has been deleted - cancelling the instance",
-                taskId, taskRecord.processInstanceId(), taskRecord.processDefinitionKey(), LogSanitizer.sanitize(taskRecord.recordId()));
+                LogSanitizer.sanitize(taskId), taskRecord.processInstanceId(), taskRecord.processDefinitionKey(),
+                LogSanitizer.sanitize(taskRecord.recordId()));
         try {
             bpmProviderFlowable.deleteProcess(taskRecord.processInstanceId(),
                     "The record [" + taskRecord.recordId() + "] this " + taskRecord.processDefinitionKey() + " ran for was deleted");
@@ -674,7 +675,8 @@ public class BpmService {
                                         .filter(name -> !writable.containsKey(name))
                                         .toList();
         if (!ignored.isEmpty()) {
-            LOGGER.debug("Completion of task [{}] ignored the variables it may not write: {}", taskId, LogSanitizer.sanitize(ignored));
+            LOGGER.debug("Completion of task [{}] ignored the variables it may not write: {}", LogSanitizer.sanitize(taskId),
+                    LogSanitizer.sanitize(ignored));
         }
         return writable;
     }

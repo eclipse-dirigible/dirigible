@@ -365,7 +365,8 @@ public class BpmInboxEndpoint extends BaseEndpoint {
         if (addressedToActingIdentity) {
             return acting;
         }
-        logger.info("Act-as: task [{}] is not addressed to [{}] - claiming it for the real user [{}]", taskId, acting, realUser);
+        logger.info("Act-as: task [{}] is not addressed to [{}] - claiming it for the real user [{}]", LogSanitizer.sanitize(taskId),
+                LogSanitizer.sanitize(acting), LogSanitizer.sanitize(realUser));
         return realUser;
     }
 

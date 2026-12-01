@@ -28,6 +28,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.apache.commons.io.IOUtils;
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.base.context.LoginIdentity;
 import org.eclipse.dirigible.components.base.tenant.Tenant;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
@@ -697,7 +698,7 @@ public class BpmProviderFlowable implements BpmProvider {
             recordId = processEngine.getRuntimeService()
                                     .getVariable(task.getProcessInstanceId(), RECORD_ID_VARIABLE);
         } catch (FlowableObjectNotFoundException ex) {
-            LOGGER.debug("The process instance of task [{}] ended before its record was read", taskId, ex);
+            LOGGER.debug("The process instance of task [{}] ended before its record was read", LogSanitizer.sanitize(taskId), ex);
             return Optional.empty();
         }
         if (recordId == null) {
