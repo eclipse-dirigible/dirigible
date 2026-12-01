@@ -50,11 +50,19 @@ final class ServerSideScriptInventory {
 
     private static final String DESCRIPTOR_EXTENSION = ".gen";
 
-    /** An import, a dynamic import or a require of a module, capturing the module's specifier. */
-    private static final Pattern IMPORT = Pattern.compile("(?:\\bfrom|\\bimport|\\brequire)\\s*\\(?\\s*['\"]([^'\"\\s]+)['\"]");
+    /**
+     * An import, a dynamic import or a require of a module, capturing the module's specifier. One
+     * {@code \s*} on each side of the optional parenthesis, never two adjacent ones, which would split
+     * a long run of blanks every possible way.
+     */
+    static final Pattern IMPORT = Pattern.compile("(?:\\bfrom|\\bimport|\\brequire)\\s*(?:\\(\\s*)?['\"]([^'\"\\s]+)['\"]");
 
-    /** A decorator at the start of a line, capturing its name. */
-    private static final Pattern DECORATOR = Pattern.compile("(?m)^\\s*@([A-Z]\\w*)");
+    /**
+     * A decorator at the start of a line, after blanks, capturing its name. The blanks never include a
+     * line break: a {@code \s*} would, so every line start of a long run of empty lines would scan the
+     * rest of it. A decorator after empty lines is found all the same, from the start of its own line.
+     */
+    static final Pattern DECORATOR = Pattern.compile("(?m)^[ \\t\\x0B\\f]*@([A-Z]\\w*)");
 
     /** A URL the server-side scripts of a project answer under. */
     private static final Pattern SCRIPT_URL = Pattern.compile("/(?:services|public)/(?:ts|js)/[\\w$@./-]+");
