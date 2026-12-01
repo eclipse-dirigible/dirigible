@@ -159,7 +159,7 @@ document.addEventListener('alpine:init', () => {
       try {
         const response = await fetch(url, { method: method, headers: HEADERS, credentials: 'same-origin' });
         if (!response.ok) {
-          this.error = this.messageFor(response.status);
+          this.error = this.messageFor(response.status, await response.json().catch(() => null));
         } else {
           onSuccess();
         }
@@ -184,10 +184,6 @@ document.addEventListener('alpine:init', () => {
 
     isCompleted(item) {
       return item.status === 'COMPLETED';
-    },
-
-    isFailed(item) {
-      return item.status === 'FAILED';
     },
 
     /** Where the browser downloads the archive from - a plain link, so the browser streams it to disk. */
@@ -246,8 +242,10 @@ document.addEventListener('alpine:init', () => {
       this.pollTimer = setTimeout(() => this.load(), POLL_MS);
     },
 
-    /** The words for a refusal - from its status, never its raw text. */
-    messageFor(status) {
+    /** The words for a refusal: the server's own sentence for a 400 / 409, which it translated, else from the status. */
+    messageFor(status, body) {
+      const quoted = status === 400 || status === 409 ? App.services.apiErrors.messageOf(body) : '';
+      if (quoted) return quoted;
       if (status === 409) return this.t('shell.tenantExport.error.RUNNING', 'An export is still running. Wait for it to finish.');
       if (status === 410) return this.t('shell.tenantExport.error.EXPIRED', 'This export has expired. Start a new one.');
       if (status === 404) return this.t('shell.tenantExport.error.GONE', 'This export is no longer in the list. Reload it.');

@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.configurations.endpoint;
 
 import org.eclipse.dirigible.components.api.security.ActAsFacade;
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -67,9 +68,12 @@ public class ActAsEndpoint extends BaseEndpoint {
         try {
             ActAsFacade.arm(request == null ? null : request.username());
         } catch (SecurityException e) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, e.getMessage());
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, null, e);
         } catch (IllegalArgumentException e) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+            throw Refusal.badRequest("application-core:refusals.tenantConfig.actAsUsernameRequired",
+                    "Enter the username of the person to act as.")
+                         .about("username")
+                         .causedBy(e);
         }
         return ResponseEntity.ok(ActAsState.current());
     }

@@ -16,11 +16,14 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
-import org.eclipse.dirigible.components.security.oauth2.tenant.TenantSelectionEndpoint.TenantSelectionRefusal;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
+import org.eclipse.dirigible.components.base.refusal.RefusalBody;
+import org.eclipse.dirigible.components.base.refusal.RefusalMessages;
 import org.eclipse.dirigible.components.security.oauth2.tenant.TenantSelectionEndpoint.TenantSelectionRequest;
 import org.eclipse.dirigible.components.security.oauth2.tenant.TenantSelectionEndpoint.TenantSelectionResult;
 import org.eclipse.dirigible.components.security.oauth2.tenant.TenantSelectionEndpoint.TenantSelectionState;
@@ -51,6 +54,9 @@ class TenantSelectionEndpointTest {
     @Mock
     private TenantSelectionManager tenantSelectionManager;
 
+    @Mock
+    private RefusalMessages refusalMessages;
+
     private TenantSelectionEndpoint endpoint;
     private MockHttpServletRequest request;
     private MockHttpServletResponse response;
@@ -58,7 +64,12 @@ class TenantSelectionEndpointTest {
     @BeforeEach
     void setUp() {
         DirigibleConfig.TENANT_RESOLUTION_STRATEGY.setStringValue("TOKEN_GROUPS");
-        endpoint = new TenantSelectionEndpoint(tenantSelectionManager);
+        when(refusalMessages.body(any(), any())).thenAnswer(invocation -> {
+            Refusal refusal = invocation.getArgument(0);
+            return RefusalBody.of(refusal.getStatus(), refusal.getMessage(), refusal.getMessageKey(), refusal.getMessageParams(),
+                    refusal.getField());
+        });
+        endpoint = new TenantSelectionEndpoint(tenantSelectionManager, refusalMessages);
         request = new MockHttpServletRequest();
         response = new MockHttpServletResponse();
     }
@@ -105,11 +116,14 @@ class TenantSelectionEndpointTest {
                            .getBody()
                            .tenantId()).isEqualTo(ACME);
 
-        assertThatThrownBy(() -> endpoint.select(new TenantSelectionRequest("   "), request, response)).isInstanceOf(
-                ResponseStatusException.class);
-        assertThatThrownBy(() -> endpoint.select(new TenantSelectionRequest(null), request, response)).isInstanceOf(
-                ResponseStatusException.class);
-        assertThatThrownBy(() -> endpoint.select(null, request, response)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> endpoint.select(new TenantSelectionRequest("   "), request, response)).isInstanceOfSatisfying(
+                Refusal.class, refusal -> {
+                    assertThat(refusal.getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(refusal.getMessageKey()).isEqualTo("application-core:refusals.tenantSelection.tenantRequired");
+                    assertThat(refusal.getField()).isEqualTo("tenantId");
+                });
+        assertThatThrownBy(() -> endpoint.select(new TenantSelectionRequest(null), request, response)).isInstanceOf(Refusal.class);
+        assertThatThrownBy(() -> endpoint.select(null, request, response)).isInstanceOf(Refusal.class);
     }
 
     @Test
@@ -119,19 +133,45 @@ class TenantSelectionEndpointTest {
         // Same status as NOT_PROVISIONED_HERE, deliberately: the status is the contract, the reason is
         // what tells the two apart - one ends by waiting and the other never does.
         assertThat(refusalStatus(TenantSelectionException.Reason.UNKNOWN_HERE)).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(refusalStatus(TenantSelectionException.Reason.SUSPENDED)).isEqualTo(HttpStatus.CONFLICT);
         assertThat(refusalStatus(TenantSelectionException.Reason.NOT_AN_INTERACTIVE_SESSION)).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
 
-        ResponseEntity<TenantSelectionRefusal> refusal = endpoint.onRefusedSelection(
-                new TenantSelectionException(TenantSelectionException.Reason.NOT_PROVISIONED_HERE, ACME, "not provisioned yet"));
-        assertThat(refusal.getBody()
-                          .reason()).isEqualTo("NOT_PROVISIONED_HERE");
-        assertThat(refusal.getBody()
-                          .message()).isEqualTo("not provisioned yet");
+    @Test
+    void aStateOfTheTenantIsAnsweredFromTheCatalogBesideItsReason() {
+        Map<String, Object> refusal = endpoint
+                                              .onRefusedSelection(
+                                                      new TenantSelectionException(TenantSelectionException.Reason.NOT_PROVISIONED_HERE,
+                                                              ACME, "Tenant [acme] is not provisioned"),
+                                                      request)
+                                              .getBody();
+        assertThat(refusal).containsEntry("reason", "NOT_PROVISIONED_HERE")
+                           .containsEntry("messageKey", "application-core:refusals.tenantSelection.notProvisioned")
+                           .containsEntry("message", "This tenant is still being prepared. Try again in a few minutes.");
 
-        ResponseEntity<TenantSelectionRefusal> unknown = endpoint.onRefusedSelection(
-                new TenantSelectionException(TenantSelectionException.Reason.UNKNOWN_HERE, ACME, "not registered"));
-        assertThat(unknown.getBody()
-                          .reason()).isEqualTo("UNKNOWN_HERE");
+        Map<String, Object> unknown = endpoint
+                                              .onRefusedSelection(new TenantSelectionException(TenantSelectionException.Reason.UNKNOWN_HERE,
+                                                      ACME, "not registered"), request)
+                                              .getBody();
+        assertThat(unknown).containsEntry("reason", "UNKNOWN_HERE")
+                           .containsEntry("messageKey", "application-core:refusals.tenantSelection.unknown");
+
+        Map<String, Object> suspended = endpoint
+                                                .onRefusedSelection(new TenantSelectionException(TenantSelectionException.Reason.SUSPENDED,
+                                                        ACME, "suspended"), request)
+                                                .getBody();
+        assertThat(suspended).containsEntry("messageKey", "application-core:refusals.tenantSelection.suspended");
+    }
+
+    @Test
+    void aMissingMembershipCarriesNoSentenceAndNoExceptionText() {
+        Map<String, Object> refusal = endpoint
+                                              .onRefusedSelection(new TenantSelectionException(TenantSelectionException.Reason.NOT_A_MEMBER,
+                                                      ACME, "User [ann] is not assigned to tenant [acme]"), request)
+                                              .getBody();
+        assertThat(refusal).containsEntry("reason", "NOT_A_MEMBER")
+                           .doesNotContainKey("messageKey");
+        assertThat(refusal.get("message")).isNull();
     }
 
     @Test
@@ -145,7 +185,7 @@ class TenantSelectionEndpointTest {
     }
 
     private HttpStatus refusalStatus(TenantSelectionException.Reason reason) {
-        return HttpStatus.valueOf(endpoint.onRefusedSelection(new TenantSelectionException(reason, ACME, "refused"))
+        return HttpStatus.valueOf(endpoint.onRefusedSelection(new TenantSelectionException(reason, ACME, "refused"), request)
                                           .getStatusCode()
                                           .value());
     }

@@ -47,7 +47,8 @@ class RefusalSourcesTest {
      * The modules whose refusals a person reads were moved to the catalog - each module's own issue of
      * #8856 adds it here.
      */
-    private static final List<String> MIGRATED_MODULES = List.of("engine/engine-java");
+    private static final List<String> MIGRATED_MODULES =
+            List.of("engine/engine-java", "core/core-configurations", "security/security-oauth2", "data/data-processes");
 
     /** Files still answering literals, each with the issue that migrates them. */
     private static final Map<String, String> PENDING = Map.of(

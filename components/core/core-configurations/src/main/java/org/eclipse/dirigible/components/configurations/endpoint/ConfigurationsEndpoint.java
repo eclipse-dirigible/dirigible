@@ -15,15 +15,14 @@ import java.util.Set;
 import org.eclipse.dirigible.commons.config.ConfigDescriptors;
 import org.eclipse.dirigible.commons.config.ConfigGroup;
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.configurations.service.ConfigurationsService;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.server.ResponseStatusException;
 
 import jakarta.annotation.security.RolesAllowed;
 
@@ -100,7 +99,8 @@ public class ConfigurationsEndpoint extends BaseEndpoint {
         Set<ConfigGroup> groups = ConfigDescriptors.parseGroups(ids);
         if (groups.isEmpty() && ids != null && ids.stream()
                                                   .anyMatch(id -> id != null && !id.isBlank())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown configuration group: " + ids);
+            throw Refusal.badRequest("application-core:refusals.tenantConfig.unknownGroup", "There is no settings group with this name.")
+                         .about("group");
         }
         return groups;
     }

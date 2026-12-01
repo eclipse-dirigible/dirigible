@@ -83,9 +83,6 @@
                 <template x-if="!$store.tenantExport.isRunning(item)">
                   <span x-h-badge :data-variant="$store.tenantExport.statusVariant(item)" x-text="$store.tenantExport.statusLabel(item)"></span>
                 </template>
-                <template x-if="$store.tenantExport.isFailed(item) && item.error">
-                  <span x-h-text.muted class="text-xs" data-failure x-text="item.error"></span>
-                </template>
               </div>
             </td>
             <td x-h-table-cell class="text-sm whitespace-nowrap" x-text="$store.tenantExport.size(item.sizeBytes)"></td>

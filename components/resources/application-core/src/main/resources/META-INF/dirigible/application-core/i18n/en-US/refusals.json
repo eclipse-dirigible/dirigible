@@ -4,6 +4,22 @@
       "invalidValue": "The value entered is not valid.",
       "wholeNumber": "Enter a whole number.",
       "unreadable": "The request could not be read."
+    },
+    "tenantConfig": {
+      "keyRequired": "Enter the setting's key.",
+      "unknownGroup": "There is no settings group with this name.",
+      "actAsUsernameRequired": "Enter the username of the person to act as."
+    },
+    "tenantSelection": {
+      "tenantRequired": "Select a tenant.",
+      "notProvisioned": "This tenant is still being prepared. Try again in a few minutes.",
+      "unknown": "This tenant is not available. Contact your administrator.",
+      "suspended": "This tenant is suspended. Contact its owner."
+    },
+    "tenantExport": {
+      "running": "An export of this tenant is still running. Wait for it to finish.",
+      "limitReached": "This tenant already keeps as many exports as it may. Delete one to start another.",
+      "failed": "This export failed and has no archive. Start a new one."
     }
   }
 }

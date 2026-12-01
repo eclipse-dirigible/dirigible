@@ -16,10 +16,13 @@ import org.eclipse.dirigible.commons.config.ConfigDescriptors;
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
 import org.eclipse.dirigible.components.base.http.roles.ApplicationRoles;
 import org.eclipse.dirigible.components.base.http.roles.Roles.RoleNames;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.configurations.domain.TenantConfiguration;
 import org.eclipse.dirigible.components.configurations.domain.TenantConfigurationGroup;
 import org.eclipse.dirigible.components.configurations.service.SensitiveConfigurations;
 import org.eclipse.dirigible.components.configurations.tenant.TenantConfigurationService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -50,6 +53,8 @@ import jakarta.servlet.http.HttpServletRequest;
 @RolesAllowed({ApplicationRoles.OWNER, RoleNames.ADMINISTRATOR, RoleNames.OPERATOR})
 public class TenantConfigurationsEndpoint extends BaseEndpoint {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(TenantConfigurationsEndpoint.class);
+
     private final TenantConfigurationService tenantConfigurationService;
 
     public TenantConfigurationsEndpoint(TenantConfigurationService tenantConfigurationService) {
@@ -74,7 +79,7 @@ public class TenantConfigurationsEndpoint extends BaseEndpoint {
             }
             return ResponseEntity.ok(masked(entries));
         } catch (SQLException ex) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to read tenant configuration", ex);
+            throw readFailure(ex);
         }
     }
 
@@ -94,7 +99,7 @@ public class TenantConfigurationsEndpoint extends BaseEndpoint {
             return ResponseEntity.ok(
                     masked(tenantConfigurationService.listPredefinedForCurrentTenant(ConfigurationsEndpoint.groups(group))));
         } catch (SQLException ex) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to read tenant configuration", ex);
+            throw readFailure(ex);
         }
     }
 
@@ -109,7 +114,7 @@ public class TenantConfigurationsEndpoint extends BaseEndpoint {
         try {
             return ResponseEntity.ok(tenantConfigurationService.listGroupsForCurrentTenant());
         } catch (SQLException ex) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to read tenant configuration", ex);
+            throw readFailure(ex);
         }
     }
 
@@ -126,7 +131,7 @@ public class TenantConfigurationsEndpoint extends BaseEndpoint {
         try {
             return ResponseEntity.ok(tenantConfigurationService.describeForCurrentTenant(ConfigurationsEndpoint.groups(group)));
         } catch (SQLException ex) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to read tenant configuration", ex);
+            throw readFailure(ex);
         }
     }
 
@@ -142,7 +147,7 @@ public class TenantConfigurationsEndpoint extends BaseEndpoint {
     public ResponseEntity<Void> set(@RequestBody TenantConfiguration configuration, HttpServletRequest request) {
         if (configuration == null || configuration.key() == null || configuration.key()
                                                                                  .isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Configuration key must not be blank");
+            throw keyRequired();
         }
         requireManageable(configuration.key(), request);
         if (SensitiveConfigurations.isMaskEcho(configuration.key(), configuration.value())) {
@@ -154,7 +159,8 @@ public class TenantConfigurationsEndpoint extends BaseEndpoint {
             return ResponseEntity.ok()
                                  .build();
         } catch (SQLException ex) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to store tenant configuration", ex);
+            LOGGER.error("Failed to store the tenant configuration [{}]", configuration.key(), ex);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
         }
     }
 
@@ -168,7 +174,7 @@ public class TenantConfigurationsEndpoint extends BaseEndpoint {
     @DeleteMapping
     public ResponseEntity<Void> delete(@RequestParam("key") String key, HttpServletRequest request) {
         if (key == null || key.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Configuration key must not be blank");
+            throw keyRequired();
         }
         requireManageable(key, request);
         try {
@@ -176,7 +182,8 @@ public class TenantConfigurationsEndpoint extends BaseEndpoint {
             return ResponseEntity.noContent()
                                  .build();
         } catch (SQLException ex) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to delete tenant configuration", ex);
+            LOGGER.error("Failed to delete the tenant configuration [{}]", key, ex);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
         }
     }
 
@@ -185,6 +192,16 @@ public class TenantConfigurationsEndpoint extends BaseEndpoint {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "[" + key + "] is not a tenant setting - only platform staff manage instance-wide configuration");
         }
+    }
+
+    private static Refusal keyRequired() {
+        return Refusal.badRequest("application-core:refusals.tenantConfig.keyRequired", "Enter the setting's key.")
+                      .about("key");
+    }
+
+    private static ResponseStatusException readFailure(SQLException ex) {
+        LOGGER.error("Failed to read the tenant configuration", ex);
+        return new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
     }
 
     private static boolean isStaff(HttpServletRequest request) {
