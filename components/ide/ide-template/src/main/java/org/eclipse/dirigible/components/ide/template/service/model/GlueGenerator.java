@@ -211,6 +211,13 @@ class GlueGenerator {
         }
         context.put("relationLinks", relationLinks(item.get("relationLinks"), parameters));
         context.put("itemLinks", itemLinks(item.get("itemLinks"), parameters));
+        // What a refused restart names (#9061); a .glue written before the keys has no catalog and names
+        // the entity and the process by their humanized names.
+        context.put("refusalCatalogJava", javaStringOrNull(strOr(item, "refusalCatalog", "")));
+        context.put("entityLabelJava", labelJava(strOr(item, "entityLabel", NamingHelper.humanizeName(strOr(item, "entity", ""))),
+                strOr(item, "entityLabelKey", "")));
+        context.put("processLabelJava", labelJava(strOr(item, "processLabel", NamingHelper.humanizeName(strOr(item, "process", ""))),
+                strOr(item, "processLabelKey", "")));
     }
 
     /**

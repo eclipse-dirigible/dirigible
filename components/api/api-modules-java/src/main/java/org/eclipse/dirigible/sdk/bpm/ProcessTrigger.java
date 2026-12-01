@@ -45,9 +45,11 @@ public interface ProcessTrigger {
      * @param id the record's primary key, as text
      * @return the started process-instance id
      * @throws IllegalArgumentException when no such record exists
-     * @throws IllegalStateException when the stamped instance is still running or has completed (a
-     *         restart would run the flow again over a record it already finished), when the trigger's
-     *         condition does not hold for the record, or when the start fails
+     * @throws org.eclipse.dirigible.sdk.db.ConflictException when the stamped instance is still running
+     *         or has completed (a restart would run the flow again over a record it already finished),
+     *         or when the trigger's condition does not hold for the record - a refusal from the
+     *         catalog, in the request's language
+     * @throws IllegalStateException when the start fails
      */
     String restart(String id);
 
