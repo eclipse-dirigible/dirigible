@@ -77,7 +77,8 @@
       "title": "Dashboard",
       "viewAll": "View all",
       "viewAllOf": "Open the {{name}} report",
-      "reportPreview": "Report preview"
+      "empty": "Nothing to show yet - a widget appears here once it names a section.",
+      "sections": "Dashboard sections"
     },
     "inbox": {
       "refresh": "Refresh",

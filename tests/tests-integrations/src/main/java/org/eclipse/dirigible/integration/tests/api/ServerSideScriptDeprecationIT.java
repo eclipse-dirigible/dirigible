@@ -17,10 +17,16 @@ import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
 
+import java.nio.charset.StandardCharsets;
+
+import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
+import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.tests.base.IntegrationTest;
 import org.eclipse.dirigible.tests.base.ProjectDeployer;
 import org.eclipse.dirigible.tests.framework.logging.LogsAsserter;
 import org.eclipse.dirigible.tests.framework.restassured.RestAssuredExecutor;
+import org.eclipse.dirigible.tests.framework.tenant.DirigibleTestTenant;
+import org.eclipse.dirigible.tests.framework.util.SynchronizationUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -33,14 +39,18 @@ import ch.qos.logback.classic.Level;
  * that has some logs one warning and adds one Problems view entry naming what was found and linking
  * the migration guide; a republish replaces the entry, an unpublish removes it, and a project with
  * Java and browser JavaScript only gets neither. A project migrated off them by deleting the files
- * from its workspace is clear after its next publish (#8195). HTTP only - the publish is the IDE's
- * own endpoint.
+ * from its workspace is clear after its next publish (#8195), and so is one whose last publish
+ * predates the publish record; a published project is not deleted from its workspace unless the
+ * caller says whether to unpublish it, and Unpublish All unpublishes the workspace's projects
+ * (#8966). HTTP only - the publish is the IDE's own endpoint.
  */
 // One boot for the class: each method works on its own project and asserts only about it.
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class ServerSideScriptDeprecationIT extends IntegrationTest {
 
     private static final String FIXTURES = "ServerSideScriptDeprecationIT/";
+
+    private static final String WORKSPACE = "workspace";
 
     private static final String SCRIPTS_PROJECT = "deprecation-scripts";
 
@@ -72,6 +82,12 @@ class ServerSideScriptDeprecationIT extends IntegrationTest {
 
     @Autowired
     private RestAssuredExecutor restAssuredExecutor;
+
+    @Autowired
+    private IRepository repository;
+
+    @Autowired
+    private SynchronizationProcessor synchronizationProcessor;
 
     private LogsAsserter logsAsserter;
 
@@ -177,6 +193,132 @@ class ServerSideScriptDeprecationIT extends IntegrationTest {
                                                  .then()
                                                  .statusCode(200)
                                                  .body(entriesOf(MIGRATED_PROJECT) + ".size()", equalTo(0)));
+    }
+
+    @Test
+    void aPublishedProjectIsDeletedFromItsWorkspaceOnlyWhenTheCallerSaysWhetherToUnpublishIt() {
+        String project = "deprecation-deleted";
+        publishJobProject(WORKSPACE, project);
+
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .delete("/services/ide/workspaces/" + WORKSPACE + "/" + project)
+                                                 .then()
+                                                 .statusCode(409));
+        assertThat(repository.hasResource(workspaceLocation(WORKSPACE, project) + "/project.json")).isTrue();
+
+        restAssuredExecutor.execute(() -> given().queryParam("unpublish", true)
+                                                 .when()
+                                                 .delete("/services/ide/workspaces/" + WORKSPACE + "/" + project)
+                                                 .then()
+                                                 .statusCode(204));
+        assertThat(repository.hasResource(workspaceLocation(WORKSPACE, project) + "/project.json")).isFalse();
+        assertUnpublished(project);
+    }
+
+    @Test
+    void unpublishAllUnpublishesEveryProjectOfTheWorkspaceAndNoOther() {
+        String otherWorkspace = "deprecation-other";
+        String project = "deprecation-all";
+        String kept = "deprecation-kept";
+        publishJobProject(otherWorkspace, project);
+        publishJobProject(WORKSPACE, kept);
+
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .delete("/services/ide/publisher/" + otherWorkspace + "/*")
+                                                 .then()
+                                                 .statusCode(200));
+
+        assertUnpublished(project);
+        assertThat(repository.hasResource("/registry/public/" + kept + "/project.json")).isTrue();
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(NOTICE)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("projects", hasItem(kept)));
+    }
+
+    @Test
+    void aPublishUnpublishesTheFilesDeletedBeforeTheProjectHadAPublishRecord() {
+        String project = "deprecation-upgraded";
+        publishJobProject(WORKSPACE, project);
+        // what a release before 15.5 left: the registry folder, and no record of what it copied
+        repository.removeResource("/registry/.published/" + project);
+
+        repository.removeResource(workspaceLocation(WORKSPACE, project) + "/jobs/conv.job");
+        repository.removeResource(workspaceLocation(WORKSPACE, project) + "/jobs/handler.js");
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .post("/services/ide/publisher/" + WORKSPACE + "/" + project)
+                                                 .then()
+                                                 .statusCode(200));
+
+        assertThat(repository.hasResource("/registry/public/" + project + "/project.json")).isTrue();
+        assertThat(repository.hasResource("/registry/public/" + project + "/jobs/conv.job")).isFalse();
+        assertThat(repository.hasResource("/registry/public/" + project + "/jobs/handler.js")).isFalse();
+        assertNoJobAndNoEntry(project);
+    }
+
+    /**
+     * Writes a project with a JavaScript job into a workspace of the test user, publishes it the way
+     * the IDE does and waits until its job is created and the project is flagged.
+     */
+    private void publishJobProject(String workspace, String project) {
+        String location = workspaceLocation(workspace, project);
+        write(location + "/project.json", "{\"guid\": \"" + project + "\"}");
+        write(location + "/jobs/conv.job", "{\"expression\": \"0 0 0 1 1 ? 2099\", \"group\": \"defined\", \"handler\": \"" + project
+                + "/jobs/handler.js\", \"parameters\": []}");
+        write(location + "/jobs/handler.js", "console.log('Hello from a server-side JavaScript job');");
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .post("/services/ide/publisher/" + workspace + "/" + project)
+                                                 .then()
+                                                 .statusCode(200));
+        synchronizationProcessor.forceProcessSynchronizers();
+        SynchronizationUtil.waitForSynchronizationExecution();
+
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(ARTEFACTS)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body(artefactsAt("/" + project + "/jobs/conv.job") + ".status", contains("CREATED")),
+                SYNCHRONIZATION_TIMEOUT_SECONDS);
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(NOTICE)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("projects", hasItem(project)));
+    }
+
+    private void write(String location, String content) {
+        repository.createResource(location, content.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String workspaceLocation(String workspace, String project) {
+        return "/users/" + DirigibleTestTenant.createDefaultTenant()
+                                              .getUsername()
+                + "/" + workspace + "/" + project;
+    }
+
+    private void assertUnpublished(String project) {
+        assertThat(repository.hasCollection("/registry/public/" + project)).isFalse();
+        assertNoJobAndNoEntry(project);
+    }
+
+    private void assertNoJobAndNoEntry(String project) {
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(ARTEFACTS)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body(artefactsAt("/" + project + "/jobs/conv.job"), empty()),
+                SYNCHRONIZATION_TIMEOUT_SECONDS);
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(NOTICE)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("projects", not(hasItem(project))));
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(PROBLEMS)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body(entriesOf(project) + ".size()", equalTo(0)));
     }
 
     private void deleteFromWorkspace(String path) {

@@ -4100,13 +4100,16 @@ reports:
 
 **Rules:** `bar`/`line` suit a dimension with multiple measures; `pie`/`doughnut`/`polarArea`/`radar`
 read best with a single measure. `chart` and `widget` are independent — a report may have both (a
-dashboard KPI tile and a chart page).
+dashboard tile and a chart page); `widget: { kind: chart, section: ... }` puts the chart itself on
+the dashboard.
 
-#### reports[].widget - dashboard KPI tiles
+#### reports[].widget - dashboard tiles
 
-**Use when:** the user wants a meaningful number on the home dashboard — "overdue invoices",
-"revenue this month" — instead of (or besides) the full report. The report supplies the data; the
-widget only says which single number (or top-N slice) the tile shows.
+**Use when:** the user wants a meaningful number, a top-N table or a chart on the home dashboard —
+"overdue invoices", "revenue this month" — besides the full report. The report supplies the data;
+the widget only says what the tile shows and where it sits. **A report reaches the dashboard only
+through a `widget:` that names a `section:`** - there is no `dashboard:` key (it is refused) and no
+automatic preview of a report without a widget.
 
 ```yaml
 reports:
@@ -4118,6 +4121,7 @@ reports:
       kind: count                      # default: the number of records the report yields
       label: Overdue Invoices          # optional, defaults to the report label
       icon: alert-triangle             # optional Lucide icon, default gauge
+      section: Receivables             # the dashboard tab it sits on - without one it is NOT shown
 
   - name: RevenueByMonth
     source: Invoice
@@ -4128,24 +4132,39 @@ reports:
       at: { "month(issuedOn)": now }   # pin dimensions: the token `now` or a literal
       label: Revenue (this month)
       icon: banknote
+      section: Receivables
 
   - name: TopDebtors
     source: Invoice
     dimensions: [customer.name]
     measures: ["sum(total)"]
     filter: "status.name <> 'Paid'"
-    widget: { kind: list, limit: 5, label: Top Debtors, icon: list-ordered }
+    widget: { kind: list, limit: 5, label: Top Debtors, icon: list-ordered, section: Receivables, order: 1 }
+
+  - name: InvoicesByMonth
+    source: Invoice
+    dimensions: ["month(issuedOn)"]
+    measures: ["sum(total)"]
+    chart: bar
+    widget: { kind: chart, section: Receivables, size: full }   # the report's chart on the dashboard
 ```
 
-**Rules:** `kind` is `count` (default) / `value` / `list`. `value` must name a declared measure and
+**Rules:** `kind` is `count` (default) / `value` / `list` / `chart`. `chart` needs the report to
+declare `chart:`. `value` must name a declared measure and
 implies `kind: value`; `limit` (default 5) applies to `kind: list` only. `at` keys must name
 declared dimensions; the token `now` resolves at view time, type-aware — current YYYYMM on a
 `month(x)` dimension, current year on `year(x)`, today on a date column — anything else is a
-literal pinned with an equals condition. **Behavior:** a widget-bearing report shows a compact KPI
-tile INSTEAD of its dashboard preview tile (click still opens the full report); `dashboard: false`
-hides both tiles of a report. The home dashboard shows report/custom widget tiles and report
-previews — there are no auto per-entity record-count tiles. Prefer a handful of business-meaningful
-widgets.
+literal pinned with an equals condition. **Placement keys** (the same on `reports[].widget` and on a
+custom `widgets:` entry): `section` (a non-blank name) puts the tile on that dashboard tab - **a
+widget without a `section` is not shown anywhere**, KPIs included; `order` (an integer, lower first;
+unordered tiles follow in the order written) orders the tiles of a tab - the number tiles among themselves, the larger tiles by their rows - but a narrow tile may be pulled up beside a wide partner of its kind (a pie beside its line chart), so do not rely on `order` to keep two such tiles apart; `size` (`narrow | wide |
+full`; only on `list`, `chart` and `page` widgets - a number tile is refused) overrides how wide it is drawn (`full` = a row of its own), otherwise it is sized by what it
+shows. Sections are tabs, in the order of their lowest `order` then of first appearance; with one
+section there is no tab bar, and in the shared application shell sections of the same name from
+different apps are one tab. Inside a tab the number tiles (`count` / `value` / `kpi`) come first, then
+the larger tiles (`list`, `chart`, `page`). Click on a tile opens the full report. There are no auto
+per-entity record-count tiles. Prefer a handful of business-meaningful widgets: Generate advises
+when a section holds more than 8 number tiles or more than 6 large ones.
 
 **A report row opens the records it counts.** Nothing to declare: when a report is a plain count or
 sum over an entity - no `kind:`, no `aging:`, no `filter:`, no `parameters:`, no lifecycle scope in
@@ -4178,16 +4197,20 @@ widgets:
     url: /services/js/sales/custom/health.js     # GET returns { value, description? }
     label: System Health                         # optional, defaults to the humanized name
     icon: activity                               # optional Lucide icon, default gauge
+    section: Operations                          # required for the tile to be shown at all
   - name: SalesFunnel
     kind: page                                   # a large tile embedding the developer's HTML page
     url: /services/web/sales/custom/funnel/index.html
+    section: Operations
+    size: wide                                   # optional: narrow | wide | full; order: <integer> too
 ```
 
 **Rules:** `kind` is `kpi` (default) or `page` - the kind implies how the `url` is consumed (JSON
 fetch vs iframe), so there is no separate source-type field. `url` must be a same-origin path (no
 scheme/host); the implementation is hand-written code under the project's `custom/` folder (e.g. a
 client-Java `@Component @Controller`) or any served page. A `kpi` endpoint returns
-`{ "value": <number|string>, "description": "optional secondary line" }`.
+`{ "value": <number|string>, "description": "optional secondary line" }`. `section`, `order` and
+`size` work as on a report widget (above); a widget without a `section` is not shown.
 
 ### permissions - roles
 

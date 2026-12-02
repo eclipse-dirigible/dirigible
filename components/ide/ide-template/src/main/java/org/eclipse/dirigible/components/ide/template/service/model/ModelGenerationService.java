@@ -80,6 +80,9 @@ public class ModelGenerationService {
     /** The template descriptors. */
     private final TemplateDescriptors templateDescriptors;
 
+    /** Brings a form's catalogs in the other languages along with its Generate. */
+    private final FormCatalogReconciler formCatalogReconciler;
+
     /**
      * Instantiates a new model generation service.
      *
@@ -88,14 +91,17 @@ public class ModelGenerationService {
      * @param modelGenerator the model generator
      * @param consumedAttributesAudit the consumed-attributes manifest
      * @param templateDescriptors the template descriptors
+     * @param formCatalogReconciler the form catalogs' reconciler
      */
     ModelGenerationService(WorkspaceService workspaceService, PublisherService publisherService, ModelGenerator modelGenerator,
-            ConsumedAttributesAudit consumedAttributesAudit, TemplateDescriptors templateDescriptors) {
+            ConsumedAttributesAudit consumedAttributesAudit, TemplateDescriptors templateDescriptors,
+            FormCatalogReconciler formCatalogReconciler) {
         this.workspaceService = workspaceService;
         this.publisherService = publisherService;
         this.modelGenerator = modelGenerator;
         this.consumedAttributesAudit = consumedAttributesAudit;
         this.templateDescriptors = templateDescriptors;
+        this.formCatalogReconciler = formCatalogReconciler;
     }
 
     /**
@@ -244,12 +250,18 @@ public class ModelGenerationService {
 
         Workspace workspaceObject = requireWorkspace(workspace);
         Project projectObject = requireProject(workspaceObject, workspace, project);
+        // Before anything is written: the reconciler compares with the English catalog the previous
+        // Generate wrote.
+        List<GeneratedFile> catalogs = formCatalogReconciler.reconcile(projectObject, project, path, generated);
         clearGenerationFolders(projectObject, project, generated);
         removeRetiredOutputs(projectObject, project, ModelTemplateAdapters.retiredOutputs(templateId, effectiveParameters));
 
-        List<File> written = new ArrayList<>(generated.size());
+        List<File> written = new ArrayList<>(generated.size() + catalogs.size());
         for (GeneratedFile file : generated) {
             written.add(write(projectObject, file.path(), file.content()));
+        }
+        for (GeneratedFile catalog : catalogs) {
+            written.add(write(projectObject, catalog.path(), catalog.content()));
         }
         removeRetiredDescriptor(projectObject, project, path);
         publisherService.publish(workspace, project, "");

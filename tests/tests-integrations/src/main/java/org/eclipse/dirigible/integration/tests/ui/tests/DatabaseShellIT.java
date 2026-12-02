@@ -89,6 +89,25 @@ public class DatabaseShellIT extends UserInterfaceIntegrationTest {
     }
 
     /**
+     * A statement the database refuses shows the platform's sentence with the driver's reason in it
+     * (#9059). The statement carries a '<', which the driver may echo: the shared refusal gate reads
+     * such a text as a proxy's page, so this also proves the console shows the platform's own refusal
+     * whole. The table name is quoted so it keeps its case on every dialect.
+     */
+    @Test
+    void theConsoleShowsWhyTheDatabaseRefusedAStatement() {
+        ide.openPath(DATABASE_PATH);
+
+        browser.clickOnElementById("database-nav-sql");
+        browser.enterTextInElementByAttributePattern(HtmlElementType.TEXTAREA, HtmlAttribute.ID, "database-sql-statement",
+                "SELECT * FROM \"database_shell_it_no_such_table\" WHERE 1 < 2");
+        browser.clickOnElementById("database-sql-run");
+
+        browser.assertElementExistsByIdAndContainsText("database-sql-page", "The statement failed: ");
+        browser.assertElementExistsByIdAndContainsText("database-sql-page", "database_shell_it_no_such_table");
+    }
+
+    /**
      * Click a sidebar entry and assert its page rendered. The entry is addressed by its id, not its
      * label, so a label that also appears in page content cannot satisfy the assertion by accident.
      *
