@@ -85,10 +85,10 @@ document.addEventListener('alpine:init', () => {
         this.rows = result.rows || [];
         this.columns = this.rows.length ? Object.keys(this.rows[0]) : [];
       } catch (e) {
-        // The service splits a multi-statement body and streams results per statement, so a failure
-        // part-way through arrives as a 500 on a response that already carried rows. Whatever the
-        // server managed to say is the most useful thing to show.
-        this.error = (e && e.errorMessage) || String(e);
+        // A statement the database refused is a 400 whose sentence carries the driver's message -
+        // what the person who wrote it needs. A fault keeps the console's own line (#8856).
+        this.error = DatabaseOps.failureMessage(e,
+          T('database:sql.failed', 'The statement could not be run.'));
       } finally {
         this.running = false;
       }

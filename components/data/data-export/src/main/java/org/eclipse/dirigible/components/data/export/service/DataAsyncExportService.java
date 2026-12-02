@@ -24,6 +24,7 @@ import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.data.export.domain.Export;
 import org.eclipse.dirigible.components.data.export.domain.ExportStatus;
 import org.eclipse.dirigible.components.data.management.service.DatabaseMetadataService;
@@ -212,7 +213,8 @@ public class DataAsyncExportService {
                     }
                 }
             } catch (IOException e) {
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage());
+                logger.error("Failed to start the export of a statement's result from data source [{}]", LogSanitizer.sanitize(datasource),
+                        e);
             }
         });
 
