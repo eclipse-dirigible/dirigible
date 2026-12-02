@@ -2,6 +2,7 @@
   "refusals": {
     "dataImport": {
       "importFailed": "The import failed: {reason}",
+      "recordRefused": "The database refused a record, and the import stopped. Records imported before it: {imported}. Reason: {reason}",
       "scriptFailed": "The SQL script failed: {reason}"
     },
     "dataManagement": {
