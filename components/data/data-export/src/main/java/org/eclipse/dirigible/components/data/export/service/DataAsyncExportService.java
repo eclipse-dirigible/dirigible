@@ -23,8 +23,10 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.data.export.domain.Export;
 import org.eclipse.dirigible.components.data.export.domain.ExportStatus;
 import org.eclipse.dirigible.components.data.management.service.DatabaseMetadataService;
@@ -47,6 +49,9 @@ public class DataAsyncExportService {
 
     /** The Constant logger. */
     private static final Logger logger = LoggerFactory.getLogger(DataAsyncExportService.class);
+
+    /** The length of the export record's message column. */
+    private static final int MESSAGE_MAX_LENGTH = 2000;
 
     public static final String EXPORTS_FOLDER_NAME = "__EXPORTS";
 
@@ -184,40 +189,72 @@ public class DataAsyncExportService {
                 Timestamp from = Timestamp.from(Instant.now());
                 Export export = new Export(name, ExportStatus.TRIGGRED, from, null, null);
                 export.setId(exportService.save(export));
-                new Thread(() -> {
+                // The producer only reports its failure: this thread alone decides the outcome, after
+                // the producer ended - a refused statement closes the pipe, and the document of the
+                // empty stream it leaves would otherwise be recorded as a finished export.
+                AtomicReference<Exception> producerFailure = new AtomicReference<>();
+                Thread producer = new Thread(() -> {
                     try (PipedOutputStream producerPos = pos) {
                         databaseExportService.exportStatement(datasource, statement, parameters, producerPos);
                     } catch (Exception e) {
-                        logger.error("Database export failed.", e);
-                        export.setStatus(ExportStatus.FAILED);
-                        export.setFinishedAt(from);
-                        export.setMessage(e.getMessage());
-                        exportService.save(export);
+                        producerFailure.set(e);
                     }
-                }).start();
+                });
+                producer.start();
 
                 try (PipedInputStream consumerPis = pis) {
                     cmsService.createDocument(exportsFolder, name, "text/csv", -1, consumerPis);
-                    export.setStatus(ExportStatus.FINISHED);
-                    Timestamp to = Timestamp.from(Instant.now());
-                    export.setFinishedAt(to);
-                    exportService.save(export);
-                    logger.info("Export of [{}] finished in {} ms.", name, (to.getTime() - from.getTime()));
                 } catch (Exception e) {
-                    if (logger.isErrorEnabled()) {
-                        logger.error("CMIS Document Creation failed.", e);
-                        export.setStatus(ExportStatus.FAILED);
-                        export.setFinishedAt(from);
-                        export.setMessage(e.getMessage());
-                        exportService.save(export);
-                    }
+                    logger.error("Failed to store the export [{}]", LogSanitizer.sanitize(name), e);
+                    failed(export, from, null);
+                    return;
                 }
+                producer.join();
+                Exception failure = producerFailure.get();
+                if (failure != null) {
+                    logger.error("Failed to export [{}]", LogSanitizer.sanitize(name), failure);
+                    failed(export, from, statementRefusalReason(failure));
+                    return;
+                }
+                export.setStatus(ExportStatus.FINISHED);
+                Timestamp to = Timestamp.from(Instant.now());
+                export.setFinishedAt(to);
+                exportService.save(export);
+                logger.info("Export of [{}] finished in {} ms.", name, (to.getTime() - from.getTime()));
+            } catch (InterruptedException e) {
+                Thread.currentThread()
+                      .interrupt();
+                logger.error("Interrupted while exporting a statement's result from data source [{}]", LogSanitizer.sanitize(datasource),
+                        e);
             } catch (IOException e) {
                 logger.error("Failed to start the export of a statement's result from data source [{}]", LogSanitizer.sanitize(datasource),
                         e);
             }
         });
 
+    }
+
+    private void failed(Export export, Timestamp finishedAt, String reason) {
+        export.setStatus(ExportStatus.FAILED);
+        export.setFinishedAt(finishedAt);
+        export.setMessage(reason);
+        exportService.save(export);
+    }
+
+    /**
+     * Why the database refused the exported statement, as the database said it - the one failure the
+     * person who wrote the statement can act on. Any other failure is the platform's own: its text may
+     * name a class or an internal detail, so the record keeps none and the log has it.
+     *
+     * @param failure the failure of the export
+     * @return the database's message, cut to what the record holds, or {@code null}
+     */
+    private static String statementRefusalReason(Exception failure) {
+        if (!(failure instanceof Refusal refusal) || !(refusal.getMessageParams()
+                                                              .get("reason") instanceof String reason)) {
+            return null;
+        }
+        return reason.length() <= MESSAGE_MAX_LENGTH ? reason : reason.substring(0, MESSAGE_MAX_LENGTH);
     }
 
     public String getName(String statement, Optional<String> pattern) {
