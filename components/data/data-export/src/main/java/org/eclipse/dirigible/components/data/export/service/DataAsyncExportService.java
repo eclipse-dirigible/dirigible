@@ -206,14 +206,14 @@ public class DataAsyncExportService {
                     cmsService.createDocument(exportsFolder, name, "text/csv", -1, consumerPis);
                 } catch (Exception e) {
                     logger.error("Failed to store the export [{}]", LogSanitizer.sanitize(name), e);
-                    failed(export, from, null);
+                    failed(export, from, reason(e));
                     return;
                 }
                 producer.join();
                 Exception failure = producerFailure.get();
                 if (failure != null) {
                     logger.error("Failed to export [{}]", LogSanitizer.sanitize(name), failure);
-                    failed(export, from, statementRefusalReason(failure));
+                    failed(export, from, reason(failure));
                     return;
                 }
                 export.setStatus(ExportStatus.FINISHED);
@@ -242,16 +242,20 @@ public class DataAsyncExportService {
     }
 
     /**
-     * Why the database refused the exported statement, as the database said it - the one failure the
-     * person who wrote the statement can act on. Any other failure is the platform's own: its text may
-     * name a class or an internal detail, so the record keeps none and the log has it.
+     * Why the export failed, for the developer who reads the IDE's export list: of a refused statement,
+     * the database's own words without the sentence around them; of any other failure, its message. Cut
+     * to what the record holds - a longer text failed the save itself.
      *
      * @param failure the failure of the export
-     * @return the database's message, cut to what the record holds, or {@code null}
+     * @return the reason, or {@code null} when the failure has no message
      */
-    private static String statementRefusalReason(Exception failure) {
-        if (!(failure instanceof Refusal refusal) || !(refusal.getMessageParams()
-                                                              .get("reason") instanceof String reason)) {
+    private static String reason(Exception failure) {
+        String reason = failure.getMessage();
+        if (failure instanceof Refusal refusal && refusal.getMessageParams()
+                                                         .get("reason") instanceof String refused) {
+            reason = refused;
+        }
+        if (reason == null) {
             return null;
         }
         return reason.length() <= MESSAGE_MAX_LENGTH ? reason : reason.substring(0, MESSAGE_MAX_LENGTH);
