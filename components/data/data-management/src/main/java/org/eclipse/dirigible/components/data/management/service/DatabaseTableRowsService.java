@@ -89,11 +89,11 @@ public class DatabaseTableRowsService {
      * @param table the table name
      * @param row the column values, keyed by column
      * @throws SQLException when the data source is unknown or the statement fails
-     * @throws IllegalArgumentException when the row holds no column
+     * @throws InvalidTableRowsRequestException when the row holds no column
      */
     public void insert(String datasource, String schema, String table, JsonObject row) throws SQLException {
         if (row.isEmpty()) {
-            throw new IllegalArgumentException("The row holds no column value");
+            throw new InvalidTableRowsRequestException("The row holds no column value");
         }
         try (Connection connection = getDataSource(datasource).getConnection()) {
             Table target = Table.resolve(connection, schema, table);
@@ -120,7 +120,8 @@ public class DatabaseTableRowsService {
      * @param row the column values, keyed by column, the key columns among them
      * @param primaryKey the primary key columns
      * @throws SQLException when the data source is unknown or the statement fails
-     * @throws IllegalArgumentException when the row sets no column, or holds none of the key columns
+     * @throws InvalidTableRowsRequestException when the row sets no column, or holds none of the key
+     *         columns
      */
     public void update(String datasource, String schema, String table, JsonObject row, Set<String> primaryKey) throws SQLException {
         try (Connection connection = getDataSource(datasource).getConnection()) {
@@ -140,10 +141,10 @@ public class DatabaseTableRowsService {
                 }
             }
             if (assignments.isEmpty()) {
-                throw new IllegalArgumentException("The row sets no column outside the primary key");
+                throw new InvalidTableRowsRequestException("The row sets no column outside the primary key");
             }
             if (conditions.isEmpty()) {
-                throw new IllegalArgumentException("The row holds none of the primary key columns " + primaryKey);
+                throw new InvalidTableRowsRequestException("The row holds none of the primary key columns " + primaryKey);
             }
             values.addAll(keyValues);
             String sql = "UPDATE " + target.qualifiedName() + " SET " + String.join(", ", assignments) + " WHERE "
@@ -161,11 +162,12 @@ public class DatabaseTableRowsService {
      * @param row the column values, keyed by column, the key columns among them
      * @param primaryKey the primary key columns
      * @throws SQLException when the data source is unknown or the statement fails
-     * @throws IllegalArgumentException when no key column is given, or the row lacks the value of one
+     * @throws InvalidTableRowsRequestException when no key column is given, or the row lacks the value
+     *         of one
      */
     public void delete(String datasource, String schema, String table, JsonObject row, Set<String> primaryKey) throws SQLException {
         if (primaryKey.isEmpty()) {
-            throw new IllegalArgumentException("No primary key column is given");
+            throw new InvalidTableRowsRequestException("No primary key column is given");
         }
         try (Connection connection = getDataSource(datasource).getConnection()) {
             Table target = Table.resolve(connection, schema, table);
@@ -173,7 +175,7 @@ public class DatabaseTableRowsService {
             JsonArray keyValues = new JsonArray();
             for (String column : primaryKey) {
                 if (!row.has(column)) {
-                    throw new IllegalArgumentException("The row holds no value for the primary key column [" + column + "]");
+                    throw new InvalidTableRowsRequestException("The row holds no value for the primary key column [" + column + "]");
                 }
                 conditions.add(target.column(column) + " = ?");
                 keyValues.add(row.get(column));
@@ -184,9 +186,15 @@ public class DatabaseTableRowsService {
     }
 
     private DataSource getDataSource(String datasource) {
-        DataSource dataSource = dataSourcesManager.getDataSource(datasource);
+        DataSource dataSource;
+        try {
+            dataSource = dataSourcesManager.getDataSource(datasource);
+        } catch (IllegalArgumentException e) {
+            // the manager's text names its own class; the developer needs the name they sent
+            throw new InvalidTableRowsRequestException("Data source [" + datasource + "] is not known", e);
+        }
         if (dataSource == null) {
-            throw new IllegalArgumentException("Data source [" + datasource + "] is not known");
+            throw new InvalidTableRowsRequestException("Data source [" + datasource + "] is not known");
         }
         return dataSource;
     }
@@ -254,7 +262,7 @@ public class DatabaseTableRowsService {
                     }
                 }
             }
-            throw new IllegalArgumentException("The table [" + schema + "." + table + "] does not exist");
+            throw new InvalidTableRowsRequestException("The table [" + schema + "." + table + "] does not exist");
         }
 
         private static Map<String, String> columns(ResultSet columns, String tableName) throws SQLException {
@@ -279,12 +287,12 @@ public class DatabaseTableRowsService {
          *
          * @param column the column name the request gives
          * @return the column's name as the metadata reports it, quoted
-         * @throws IllegalArgumentException if the table has no such column
+         * @throws InvalidTableRowsRequestException if the table has no such column
          */
         String column(String column) {
             String reported = columns.get(column);
             if (reported == null) {
-                throw new IllegalArgumentException("The table [" + qualifier + "." + name + "] has no column [" + column + "]");
+                throw new InvalidTableRowsRequestException("The table [" + qualifier + "." + name + "] has no column [" + column + "]");
             }
             return quote(escape, reported);
         }

@@ -249,6 +249,13 @@ final class ModelTranslations {
     static final Map.Entry<String, String> IN_FLOW_MESSAGE =
             Map.entry("recordInFlow", "This {entity} is still in its {process} flow - complete or cancel it before deleting");
 
+    /** The refusals of a process restart (dirigible #9061). */
+    static final List<Map.Entry<String, String>> RESTART_MESSAGES = List.of( //
+            Map.entry("restartRunning", "This {entity} is still in its {process} flow - cancel it before restarting"), //
+            Map.entry("restartCompleted", //
+                    "This {entity} has already completed its {process} flow - a restart would run it again over the finished record"), //
+            Map.entry("restartConditionNotMet", "This {entity} does not meet the condition the {process} flow starts on"));
+
     /** The refusals of a share link that cannot be made. */
     static final List<Map.Entry<String, String>> SHARE_MESSAGES = List.of( //
             Map.entry("shareNotShareable", "This {entity} cannot be shared in its current state"), //
@@ -734,6 +741,7 @@ final class ModelTranslations {
         boolean periodOverlap = false;
         boolean workflowOwned = false;
         boolean inFlow = false;
+        boolean restart = false;
         boolean share = false;
         boolean leafOnly = false;
         boolean selection = false;
@@ -746,6 +754,9 @@ final class ModelTranslations {
             periodOverlap |= ModelValues.truthy(entity, "periodStatusProperty");
             workflowOwned |= ModelValues.truthy(entity, "workflowStatusProperty");
             inFlow |= ModelValues.truthy(entity, "processDeleteGuards");
+            // a process starts from this record, and its restart can be refused
+            restart |= asMaps(entity.get("properties")).stream()
+                                                       .anyMatch(property -> "ProcessIds".equals(str(property, "name")));
             share |= entity.get("share") != null;
             for (Map<String, Object> property : asMaps(entity.get("properties"))) {
                 status |= "DOCUMENT_STATUS".equals(str(property, "widgetType"));
@@ -760,6 +771,7 @@ final class ModelTranslations {
         putAll(messages, periodOverlap, List.of(PERIOD_OVERLAP_MESSAGE));
         putAll(messages, workflowOwned, List.of(WORKFLOW_OWNED_MESSAGE));
         putAll(messages, inFlow, List.of(IN_FLOW_MESSAGE));
+        putAll(messages, restart, RESTART_MESSAGES);
         putAll(messages, share, SHARE_MESSAGES);
         putAll(messages, leafOnly, List.of(LEAF_ONLY_MESSAGE));
         putAll(messages, selection, List.of(SELECTION_MESSAGE));
