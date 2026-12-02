@@ -10,17 +10,23 @@
 package org.eclipse.dirigible.engine.java.endpoint;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
+import java.util.Map;
 import org.eclipse.dirigible.engine.java.runtime.ClientBeanFactory;
 import org.eclipse.dirigible.engine.java.runtime.ClientBeansHolder;
 import org.eclipse.dirigible.sdk.bpm.ProcessTrigger;
+import org.eclipse.dirigible.sdk.db.ConflictException;
+import org.eclipse.dirigible.sdk.db.GenerateRefusals.Label;
+import org.eclipse.dirigible.sdk.db.RecordRefusals;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
@@ -53,7 +59,11 @@ class ProcessTriggerRestartEndpointTest {
                 throw new IllegalArgumentException("No Timesheet [missing]");
             }
             if ("running".equals(id)) {
-                throw new IllegalStateException("Timesheet [running] still has instance [77] running");
+                throw new ConflictException(RecordRefusals.restartRunning("timesheets:app-model", new Label("Timesheet", null),
+                        new Label("Timesheet Approval", null)));
+            }
+            if ("broken".equals(id)) {
+                throw new IllegalStateException("Starting the TimesheetApproval process for Timesheet [broken] failed - see the log");
             }
             restartedId = id;
             return "instance-of-" + id;
@@ -83,23 +93,35 @@ class ProcessTriggerRestartEndpointTest {
     }
 
     @Test
-    void anUnknownRecordIsNotFound() {
+    void anUnknownRecordIsNotFoundWithoutItsText() {
         ProcessTriggerRestartEndpoint endpoint = endpoint(new RecordingTrigger("TimesheetApproval"));
 
         ResponseStatusException refused =
                 assertThrows(ResponseStatusException.class, () -> endpoint.restart("TimesheetApproval", "missing"));
         assertEquals(HttpStatus.NOT_FOUND, refused.getStatusCode());
+        assertNull(refused.getReason());
     }
 
     @Test
-    void aStillRunningInstanceIsAConflict() {
+    void aStillRunningInstanceIsTheTriggersCatalogRefusal() {
         ProcessTriggerRestartEndpoint endpoint = endpoint(new RecordingTrigger("TimesheetApproval"));
 
-        ResponseStatusException refused =
-                assertThrows(ResponseStatusException.class, () -> endpoint.restart("TimesheetApproval", "running"));
+        ResponseEntity<?> refused = endpoint.restart("TimesheetApproval", "running");
+
         assertEquals(HttpStatus.CONFLICT, refused.getStatusCode());
-        assertTrue(refused.getReason()
-                          .contains("[77]"));
+        Map<?, ?> body = (Map<?, ?>) refused.getBody();
+        assertEquals("timesheets:app-model.checks.restartRunning", body.get("messageKey"));
+        assertEquals("This Timesheet is still in its Timesheet Approval flow - cancel it before restarting", body.get("message"));
+        assertEquals("Conflict", body.get("error"));
+    }
+
+    @Test
+    void aFailedStartIsAServerErrorWithoutItsText() {
+        ProcessTriggerRestartEndpoint endpoint = endpoint(new RecordingTrigger("TimesheetApproval"));
+
+        ResponseStatusException failed = assertThrows(ResponseStatusException.class, () -> endpoint.restart("TimesheetApproval", "broken"));
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, failed.getStatusCode());
+        assertNull(failed.getReason());
     }
 
     @Test

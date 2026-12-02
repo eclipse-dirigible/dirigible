@@ -53,7 +53,7 @@ class RefusalSourcesTest {
     private static final Map<String, String> PENDING = Map.of(
             // the SDK's refusals of a generated application: their message IS the sentence the SDK
             // resolved from the catalog (#7611, #8775), not a fault's text
-            "ControllerInvoker.java", "SDK refusals", "ProcessTriggerRestartEndpoint.java", "#9061");
+            "ControllerInvoker.java", "SDK refusals");
 
     private static final String CATALOG =
             "components/resources/application-core/src/main/resources/META-INF/dirigible/application-core/i18n/";

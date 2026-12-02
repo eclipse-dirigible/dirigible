@@ -300,6 +300,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             // application: the property names the reader resolves live against the record (#7077).
             trigger.put("subjectFields", TaskSubjectSupport.subjectFields(byName.get(entity)));
             putPersonalOwner(trigger, byName.get(entity), model, byName, compositionParents, context);
+            putRestartRefusalNames(trigger, process, entity, model, context);
             triggers.add(trigger);
         }
         return triggers;
@@ -1643,6 +1644,23 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             out.add(e);
         }
         return out;
+    }
+
+    /**
+     * What a refused restart of the trigger's process is translated through (dirigible #9061), onto its
+     * glue entry: the intent's model catalog ({@code refusalCatalog}) and the default-language labels
+     * of the record's entity and of the process, each beside the catalog key the en-US catalog writes
+     * it under ({@code ...LabelKey}).
+     */
+    private static void putRestartRefusalNames(Map<String, Object> trigger, ProcessIntent process, String entity, IntentModel model,
+            IntentGenerationContext context) {
+        String contextProject = context == null ? null : context.getProjectName();
+        String projectName = contextProject != null && !contextProject.isBlank() ? contextProject : model.getName();
+        String catalog = refusalCatalog(model, context, projectName);
+        trigger.put("refusalCatalog", catalog);
+        putEntityLabel(trigger, "entity", entity, catalog, IntentNaming.upperSnake(modelBaseName(model, context)));
+        trigger.put("processLabel", IntentNaming.humanize(process.getName()));
+        trigger.put("processLabelKey", catalog + ".processes." + process.getName());
     }
 
     /**
