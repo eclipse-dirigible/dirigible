@@ -1413,9 +1413,10 @@ class GlueGenerator {
 
     /**
      * Binds the {@code prompt:} inputs of a create-from (issue #6685) or a transition (#7909): each
-     * input's conversion rendered from the type it carries, its source default (#7748; one written
-     * before the key existed has none), and the label and catalog key a missing required input is
-     * refused with (#8646) - a .glue written before the label existed names it by its humanized name.
+     * input's conversion rendered from the type it carries - an answer of another type refused naming
+     * the input (#9009) - its source default (#7748; one written before the key existed has none), and
+     * the label and catalog key a missing required input is refused with (#8646) - a .glue written
+     * before the label existed names it by its humanized name.
      *
      * @param item the descriptor
      * @param context the template context
@@ -1423,6 +1424,10 @@ class GlueGenerator {
     private static void bindPromptFields(Map<String, Object> item, Map<String, Object> context) {
         List<Map<String, Object>> promptFields = assignments(item.get("promptFields"));
         promptFields.forEach(field -> {
+            String answer = JavaExpressions.answer(field.get("reading"), str(field, "prop"));
+            if (answer != null) {
+                field.put("expr", answer);
+            }
             field.putIfAbsent("defaultProp", "");
             field.put("labelJava", javaString(strOr(field, "label", NamingHelper.humanizeName(str(field, "prop")))));
             field.put("labelKeyJava", javaStringOrNull(strOr(field, "labelKey", "")));

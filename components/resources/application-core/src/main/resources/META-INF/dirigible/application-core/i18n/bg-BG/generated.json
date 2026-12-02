@@ -199,6 +199,7 @@
       "fieldSelection": "Изборът в „{label}“ трябва да е избраните идентификатори, разделени със запетая",
       "fieldLeafOnly": "„{label}“ трябва да сочи крайен запис „{target}“ - избраният има подзаписи",
       "fieldWorkflowOwned": "„{label}“ се променя от работния процес, а не с пряка редакция",
+      "fieldReferenceMissing": "„{label}“ {id} не съществува",
       "actionStatusNotAllowed": "„{action}“ е разрешено само от статус {allowed} - този запис „{entity}“ е в статус {status}",
       "actionConditionNotMet": "„{action}“ изисква {condition}",
       "actionAlreadyGenerated": "„{action}“ вече е изпълнено за този запис „{entity}“",

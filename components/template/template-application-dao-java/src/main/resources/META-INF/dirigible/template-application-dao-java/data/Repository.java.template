@@ -3207,11 +3207,12 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * relation instead of a stored row pointing at nothing. On an update only a reference the write
      * CHANGES is asked: one it carries back as stored is not the caller's choice, so a row stored
      * before this check existed stays editable. A {@code whenTargetDeleted: keep} relation is not
-     * checked at all - its reference outlives its target by declaration.
+     * checked at all - its reference outlives its target by declaration. Public for a targeted write of
+     * answers a person typed, which applies no check of its own - a prompted transition (#8978).
      *
      * @param stored the row as stored before this write, {@code null} for a create
      */
-    private void requireReferencesExist(${name}Entity entity, ${name}Entity stored) {
+    public void requireReferencesExist(${name}Entity entity, ${name}Entity stored) {
 #if($hierarchyProperty)
         // A parent this write gives the row gains a child, which a leaf that leafOnly relations - of
         // this model or another - reference must not (dirigible #7826). Asked FIRST, so the parent is
@@ -3222,8 +3223,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
 #foreach($property in $properties)
 #if($property.targetEntityClass)
+#set($refusalField = '"' + $property.name + '", "' + $property.name + '", null')
+#if($property.refusalFieldArgsJava)#set($refusalField = $property.refusalFieldArgsJava)#end
         if (stored == null || !java.util.Objects.equals(stored.${property.name}, entity.${property.name})) {
-            requireReferenceExists("${property.name}", "${property.targetEntityClass}", entity.${property.name});
+            requireReferenceExists(${catalogJava}, ${refusalField}, "${property.targetEntityClass}", entity.${property.name});
 #if($property.widgetLeafOnly && $property.leafOnlyRepositoryClass && $property.widgetHierarchyProperty)
             // leafOnly (#7826): counted under the share lock the check above took on the referenced
             // ${property.relationshipEntityName}, so a child being given to it either committed first and is

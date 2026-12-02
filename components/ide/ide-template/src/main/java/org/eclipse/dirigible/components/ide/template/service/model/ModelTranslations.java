@@ -130,8 +130,8 @@ final class ModelTranslations {
 
     /**
      * The default-language texts of the refusals of one property's value (dirigible #8596) - a required
-     * value left out, a too long text, a value off its pattern, a repeated unique value - by their key
-     * under the catalog's {@code checks}. They are the ones
+     * value left out, a too long text, a value off its pattern, a repeated unique value, a to-one
+     * naming no record (#8978) - by their key under the catalog's {@code checks}. They are the ones
      * {@code org.eclipse.dirigible.sdk.db.FieldRefusals} falls back to, written into the en-US catalog
      * for a translator to copy into another language's.
      */
@@ -139,7 +139,8 @@ final class ModelTranslations {
             Map.entry("fieldRequired", "The '{label}' property is required"), //
             Map.entry("fieldTooLong", "The '{label}' exceeds the maximum length of {length}"), //
             Map.entry("fieldPattern", "The value of '{label}' does not match the required pattern '{pattern}'"), //
-            Map.entry("fieldDuplicate", "A {entity} with this '{label}' already exists"));
+            Map.entry("fieldDuplicate", "A {entity} with this '{label}' already exists"), //
+            Map.entry("fieldReferenceMissing", "{label} {id} does not exist"));
 
     /**
      * The default-language texts of the refusal of a {@code single: { onConflict: refuse }} flag
