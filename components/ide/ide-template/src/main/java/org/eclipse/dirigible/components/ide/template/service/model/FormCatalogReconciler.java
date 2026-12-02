@@ -28,6 +28,7 @@ import org.eclipse.dirigible.components.workspace.domain.Folder;
 import org.eclipse.dirigible.components.workspace.domain.Project;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 /**
@@ -35,6 +36,8 @@ import org.springframework.stereotype.Component;
  * translations to the keys the form now uses ({@link FormCatalogMigration}), and reports in the
  * Problems view what a person has to decide - a key no element uses any more, and a field whose
  * English text changed since the last Generate. Each Generate of the form replaces its entries.
+ * Where no Problems view is deployed - the headless generate (#7642) - the warnings are only
+ * logged.
  */
 @Component
 class FormCatalogReconciler {
@@ -61,9 +64,9 @@ class FormCatalogReconciler {
     /** The length of the Problems view's cause column. */
     private static final int PROBLEM_CAUSE_MAX = 1024;
 
-    private final ProblemService problemService;
+    private final ObjectProvider<ProblemService> problemService;
 
-    FormCatalogReconciler(ProblemService problemService) {
+    FormCatalogReconciler(ObjectProvider<ProblemService> problemService) {
         this.problemService = problemService;
     }
 
@@ -155,11 +158,17 @@ class FormCatalogReconciler {
     }
 
     private void report(String location, List<String> warnings) {
-        problemService.deleteByLocationAndTypeAndCategory(location, PROBLEM_TYPE, PROBLEM_CATEGORY);
         for (String warning : warnings) {
             LOGGER.warn("{}: {}", LogSanitizer.sanitize(location), LogSanitizer.sanitize(warning));
+        }
+        ProblemService problems = problemService.getIfAvailable();
+        if (problems == null) {
+            return;
+        }
+        problems.deleteByLocationAndTypeAndCategory(location, PROBLEM_TYPE, PROBLEM_CATEGORY);
+        for (String warning : warnings) {
             String cause = warning.length() > PROBLEM_CAUSE_MAX ? warning.substring(0, PROBLEM_CAUSE_MAX) : warning;
-            problemService.save(new Problem(location, PROBLEM_TYPE, "", "", cause, "", PROBLEM_CATEGORY, PROBLEM_MODULE, PROBLEM_SOURCE,
+            problems.save(new Problem(location, PROBLEM_TYPE, "", "", cause, "", PROBLEM_CATEGORY, PROBLEM_MODULE, PROBLEM_SOURCE,
                     PROBLEM_PROGRAM));
         }
     }
