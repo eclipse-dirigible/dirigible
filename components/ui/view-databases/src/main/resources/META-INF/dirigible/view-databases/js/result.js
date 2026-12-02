@@ -115,13 +115,24 @@ resultView.controller('DatabaseResultController', ($scope, $http, Dialogs, Statu
                 Dialogs.showAlert({
                     type: AlertTypes.Error,
                     title: 'CRUD operation failed',
-                    message: error ? `Failed to ${data.type} row: ${error}` : `There was an error during the ${data.type} operation. Check console for more inforamtion.`,
+                    message: rowsFailure(error, `There was an error during the ${data.type} operation. Check console for more information.`),
                 });
             }).finally(() => {
                 Dialogs.closeWindow();
             });
         },
     });
+
+    /**
+     * The text for a failed call to the table rows endpoint. A 400 names what the developer can correct -
+     * the endpoint's error and, when the database refused the statement or the request named something
+     * that is not there, its details; any other failure carries no text, so the caller's own line stands.
+     */
+    function rowsFailure(response, fallback) {
+        const body = response?.status === 400 ? response.data : null;
+        if (!body?.error) return fallback;
+        return body.details ? `${body.error}: ${body.details}` : body.error;
+    }
 
     function extractSpecialAndPrimaryKeys(tableMetadata) {
         const specialColumns = [];
@@ -378,7 +389,7 @@ resultView.controller('DatabaseResultController', ($scope, $http, Dialogs, Statu
                     console.error(reject);
                     $scope.$evalAsync(() => {
                         $scope.state.error = true;
-                        $scope.errorMessage = reject?.data?.message || 'Failed to get all rows';
+                        $scope.errorMessage = rowsFailure(reject, 'Failed to get all rows');
                         $scope.hideProgress();
                     });
                 });
