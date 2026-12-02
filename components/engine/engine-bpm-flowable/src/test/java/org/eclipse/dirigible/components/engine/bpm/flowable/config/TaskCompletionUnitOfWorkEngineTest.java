@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.engine.bpm.flowable.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.List;
@@ -22,6 +23,7 @@ import org.eclipse.dirigible.components.engine.bpm.flowable.service.RecordsUnitO
 import org.flowable.common.engine.impl.cfg.TransactionState;
 import org.flowable.common.engine.impl.context.Context;
 import org.flowable.engine.ProcessEngine;
+import org.flowable.engine.delegate.BpmnError;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.delegate.JavaDelegate;
 import org.flowable.engine.impl.cfg.StandaloneInMemProcessEngineConfiguration;
@@ -33,13 +35,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * A task completion runs its steps in ONE unit of work on the application's records (#8962), on a
- * REAL Flowable engine: a step after the task writes a record, the step after it refuses or not.
+ * A task completion runs its steps in ONE unit of work on the application's records, and each step
+ * on a savepoint of it (#8962), on a REAL Flowable engine: a step after the task writes a record,
+ * the step after it refuses, fails into its error boundary, or passes.
  *
  * <p>
- * The unit stands for the data store's: it records whether it committed or rolled back, and the
- * write step records whether it ran inside it - and, from the engine's after-commit hook, whether
- * the unit was still open when the engine committed.
+ * The unit stands for the data store's: it records whether it committed or rolled back and whether
+ * a step's savepoint took the step back, and the write step records whether it ran inside it - and,
+ * from the engine's after-commit hook, whether the unit was still open when the engine committed.
  */
 class TaskCompletionUnitOfWorkEngineTest {
 
@@ -54,15 +57,21 @@ class TaskCompletionUnitOfWorkEngineTest {
                         <userTask id="review" name="Review"></userTask>
                         <serviceTask id="write" name="Write" flowable:class="%2$s"></serviceTask>
                         <serviceTask id="gate" name="Gate" flowable:class="%3$s"></serviceTask>
+                        <boundaryEvent id="routed" attachedToRef="gate">
+                          <errorEventDefinition errorRef="ROUTED"></errorEventDefinition>
+                        </boundaryEvent>
+                        <serviceTask id="route" name="Route" flowable:class="%4$s"></serviceTask>
                         <endEvent id="end"></endEvent>
                         <sequenceFlow id="f1" sourceRef="start" targetRef="review"></sequenceFlow>
                         <sequenceFlow id="f2" sourceRef="review" targetRef="write"></sequenceFlow>
                         <sequenceFlow id="f3" sourceRef="write" targetRef="gate"></sequenceFlow>
                         <sequenceFlow id="f4" sourceRef="gate" targetRef="end"></sequenceFlow>
+                        <sequenceFlow id="f5" sourceRef="routed" targetRef="route"></sequenceFlow>
+                        <sequenceFlow id="f6" sourceRef="route" targetRef="end"></sequenceFlow>
                       </process>
                     </definitions>
                     """.formatted(
-                    PROCESS_KEY, WriteTask.class.getName(), GateTask.class.getName());
+                    PROCESS_KEY, WriteTask.class.getName(), GateTask.class.getName(), RouteTask.class.getName());
 
     /** What happened, in order: the unit's outcome, the write step, the engine's commit. */
     static final List<String> EVENTS = new CopyOnWriteArrayList<>();
@@ -71,7 +80,7 @@ class TaskCompletionUnitOfWorkEngineTest {
 
     private static ProcessEngine engine;
 
-    /** The records' unit of work, recording its outcome. */
+    /** The records' unit of work, recording its outcome and its steps' failures. */
     static final class RecordingUnit implements RecordsUnitOfWork {
 
         volatile boolean open;
@@ -90,6 +99,21 @@ class TaskCompletionUnitOfWorkEngineTest {
                 open = false;
             }
         }
+
+        @Override
+        public <R> R inNestedUnitOfWork(Supplier<R> work) {
+            try {
+                return work.get();
+            } catch (RuntimeException ex) {
+                EVENTS.add("step taken back");
+                throw ex;
+            }
+        }
+
+        @Override
+        public boolean isInUnitOfWork() {
+            return open;
+        }
     }
 
     /**
@@ -107,7 +131,7 @@ class TaskCompletionUnitOfWorkEngineTest {
         }
     }
 
-    /** The gate: refuses when the completion asks it to. */
+    /** The gate: refuses, or fails into its error boundary, when the completion asks it to. */
     public static class GateTask implements JavaDelegate {
 
         @Override
@@ -115,6 +139,18 @@ class TaskCompletionUnitOfWorkEngineTest {
             if (Boolean.TRUE.equals(execution.getVariable("refuse"))) {
                 throw new IllegalStateException("refused by the gate");
             }
+            if (Boolean.TRUE.equals(execution.getVariable("route"))) {
+                throw new BpmnError("ROUTED", "failed into the error route");
+            }
+        }
+    }
+
+    /** The error route's step: records whether it ran in the unit. */
+    public static class RouteTask implements JavaDelegate {
+
+        @Override
+        public void execute(DelegateExecution execution) {
+            EVENTS.add("route in unit: " + UNIT.open);
         }
     }
 
@@ -148,7 +184,7 @@ class TaskCompletionUnitOfWorkEngineTest {
         assertThrows(RuntimeException.class, () -> engine.getTaskService()
                                                          .complete(task.getId(), Map.of("refuse", true)));
 
-        assertEquals(List.of("write in unit: true", "unit rolled back"), EVENTS);
+        assertEquals(List.of("write in unit: true", "step taken back", "unit rolled back"), EVENTS);
         assertNotNull(engine.getTaskService()
                             .createTaskQuery()
                             .taskId(task.getId())
@@ -164,6 +200,23 @@ class TaskCompletionUnitOfWorkEngineTest {
               .complete(task.getId(), Map.of("refuse", false));
 
         assertEquals(List.of("write in unit: true", "unit committed", "engine committed, unit open: false"), EVENTS);
+    }
+
+    @Test
+    void aRoutedFailureTakesBackOnlyItsOwnStepAndTheCompletionCommits() {
+        ProcessInstance instance = start();
+        Task task = taskOf(instance);
+
+        engine.getTaskService()
+              .complete(task.getId(), Map.of("route", true));
+
+        assertEquals(List.of("write in unit: true", "step taken back", "route in unit: true", "unit committed",
+                "engine committed, unit open: false"), EVENTS);
+        assertNull(engine.getRuntimeService()
+                         .createProcessInstanceQuery()
+                         .processInstanceId(instance.getId())
+                         .singleResult(),
+                "the error route took the instance to its end");
     }
 
     @Test

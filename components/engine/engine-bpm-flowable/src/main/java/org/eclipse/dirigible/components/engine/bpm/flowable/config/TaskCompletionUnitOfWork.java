@@ -14,17 +14,20 @@ import java.util.List;
 import java.util.function.Supplier;
 
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.RecordsUnitOfWork;
-import org.flowable.common.engine.impl.AbstractEngineConfiguration;
 import org.flowable.common.engine.impl.interceptor.AbstractCommandInterceptor;
 import org.flowable.common.engine.impl.interceptor.Command;
 import org.flowable.common.engine.impl.interceptor.CommandConfig;
 import org.flowable.common.engine.impl.interceptor.CommandExecutor;
 import org.flowable.common.engine.impl.interceptor.CommandInterceptor;
+import org.flowable.engine.impl.cfg.ProcessEngineConfigurationImpl;
 import org.flowable.engine.impl.cmd.CompleteTaskCmd;
+import org.flowable.engine.impl.delegate.invocation.DelegateInvocation;
+import org.flowable.engine.impl.delegate.invocation.JavaDelegateInvocation;
+import org.flowable.engine.impl.interceptor.DelegateInterceptor;
 
 /**
  * Runs a task completion - the task and every step the process takes synchronously after it - as
- * ONE unit of work on the application's records (issue #8962).
+ * ONE unit of work on the application's records, and each step on a savepoint of it (issue #8962).
  *
  * <p>
  * The steps after a task write the application's records through the data store: the writer that
@@ -42,28 +45,42 @@ import org.flowable.engine.impl.cmd.CompleteTaskCmd;
  * ends when the steps are done, before the engine flushes and commits, so whatever runs after the
  * engine's commit - a deferred announcement, the next step behind an asynchronous boundary - finds
  * the records written. Every other command keeps a transaction per write.
+ *
+ * <p>
+ * A step's failure does not always refuse the completion: an {@code onError:} route or another BPMN
+ * error boundary takes the process on to another step. So each Java delegate that runs inside an
+ * open unit runs on a savepoint of it. A step that fails takes back its own writes and nothing
+ * else, along with the database error it may have hit (which on PostgreSQL aborts the whole
+ * transaction), so the error route still writes and the completion still commits. A failure nobody
+ * routes reaches the command and rolls the whole unit back, as before.
  */
-public final class TaskCompletionUnitOfWork extends AbstractCommandInterceptor {
+public final class TaskCompletionUnitOfWork extends AbstractCommandInterceptor implements DelegateInterceptor {
 
     private final Supplier<RecordsUnitOfWork> units;
 
-    private TaskCompletionUnitOfWork(Supplier<RecordsUnitOfWork> units) {
+    /** The delegate interceptor the configuration had before, if any. */
+    private final DelegateInterceptor delegates;
+
+    private TaskCompletionUnitOfWork(Supplier<RecordsUnitOfWork> units, DelegateInterceptor delegates) {
         this.units = units;
+        this.delegates = delegates;
     }
 
     /**
-     * Registers the interceptor on an engine configuration, keeping any post-command interceptors
-     * already registered.
+     * Registers the interceptor on an engine configuration, around commands and around delegates,
+     * keeping any interceptors already registered.
      *
      * @param configuration the engine configuration, before the engine is built
-     * @param units the records' unit of work, asked on each completion; {@code null} when there is
-     *        none, and the completion then runs as before
+     * @param units the records' unit of work, asked on each completion and each step; {@code null} when
+     *        there is none, and the completion then runs as before
      */
-    public static void register(AbstractEngineConfiguration configuration, Supplier<RecordsUnitOfWork> units) {
+    public static void register(ProcessEngineConfigurationImpl configuration, Supplier<RecordsUnitOfWork> units) {
+        TaskCompletionUnitOfWork interceptor = new TaskCompletionUnitOfWork(units, configuration.getDelegateInterceptor());
         List<CommandInterceptor> interceptors = configuration.getCustomPostCommandInterceptors() == null ? new ArrayList<>()
                 : new ArrayList<>(configuration.getCustomPostCommandInterceptors());
-        interceptors.add(new TaskCompletionUnitOfWork(units));
+        interceptors.add(interceptor);
         configuration.setCustomPostCommandInterceptors(interceptors);
+        configuration.setDelegateInterceptor(interceptor);
     }
 
     @Override
@@ -73,5 +90,26 @@ public final class TaskCompletionUnitOfWork extends AbstractCommandInterceptor {
             return next.execute(config, command, commandExecutor);
         }
         return unit.inUnitOfWork(() -> next.execute(config, command, commandExecutor));
+    }
+
+    @Override
+    public void handleInvocation(DelegateInvocation invocation) {
+        RecordsUnitOfWork unit = invocation instanceof JavaDelegateInvocation ? units.get() : null;
+        if (unit == null || !unit.isInUnitOfWork()) {
+            proceed(invocation);
+            return;
+        }
+        unit.inNestedUnitOfWork(() -> {
+            proceed(invocation);
+            return null;
+        });
+    }
+
+    private void proceed(DelegateInvocation invocation) {
+        if (delegates == null) {
+            invocation.proceed();
+        } else {
+            delegates.handleInvocation(invocation);
+        }
     }
 }

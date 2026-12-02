@@ -18,7 +18,8 @@ import java.util.function.Supplier;
  * <p>
  * The engine runs on the system database and the records a process's steps write live in the
  * application's, so the engine's own transaction cannot take those writes back. The module that
- * stores the records implements this; a task completion runs its steps inside it.
+ * stores the records implements this; a task completion runs its steps inside it, and each step on
+ * a savepoint of it.
  */
 public interface RecordsUnitOfWork {
 
@@ -30,4 +31,22 @@ public interface RecordsUnitOfWork {
      * @return whatever the block returned
      */
     <R> R inUnitOfWork(Supplier<R> work);
+
+    /**
+     * Runs the block as a nested unit of the open one, on a savepoint: when it throws, its own writes
+     * are taken back and the failure is rethrown, while the enclosing unit stays usable and still owns
+     * the commit.
+     *
+     * @param <R> the block's result type
+     * @param work the block to run
+     * @return whatever the block returned
+     */
+    <R> R inNestedUnitOfWork(Supplier<R> work);
+
+    /**
+     * Whether the current thread runs inside a unit of work.
+     *
+     * @return {@code true} while a unit of work is open on this thread
+     */
+    boolean isInUnitOfWork();
 }
