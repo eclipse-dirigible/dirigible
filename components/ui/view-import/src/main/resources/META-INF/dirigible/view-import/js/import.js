@@ -102,14 +102,41 @@ importView.controller('ImportViewController', ($scope, $window, ViewParameters, 
                 item.url = UriBuilder().path(fileImportUrl.split('/')).path($scope.uploadPath.split('/')).path(item.name).build();
             } else if ($scope.inDialog && ($scope.importType === 'data' || $scope.importType === 'sql')) {
                 item.headers = { 'Dirigible-Editor': 'Editor' };
-                item.url = UriBuilder().path($scope.uploadPath.split('/')).path(item.name).build();
+                // the data and SQL import endpoints take the file as the request's part, never as a path
+                // segment: a file name appended to the path answered 404 (#9122)
+                item.url = UriBuilder().path($scope.uploadPath.split('/')).build();
             } else {
                 item.url = UriBuilder().path(zipImportUrl.split('/')).path($scope.uploadPath.split('/')).build();
             }
         }
     };
 
+    /**
+     * Why an upload failed, for the developer to start from: the server's sentence when it sent one - a
+     * refused CSV record names the database's reason (#9098, #9122) - else a fixed line with the status.
+     */
+    const uploadFailure = (response, status) => {
+        let body = response;
+        if (typeof body === 'string') {
+            try {
+                body = JSON.parse(body);
+            } catch (_) {
+                body = null;
+            }
+        }
+        const message = body && typeof body.message === 'string' ? body.message.trim() : '';
+        if (message) return message;
+        return status > 0 ? `The upload failed (HTTP ${status}).` : 'The upload failed.';
+    };
+
+    $scope.uploader.onErrorItem = (item, response, status) => {
+        item.errorText = uploadFailure(response, status);
+        StatusBar.showError(`Failed to import ${item.file.name}: ${item.errorText}`);
+    };
+
     $scope.uploader.onCompleteAll = () => {
+        // nothing to publish when every upload failed
+        if (!$scope.uploader.queue.some((item) => item.isSuccess)) return;
         if ($scope.importRepository) {
             Repository.announceRepositoryModified();
         } else if ($scope.inDialog && !$scope.importProjectDialog) {
