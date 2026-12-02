@@ -228,6 +228,13 @@
             "collection": "settlements"
         },
         {
+            "location": "/template-application-events-java/events/SettlementOnInvoiceRekeyed.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{name}}OnInvoiceRekeyed.java",
+            "engine": "velocity",
+            "collection": "settlements"
+        },
+        {
             "location": "/template-application-events-java/events/Generate.java.template",
             "action": "generate",
             "rename": "gen/events/{{javaGenFolderName}}/{{className}}Generate.java",

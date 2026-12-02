@@ -3110,6 +3110,17 @@ class IntentEngineIT extends IntegrationTest {
         assertTrue(onInvoiceUpdated.contains("AutoSettleOnInvoice.settle(invoice.Id)"),
                 "the growth listener should run the very pull the on-invoice delegate runs");
 
+        // An invoice re-filed under another Customer gives back the allocations of payments that no
+        // longer match it and is settled from the new customer's money on account (#8964) - the
+        // invoice-side mirror of the payment's re-key handler.
+        String onInvoiceRekeyed = codeOf("gen/events/settle/AutoSettleOnInvoiceRekeyed.java");
+        assertTrue(onInvoiceRekeyed.contains("return \"" + PROJECT + "-Invoice-Invoice-rekeyed\";"),
+                "the invoice re-key listener should bind the invoice's -rekeyed topic");
+        assertTrue(onInvoiceRekeyed.contains(".eq(\"Customer\", invoice.Customer)") && onInvoiceRekeyed.contains("rows.delete(row)"),
+                "it should release the allocations whose payment no longer matches the invoice as stored");
+        assertTrue(onInvoiceRekeyed.contains("AutoSettleOnInvoice.settle(invoice.Id)"),
+                "it should re-settle through the very pull the on-invoice delegate runs");
+
         // What an invoice can still take is re-summed from its allocation ROWS - the rows the capacity
         // guard counts - never read off the paid roll-up column, which lags them (#7559). Sized from the
         // column, a payment event racing the roll-up asked for more than the guard allows and failed.

@@ -939,13 +939,16 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                     addGroupingKey(groupingKeys, seenGroupingKeys, rollup.getVia());
                 }
             }
-            // A settlement matches invoices by columns of the PAYMENT row (its Customer, its Company),
-            // so a correction that moves one of them re-targets the whole allocation - the settlement's
-            // rekey handler releases and re-allocates from the store. Without these keys the DAO never
-            // notices the move and the junction rows keep paying the OLD counterparty's invoices.
+            // A settlement pairs a payment and an invoice by their match columns (Customer, Company), so a
+            // correction that moves one of them on EITHER side re-targets the allocation - that side's
+            // rekey handler releases and re-settles from the store. Without these keys the DAO never
+            // notices the move and the junction rows keep paying the OLD counterparty's invoices
+            // (payment side #6864, invoice side #8964).
             for (SettlementIntent settlement : model.getSettlements()) {
-                if (entity.getName()
-                          .equals(settlement.getPayment())
+                if ((entity.getName()
+                           .equals(settlement.getPayment())
+                        || entity.getName()
+                                 .equals(settlement.getInvoice()))
                         && settlement.getMatch() != null) {
                     for (String matchColumn : settlement.getMatch()) {
                         addGroupingKey(groupingKeys, seenGroupingKeys, matchColumn);
