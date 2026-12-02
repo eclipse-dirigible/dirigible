@@ -68,6 +68,12 @@ public class ${className}Notification implements MessageHandler {
         // exactly the silent state #7023 introduced the stamp to remove. Mirrors the notify branch of
         // Job.java.template (#7278) and Transition.java.template/Send.java.template, which already open
         // their try before the loads.
+#if($usesShareUrl == "true")
+        // The {shareUrl} link minted for THIS delivery (#9028): the catch revokes it when the message
+        // does not go out, so a mail outage the broker redelivers through leaves no live link nobody
+        // received. Cleared once the message is out - a delivered link is the recipient's.
+        org.eclipse.dirigible.sdk.share.ShareLinks.Created shareLink = null;
+#end
         try {
 #foreach($load in $relationLoads)
 #if($load.source)
@@ -121,8 +127,9 @@ public class ${className}Notification implements MessageHandler {
             // The generated repository applies the entity's share: exactly as the Share action does; a record it
             // refuses fails this send like an unreachable mailbox - never a mail without its link. The URL is
             // built on the configured base URL and is never logged.
-            String shareUrl = gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository.createShareUrl(entity,
+            shareLink = gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository.createShareLink(entity,
                     "system (notify ${name})");
+            String shareUrl = shareLink.url();
 #end
             String body = ${bodyExpression};
             Map part = new HashMap();
@@ -190,10 +197,16 @@ public class ${className}Notification implements MessageHandler {
 #else
             Mail.sendAsApplication(new String[] {to}, new String[0], new String[0], subject, parts);
 #end
+#if($usesShareUrl == "true")
+            shareLink = null;
+#end
 #if($notifyOutcomeProperty != "")
             stampNotifyOutcome(entity.${notifyOutcomeKeyProperty}, null);
 #end
         } catch (Exception ex) {
+#if($usesShareUrl == "true")
+            gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository.revokeShareLink(entity, shareLink, "system (notify ${name})");
+#end
 #if($notifyOutcomeProperty != "")
             // Stamped BEFORE the rethrow: the listener's failure is retried by the broker, so the
             // record must carry the reason for as long as the retries last - and a retry that finally

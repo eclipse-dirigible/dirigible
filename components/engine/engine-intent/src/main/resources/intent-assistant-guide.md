@@ -4717,8 +4717,9 @@ Rules to follow when proposing it:
   instead of, or next to, the attachment). The send mints a new link to the record's issued copy -
   same `when:`, same copy, same expiry as the Share action, recorded as created by the system - and
   mails its URL. Bind that notify to a step AFTER the snapshot delegate: before the copy exists no
-  link can be made, so the send fails (nothing mailed, `outcome:` stamped). `{shareUrl}` is refused on
-  an entity without `share:`, in a `subject:`, and inside a `forEach`.
+  link can be made, so the send fails (nothing mailed, `outcome:` stamped). A send that fails revokes
+  the link it minted, so retries during a mail outage leave no live link nobody received. `{shareUrl}`
+  is refused on an entity without `share:`, in a `subject:`, and inside a `forEach`.
 
   ```yaml
         - { name: mint, kind: serviceTask, args: { delegate: gen.events.SalesInvoiceSnapshotGenerator, next: mail } }

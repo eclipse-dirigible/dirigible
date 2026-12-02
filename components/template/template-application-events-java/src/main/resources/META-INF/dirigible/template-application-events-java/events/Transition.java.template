@@ -389,6 +389,12 @@ public class ${controllerClass} {
         try {
 #else
     private static java.util.Map<String, Object> sendNotification(gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Entity entity) {
+#if($usesShareUrl == "true")
+        // The {shareUrl} link minted for this message (#9028): the catch revokes it when the message does
+        // not go out - nobody received it. Cleared once the message is out - a delivered link is the
+        // recipient's.
+        org.eclipse.dirigible.sdk.share.ShareLinks.Created shareLink = null;
+#end
         try {
 #end
 #foreach($load in $notifyRelationLoads)
@@ -455,8 +461,9 @@ public class ${controllerClass} {
             // The generated repository applies the entity's share: exactly as the Share action does; a record it
             // refuses fails this send like an unreachable mailbox - never a mail without its link. The URL is
             // built on the configured base URL and is never logged.
-            String shareUrl = gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository.createShareUrl(entity,
+            shareLink = gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository.createShareLink(entity,
                     "system (notify ${name})");
+            String shareUrl = shareLink.url();
 #end
             part.put("text", ${notifyBodyExpression});
             java.util.List<java.util.Map> parts = new java.util.ArrayList<>();
@@ -525,6 +532,9 @@ public class ${controllerClass} {
             org.eclipse.dirigible.sdk.mail.Mail.sendAsApplication(new String[] {to}, new String[0], new String[0],
                     ${notifySubjectExpression}, parts);
 #end
+#if($usesShareUrl == "true")
+            shareLink = null;
+#end
 #if($notifyOutcomeProperty != "")
             stampNotifyOutcome(entity.${notifyOutcomeKeyProperty}, null);
 #end
@@ -542,6 +552,9 @@ public class ${controllerClass} {
             return outcome(SENT, null);
         } catch (Exception ex) {
             LOG.error("Transition ${name}: the record transitioned but its mail could not be sent", ex);
+#if($usesShareUrl == "true")
+            gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository.revokeShareLink(entity, shareLink, "system (notify ${name})");
+#end
 #if($notifyOutcomeProperty != "")
             stampNotifyOutcome(entity.${notifyOutcomeKeyProperty}, ex);
 #end

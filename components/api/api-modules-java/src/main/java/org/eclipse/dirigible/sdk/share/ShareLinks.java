@@ -180,7 +180,21 @@ public final class ShareLinks {
      * @return whether a link was revoked - {@code false} when the record has no such live link
      */
     public static boolean revoke(String entity, Object recordId, String linkId) {
-        return service().revoke(entity, String.valueOf(recordId), linkId, User.getName());
+        return revoke(entity, recordId, linkId, User.getName());
+    }
+
+    /**
+     * Revoke one link of a record on behalf of whoever {@code revokedBy} names - the application itself
+     * when a declared send revokes the link it minted for a message that did not go out.
+     *
+     * @param entity the record's entity name
+     * @param recordId the record's key
+     * @param linkId the link
+     * @param revokedBy who the link is recorded as revoked by
+     * @return whether a link was revoked - {@code false} when the record has no such live link
+     */
+    public static boolean revoke(String entity, Object recordId, String linkId, String revokedBy) {
+        return service().revoke(entity, String.valueOf(recordId), linkId, revokedBy);
     }
 
     /**
