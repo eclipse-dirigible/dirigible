@@ -550,6 +550,7 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
 
         if (jobs.isEmpty()) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                                 .contentType(MediaType.TEXT_PLAIN)
                                  .body("No dead letter jobs found for process instance id [" + processInstanceId + "]");
         }
         if (skipStep) {
