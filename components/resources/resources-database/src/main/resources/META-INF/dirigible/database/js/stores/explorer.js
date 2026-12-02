@@ -163,7 +163,8 @@ document.addEventListener('alpine:init', () => {
         this.rows = result.rows || [];
         this.rowColumns = this.rows.length ? Object.keys(this.rows[0]) : [];
       } catch (e) {
-        this.paneError = (e && e.errorMessage) || String(e);
+        this.paneError = DatabaseOps.failureMessage(e,
+          T('database:explorer.contentsFailed', 'The contents could not be loaded.'));
       } finally {
         this.paneLoading = false;
       }
@@ -181,7 +182,8 @@ document.addEventListener('alpine:init', () => {
         const definition = await DatabaseOps.definition(this.datasource, object.schema, object.name);
         this.ddl = typeof definition === 'string' ? definition : JSON.stringify(definition, null, 2);
       } catch (e) {
-        this.paneError = (e && e.errorMessage) || String(e);
+        this.paneError = DatabaseOps.failureMessage(e,
+          T('database:explorer.ddlFailed', 'The DDL could not be loaded.'));
       } finally {
         this.paneLoading = false;
       }

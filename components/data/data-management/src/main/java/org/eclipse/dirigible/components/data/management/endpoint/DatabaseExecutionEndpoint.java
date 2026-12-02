@@ -11,8 +11,12 @@ package org.eclipse.dirigible.components.data.management.endpoint;
 
 import org.eclipse.dirigible.commons.api.helpers.ContentTypeHelper;
 import org.eclipse.dirigible.commons.api.helpers.GsonHelper;
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.data.management.service.DatabaseExecutionService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -33,6 +37,8 @@ import java.util.List;
 @RequestMapping(BaseEndpoint.PREFIX_ENDPOINT_DATA)
 @RolesAllowed({"ADMINISTRATOR", "DEVELOPER", "OPERATOR"})
 public class DatabaseExecutionEndpoint {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(DatabaseExecutionEndpoint.class);
 
     /** The database execution service. */
     private final DatabaseExecutionService databaseExecutionService;
@@ -79,8 +85,11 @@ public class DatabaseExecutionEndpoint {
                 } else {
                     databaseExecutionService.executeQuery(datasource, sql, true, false, output);
                 }
+            } catch (Refusal e) {
+                throw e;
             } catch (Exception e) {
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
+                LOGGER.error("Failed to execute a statement on data source [{}]", LogSanitizer.sanitize(datasource), e);
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
             }
         };
 
@@ -121,8 +130,11 @@ public class DatabaseExecutionEndpoint {
                 } else {
                     databaseExecutionService.executeUpdate(datasource, sql, true, false, output);
                 }
+            } catch (Refusal e) {
+                throw e;
             } catch (Exception e) {
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
+                LOGGER.error("Failed to execute a statement on data source [{}]", LogSanitizer.sanitize(datasource), e);
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
             }
         };
 
@@ -163,8 +175,11 @@ public class DatabaseExecutionEndpoint {
                 } else {
                     databaseExecutionService.executeProcedure(datasource, sql, true, false, output);
                 }
+            } catch (Refusal e) {
+                throw e;
             } catch (Exception e) {
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
+                LOGGER.error("Failed to execute a statement on data source [{}]", LogSanitizer.sanitize(datasource), e);
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
             }
         };
 
@@ -205,8 +220,11 @@ public class DatabaseExecutionEndpoint {
                 } else {
                     databaseExecutionService.execute(datasource, sql, true, false, output);
                 }
+            } catch (Refusal e) {
+                throw e;
             } catch (Exception e) {
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
+                LOGGER.error("Failed to execute a statement on data source [{}]", LogSanitizer.sanitize(datasource), e);
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
             }
         };
 

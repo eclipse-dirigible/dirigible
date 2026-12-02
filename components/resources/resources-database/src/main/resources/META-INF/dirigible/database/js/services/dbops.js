@@ -81,12 +81,17 @@ window.DatabaseOps = (() => {
     if (!response.ok) {
       let parsed = null;
       if (text) {
-        try { parsed = JSON.parse(text); } catch (_) { /* the server often answers plain text here */ }
+        try { parsed = JSON.parse(text); } catch (_) { /* a proxy's page - no sentence to read */ }
       }
+      // The body's one sentence, read as the shared client reads it (#8856): a refused statement
+      // answers 400 with the driver's message inside a translated sentence; a fault carries none.
       throw new App.services.ApiError({
         httpStatus: response.status,
         errorType: (parsed && parsed.errorType) || App.services.api.typeFromStatus(response.status),
-        errorMessage: (parsed && (parsed.errorMessage || parsed.message)) || text || response.statusText
+        errorMessage: App.services.apiErrors.messageOf(parsed) || response.statusText,
+        requestId: (parsed && parsed.requestId) || response.headers.get('X-Request-Id'),
+        field: parsed && parsed.field,
+        messageKey: parsed && parsed.messageKey
       });
     }
     if (!text) return null;
@@ -225,6 +230,22 @@ window.DatabaseOps = (() => {
         console.error('database: could not read ' + name, e);
         return fallback;
       }
+    },
+
+    /**
+     * The sentence to show for a failed call. A refusal the platform answered with a catalog key is
+     * shown whole: a refused statement's sentence carries the driver's message, which echoes the
+     * statement - often longer than, or containing a '<' that, the shared gate refuses as a proxy's
+     * page. Anything else goes through that gate, and a fault shows the caller's own line.
+     *
+     * @param {*} e the failure
+     * @param {string} fallback the caller's translated line for a fault
+     */
+    failureMessage(e, fallback) {
+      const refused = e && (e.httpStatus === 400 || e.httpStatus === 409);
+      return refused && e.messageKey && e.errorMessage
+        ? e.errorMessage
+        : App.services.apiErrors.refusalMessageFor(e, fallback);
     },
   };
 })();

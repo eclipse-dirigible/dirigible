@@ -44,6 +44,8 @@ import jakarta.validation.Valid;
 @RolesAllowed({"ADMINISTRATOR", "OPERATOR"})
 public class DataAsyncExportEndpoint {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(DataAsyncExportEndpoint.class);
+
     private final DataAsyncExportService dataAsyncExportService;
 
 
@@ -94,7 +96,8 @@ public class DataAsyncExportEndpoint {
                                  .contentType(MediaType.APPLICATION_JSON)
                                  .body(GsonHelper.toJson(getDataAsyncExportService().get()));
         } catch (IOException e) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage());
+            LOGGER.error("Failed to list the exports", e);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
         }
     }
 
@@ -112,7 +115,8 @@ public class DataAsyncExportEndpoint {
             return ResponseEntity.noContent()
                                  .build();
         } catch (IOException e) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage());
+            LOGGER.error("Failed to delete an export", e);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
         }
     }
 
@@ -130,7 +134,8 @@ public class DataAsyncExportEndpoint {
             return ResponseEntity.noContent()
                                  .build();
         } catch (IOException e) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage());
+            LOGGER.error("Failed to delete the exports", e);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
         }
     }
 
