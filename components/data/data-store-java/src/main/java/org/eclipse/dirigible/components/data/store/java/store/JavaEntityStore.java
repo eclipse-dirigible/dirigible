@@ -36,6 +36,7 @@ import org.eclipse.dirigible.components.data.store.java.outbox.EventOutbox;
 import org.eclipse.dirigible.components.data.store.java.repository.Criteria;
 import org.eclipse.dirigible.components.data.store.java.repository.DerivedWrite;
 import org.eclipse.dirigible.components.data.store.java.repository.DomainEvent;
+import org.eclipse.dirigible.components.engine.bpm.flowable.service.RecordsUnitOfWork;
 import org.eclipse.dirigible.components.engine.numbering.WriteTransaction;
 import org.eclipse.dirigible.sdk.db.ConcurrentWriteException;
 import org.eclipse.dirigible.sdk.utils.Json;
@@ -74,7 +75,7 @@ import jakarta.persistence.PessimisticLockException;
  * whatever the entity it is given carries.
  */
 @Component
-public class JavaEntityStore implements WriteTransaction {
+public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(JavaEntityStore.class);
 
@@ -117,10 +118,15 @@ public class JavaEntityStore implements WriteTransaction {
      * so a rolled-back unit can leave a history row - an append-only record of an attempt, not business
      * state.
      *
+     * <p>
+     * A task completion runs the steps after the task in one such unit (#8962), so a step that refuses
+     * takes back the record writes of the steps before it.
+     *
      * @param <R> the block's result type
      * @param work the block to run
      * @return whatever the block returned
      */
+    @Override
     public <R> R inUnitOfWork(Supplier<R> work) {
         UnitOfWork joined = UNIT_OF_WORK.get();
         if (joined != null) {
