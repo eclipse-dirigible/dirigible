@@ -57,8 +57,9 @@ import jakarta.annotation.security.RolesAllowed;
  * A request the developer can correct is answered 400 with an {@code error} and its
  * {@code details}: the sentence of an {@link InvalidTableRowsRequestException}, or the message of
  * the database that refused the statement; a missing {@code data} or {@code primaryKey} names it in
- * {@code field}. Any other failure is the platform's own: it is logged and answered 500 without
- * text, since an exception's message may name a class or an internal detail (dirigible #9096).
+ * {@code field}. Any other failure is the platform's own: it is logged at ERROR and answered 500,
+ * with its message as the {@code details} the developer reads in the IDE - never the exception's
+ * class name (dirigible #9096).
  */
 @RestController
 @RequestMapping("/services/js/view-databases/js/databaseTable.js/{datasource}/{schema}/{table}")
@@ -200,20 +201,20 @@ class DatabaseTableRowsEndpoint {
     }
 
     private static ResponseEntity<Object> failed(String error, String datasource, String schema, String table, Exception cause) {
-        if (!(cause instanceof InvalidTableRowsRequestException) && !(cause instanceof SQLException)) {
+        boolean refused = cause instanceof InvalidTableRowsRequestException || cause instanceof SQLException;
+        if (refused) {
+            LOGGER.warn("{} of table [{}] in schema [{}] of data source [{}]", error, LogSanitizer.sanitize(table),
+                    LogSanitizer.sanitize(schema), LogSanitizer.sanitize(datasource), cause);
+        } else {
             LOGGER.error("{} of table [{}] in schema [{}] of data source [{}]", error, LogSanitizer.sanitize(table),
                     LogSanitizer.sanitize(schema), LogSanitizer.sanitize(datasource), cause);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                                 .build();
         }
-        LOGGER.warn("{} of table [{}] in schema [{}] of data source [{}]", error, LogSanitizer.sanitize(table),
-                LogSanitizer.sanitize(schema), LogSanitizer.sanitize(datasource), cause);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("error", error);
         if (cause.getMessage() != null) {
             body.put("details", cause.getMessage());
         }
-        return ResponseEntity.badRequest()
+        return ResponseEntity.status(refused ? HttpStatus.BAD_REQUEST : HttpStatus.INTERNAL_SERVER_ERROR)
                              .body(body);
     }
 }

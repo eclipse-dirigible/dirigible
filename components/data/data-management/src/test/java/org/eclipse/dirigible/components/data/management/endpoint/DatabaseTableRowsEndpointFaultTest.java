@@ -12,7 +12,7 @@ package org.eclipse.dirigible.components.data.management.endpoint;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.eclipse.dirigible.components.data.management.service.DatabaseTableRowsService;
@@ -30,8 +30,8 @@ import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * A failure of the platform itself is answered 500 without its text (#9096): an exception's message
- * may name a class or an internal detail, and only the log carries it.
+ * A failure of the platform itself is answered 500 (#9096), with its message for the developer who
+ * reads it in the IDE - and with nothing when it has none, never the exception's class name.
  */
 @WithMockUser(roles = {"ADMINISTRATOR"})
 @ExtendWith(SpringExtension.class)
@@ -54,11 +54,22 @@ class DatabaseTableRowsEndpointFaultTest {
     }
 
     @Test
-    void a_failure_of_the_platform_is_a_500_without_its_text() throws Exception {
-        when(rowsService.findAll(any(), any(), any())).thenThrow(new IllegalStateException("internal detail of com.example.Secret"));
+    void a_failure_of_the_platform_is_a_500_with_its_message() throws Exception {
+        when(rowsService.findAll(any(), any(), any())).thenThrow(new IllegalStateException("The connection was lost"));
 
         mockMvc.perform(get(URL, "AnyDB", "PUBLIC", "VA=="))
                .andExpect(status().isInternalServerError())
-               .andExpect(content().string(""));
+               .andExpect(jsonPath("$.error").value("Failed to fetch rows"))
+               .andExpect(jsonPath("$.details").value("The connection was lost"));
+    }
+
+    @Test
+    void a_failure_without_a_message_names_no_class() throws Exception {
+        when(rowsService.findAll(any(), any(), any())).thenThrow(new NullPointerException());
+
+        mockMvc.perform(get(URL, "AnyDB", "PUBLIC", "VA=="))
+               .andExpect(status().isInternalServerError())
+               .andExpect(jsonPath("$.error").value("Failed to fetch rows"))
+               .andExpect(jsonPath("$.details").doesNotExist());
     }
 }

@@ -124,13 +124,13 @@ resultView.controller('DatabaseResultController', ($scope, $http, Dialogs, Statu
     });
 
     /**
-     * The text for a failed call to the table rows endpoint. A 400 names what the developer can correct -
-     * the endpoint's error and, when the database refused the statement or the request named something
-     * that is not there, its details; any other failure carries no text, so the caller's own line stands.
+     * The text for a failed call to the table rows endpoint: its error and, when there is one, why - the
+     * database's refusal, something the request named that is not there, or the server's own failure.
+     * A response that is not the endpoint's (a proxy's page, a network error) keeps the caller's line.
      */
     function rowsFailure(response, fallback) {
-        const body = response?.status === 400 ? response.data : null;
-        if (!body?.error) return fallback;
+        const body = response?.data;
+        if (typeof body?.error !== 'string') return fallback;
         return body.details ? `${body.error}: ${body.details}` : body.error;
     }
 
