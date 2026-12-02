@@ -99,7 +99,7 @@ public class ConsumedAttributesAudit {
             "relationshipPartnerIdentityProperty", "relationshipPartner", "relationshipPersonal", "relationshipPersonalReadOnly",
             "widgetDependsOnHeaderEntity", "widgetDependsOnValueBy", "widgetDependsOnValueByHeaderEntity", "widgetLength",
             "widgetOptionsEntityPerspectiveName", "widgetOptionsFilterBy", "widgetOptionsFilterValue", "widgetOptionsFilterValueJs",
-            "visibleWhen", "fixedWhenReferencedMessage", "treeEdge", "treeEdgeMessage",
+            "visibleWhen", "fixedWhenReferencedMessage", "treeEdge", "treeEdgeMessage", "generateLineReleases",
             // Read by the intent generator of ANOTHER model, off this one's .model (#8243).
             "statusStages");
 

@@ -217,6 +217,14 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         glue.put("generateReopens", generates.stream()
                                              .filter(entry -> Boolean.TRUE.equals(entry.get("hasReopen")))
                                              .toList());
+        // The consumed-row subset (issue #8977): the delete rule that frees, or holds, the row a generated
+        // line carries. Emitted only when used, so every other intent's descriptor stays byte-identical.
+        List<Map<String, Object>> generateLineReleases = generates.stream()
+                                                                  .filter(entry -> entry.containsKey("itemLineRelease"))
+                                                                  .toList();
+        if (!generateLineReleases.isEmpty()) {
+            glue.put("generateLineReleases", generateLineReleases);
+        }
         glue.put("transitions", transitions);
         // The personal subset (issue #8406), filtered from the same descriptors so the owner's run and
         // the power one cannot disagree about the guards and the write: a transition opted into the
@@ -1566,6 +1574,9 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                                     + items.getFrom() + "], which belongs to model [" + g.getFromUses() + "]"));
                 }
                 e.put("itemBackLink", itemBackLink);
+                if (itemSource == null && items.hasBackLink()) {
+                    putLineRelease(e, items, byName.get(items.getFrom()));
+                }
             } else if (hasItemLines) {
                 // The synthetic lines write into the TARGET document's composition line-items child,
                 // resolved automatically (never named in the intent): same-model from this model,
@@ -1943,6 +1954,42 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                                                                           .map(String::valueOf)
                                                                           .toList())
                 : "");
+    }
+
+    /**
+     * What deleting a generated line does to the source row it carries (issue #8977): a row stays
+     * consumed only while a line carries it, so the line's delete applies the mark's own
+     * {@code whenTargetDeleted} to that one row - {@code nullify} frees it, {@code restrict} refuses
+     * the delete - as the document's delete applies it to all of its rows. The line names its row
+     * through the items map's copy of the row's key, which the parser requires beside
+     * {@code backLink:}. Put only where it applies, so every other descriptor stays as it was: a
+     * cascading or kept mark is left to the document's delete.
+     *
+     * @param e the glue entry being built
+     * @param items the create-from's items block, declaring {@code backLink:}
+     * @param itemSource the local entity the rows belong to
+     */
+    private static void putLineRelease(Map<String, Object> e, GeneratesItemsIntent items, EntityIntent itemSource) {
+        String rule = itemSource.getRelations()
+                                .stream()
+                                .filter(relation -> items.getBackLink()
+                                                         .equals(relation.getName()))
+                                .map(RelationIntent::getTargetDeleteRule)
+                                .findFirst()
+                                .orElse("keep");
+        String rowKey = IntentEntities.keyFieldName(itemSource);
+        String lineSource = items.getMap()
+                                 .entrySet()
+                                 .stream()
+                                 .filter(mapping -> rowKey.equals(IntentNaming.pascalCase(mapping.getValue())))
+                                 .map(mapping -> IntentNaming.pascalCase(mapping.getKey()))
+                                 .findFirst()
+                                 .orElse("");
+        if (lineSource.isEmpty() || !("nullify".equals(rule) || "restrict".equals(rule))) {
+            return;
+        }
+        e.put("itemLineSource", lineSource);
+        e.put("itemLineRelease", rule);
     }
 
     /**

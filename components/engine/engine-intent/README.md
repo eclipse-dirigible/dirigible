@@ -803,7 +803,7 @@ generates:
     when: "active == true"            # optional guard on the SOURCE's own values (forbidWhen grammar)
     whenMessage: "Activate the template first"   # the 409 a refused click receives
     sourceStatus: 3                   # optional completion hook: the SOURCE's EntityStatus after creation
-    sourceStatusOnRetire: 2           # optional INVERSE: where the SOURCE returns when the target is retired
+    sourceStatusOnRetire: 2           # optional INVERSE: where the SOURCE returns when the target is retired or deleted
 ```
 
 `items:` has two mutually-exclusive shapes. As an OBJECT (above) it MIRRORS each source child row
@@ -850,7 +850,7 @@ mints the target with nobody clicking; the `map:` entry copying the source's key
 source may be generated from again. `sourceStatusOnRetire:` is the INVERSE of the completion hook and
 what makes that reissue automatic: retiring the target returns the source to the named status - one
 targeted write carrying the source's `-transitioned` - so the ordinary trigger re-fires and mints the
-replacement. It fires only while the source still stands at `sourceStatus` and no target of it still
+replacement. Deleting the target returns it the same way, inside the delete's own transaction (#8977). It fires only while the source still stands at `sourceStatus` and no target of it still
 counts, so a redelivered retirement is a no-op. Without it, a source flipped by `sourceStatus:` can never re-qualify and only a shared
 `button: true` can reissue. It needs an `event:` to re-fire, `sourceStatus:` (a different
 status), a target whose nomenclature classifies a retiring stage, `mode: once`, and - when the
