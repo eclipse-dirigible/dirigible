@@ -6533,8 +6533,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 "a prompted create-from must accept the declared inputs in the posted body");
         assertTrue(promptedGenerate.contains("FieldRefusals.required(REFUSAL_CATALOG, \"Amount\""),
                 "a missing required prompt input must answer 400, naming the input, before anything is written");
-        assertTrue(promptedGenerate.contains("new java.math.BigDecimal(String.valueOf(raw))"),
-                "a decimal prompt input must convert to the generated entity's BigDecimal field");
+        assertTrue(promptedGenerate.contains("FieldValues.read(raw, java.math.BigDecimal.class, \"Amount\")"),
+                "a decimal prompt input must convert to the generated entity's BigDecimal field, refusing another type (#9009)");
         String promptedDescriptor = contentOf("add-voucher-line-generate-action.json");
         assertTrue(promptedDescriptor.contains("\"prompt\"") && promptedDescriptor.contains("\"promptEntity\": \"VoucherLine\""),
                 "the action descriptor must carry the prompt and the target entity for the dialog's metadata lookup");
