@@ -4603,27 +4603,28 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         }
         // One overdraw check per capacity-bearing roll-up (#7448): PledgePayment draws on its pledge's
         // total AND on its fund's budget, and the repository that used to carry a single guard - the
-        // first declaration to win - must now carry both, on the create and on the update path alike.
+        // first declaration to win - must now carry both, on the create and on the update path alike, and
+        // for the row a delete or a move takes out of its parent (#8965).
         String pledgePaymentRepository = contentOf("gen/emission/data/pledge/PledgePaymentRepository.java");
         assertTrue(pledgePaymentRepository.contains("PledgeEntity guardParent = new PledgeRepository().findById(entity.Pledge)"),
                 "the pledge capacity must be guarded: " + pledgePaymentRepository);
         assertTrue(pledgePaymentRepository.contains("PledgeFundEntity guardParent = new PledgeFundRepository().findById(entity.Fund)"),
                 "the fund capacity must be guarded alongside it - not dropped: " + pledgePaymentRepository);
-        assertEquals(2, countOf(pledgePaymentRepository, "throw org.eclipse.dirigible.sdk.db.RecordRefusals.capacityExceeded("),
-                "the pledge guard runs on create and on update: " + pledgePaymentRepository);
-        assertEquals(2,
+        assertEquals(3, countOf(pledgePaymentRepository, "throw org.eclipse.dirigible.sdk.db.RecordRefusals.capacityExceeded("),
+                "the pledge guard runs on create, on update and on a removal: " + pledgePaymentRepository);
+        assertEquals(3,
                 countOf(pledgePaymentRepository, ".checks.PledgePayment_rollupGuard_Fund_Budget\", \"This fund has only {remaining}"),
                 "so does the fund guard, refusing in the authored words (#7542) as a catalog entry (#8775): " + pledgePaymentRepository);
         // WHICH rows the fund's capacity counts (#7542): the filter narrows the re-sum, and the row being
         // written is tested the same way - a row the filter excludes changes no sum, so cancelling an
         // allocation is never refused by the ceiling the cancellation frees. The fit guard (#8096) projects
         // the fund's total over the same rows, so the filter appears once more per path for it.
-        assertEquals(2,
+        assertEquals(3,
                 countOf(pledgePaymentRepository, "guardRow : findAll(Criteria.create().eq(\"Fund\", entity.Fund).ne(\"Status\", 2))"),
                 "the fund re-sum must count only the rows the roll-up counts: " + pledgePaymentRepository);
         assertEquals(2, countOf(pledgePaymentRepository, "fitRow : findAll(Criteria.create().eq(\"Fund\", entity.Fund).ne(\"Status\", 2))"),
                 "the fund total's fit must be projected over the rows the roll-up counts (#8096): " + pledgePaymentRepository);
-        assertEquals(4, countOf(pledgePaymentRepository, "!(entity.Status != null && entity.Status.longValue() == 2L)"),
+        assertEquals(5, countOf(pledgePaymentRepository, "!(entity.Status != null && entity.Status.longValue() == 2L)"),
                 "a cancelled allocation must not be guarded at all - capacity and fit alike: " + pledgePaymentRepository);
         // ...and the asynchronous recompute reads the SAME clauses, which is what keeps the stored
         // balance and the enforced ceiling from disagreeing.

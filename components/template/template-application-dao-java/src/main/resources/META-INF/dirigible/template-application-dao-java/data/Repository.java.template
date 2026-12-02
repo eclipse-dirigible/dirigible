@@ -701,6 +701,16 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #set($hasCapacityGuards = true)
 #end
 #end
+## Whether a guard is asked for the group a row LEAVES (#8965) - see requireGuardsKeptWithout: the
+## capacity guards above, and every aggregate guard that blocks (task and reject never fail a write).
+#set($hasRemovalGuards = $hasCapacityGuards)
+#if($guardChecks && $guardChecks.size() > 0)
+#foreach($guard in $guardChecks)
+#if($guard.outcome != "task" && $guard.outcome != "reject")
+#set($hasRemovalGuards = true)
+#end
+#end
+#end
     @Override
     public ${name}Entity save(${name}Entity entity) {
 #if($hasSingleFlags || $documentItem || $hasGatedDuplicates || $hasCapacityGuards || $periodStatusProperty)
@@ -1062,6 +1072,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #rollupGuardCheck()
 #gatedRollupGuardCheck()
 #aggregateGuardCheck()
+#if($hasRemovalGuards && $groupingKeys && $groupingKeys.size() > 0)
+        // ...and the group a move takes the row out of (#8965), its parent locked after the new one.
+        requireGuardsKeptWithout(groupingPrevious, entity);
+#end
 #measuredBalances()
 #rollupFitCheck()
 #if($documentChecks && $documentChecks.size() > 0)
@@ -1161,6 +1175,103 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
         return updated;
     }
+#if($hasRemovalGuards)
+
+    /**
+     * Holds a stored ${name} that LEAVES a group to that group's guards (dirigible #8965) - by its
+     * delete, or by an update that moves it to another parent or key. save() and update() guard the
+     * group a row is written into, and that alone let a delete or a move do what they refuse: a receipt
+     * deleted after the stock it brought was issued, a receipt moved off a cash desk that had paid it
+     * out. Refused only when taking the row out moves the sum towards the breach - a negative amount out
+     * of an enforced capacity roll-up, a positive one out of an aggregate with a minimum - and the rows
+     * left behind breach it, so a removal that relieves a group already in breach goes through. A gated
+     * capacity guard ({@code guardAt}) holds its ceiling at its status only, and an aggregate guard whose
+     * outcome is task or reject never fails a write: neither is asked. Nor is anything asked while the
+     * record the group belongs to is itself being deleted - the whole group goes with it.
+     *
+     * @param entity the ${name} as stored; {@code null} asks nothing
+     * @param written the row as the update writes it, or {@code null} for a delete
+     */
+    private void requireGuardsKeptWithout(${name}Entity entity, ${name}Entity written) {
+        if (entity == null) {
+            return;
+        }
+#foreach($rollupGuard in $rollupGuards)
+#if($rollupGuard.capacityField && (!$rollupGuard.guardStatusProperty || $rollupGuard.guardStatusProperty == ""))
+#if($rollupGuard.parentGenFolder && $rollupGuard.parentGenFolder != "")
+#set($guardParentType = "gen.${rollupGuard.parentGenFolder}.data.${rollupGuard.parentPerspective}.${rollupGuard.parentEntity}")
+#else
+#set($guardParentType = "${rollupGuard.parentEntity}")
+#end
+        if (entity.${rollupGuard.fkProperty} != null && entity.${rollupGuard.ofField} != null && (written == null || !entity.${rollupGuard.fkProperty}.equals(written.${rollupGuard.fkProperty}))#if($rollupGuard.incomingMatch && $rollupGuard.incomingMatch != "") && ${rollupGuard.incomingMatch}#end) {
+            java.math.BigDecimal guardLeaving = #rollupDecimal($rollupGuard.ofFieldType "entity.${rollupGuard.ofField}");
+            if (guardLeaving.signum() < 0 && !isBeingDeleted(${guardParentType}Entity.class.getName(), entity.${rollupGuard.fkProperty})) {
+                // Locked from this read to the commit, as save() locks the parent a row is written into (#7827).
+                new ${guardParentType}Repository().lockForUpdate(entity.${rollupGuard.fkProperty});
+                ${guardParentType}Entity guardParent = new ${guardParentType}Repository().findById(entity.${rollupGuard.fkProperty});
+                if (guardParent != null && guardParent.${rollupGuard.capacityField} != null) {
+                    java.math.BigDecimal guardKept = java.math.BigDecimal.ZERO;
+                    for (${name}Entity guardRow : findAll(Criteria.create().eq("${rollupGuard.fkProperty}", entity.${rollupGuard.fkProperty})#if($rollupGuard.filterChain)${rollupGuard.filterChain}#end)) {
+                        if (guardRow.${rollupGuard.ofField} != null && !entity.${rollupGuard.childIdField}.equals(guardRow.${rollupGuard.childIdField})) {
+                            guardKept = guardKept.add(#rollupDecimal($rollupGuard.ofFieldType "guardRow.${rollupGuard.ofField}"));
+                        }
+                    }
+                    if (guardKept.compareTo(#rollupDecimal($rollupGuard.capacityFieldType "guardParent.${rollupGuard.capacityField}")) > 0) {
+                        // Refused as the update lowering the amount by as much is: the sum with the row, and what taking it out adds.
+                        java.math.BigDecimal guardConsumed = guardKept.add(guardLeaving);
+                        java.math.BigDecimal guardRequested = guardLeaving.negate();
+#if($rollupGuard.messageArgsJava)
+                        throw org.eclipse.dirigible.sdk.db.CheckMessages.fieldRefusal("${rollupGuard.ofField}", ${rollupGuard.messageArgsJava},
+                                "capacity", guardParent.${rollupGuard.capacityField}, "sum", guardConsumed, "requested", guardRequested,
+                                "remaining", #rollupDecimal($rollupGuard.capacityFieldType "guardParent.${rollupGuard.capacityField}").subtract(guardConsumed));
+#else
+#set($guardParentLabel = 'new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label("' + $rollupGuard.parentEntity + '", null)')
+#if($rollupGuard.parentLabelJava)#set($guardParentLabel = $rollupGuard.parentLabelJava)#end
+                        throw org.eclipse.dirigible.sdk.db.RecordRefusals.capacityExceeded(${catalogJava}, ${guardParentLabel},
+                                "${rollupGuard.ofField}", guardParent.${rollupGuard.capacityField}, guardConsumed, guardRequested);
+#end
+                    }
+                }
+            }
+        }
+#end
+#end
+#if($guardChecks && $guardChecks.size() > 0)
+#foreach($guard in $guardChecks)
+#if($guard.outcome != "task" && $guard.outcome != "reject")
+## A key that is a relation names the record its group belongs to; while that record is being deleted
+## the group goes with it.
+#set($guardAnchors = "")
+#foreach($k in $guard.keys)
+#foreach($property in $properties)
+#if($property.name == $k.key && $property.targetEntityClass)
+#set($guardAnchors = $guardAnchors + ' && !isBeingDeleted("' + $property.targetEntityClass + '", entity.' + $k.key + ')')
+#end
+#end
+#end
+#if($guard.enabledBy && $guard.enabledBy != "")
+        if ("true".equalsIgnoreCase(org.eclipse.dirigible.sdk.core.Configurations.get("${guard.enabledBy}", ""))) {
+#end
+        if (#foreach($k in $guard.keys)#if($foreach.first)entity.${k.key} != null#else && entity.${k.key} != null#end#end && (written == null#foreach($k in $guard.keys) || !java.util.Objects.equals(entity.${k.key}, written.${k.key})#end)
+                && entity.${guard.sumField} != null && entity.${guard.sumField}.signum() > 0${guardAnchors}) {
+            java.math.BigDecimal guardSum = java.math.BigDecimal.ZERO;
+            for (${name}Entity aggRow : findAll(Criteria.create()#foreach($k in $guard.keys).eq("${k.key}", entity.${k.key})#end)) {
+                if (aggRow.${guard.sumField} != null && !entity.${guard.pk}.equals(aggRow.${guard.pk})) {
+                    guardSum = guardSum.add(aggRow.${guard.sumField});
+                }
+            }
+            if (guardSum.compareTo(new java.math.BigDecimal("${guard.minimum}")) < 0) {
+                throw org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${guard.messageArgsJava});
+            }
+        }
+#if($guard.enabledBy && $guard.enabledBy != "")
+        }
+#end
+#end
+#end
+#end
+    }
+#end
 
     /**
      * Persists changes WITHOUT publishing the "-updated" event. Intended for system-managed
@@ -2932,6 +3043,21 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 
     @Override
     public void delete(${name}Entity entity) {
+#if($hasCapacityGuards)
+        // The re-check of the group the row leaves and the delete are ONE unit, the parent it leaves locked
+        // from the re-check's read to the commit, as save() locks the one a row enters (#7827, #8965).
+        org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+            requireGuardsKeptWithout(entity.${pkPropertyName} == null ? null : super.findById(entity.${pkPropertyName}), null);
+            deleteInUnit(entity);
+            return null;
+        });
+    }
+
+    private void deleteInUnit(${name}Entity entity) {
+#elseif($hasRemovalGuards)
+        // The group the row leaves keeps its guard (#8965) - unlocked, as save()'s aggregate guard is.
+        requireGuardsKeptWithout(entity.${pkPropertyName} == null ? null : super.findById(entity.${pkPropertyName}), null);
+#end
 #if($compositionChildren && $compositionChildren.size() > 0)
         // The record and the children it owns leave together or not at all: a repository call is
         // otherwise its own transaction, so a failure half-way through the cascade would commit some of
@@ -2979,6 +3105,19 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 
     @Override
     public void deleteById(Object id) {
+#if($hasCapacityGuards)
+        // One unit with the re-check of the group the row leaves - see delete(entity) (#8965).
+        org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+            requireGuardsKeptWithout(super.findById(id), null);
+            deleteByIdInUnit(id);
+            return null;
+        });
+    }
+
+    private void deleteByIdInUnit(Object id) {
+#elseif($hasRemovalGuards)
+        requireGuardsKeptWithout(super.findById(id), null);
+#end
 #if($compositionChildren && $compositionChildren.size() > 0)
         // One transaction for the record and the children it owns, the record locked and its references
         // counted before the children are touched - see delete(entity).
@@ -3133,18 +3272,22 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
 #end
 ## The rows are read again for the delete: a sibling child's own cascade may already have removed some.
+        // This ${name} counts as being deleted while they go, so a guard over a group it holds lets its
+        // rows go one by one (#8965).
+        whileDeleting(id, () -> {
 #foreach($owned in $compositionChildren)
 #if($owned.refuse != "true")
 #if($owned.deleteRefusals != "true")
-        gen.${javaGenFolderName}.data.${owned.javaChildPerspective}.${owned.childEntity}Repository ${owned.childEntity}Owner =
-                new gen.${javaGenFolderName}.data.${owned.javaChildPerspective}.${owned.childEntity}Repository();
+            gen.${javaGenFolderName}.data.${owned.javaChildPerspective}.${owned.childEntity}Repository ${owned.childEntity}Owner =
+                    new gen.${javaGenFolderName}.data.${owned.javaChildPerspective}.${owned.childEntity}Repository();
 #end
-        for (gen.${javaGenFolderName}.data.${owned.javaChildPerspective}.${owned.childEntity}Entity ${owned.childEntity}Row : ${owned.childEntity}Owner
-                .findAll(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().eq("${owned.fkProperty}", id))) {
-            ${owned.childEntity}Owner.delete(${owned.childEntity}Row);
-        }
+            for (gen.${javaGenFolderName}.data.${owned.javaChildPerspective}.${owned.childEntity}Entity ${owned.childEntity}Row : ${owned.childEntity}Owner
+                    .findAll(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().eq("${owned.fkProperty}", id))) {
+                ${owned.childEntity}Owner.delete(${owned.childEntity}Row);
+            }
 #end
 #end
+        });
     }
 #end
 #if($hasTreeEdges)
