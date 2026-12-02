@@ -32,6 +32,9 @@ import static org.eclipse.dirigible.components.ide.template.service.model.ModelV
  */
 final class ModelTranslations {
 
+    /** The suffix of an input control's error-message key ({@code t.<id>_error}). */
+    static final String ERROR_SUFFIX = "_error";
+
     /**
      * Not instantiable.
      */
@@ -468,6 +471,26 @@ final class ModelTranslations {
     }
 
     /**
+     * The key of an input control's own texts: its {@code id}, which the form builder requires of every
+     * input control (#8786). Its label is {@code t.<id>} and its error message {@code t.<id>_error}, so
+     * renaming the label keeps its translations and two fields with one label are translated apart.
+     * Every other element - a header, a paragraph, a button, an option of a select - is keyed by its
+     * text, and so is an input control without an id.
+     *
+     * @param element a form element
+     * @return the key, or {@code null} when the element is keyed by its text
+     */
+    static String inputControlKey(Map<String, Object> element) {
+        Object controlId = element.get("controlId");
+        Object id = element.get("id");
+        if (!(controlId instanceof String control) || !control.startsWith("input-") || id == null || id.toString()
+                                                                                                       .isBlank()) {
+            return null;
+        }
+        return translationId(id.toString());
+    }
+
+    /**
      * Collects every label and error message in a form model, replacing each with a reference to its
      * translation id. The model is annotated in place, so the rendered form points at the catalog.
      *
@@ -497,14 +520,16 @@ final class ModelTranslations {
         if (map == null) {
             return;
         }
+        String controlKey = inputControlKey(map);
         for (Map.Entry<String, Object> entry : new ArrayList<>(map.entrySet())) {
             String key = entry.getKey();
             Object value = entry.getValue();
             boolean translatable = "label".equals(key) || "errorMessage".equals(key);
             if (translatable && value != null && !"".equals(value)) {
-                String id = translationId(value.toString());
+                boolean error = "errorMessage".equals(key);
+                String id = controlKey == null ? translationId(value.toString()) : controlKey + (error ? ERROR_SUFFIX : "");
                 translations.put(id, value);
-                map.put("errorMessage".equals(key) ? "errorTranslation" : "translation", id);
+                map.put(error ? "errorTranslation" : "translation", id);
             } else if (!translatable && (value instanceof Map || value instanceof List)) {
                 collectFormTranslations(value, translations);
             }

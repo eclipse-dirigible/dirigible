@@ -6085,8 +6085,10 @@ class IntentEngineIT extends IntegrationTest {
         // The catalog the translate action emits, keyed by the form's own prefix: every label is in it.
         String catalog = contentOf("i18n/en-US/ApproveInvoice.form.json");
         assertTrue(catalog.contains("\"ApproveInvoice-form\""), "the catalog should be keyed by the form translation prefix");
-        assertTrue(catalog.contains("\"Number\": \"Number\"") && catalog.contains("\"Total\": \"Total\""),
-                "the field labels should land in the catalog, got: " + catalog);
+        // A field's label is keyed by the field's control id, so renaming it keeps its translation (#8786);
+        // a button and a status step stay keyed by their text.
+        assertTrue(catalog.contains("\"NumberId\": \"Number\"") && catalog.contains("\"TotalId\": \"Total\""),
+                "the field labels should land in the catalog under their control ids, got: " + catalog);
         assertTrue(catalog.contains("\"Approve\": \"Approve\"") && catalog.contains("\"Reject\": \"Reject\""),
                 "the action button captions should land in the catalog, got: " + catalog);
         assertTrue(catalog.contains("\"DRAFT\": \"DRAFT\"") && catalog.contains("\"APPROVED\": \"APPROVED\""),
@@ -6102,7 +6104,7 @@ class IntentEngineIT extends IntegrationTest {
                 "the form must bootstrap its catalog namespace - i18n.js reads it at load");
         String prefix = "T('" + PROJECT + ":ApproveInvoice-form.t.";
         assertTrue(index.contains("tracking-tight\" x-text=\"" + prefix), "the form title should resolve through the catalog");
-        assertTrue(index.contains("x-text=\"" + prefix + "Number', 'Number')\""), "a field label should resolve through the catalog");
+        assertTrue(index.contains("x-text=\"" + prefix + "NumberId', 'Number')\""), "a field label should resolve through the catalog");
         assertTrue(index.contains("x-text=\"" + prefix + "Approve', 'Approve')\""),
                 "an action button caption should resolve through the catalog");
         // A step is matched on its seed id - the record's status holds the id, its name is a variable of
