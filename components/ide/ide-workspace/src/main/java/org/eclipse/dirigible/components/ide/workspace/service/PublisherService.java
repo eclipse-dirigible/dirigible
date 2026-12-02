@@ -23,8 +23,10 @@ import org.springframework.stereotype.Service;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 /**
  * The Class PublisherService.
@@ -37,6 +39,25 @@ public class PublisherService implements ProjectPublisher {
 
     /** The folder a publish never copies, see {@code LocalRepositoryDao.copyFolder}. */
     private static final String GIT_FOLDER = ".git";
+
+    /** The path that names every project of a workspace. */
+    private static final String ALL_PROJECTS = "*";
+
+    /** Where a module jar keeps what it lays into the registry, see {@code ClasspathExpander}. */
+    private static final String CLASSPATH_REGISTRY = "META-INF/dirigible/";
+
+    /**
+     * The descriptor of a native app ({@code NativeApp.ARTEFACT_TYPE}), which runs in its project's
+     * registry folder.
+     */
+    private static final String NATIVE_APP_EXTENSION = ".nativeapp";
+
+    /**
+     * What the platform compiles beside a source in the registry, by extension: tsc's JavaScript and
+     * the wiki's HTML.
+     */
+    private static final Map<String, List<String>> COMPILED_FROM = Map.of(".js", List.of(".ts", ".tsx"), ".mjs", List.of(".mts"), ".cjs",
+            List.of(".cts"), ".html", List.of(".md", ".markdown", ".confluence"));
 
     /** The Constant logger. */
     private static final Logger logger = LoggerFactory.getLogger(PublisherService.class);
@@ -228,19 +249,66 @@ public class PublisherService implements ProjectPublisher {
         collectFiles(projectLocation, new RepositoryPath(projectLocation, projectScope).toString(), published);
 
         Set<String> recorded = publishedFiles.read(project);
+        boolean complete = recorded != null;
+        if (!complete) {
+            recorded = filesPublishedWithoutARecord(project);
+        }
         Set<String> retained = new TreeSet<>();
         for (String file : recorded) {
             if (!isWithin(file, projectScope)) {
                 retained.add(file);
             } else if (!published.contains(file)) {
                 String targetLocation = new RepositoryPath(IRepositoryStructure.PATH_REGISTRY_PUBLIC, project, file).toString();
-                logger.info("Unpublishing [{}]: it was deleted from the workspace since the last publish of project [{}]", targetLocation,
-                        project);
+                if (complete) {
+                    logger.info("Unpublishing [{}]: it was deleted from the workspace since the last publish of project [{}]",
+                            targetLocation, project);
+                } else {
+                    logger.warn("Unpublishing [{}]: workspace project [{}] does not have it, and has no complete record of what its"
+                            + " publishes before this release copied", targetLocation, project);
+                }
                 doUnpublishResource(targetLocation);
             }
         }
         retained.addAll(published);
         publishedFiles.write(project, retained);
+    }
+
+    /**
+     * What the earlier publishes of a project without a complete record copied, as near as the registry
+     * tells: the files of its registry folder, except what the platform writes there itself - the
+     * output compiled beside a source, {@code node_modules}, what a module on the classpath ships for
+     * the project, and the whole folder of a native app, which is the app's working directory. A
+     * publish before 15.5 recorded nothing, and one from 15.5 to 16.0 recorded only what the workspace
+     * still had (#8966). Nothing tells where the rest came from, so a file an application or a module
+     * jar wrote into a registry folder of the same name is taken for a published one - once, as the
+     * publish then writes a complete record.
+     *
+     * @param project the project
+     * @return the paths relative to the project root
+     */
+    private Set<String> filesPublishedWithoutARecord(String project) {
+        String registryLocation = new RepositoryPath(IRepositoryStructure.PATH_REGISTRY_PUBLIC, project).toString();
+        Set<String> registry = new TreeSet<>();
+        collectFiles(registryLocation, registryLocation, registry);
+        if (registry.stream()
+                    .anyMatch(file -> file.endsWith(NATIVE_APP_EXTENSION))) {
+            return new TreeSet<>();
+        }
+        return registry.stream()
+                       .filter(file -> !isWrittenByThePlatform(project, file, registry))
+                       .collect(Collectors.toCollection(TreeSet::new));
+    }
+
+    private static boolean isWrittenByThePlatform(String project, String file, Set<String> registry) {
+        int extension = file.lastIndexOf('.');
+        boolean compiled = extension > 0 && COMPILED_FROM.getOrDefault(file.substring(extension), List.of())
+                                                         .stream()
+                                                         .anyMatch(source -> registry.contains(file.substring(0, extension) + source));
+        if (compiled || (IRepositoryStructure.SEPARATOR + file).contains("/node_modules/")) {
+            return true;
+        }
+        return PublisherService.class.getClassLoader()
+                                     .getResource(CLASSPATH_REGISTRY + project + IRepositoryStructure.SEPARATOR + file) != null;
     }
 
     private void collectFiles(String projectLocation, String location, Set<String> files) {
@@ -306,6 +374,42 @@ public class PublisherService implements ProjectPublisher {
     }
 
     /**
+     * Unpublishes a path of a workspace of the user, or with {@code *} each published project of the
+     * workspace - the counterpart of publishing {@code *}. A project of another workspace is
+     * unpublished only when one of this workspace has its name, as they share the registry folder.
+     *
+     * @param user the user
+     * @param workspace the workspace
+     * @param path the path, its project first, or {@code *}
+     */
+    public void unpublish(String user, String workspace, String path) {
+        if (!ALL_PROJECTS.equals(WorkspacePaths.relative(path))) {
+            unpublish(path);
+            return;
+        }
+        String workspaceLocation = generateWorkspacePath(user, WorkspacePaths.name("Workspace", workspace), null, null).toString();
+        for (String project : getRepository().getCollection(workspaceLocation)
+                                             .getCollectionsNames()) {
+            if (isPublished(project)) {
+                unpublish(project);
+            }
+        }
+    }
+
+    /**
+     * Tells whether a workspace project of that name is published: publishing is enabled and the
+     * registry has the project's folder - shared by every workspace's project of the name.
+     *
+     * @param project the project
+     * @return true when published
+     */
+    public boolean isPublished(String project) {
+        return !Boolean.parseBoolean(Configuration.get(DIRIGIBLE_PUBLISH_DISABLED, Boolean.FALSE.toString()))
+                && getRepository().hasCollection(
+                        new RepositoryPath(IRepositoryStructure.PATH_REGISTRY_PUBLIC, WorkspacePaths.name("Project", project)).toString());
+    }
+
+    /**
      * Drops the unpublished files from their project's record, so a later publish does not unpublish
      * them a second time.
      *
@@ -318,8 +422,13 @@ public class PublisherService implements ProjectPublisher {
         }
         String project = segments[0];
         String projectScope = String.join(IRepositoryStructure.SEPARATOR, Arrays.copyOfRange(segments, 1, segments.length));
+        Set<String> recorded = publishedFiles.read(project);
+        if (recorded == null && !projectScope.isEmpty()) {
+            // the next publish still takes the registry folder for the record
+            return;
+        }
         Set<String> retained = new TreeSet<>();
-        for (String file : publishedFiles.read(project)) {
+        for (String file : recorded == null ? Set.<String>of() : recorded) {
             if (!isWithin(file, projectScope)) {
                 retained.add(file);
             }
