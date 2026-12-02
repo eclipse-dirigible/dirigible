@@ -14,6 +14,7 @@ import static java.text.MessageFormat.format;
 import java.net.URISyntaxException;
 
 import org.eclipse.dirigible.commons.config.Configuration;
+import org.eclipse.dirigible.components.api.security.UserFacade;
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
 import org.eclipse.dirigible.components.ide.workspace.service.PublisherService;
 import org.eclipse.dirigible.components.ide.workspace.service.WorkspaceService;
@@ -84,7 +85,7 @@ public class PublisherEndpoint {
      * Unpublish.
      *
      * @param workspace the workspace
-     * @param path the path
+     * @param path the path, or {@code /*} for every project of the workspace
      * @return the response
      * @throws URISyntaxException the URI syntax exception
      */
@@ -102,7 +103,7 @@ public class PublisherEndpoint {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, error);
         }
 
-        publisherService.unpublish(path);
+        publisherService.unpublish(UserFacade.getName(), workspace, path);
 
         return ResponseEntity.ok()
                              .build();

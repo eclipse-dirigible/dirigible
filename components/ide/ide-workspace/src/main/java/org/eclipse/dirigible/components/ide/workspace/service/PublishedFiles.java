@@ -29,6 +29,10 @@ import org.eclipse.dirigible.repository.api.IResource;
  * file the application writes at runtime. This record can: a file it lists that the workspace no
  * longer has was put there by an earlier publish and is unpublished by the next one. It is kept
  * outside {@code /registry/public}, where no synchronizer, web endpoint or registry view reads it.
+ * <p>
+ * A record starts with {@code HEADER}. One without it was written by 15.5 to 16.0, which recorded
+ * only what the workspace had at that publish and so misses the files deleted before 15.5 - the
+ * same as no record at all (#8966).
  */
 final class PublishedFiles {
 
@@ -36,6 +40,9 @@ final class PublishedFiles {
     static final String RECORDS_LOCATION = IRepositoryStructure.PATH_REGISTRY + IRepositoryStructure.SEPARATOR + ".published";
 
     private static final String LINE_SEPARATOR = "\n";
+
+    /** The first line of a record that lists every file: never a recorded path, which is relative. */
+    private static final String HEADER = "/publish-record 2";
 
     private final IRepository repository;
 
@@ -47,21 +54,26 @@ final class PublishedFiles {
      * Reads the files the earlier publishes of the project copied.
      *
      * @param project the project
-     * @return the paths relative to the project root, empty when the project has no record
+     * @return the paths relative to the project root, {@code null} when the project has no record that
+     *         lists every file its publishes copied
      */
     Set<String> read(String project) {
         IResource record = repository.getResource(recordLocation(project));
         if (!record.exists()) {
-            return new TreeSet<>();
+            return null;
         }
-        String content = new String(record.getContent(), StandardCharsets.UTF_8);
-        return Arrays.stream(content.split(LINE_SEPARATOR))
+        String[] lines = new String(record.getContent(), StandardCharsets.UTF_8).split(LINE_SEPARATOR);
+        if (!HEADER.equals(lines[0])) {
+            return null;
+        }
+        return Arrays.stream(lines, 1, lines.length)
                      .filter(line -> !line.isBlank())
                      .collect(Collectors.toCollection(TreeSet::new));
     }
 
     /**
-     * Replaces the record of the project, or removes it when no file is left.
+     * Replaces the record of the project. An empty record is kept: it tells a project that has nothing
+     * published apart from one that never had a record.
      *
      * @param project the project
      * @param files the paths relative to the project root
@@ -69,14 +81,7 @@ final class PublishedFiles {
     void write(String project, Set<String> files) {
         String location = recordLocation(project);
         IResource record = repository.getResource(location);
-        if (files.isEmpty()) {
-            if (record.exists()) {
-                record.delete();
-            }
-            return;
-        }
-        byte[] content = String.join(LINE_SEPARATOR, new TreeSet<>(files))
-                               .getBytes(StandardCharsets.UTF_8);
+        byte[] content = (HEADER + LINE_SEPARATOR + String.join(LINE_SEPARATOR, new TreeSet<>(files))).getBytes(StandardCharsets.UTF_8);
         if (record.exists()) {
             record.setContent(content);
         } else {

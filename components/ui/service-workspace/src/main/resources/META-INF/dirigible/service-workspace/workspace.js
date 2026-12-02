@@ -278,10 +278,11 @@ angular.module('WorkspaceService', []).provider('WorkspaceService', function Wor
          * Deletes a project inside a workspace.
          * @param {string} workspace - Workspace name.
          * @param {string} projectName - Project name.
+         * @param {boolean} [unpublish] - Whether to unpublish it too; the server refuses to delete a published project without it.
          */
-        const deleteProject = function (workspace, projectName) {
+        const deleteProject = function (workspace, projectName, unpublish) {
             const url = UriBuilder().path(this.workspacesServiceUrl.split('/')).path(workspace).path(projectName).build();
-            return $http.delete(url, { headers: { 'Dirigible-Editor': 'Workspace' } });
+            return $http.delete(url, { params: { unpublish: unpublish }, headers: { 'Dirigible-Editor': 'Workspace' } });
         }.bind(this);
 
         /**
