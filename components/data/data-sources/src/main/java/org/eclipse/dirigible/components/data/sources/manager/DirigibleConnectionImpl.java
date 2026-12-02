@@ -12,6 +12,8 @@ package org.eclipse.dirigible.components.data.sources.manager;
 import com.zaxxer.hikari.pool.LeakedConnectionsDoctor;
 import org.eclipse.dirigible.components.database.DatabaseSystem;
 import org.eclipse.dirigible.components.database.DirigibleConnection;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.sql.*;
 import java.util.Map;
@@ -20,9 +22,16 @@ import java.util.concurrent.Executor;
 
 class DirigibleConnectionImpl implements DirigibleConnection {
 
+    private static final Logger logger = LoggerFactory.getLogger(DirigibleConnectionImpl.class);
+
     private final String dataSourceName;
     private final Connection connection;
     private final DatabaseSystem databaseSystem;
+
+    /**
+     * The schema the connection was in before this borrower first switched it; null when not switched.
+     */
+    private String schemaToRestore;
 
     DirigibleConnectionImpl(String dataSourceName, Connection connection, DatabaseSystem databaseSystem) {
         this.dataSourceName = dataSourceName;
@@ -72,6 +81,7 @@ class DirigibleConnectionImpl implements DirigibleConnection {
 
     @Override
     public void close() throws SQLException {
+        restoreSchema();
         connection.close();
         LeakedConnectionsDoctor.unregisterConnection(connection);
     }
@@ -275,7 +285,34 @@ class DirigibleConnectionImpl implements DirigibleConnection {
 
     @Override
     public void setSchema(String schema) throws SQLException {
+        if (schemaToRestore == null) {
+            schemaToRestore = connection.getSchema();
+        }
         connection.setSchema(schema);
+    }
+
+    /**
+     * Puts the connection back in the schema it was borrowed in. The pool resets a switched schema only
+     * when one is configured for it, which the default data source has not, so without this the next
+     * borrower - a synchronizer, a generated repository, the event outbox - runs its unqualified SQL in
+     * whatever schema a .csvim import or a script switched to (#8960). Pending work is rolled back
+     * first, as the pool does on return anyway, so that rollback cannot undo the restore where a schema
+     * switch is transactional (PostgreSQL).
+     */
+    private void restoreSchema() {
+        if (schemaToRestore == null) {
+            return;
+        }
+        try {
+            if (!connection.getAutoCommit()) {
+                connection.rollback();
+            }
+            connection.setSchema(schemaToRestore);
+        } catch (SQLException e) {
+            logger.warn("Failed to restore schema [{}] on a connection of data source [{}]", schemaToRestore, dataSourceName, e);
+        } finally {
+            schemaToRestore = null;
+        }
     }
 
     @Override
