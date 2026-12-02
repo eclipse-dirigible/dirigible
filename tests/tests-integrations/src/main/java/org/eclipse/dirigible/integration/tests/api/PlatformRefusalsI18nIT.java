@@ -10,7 +10,9 @@
 package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.containsStringIgnoringCase;
 import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.startsWith;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -23,6 +25,7 @@ import org.eclipse.dirigible.tests.base.IntegrationTest;
 import org.eclipse.dirigible.tests.framework.restassured.RestAssuredExecutor;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
 import org.springframework.test.annotation.DirtiesContext;
 
 import io.restassured.http.ContentType;
@@ -133,5 +136,27 @@ class PlatformRefusalsI18nIT extends IntegrationTest {
                                                      .statusCode(204),
                     TIMEOUT_SECONDS);
         }
+    }
+
+    /**
+     * A statement the database refuses in the Database shell's SQL console is the person's input
+     * refused, with the driver's own message as the reason - which stays untranslated.
+     */
+    @Test
+    void aStatementTheDatabaseRefusesIsRefusedInBulgarian() {
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", BG)
+                                                 .contentType(MediaType.TEXT_PLAIN_VALUE)
+                                                 .accept(MediaType.APPLICATION_JSON_VALUE)
+                                                 .body("SELECT * FROM PLATFORM_REFUSALS_IT_NO_SUCH_TABLE")
+                                                 .when()
+                                                 .post("/services/data/DefaultDB/query")
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("message", startsWith("Заявката не беше изпълнена: "))
+                                                 .body("messageKey", equalTo("application-core:refusals.dataManagement.statementFailed"))
+                                                 .body("messageParams.reason",
+                                                         containsStringIgnoringCase("PLATFORM_REFUSALS_IT_NO_SUCH_TABLE"))
+                                                 .body("error", equalTo("Bad Request")),
+                TIMEOUT_SECONDS);
     }
 }

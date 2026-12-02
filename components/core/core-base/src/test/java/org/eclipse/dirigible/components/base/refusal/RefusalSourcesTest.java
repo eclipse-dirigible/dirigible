@@ -47,13 +47,14 @@ class RefusalSourcesTest {
      * The modules whose refusals a person reads were moved to the catalog - each module's own issue of
      * #8856 adds it here.
      */
-    private static final List<String> MIGRATED_MODULES = List.of("engine/engine-java", "engine/engine-cms");
+    private static final List<String> MIGRATED_MODULES = List.of("engine/engine-java", "engine/engine-cms", "data/data-import",
+            "data/data-export", "data/data-management", "data/data-migrations");
 
     /** Files still answering literals, each with the issue that migrates them. */
     private static final Map<String, String> PENDING = Map.of(
             // the SDK's refusals of a generated application: their message IS the sentence the SDK
             // resolved from the catalog (#7611, #8775), not a fault's text
-            "ControllerInvoker.java", "SDK refusals", "ProcessTriggerRestartEndpoint.java", "#9061");
+            "ControllerInvoker.java", "SDK refusals");
 
     private static final String CATALOG =
             "components/resources/application-core/src/main/resources/META-INF/dirigible/application-core/i18n/";

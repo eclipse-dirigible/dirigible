@@ -70,7 +70,7 @@ class ReportMeasureLabelHarmoniaIT extends UserInterfaceIntegrationTest {
                 source: OrderLine
                 dimensions: [product.name]
                 measures: [{ of: "count(*)", label: Lines }, "sum(quantity)"]
-                widget: { kind: list, limit: 5 }
+                widget: { kind: list, limit: 5, section: Sales }
             seeds:
               - name: products
                 entity: Product

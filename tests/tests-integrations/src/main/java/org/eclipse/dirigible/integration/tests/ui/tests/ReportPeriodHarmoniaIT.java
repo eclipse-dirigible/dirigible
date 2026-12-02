@@ -73,7 +73,7 @@ class ReportPeriodHarmoniaIT extends UserInterfaceIntegrationTest {
                 source: OrderLine
                 dimensions: [product.name]
                 measures: ["sum(quantity)"]
-                widget: { kind: list, limit: 5 }
+                widget: { kind: list, limit: 5, section: Sales }
                 period: { target: orderedOn, default: last30Days, presets: [last30Days, previousMonth, yearToDate] }
             seeds:
               - name: products
