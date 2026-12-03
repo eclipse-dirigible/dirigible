@@ -107,6 +107,8 @@ importView.controller('ImportViewController', ($scope, $window, ViewParameters, 
                 item.url = UriBuilder().path(zipImportUrl.split('/')).path($scope.uploadPath.split('/')).build();
             }
         }
+        // The IDE is English only (#8793), as every $http request of it (baseHttpInterceptor, #9121)
+        item.headers['Accept-Language'] = 'en-US';
     };
 
     $scope.uploader.onCompleteAll = () => {
