@@ -36,6 +36,7 @@ import org.eclipse.dirigible.components.data.store.java.outbox.EventOutbox;
 import org.eclipse.dirigible.components.data.store.java.repository.Criteria;
 import org.eclipse.dirigible.components.data.store.java.repository.DerivedWrite;
 import org.eclipse.dirigible.components.data.store.java.repository.DomainEvent;
+import org.eclipse.dirigible.components.engine.bpm.flowable.service.RecordsUnitOfWork;
 import org.eclipse.dirigible.components.engine.numbering.WriteTransaction;
 import org.eclipse.dirigible.sdk.db.ConcurrentWriteException;
 import org.eclipse.dirigible.sdk.utils.Json;
@@ -48,6 +49,8 @@ import org.hibernate.engine.spi.PersistenceContext;
 import org.hibernate.engine.spi.SharedSessionContractImplementor;
 import org.hibernate.query.MutationQuery;
 import org.hibernate.query.Query;
+import org.hibernate.resource.jdbc.spi.PhysicalJdbcTransaction;
+import org.hibernate.resource.transaction.spi.TransactionStatus;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -74,7 +77,7 @@ import jakarta.persistence.PessimisticLockException;
  * whatever the entity it is given carries.
  */
 @Component
-public class JavaEntityStore implements WriteTransaction {
+public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(JavaEntityStore.class);
 
@@ -117,10 +120,15 @@ public class JavaEntityStore implements WriteTransaction {
      * so a rolled-back unit can leave a history row - an append-only record of an attempt, not business
      * state.
      *
+     * <p>
+     * A task completion runs the steps after the task in one such unit (#8962), so a step that refuses
+     * takes back the record writes of the steps before it.
+     *
      * @param <R> the block's result type
      * @param work the block to run
      * @return whatever the block returned
      */
+    @Override
     public <R> R inUnitOfWork(Supplier<R> work) {
         UnitOfWork joined = UNIT_OF_WORK.get();
         if (joined != null) {
@@ -133,6 +141,7 @@ public class JavaEntityStore implements WriteTransaction {
             R result;
             try {
                 result = work.get();
+                requireNoSwallowedFailure(unit.transaction);
                 unit.transaction.commit();
             } catch (Throwable ex) {
                 // Throwable, not RuntimeException: an Error — an assertion, a StackOverflow from a
@@ -162,7 +171,9 @@ public class JavaEntityStore implements WriteTransaction {
      * The block's failure is rethrown for the caller to decide on; one that catches it and goes on (a
      * scheduled generation leaving out a child the target refused) keeps the rest of the unit. The
      * session's cache is cleared with the rollback, so no row the block wrote - or a parent total it
-     * moved - is read back from memory afterwards.
+     * moved - is read back from memory afterwards. The block's writes are sent to the database before
+     * it ends, so a statement the database refuses fails inside the block, where its savepoint takes it
+     * back - and with it the mark a failed statement leaves on the transaction (#8962).
      *
      * <p>
      * Outside a unit of work this is {@link #inUnitOfWork}. A database without savepoints cannot take
@@ -174,6 +185,7 @@ public class JavaEntityStore implements WriteTransaction {
      * @param work the block to run
      * @return whatever the block returned
      */
+    @Override
     public <R> R inNestedUnitOfWork(Supplier<R> work) {
         UnitOfWork unit = UNIT_OF_WORK.get();
         if (unit == null) {
@@ -186,8 +198,11 @@ public class JavaEntityStore implements WriteTransaction {
                                                                                    .supportsSavepoints() ? connection.setSavepoint()
                                                                                            : null);
         int recorded = unit.events.size();
+        boolean markedBefore = unit.transaction.getRollbackOnly();
         try {
-            return work.get();
+            R result = work.get();
+            unit.session.flush();
+            return result;
         } catch (Throwable ex) {
             if (savepoint == null) {
                 throw new IllegalStateException("The database does not support savepoints, so a failed nested unit of work cannot be"
@@ -205,7 +220,44 @@ public class JavaEntityStore implements WriteTransaction {
             unit.session.clear();
             unit.events.subList(recorded, unit.events.size())
                        .clear();
+            if (!markedBefore) {
+                clearRollbackOnly(unit.session);
+            }
             throw ex;
+        }
+    }
+
+    /**
+     * Refuses to commit a unit whose transaction Hibernate marked for rollback (#8962). A statement
+     * inside it failed - a constraint, a value too long - and the failure was caught on its way out of
+     * the block, so its commit would quietly roll every write of the unit back while the caller takes
+     * it for done. The unit rolls back with this failure instead. A nested unit whose block failed
+     * takes the statement back on its savepoint and clears the mark, so its enclosing unit still
+     * commits.
+     */
+    private static void requireNoSwallowedFailure(Transaction transaction) {
+        if (transaction.getRollbackOnly()) {
+            throw new IllegalStateException(
+                    "A statement of this unit of work failed and the failure was caught inside it - the unit is rolled back, nothing was saved");
+        }
+    }
+
+    /**
+     * Clears the rollback mark Hibernate sets on the transaction when a statement fails (#8962). Called
+     * once a nested unit's savepoint has taken the failed statement back - on PostgreSQL that also ends
+     * the aborted state the failure left the transaction in - so the transaction is sound again; with
+     * the mark kept, the enclosing unit could not commit. Hibernate has no call that clears the mark,
+     * and beginning the JDBC transaction again is what resets it: the connection is already out of
+     * auto-commit, so nothing happens on it.
+     */
+    private static void clearRollbackOnly(Session session) {
+        // ponytail: internal Hibernate SPI (begin() resets the status); re-check it on a Hibernate upgrade.
+        PhysicalJdbcTransaction transaction = session.unwrap(SharedSessionContractImplementor.class)
+                                                     .getJdbcCoordinator()
+                                                     .getLogicalConnection()
+                                                     .getPhysicalJdbcTransaction();
+        if (transaction.getStatus() == TransactionStatus.MARKED_ROLLBACK) {
+            transaction.begin();
         }
     }
 
@@ -337,6 +389,7 @@ public class JavaEntityStore implements WriteTransaction {
      *
      * @return {@code true} while a unit of work is open on this thread
      */
+    @Override
     public boolean isInUnitOfWork() {
         return UNIT_OF_WORK.get() != null;
     }

@@ -47,13 +47,21 @@ class RefusalSourcesTest {
      * The modules whose refusals a person reads were moved to the catalog - each module's own issue of
      * #8856 adds it here.
      */
-    private static final List<String> MIGRATED_MODULES = List.of("engine/engine-java");
+    private static final List<String> MIGRATED_MODULES = List.of("engine/engine-java", "engine/engine-cms", "data/data-import",
+            "data/data-export", "data/data-management", "data/data-migrations");
+
+    /**
+     * The modules of a staff shell, whose 500s carry the failure's message for the staff to
+     * troubleshoot from (#9124) - a refusal there still comes from the catalog.
+     */
+    private static final List<String> STAFF_MODULES =
+            List.of("data/data-import", "data/data-export", "data/data-management", "data/data-migrations");
 
     /** Files still answering literals, each with the issue that migrates them. */
     private static final Map<String, String> PENDING = Map.of(
             // the SDK's refusals of a generated application: their message IS the sentence the SDK
             // resolved from the catalog (#7611, #8775), not a fault's text
-            "ControllerInvoker.java", "SDK refusals", "ProcessTriggerRestartEndpoint.java", "#9061");
+            "ControllerInvoker.java", "SDK refusals");
 
     private static final String CATALOG =
             "components/resources/application-core/src/main/resources/META-INF/dirigible/application-core/i18n/";
@@ -120,7 +128,8 @@ class RefusalSourcesTest {
                     String reason = parts.length > 1 ? parts[1].trim() : "";
                     boolean refusalStatus = parts[0].contains("BAD_REQUEST") || parts[0].contains("CONFLICT");
                     boolean literal = reason.startsWith("\"") || reason.contains("+ \"");
-                    if (refusalStatus && literal || arguments.contains("getMessage()")) {
+                    boolean staffFailure = STAFF_MODULES.contains(module) && parts[0].contains("INTERNAL_SERVER_ERROR");
+                    if (refusalStatus && literal || arguments.contains("getMessage()") && !staffFailure) {
                         problems.add(
                                 root.relativize(source) + ":" + line(content, matcher.start()) + " " + arguments.replaceAll("\\s+", " "));
                     }
@@ -128,7 +137,8 @@ class RefusalSourcesTest {
             }
         }
         assertEquals(List.of(), problems,
-                "a refusal a person reads is a Refusal with a catalog key, and an exception's text never reaches the body (#8856)");
+                "a refusal a person reads is a Refusal with a catalog key, and an exception's text reaches the body only in a staff"
+                        + " module's 500 (#8856, #9124)");
     }
 
     /** Every refusal key the sources name, with the English text the code passes. */

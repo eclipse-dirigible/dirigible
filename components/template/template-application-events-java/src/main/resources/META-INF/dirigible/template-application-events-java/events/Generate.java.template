@@ -700,7 +700,8 @@ public class ${className}Generate {
             // property has exactly one writer). The required ones without a source default were already
             // checked in run(), which is this method's only caller - a prompted create-from cannot be
             // event-driven, there being nobody to answer. An absent optional input with no default leaves
-            // the target's own default in place.
+            // the target's own default in place. An answer that is not of its field's type is that field's
+            // 400 (#9009).
     #foreach($p in $promptFields)
             {
                 Object raw = values == null ? null : values.get("${p.prop}");

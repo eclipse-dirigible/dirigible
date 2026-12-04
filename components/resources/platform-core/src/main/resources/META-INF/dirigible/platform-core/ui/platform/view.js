@@ -20,6 +20,8 @@ if (typeof viewData === 'undefined' && typeof perspectiveData === 'undefined' &&
                 if (config.disableInterceptors) return config;
                 config.headers['X-Requested-With'] = 'Fetch';
                 config.headers['X-CSRF-Token'] = csrfToken ? csrfToken : 'Fetch';
+                // The IDE is English only (#8793): a refusal from the platform catalog must not answer in the browser's language (#9121)
+                config.headers['Accept-Language'] = 'en-US';
                 return config;
             },
             response: (response) => {

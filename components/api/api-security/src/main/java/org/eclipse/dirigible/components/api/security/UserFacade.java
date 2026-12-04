@@ -440,7 +440,8 @@ public class UserFacade {
      * service task minting a document snapshot, a mail listener attaching a rendered PDF): they know
      * the language the artefact must be produced in and set it here so the multilingual overlay
      * resolves data in that same language. The caller MUST clear it in a finally via
-     * {@link #clearLanguage()}, so pooled worker threads never leak it.
+     * {@link #clearLanguage()}, so pooled worker threads never leak it; within an HTTP request the
+     * platform also clears it when the request ends (#9043).
      *
      * @param language the language to bind (a null or blank value leaves the override unset)
      */

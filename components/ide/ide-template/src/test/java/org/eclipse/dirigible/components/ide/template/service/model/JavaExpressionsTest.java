@@ -124,6 +124,23 @@ class JavaExpressionsTest {
         assertEquals("String.valueOf(raw)", JavaExpressions.expression(reading("convert", "type", "string")));
     }
 
+    /**
+     * dirigible #9009: a prompt's answer is read through the SDK, which refuses one of another type.
+     */
+    @Test
+    void rendersAPromptAnswerReadAsItsFieldsType() {
+        assertEquals("org.eclipse.dirigible.sdk.db.FieldValues.read(raw, Integer.class, \"ReplacedBy\")",
+                JavaExpressions.answer(reading("convert", "type", "relation"), "ReplacedBy"));
+        assertEquals("org.eclipse.dirigible.sdk.db.FieldValues.read(raw, java.math.BigDecimal.class, \"Amount\")",
+                JavaExpressions.answer(reading("convert", "type", "decimal"), "Amount"));
+        assertEquals("org.eclipse.dirigible.sdk.db.FieldValues.read(raw, java.time.LocalDate.class, \"DueDate\")",
+                JavaExpressions.answer(reading("convert", "type", "date"), "DueDate"));
+        assertEquals("org.eclipse.dirigible.sdk.db.FieldValues.read(raw, String.class, \"Week\")",
+                JavaExpressions.answer(reading("convert", "type", "week"), "Week"));
+        // A .glue written before readings carries its expression, which is kept.
+        assertNull(JavaExpressions.answer("new java.math.BigDecimal(String.valueOf(raw))", "Amount"));
+    }
+
     @Test
     void rendersTheClassifierTernary() {
         Map<String, Object> reading = reading("ruleCase", "by", "Method", "owner", "source", "cases",

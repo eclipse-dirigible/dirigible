@@ -19,6 +19,7 @@ import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.ResilientAc
 import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.EarlyMessageJobHandler;
 import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.ResilientClassDelegateFactory;
 import org.eclipse.dirigible.components.engine.bpm.flowable.diagram.DirigibleProcessDiagramGenerator;
+import org.eclipse.dirigible.components.engine.bpm.flowable.service.RecordsUnitOfWork;
 import org.eclipse.dirigible.engine.java.runtime.ClientClassLoaderHolder;
 import org.flowable.engine.ProcessEngine;
 import org.flowable.engine.ProcessEngineConfiguration;
@@ -32,6 +33,7 @@ import org.flowable.spring.boot.actuate.info.FlowableInfoContributor;
 import org.flowable.variable.api.types.VariableType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
@@ -65,6 +67,10 @@ public class BpmFlowableConfig {
      */
     @Autowired
     private ClientClassLoaderHolder clientClassLoaderHolder;
+
+    /** The application records' unit of work, which a task completion runs its steps in (#8962). */
+    @Autowired
+    private ObjectProvider<RecordsUnitOfWork> recordsUnitOfWork;
 
     @Bean("BPM_PROVIDER")
     BpmProvider getBpmProvider(BpmProviderFlowable bpmProviderFlowable) {
@@ -155,6 +161,10 @@ public class BpmFlowableConfig {
         // A completion takes the task's row lock before the process moves on from the task, so a
         // concurrent completion of the same task fails before its service steps write anything (#8547).
         TaskCompletionLock.register(config);
+
+        // A completion's steps write the application's records as one unit, so a step refusing further
+        // on takes back the writes made before it - the task form's editable fields among them (#8962).
+        TaskCompletionUnitOfWork.register(config, recordsUnitOfWork::getIfAvailable);
 
         return config;
     }

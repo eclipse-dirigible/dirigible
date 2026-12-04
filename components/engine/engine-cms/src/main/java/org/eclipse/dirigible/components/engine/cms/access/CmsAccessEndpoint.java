@@ -13,6 +13,7 @@ import java.sql.SQLException;
 import java.util.List;
 
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -101,20 +102,26 @@ public class CmsAccessEndpoint extends BaseEndpoint {
     private static void validate(CmsAccessGrant grant) {
         if (grant == null || grant.path() == null || grant.path()
                                                           .isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A path must be provided");
+            throw Refusal.badRequest("application-core:refusals.cms.accessPathRequired",
+                    "Choose the folder or document the rule applies to.")
+                         .about("path");
         }
         if (grant.role() == null || grant.role()
                                          .isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A role must be provided");
+            throw Refusal.badRequest("application-core:refusals.cms.accessRoleRequired", "Enter a role.")
+                         .about("role");
         }
         List<String> methods = List.of(CmsAccessGrant.METHOD_READ, CmsAccessGrant.METHOD_WRITE);
         if (grant.method() == null || !methods.contains(grant.method()
                                                              .toUpperCase())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The method must be one of " + methods);
+            throw Refusal.badRequest("application-core:refusals.cms.accessMethodInvalid", "Choose Read or Write.")
+                         .about("method");
         }
         if (grant.path()
                  .startsWith("/__")) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The internal folders are not grantable");
+            throw Refusal.badRequest("application-core:refusals.cms.accessPathReserved",
+                    "Access rules cannot be set on a top-level folder whose name begins with __.")
+                         .about("path");
         }
     }
 }

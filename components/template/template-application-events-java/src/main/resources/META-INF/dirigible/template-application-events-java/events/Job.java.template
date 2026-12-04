@@ -79,6 +79,13 @@ public class ${className}Job implements JobHandler {
             // there says the row failed before one was resolved.
             String to = null;
 #end
+#if($usesShareUrl == "true")
+            // The {shareUrl} link minted for this row's message (#9028): the catch revokes it when the
+            // message does not go out - nobody received it. Cleared once the message is out, even inside
+            // the generation's unit: a delivered link is the recipient's, whatever fails after the send.
+            // A one-slot holder, because that unit is a lambda.
+            org.eclipse.dirigible.sdk.share.ShareLinks.Created[] shareLink = {null};
+#end
             // ONE TRY PER SOURCE ROW, and the WHOLE row is FAIL-SOFT. A schedule tick is a batch - a
             // dunning run mails every overdue invoice, a monthly run generates a timesheet per employee -
             // and one bad row used to abort the loop, so every row after it was silently skipped and the
@@ -258,7 +265,8 @@ public class ${className}Job implements JobHandler {
                 // The generated repository applies the entity's share: exactly as the Share action does; a record it
                 // refuses fails this send like an unreachable mailbox - never a mail without its link. The URL is
                 // built on the configured base URL and is never logged.
-                String shareUrl = ${entity}Repository.createShareUrl(entity, "system (notify ${name})");
+                shareLink[0] = ${entity}Repository.createShareLink(entity, "system (notify ${name})");
+                String shareUrl = shareLink[0].url();
 #end
                 String body = ${bodyExpression};
                 Map part = new HashMap();
@@ -436,6 +444,9 @@ public class ${className}Job implements JobHandler {
 #else
                     mail(recipient, subject, parts);
 #end
+#if($usesShareUrl == "true")
+                    shareLink[0] = null;
+#end
 #end
                 });
                 created++;
@@ -446,6 +457,9 @@ public class ${className}Job implements JobHandler {
 #else
                 Mail.sendAsApplication(new String[] {recipient}, new String[0], new String[0], subject, parts);
 #end
+#if($usesShareUrl == "true")
+                shareLink[0] = null;
+#end
                 sent++;
 #end
 #if($notifyOutcomeProperty != "")
@@ -453,6 +467,9 @@ public class ${className}Job implements JobHandler {
 #end
             } catch (Exception ex) {
                 failed++;
+#if($usesShareUrl == "true")
+                ${entity}Repository.revokeShareLink(entity, shareLink[0], "system (notify ${name})");
+#end
 #if($generates && $notifies)
                 LOG.error("Schedule ${name}: could not generate ${genToEntity} from ${entity} [{}] and mail it to [{}]",
                         entity.${attachKeyProperty}, to, ex);

@@ -29,6 +29,7 @@ import org.eclipse.dirigible.sdk.db.ConcurrentWriteException;
 import org.eclipse.dirigible.sdk.db.DeleteRefusals;
 import org.eclipse.dirigible.sdk.db.DeleteRestrictionException;
 import org.eclipse.dirigible.sdk.db.DuplicateKeyException;
+import org.eclipse.dirigible.sdk.db.FieldRefusals;
 import org.eclipse.dirigible.sdk.db.TargetAgreementRule;
 import org.eclipse.dirigible.sdk.db.TargetDeleteRule;
 import org.eclipse.dirigible.sdk.db.ValidationException;
@@ -521,6 +522,24 @@ public abstract class JavaRepository<T> {
      * @throws ValidationException when no record of the target has that primary key
      */
     protected void requireReferenceExists(String relation, String targetEntityClass, Object targetId) {
+        requireReferenceExists(messageCatalog(), relation, relation, null, targetEntityClass, targetId);
+    }
+
+    /**
+     * {@link #requireReferenceExists(String, String, Object)} refusing in the reader's language
+     * (dirigible #8978): the relation named by its label in the entity's model catalog, the refusal
+     * carrying its key and the relation as {@code field}.
+     *
+     * @param catalog the entity's model catalog, or {@code null}
+     * @param relation the referencing property
+     * @param label the relation's default-language label
+     * @param labelKey the fully qualified catalog key of that label, or {@code null}
+     * @param targetEntityClass the fully-qualified name of the target's generated entity class
+     * @param targetId the referenced primary key; {@code null} references nothing and passes
+     * @throws ValidationException when no record of the target has that primary key
+     */
+    protected void requireReferenceExists(String catalog, String relation, String label, String labelKey, String targetEntityClass,
+            Object targetId) {
         if (targetId == null) {
             return;
         }
@@ -533,7 +552,7 @@ public abstract class JavaRepository<T> {
         boolean exists =
                 store.isInUnitOfWork() ? store.lockForShare(targetEntityClass, targetId) : store.existsById(targetEntityClass, targetId);
         if (!exists) {
-            throw new ValidationException(relation + " " + targetId + " does not exist");
+            throw FieldRefusals.referenceMissing(catalog, relation, label, labelKey, targetId);
         }
     }
 
@@ -673,6 +692,50 @@ public abstract class JavaRepository<T> {
             rules.forEach(rule -> rule.release(target, id));
             delete.run();
         });
+    }
+
+    /**
+     * Runs what a record's own delete removes BEFORE the record itself - a composition master deleting
+     * the children it owns - with the record marked as being deleted on this thread, as it already is
+     * while the referencing records' rules release theirs (dirigible #8965). See
+     * {@link #isBeingDeleted(String, Object)}.
+     *
+     * @param id the primary key of the record being deleted
+     * @param cascade the deletes that go first
+     */
+    protected void whileDeleting(Object id, Runnable cascade) {
+        String key = entityClass.getName() + "#" + id;
+        Set<String> deleting = DELETING.get();
+        boolean marked = deleting.add(key);
+        try {
+            cascade.run();
+        } finally {
+            if (marked) {
+                deleting.remove(key);
+            }
+            if (deleting.isEmpty()) {
+                DELETING.remove();
+            }
+        }
+    }
+
+    /**
+     * Whether a record's delete is under way on this thread, the records it takes with it going first
+     * (dirigible #8965). A guard over a group of rows asks before it refuses the removal of one of
+     * them: when the record the group belongs to is going, the whole group goes with it, and what the
+     * rows sum to half-way through that cascade breaches nothing.
+     *
+     * @param entityClassName the fully-qualified name of the record's generated entity class
+     * @param id the record's primary key
+     * @return whether that record is being deleted on this thread
+     */
+    protected static boolean isBeingDeleted(String entityClassName, Object id) {
+        Set<String> deleting = DELETING.get();
+        boolean being = id != null && deleting.contains(entityClassName + "#" + id);
+        if (deleting.isEmpty()) {
+            DELETING.remove();
+        }
+        return being;
     }
 
     /**

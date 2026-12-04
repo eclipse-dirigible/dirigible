@@ -24,11 +24,11 @@ import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
 import org.eclipse.dirigible.commons.api.helpers.GsonHelper;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.data.sources.domain.DataSource;
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.data.sources.service.DataSourceService;
 import org.eclipse.dirigible.components.database.DirigibleDataSource;
-import org.eclipse.dirigible.components.database.helpers.DatabaseErrorHelper;
 import org.eclipse.dirigible.components.database.helpers.DatabaseQueryHelper;
 import org.eclipse.dirigible.components.database.helpers.DatabaseResultSetHelper;
 import org.eclipse.dirigible.components.database.helpers.DatabaseQueryHelper.RequestExecutionCallback;
@@ -217,12 +217,12 @@ public class DatabaseExecutionService {
                 if (logger.isWarnEnabled()) {
                     logger.warn(e.getMessage(), e);
                 }
-                errors.add(e.getMessage());
+                errors.add(reasonOf(e));
             }
         }
 
         if (!errors.isEmpty()) {
-            throw new RuntimeException(DatabaseErrorHelper.print(String.join("\n", errors)));
+            throw statementFailed(errors);
         }
     }
 
@@ -276,12 +276,12 @@ public class DatabaseExecutionService {
                 if (logger.isWarnEnabled()) {
                     logger.warn(e.getMessage(), e);
                 }
-                errors.add(e.getMessage());
+                errors.add(reasonOf(e));
             }
         }
 
         if (!errors.isEmpty()) {
-            throw new RuntimeException(DatabaseErrorHelper.print(String.join("\n", errors)));
+            throw statementFailed(errors);
         }
     }
 
@@ -345,13 +345,43 @@ public class DatabaseExecutionService {
                 if (logger.isWarnEnabled()) {
                     logger.warn(e.getMessage(), e);
                 }
-                errors.add(e.getMessage());
+                errors.add(reasonOf(e));
             }
         }
 
         if (!errors.isEmpty()) {
-            throw new RuntimeException(DatabaseErrorHelper.print(String.join("\n", errors)));
+            throw statementFailed(errors);
         }
+    }
+
+    /**
+     * Why a statement could not run: the failure's message, followed by its cause's when that differs.
+     * A connection the pool could not give says only "Connection is not available"; the driver's own
+     * words - the database refusing or not answering - are its cause (#9124).
+     *
+     * @param failure the failure
+     * @return the reason
+     */
+    private static String reasonOf(SQLException failure) {
+        Throwable cause = failure.getCause();
+        String own = failure.getMessage();
+        if (cause == null || cause.getMessage() == null || cause.getMessage()
+                                                                .equals(own)) {
+            return own;
+        }
+        return own + " " + cause.getMessage();
+    }
+
+    /**
+     * The refusal of a statement the database refused. The driver's own messages are what the developer
+     * who wrote the statement needs, so they are the sentence's reason, untranslated.
+     *
+     * @param errors the driver's messages, one per failed statement
+     * @return the refusal to throw
+     */
+    private static Refusal statementFailed(List<String> errors) {
+        return Refusal.badRequest("application-core:refusals.dataManagement.statementFailed", "The statement failed: {reason}", "reason",
+                String.join("\n", errors));
     }
 
     /**

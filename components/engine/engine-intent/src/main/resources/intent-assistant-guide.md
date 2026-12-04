@@ -3064,7 +3064,8 @@ generates:
       refuse: "Member timesheet is not approved"        # optional: an unqualified row REFUSES the
                                                         # whole run (400) instead of being left out
       backLink: BilledInvoice      # optional: each consumed row is marked with the created document
-                                   #   and never generated from again (a to-one of `from` to `to`)
+                                   #   and never generated from again (a to-one of `from` to `to`);
+                                   #   the map must then copy the row's key onto the line
       map:
         Description: Description
         Amount: Amount
@@ -3078,7 +3079,7 @@ generates:
     sourceStatus: 3                # optional completion hook: the SOURCE's EntityStatus seed id
                                    # after the target is created (e.g. proforma -> INVOICED)
     sourceStatusOnRetire: 2        # optional INVERSE of that hook: where the SOURCE returns when the
-                                   # target is retired (cancelled/void) - see "void and reissue".
+                                   # target is retired (cancelled/void) or deleted - see "void and reissue".
                                    # Takes a button create-from too, where the hook is what sticks
                                    # the source (#7647)
 ```
@@ -3130,7 +3131,8 @@ items block with no `where:` keeps exactly the behaviour it had.
 **Each source row billed exactly once (`items: backLink:`).** Pass-through billing - the billable
 expense lines of a project, its unbilled timesheet days, consumed materials - must not bill a row a
 second time on the next click. Name a to-one of the items `from:` entity to the target, and every
-row that becomes a line is set to the created document in the same transaction:
+row that becomes a line is set to the created document in the same transaction. The items `map:`
+must also copy the row's key onto the line, so each line says which row it carries:
 
 ```yaml
 generates:
@@ -3145,14 +3147,18 @@ generates:
         - { field: billable, op: eq, value: true }
       backLink: BilledInvoice      # ExpenseClaimItem: { name: BilledInvoice, kind: manyToOne, to: Invoice,
                                    #                     whenTargetDeleted: nullify }
-      map: { name: description, amount: amount }
+      map: { name: description, amount: amount, ExpenseClaimItem: id }   # InvoiceItem: { name: ExpenseClaimItem,
+                                   #   kind: manyToOne, to: ExpenseClaimItem } - the row this line carries
 ```
 
 A row already marked is never selected again (no `where:` condition needed), so a second run that
-finds nothing left answers 400 rather than creating an empty invoice. Deleting the generated document
-does to the marks what the relation's `whenTargetDeleted` says: `nullify` frees the rows for the next
-run, the default `restrict` refuses the delete while rows point at it. A voided (retired) document
-does NOT clear them. Not with `items: fromReport:`.
+finds nothing left answers 400 rather than creating an empty invoice. A row stays consumed only while
+a line carries it: deleting the generated document does to the marks what the relation's
+`whenTargetDeleted` says, and deleting ONE line does the same to the one row it carries - `nullify`
+frees the row for the next run, the default `restrict` refuses the delete while the row points at the
+document (a `cascade` or `keep` mark is left to the document's delete). Without the row's key in the
+items `map:` the intent is refused. A voided (retired) document does NOT clear the marks. Not with
+`items: fromReport:`.
 
 **Lines from a REPORT's result rows (`items: fromReport:` + `undo:`).** A year close books the
 ledger's own balances: one closing journal with a line per result account, taking its year balance
@@ -3500,6 +3506,12 @@ generates:
   left it AND no target of that source still counts - the create-from's own guard asked from the other
   end, which is what makes it idempotent with no marker column: a redelivered retirement arriving after
   the replacement exists finds a live target and does nothing.
+
+  DELETING the target returns the source the same way, in the delete's own transaction: a deleted
+  draft is the document that never existed, so the source stands where it stood before it - on an
+  event-driven rule the trigger then re-fires and mints a fresh draft, as after a void. Without
+  `sourceStatusOnRetire:` neither a void nor a delete moves the source back - declare it whenever
+  the target may be voided or deleted.
 
   It requires `sourceStatus:` to invert and must name a DIFFERENT status. It does NOT require an
   `event:` (#7647): a BUTTON create-from carries no at-most-once guard, but its completion hook flips
@@ -4100,13 +4112,16 @@ reports:
 
 **Rules:** `bar`/`line` suit a dimension with multiple measures; `pie`/`doughnut`/`polarArea`/`radar`
 read best with a single measure. `chart` and `widget` are independent — a report may have both (a
-dashboard KPI tile and a chart page).
+dashboard tile and a chart page); `widget: { kind: chart, section: ... }` puts the chart itself on
+the dashboard.
 
-#### reports[].widget - dashboard KPI tiles
+#### reports[].widget - dashboard tiles
 
-**Use when:** the user wants a meaningful number on the home dashboard — "overdue invoices",
-"revenue this month" — instead of (or besides) the full report. The report supplies the data; the
-widget only says which single number (or top-N slice) the tile shows.
+**Use when:** the user wants a meaningful number, a top-N table or a chart on the home dashboard —
+"overdue invoices", "revenue this month" — besides the full report. The report supplies the data;
+the widget only says what the tile shows and where it sits. **A report reaches the dashboard only
+through a `widget:` that names a `section:`** - there is no `dashboard:` key (it is refused) and no
+automatic preview of a report without a widget.
 
 ```yaml
 reports:
@@ -4118,6 +4133,7 @@ reports:
       kind: count                      # default: the number of records the report yields
       label: Overdue Invoices          # optional, defaults to the report label
       icon: alert-triangle             # optional Lucide icon, default gauge
+      section: Receivables             # the dashboard tab it sits on - without one it is NOT shown
 
   - name: RevenueByMonth
     source: Invoice
@@ -4128,24 +4144,39 @@ reports:
       at: { "month(issuedOn)": now }   # pin dimensions: the token `now` or a literal
       label: Revenue (this month)
       icon: banknote
+      section: Receivables
 
   - name: TopDebtors
     source: Invoice
     dimensions: [customer.name]
     measures: ["sum(total)"]
     filter: "status.name <> 'Paid'"
-    widget: { kind: list, limit: 5, label: Top Debtors, icon: list-ordered }
+    widget: { kind: list, limit: 5, label: Top Debtors, icon: list-ordered, section: Receivables, order: 1 }
+
+  - name: InvoicesByMonth
+    source: Invoice
+    dimensions: ["month(issuedOn)"]
+    measures: ["sum(total)"]
+    chart: bar
+    widget: { kind: chart, section: Receivables, size: full }   # the report's chart on the dashboard
 ```
 
-**Rules:** `kind` is `count` (default) / `value` / `list`. `value` must name a declared measure and
+**Rules:** `kind` is `count` (default) / `value` / `list` / `chart`. `chart` needs the report to
+declare `chart:`. `value` must name a declared measure and
 implies `kind: value`; `limit` (default 5) applies to `kind: list` only. `at` keys must name
 declared dimensions; the token `now` resolves at view time, type-aware — current YYYYMM on a
 `month(x)` dimension, current year on `year(x)`, today on a date column — anything else is a
-literal pinned with an equals condition. **Behavior:** a widget-bearing report shows a compact KPI
-tile INSTEAD of its dashboard preview tile (click still opens the full report); `dashboard: false`
-hides both tiles of a report. The home dashboard shows report/custom widget tiles and report
-previews — there are no auto per-entity record-count tiles. Prefer a handful of business-meaningful
-widgets.
+literal pinned with an equals condition. **Placement keys** (the same on `reports[].widget` and on a
+custom `widgets:` entry): `section` (a non-blank name) puts the tile on that dashboard tab - **a
+widget without a `section` is not shown anywhere**, KPIs included; `order` (an integer, lower first;
+unordered tiles follow in the order written) orders the tiles of a tab - the number tiles among themselves, the larger tiles by their rows - but a narrow tile may be pulled up beside a wide partner of its kind (a pie beside its line chart), so do not rely on `order` to keep two such tiles apart; `size` (`narrow | wide |
+full`; only on `list`, `chart` and `page` widgets - a number tile is refused) overrides how wide it is drawn (`full` = a row of its own), otherwise it is sized by what it
+shows. Sections are tabs, in the order of their lowest `order` then of first appearance; with one
+section there is no tab bar, and in the shared application shell sections of the same name from
+different apps are one tab. Inside a tab the number tiles (`count` / `value` / `kpi`) come first, then
+the larger tiles (`list`, `chart`, `page`). Click on a tile opens the full report. There are no auto
+per-entity record-count tiles. Prefer a handful of business-meaningful widgets: Generate advises
+when a section holds more than 8 number tiles or more than 6 large ones.
 
 **A report row opens the records it counts.** Nothing to declare: when a report is a plain count or
 sum over an entity - no `kind:`, no `aging:`, no `filter:`, no `parameters:`, no lifecycle scope in
@@ -4178,16 +4209,20 @@ widgets:
     url: /services/js/sales/custom/health.js     # GET returns { value, description? }
     label: System Health                         # optional, defaults to the humanized name
     icon: activity                               # optional Lucide icon, default gauge
+    section: Operations                          # required for the tile to be shown at all
   - name: SalesFunnel
     kind: page                                   # a large tile embedding the developer's HTML page
     url: /services/web/sales/custom/funnel/index.html
+    section: Operations
+    size: wide                                   # optional: narrow | wide | full; order: <integer> too
 ```
 
 **Rules:** `kind` is `kpi` (default) or `page` - the kind implies how the `url` is consumed (JSON
 fetch vs iframe), so there is no separate source-type field. `url` must be a same-origin path (no
 scheme/host); the implementation is hand-written code under the project's `custom/` folder (e.g. a
 client-Java `@Component @Controller`) or any served page. A `kpi` endpoint returns
-`{ "value": <number|string>, "description": "optional secondary line" }`.
+`{ "value": <number|string>, "description": "optional secondary line" }`. `section`, `order` and
+`size` work as on a report widget (above); a widget without a `section` is not shown.
 
 ### permissions - roles
 
@@ -4694,8 +4729,9 @@ Rules to follow when proposing it:
   instead of, or next to, the attachment). The send mints a new link to the record's issued copy -
   same `when:`, same copy, same expiry as the Share action, recorded as created by the system - and
   mails its URL. Bind that notify to a step AFTER the snapshot delegate: before the copy exists no
-  link can be made, so the send fails (nothing mailed, `outcome:` stamped). `{shareUrl}` is refused on
-  an entity without `share:`, in a `subject:`, and inside a `forEach`.
+  link can be made, so the send fails (nothing mailed, `outcome:` stamped). A send that fails revokes
+  the link it minted, so retries during a mail outage leave no live link nobody received. `{shareUrl}`
+  is refused on an entity without `share:`, in a `subject:`, and inside a `forEach`.
 
   ```yaml
         - { name: mint, kind: serviceTask, args: { delegate: gen.events.SalesInvoiceSnapshotGenerator, next: mail } }
