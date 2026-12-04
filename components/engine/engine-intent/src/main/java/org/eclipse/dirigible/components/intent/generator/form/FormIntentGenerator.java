@@ -492,12 +492,15 @@ public class FormIntentGenerator implements IntentTargetGenerator {
                 // __<Fk>EntityUrl / __<Fk>EntityLabel process variables the trigger seeds, which exist
                 // only there. On a non-task form a to-one relation keeps the plain text control - the
                 // picker branch would render an editable select that stays permanently empty.
-                RelationIntent relation =
-                        !isTaskForm || fieldsByName.containsKey(fieldName) || entity == null ? null : toOneRelation(entity, fieldName);
-                if (relation != null && !readonly) {
+                RelationIntent relation = fieldsByName.containsKey(fieldName) || entity == null ? null : toOneRelation(entity, fieldName);
+                if (isTaskForm && relation != null && !readonly) {
                     controls.add(relationPickerControl(relation, entitiesByName));
                 } else {
-                    controls.add(fieldControl(fieldName, fieldsByName.get(fieldName), readonly));
+                    Map<String, Object> control = fieldControl(fieldName, fieldsByName.get(fieldName), readonly);
+                    if (relation != null) {
+                        control.put("label", displayLabel(relation.getLabel(), fieldName));
+                    }
+                    controls.add(control);
                 }
             }
         }
@@ -533,7 +536,9 @@ public class FormIntentGenerator implements IntentTargetGenerator {
             FieldIntent field = fieldOf(child, fieldName);
             Control control = pickControl(field);
             Map<String, Object> header = new LinkedHashMap<>();
-            header.put("label", humanize(fieldName));
+            RelationIntent relation = field == null ? toOneRelation(child, fieldName) : null;
+            String label = field != null ? field.getLabel() : relation != null ? relation.getLabel() : null;
+            header.put("label", displayLabel(label, fieldName));
             header.put("value", IntentNaming.pascalCase(fieldName));
             header.put("controlId", control.controlId);
             if ("input-number".equals(control.controlId)) {
@@ -588,7 +593,7 @@ public class FormIntentGenerator implements IntentTargetGenerator {
         map.put("controlId", "input-select");
         map.put("groupId", "fb-controls");
         map.put("id", property + "Id");
-        map.put("label", humanize(relation.getName()));
+        map.put("label", displayLabel(relation.getLabel(), relation.getName()));
         map.put("horizontal", false);
         map.put("isCompact", false);
         map.put("readonly", false);
@@ -631,7 +636,13 @@ public class FormIntentGenerator implements IntentTargetGenerator {
         map.put("controlId", control.controlId);
         map.put("groupId", "fb-controls");
         map.put("id", IntentNaming.pascalCase(relationName) + IntentNaming.pascalCase(fieldName) + "Id");
-        map.put("label", humanizePath(path));
+        String relationLabel = relation == null ? null : relation.getLabel();
+        String fieldLabel = targetField == null ? null : targetField.getLabel();
+        String label = humanizePath(path);
+        if ((relationLabel != null && !relationLabel.isBlank()) || (fieldLabel != null && !fieldLabel.isBlank())) {
+            label = displayLabel(relationLabel, relationName) + " " + displayLabel(fieldLabel, fieldName);
+        }
+        map.put("label", label);
         map.put("horizontal", false);
         map.put("isCompact", false);
         map.put("readonly", true);
@@ -747,7 +758,7 @@ public class FormIntentGenerator implements IntentTargetGenerator {
         map.put("controlId", control.controlId);
         map.put("groupId", "fb-controls");
         map.put("id", property + "Id");
-        map.put("label", humanize(fieldName));
+        map.put("label", displayLabel(field == null ? null : field.getLabel(), fieldName));
         map.put("horizontal", false);
         map.put("isCompact", false);
         map.put("readonly", readonly);
@@ -818,6 +829,10 @@ public class FormIntentGenerator implements IntentTargetGenerator {
                 // action -> emphasized, which the runtime renders as the primary (blue) button.
                 return "emphasized";
         }
+    }
+
+    private static String displayLabel(String label, String name) {
+        return label != null && !label.isBlank() ? label.trim() : humanize(name);
     }
 
     private static Control pickControl(FieldIntent field) {
