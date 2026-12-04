@@ -22,7 +22,14 @@
       "unknownTaskAction": "A task can only be claimed, unclaimed or completed.",
       "listingType": "This list shows only your own tasks - choose assignee or groups.",
       "unknownInstanceAction": "A process instance can only be retried or have its failed step skipped.",
-      "nothingToRetry": "This process instance has no failed step to retry."
+      "nothingToRetry": "This process instance has no failed step to retry.",
+      "claimRequired": "Claim this task before completing it: its record is held for the decision only while the task is claimed.",
+      "separation": {
+        "claim": "You cannot take this task: it is about your own {document, lowercase}.",
+        "action": "You cannot {action, lowercase} your own {document, lowercase}.",
+        "generic": "You cannot take or complete this task: it is kept apart from a step you completed.",
+        "authored": "{message}"
+      }
     },
     "cms": {
       "pathRequired": "Choose a document or folder.",

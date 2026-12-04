@@ -30,6 +30,7 @@ import org.eclipse.dirigible.components.intent.generator.IntentEntities;
 import org.eclipse.dirigible.components.intent.generator.IntentGenerationContext;
 import org.eclipse.dirigible.components.intent.generator.ClaimSupport;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
+import org.eclipse.dirigible.components.intent.generator.form.FormIntentGenerator;
 import org.eclipse.dirigible.components.intent.generator.IntentTargetGenerator;
 import org.eclipse.dirigible.components.intent.generator.ProcessAssigneeSupport;
 import org.eclipse.dirigible.components.intent.generator.ProcessFieldLoadSupport;
@@ -290,7 +291,8 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
             String taskPrefix = process.getName() + "/";
             Map<String, String> writerByTask = stripProcessPrefix(writerByProcessTask, taskPrefix);
             Map<String, String> setterByTask = stripProcessPrefix(setterByProcessTask, taskPrefix);
-            TaskAccess access = new TaskAccess(candidateGroupsExtra, extraRoles, userTaskNames(process), documentLabel(process));
+            TaskAccess access = new TaskAccess(candidateGroupsExtra, extraRoles, userTaskNames(process), documentLabel(process),
+                    documentLabelKey(process, model, context));
             reportUnclaimableTasks(context, process, rolesByLowerName, access);
             context.writeModelFile(fileName,
                     render(process, rolesByLowerName, context.getProjectName(), IntentNaming.eventsPackage(context), processResolvers,
@@ -1483,9 +1485,29 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
             sb.append("        <flowable:property name=\"taskSeparateFrom\" value=\"")
               .append(escapeXmlAttribute(String.join(",", separateFrom)))
               .append("\"></flowable:property>\n");
-            sb.append("        <flowable:property name=\"taskSeparationMessage\" value=\"")
-              .append(escapeXmlAttribute("You cannot approve your own " + access.document()))
+            // The refusal is the platform's catalog sentence (#8734), naming the document and the action
+            // by the catalog keys of their labels, so it reads in the user's language.
+            if (access.documentKey() != null) {
+                sb.append("        <flowable:property name=\"taskSeparationDocument\" value=\"")
+                  .append(escapeXmlAttribute(access.documentKey()))
+                  .append("\"></flowable:property>\n");
+            }
+            sb.append("        <flowable:property name=\"taskSeparationDocumentText\" value=\"")
+              .append(escapeXmlAttribute(access.document()))
               .append("\"></flowable:property>\n");
+            if (!actions.isEmpty()) {
+                sb.append("        <flowable:property name=\"taskActionLabelKeys\" value=\"")
+                  .append(escapeXmlAttribute(String.join(",", actions.stream()
+                                                                     .map(action -> FormIntentGenerator.actionButtonLabelKey(projectName,
+                                                                             form, action))
+                                                                     .toList())))
+                  .append("\"></flowable:property>\n");
+                sb.append("        <flowable:property name=\"taskActionLabels\" value=\"")
+                  .append(escapeXmlAttribute(String.join(",", actions.stream()
+                                                                     .map(FormIntentGenerator::actionButtonLabel)
+                                                                     .toList())))
+                  .append("\"></flowable:property>\n");
+            }
         }
         if (!actions.isEmpty()) {
             // The actions the form completes this task with. The inbox refuses a completion whose
@@ -1532,7 +1554,8 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
      * @param userTasks the process's user tasks, by name
      * @param document what the refusal calls the trigger record ({@code expense claim})
      */
-    record TaskAccess(List<String> candidateGroupsExtra, List<String> extraRoles, List<String> userTasks, String document) {
+    record TaskAccess(List<String> candidateGroupsExtra, List<String> extraRoles, List<String> userTasks, String document,
+            String documentKey) {
 
         /** The groups appended to the step's own candidate group. */
         List<String> candidateGroupsExtra(StepIntent step) {
@@ -1586,12 +1609,25 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
                       .toList();
     }
 
-    /** The trigger record as a sentence names it ({@code ExpenseClaim} -> {@code expense claim}). */
+    /**
+     * The trigger record's label in the default language ({@code ExpenseClaim} ->
+     * {@code Expense Claim}).
+     */
     private static String documentLabel(ProcessIntent process) {
         String entity = TriggerSupport.triggerEntity(process);
-        return entity == null ? "record"
-                : IntentNaming.humanize(entity)
-                              .toLowerCase(Locale.ROOT);
+        return entity == null ? "Record" : IntentNaming.humanize(entity);
+    }
+
+    /**
+     * The catalog key of the trigger record's label - in this model's catalog, so only for an entity
+     * this model declares; another model's entity is named by its label alone.
+     */
+    private static String documentLabelKey(ProcessIntent process, IntentModel model, IntentGenerationContext context) {
+        String entity = TriggerSupport.triggerEntity(process);
+        boolean own = entity != null && model.getEntities()
+                                             .stream()
+                                             .anyMatch(candidate -> entity.equals(candidate.getName()));
+        return own ? IntentNaming.entityLabelTranslationKey(context.getProjectName(), context, entity) : null;
     }
 
     /**
