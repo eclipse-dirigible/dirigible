@@ -5540,7 +5540,25 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertTrue(partnerList.contains("exportRowsCsv(this.items"), "the partner list must export the own rows as CSV");
         String partnerListView = contentOf("gen/emission/views/partner/PartnerTicket-list.html");
         assertTrue(partnerListView.contains("defaults.export") && partnerListView.contains("printList()"),
-                "the partner list toolbar must carry the Export and Print actions");
+                "the partner list must carry the Export and Print actions");
+        // #7390: the partner list takes the personal list's shape - one action row led by the page's
+        // title (the Partner shell shows no breadcrumb), Export / Print under More actions, and the
+        // failed and empty loads as info pages.
+        assertTrue(partnerListView.contains("<h1 ") && partnerListView.contains(".defaults.myEntity', 'My {{name}}'"),
+                "the partner list leads its action row with its own title");
+        assertFalse(partnerListView.contains("<div x-h-toolbar"), "the partner list's actions are one row, not a toolbar");
+        assertTrue(
+                partnerListView.contains("defaults.moreActions")
+                        && partnerListView.contains("x-h-menu-item :aria-disabled=\"items.length === 0\" @click=\"exportCsv()\""),
+                "the partner list keeps Export and Print under More actions");
+        assertTrue(
+                partnerListView.contains("x-h-info-page") && partnerListView.contains("@click=\"load()\"")
+                        && partnerListView.contains("defaults.retry"),
+                "the partner list reports a failed load as the info page with Retry");
+        assertTrue(
+                partnerListView.contains("messages.noDataYet") && partnerListView.contains("messages.getStarted")
+                        && partnerListView.contains("defaults.newEntity"),
+                "the partner list's empty state invites the partner to create the first record");
 
         // collection-driven generation: the job creates the parent AND its per-working-day children.
         String job = contentOf("gen/events/emission/MonthlyClaimsJob.java");
