@@ -10,15 +10,17 @@
 package org.eclipse.dirigible.components.data.management.endpoint;
 
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.data.management.service.DatabaseTableRowsService;
+import org.eclipse.dirigible.components.data.management.service.InvalidTableRowsRequestException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -49,8 +51,15 @@ import jakarta.annotation.security.RolesAllowed;
  * A literal mapping wins over the JavaScript endpoint's pattern, and the script itself is gone. The
  * table name in the path is Base64-encoded, as the view encodes it. A write takes the row's column
  * values under {@code data} and, to update or delete, the primary key columns under
- * {@code primaryKey}; it answers {@code {"success": true}}. A request that fails is answered 400
- * with an {@code error} and, when the database refused it, its {@code details}.
+ * {@code primaryKey}; it answers {@code {"success": true}}.
+ *
+ * <p>
+ * A request the developer can correct is answered 400 with an {@code error} and its
+ * {@code details}: the sentence of an {@link InvalidTableRowsRequestException}, or the message of
+ * the database that refused the statement; a missing {@code data} or {@code primaryKey} names it in
+ * {@code field}. Any other failure is the platform's own: it is logged at ERROR and answered 500,
+ * with its message as the {@code details} the developer reads in the IDE - never the exception's
+ * class name (dirigible #9096).
  */
 @RestController
 @RequestMapping("/services/js/view-databases/js/databaseTable.js/{datasource}/{schema}/{table}")
@@ -94,7 +103,7 @@ class DatabaseTableRowsEndpoint {
             @PathVariable("table") String table, @RequestBody(required = false) String body) {
         Optional<JsonObject> row = parse(body).flatMap(DatabaseTableRowsEndpoint::row);
         if (row.isEmpty()) {
-            return required("Required 'data'");
+            return required(DATA);
         }
         try {
             rowsService.insert(datasource, schema, decode(table), row.get());
@@ -111,7 +120,7 @@ class DatabaseTableRowsEndpoint {
         Optional<JsonObject> row = request.flatMap(DatabaseTableRowsEndpoint::row);
         Optional<Set<String>> primaryKey = request.flatMap(DatabaseTableRowsEndpoint::primaryKey);
         if (row.isEmpty() || primaryKey.isEmpty()) {
-            return required("Required 'schemaName', 'tableName', 'data' and 'primaryKey'");
+            return required(row.isEmpty() ? DATA : PRIMARY_KEY);
         }
         try {
             rowsService.update(datasource, schema, decode(table), row.get(), primaryKey.get());
@@ -128,7 +137,7 @@ class DatabaseTableRowsEndpoint {
         Optional<JsonObject> row = request.flatMap(DatabaseTableRowsEndpoint::row);
         Optional<Set<String>> primaryKey = request.flatMap(DatabaseTableRowsEndpoint::primaryKey);
         if (row.isEmpty() || primaryKey.isEmpty()) {
-            return required("Required 'data', and 'primaryKey'");
+            return required(row.isEmpty() ? DATA : PRIMARY_KEY);
         }
         try {
             rowsService.delete(datasource, schema, decode(table), row.get(), primaryKey.get());
@@ -143,9 +152,13 @@ class DatabaseTableRowsEndpoint {
      * byte per character, so the bytes are read back as ISO-8859-1.
      */
     private static String decode(String table) {
-        return new String(Base64.getDecoder()
-                                .decode(table),
-                StandardCharsets.ISO_8859_1);
+        try {
+            return new String(Base64.getDecoder()
+                                    .decode(table),
+                    StandardCharsets.ISO_8859_1);
+        } catch (IllegalArgumentException e) {
+            throw new InvalidTableRowsRequestException("The table name in the path is not Base64-encoded", e);
+        }
     }
 
     private static Optional<JsonObject> parse(String body) {
@@ -182,16 +195,26 @@ class DatabaseTableRowsEndpoint {
         return Optional.of(columns);
     }
 
-    private static ResponseEntity<Object> required(String error) {
+    private static ResponseEntity<Object> required(String input) {
         return ResponseEntity.badRequest()
-                             .body(Map.of("error", error));
+                             .body(Map.of("error", "Required '" + input + "'", "field", input));
     }
 
     private static ResponseEntity<Object> failed(String error, String datasource, String schema, String table, Exception cause) {
-        LOGGER.warn("{} of table [{}] in schema [{}] of data source [{}]", error, LogSanitizer.sanitize(table),
-                LogSanitizer.sanitize(schema), LogSanitizer.sanitize(datasource), cause);
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                             .body(Map.of("error", error, "details", Objects.toString(cause.getMessage(), cause.getClass()
-                                                                                                               .getName())));
+        boolean refused = cause instanceof InvalidTableRowsRequestException || cause instanceof SQLException;
+        if (refused) {
+            LOGGER.warn("{} of table [{}] in schema [{}] of data source [{}]", error, LogSanitizer.sanitize(table),
+                    LogSanitizer.sanitize(schema), LogSanitizer.sanitize(datasource), cause);
+        } else {
+            LOGGER.error("{} of table [{}] in schema [{}] of data source [{}]", error, LogSanitizer.sanitize(table),
+                    LogSanitizer.sanitize(schema), LogSanitizer.sanitize(datasource), cause);
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("error", error);
+        if (cause.getMessage() != null) {
+            body.put("details", cause.getMessage());
+        }
+        return ResponseEntity.status(refused ? HttpStatus.BAD_REQUEST : HttpStatus.INTERNAL_SERVER_ERROR)
+                             .body(body);
     }
 }

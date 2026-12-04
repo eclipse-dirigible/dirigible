@@ -24,11 +24,11 @@ import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
 import org.eclipse.dirigible.commons.api.helpers.GsonHelper;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.data.sources.domain.DataSource;
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.data.sources.service.DataSourceService;
 import org.eclipse.dirigible.components.database.DirigibleDataSource;
-import org.eclipse.dirigible.components.database.helpers.DatabaseErrorHelper;
 import org.eclipse.dirigible.components.database.helpers.DatabaseQueryHelper;
 import org.eclipse.dirigible.components.database.helpers.DatabaseResultSetHelper;
 import org.eclipse.dirigible.components.database.helpers.DatabaseQueryHelper.RequestExecutionCallback;
@@ -222,7 +222,7 @@ public class DatabaseExecutionService {
         }
 
         if (!errors.isEmpty()) {
-            throw new RuntimeException(DatabaseErrorHelper.print(String.join("\n", errors)));
+            throw statementFailed(errors);
         }
     }
 
@@ -281,7 +281,7 @@ public class DatabaseExecutionService {
         }
 
         if (!errors.isEmpty()) {
-            throw new RuntimeException(DatabaseErrorHelper.print(String.join("\n", errors)));
+            throw statementFailed(errors);
         }
     }
 
@@ -350,8 +350,20 @@ public class DatabaseExecutionService {
         }
 
         if (!errors.isEmpty()) {
-            throw new RuntimeException(DatabaseErrorHelper.print(String.join("\n", errors)));
+            throw statementFailed(errors);
         }
+    }
+
+    /**
+     * The refusal of a statement the database refused. The driver's own messages are what the developer
+     * who wrote the statement needs, so they are the sentence's reason, untranslated.
+     *
+     * @param errors the driver's messages, one per failed statement
+     * @return the refusal to throw
+     */
+    private static Refusal statementFailed(List<String> errors) {
+        return Refusal.badRequest("application-core:refusals.dataManagement.statementFailed", "The statement failed: {reason}", "reason",
+                String.join("\n", errors));
     }
 
     /**

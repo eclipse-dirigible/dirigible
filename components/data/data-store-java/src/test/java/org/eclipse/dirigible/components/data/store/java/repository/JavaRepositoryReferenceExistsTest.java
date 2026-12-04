@@ -59,6 +59,25 @@ class JavaRepositoryReferenceExistsTest {
                 assertThrows(ValidationException.class, () -> repository.requireReferenceExists("Employee", EMPLOYEE, 999999));
 
         assertEquals("Employee 999999 does not exist", refused.getMessage());
+        // About the relation, so a form or a prompt dialog marks it (#8978).
+        assertEquals("Employee", refused.getField());
+    }
+
+    /**
+     * #8978: a generated repository names the relation by its label and refuses through the model
+     * catalog, so the sentence is the reader's language's.
+     */
+    @Test
+    void aReferenceToAMissingRecordIsRefusedThroughTheModelCatalog() {
+        when(store.isRegistered(EMPLOYEE)).thenReturn(true);
+        when(store.existsById(EMPLOYEE, 999999)).thenReturn(false);
+
+        ValidationException refused = assertThrows(ValidationException.class, () -> repository.requireReferenceExists("staff:staff-model",
+                "Employee", "Claimant", "staff:staff-model.t.CLAIM_EMPLOYEE", EMPLOYEE, 999999));
+
+        assertEquals("Claimant 999999 does not exist", refused.getMessage());
+        assertEquals("staff:staff-model.checks.fieldReferenceMissing", refused.getMessageKey());
+        assertEquals("Employee", refused.getField());
     }
 
     /** An unset reference is the required check's business, not this one's - and costs no query. */

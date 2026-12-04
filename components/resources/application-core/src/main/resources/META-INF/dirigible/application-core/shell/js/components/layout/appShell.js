@@ -166,13 +166,15 @@ document.addEventListener('alpine:init', () => {
       // browse page, named as its sidebar entry is ("My Invoices") - there is no page at /my, so "My"
       // is no crumb of its own - and /create and /:id/edit add the action after it (#7390). The phrase
       // is the sidebar's catalog one, a language may word it otherwise than "My <label>" (#8940).
-      if (top === 'my' && segments.length > 1) {
+      // The partner surface is read the same way: /partner/<Entity> is the partner's own list, titled
+      // "My <label>" as that page is, and there is no page at /partner either.
+      if ((top === 'my' || top === 'partner') && segments.length > 1) {
         const entity = segments[1];
         const isBrowse = segments.length === 2 || (segments.length === 3 && segments[2] === 'list');
         const label = window.T
                 ? T('application-core:generated.defaults.myEntity', 'My {{name}}', { name: entityLabel(entity) })
                 : 'My ' + entityLabel(entity);
-        crumbs.push({ label, route: isBrowse ? null : '/my/' + entity });
+        crumbs.push({ label, route: isBrowse ? null : '/' + top + '/' + entity });
         if (!isBrowse) crumbs.push({ label: actionLabel(segments[segments.length - 1]), route: null });
         return crumbs;
       }
@@ -182,8 +184,6 @@ document.addEventListener('alpine:init', () => {
       // the table, not on a page of its own - so it is one crumb, the list's. Only the routes that
       // really are their own page (/create, /:id/edit, /:id/preview) add a second one; without this
       // the id fell through to the action branch and the trail read "Expenses > 4".
-      // Held to a KNOWN entity: /partner/<Entity> is two segments as well, and its second one is the
-      // entity, which still earns its own crumb.
       const knownEntity = Object.prototype.hasOwnProperty.call(this.navLabels, top);
       const isRecordOnList =
               knownEntity && segments.length === 2 && segments[1] !== 'create' && segments[1] !== 'list';

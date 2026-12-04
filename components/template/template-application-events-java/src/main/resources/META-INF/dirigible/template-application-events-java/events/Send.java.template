@@ -237,15 +237,21 @@ public class ${className} implements JavaDelegate {
         // The generated repository applies the entity's share: exactly as the Share action does; a record it
         // refuses fails this send like an unreachable mailbox - never a mail without its link. The URL is
         // built on the configured base URL and is never logged.
-        String shareUrl;
+        org.eclipse.dirigible.sdk.share.ShareLinks.Created shareLink;
         try {
-            shareUrl = ${entity}Repository.createShareUrl(entity, "system (notify ${process}.${step})");
+            shareLink = ${entity}Repository.createShareLink(entity, "system (notify ${process}.${step})");
         } catch (RuntimeException ex) {
 #if($notifyOutcomeProperty != "")
             stampNotifyOutcome(entity.${notifyOutcomeKeyProperty}, ex);
 #end
             throw new RuntimeException("Failed to send the ${step} mail of the ${process} process: " + ex.getMessage(), ex);
         }
+        String shareUrl = shareLink.url();
+        // From here to the send the link belongs to THIS attempt (#9028): when the message does not go
+        // out - the body, an attachment or the delivery fails - the catch at the end revokes it, so each
+        // retry of the step mints its own link instead of leaving one more live link nobody received. A
+        // delivered message keeps its link: nothing after the send throws.
+        try {
 #end
         part.put("text", ${notifyBodyExpression});
         List<Map> parts = new ArrayList<>();
@@ -342,6 +348,12 @@ public class ${className} implements JavaDelegate {
             // The message is what an `onError:` route records through {error}, so it names the cause: a
             // fixed sentence would put "the mail failed" on the record and nothing an operator can act on.
             throw new RuntimeException("Failed to send the ${step} mail of the ${process} process: " + ex.getMessage(), ex);
+        }
+#end
+#if($usesShareUrl == "true")
+        } catch (RuntimeException ex) {
+            ${entity}Repository.revokeShareLink(entity, shareLink, "system (notify ${process}.${step})");
+            throw ex;
         }
 #end
     }

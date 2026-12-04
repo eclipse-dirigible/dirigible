@@ -139,13 +139,16 @@ class DatabaseTableRowsEndpointTest {
     void a_write_without_its_row_or_key_is_refused() throws Exception {
         mockMvc.perform(write(put(URL, DATA_SOURCE, SCHEMA, encode(TABLE)), "{\"data\":{\"Id\":1,\"Name\":\"x\"}}"))
                .andExpect(status().isBadRequest())
-               .andExpect(jsonPath("$.error").value("Required 'schemaName', 'tableName', 'data' and 'primaryKey'"));
+               .andExpect(jsonPath("$.error").value("Required 'primaryKey'"))
+               .andExpect(jsonPath("$.field").value("primaryKey"));
         mockMvc.perform(write(delete(URL, DATA_SOURCE, SCHEMA, encode(TABLE)), "{\"primaryKey\":[\"Id\"]}"))
                .andExpect(status().isBadRequest())
-               .andExpect(jsonPath("$.error").value("Required 'data', and 'primaryKey'"));
+               .andExpect(jsonPath("$.error").value("Required 'data'"))
+               .andExpect(jsonPath("$.field").value("data"));
         mockMvc.perform(write(post(URL, DATA_SOURCE, SCHEMA, encode(TABLE)), "not json"))
                .andExpect(status().isBadRequest())
-               .andExpect(jsonPath("$.error").value("Required 'data'"));
+               .andExpect(jsonPath("$.error").value("Required 'data'"))
+               .andExpect(jsonPath("$.field").value("data"));
 
         assertThat(rows()).containsExactly("1|John|seed");
     }
@@ -191,6 +194,21 @@ class DatabaseTableRowsEndpointTest {
                .andExpect(jsonPath("$.details").value("The table [PUBLIC.Rows_It] has no column [Missing]"));
 
         assertThat(rows()).containsExactly("1|John|seed");
+    }
+
+    @Test
+    void an_unknown_data_source_is_named_without_the_platform_s_own_text() throws Exception {
+        mockMvc.perform(get(URL, "NoSuchDataSource", SCHEMA, encode(TABLE)))
+               .andExpect(status().isBadRequest())
+               .andExpect(jsonPath("$.error").value("Failed to fetch rows"))
+               .andExpect(jsonPath("$.details").value("Data source [NoSuchDataSource] is not known"));
+    }
+
+    @Test
+    void a_table_name_that_is_not_base64_is_refused() throws Exception {
+        mockMvc.perform(get(URL, DATA_SOURCE, SCHEMA, "not-base64!"))
+               .andExpect(status().isBadRequest())
+               .andExpect(jsonPath("$.details").value("The table name in the path is not Base64-encoded"));
     }
 
     @Test

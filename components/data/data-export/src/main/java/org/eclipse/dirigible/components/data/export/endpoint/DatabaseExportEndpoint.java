@@ -15,9 +15,13 @@ import java.sql.SQLException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.data.export.service.DatabaseExportService;
 import org.eclipse.dirigible.components.data.management.service.DatabaseMetadataService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -42,6 +46,8 @@ import jakarta.validation.Valid;
 @RequestMapping(BaseEndpoint.PREFIX_ENDPOINT_DATA + "export")
 @RolesAllowed({"ADMINISTRATOR", "OPERATOR"})
 public class DatabaseExportEndpoint {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(DatabaseExportEndpoint.class);
 
     /** The database export service. */
     private DatabaseExportService databaseExportService;
@@ -101,8 +107,12 @@ public class DatabaseExportEndpoint {
         StreamingResponseBody responseBody = output -> {
             try {
                 databaseExportService.exportStructure(datasource, schema, structure, output);
+            } catch (Refusal e) {
+                throw e;
             } catch (Exception e) {
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage());
+                LOGGER.error("Failed to export [{}] in schema [{}] of data source [{}]", LogSanitizer.sanitize(structure),
+                        LogSanitizer.sanitize(schema), LogSanitizer.sanitize(datasource), e);
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
             }
         };
 
@@ -136,8 +146,11 @@ public class DatabaseExportEndpoint {
         StreamingResponseBody responseBody = output -> {
             try {
                 databaseExportService.exportStatement(datasource, statement, output);
+            } catch (Refusal e) {
+                throw e;
             } catch (Exception e) {
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage());
+                LOGGER.error("Failed to export a statement's result from data source [{}]", LogSanitizer.sanitize(datasource), e);
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
             }
         };
 
@@ -171,8 +184,12 @@ public class DatabaseExportEndpoint {
         StreamingResponseBody responseBody = output -> {
             try {
                 databaseExportService.exportSchema(datasource, schema, output);
+            } catch (Refusal e) {
+                throw e;
             } catch (Exception e) {
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage());
+                LOGGER.error("Failed to export schema [{}] of data source [{}]", LogSanitizer.sanitize(schema),
+                        LogSanitizer.sanitize(datasource), e);
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
             }
         };
 

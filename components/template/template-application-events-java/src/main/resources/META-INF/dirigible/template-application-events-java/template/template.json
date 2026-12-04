@@ -228,6 +228,13 @@
             "collection": "settlements"
         },
         {
+            "location": "/template-application-events-java/events/SettlementOnInvoiceRekeyed.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{name}}OnInvoiceRekeyed.java",
+            "engine": "velocity",
+            "collection": "settlements"
+        },
+        {
             "location": "/template-application-events-java/events/Generate.java.template",
             "action": "generate",
             "rename": "gen/events/{{javaGenFolderName}}/{{className}}Generate.java",
@@ -247,6 +254,13 @@
             "rename": "gen/events/{{javaGenFolderName}}/{{className}}GenerateReopen.java",
             "engine": "velocity",
             "collection": "generateReopens"
+        },
+        {
+            "location": "/template-application-events-java/events/GenerateLineRelease.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{className}}GenerateLineRelease.java",
+            "engine": "velocity",
+            "collection": "generateLineReleases"
         },
         {
             "location": "/template-application-events-java/events/Transition.java.template",

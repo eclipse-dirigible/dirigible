@@ -1260,8 +1260,8 @@ projectsView.controller('ProjectsViewController', (
         });
     };
 
-    function deleteProject(workspace, project, _nodeId) {
-        WorkspaceService.deleteProject(workspace, project).then(() => {
+    function deleteProject(workspace, project, unpublish) {
+        WorkspaceService.deleteProject(workspace, project, unpublish).then(() => {
             StatusBar.showMessage(`Deleted '${project}'.`);
             Workspace.announceProjectDeleted({ project: project, workspace: workspace });
         }, (response) => {
@@ -2081,21 +2081,21 @@ projectsView.controller('ProjectsViewController', (
                 { id: 'b3', label: 'Cancel', state: ButtonStates.Transparent },
             ]
         }).then((buttonId) => {
-            function deleteNode(node) {
+            function deleteNode(node, andUnpublish) {
                 if (node.type === 'project') {
-                    deleteProject($scope.selectedWorkspace, node.text, node.id);
+                    deleteProject($scope.selectedWorkspace, node.text, andUnpublish);
                 } else {
                     deleteFileFolder(node.data.path, node.id, node.type);
                 }
             };
             if (buttonId === 'b1') {
                 for (let i = 0; i < selected.length; i++) {
-                    deleteNode(selected[i]);
+                    deleteNode(selected[i], false);
                 }
             } else if (buttonId === 'b2') {
                 for (let i = 0; i < selected.length; i++) {
                     unpublish(selected[i].data.path, selected[i], () => {
-                        deleteNode(selected[i]);
+                        deleteNode(selected[i], true);
                     });
                 }
             }

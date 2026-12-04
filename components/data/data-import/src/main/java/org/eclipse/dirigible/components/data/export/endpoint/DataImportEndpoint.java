@@ -11,10 +11,14 @@ package org.eclipse.dirigible.components.data.export.endpoint;
 
 import static java.text.MessageFormat.format;
 
-import java.io.IOException;
 import java.io.InputStream;
+import java.sql.SQLException;
 
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
+import org.eclipse.dirigible.components.data.csvim.processor.CsvRecordsRefusedException;
+import org.eclipse.dirigible.components.data.csvim.synchronizer.CsvimProcessingException;
 import org.eclipse.dirigible.components.data.export.service.DataImportService;
 import org.eclipse.dirigible.components.data.management.service.DatabaseMetadataService;
 import org.slf4j.Logger;
@@ -81,11 +85,26 @@ public class DataImportEndpoint {
             @Validated @RequestParam("file") MultipartFile file) throws Exception {
         try {
             return importData(datasource, schema, table, file);
-        } catch (IOException e) {
-            if (logger.isErrorEnabled()) {
-                logger.error(e.getMessage(), e);
-            }
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Data upload failed: " + e.getMessage());
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (CsvRecordsRefusedException e) {
+            // the batches before the refused one stay written - the sentence says how many (#9098)
+            throw Refusal.badRequest("application-core:refusals.dataImport.recordRefused",
+                    "The database refused a record, and the import stopped. Records imported before it: {imported}. Reason: {reason}",
+                    "imported", e.getImported(), "reason", e.getReason())
+                         .causedBy(e);
+        } catch (SQLException e) {
+            throw Refusal.badRequest("application-core:refusals.dataImport.importFailed", "The import failed: {reason}", "reason",
+                    e.getMessage())
+                         .causedBy(e);
+        } catch (CsvimProcessingException e) {
+            logger.debug("No table [{}] in schema [{}] of data source [{}] to import into", LogSanitizer.sanitize(table),
+                    LogSanitizer.sanitize(schema), LogSanitizer.sanitize(datasource), e);
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        } catch (Exception e) {
+            logger.error("Failed to import data into table [{}] in schema [{}] of data source [{}]", LogSanitizer.sanitize(table),
+                    LogSanitizer.sanitize(schema), LogSanitizer.sanitize(datasource), e);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
         }
     }
 

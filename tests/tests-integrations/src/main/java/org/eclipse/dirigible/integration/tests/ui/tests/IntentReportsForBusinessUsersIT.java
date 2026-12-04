@@ -76,7 +76,7 @@ class IntentReportsForBusinessUsersIT extends UserInterfaceIntegrationTest {
               - name: InvoiceTally
                 source: Invoice
                 dimensions: [number]
-                widget: { kind: count, label: Invoices on file, icon: shopping-cart }
+                widget: { kind: count, label: Invoices on file, icon: shopping-cart, section: Sales }
             permissions:
               - role: Viewer
                 can: [Invoice:read, InvoiceTally:read]

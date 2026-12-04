@@ -1,5 +1,13 @@
 {
   "refusals": {
+    "dataImport": {
+      "importFailed": "Данните не бяха импортирани: {reason}",
+      "recordRefused": "Базата данни отказа запис и импортирането спря. Импортирани записи преди него: {imported}. Причина: {reason}",
+      "scriptFailed": "SQL скриптът не беше изпълнен: {reason}"
+    },
+    "dataManagement": {
+      "statementFailed": "Заявката не беше изпълнена: {reason}"
+    },
     "request": {
       "invalidValue": "Въведената стойност не е валидна.",
       "wholeNumber": "Въведете цяло число.",
