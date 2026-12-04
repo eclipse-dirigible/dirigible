@@ -2265,7 +2265,8 @@ what stops an unresolvable path from minting a task nobody can see.
 
 **Nobody approves their own work.** A user task whose form offers `approve` cannot be claimed or
 completed by whoever completed another user task of the same process instance - the submitter gets a
-403 "You cannot approve your own <record>". Name the steps yourself with `separateFrom: submit` (or a
+409 naming what they tried and the record, in their language ("You cannot approve your own <record>.",
+"You cannot take this task: it is about your own <record>."). Name the steps yourself with `separateFrom: submit` (or a
 list; `separateFrom: []` turns the default off). When the record is submitted by being created - a
 leave request, an expense claim, a timesheet with no submit task - add `separateFrom: personal` (alone
 or in the list, e.g. `[personal, review]`): it keeps the record's owner (the trigger entity's

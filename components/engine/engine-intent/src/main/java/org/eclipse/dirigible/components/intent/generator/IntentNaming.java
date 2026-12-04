@@ -104,6 +104,23 @@ public final class IntentNaming {
     }
 
     /**
+     * The i18n catalog key of an entity's label: {@code <project>:<model>-model.t.
+     *
+    <TABLE>
+     * } - the key the generated translation catalog of the {@code .model} writes the entity's label
+     * under, its table name being the model's prefix and the entity in {@code UPPER_SNAKE}.
+     *
+     * @param project the project name
+     * @param context the generation context (for the model base name)
+     * @param entity the entity's name
+     * @return the translation key
+     */
+    public static String entityLabelTranslationKey(String project, IntentGenerationContext context, String entity) {
+        String model = baseName(context);
+        return project + ":" + model + "-model.t." + upperSnake(model) + "_" + upperSnake(entity);
+    }
+
+    /**
      * The i18n catalog the module's BPM user-task labels live in:
      * {@code <project>:<model>-model.processes} - the {@code processes} section the translation catalog
      * is emitted with, the sibling of {@link #customActionTranslationKey}. A task's own key is this
