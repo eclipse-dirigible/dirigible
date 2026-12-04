@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.engine.bpm.flowable.endpoint;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -20,6 +21,7 @@ import static org.mockito.Mockito.when;
 import java.util.List;
 import java.util.Map;
 
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.bpm.flowable.dto.TaskActionData;
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.BpmService;
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.PrincipalType;
@@ -30,8 +32,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
 /**
- * A task of a record that has been deleted is refused with a 404 rather than executed (issue
- * #8108).
+ * A task of a record that has been deleted is refused with a 409 rather than executed (issue #8108,
+ * dirigible #8856).
  */
 class BpmInboxEndpointRecordGoneTest {
 
@@ -53,10 +55,10 @@ class BpmInboxEndpointRecordGoneTest {
     void aTaskWhoseRecordWasDeletedIsRefusedAndNotCompleted() {
         when(bpmService.retireIfRecordGone(TASK_ID)).thenReturn(true);
 
-        ResponseEntity<String> response = endpoint.executeTaskAction(TASK_ID, complete());
+        Refusal refusal = assertThrows(Refusal.class, () -> endpoint.executeTaskAction(TASK_ID, complete()));
 
-        assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
-        assertEquals("The record this task is about no longer exists", response.getBody());
+        assertEquals(HttpStatus.CONFLICT, refusal.getStatus());
+        assertEquals("application-core:refusals.bpm.recordGone", refusal.getMessageKey());
         verify(bpmService, never()).completeTask(anyString(), any());
     }
 
@@ -64,7 +66,7 @@ class BpmInboxEndpointRecordGoneTest {
     void aTaskWhoseRecordExistsIsCompleted() {
         when(bpmService.retireIfRecordGone(TASK_ID)).thenReturn(false);
 
-        ResponseEntity<String> response = endpoint.executeTaskAction(TASK_ID, complete());
+        ResponseEntity<?> response = endpoint.executeTaskAction(TASK_ID, complete());
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         verify(bpmService).completeTask(TASK_ID, Map.of("action", "confirm"));

@@ -10,14 +10,19 @@
 package org.eclipse.dirigible.components.engine.bpm.flowable.endpoint;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Map;
+
+import org.eclipse.dirigible.sdk.db.ConflictException;
 import org.eclipse.dirigible.sdk.db.ValidationException;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 
 /**
  * A gate's rejection is recognised through whatever Flowable wrapped it in, so the completing user
- * is told why the transition was refused (issue #7014).
+ * is told why the transition was refused (issue #7014), in the refusal body (dirigible #8856).
  */
 class ClientValidationFailureTest {
 
@@ -36,22 +41,28 @@ class ClientValidationFailureTest {
         Throwable failure = new IllegalStateException("command failed",
                 new RuntimeException("delegate failed", new ValidationException("There must be line items present")));
 
-        assertEquals("There must be line items present", ClientValidationFailure.messageOf(failure));
+        assertEquals("There must be line items present", ClientValidationFailure.of(failure)
+                                                                                .orElseThrow()
+                                                                                .message());
     }
 
     @Test
     void aSubclassOfTheSdkExceptionCountsToo() {
-        assertEquals("Unbalanced", ClientValidationFailure.messageOf(new RuntimeException(new DocumentRejected("Unbalanced"))));
+        assertEquals("Unbalanced", ClientValidationFailure.of(new RuntimeException(new DocumentRejected("Unbalanced")))
+                                                          .orElseThrow()
+                                                          .message());
     }
 
     @Test
     void anOrdinaryFailureIsNotAValidation() {
-        assertNull(ClientValidationFailure.messageOf(new IllegalStateException("no client class loader")));
+        assertTrue(ClientValidationFailure.of(new IllegalStateException("no client class loader"))
+                                          .isEmpty());
     }
 
     @Test
     void aBlankRejectionStaysAServerFault() {
-        assertNull(ClientValidationFailure.messageOf(new ValidationException("  ")));
+        assertTrue(ClientValidationFailure.of(new ValidationException("  "))
+                                          .isEmpty());
     }
 
     @Test
@@ -60,6 +71,36 @@ class ClientValidationFailureTest {
         RuntimeException inner = new RuntimeException("inner", outer);
         outer.initCause(inner);
 
-        assertNull(ClientValidationFailure.messageOf(outer));
+        assertTrue(ClientValidationFailure.of(outer)
+                                          .isEmpty());
+    }
+
+    @Test
+    void aCatalogRefusalIsAnsweredWithItsKeyParametersAndField() {
+        ValidationException refusal =
+                new ValidationException("Въведете количество.", "shop:shop.checks.quantity", Map.of("min", 1), "Quantity");
+
+        ResponseEntity<Map<String, Object>> answer = ClientValidationFailure.of(new RuntimeException(refusal))
+                                                                            .orElseThrow()
+                                                                            .answer();
+
+        assertEquals(HttpStatus.BAD_REQUEST, answer.getStatusCode());
+        Map<String, Object> body = answer.getBody();
+        assertEquals("Bad Request", body.get("error"));
+        assertEquals("Въведете количество.", body.get("message"));
+        assertEquals("shop:shop.checks.quantity", body.get("messageKey"));
+        assertEquals(Map.of("min", 1), body.get("messageParams"));
+        assertEquals("Quantity", body.get("field"));
+    }
+
+    @Test
+    void aConflictIsAnsweredWithAConflict() {
+        ResponseEntity<Map<String, Object>> answer = ClientValidationFailure.of(new ConflictException("The invoice is posted."))
+                                                                            .orElseThrow()
+                                                                            .answer();
+
+        assertEquals(HttpStatus.CONFLICT, answer.getStatusCode());
+        assertEquals("The invoice is posted.", answer.getBody()
+                                                     .get("message"));
     }
 }
