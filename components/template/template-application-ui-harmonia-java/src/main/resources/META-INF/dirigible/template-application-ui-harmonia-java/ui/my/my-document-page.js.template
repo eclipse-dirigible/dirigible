@@ -747,7 +747,7 @@ document.addEventListener('alpine:init', () => {
       const dateCol = this.fillDateColumn();
       const month = String((dateCol && this.draft[dateCol.name]) || '').slice(0, 7);
       if (!/^\d{4}-\d{2}$/.test(month)) {
-        this.itemError = 'Pick a month to fill.';
+        this.itemError = T('$projectName:${tprefix}.messages.error.pickMonth', 'Pick a month to fill.');
         this.itemFieldError = null;
         return;
       }
