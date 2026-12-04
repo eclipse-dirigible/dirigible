@@ -339,7 +339,8 @@ public class ${controllerClass} {
                 document = renderDocument(source, language);
             } catch (Exception ex) {
                 LOG.error("Transition ${name}: the ${attachEntity} document could not be rendered - no mail was sent", ex);
-                return outcome("failed", "the document could not be rendered: " + notifyFailureReason(ex));
+                // The renderer's own text is for the log above; the reader gets the catalog's (#9146).
+                return outcome(FAILED, org.eclipse.dirigible.sdk.db.EventMessages.notifyNotRendered());
             }
         }
 #end
@@ -451,7 +452,7 @@ public class ${controllerClass} {
                 return SKIPPED;
 #else
                 LOG.info("Transition ${name}: no recipient on the record - nothing sent");
-                return outcome(SKIPPED, "no recipient on the record");
+                return outcome(SKIPPED, org.eclipse.dirigible.sdk.db.EventMessages.notifyNoRecipient());
 #end
             }
 #if($attachLanguageExpression != "" && $attach != "recordPrint")

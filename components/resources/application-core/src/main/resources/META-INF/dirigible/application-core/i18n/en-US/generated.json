@@ -234,7 +234,17 @@
       "generateNothingToUndo": "{action} has generated no {target} from this {entity} - there is nothing to undo",
       "generateNothingLiveToUndo": "{action} has generated no live {target} from this {entity} - there is nothing to undo",
       "generateAlreadyReversed": "{target} [{id}] is already reversed by [{reversal}] - post that reversal",
-      "generateReversalStatus": "{target} [{id}] is not in a status its reversal accepts ({allowed}) - it is {status}"
+      "generateReversalStatus": "{target} [{id}] is not in a status its reversal accepts ({allowed}) - it is {status}",
+      "captureFileUnreadable": "The uploaded file cannot be read.",
+      "captureNoFile": "The upload holds no file.",
+      "captureMasterRequired": "Choose the record to capture the document under.",
+      "captureValuesMissing": "The document does not give every value a new record needs - the missing ones are flagged.",
+      "captureNotSaved": "The record could not be saved.",
+      "captureLineValueMissing": "A value the line requires was not read.",
+      "captureCodeDiffers": "The document's code says {code}; the code's value was kept.",
+      "capturePrintedDiffers": "The document prints {printed}; the record holds {held}.",
+      "notifyNotRendered": "the document could not be rendered",
+      "notifyNoRecipient": "no recipient on the record"
     }
   }
 }
