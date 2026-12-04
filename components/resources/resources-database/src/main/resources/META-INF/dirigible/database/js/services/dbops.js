@@ -84,14 +84,16 @@ window.DatabaseOps = (() => {
         try { parsed = JSON.parse(text); } catch (_) { /* a proxy's page - no sentence to read */ }
       }
       // The body's one sentence, read as the shared client reads it (#8856): a refused statement
-      // answers 400 with the driver's message inside a translated sentence; a fault carries none.
+      // answers 400 with the driver's message inside a translated sentence; a fault carries the
+      // failure's own message, which this staff shell is sent (#9124).
       throw new App.services.ApiError({
         httpStatus: response.status,
         errorType: (parsed && parsed.errorType) || App.services.api.typeFromStatus(response.status),
         errorMessage: App.services.apiErrors.messageOf(parsed) || response.statusText,
         requestId: (parsed && parsed.requestId) || response.headers.get('X-Request-Id'),
         field: parsed && parsed.field,
-        messageKey: parsed && parsed.messageKey
+        messageKey: parsed && parsed.messageKey,
+        bodyMessage: parsed && parsed.message
       });
     }
     if (!text) return null;
@@ -236,16 +238,22 @@ window.DatabaseOps = (() => {
      * The sentence to show for a failed call. A refusal the platform answered with a catalog key is
      * shown whole: a refused statement's sentence carries the driver's message, which echoes the
      * statement - often longer than, or containing a '<' that, the shared gate refuses as a proxy's
-     * page. Anything else goes through that gate, and a fault shows the caller's own line.
+     * page. A fault (5xx) shows the caller's own line, with the failure's message when the server
+     * sent one: this is a staff shell, whose reader can already run any statement and troubleshoots
+     * from it (#9124). Anything else goes through the shared gate.
      *
      * @param {*} e the failure
      * @param {string} fallback the caller's translated line for a fault
      */
     failureMessage(e, fallback) {
-      const refused = e && (e.httpStatus === 400 || e.httpStatus === 409);
-      return refused && e.messageKey && e.errorMessage
-        ? e.errorMessage
-        : App.services.apiErrors.refusalMessageFor(e, fallback);
+      const status = e && e.httpStatus;
+      if ((status === 400 || status === 409) && e.messageKey && e.errorMessage) {
+        return e.errorMessage;
+      }
+      if (status >= 500 && e.bodyMessage) {
+        return T('database:errors.failedBecause', '{{failure}} Reason: {{reason}}', { failure: fallback, reason: e.bodyMessage });
+      }
+      return App.services.apiErrors.refusalMessageFor(e, fallback);
     },
   };
 })();

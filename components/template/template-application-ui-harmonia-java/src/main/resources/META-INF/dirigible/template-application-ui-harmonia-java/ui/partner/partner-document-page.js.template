@@ -5,16 +5,26 @@
  */
 
 /*
- * Partner (my) DOCUMENT page for ${name} - the logged-in user's own document (header + line items),
+ * Partner DOCUMENT page for ${name} - the logged-in user's own document (header + line items),
  * scoped to the ${name}PartnerController (header) and the ${documentItemsEntity}PartnerController (items). It
  * reuses the item COLUMN metadata that detail-register already published (App.detailsFor), but reads
  * and writes item DATA through the partner items controller so ownership + sensitive-field stripping
  * are enforced server-side. Sensitive fields never arrive; the owner is forced by the server.
+ * Laid out as the power document (#7390): preview / edit / create, one primary action.
  */
 #set($statusProp = "")
 #foreach($property in $properties)
 #if($property.widgetType == "DOCUMENT_STATUS")#set($statusProp = $property.name)#end
 #end
+#set($skipOwnerFk = "$!{partnerProperty}")
+#set($skipParentFk = "__none__")
+## The document's own label (#8370): its Number, else its Name.
+#set($recordLabelProperty = "")
+#foreach($property in $properties)#if($recordLabelProperty == "" && $property.widgetType == "DOCUMENT_NUMBER")#set($recordLabelProperty = $property.name)#end#end
+#if($recordLabelProperty == "")#foreach($property in $properties)#if($recordLabelProperty == "" && $property.name == "Name")#set($recordLabelProperty = "Name")#end#end#end
+## How a value is printed (the manage form's macros): the widget fieldDisplay formats by, a float's pattern.
+#macro(displayWidget $p)#if($p.numberStampOnIssue)DOCUMENT_NUMBER#elseif($p.isDateType && $p.widgetType == "DATE")DATE#elseif($p.isDateType)DATETIME-LOCAL#else$!{p.widgetType}#end#end
+#macro(displayPattern $p)#if($p.isFloatType)$!{p.formatPattern}#end#end
 ## A relation labelled by a number: { stampOn: issue } field shows the draft marker, never its UUID
 ## placeholder (#7722): labelOf reads one row's label, labelRows hands a helper rows already marked.
 #macro(labelOf $dnProp $dnRow)#if($dnProp.widgetDropDownDocumentNumber)window.HarmoniaFormat.documentNumber(${dnRow}.${dnProp.widgetDropDownValue})#else${dnRow}.${dnProp.widgetDropDownValue}#end#end
@@ -23,6 +33,7 @@ document.addEventListener('alpine:init', () => {
   Alpine.data('${name}PartnerDocumentPage', () => ({
     ...basePage(),
     state: 'loading',
+    // 'preview' | 'edit' | 'create', from the route: /partner/${name}/:id/preview, /:id/edit, /create.
     mode: 'create',
     id: null,
     error: null,
@@ -48,6 +59,15 @@ document.addEventListener('alpine:init', () => {
     apiPath: '/${javaPerspectiveName}/${name}PartnerController',
     // The partner items controller (composition child inherits the partner scope one hop).
     itemsApiPath: '/${javaPerspectiveName}/${documentItemsEntity}PartnerController',
+    // Whether this surface writes ${name} at all: an application-written entity is read here, never
+    // edited (its controller refuses every write with 403).
+    writable: #if(!$systemWritten)true#{else}false#end,
+    // Record action bar (#7491): below 1024px the page narrows, below 768px the actions pin to the
+    // bottom of the screen and the secondary folds into the overflow menu.
+    isNarrow: false,
+    isWide: true,
+    // Whether init() registered the breakpoint listeners - init() runs again on the guard's Discard.
+    viewportWatched: false,
 
     // Role-scoped line-item columns withheld from this caller (see init).
     itemRestricted: [],
@@ -59,6 +79,12 @@ document.addEventListener('alpine:init', () => {
     // authoritative; the pre-check fails OPEN (an outage must not lock the UI).
     mutable: true,
 #end
+
+    get isPreview() { return this.mode === 'preview'; },
+    // The document may be changed here: the surface writes, and the document is not locked.
+    get canEdit() {
+      return this.writable#if($immutableStatusProperty || $immutableAlways || $periodLock) && this.mutable#end;
+    },
 
     // Items state (the ${documentItemsEntity} line items, rendered inline).
     itemsDef: null,        // column metadata reused from detail-register (App.detailsFor)
@@ -73,6 +99,9 @@ document.addEventListener('alpine:init', () => {
     itemError: null,
     itemFieldError: null,
     itemMode: 'create',
+    // The line a row's Delete asked about, confirmed in its own dialog before it goes.
+    lineDeleteOpen: false,
+    lineDeleteRow: null,
     draft: {},
     itemOptions: {},
 #if($documentItemsLayout == "calendar")
@@ -111,9 +140,18 @@ document.addEventListener('alpine:init', () => {
         }
       }
       await this.loadOwnerName();
+      if (!this.viewportWatched) {
+        this.viewportWatched = true;
+        this.watchViewport();
+      }
+      // Read the live hash, not PineconeRouter.context.path: Pinecone can fire pinecone:end before
+      // the context is assigned, but the hash is already updated.
       const params = (window.PineconeRouter.context && window.PineconeRouter.context.params) || {};
       this.id = params.id || null;
-      this.mode = this.id ? 'edit' : 'create';
+      const routePath = (window.location.hash || '').split('?')[0];
+      this.mode = !this.id ? 'create' : (routePath.endsWith('/preview') ? 'preview' : 'edit');
+      // A document this surface may not write opens in preview even on /edit.
+      if (this.mode === 'edit' && !this.writable) this.mode = 'preview';
       if (this.id) {
         try {
           const record = await App.services.api.get(this.apiPath + '/' + this.id);
@@ -126,6 +164,8 @@ document.addEventListener('alpine:init', () => {
           } catch (e) {
             console.error('[${name}PartnerDocumentPage] mutable pre-check failed', e);
           }
+          // A locked document opened on /edit renders as preview, as if Preview had been chosen.
+          if (!this.mutable && this.mode === 'edit') this.mode = 'preview';
 #end
           for (const key of Object.keys(this.form)) {
             if (record[key] !== undefined && record[key] !== null) this.form[key] = record[key];
@@ -147,6 +187,7 @@ document.addEventListener('alpine:init', () => {
 #end
           this.itemsEnabled = true;
           await this.loadItems();
+          if (this.loadChildren) this.loadChildren();
           this.state = 'default';
           // What the server holds is what every exit compares the buffer against (issue #7359).
           this.markPristine();
@@ -210,6 +251,92 @@ document.addEventListener('alpine:init', () => {
     async reloadForm() {
       await this.init();
     },
+
+    // ----- Record action bar (#7491) ---------------------------------------------------------------
+    // At most ONE filled button: Edit, or none - a document the partner may not change offers no button
+    // that would 403. The partner surface carries no contributed record actions, so Delete is all the
+    // overflow menu holds.
+    get primaryAction() { return this.canEdit ? 'edit' : 'none'; },
+    get menuHasDelete() { return Boolean(this.id) && this.canEdit; },
+
+    // Preview -> the editable form of the same record (returnTo carried over).
+    goEdit() {
+      const ret = this.queryParam('returnTo');
+      this.navigate('/partner/${name}/' + encodeURIComponent(this.id) + '/edit' + (ret ? '?returnTo=' + encodeURIComponent(ret) : ''));
+    },
+
+    // Ctrl/Cmd+S saves from anywhere on the form, under the same guard the Save button carries.
+    saveShortcut() {
+      if (this.isPreview || !this.writable || this.saving || this.state !== 'default') return;
+      if (this.mode === 'edit' && !this.isDirty()) return;
+      this.save();
+    },
+    // Escape leaves a preview the way Close does - never while one of the dialogs is open.
+    escapeDismiss() {
+      if (!this.isPreview || this.leaveOpen || this.deleteOpen) return;
+      // Escape closes an open line dialog, never the page behind it.
+      if (this.itemDialog || this.lineDeleteOpen) return;
+      this.goBack();
+    },
+    // The two thresholds above, bound in JS: Harmonia ships no md:/lg: variants for the rail's border,
+    // padding and width, or for the bar's position.
+    watchViewport() {
+      if (!window.Harmonia || typeof Harmonia.getBreakpointListener !== 'function') return;
+      Harmonia.getBreakpointListener((narrow) => { this.isNarrow = !!narrow; }, 768);
+      Harmonia.getBreakpointListener((narrow) => { this.isWide = !narrow; }, 1024);
+    },
+
+    // ----- Record header (#8370) -------------------------------------------------------------------
+    // The document's own label - its Number (read as the draft marker while unstamped, #7722), else its
+    // Name - or '' when it has none. Never the id.
+    headerLabel() {
+#if($recordLabelProperty != "")
+      const label = this.record ? this.record.${recordLabelProperty} : null;
+      if (this.mode !== 'create' && label != null && String(label).trim() !== '') return String(window.HarmoniaFormat.documentNumber(label));
+#end
+      return '';
+    },
+    // Titled with the record's label once it has one, the caption above it then saying what the record
+    // is; otherwise the entity name in preview, "Update ..." in edit, "Create ..." on a new record.
+    headerTitle() { return this.headerLabel() || this.headerKind(); },
+    headerCaption() {
+      const owner = this.ownerName ? T('$projectName:${tprefix}.defaults.for', 'for') + ' ' + this.ownerName : '';
+      if (this.headerLabel()) return this.headerKind() + (owner ? ' ' + owner : '');
+      return owner;
+    },
+    headerKind() {
+      const name = T('$projectName:${tprefix}.t.${dataName}', '${documentLabel}');
+      if (this.isPreview) return name;
+      return this.mode === 'edit'
+        ? T('$projectName:${tprefix}.defaults.formHeadUpdate', 'Update {{name}}', { name: name })
+        : T('$projectName:${tprefix}.defaults.formHeadCreate', 'Create {{name}}', { name: name });
+    },
+    // The line under the title in preview (intent `subtitle:`, #8370): the declared values, in order,
+    // printed as every other surface prints them, each with its field's label for the tooltip. An empty
+    // value is skipped, and so is a field this surface does not serve.
+    subtitleParts() {
+      if (this.mode === 'create' || this.state !== 'default') return [];
+      const parts = [];
+#foreach($property in $subtitleProperties)
+#if(!$property.sensitiveProperty && $property.name != $skipOwnerFk && $property.name != $skipParentFk)
+#if($property.widgetLabel)#set($slabel = $property.widgetLabelJs)#else#set($slabel = $property.name)#end
+#if($property.roleRead)
+      if (this.canSee('${property.name}')) {
+#end
+      this.pushSummary(parts, this.record.${property.name}, '#displayWidget($property)', '#displayPattern($property)', #if($property.widgetType == "DROPDOWN" || $property.widgetType == "DOCUMENT_STATUS" || $property.widgetType == "MULTISELECT")this.options['${property.name}']#{else}null#end, T('$projectName:${tprefix}.t.${property.dataName}', '${slabel}'));
+#if($property.roleRead)
+      }
+#end
+#end
+#end
+      return parts;
+    },
+    pushSummary(parts, value, widget, pattern, options, title) {
+      if (Array.isArray(value) && !value.length) return;
+      const text = this.fieldDisplay(value, widget, pattern, options);
+      if (text !== '' && text !== null && text !== undefined) parts.push({ text: String(text), title: title });
+    },
+
 
     queryParam(name) {
       const search = (window.location.hash.split('?')[1] || '');
@@ -320,7 +447,7 @@ document.addEventListener('alpine:init', () => {
       }
     },
 
-    // ----- Items (partner items controller) ------------------------------------------------------
+    // ----- Items (partner items controller) -------------------------------------------------------
     async loadItems() {
       const d = this.def();
       if (!d || this.id == null) return;
@@ -330,7 +457,7 @@ document.addEventListener('alpine:init', () => {
       await this.ensureItemOptions();
       try {
         // The partner items controller requires the master id as a query param (?<masterEntityId>=<id>);
-        // it returns only that document's items and enforces ownership (requireMyParent).
+        // it returns only that document's items and enforces ownership.
         const q = '?' + encodeURIComponent(d.masterEntityId) + '=' + encodeURIComponent(this.id);
         const rows = await App.services.api.getAll(this.itemsApiPath + q);
         this.items = rows || [];
@@ -345,7 +472,7 @@ document.addEventListener('alpine:init', () => {
 #if($documentItemsLayout == "calendar")
 
     // ----- Items calendar (the items child declares view: calendar) -------------------------------
-    // The partner counterpart of the power document's items calendar: the same rows, the same partner
+    // The partner counterpart of the power document's items calendar: the same rows, the same
     // item dialog, placed on a timeline. The event mapping is the shared one
     // (services/calendarEvents.js) and the calendar's configuration rides the child's registration.
     refreshItemsCalendar() {
@@ -370,11 +497,6 @@ document.addEventListener('alpine:init', () => {
       return column ? this.displayItem(row, column) : String(value);
     },
 
-    // An immutable document still SHOWS the calendar - it just never opens the item dialog from it.
-    itemsEditable() {
-      return #if($immutableStatusProperty || $immutableAlways || $periodLock)this.mutable === true#{else}true#end;
-    },
-
     onItemsEventClick(e) {
       if (!this.itemsEditable()) return;
       const id = window.HarmoniaCalendar.clickedEventId(e);
@@ -391,20 +513,18 @@ document.addEventListener('alpine:init', () => {
       const value = window.HarmoniaCalendar.clickedDateValue(e);
       this.openItem(null, value ? { [cal.start]: value } : null);
     },
-
-    // Delete from the line dialog: the calendar pane has no per-row button, so this is the only route.
-    async deleteDraftItem() {
-      const pk = this.def().primaryKey;
-      const row = (this.items || []).find(r => String(r[pk]) === String(this.draft[pk]));
-      if (!row) return;
-      this.itemDialog = false;
-      await this.deleteItem(row);
-    },
 #end
+
+    // Lines are added, edited and deleted from the document's preview, when the document may change
+    // (writable, not locked); editing the document opens its header alone. A document that may not
+    // change still SHOWS its lines (or calendar), it just never opens the line dialog from them.
+    itemsEditable() {
+      return this.isPreview && this.canEdit;
+    },
 
     // A sensitive column never renders on the partner surface (neither in the table nor in the
     // dialog): the partner items controller nulls the value on the wire, so showing the column
-    // would only display a permanently empty field the partner is not meant to see.
+    // would only display a permanently empty field the owner is not meant to see.
     itemColumns() {
       const d = this.def();
       return ((d && d.editColumns) || []).filter((c) => !c.sensitive && !this.itemRestricted.includes(c.name));
@@ -444,18 +564,14 @@ document.addEventListener('alpine:init', () => {
     // Harmonia closes an open menu, so a menu open elsewhere stayed open (#8259).
     itemRowClicked(event, row) {
       if (event.target.closest('[data-row-control]')) return;
-#if($immutableStatusProperty || $immutableAlways || $periodLock)
-      if (!this.mutable) return;
-#end
+      if (!this.itemsEditable()) return;
       this.openItem(row);
     },
 
     // `preset` seeds a CREATE draft with values the caller already knows (the day clicked on the items
     // calendar).
     async openItem(row, preset) {
-      // A line is saved on its own, against the header as the server holds it - so starting one with
-      // an unsaved header leaves the user believing the whole document was saved (issue #7359).
-      if (this.isDirty()) { this.confirmLeave(() => this.openItem(row, preset), 'continue'); return; }
+      if (!this.itemsEditable()) return;
       const d = this.def();
       await this.ensureItemOptions();
       this.itemMode = row ? 'edit' : 'create';
@@ -538,6 +654,30 @@ document.addEventListener('alpine:init', () => {
       }
     },
 
+#if($documentItemsLayout == "calendar")
+
+    // Delete from the line dialog: the calendar pane has no per-row button, so this is the only route.
+    deleteDraftItem() {
+      const pk = this.def().primaryKey;
+      const row = (this.items || []).find(r => String(r[pk]) === String(this.draft[pk]));
+      if (!row) return;
+      this.itemDialog = false;
+      this.askDeleteItem(row);
+    },
+#end
+
+    // A line's trash button asks first; the line goes only once the dialog is confirmed.
+    askDeleteItem(row) {
+      this.lineDeleteRow = row;
+      this.lineDeleteOpen = true;
+    },
+    async confirmDeleteItem() {
+      const row = this.lineDeleteRow;
+      this.lineDeleteOpen = false;
+      this.lineDeleteRow = null;
+      if (row) await this.deleteItem(row);
+    },
+
     async deleteItem(row) {
       try {
         await App.services.api.delete(this.itemsApiPath + '/' + encodeURIComponent(row[this.def().primaryKey]));
@@ -554,9 +694,15 @@ document.addEventListener('alpine:init', () => {
         const record = await App.services.api.get(this.apiPath + '/' + this.id);
 #foreach($property in $properties)
 #if($property.aggregate == "true")
-        if (record.${property.name} !== undefined) this.form.${property.name} = record.${property.name};
+        if (record.${property.name} !== undefined) {
+          this.form.${property.name} = record.${property.name};
+          this.record.${property.name} = record.${property.name};
+        }
 #end
 #end
+        // Lines change on the preview, where nothing is being edited: the new totals are what the server
+        // holds, not an unsaved change to warn about on Close.
+        if (this.isPreview) this.markPristine();
       } catch (e) { /* totals refresh best-effort */ }
     },
 
@@ -601,7 +747,162 @@ document.addEventListener('alpine:init', () => {
     },
 
     // A document with unsaved header edits asks before it is abandoned (issue #7359); a clean one
-    // leaves silently, as before.
-    goBack() { this.guardExit(() => this.navigate('/partner/${name}')); },
+    // leaves silently, as before. An edit of a stored document returns to its preview; a preview or a
+    // new document leaves for the list.
+    goBack() { this.guardExit(() => this.navigate(this.mode === 'edit' ? this.previewRoute() : '/partner/${name}')); },
+
+    // The record's own preview, returnTo carried over: where an edit of a stored record ends - saved or
+    // discarded - rather than the list it was opened from.
+    previewRoute() {
+      const ret = this.queryParam('returnTo');
+      return '/partner/${name}/' + encodeURIComponent(this.id) + '/preview' + (ret ? '?returnTo=' + encodeURIComponent(ret) : '');
+    },
+
+    // The header's Save: the document - edited or just created - ends in its preview once the save
+    // landed; its lines are added from Edit. save() itself stays put - the guard's "Save and continue"
+    // saves before opening a line, which needs the editable page.
+    async saveAndPreview() {
+      await this.save();
+      if (this.id && !this.error && !this.isDirty()) this.navigate(this.previewRoute());
+    },
+#set($docChildren = [])
+#if($partnerChildren)
+#foreach($child in $partnerChildren)
+#if($child.name != "$!{documentItemsEntity}")
+#set($ignore = $docChildren.add($child))
+#end
+#end
+#end
+#if($docChildren.size() > 0)
+
+    // --- non-item children inheriting the partner scope (panels below the document) --------------
+    // The SAME panels the partner form renders: an embedded calendar for a view: calendar child (e.g. a
+    // day-allocation calendar on a timesheet document), a table otherwise.
+    children: [
+#foreach($child in $docChildren)
+      { name: '${child.name}', label: '${child.label}', tkey: '$projectName:${tprefix}.t.${child.dataName}_plural', fkProperty: '${child.fkProperty}',
+        apiPath: '${child.apiPath}', rows: [], state: 'loading',
+        calendar: #if($child.calendar){ start: '${child.calendar.start}', end: #if($child.calendar.end)'${child.calendar.end}'#{else}null#end, title: #if($child.calendar.title)'${child.calendar.title}'#{else}null#end, titleLookup: #if($child.calendar.titleLookup){ url: '${child.calendar.titleLookup.url}', key: '${child.calendar.titleLookup.key}', value: '${child.calendar.titleLookup.value}' }#{else}null#end, view: '${child.calendar.view}' }#{else}null#end,
+        calCfg: { view: '#if($child.calendar)${child.calendar.view}#{else}month#end', events: [] },
+        columns: [#foreach($col in $child.columns){ name: '${col.name}', label: '${col.label}', tkey: '$projectName:${tprefix}.t.${col.dataName}'#if($col.number), number: true#end#if($col.date), date: true#end }#if($foreach.hasNext), #end#end],
+        // Role-scoped columns (intent `visibleTo:`): asked from the child's own scoped controller
+        // on first load, so the panel drops what this caller is not served.
+        restrictedFields: #if($child.restrictedFields)true#{else}false#end,
+        // A system-written child (#8503): the panel shows its rows but never opens a create - the
+        // child's PartnerController refuses the write.
+        readOnly: #if($child.readOnly)true#{else}false#end,
+        // A status-gated panel (intent `visibleWhen:`, #7502): shown once its terms hold against the
+        // document this page holds (basePage.visibleWhenHolds).
+        visibleWhen: #if($child.visibleWhen)${child.visibleWhen}#{else}null#end },
+#end
+    ],
+
+    async loadChildren() {
+      for (const child of this.children) {
+        try {
+          if (child.restrictedFields && !child.restrictedLoaded) {
+            child.restrictedLoaded = true;
+            const answer = await App.services.api.get(child.apiPath + '/restricted').catch((e) => {
+              console.error('[restricted] could not read the field visibility of ' + child.apiPath, e);
+              return null;
+            });
+            const hidden = (answer && answer.restricted) || [];
+            child.columns = child.columns.filter(c => !hidden.includes(c.name));
+          }
+          child.rows = await App.services.api.get(child.apiPath + '?' + encodeURIComponent(child.fkProperty) + '=' + encodeURIComponent(this.id)) || [];
+          if (child.calendar) {
+            // a title naming a RELATION resolves to its referenced label (fail-soft: raw value stays)
+            if (child.calendar.titleLookup && !child.titleMap) {
+              try {
+                const rows = await App.services.api.getAll(child.calendar.titleLookup.url, { baseUrl: '' });
+                const m = {};
+                (rows || []).forEach(r => { m[r[child.calendar.titleLookup.key]] = r[child.calendar.titleLookup.value]; });
+                child.titleMap = m;
+              } catch (e) { child.titleMap = {}; }
+            }
+            child.calCfg = { view: child.calendar.view, events: this.buildChildEvents(child) };
+          }
+          child.state = 'default';
+        } catch (e) {
+          child.state = 'error';
+        }
+      }
+      this.refreshIcons && this.refreshIcons();
+    },
+
+    // Row -> event mapping, the same conventions as the shared detailPanel (Jackson java.time
+    // arrays / epoch seconds / ISO strings normalize via childToISO).
+    buildChildEvents(child) {
+      return (child.rows || []).map(row => {
+        const start = this.childToISO(row[child.calendar.start]);
+        if (!start) return null;
+        const ev = { id: row.Id, title: this.childEventTitle(child, row), start: start, allDay: true };
+        if (child.calendar.end) {
+          const end = this.childToISO(row[child.calendar.end]);
+          if (end) ev.end = end;
+        }
+        return ev;
+      }).filter(Boolean);
+    },
+    childEventTitle(child, row) {
+      if (child.calendar.title) {
+        const v = row[child.calendar.title];
+        const m = child.titleMap;
+        const resolved = m ? m[v] : undefined;
+        if (resolved !== undefined && resolved !== null && String(resolved) !== '') return String(resolved);
+        if (v !== undefined && v !== null && String(v) !== '') return String(v);
+      }
+      return T(child.tkey, child.label) + ' #' + row.Id;
+    },
+    childToISO(v) {
+      if (v === undefined || v === null || v === '') return '';
+      if (Array.isArray(v)) {
+        const p = n => String(n).padStart(2, '0');
+        const date = v[0] + '-' + p(v[1]) + '-' + p(v[2]);
+        if (v.length <= 3) return date;
+        return date + 'T' + p(v[3] || 0) + ':' + p(v[4] || 0) + ':' + p(v[5] || 0);
+      }
+      if (typeof v === 'number') {
+        const ms = v < 1e12 ? v * 1000 : v;
+        try { return new Date(ms).toISOString(); } catch (e) { return ''; }
+      }
+      return String(v);
+    },
+    displayChild(child, row, col) {
+      const v = row[col.name];
+      if (v == null || v === '') return '—';
+      if (col.date) return this.childToISO(v).split('T')[0];
+      return String(v);
+    },
+
+    // A child opens in its own preview and comes back here, to the document it was opened from - in
+    // the mode this page is in.
+    returnHere() { return '/partner/${name}/' + this.id + (this.isPreview ? '/preview' : '/edit'); },
+    addChild(child) {
+      if (child.readOnly) return;
+      this.guardExit(() => this.navigate('/partner/' + child.name + '/create?' + encodeURIComponent(child.fkProperty) + '='
+          + encodeURIComponent(this.id) + '&returnTo=' + encodeURIComponent(this.returnHere())));
+    },
+    openChild(child, id) {
+      this.guardExit(() => this.navigate('/partner/' + child.name + '/' + id + '/preview?returnTo=' + encodeURIComponent(this.returnHere())));
+    },
+    onChildEventClick(child, e) {
+      const id = e && e.detail && e.detail.event ? e.detail.event.id : null;
+      if (id) this.openChild(child, id);
+    },
+    onChildDateClick(child, e) {
+      if (child.readOnly) return;
+      let q = '?' + encodeURIComponent(child.fkProperty) + '=' + encodeURIComponent(this.id)
+            + '&returnTo=' + encodeURIComponent(this.returnHere());
+      const d = e && e.detail ? e.detail.date : null;
+      if (d instanceof Date && !isNaN(d.getTime())) {
+        const p = n => String(n).padStart(2, '0');
+        let val = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+        if (e.detail.time) val += 'T' + e.detail.time;
+        q += '&' + encodeURIComponent(child.calendar.start) + '=' + encodeURIComponent(val);
+      }
+      this.guardExit(() => this.navigate('/partner/' + child.name + '/create' + q));
+    },
+#end
   }));
 });

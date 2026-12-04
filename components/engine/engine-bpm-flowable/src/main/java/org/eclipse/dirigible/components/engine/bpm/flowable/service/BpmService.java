@@ -509,6 +509,27 @@ public class BpmService {
         return bpmProviderFlowable.isTaskActive(taskId);
     }
 
+    /**
+     * Whether the task is offered to the current user and someone has already claimed it - another
+     * candidate took it first (dirigible #8856).
+     *
+     * @param taskId the task id
+     * @return true when the task is claimed and the current user is one of its candidates
+     */
+    public boolean isTaskClaimedByAnotherCandidate(String taskId) {
+        return bpmProviderFlowable.isTaskClaimedAmongCandidates(taskId, UserFacade.getName(), UserFacade.getUserRoles());
+    }
+
+    /**
+     * Whether the task of the current tenant has been completed (dirigible #8856).
+     *
+     * @param taskId the task id
+     * @return true when the history records the task as finished
+     */
+    public boolean isTaskCompleted(String taskId) {
+        return bpmProviderFlowable.isTaskCompleted(taskId);
+    }
+
     public List<IdentityLink> getTaskIdentityLinks(String taskId) {
         return bpmProviderFlowable.getTaskService()
                                   .getTaskIdentityLinks(taskId);
@@ -575,7 +596,8 @@ public class BpmService {
             return false;
         }
         LOGGER.warn("Task [{}] belongs to process instance [{}] of [{}], whose record [{}] has been deleted - cancelling the instance",
-                taskId, taskRecord.processInstanceId(), taskRecord.processDefinitionKey(), LogSanitizer.sanitize(taskRecord.recordId()));
+                LogSanitizer.sanitize(taskId), taskRecord.processInstanceId(), taskRecord.processDefinitionKey(),
+                LogSanitizer.sanitize(taskRecord.recordId()));
         try {
             bpmProviderFlowable.deleteProcess(taskRecord.processInstanceId(),
                     "The record [" + taskRecord.recordId() + "] this " + taskRecord.processDefinitionKey() + " ran for was deleted");
@@ -653,7 +675,8 @@ public class BpmService {
                                         .filter(name -> !writable.containsKey(name))
                                         .toList();
         if (!ignored.isEmpty()) {
-            LOGGER.debug("Completion of task [{}] ignored the variables it may not write: {}", taskId, LogSanitizer.sanitize(ignored));
+            LOGGER.debug("Completion of task [{}] ignored the variables it may not write: {}", LogSanitizer.sanitize(taskId),
+                    LogSanitizer.sanitize(ignored));
         }
         return writable;
     }

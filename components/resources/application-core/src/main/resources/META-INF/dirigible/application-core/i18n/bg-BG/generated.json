@@ -25,6 +25,7 @@
         "saveLineItem": "Редът не можа да бъде запазен.",
         "deleteLineItem": "Редът не можа да бъде изтрит.",
         "fillMonth": "Месецът не можа да бъде попълнен.",
+        "pickMonth": "Изберете месец за попълване.",
         "sendMessage": "Съобщението не можа да бъде изпратено.",
         "runReport": "Справката не можа да бъде изпълнена.",
         "exportFailed": "Данните не можаха да бъдат експортирани.",
@@ -234,7 +235,17 @@
       "generateNothingToUndo": "„{action}“ не е създало „{target}“ от този запис „{entity}“ - няма какво да се отмени",
       "generateNothingLiveToUndo": "„{action}“ не е създало действащ запис „{target}“ от този запис „{entity}“ - няма какво да се отмени",
       "generateAlreadyReversed": "„{target}“ [{id}] вече е сторниран с [{reversal}] - осчетоводете това сторно",
-      "generateReversalStatus": "„{target}“ [{id}] не е в статус, който сторното му приема ({allowed}) - в статус {status} е"
+      "generateReversalStatus": "„{target}“ [{id}] не е в статус, който сторното му приема ({allowed}) - в статус {status} е",
+      "captureFileUnreadable": "Каченият файл не може да бъде прочетен.",
+      "captureNoFile": "Заявката не съдържа файл.",
+      "captureMasterRequired": "Изберете записа, към който да се прикачи документът.",
+      "captureValuesMissing": "В документа липсват стойности, без които записът не може да бъде създаден - липсващите са отбелязани.",
+      "captureNotSaved": "Записът не можа да бъде запазен.",
+      "captureLineValueMissing": "Не е прочетена стойност, която редът изисква.",
+      "captureCodeDiffers": "Кодът на документа казва {code}; запазена е стойността от кода.",
+      "capturePrintedDiffers": "В документа пише {printed}, а в записа е {held}.",
+      "notifyNotRendered": "документът не можа да бъде генериран",
+      "notifyNoRecipient": "в записа няма получател"
     }
   }
 }

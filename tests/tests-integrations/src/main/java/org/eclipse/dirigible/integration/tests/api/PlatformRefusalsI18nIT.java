@@ -15,6 +15,8 @@ import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.startsWith;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.UUID;
 
 import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
 import org.eclipse.dirigible.repository.api.IRepository;
@@ -81,6 +83,90 @@ class PlatformRefusalsI18nIT extends IntegrationTest {
                                                  .body("messageKey", equalTo("application-core:refusals.request.invalidValue"))
                                                  .body("field", equalTo("limit"))
                                                  .body("error", equalTo("Bad Request")),
+                TIMEOUT_SECONDS);
+    }
+
+    /** A folder name with a separator is refused before anything is written - about the name input. */
+    @Test
+    void aDocumentsFolderNameWithASeparatorIsRefusedInBulgarian() {
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", BG)
+                                                 .contentType(ContentType.JSON)
+                                                 .body("{\"parentFolder\": \"/\", \"name\": \"a/b\"}")
+                                                 .when()
+                                                 .post("/services/documents/folder")
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("message", equalTo("Името не може да съдържа / или \\."))
+                                                 .body("messageKey", equalTo("application-core:refusals.cms.nameHasSeparator"))
+                                                 .body("field", equalTo("name")),
+                TIMEOUT_SECONDS);
+    }
+
+    /** A second folder of the same name is a 409; the folder is removed again, so no state is left. */
+    @Test
+    void aDocumentsFolderNameAlreadyTakenIsRefusedInBulgarian() {
+        String name = "refusal-" + UUID.randomUUID();
+        String body = "{\"parentFolder\": \"/\", \"name\": \"" + name + "\"}";
+        restAssuredExecutor.execute(() -> given().contentType(ContentType.JSON)
+                                                 .body(body)
+                                                 .when()
+                                                 .post("/services/documents/folder")
+                                                 .then()
+                                                 .statusCode(200),
+                TIMEOUT_SECONDS);
+        try {
+            restAssuredExecutor.execute(() -> given().header("Accept-Language", BG)
+                                                     .contentType(ContentType.JSON)
+                                                     .body(body)
+                                                     .when()
+                                                     .post("/services/documents/folder")
+                                                     .then()
+                                                     .statusCode(409)
+                                                     .body("message", equalTo("В тази папка вече има елемент с име " + name + "."))
+                                                     .body("messageKey", equalTo("application-core:refusals.cms.nameTaken"))
+                                                     .body("messageParams.name", equalTo(name))
+                                                     .body("field", equalTo("name")),
+                    TIMEOUT_SECONDS);
+        } finally {
+            restAssuredExecutor.execute(() -> given().contentType(ContentType.JSON)
+                                                     .body(List.of("/" + name))
+                                                     .when()
+                                                     .delete("/services/documents")
+                                                     .then()
+                                                     .statusCode(204),
+                    TIMEOUT_SECONDS);
+        }
+    }
+
+    /**
+     * The Inbox lists the caller's own tasks only; asking it for every task is refused about the type.
+     */
+    @Test
+    void anInboxListingOfEveryTaskIsRefusedInBulgarian() {
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", BG)
+                                                 .when()
+                                                 .get("/services/inbox/tasks?type=all")
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("message",
+                                                         equalTo("Този списък показва само вашите задачи - изберете assignee или groups."))
+                                                 .body("messageKey", equalTo("application-core:refusals.bpm.listingType"))
+                                                 .body("field", equalTo("type")),
+                TIMEOUT_SECONDS);
+    }
+
+    /** Retrying a process instance with no failed step is a 409 the Processes page shows. */
+    @Test
+    void aRetryOfAProcessInstanceWithNoFailedStepIsRefusedInBulgarian() {
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", BG)
+                                                 .contentType(ContentType.JSON)
+                                                 .body("{\"action\": \"RETRY\"}")
+                                                 .when()
+                                                 .post("/services/bpm/bpm-processes/instance/platform-refusals-it-no-such-instance")
+                                                 .then()
+                                                 .statusCode(409)
+                                                 .body("message", equalTo("Тази инстанция на процес няма неуспешна стъпка за повторение."))
+                                                 .body("messageKey", equalTo("application-core:refusals.bpm.nothingToRetry")),
                 TIMEOUT_SECONDS);
     }
 

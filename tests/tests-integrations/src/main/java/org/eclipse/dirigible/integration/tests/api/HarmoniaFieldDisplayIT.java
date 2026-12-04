@@ -51,11 +51,12 @@ class HarmoniaFieldDisplayIT {
     private static final String RECORD_PAGE = "perspective/manage/form-view.html.template";
 
     /**
-     * The personal document shows a stored record in Preview (#8899): every value in its own field, an
-     * empty one as an em dash, so it has no read-only card and no row gate of its own - the field's
-     * {@code visibleGate} asks {@code canSee()}.
+     * The personal and the partner document show a stored record in Preview (#8899, #7390): every value
+     * in its own field, an empty one as an em dash, so they have no read-only card and no row gate of
+     * their own - the field's {@code visibleGate} asks {@code canSee()}.
      */
-    private static final String PREVIEW_PAGE = "my/my-document-view.html.template";
+    private static final List<String> PREVIEW_PAGES =
+            List.of("my/my-document-view.html.template", "partner/partner-document-view.html.template");
 
     /** The record page's rail, from its heading to the history block (or the end of the rail). */
     private static final String RAIL_START = "x-text=\"T('$projectName:${tprefix}.defaults.details', 'Details')\"";
@@ -202,7 +203,7 @@ class HarmoniaFieldDisplayIT {
                     view + " does not define its value display over the shared fieldDisplay()");
             assertFalse(content.contains("x-text=\"form."), view + " prints a raw form value");
             assertFalse(content.contains("headerDisplay("), view + " still calls a per-page copy of the formatter");
-            if (PREVIEW_PAGE.equals(view)) {
+            if (PREVIEW_PAGES.contains(view)) {
                 assertTrue(content.contains("x-text=\"(#valueDisplay($property)) || '\\u2014'\""),
                         view + " previews a value that does not go through the shared helper");
                 assertTrue(content.contains("#visibleGate($property)"), view + " does not gate its fields");

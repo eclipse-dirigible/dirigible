@@ -274,7 +274,7 @@ class CaptureHarmoniaIT extends UserInterfaceIntegrationTest {
         Selenide.$("[data-flag-field='items[2].price'] [data-flag-label]")
                 .shouldHave(Condition.exactText("Line 2 - price"));
         Selenide.$("[data-flag-field='items[3]'] [data-flag-message]")
-                .shouldHave(Condition.text("the line was not created"));
+                .shouldHave(Condition.text("A value the line requires was not read."));
         Selenide.$("[data-flag-field='vat'][data-flag-reason='MISMATCH']")
                 .shouldHave(Condition.text("Differs from the calculated value"));
         Selenide.$("#capture-file-name")

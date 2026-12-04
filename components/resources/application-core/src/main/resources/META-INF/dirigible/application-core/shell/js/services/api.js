@@ -26,9 +26,13 @@
  * `requestId` is the id the platform gave the failed request (#7948) - from the body, else the
  * X-Request-Id response header. It is safe to show: a user quotes it, and an issue report carries it
  * so the operator finds the request's log lines.
+ *
+ * `bodyMessage` is the body's own `message` and nothing else - empty when the server sent none (a
+ * failure's text is dropped everywhere but the staff shells' paths, #9097 / #9124), where
+ * `errorMessage` falls back to the HTTP reason phrase.
  */
 class ApiError extends Error {
-  constructor({ httpStatus, errorType, errorMessage, errorCauses, requestId, field, messageKey } = {}) {
+  constructor({ httpStatus, errorType, errorMessage, errorCauses, requestId, field, messageKey, bodyMessage } = {}) {
     super(errorMessage || String(httpStatus || ''));
     this.name = 'ApiError';
     this.isApiError = true;
@@ -39,6 +43,7 @@ class ApiError extends Error {
     this.requestId = requestId || null;
     this.field = typeof field === 'string' && field ? field : null;
     this.messageKey = typeof messageKey === 'string' && messageKey ? messageKey : null;
+    this.bodyMessage = typeof bodyMessage === 'string' ? bodyMessage.trim() : '';
   }
 }
 
@@ -285,6 +290,7 @@ App.services.api = {
           requestId,
           field: parsed.field,
           messageKey: parsed.messageKey,
+          bodyMessage: parsed.message,
         })
       : new ApiError({
           httpStatus: r.status,

@@ -142,7 +142,10 @@ document.addEventListener('alpine:init', () => {
         await this.reload();
         this.selectedId = task.id; // keep the selection after the list re-fetches
       } catch (e) {
+        // another candidate took it first, or it was completed meanwhile: say so, and show the list as it is now
         console.error('inbox: unable to claim task', e);
+        App.services.toast(App.services.apiErrors.refusalMessageFor(e, T('application-core:shell.inbox.claimFailed', 'The task could not be claimed.')), 'negative');
+        await this.reload();
       } finally {
         this.busy = false;
       }

@@ -18,7 +18,6 @@
       "my": "My",
       "administration": "Administration",
       "partner": "Partner",
-      "partnerPortal": "Partner Portal",
       "issues": "Issues",
       "navigation": "Navigation",
       "loadingPage": "Loading page",
@@ -102,7 +101,8 @@
       "actAsHidden": "Acting as {{person}} — {{count}} of your own tasks are hidden",
       "actAsServing": "Acting as {{person}} — this Inbox serves their tasks, not yours",
       "noTasksActAsHint": "You are acting as {{person}} and this list is theirs. Exit to see your own tasks.",
-      "task": "Task"
+      "task": "Task",
+      "claimFailed": "The task could not be claimed."
     },
     "documents": {
       "newFolder": "New folder",

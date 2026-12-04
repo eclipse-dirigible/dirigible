@@ -636,9 +636,11 @@
 #end
 #if($entity.partnerProperty && $entity.layoutType == "MANAGE_DOCUMENT")
     <template x-route="/partner/${entity.name}/create" x-template.target.app="./views/partner/${entity.name}-document.html"></template>
+    <template x-route="/partner/${entity.name}/:id/preview" x-template.target.app="./views/partner/${entity.name}-document.html"></template>
     <template x-route="/partner/${entity.name}/:id/edit" x-template.target.app="./views/partner/${entity.name}-document.html"></template>
 #elseif($entity.partnerProperty || $entity.partnerParent)
     <template x-route="/partner/${entity.name}/create" x-template.target.app="./views/partner/${entity.name}-form.html"></template>
+    <template x-route="/partner/${entity.name}/:id/preview" x-template.target.app="./views/partner/${entity.name}-form.html"></template>
     <template x-route="/partner/${entity.name}/:id/edit" x-template.target.app="./views/partner/${entity.name}-form.html"></template>
 #end
 #end

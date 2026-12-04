@@ -1,5 +1,6 @@
 {
   "errors": {
+    "failedBecause": "{{failure}} Reason: {{reason}}",
     "forbidden": "You do not have permission to read this."
   },
   "explorer": {
@@ -12,6 +13,11 @@
     "ddl": "DDL",
     "ddlFailed": "The DDL could not be loaded.",
     "generateSelect": "Generate SELECT",
+    "groups": {
+      "procedure": "Procedures",
+      "table": "Tables",
+      "view": "Views"
+    },
     "loading": "Loading...",
     "noDatasources": "No datasources",
     "noDatasourcesHint": "This instance has no datasource configured.",

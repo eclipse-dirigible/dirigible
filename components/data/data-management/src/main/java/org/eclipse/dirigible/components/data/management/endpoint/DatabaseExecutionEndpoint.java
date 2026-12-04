@@ -89,7 +89,7 @@ public class DatabaseExecutionEndpoint {
                 throw e;
             } catch (Exception e) {
                 LOGGER.error("Failed to execute a statement on data source [{}]", LogSanitizer.sanitize(datasource), e);
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
             }
         };
 
@@ -134,7 +134,7 @@ public class DatabaseExecutionEndpoint {
                 throw e;
             } catch (Exception e) {
                 LOGGER.error("Failed to execute a statement on data source [{}]", LogSanitizer.sanitize(datasource), e);
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
             }
         };
 
@@ -179,7 +179,7 @@ public class DatabaseExecutionEndpoint {
                 throw e;
             } catch (Exception e) {
                 LOGGER.error("Failed to execute a statement on data source [{}]", LogSanitizer.sanitize(datasource), e);
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
             }
         };
 
@@ -224,7 +224,7 @@ public class DatabaseExecutionEndpoint {
                 throw e;
             } catch (Exception e) {
                 LOGGER.error("Failed to execute a statement on data source [{}]", LogSanitizer.sanitize(datasource), e);
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
             }
         };
 

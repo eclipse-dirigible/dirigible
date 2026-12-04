@@ -13,6 +13,44 @@
       "wholeNumber": "Enter a whole number.",
       "unreadable": "The request could not be read."
     },
+    "bpm": {
+      "taskCompleted": "This task has already been completed.",
+      "taskClaimed": "Someone else has already claimed this task.",
+      "recordGone": "The record this task is about no longer exists.",
+      "actionRequired": "This task is completed with an action - one of: {actions}.",
+      "actionNotOffered": "The action is not one this task offers - use one of: {actions}.",
+      "unknownTaskAction": "A task can only be claimed, unclaimed or completed.",
+      "listingType": "This list shows only your own tasks - choose assignee or groups.",
+      "unknownInstanceAction": "A process instance can only be retried or have its failed step skipped.",
+      "nothingToRetry": "This process instance has no failed step to retry."
+    },
+    "cms": {
+      "pathRequired": "Choose a document or folder.",
+      "pathInvalid": "The path is not valid.",
+      "nameRequired": "Enter a name.",
+      "nameHasSeparator": "A name cannot contain / or \\.",
+      "nameNotAllowed": "This name cannot be used. Choose another one.",
+      "nameTaken": "An item named {name} already exists in this folder.",
+      "documentExists": "A document named {name} already exists in this folder.",
+      "rootUnchangeable": "The root folder cannot be renamed or deleted.",
+      "archiveInvalid": "The file is not a valid zip archive.",
+      "accessPathRequired": "Choose the folder or document the rule applies to.",
+      "accessPathReserved": "Access rules cannot be set on a top-level folder whose name begins with __.",
+      "accessRoleRequired": "Enter a role.",
+      "accessMethodInvalid": "Choose Read or Write."
+    },
+    "print": {
+      "shippedTemplate": "{name} is a shipped print template version, which cannot be changed. Duplicate it in Settings > Print Templates and customise the copy.",
+      "shippedNotChanged": "The print template {name} is a shipped version and cannot be changed: duplicate it into a tenant template to customise it.",
+      "alreadyExists": "The print template {name} already exists.",
+      "shippedNotDeleted": "The print template {name} is a shipped version, and shipped versions are never deleted.",
+      "activeNotDeleted": "The print template {name} is the active one: select another template before deleting it.",
+      "invalidLanguage": "{language} is not a valid language.",
+      "invalidDocumentType": "{type} is not a valid document type.",
+      "empty": "The print template is empty.",
+      "doesNotParse": "The print template does not parse: {error}",
+      "invalidName": "{name} is not a valid template name: use letters, digits, '.', '-' and '_', starting with a letter or digit."
+    },
     "issues": {
       "subjectRequired": "Enter a subject.",
       "messageRequired": "Enter a message.",
@@ -38,17 +76,6 @@
       "seriesNotDeclared": "The number series {series} is not declared for this tenant.",
       "sizeTooSmall": "Make the total width larger than the prefix, so the number has room for its digits.",
       "sizeTooLarge": "The total width may be at most {max}."
-    },
-    "print": {
-      "shippedNotChanged": "The print template {name} is a shipped version and cannot be changed: duplicate it into a tenant template to customise it.",
-      "alreadyExists": "The print template {name} already exists.",
-      "shippedNotDeleted": "The print template {name} is a shipped version, and shipped versions are never deleted.",
-      "activeNotDeleted": "The print template {name} is the active one: select another template before deleting it.",
-      "invalidLanguage": "{language} is not a valid language.",
-      "invalidDocumentType": "{type} is not a valid document type.",
-      "empty": "The print template is empty.",
-      "doesNotParse": "The print template does not parse: {error}",
-      "invalidName": "{name} is not a valid template name: use letters, digits, '.', '-' and '_', starting with a letter or digit."
     },
     "jobs": {
       "undeclaredParameters": "This job takes no parameter named {names}."

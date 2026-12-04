@@ -5560,6 +5560,59 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 partnerListView.contains("messages.noDataYet") && partnerListView.contains("messages.getStarted")
                         && partnerListView.contains("defaults.newEntity"),
                 "the partner list's empty state invites the partner to create the first record");
+        // #7390: the partner record pages follow the personal ones - a row opens the record in Preview,
+        // whose one filled button is Edit, and an edit ends in the record's preview. The partner surface
+        // carries no contributed record actions, so Delete is all its overflow menu holds.
+        assertTrue(
+                spaIndex.contains(
+                        "x-route=\"/partner/PartnerTicket/:id/preview\" x-template.target.app=\"./views/partner/PartnerTicket-form.html\""),
+                "a partner record must be routed in preview");
+        assertTrue(partnerList.contains("'/preview'); },"), "a partner list row must open its record in preview");
+        String partnerRecord = contentOf("gen/emission/views/partner/PartnerTicket-form.html");
+        assertTrue(partnerRecord.contains("<template x-if=\"isPreview\">") && partnerRecord.contains("<template x-if=\"!isPreview\">"),
+                "the partner form must print values in preview and offer controls while editing");
+        assertTrue(partnerRecord.contains("primaryAction === 'edit'") && partnerRecord.contains("@click=\"save()\""),
+                "a writable partner form must lead preview with Edit and the editable modes with Save");
+        assertTrue(partnerRecord.contains("headerTitle()") && partnerRecord.contains("isPreview &amp;&amp; menuHasDelete"),
+                "the partner form must carry the record header and Delete under More actions");
+        assertFalse(partnerRecord.contains("runRecordAction"), "the partner form offers no contributed record actions");
+        String partnerRecordScript = contentOf("gen/emission/js/components/pages/partner/PartnerTicketPartnerFormPage.js");
+        assertTrue(partnerRecordScript.contains("routePath.endsWith('/preview') ? 'preview' : 'edit'"),
+                "the partner form must take its mode from the route");
+        assertTrue(partnerRecordScript.contains("this.mode === 'edit' ? this.navigate(this.previewRoute()) : this.leavePage()"),
+                "the partner form must return an edit to the record's preview");
+        assertFalse(partnerRecordScript.contains("customActions"), "the partner form asks for no contributed record actions");
+        // A child panel's rows are added, edited and deleted where they are listed, on the record's preview
+        // (editing the record opens its own fields alone): Add and each row's Delete show there when the
+        // record may change, and add/edit open the child-row dialog built from the child's detail
+        // registration instead of the child's own page.
+        assertTrue(
+                partnerRecord.contains("x-show=\"childEditable(child)\" @click=\"addChild(child)\"")
+                        && partnerRecord.contains("data-row-control @click=\"deleteChildRow(child, row)\"")
+                        && partnerRecord.contains("@click=\"childRowClicked($event, child, row)\""),
+                "the partner form's child panel must offer Add and a row Delete, and edit a row on click");
+        assertTrue(partnerRecord.contains(":data-open=\"childDialog\"") && partnerRecord.contains("@click=\"saveChildRow()\""),
+                "the partner form must add and edit a child row in a dialog");
+        assertTrue(
+                partnerRecordScript.contains("App.detailsFor('PartnerTicket')")
+                        && partnerRecordScript.contains("return this.isPreview && this.canEdit && !child.readOnly;"),
+                "the child-row dialog must read the child's registration and take writes on the preview of a record that may change");
+        // A row's trash button asks first: the delete runs only from the confirmation dialog.
+        assertTrue(partnerRecord.contains(":data-open=\"childDeleteOpen\"") && partnerRecord.contains("@click=\"confirmChildDelete()\""),
+                "the partner form must confirm a child row's delete");
+        // A column without a pattern binds null: Alpine writes undefined as pattern="", which matches only
+        // an
+        // empty value, so every typed one read as invalid.
+        assertTrue(partnerRecord.contains(":pattern=\"col.pattern || null\"") && !partnerRecord.contains(":pattern=\"col.pattern\""),
+                "the child-row dialog must not render an empty pattern");
+        assertTrue(partnerRecordScript.contains("rowLabel: 'Partner Ticket Stamp'"),
+                "the confirmation must name the child row by its singular label");
+        // A system-written partner entity is read here, never edited: its record page emits no write.
+        String stampRecord = contentOf("gen/emission/views/partner/PartnerTicketStamp-form.html");
+        assertTrue(
+                !stampRecord.contains("goEdit()") && !stampRecord.contains("@click=\"save()\"")
+                        && !stampRecord.contains("deleteOpen = true"),
+                "a system-written partner record must offer no Edit, Save or Delete");
 
         // collection-driven generation: the job creates the parent AND its per-working-day children.
         String job = contentOf("gen/events/emission/MonthlyClaimsJob.java");

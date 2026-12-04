@@ -353,6 +353,34 @@ class IntentNotifyShareUrlIT extends IntegrationTest {
                     .count();
     }
 
+    /** A transition with nobody to mail says so in the reader's language, from the catalog (#9146). */
+    @Test
+    void a_transition_with_nobody_to_mail_says_so_in_the_readers_language() {
+        generateProject();
+        publishProject();
+        synchronizationProcessor.forceProcessSynchronizers();
+
+        AtomicReference<Integer> id = new AtomicReference<>();
+        restAssuredExecutor.execute(() -> id.set(given().contentType("application/json")
+                                                        .body("{\"Title\":\"Nobody\",\"Status\":" + ISSUED + "}")
+                                                        .when()
+                                                        .post(INVOICES)
+                                                        .then()
+                                                        .statusCode(200)
+                                                        .extract()
+                                                        .path("Id")),
+                TIMEOUT_SECONDS);
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", "bg")
+                                                 .contentType("application/json")
+                                                 .body("{\"id\":" + id.get() + "}")
+                                                 .when()
+                                                 .post(DISPATCH)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("notify.status", equalTo("skipped"))
+                                                 .body("notify.message", equalTo("в записа няма получател")));
+    }
+
     @Test
     void a_share_url_of_an_entity_that_declares_no_share_is_refused() {
         String yaml = """
