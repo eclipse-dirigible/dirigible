@@ -13123,6 +13123,15 @@ public final class IntentParser {
                     + itemSource.getName() + "] to the target [" + g.getTo() + "]" + (crossModel ? " (model [" + g.getUses() + "])" : "")
                     + " - each consumed row is marked with the document it became a line of");
         }
+        // A row stays consumed only while a line carries it (#8977), and a line names the row it carries
+        // through the items map's copy of the row's key - as the header names its source.
+        if (!g.getItems()
+              .getMap()
+              .containsValue(seedIdField(itemSource))) {
+            issues.add("generates [" + g.getName() + "] items backLink [" + backLink + "] needs the items map to copy the ["
+                    + itemSource.getName() + "]'s [" + seedIdField(itemSource) + "] onto the line (e.g. `map: { " + itemSource.getName()
+                    + ": " + seedIdField(itemSource) + " }`) - deleting a line frees the row it carried through that reference");
+        }
     }
 
     /**

@@ -54,8 +54,8 @@ class GlueGenerator {
             "aborts", "deleteAborts", "setters", "claimListeners", "writers", "notifications", "schedules", "integrations", "inbound",
             "inboundMessages", "inboundFiles", "imports", "captures", "outbound", "exports", "stepEvents", "rollups", "expansions",
             "expansionCleanups", "settlements", "settlementListeners", "settlementCleanups", "generates", "generateEvents",
-            "generateReopens", "transitions", "personalTransitions", "sends", "posts", "aggregates", "postings", "postingReopens",
-            "postReopens", "periodReopenNotices", "printFeeders", "snapshots", "numbering", "resolves");
+            "generateReopens", "generateLineReleases", "transitions", "personalTransitions", "sends", "posts", "aggregates", "postings",
+            "postingReopens", "postReopens", "periodReopenNotices", "printFeeders", "snapshots", "numbering", "resolves");
 
     /** The renderer. */
     private final ModelTemplateRenderer renderer;
@@ -122,11 +122,12 @@ class GlueGenerator {
             // The payment's delete moment (issue #7061) - the same descriptor, rendered by its own
             // template, so a settlement contributes exactly one cleanup handler per collection entry.
             case "settlementCleanups" -> each(collection, source, content, model, parameters, GlueGenerator::bindSettlementListener);
-            // All three collections carry the SAME create-from descriptors (generateEvents is the
-            // event-driven subset, generateReopens the declared-reopen one), so they share one binding -
-            // the listeners and the create-from they surround cannot be rendered from divergent data.
-            case "generates", "generateEvents", "generateReopens" -> each(collection, source, content, model, parameters,
-                    GlueGenerator::bindGenerate);
+            // All four collections carry the SAME create-from descriptors (generateEvents is the
+            // event-driven subset, generateReopens the declared-reopen one, generateLineReleases the one
+            // whose generated lines carry a consumed row), so they share one binding - the listeners and
+            // the create-from they surround cannot be rendered from divergent data.
+            case "generates", "generateEvents", "generateReopens", "generateLineReleases" -> each(collection, source, content, model,
+                    parameters, GlueGenerator::bindGenerate);
             case "transitions" -> each(collection, source, content, model, parameters, GlueGenerator::bindTransition);
             // The owner's run from the personal surface (issue #8406): the same descriptor and the same
             // template as the power run, bound with the personal scope on top.
@@ -1263,6 +1264,10 @@ class GlueGenerator {
         // before.
         String itemBackLink = strOr(item, "itemBackLink", "");
         context.put("itemBackLink", itemBackLink);
+        // What deleting a generated line does to the row it carries (issue #8977) - read only by the
+        // line-release rule, which only a descriptor carrying them is rendered for.
+        context.put("itemLineSource", strOr(item, "itemLineSource", ""));
+        context.put("itemLineRelease", strOr(item, "itemLineRelease", ""));
         context.put("itemUnconsumed", itemBackLink.isEmpty() ? "" : ".isNull(\"" + JavaLiterals.escape(itemBackLink) + "\")");
         // The refusal is written into a Java string literal, so a quote or a backslash in the authored
         // message would end that literal and fail the compile of the whole generated module (#7241).

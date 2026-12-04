@@ -249,6 +249,13 @@
             "collection": "generateReopens"
         },
         {
+            "location": "/template-application-events-java/events/GenerateLineRelease.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{className}}GenerateLineRelease.java",
+            "engine": "velocity",
+            "collection": "generateLineReleases"
+        },
+        {
             "location": "/template-application-events-java/events/Transition.java.template",
             "action": "generate",
             "rename": "gen/events/{{javaGenFolderName}}/{{className}}Transition.java",

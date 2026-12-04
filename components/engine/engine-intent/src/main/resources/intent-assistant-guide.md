@@ -3064,7 +3064,8 @@ generates:
       refuse: "Member timesheet is not approved"        # optional: an unqualified row REFUSES the
                                                         # whole run (400) instead of being left out
       backLink: BilledInvoice      # optional: each consumed row is marked with the created document
-                                   #   and never generated from again (a to-one of `from` to `to`)
+                                   #   and never generated from again (a to-one of `from` to `to`);
+                                   #   the map must then copy the row's key onto the line
       map:
         Description: Description
         Amount: Amount
@@ -3078,7 +3079,7 @@ generates:
     sourceStatus: 3                # optional completion hook: the SOURCE's EntityStatus seed id
                                    # after the target is created (e.g. proforma -> INVOICED)
     sourceStatusOnRetire: 2        # optional INVERSE of that hook: where the SOURCE returns when the
-                                   # target is retired (cancelled/void) - see "void and reissue".
+                                   # target is retired (cancelled/void) or deleted - see "void and reissue".
                                    # Takes a button create-from too, where the hook is what sticks
                                    # the source (#7647)
 ```
@@ -3130,7 +3131,8 @@ items block with no `where:` keeps exactly the behaviour it had.
 **Each source row billed exactly once (`items: backLink:`).** Pass-through billing - the billable
 expense lines of a project, its unbilled timesheet days, consumed materials - must not bill a row a
 second time on the next click. Name a to-one of the items `from:` entity to the target, and every
-row that becomes a line is set to the created document in the same transaction:
+row that becomes a line is set to the created document in the same transaction. The items `map:`
+must also copy the row's key onto the line, so each line says which row it carries:
 
 ```yaml
 generates:
@@ -3145,14 +3147,18 @@ generates:
         - { field: billable, op: eq, value: true }
       backLink: BilledInvoice      # ExpenseClaimItem: { name: BilledInvoice, kind: manyToOne, to: Invoice,
                                    #                     whenTargetDeleted: nullify }
-      map: { name: description, amount: amount }
+      map: { name: description, amount: amount, ExpenseClaimItem: id }   # InvoiceItem: { name: ExpenseClaimItem,
+                                   #   kind: manyToOne, to: ExpenseClaimItem } - the row this line carries
 ```
 
 A row already marked is never selected again (no `where:` condition needed), so a second run that
-finds nothing left answers 400 rather than creating an empty invoice. Deleting the generated document
-does to the marks what the relation's `whenTargetDeleted` says: `nullify` frees the rows for the next
-run, the default `restrict` refuses the delete while rows point at it. A voided (retired) document
-does NOT clear them. Not with `items: fromReport:`.
+finds nothing left answers 400 rather than creating an empty invoice. A row stays consumed only while
+a line carries it: deleting the generated document does to the marks what the relation's
+`whenTargetDeleted` says, and deleting ONE line does the same to the one row it carries - `nullify`
+frees the row for the next run, the default `restrict` refuses the delete while the row points at the
+document (a `cascade` or `keep` mark is left to the document's delete). Without the row's key in the
+items `map:` the intent is refused. A voided (retired) document does NOT clear the marks. Not with
+`items: fromReport:`.
 
 **Lines from a REPORT's result rows (`items: fromReport:` + `undo:`).** A year close books the
 ledger's own balances: one closing journal with a line per result account, taking its year balance
@@ -3500,6 +3506,12 @@ generates:
   left it AND no target of that source still counts - the create-from's own guard asked from the other
   end, which is what makes it idempotent with no marker column: a redelivered retirement arriving after
   the replacement exists finds a live target and does nothing.
+
+  DELETING the target returns the source the same way, in the delete's own transaction: a deleted
+  draft is the document that never existed, so the source stands where it stood before it - on an
+  event-driven rule the trigger then re-fires and mints a fresh draft, as after a void. Without
+  `sourceStatusOnRetire:` neither a void nor a delete moves the source back - declare it whenever
+  the target may be voided or deleted.
 
   It requires `sourceStatus:` to invert and must name a DIFFERENT status. It does NOT require an
   `event:` (#7647): a BUTTON create-from carries no at-most-once guard, but its completion hook flips
