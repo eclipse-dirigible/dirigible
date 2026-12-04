@@ -5,7 +5,9 @@
  */
 
 /*
- * Partner (my) form page for ${name} - create/edit against the scoped ${name}PartnerController.
+ * Partner record page for ${name} - preview / edit / create against the scoped
+ * ${name}PartnerController, laid out as the manage form (#7390): a record header with one primary action,
+ * values in preview, the read-only fields in a Details rail.
  * The owner is never a control here (the server forces it); sensitive fields never arrive.
  * Children inheriting the partner scope render as panels: an embedded calendar for
  * detailCalendar children (date-click books, event-click edits), a table otherwise.
@@ -16,6 +18,13 @@
 #else
 #set($skipParentFk = "__none__")
 #end
+## The record's own label (#8370): its Name, else its document Number.
+#set($recordLabelProperty = "")
+#foreach($property in $properties)#if($recordLabelProperty == "" && $property.name == "Name")#set($recordLabelProperty = "Name")#end#end
+#if($recordLabelProperty == "")#foreach($property in $properties)#if($recordLabelProperty == "" && $property.name == "Number")#set($recordLabelProperty = "Number")#end#end#end
+## How a value is printed (the manage form's macros): the widget fieldDisplay formats by, a float's pattern.
+#macro(displayWidget $p)#if($p.numberStampOnIssue)DOCUMENT_NUMBER#elseif($p.isDateType && $p.widgetType == "DATE")DATE#elseif($p.isDateType)DATETIME-LOCAL#else$!{p.widgetType}#end#end
+#macro(displayPattern $p)#if($p.isFloatType)$!{p.formatPattern}#end#end
 ## The EntityStatus relation (widget DOCUMENT_STATUS) is surfaced as a read-only badge, not a control.
 #set($statusProp = "")
 #foreach($property in $properties)
@@ -29,6 +38,7 @@ document.addEventListener('alpine:init', () => {
   Alpine.data('${name}PartnerFormPage', () => ({
     ...basePage(),
     state: 'loading',
+    // 'preview' | 'edit' | 'create', from the route: /partner/${name}/:id/preview, /:id/edit, /create.
     mode: 'create',
     id: null,
     error: null,
@@ -38,6 +48,21 @@ document.addEventListener('alpine:init', () => {
     saving: false,
     deleteOpen: false,
     deleteBusy: false,
+#if($partnerChildren && $partnerChildren.size() > 0)
+    // The child-row dialog (#7390): a child panel's row is added and edited here, in a modal, from the
+    // record's preview - never on a page of its own. childFor is the panel the dialog serves.
+    childDialog: false,
+    childFor: null,
+    childMode: 'create',
+    childDraft: {},
+    childOptions: {},
+    childError: null,
+    childFieldError: null,
+    // The row a child panel's Delete asked about, confirmed in its own dialog before it goes.
+    childDeleteOpen: false,
+    childDeleteTarget: null,
+    childDeleteBusy: false,
+#end
     form: {
 #foreach($property in $properties)
 #if(!$property.dataAutoIncrement && !$property.sensitiveProperty && $property.name != "ProcessId" && !$property.isHiddenProperty && (!$property.auditType || $property.auditType == "NONE") && $property.name != "Name")
@@ -51,6 +76,15 @@ document.addEventListener('alpine:init', () => {
     record: {},
 
     apiPath: '/${javaPerspectiveName}/${name}PartnerController',
+    // Whether this surface writes ${name} at all: an application-written entity is read here, never
+    // edited (its controller refuses every write with 403).
+    writable: #if(!$systemWritten)true#{else}false#end,
+    // Record action bar (#7491): below 1024px the Details rail becomes the last section, below 768px
+    // the actions pin to the bottom of the screen and the secondary folds into the overflow menu.
+    isNarrow: false,
+    isWide: true,
+    // Whether init() registered the breakpoint listeners - init() runs again on the guard's Discard.
+    viewportWatched: false,
 #if($immutableStatusProperty || $immutableAlways || $periodLock)
 
     // Immutability pre-check (intent `immutable`/`immutableWhen:`), asked from the scoped
@@ -60,15 +94,30 @@ document.addEventListener('alpine:init', () => {
     mutable: true,
 #end
 
+    get isPreview() { return this.mode === 'preview'; },
+    // The record may be changed here: the surface writes, and the record is not locked.
+    get canEdit() {
+      return this.writable#if($immutableStatusProperty || $immutableAlways || $periodLock) && this.mutable#end;
+    },
+
     async init() {
 #if($hasRestrictedFields)
       // Role-scoped fields (intent `visibleTo:`): this surface's own controller strips them from the
       // record and ignores them on writes, so the form must not offer the inputs either.
       this.loadRestrictedFields();
 #end
+      if (!this.viewportWatched) {
+        this.viewportWatched = true;
+        this.watchViewport();
+      }
+      // Read the live hash, not PineconeRouter.context.path: Pinecone can fire pinecone:end before
+      // the context is assigned, but the hash is already updated.
       const params = (window.PineconeRouter.context && window.PineconeRouter.context.params) || {};
       this.id = params.id || null;
-      this.mode = this.id ? 'edit' : 'create';
+      const routePath = (window.location.hash || '').split('?')[0];
+      this.mode = !this.id ? 'create' : (routePath.endsWith('/preview') ? 'preview' : 'edit');
+      // A record this surface may not write opens in preview even on /edit.
+      if (this.mode === 'edit' && !this.writable) this.mode = 'preview';
       // The option lists and the record are requested together: the record no longer waits for the
       // last of the lists to arrive (#8344).
       const optionsLoaded = this.loadOptions();
@@ -84,6 +133,8 @@ document.addEventListener('alpine:init', () => {
           } catch (e) {
             console.error('[${name}PartnerFormPage] mutable pre-check failed', e);
           }
+          // An immutable record opened on /edit renders as preview, as if Preview had been chosen.
+          if (!this.mutable && this.mode === 'edit') this.mode = 'preview';
 #end
           for (const key of Object.keys(this.form)) {
             if (record[key] !== undefined && record[key] !== null) this.form[key] = record[key];
@@ -169,6 +220,115 @@ document.addEventListener('alpine:init', () => {
     // The guard dialog's Discard when the user is STAYING on the page: re-read the record.
     async reloadForm() {
       await this.init();
+    },
+
+    // ----- Record action bar (#7491) ---------------------------------------------------------------
+    // At most ONE filled button: Edit, or none - a record the partner may not change offers no button
+    // that would 403. The partner surface carries no contributed record actions, so Delete is all the
+    // overflow menu holds.
+    get primaryAction() { return this.canEdit ? 'edit' : 'none'; },
+    get menuHasDelete() { return Boolean(this.id) && this.canEdit; },
+
+    // Preview -> the editable form of the same record (returnTo carried over).
+    goEdit() {
+      const ret = this.queryParam('returnTo');
+      this.navigate('/partner/${name}/' + encodeURIComponent(this.id) + '/edit' + (ret ? '?returnTo=' + encodeURIComponent(ret) : ''));
+    },
+
+    // Ctrl/Cmd+S saves from anywhere on the form, under the same guard the Save button carries.
+    saveShortcut() {
+      if (this.isPreview || !this.writable || this.saving || this.state !== 'default') return;
+      if (this.mode === 'edit' && !this.isDirty()) return;
+      this.save();
+    },
+    // Escape leaves a preview the way Close does - never while one of the dialogs is open.
+    escapeDismiss() {
+      if (!this.isPreview || this.leaveOpen || this.deleteOpen) return;
+#if($partnerChildren && $partnerChildren.size() > 0)
+      // Escape closes an open child-row dialog, never the page behind it.
+      if (this.childDialog || this.childDeleteOpen) return;
+#end
+      this.goBack();
+    },
+    // The two thresholds above, bound in JS: Harmonia ships no md:/lg: variants for the rail's border,
+    // padding and width, or for the bar's position.
+    watchViewport() {
+      if (!window.Harmonia || typeof Harmonia.getBreakpointListener !== 'function') return;
+      Harmonia.getBreakpointListener((narrow) => { this.isNarrow = !!narrow; }, 768);
+      Harmonia.getBreakpointListener((narrow) => { this.isWide = !narrow; }, 1024);
+    },
+
+    // ----- Record header (#8370) -------------------------------------------------------------------
+    // The record's own label - its Name, else its document Number (read as the draft marker while
+    // unstamped, #7722) - or '' when it has none. Never the id.
+    headerLabel() {
+#if($recordLabelProperty != "")
+      const label = this.record ? this.record.${recordLabelProperty} : null;
+      if (this.mode !== 'create' && label != null && String(label).trim() !== '') return String(window.HarmoniaFormat.documentNumber(label));
+#end
+      return '';
+    },
+    // Titled with the record's label once it has one, the caption above it then saying what the record
+    // is; otherwise the entity name in preview, "Update ..." in edit, "Create ..." on a new record.
+    headerTitle() { return this.headerLabel() || this.headerKind(); },
+    headerCaption() { return this.headerLabel() ? this.headerKind() : ''; },
+    headerKind() {
+      const name = T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}');
+      if (this.isPreview) return name;
+      return this.mode === 'edit'
+        ? T('$projectName:${tprefix}.defaults.formHeadUpdate', 'Update {{name}}', { name: name })
+        : T('$projectName:${tprefix}.defaults.formHeadCreate', 'Create {{name}}', { name: name });
+    },
+    // The line under the title in preview (intent `subtitle:`, #8370): the declared values, in order,
+    // printed as every other surface prints them, each with its field's label for the tooltip. An empty
+    // value is skipped, and so is a field this surface does not serve.
+    subtitleParts() {
+      if (this.mode === 'create' || this.state !== 'default') return [];
+      const parts = [];
+#foreach($property in $subtitleProperties)
+#if(!$property.sensitiveProperty && $property.name != $skipOwnerFk && $property.name != $skipParentFk)
+#if($property.widgetLabel)#set($slabel = $property.widgetLabelJs)#else#set($slabel = $property.name)#end
+#if($property.roleRead)
+      if (this.canSee('${property.name}')) {
+#end
+      this.pushSummary(parts, this.record.${property.name}, '#displayWidget($property)', '#displayPattern($property)', #if($property.widgetType == "DROPDOWN" || $property.widgetType == "DOCUMENT_STATUS" || $property.widgetType == "MULTISELECT")this.options['${property.name}']#{else}null#end, T('$projectName:${tprefix}.t.${property.dataName}', '${slabel}'));
+#if($property.roleRead)
+      }
+#end
+#end
+#end
+      return parts;
+    },
+    pushSummary(parts, value, widget, pattern, options, title) {
+      if (Array.isArray(value) && !value.length) return;
+      const text = this.fieldDisplay(value, widget, pattern, options);
+      if (text !== '' && text !== null && text !== undefined) parts.push({ text: String(text), title: title });
+    },
+
+    // Whether the Details rail holds anything: its read-only fields, by the emptiness test each row
+    // uses, so the rail and its rows can never disagree.
+#set($railReadOnly = false)
+#foreach($property in $properties)
+#if($property.isReadOnlyProperty == "true" && !$property.sensitiveProperty && $property.name != "ProcessId" && !$property.isHiddenProperty && (!$property.auditType || $property.auditType == "NONE"))#set($railReadOnly = true)#end
+#end
+    get hasDetailValues() {
+#if($railReadOnly)
+      return [
+#foreach($property in $properties)
+#if($property.isReadOnlyProperty == "true" && !$property.sensitiveProperty && $property.name != "ProcessId" && !$property.isHiddenProperty && (!$property.auditType || $property.auditType == "NONE"))
+#if($property.widgetEmptyText)
+        #if($property.roleRead)this.canSee('${property.name}') || null#{else}true#end,
+#elseif($property.roleRead)
+        this.canSee('${property.name}') ? this.form.${property.name} : null,
+#else
+        this.form.${property.name},
+#end
+#end
+#end
+      ].some(v => v !== null && v !== undefined && v !== '');
+#else
+      return false;
+#end
     },
 
     queryParam(name) {
@@ -270,14 +430,22 @@ document.addEventListener('alpine:init', () => {
       this.error = null;
       this.fieldError = null;
       try {
+        let created = null;
         if (this.mode === 'edit') {
           await App.services.api.put(this.apiPath + '/' + this.id, this.toPayload());
         } else {
-          await App.services.api.post(this.apiPath, this.toPayload());
+          created = await App.services.api.post(this.apiPath, this.toPayload());
         }
         // The write landed, so there is nothing left to protect - clear the guard before the page
         // navigates itself, or it would veto its own route change (issue #7359).
         this.clearPristine();
+        // A new record lands on its own preview, as an edited one returns to it (goBack, in edit mode).
+        const pk = created && (created.Id != null ? created.Id : created.id);
+        if (pk != null) {
+          this.id = pk;
+          this.navigate(this.previewRoute());
+          return;
+        }
         this.goBack();
       } catch (e) {
         this.applyApiError(e, T('$projectName:${tprefix}.messages.error.saving', 'Could not save'));
@@ -302,16 +470,24 @@ document.addEventListener('alpine:init', () => {
     },
 
     // A form with unsaved edits asks before it is abandoned (issue #7359); a clean one leaves
-    // silently, as before. Back and Cancel both come through here.
-    goBack() { this.guardExit(() => this.leavePage()); },
+    // silently, as before. Close, Cancel / Discard and a successful save all come through here: an
+    // edit of a stored record returns to its preview, a preview or a new record leaves the page.
+    goBack() { this.guardExit(() => (this.mode === 'edit' ? this.navigate(this.previewRoute()) : this.leavePage())); },
+
+    // The record's own preview, returnTo carried over: where an edit of a stored record ends - saved or
+    // discarded - rather than the list it was opened from.
+    previewRoute() {
+      const ret = this.queryParam('returnTo');
+      return '/partner/${name}/' + encodeURIComponent(this.id) + '/preview' + (ret ? '?returnTo=' + encodeURIComponent(ret) : '');
+    },
 
     leavePage() {
       const returnTo = this.queryParam('returnTo');
       if (returnTo) { this.navigate(returnTo); return; }
 #if($partnerParent)
-      // A child returns to its parent's my-form (the panel it was opened from).
+      // A child returns to its parent's record (the panel it was opened from).
       const parent = this.form.${partnerParent.fkProperty} || this.queryParam('${partnerParent.fkProperty}');
-      if (parent) { this.navigate('/partner/${partnerParent.entity}/' + parent + '/edit'); return; }
+      if (parent) { this.navigate('/partner/${partnerParent.entity}/' + parent + '/preview'); return; }
       this.navigate('/');
 #else
       this.navigate('/partner/${name}');
@@ -323,13 +499,18 @@ document.addEventListener('alpine:init', () => {
     children: [
 #foreach($child in $partnerChildren)
       { name: '${child.name}', label: '${child.label}', tkey: '$projectName:${tprefix}.t.${child.dataName}_plural', fkProperty: '${child.fkProperty}',
+        // The singular label names one row in the Delete confirmation.
+        rowTkey: '$projectName:${tprefix}.t.${child.dataName}', rowLabel: '$!{child.rowLabel}' || '${child.name}',
         apiPath: '${child.apiPath}', rows: [], state: 'loading',
-        calendar: #if($child.calendar){ start: '${child.calendar.start}', end: #if($child.calendar.end)'${child.calendar.end}'#{else}null#end, title: #if($child.calendar.title)'${child.calendar.title}'#{else}null#end, view: '${child.calendar.view}' }#{else}null#end,
+        calendar: #if($child.calendar){ start: '${child.calendar.start}', end: #if($child.calendar.end)'${child.calendar.end}'#{else}null#end, title: #if($child.calendar.title)'${child.calendar.title}'#{else}null#end, titleLookup: #if($child.calendar.titleLookup){ url: '${child.calendar.titleLookup.url}', key: '${child.calendar.titleLookup.key}', value: '${child.calendar.titleLookup.value}' }#{else}null#end, view: '${child.calendar.view}' }#{else}null#end,
         calCfg: { view: '#if($child.calendar)${child.calendar.view}#{else}month#end', events: [] },
         columns: [#foreach($col in $child.columns){ name: '${col.name}', label: '${col.label}', tkey: '$projectName:${tprefix}.t.${col.dataName}'#if($col.number), number: true#end#if($col.date), date: true#end }#if($foreach.hasNext), #end#end],
         // Role-scoped columns (intent `visibleTo:`): asked from the child's own scoped controller
         // on first load, so the panel drops what this caller is not served.
         restrictedFields: #if($child.restrictedFields)true#{else}false#end,
+        // A system-written child (#8503): the panel shows its rows but never opens a create - the
+        // child's PartnerController refuses the write.
+        readOnly: #if($child.readOnly)true#{else}false#end,
         // A status-gated panel (intent `visibleWhen:`, #7502): shown once its terms hold against the
         // record this page holds (basePage.visibleWhenHolds).
         visibleWhen: #if($child.visibleWhen)${child.visibleWhen}#{else}null#end },
@@ -346,10 +527,22 @@ document.addEventListener('alpine:init', () => {
               return null;
             });
             const hidden = (answer && answer.restricted) || [];
+            child.hidden = hidden;
             child.columns = child.columns.filter(c => !hidden.includes(c.name));
           }
           child.rows = await App.services.api.get(child.apiPath + '?' + encodeURIComponent(child.fkProperty) + '=' + encodeURIComponent(this.id)) || [];
-          if (child.calendar) child.calCfg = { view: child.calendar.view, events: this.buildEvents(child) };
+          if (child.calendar) {
+            // a title naming a RELATION resolves to its referenced label (fail-soft: raw value stays)
+            if (child.calendar.titleLookup && !child.titleMap) {
+              try {
+                const rows = await App.services.api.getAll(child.calendar.titleLookup.url, { baseUrl: '' });
+                const m = {};
+                (rows || []).forEach(r => { m[r[child.calendar.titleLookup.key]] = r[child.calendar.titleLookup.value]; });
+                child.titleMap = m;
+              } catch (e) { child.titleMap = {}; }
+            }
+            child.calCfg = { view: child.calendar.view, events: this.buildEvents(child) };
+          }
           child.state = 'default';
         } catch (e) {
           child.state = 'error';
@@ -374,8 +567,11 @@ document.addEventListener('alpine:init', () => {
     },
     eventTitle(child, row) {
       if (child.calendar.title) {
-        const t = row[child.calendar.title];
-        if (t !== undefined && t !== null && String(t) !== '') return String(t);
+        const v = row[child.calendar.title];
+        const m = child.titleMap;
+        const resolved = m ? m[v] : undefined;
+        if (resolved !== undefined && resolved !== null && String(resolved) !== '') return String(resolved);
+        if (v !== undefined && v !== null && String(v) !== '') return String(v);
       }
       return T(child.tkey, child.label) + ' #' + row.Id;
     },
@@ -400,20 +596,171 @@ document.addEventListener('alpine:init', () => {
       return String(v);
     },
 
-    addChild(child) {
-      this.guardExit(() => this.navigate('/partner/' + child.name + '/create?' + encodeURIComponent(child.fkProperty) + '='
-          + encodeURIComponent(this.id) + '&returnTo=' + encodeURIComponent('/partner/${name}/' + this.id + '/edit')));
+    // A child's row opens in its own preview and comes back here, to the record it was opened from -
+    // in the mode this page is in. Only a child without a detail registration goes there: one that has
+    // one is edited in the dialog below.
+    returnHere() { return '/partner/${name}/' + this.id + (this.isPreview ? '/preview' : '/edit'); },
+    openChild(child, id) {
+      this.guardExit(() => this.navigate('/partner/' + child.name + '/' + id + '/preview?returnTo=' + encodeURIComponent(this.returnHere())));
     },
-    editChild(child, id) {
-      this.guardExit(() => this.navigate('/partner/' + child.name + '/' + id + '/edit?returnTo=' + encodeURIComponent('/partner/${name}/' + this.id + '/edit')));
+
+    // ----- Child rows in a dialog (#7390) ----------------------------------------------------------
+    // The rows of a child panel are added, edited and deleted where they are listed, on the record's
+    // preview; editing the record itself opens its own fields alone. Each row is saved on its own, so
+    // there is no unsaved record edit for it to be confused with. The dialog's fields are the child's
+    // detail registration (App.detailsFor), its requests go to the child's own partner controller.
+    childDef(child) {
+      return (App.detailsFor('${name}') || []).find((d) => d.entity === child.name) || null;
+    },
+    // The panel takes writes: the record is on its preview and may be changed (writable, not locked),
+    // and the child is not system-written.
+    childEditable(child) {
+      return this.isPreview && this.canEdit && !child.readOnly;
+    },
+    // A sensitive column never arrives, and a column withheld from this caller is no input either.
+    childColumns() {
+      const child = this.childFor;
+      const d = child && this.childDef(child);
+      const hidden = (child && child.hidden) || [];
+      return ((d && d.editColumns) || []).filter((c) => !c.sensitive && !hidden.includes(c.name));
+    },
+    childKey(child, row) {
+      const d = this.childDef(child);
+      return row[(d && d.primaryKey) || 'Id'];
+    },
+    addChild(child) {
+      if (!this.childEditable(child)) return;
+      this.openChildDialog(child, null);
+    },
+    // A click on a row edits it - except one on the row's own Delete button (data-row-control).
+    childRowClicked(event, child, row) {
+      if (event.target.closest('[data-row-control]')) return;
+      if (!this.childEditable(child)) return;
+      this.openChildDialog(child, row);
+    },
+    async openChildDialog(child, row) {
+      const d = this.childDef(child);
+      if (!d) {
+        // No registration to build the dialog from: the row's own page, as before.
+        if (row) this.openChild(child, this.childKey(child, row));
+        else this.guardExit(() => this.navigate('/partner/' + child.name + '/create?' + encodeURIComponent(child.fkProperty) + '='
+            + encodeURIComponent(this.id) + '&returnTo=' + encodeURIComponent(this.returnHere())));
+        return;
+      }
+      if (this.childFor !== child) this.childOptions = {};
+      this.childFor = child;
+      await this.ensureChildOptions();
+      this.childMode = row ? 'edit' : 'create';
+      this.childDraft = row ? { ...row } : {};
+      // MULTISELECT columns bind an ARRAY draft (what puts the select in multiple mode).
+      for (const col of this.childColumns()) {
+        if (col.widget !== 'MULTISELECT') continue;
+        const v = this.childDraft[col.name];
+        this.childDraft[col.name] = (v == null || v === '') ? [] : String(v).split(',').map((x) => x.trim());
+      }
+      this.childDraft[child.fkProperty] = String(this.id);
+      this.childError = null;
+      this.childFieldError = null;
+      this.childDialog = true;
+    },
+    async ensureChildOptions() {
+      if (Object.keys(this.childOptions).length) return;
+      const loaded = {};
+      for (const col of this.childColumns()) {
+        if (col.lookup && col.lookup.url) {
+          try {
+            const rows = await App.services.api.getAll(col.lookup.url, { baseUrl: '' });
+            loaded[col.name] = this.sortOptions(this.pickableOptions((col.lookup.documentNumber ? this.documentNumberLabels(rows, col.lookup.text) : rows), col.lookup.key, col.lookup.text, col.pickable), col.ordered);
+          } catch (e) { loaded[col.name] = []; }
+        }
+      }
+      this.childOptions = loaded;
+    },
+    // A read-only column in the dialog prints its value, as the line dialog does.
+    displayChildDraft(col) {
+      const v = this.childDraft[col.name];
+      if (v == null || v === '') return '—';
+      if (col.lookup && this.childOptions[col.name]) {
+        const opt = this.childOptions[col.name].find((o) => String(o.value) === String(v));
+        if (opt) return opt.text;
+      }
+      if (col.date) return window.HarmoniaFormat ? window.HarmoniaFormat.date(v) : String(v);
+      if (col.number) return window.HarmoniaFormat ? window.HarmoniaFormat.number(v) : String(v);
+      if (col.widget === 'CHECKBOX') return this.booleanText(v, col.bool);
+      return String(v);
+    },
+    // A refusal naming one of the dialog's columns marks that column and repeats the reason in its
+    // label, as the line dialog does (#7062); anything else keeps the generic banner.
+    applyChildError(e, fallback) {
+      const columns = this.childColumns();
+      const named = App.services.apiErrors.namedProperty(e, columns.map((c) => c.name));
+      if (named) {
+        const labels = {};
+        for (const col of columns) labels[col.name] = T(col.tkey, col.label);
+        this.childFieldError = named;
+        this.childError = App.services.apiErrors.messageWithLabels(e, labels);
+        return;
+      }
+      this.childFieldError = null;
+      this.childError = App.services.apiErrors.refusalMessageFor(e, fallback);
+    },
+    async saveChildRow() {
+      const child = this.childFor;
+      const body = { ...this.childDraft };
+      for (const key of Object.keys(body)) { if (body[key] === '') body[key] = null; }
+      // MULTISELECT: join the array back to the normative csv (de-duplicated, ascending); empty -> null.
+      for (const col of this.childColumns()) {
+        if (col.widget !== 'MULTISELECT') continue;
+        const v = body[col.name];
+        body[col.name] = Array.isArray(v) && v.length
+            ? [...new Set(v.map(String))].sort((a, b) => (Number(a) - Number(b)) || String(a).localeCompare(String(b))).join(',')
+            : null;
+      }
+      body[child.fkProperty] = this.id;
+      const key = this.childKey(child, body);
+      try {
+        if (this.childMode === 'edit' && key != null) {
+          await App.services.api.put(child.apiPath + '/' + encodeURIComponent(key), body);
+        } else {
+          await App.services.api.post(child.apiPath, body);
+        }
+        this.childDialog = false;
+        await this.loadChildren();
+      } catch (e) {
+        this.applyChildError(e, T('$projectName:${tprefix}.messages.error.saving', 'Could not save'));
+      }
+    },
+    // A row's trash button asks first; the row goes only once the dialog is confirmed.
+    deleteChildRow(child, row) {
+      if (!this.childEditable(child)) return;
+      this.childDeleteTarget = { child, row };
+      this.childDeleteOpen = true;
+    },
+    async confirmChildDelete() {
+      const target = this.childDeleteTarget;
+      if (!target) return;
+      const child = target.child;
+      this.childDeleteBusy = true;
+      try {
+        await App.services.api.delete(child.apiPath + '/' + encodeURIComponent(this.childKey(child, target.row)));
+        child.error = null;
+        await this.loadChildren();
+      } catch (e) {
+        child.error = App.services.apiErrors.refusalMessageFor(e, T('$projectName:${tprefix}.messages.error.deleteRecord', 'Could not delete the record.'));
+      } finally {
+        this.childDeleteBusy = false;
+        this.childDeleteOpen = false;
+        this.childDeleteTarget = null;
+      }
     },
     onChildEventClick(child, e) {
       const id = e && e.detail && e.detail.event ? e.detail.event.id : null;
-      if (id) this.editChild(child, id);
+      if (id) this.openChild(child, id);
     },
     onChildDateClick(child, e) {
+      if (child.readOnly) return;
       let q = '?' + encodeURIComponent(child.fkProperty) + '=' + encodeURIComponent(this.id)
-            + '&returnTo=' + encodeURIComponent('/partner/${name}/' + this.id + '/edit');
+            + '&returnTo=' + encodeURIComponent(this.returnHere());
       const d = e && e.detail ? e.detail.date : null;
       if (d instanceof Date && !isNaN(d.getTime())) {
         const p = n => String(n).padStart(2, '0');

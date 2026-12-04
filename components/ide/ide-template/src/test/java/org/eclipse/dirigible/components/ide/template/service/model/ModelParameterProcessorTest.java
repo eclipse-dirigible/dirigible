@@ -2660,6 +2660,8 @@ class ModelParameterProcessorTest {
 
         Map<String, Object> panel = (Map<String, Object>) ((List<Object>) request.get("myChildren")).get(0);
         assertEquals("HR_VACATION_DAY", panel.get("dataName"));
+        assertEquals(ModelTranslations.entityLabel(day), panel.get("rowLabel"),
+                "a panel names one of its rows by the child's singular label");
         Map<String, Object> column = ((List<Map<String, Object>>) panel.get("columns")).stream()
                                                                                        .filter(c -> "Note".equals(c.get("name")))
                                                                                        .findFirst()
