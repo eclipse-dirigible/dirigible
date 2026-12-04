@@ -695,6 +695,50 @@ public abstract class JavaRepository<T> {
     }
 
     /**
+     * Runs what a record's own delete removes BEFORE the record itself - a composition master deleting
+     * the children it owns - with the record marked as being deleted on this thread, as it already is
+     * while the referencing records' rules release theirs (dirigible #8965). See
+     * {@link #isBeingDeleted(String, Object)}.
+     *
+     * @param id the primary key of the record being deleted
+     * @param cascade the deletes that go first
+     */
+    protected void whileDeleting(Object id, Runnable cascade) {
+        String key = entityClass.getName() + "#" + id;
+        Set<String> deleting = DELETING.get();
+        boolean marked = deleting.add(key);
+        try {
+            cascade.run();
+        } finally {
+            if (marked) {
+                deleting.remove(key);
+            }
+            if (deleting.isEmpty()) {
+                DELETING.remove();
+            }
+        }
+    }
+
+    /**
+     * Whether a record's delete is under way on this thread, the records it takes with it going first
+     * (dirigible #8965). A guard over a group of rows asks before it refuses the removal of one of
+     * them: when the record the group belongs to is going, the whole group goes with it, and what the
+     * rows sum to half-way through that cascade breaches nothing.
+     *
+     * @param entityClassName the fully-qualified name of the record's generated entity class
+     * @param id the record's primary key
+     * @return whether that record is being deleted on this thread
+     */
+    protected static boolean isBeingDeleted(String entityClassName, Object id) {
+        Set<String> deleting = DELETING.get();
+        boolean being = id != null && deleting.contains(entityClassName + "#" + id);
+        if (deleting.isEmpty()) {
+            DELETING.remove();
+        }
+        return being;
+    }
+
+    /**
      * Refuses to give a tree record a child while a record references it through a relation that
      * accepts only a leaf (intent {@code hierarchy:} with an inbound {@code leafOnly: true}, dirigible
      * #7826): the child would turn the referenced leaf into a group, and the references - a journal
