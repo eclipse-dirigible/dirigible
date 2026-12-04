@@ -11,6 +11,7 @@ package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.lessThan;
@@ -226,6 +227,13 @@ class IntentRecordPaymentFromInvoiceIT extends IntegrationTest {
         // The payment accepts -10; the allocation's check refuses it, and the payment saved before it in
         // the same unit is taken back.
         assertRefused(invoice, "-10", "An allocation cannot be negative");
+        // A typed value that is no amount is the field's 400, as the payment's own controller answers a
+        // value of the wrong type (#9009) - not the number parser's message as a 500.
+        for (String amount : List.of("\"abc\"", "true", "{\"x\":1}", "[1]")) {
+            assertAnswerRefused(invoice, "{\"Amount\":" + amount + "}", "Amount", "application-core:refusals.request.invalidValue");
+        }
+        // A text longer than its column is refused by the payment's validation, naming it.
+        assertAnswerRefused(invoice, "{\"Amount\":5,\"Reference\":\"" + "r".repeat(41) + "\"}", "Reference", ".checks.fieldTooLong");
 
         assertEquals(paymentsBefore, count(PAYMENTS), "a refused create-from must leave no payment behind");
         assertAllocations(invoice, List.of());
@@ -371,6 +379,23 @@ class IntentRecordPaymentFromInvoiceIT extends IntegrationTest {
                                                  .then()
                                                  .statusCode(status)
                                                  .body(containsString(message)),
+                TIMEOUT_SECONDS);
+    }
+
+    /**
+     * A run whose answers are refused: the field's 400, carrying the sentence's catalog key - the full
+     * key, or the end of a model catalog's ({@code .checks.<key>}).
+     */
+    private void assertAnswerRefused(int invoice, String values, String field, String messageKey) {
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .body("{\"id\":" + invoice + ",\"values\":" + values + "}")
+                                                 .when()
+                                                 .post(RECORD_PAYMENT)
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("field", equalTo(field))
+                                                 .body("messageKey",
+                                                         messageKey.startsWith(".") ? endsWith(messageKey) : equalTo(messageKey)),
                 TIMEOUT_SECONDS);
     }
 

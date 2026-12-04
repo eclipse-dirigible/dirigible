@@ -142,6 +142,18 @@ public final class FieldRefusals {
      */
     public static final String WORKFLOW_OWNED_TEXT = "'{label}' changes through the workflow, not a direct edit";
 
+    /**
+     * The key, under a catalog's {@code checks}, of the sentence refusing a reference to a record that
+     * does not exist.
+     */
+    public static final String REFERENCE_MISSING_KEY = "fieldReferenceMissing";
+
+    /**
+     * The default-language sentence refusing a to-one value that names no record: {@code {id}} is the
+     * value (dirigible #8100, #8978).
+     */
+    public static final String REFERENCE_MISSING_TEXT = "{label} {id} does not exist";
+
     private FieldRefusals() {}
 
     /**
@@ -397,6 +409,22 @@ public final class FieldRefusals {
         String language = CheckMessages.language();
         return refusal(language, CheckMessages::readCatalog, catalog, LEAF_ONLY_KEY, LEAF_ONLY_TEXT, field, label, labelKey, "target",
                 CheckMessages.resolve(language, CheckMessages::readCatalog, targetLabelKey, targetLabel, Map.of()));
+    }
+
+    /**
+     * The refusal of a to-one value that names a record that does not exist.
+     *
+     * @param catalog the entity's model catalog, or {@code null}
+     * @param field the relation's property
+     * @param label the relation's default-language label
+     * @param labelKey the fully qualified catalog key of that label, or {@code null}
+     * @param id the value, the key no record has
+     * @return the exception to throw - mapped to HTTP 400 carrying the key, the parameters and the
+     *         field
+     */
+    public static ValidationException referenceMissing(String catalog, String field, String label, String labelKey, Object id) {
+        return refusal(CheckMessages.language(), CheckMessages::readCatalog, catalog, REFERENCE_MISSING_KEY, REFERENCE_MISSING_TEXT, field,
+                label, labelKey, "id", id);
     }
 
     /**

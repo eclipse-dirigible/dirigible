@@ -51,7 +51,8 @@ import org.eclipse.dirigible.sdk.utils.Json;
 #if($promptFields.size() > 0)
  *
  * The move asks for input (intent `prompt:`): the answers posted as "values" are written in the same
- * targeted write as the status, and a required one left out is a 400 that moves nothing.
+ * targeted write as the status, and a required one left out - or one the record's own rules refuse -
+ * is a 400 that moves nothing.
 #end
  *
  * Generated from the intent transitions block - do not edit; it is re-generated with the application.
@@ -171,7 +172,9 @@ public class ${controllerClass} {
             // thing, and this is what makes it hold for any other caller. An answer is set on the loaded
             // record too, so the checks gated on the target status read it before the move is accepted, and
             // it is written in the same targeted write as the status - which an immutableWhen lock, a rule
-            // about user edits, does not refuse. An optional one left out keeps the stored value.
+            // about user edits, does not refuse. An optional one left out keeps the stored value. An answer
+            // that is not of its field's type is that field's 400 too (#9009).
+            gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Entity stored = repository.findById(req.id);
             java.util.Map<String, Object> prompted = new java.util.LinkedHashMap<>();
 #foreach($p in $promptFields)
             {
@@ -186,6 +189,16 @@ public class ${controllerClass} {
 #end
                 }
             }
+#end
+            // The answers are held to the record's own rules before anything is written (#9009, #8978), as a
+            // create-from's prompted target is (#7819): its controller's validation - lengths, patterns, the
+            // ungated row checks - and the reference check of every generated write (#8100), so a to-one
+            // answer names a record that exists. The targeted write below applies neither.
+            gen.${javaGenFolderName}.api.${javaPerspective}.${entity}Controller.validate(source);
+            repository.requireReferencesExist(source, stored);
+            // Written as the validation left them - a `normalize:` rule applied.
+#foreach($p in $promptFields)
+            prompted.computeIfPresent("${p.prop}", (property, answer) -> source.${p.prop});
 #end
 #end
             // The status write and its "-transitioned" notice commit together: the topic rides the
