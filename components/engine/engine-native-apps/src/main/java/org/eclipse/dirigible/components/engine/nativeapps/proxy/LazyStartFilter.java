@@ -51,9 +51,9 @@ class LazyStartFilter implements HandlerFilterFunction<ServerResponse, ServerRes
         try {
             processManager.startAndAwaitReady(app);
         } catch (RuntimeException ex) {
-            LOGGER.error("Failed to start native app [{}] on demand: {}", app.getName(), ex.getMessage(), ex);
+            LOGGER.error("Failed to start native app [{}] on demand", app.getName(), ex);
             return ServerResponse.status(HttpStatus.SERVICE_UNAVAILABLE)
-                                 .body("Native app [" + app.getName() + "] is not available: " + ex.getMessage());
+                                 .build();
         }
         return next.handle(request);
     }

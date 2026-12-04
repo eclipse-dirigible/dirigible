@@ -11,7 +11,7 @@ package org.eclipse.dirigible.components.engine.issues;
 
 import java.util.function.Supplier;
 
-import org.eclipse.dirigible.sdk.db.ValidationException;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.flowable.engine.delegate.TaskListener;
 import org.flowable.task.service.delegate.DelegateTask;
 import org.springframework.stereotype.Component;
@@ -19,8 +19,8 @@ import org.springframework.stereotype.Component;
 /**
  * Refuses the completion of an issue's task by anything but {@link IssueLifecycle} - the Inbox's
  * generic Complete in particular - so the issue's status, which {@link IssueService} writes in the
- * same transaction, always matches where its process is. The refusal is a client validation
- * failure, which the Inbox answers with its message as a 400.
+ * same transaction, always matches where its process is. The refusal is a move the issue's
+ * lifecycle does not allow from the Inbox: a 409.
  */
 @Component("issueTaskCompletionGuard")
 class IssueTaskCompletionGuard implements TaskListener {
@@ -47,8 +47,8 @@ class IssueTaskCompletionGuard implements TaskListener {
     @Override
     public void notify(DelegateTask delegateTask) {
         if (!Boolean.TRUE.equals(ALLOWED.get())) {
-            throw new ValidationException("The task [" + delegateTask.getName()
-                    + "] of an issue is completed from the monitoring shell's Issues page, which records the outcome on the issue");
+            throw Refusal.conflict("application-core:refusals.issues.completeFromIssuesPage",
+                    "This task belongs to an issue: decide it on the Issues page of the Monitoring shell, which records the outcome on the issue.");
         }
     }
 }

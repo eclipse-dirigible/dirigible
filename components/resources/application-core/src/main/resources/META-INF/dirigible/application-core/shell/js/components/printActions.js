@@ -125,9 +125,12 @@ function printActions(options) {
           body: JSON.stringify(payload),
         });
         if (!response.ok) {
-          this.printError = response.status === 404
-            ? 'No print template found. Publish the project or add one in Settings > Print Templates.'
-            : 'Print failed (' + response.status + ')';
+          // a refusal (an invalid language or template name) is quoted, anything else is not (#9060)
+          const body = await response.json().catch(() => null);
+          const refusal = response.status === 400 || response.status === 409 ? App.services.apiErrors.messageOf(body) : '';
+          this.printError = refusal || (response.status === 404
+            ? T('application-core:shell.print.noTemplate', 'No print template found. Publish the project or add one in Settings > Print Templates.')
+            : T('application-core:shell.print.failed', 'Print failed'));
           return;
         }
         const blob = await response.blob();

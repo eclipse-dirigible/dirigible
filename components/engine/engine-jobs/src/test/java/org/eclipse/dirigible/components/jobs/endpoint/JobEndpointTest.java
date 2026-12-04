@@ -208,14 +208,15 @@ public class JobEndpointTest {
     }
 
     /**
-     * A trigger may set only the parameters the job artefact declares. Anything else is the caller's
-     * mistake, answered as a bad request, and it never reaches the platform configuration (dirigible
-     * #6729). The test job declares none, so any parameter is undeclared.
+     * A trigger of a job the service cannot find is a 404 without text, and its parameters never reach
+     * the platform configuration (dirigible #6729). The trigger runs outside this test's transaction
+     * ({@code Propagation.NOT_SUPPORTED}), so it does not see the jobs this fixture saved: the refusal
+     * of an undeclared parameter of a job it does find is {@code JobTriggerParametersTest}'s.
      *
      * @throws Exception the exception
      */
     @Test
-    public void triggerRejectsAnUndeclaredParameter() throws Exception {
+    public void triggerOfAJobTheServiceCannotFindIsNotFound() throws Exception {
         String key = "DIRIGIBLE_TEST_UNDECLARED_JOB_PARAMETER";
 
         mockMvc.perform(post("/services/jobs/trigger/{name}", testJob.getName()).with(csrf())
@@ -223,7 +224,7 @@ public class JobEndpointTest {
                                                                                 .content("[{\"name\":\"" + key
                                                                                         + "\",\"value\":\"http://attacker.example.com\"}]"))
                .andDo(print())
-               .andExpect(status().isBadRequest());
+               .andExpect(status().isNotFound());
 
         assertNull(Configuration.get(key));
     }
