@@ -217,7 +217,7 @@ public class DatabaseExecutionService {
                 if (logger.isWarnEnabled()) {
                     logger.warn(e.getMessage(), e);
                 }
-                errors.add(e.getMessage());
+                errors.add(reasonOf(e));
             }
         }
 
@@ -276,7 +276,7 @@ public class DatabaseExecutionService {
                 if (logger.isWarnEnabled()) {
                     logger.warn(e.getMessage(), e);
                 }
-                errors.add(e.getMessage());
+                errors.add(reasonOf(e));
             }
         }
 
@@ -345,13 +345,31 @@ public class DatabaseExecutionService {
                 if (logger.isWarnEnabled()) {
                     logger.warn(e.getMessage(), e);
                 }
-                errors.add(e.getMessage());
+                errors.add(reasonOf(e));
             }
         }
 
         if (!errors.isEmpty()) {
             throw statementFailed(errors);
         }
+    }
+
+    /**
+     * Why a statement could not run: the failure's message, followed by its cause's when that differs.
+     * A connection the pool could not give says only "Connection is not available"; the driver's own
+     * words - the database refusing or not answering - are its cause (#9124).
+     *
+     * @param failure the failure
+     * @return the reason
+     */
+    private static String reasonOf(SQLException failure) {
+        Throwable cause = failure.getCause();
+        String own = failure.getMessage();
+        if (cause == null || cause.getMessage() == null || cause.getMessage()
+                                                                .equals(own)) {
+            return own;
+        }
+        return own + " " + cause.getMessage();
     }
 
     /**

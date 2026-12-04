@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.engine.cms.documents;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
@@ -22,6 +23,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +31,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.cms.CmisDocument;
 import org.eclipse.dirigible.components.engine.cms.CmisFolder;
 import org.eclipse.dirigible.components.engine.cms.CmisObject;
@@ -143,6 +146,22 @@ class DocumentZipServiceTest {
 
         verify(documentsService).folderOrRoot("/contracts");
         verifyNoMoreInteractions(documentsService);
+    }
+
+    @Test
+    void aTruncatedArchiveIsRefusedAsAnInvalidOne() throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(out)) {
+            zip.putNextEntry(new ZipEntry("notes.txt"));
+            zip.write("some notes that are long enough to be deflated".repeat(20)
+                                                                      .getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        byte[] truncated = Arrays.copyOf(out.toByteArray(), 60);
+
+        Refusal refusal = assertThrows(Refusal.class, () -> zipService.unpack("/", new ByteArrayInputStream(truncated), null));
+
+        assertEquals("application-core:refusals.cms.archiveInvalid", refusal.getMessageKey());
     }
 
     private static Map<String, String> entries(ByteArrayOutputStream out) throws IOException {
