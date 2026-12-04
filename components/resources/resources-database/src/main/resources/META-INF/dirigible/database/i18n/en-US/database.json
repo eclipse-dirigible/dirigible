@@ -1,5 +1,6 @@
 {
   "errors": {
+    "failedBecause": "{{failure}} Reason: {{reason}}",
     "forbidden": "You do not have permission to read this."
   },
   "explorer": {

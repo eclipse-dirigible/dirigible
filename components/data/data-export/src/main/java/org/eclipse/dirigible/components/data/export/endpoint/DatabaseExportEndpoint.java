@@ -112,7 +112,7 @@ public class DatabaseExportEndpoint {
             } catch (Exception e) {
                 LOGGER.error("Failed to export [{}] in schema [{}] of data source [{}]", LogSanitizer.sanitize(structure),
                         LogSanitizer.sanitize(schema), LogSanitizer.sanitize(datasource), e);
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
             }
         };
 
@@ -150,7 +150,7 @@ public class DatabaseExportEndpoint {
                 throw e;
             } catch (Exception e) {
                 LOGGER.error("Failed to export a statement's result from data source [{}]", LogSanitizer.sanitize(datasource), e);
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
             }
         };
 
@@ -189,7 +189,7 @@ public class DatabaseExportEndpoint {
             } catch (Exception e) {
                 LOGGER.error("Failed to export schema [{}] of data source [{}]", LogSanitizer.sanitize(schema),
                         LogSanitizer.sanitize(datasource), e);
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
             }
         };
 

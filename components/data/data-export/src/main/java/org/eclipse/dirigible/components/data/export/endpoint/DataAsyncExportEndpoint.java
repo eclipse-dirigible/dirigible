@@ -97,7 +97,7 @@ public class DataAsyncExportEndpoint {
                                  .body(GsonHelper.toJson(getDataAsyncExportService().get()));
         } catch (IOException e) {
             LOGGER.error("Failed to list the exports", e);
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
         }
     }
 
@@ -116,7 +116,7 @@ public class DataAsyncExportEndpoint {
                                  .build();
         } catch (IOException e) {
             LOGGER.error("Failed to delete an export", e);
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
         }
     }
 
@@ -135,7 +135,7 @@ public class DataAsyncExportEndpoint {
                                  .build();
         } catch (IOException e) {
             LOGGER.error("Failed to delete the exports", e);
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
         }
     }
 

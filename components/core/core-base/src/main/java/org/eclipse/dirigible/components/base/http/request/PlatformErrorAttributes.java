@@ -34,9 +34,11 @@ import jakarta.servlet.ServletException;
  * exception a controller let through as well - a SQL statement, a column, a class name. Such a
  * failure is answered 500 with no {@code message}, and the log has it, with its stack trace and the
  * request id the body names. The IDE is the exception: its reader is the developer, who acts on the
- * message, so an IDE request keeps it (logged all the same). A failure the code answered on purpose
- * is never touched - a {@link ErrorResponse} (a {@code ResponseStatusException}, Spring's own 4xx),
- * a refusal, a body built by the endpoint.
+ * message, so an IDE request keeps it (logged all the same). So is the Database shell, a staff
+ * shell whose reader can already run any statement and troubleshoots from the message (#9124) - all
+ * of {@code /services/data/} but the tenant export, which the tenant owner's Settings calls. A
+ * failure the code answered on purpose is never touched - a {@link ErrorResponse} (a
+ * {@code ResponseStatusException}, Spring's own 4xx), a refusal, a body built by the endpoint.
  */
 class PlatformErrorAttributes extends DefaultErrorAttributes {
 
@@ -46,6 +48,12 @@ class PlatformErrorAttributes extends DefaultErrorAttributes {
 
     /** The path of the IDE's endpoints, whose failures keep their message for the developer. */
     private static final String IDE_PATH = "/" + BaseEndpoint.PREFIX_ENDPOINT_IDE;
+
+    /** The path of the Database shell's endpoints, whose failures keep their message for the staff. */
+    private static final String DATA_PATH = "/" + BaseEndpoint.PREFIX_ENDPOINT_DATA;
+
+    /** The tenant export, under the data path but called by the tenant owner's Settings. */
+    private static final String TENANT_EXPORT_PATH = DATA_PATH + "tenant-export";
 
     @Override
     public Map<String, Object> getErrorAttributes(WebRequest webRequest, ErrorAttributeOptions options) {
@@ -62,11 +70,22 @@ class PlatformErrorAttributes extends DefaultErrorAttributes {
                 && status >= 500) {
             String path = String.valueOf(webRequest.getAttribute(RequestDispatcher.ERROR_REQUEST_URI, RequestAttributes.SCOPE_REQUEST));
             LOGGER.error("Request [{}] to [{}] failed", LogSanitizer.sanitize(requestId), LogSanitizer.sanitize(path), failure);
-            if (!path.startsWith(IDE_PATH)) {
+            if (!keepsMessage(path)) {
                 attributes.remove(MESSAGE);
             }
         }
         return attributes;
+    }
+
+    /**
+     * Whether a failure of a request to this path keeps its message: the IDE's and the Database
+     * shell's.
+     *
+     * @param path the path of the failed request
+     * @return {@code true} when the reader troubleshoots from the message
+     */
+    private static boolean keepsMessage(String path) {
+        return path.startsWith(IDE_PATH) || path.startsWith(DATA_PATH) && !path.startsWith(TENANT_EXPORT_PATH);
     }
 
     /**
