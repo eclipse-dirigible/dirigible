@@ -63,6 +63,11 @@ import io.restassured.specification.RequestSpecification;
  * in-process one right after a write sent in Bulgarian (and, as the control, one sent without a
  * language), and the relay's redelivery of an entry left in the outbox, as a broker outage would
  * have left one.
+ *
+ * <p>
+ * A message {@code custom/} code sends straight to a destination during a request, past the outbox,
+ * carries the request's language too (#9160): the request filter clears the thread's language, so
+ * the producer reads the request's {@code Accept-Language} itself.
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class IntentEventLanguageIT extends IntegrationTest {
@@ -80,6 +85,11 @@ class IntentEventLanguageIT extends IntegrationTest {
     private static final long HANDLER_TIMEOUT_SECONDS = 30;
     /** A payment only the relay delivers: its stranded event names it, no row needs to exist. */
     private static final int RELAYED_PAYMENT = 900001;
+    /** Payments only a message sent straight from a request names. */
+    private static final int DIRECT_PAYMENT_BG = 900002;
+    private static final int DIRECT_PAYMENT_DEFAULT = 900003;
+    private static final String DIRECT_QUEUE = PROJECT + "-direct";
+    private static final String DIRECT_API = "/services/java/" + PROJECT + "/custom/DirectRemarkApi/payments/";
     private static final int BULGARIA = 3;
 
     private static final String INTENT = """
@@ -143,7 +153,8 @@ class IntentEventLanguageIT extends IntegrationTest {
     /**
      * The handler: a refusal with the message of the remark's generated check (whose key the generated
      * en-US catalog carries and the overlay translates), and a multilingual read, both recorded in a
-     * remark - text written by the handler, so reading it back needs no language of its own.
+     * remark - text written by the handler, so reading it back needs no language of its own. Formatted
+     * with the class name, the destination and its kind.
      */
     private static final String HANDLER = """
             package custom;
@@ -163,16 +174,16 @@ class IntentEventLanguageIT extends IntegrationTest {
             import gen.eventlang.data.settings.CountryRepository;
 
             @Component
-            public class RemarkOnPayment implements MessageHandler {
+            public class %s implements MessageHandler {
 
                 @Override
                 public String destination() {
-                    return "eventlang-Payment-Payment";
+                    return "%s";
                 }
 
                 @Override
                 public ListenerKind kind() {
-                    return ListenerKind.TOPIC;
+                    return ListenerKind.%s;
                 }
 
                 @Override
@@ -203,6 +214,27 @@ class IntentEventLanguageIT extends IntegrationTest {
             }
             """;
 
+    /** Sends a payment's event straight to the queue during the request, as hand-written code may. */
+    private static final String DIRECT_API_JAVA = """
+            package custom;
+
+            import org.eclipse.dirigible.sdk.component.Component;
+            import org.eclipse.dirigible.sdk.http.Controller;
+            import org.eclipse.dirigible.sdk.http.PathParam;
+            import org.eclipse.dirigible.sdk.http.Post;
+            import org.eclipse.dirigible.sdk.messaging.Producer;
+
+            @Controller
+            @Component
+            public class DirectRemarkApi {
+
+                @Post("/payments/{id}")
+                public void send(@PathParam("id") Integer id) {
+                    Producer.sendToQueue("eventlang-direct", "{\\"Id\\":" + id + ",\\"Amount\\":7,\\"Country\\":3}");
+                }
+            }
+            """;
+
     private static final String BG_REMARK = "България | Сумата на бележката не може да е отрицателна";
     private static final String DEFAULT_REMARK = "Bulgaria | A remark amount is never negative";
 
@@ -223,12 +255,7 @@ class IntentEventLanguageIT extends IntegrationTest {
 
     @Test
     void the_handler_of_an_event_resolves_messages_and_reads_rows_in_the_language_of_the_write() throws Exception {
-        writeProjectFile("app.intent", INTENT);
-        generateProject();
-        writeProjectFile("i18n/bg-BG/eventlang.model.json", BG_OVERLAY);
-        writeProjectFile("custom/RemarkOnPayment.java", HANDLER);
-        publishProject();
-        synchronizationProcessor.forceProcessSynchronizers();
+        deployProject();
 
         // The in-process delivery of a write sent in Bulgarian, handled on a broker thread.
         assertRemark(createPayment("bg"), BG_REMARK);
@@ -240,6 +267,36 @@ class IntentEventLanguageIT extends IntegrationTest {
         plantStrandedEvent("{\"Id\":" + RELAYED_PAYMENT + ",\"Amount\":7,\"Country\":" + BULGARIA + "}", "bg");
         scheduler.triggerJob(JobKey.jobKey("EventOutboxRelayJob", "system"));
         assertRemark(RELAYED_PAYMENT, BG_REMARK);
+    }
+
+    @Test
+    void the_handler_of_a_message_sent_from_a_request_works_in_the_language_of_the_request() {
+        deployProject();
+
+        sendDirect(DIRECT_PAYMENT_BG, "bg-BG");
+        assertRemark(DIRECT_PAYMENT_BG, BG_REMARK);
+        // The control: a request that names no language is handled in the default one.
+        sendDirect(DIRECT_PAYMENT_DEFAULT, null);
+        assertRemark(DIRECT_PAYMENT_DEFAULT, DEFAULT_REMARK);
+    }
+
+    private void deployProject() {
+        writeProjectFile("app.intent", INTENT);
+        generateProject();
+        writeProjectFile("i18n/bg-BG/eventlang.model.json", BG_OVERLAY);
+        writeProjectFile("custom/RemarkOnPayment.java", HANDLER.formatted("RemarkOnPayment", PAYMENT_CREATED_TOPIC, "TOPIC"));
+        writeProjectFile("custom/RemarkOnDirect.java", HANDLER.formatted("RemarkOnDirect", DIRECT_QUEUE, "QUEUE"));
+        writeProjectFile("custom/DirectRemarkApi.java", DIRECT_API_JAVA);
+        publishProject();
+        synchronizationProcessor.forceProcessSynchronizers();
+    }
+
+    private void sendDirect(int payment, String language) {
+        restAssuredExecutor.execute(() -> request(language).when()
+                                                           .post(DIRECT_API + payment)
+                                                           .then()
+                                                           .statusCode(both(greaterThanOrEqualTo(200)).and(lessThan(300))),
+                TIMEOUT_SECONDS);
     }
 
     private int createPayment(String language) {
