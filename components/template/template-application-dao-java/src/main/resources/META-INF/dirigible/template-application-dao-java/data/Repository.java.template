@@ -3397,12 +3397,14 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($property.widgetLeafOnly && $property.leafOnlyRepositoryClass && $property.widgetHierarchyProperty)
             // leafOnly (#7826): counted under the share lock the check above took on the referenced
             // ${property.relationshipEntityName}, so a child being given to it either committed first and is
-            // counted here, or waits for this write and is then refused by the tree's own check.
+            // counted here, or waits for this write and is then refused by the tree's own check. The
+            // refusal is the controllers' own, from the catalog (#9145).
             if (entity.${property.name} != null && new ${property.leafOnlyRepositoryClass}().count(
                     org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()
                             .eq("${property.widgetHierarchyProperty}", entity.${property.name})) > 0) {
-                throw new org.eclipse.dirigible.sdk.db.ValidationException(
-                        "The '${property.name}' must reference a leaf ${property.relationshipEntityName} - the selected one has children");
+#set($leafTarget = '"' + $property.relationshipEntityName + '", null')
+#if($property.leafOnlyTargetLabelArgsJava)#set($leafTarget = $property.leafOnlyTargetLabelArgsJava)#end
+                throw org.eclipse.dirigible.sdk.db.FieldRefusals.leafOnly(${catalogJava}, ${refusalField}, ${leafTarget});
             }
 #end
         }

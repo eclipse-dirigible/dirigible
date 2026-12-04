@@ -25,6 +25,7 @@
         "saveLineItem": "Could not save the line item.",
         "deleteLineItem": "Could not delete the line item.",
         "fillMonth": "Could not fill the month.",
+        "pickMonth": "Pick a month to fill.",
         "sendMessage": "Could not send the message.",
         "runReport": "Could not run the report.",
         "exportFailed": "Could not export the data.",
