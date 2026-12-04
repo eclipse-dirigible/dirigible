@@ -79,6 +79,30 @@ class RollupGuardCrossModelTemplateIT {
         assertTrue(first >= 0 && second > first, "the guard must be emitted for both the create and the update path: " + rendered);
     }
 
+    /**
+     * The parent a row LEAVES is held to its capacity too (#8965) - by the delete, and by an update
+     * that moves the row - locked and loaded out of the owner's gen folder like the one a row enters,
+     * and left alone while that parent is itself being deleted.
+     */
+    @Test
+    void theForeignParentARowLeavesIsGuardedOnDeleteAndOnAMove() throws Exception {
+        Map<String, Object> parameters = context(guard("customer_payments"));
+        parameters.put("groupingKeys", List.of(Map.of("key", "CustomerPayment")));
+        parameters.put("groupingSourcePk", "Id");
+        String rendered = render(parameters);
+
+        assertTrue(rendered.contains("!isBeingDeleted(" + OWNER_TYPE + "Entity.class.getName(), entity.CustomerPayment)"),
+                "the re-check must stand aside while the foreign parent itself is deleted: " + rendered);
+        assertTrue(rendered.contains("new " + OWNER_TYPE + "Repository().lockForUpdate(entity.CustomerPayment);"),
+                "the parent a row leaves must be locked as the one it enters is: " + rendered);
+        assertTrue(rendered.contains("requireGuardsKeptWithout(entity.Id == null ? null : super.findById(entity.Id), null);"),
+                "delete(entity) must re-check the group the row leaves: " + rendered);
+        assertTrue(rendered.contains("requireGuardsKeptWithout(super.findById(id), null);"),
+                "deleteById must re-check the group the row leaves: " + rendered);
+        assertTrue(rendered.contains("requireGuardsKeptWithout(groupingPrevious, entity);"),
+                "an update must re-check the group a move takes the row out of: " + rendered);
+    }
+
     @Test
     void aLocalParentKeepsItsImportAndItsPlainName() throws Exception {
         String rendered = render(context(guard("")));

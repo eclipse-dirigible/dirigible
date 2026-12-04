@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.intent.generator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -221,19 +222,26 @@ class GlueGeneratesItemsWhereTest {
                 "the failure must name the shape mismatch: " + failure.getMessage());
     }
 
-    /** The timesheet names the invoice it was billed on (issue #7956). */
+    /**
+     * The timesheet names the invoice it was billed on (issue #7956), and the line names the timesheet
+     * it carries (issue #8977).
+     */
     private static final String BACK_LINK_YAML = YAML.replace("""
                   - { name: Status, kind: manyToOne, to: TimesheetStatus, function: EntityStatus, init: 1 }
             """, """
                   - { name: Status, kind: manyToOne, to: TimesheetStatus, function: EntityStatus, init: 1 }
                   - { name: BilledInvoice, kind: manyToOne, to: SalesInvoice, whenTargetDeleted: nullify }
             """)
+                                                     .replace("to: SalesInvoice, composition: true, required: true }\n",
+                                                             "to: SalesInvoice, composition: true, required: true }\n"
+                                                                     + "      - { name: EmployeeTimesheet, kind: manyToOne, to: EmployeeTimesheet }\n")
                                                      .replace("""
                                                                    map:
                                                                      Name: employeeName
                                                              """, """
                                                                    backLink: BilledInvoice
                                                                    map:
+                                                                     EmployeeTimesheet: id
                                                                      Name: employeeName
                                                              """);
 
@@ -262,6 +270,50 @@ class GlueGeneratesItemsWhereTest {
                           .contains(
                                   "items backLink [Status] must be a manyToOne/oneToOne of [EmployeeTimesheet] to the target [SalesInvoice]"),
                 "the failure must name the relation and the target: " + failure.getMessage());
+    }
+
+    /**
+     * A row stays consumed only while a line carries it (issue #8977), and the line names its row
+     * through the items map's copy of the row's key - without one, a deleted line could not free its
+     * row.
+     */
+    @Test
+    void aBackLinkWhoseLinesCarryNoRowKeyIsRefused() {
+        IntentValidationException failure = assertThrows(IntentValidationException.class,
+                () -> IntentParser.parse(BACK_LINK_YAML.replace("        EmployeeTimesheet: id\n", "")));
+
+        assertTrue(failure.getMessage()
+                          .contains(
+                                  "items backLink [BilledInvoice] needs the items map to copy the [EmployeeTimesheet]'s [id] onto the line"),
+                "the failure must name the row's key and the fix: " + failure.getMessage());
+    }
+
+    /**
+     * The line's delete applies the mark's own rule to the row it carries (issue #8977): a nullifying
+     * mark is cleared, a restricting one refuses the delete; a cascading or kept mark is left to the
+     * document's delete, and the descriptor carries nothing for it - nor does any items block without a
+     * mark.
+     */
+    @Test
+    void theLineCarryingARowAppliesTheMarksOwnRuleToIt() {
+        Map<String, Object> nullify = GlueIntentGenerator.buildGeneratesForTest(IntentParser.parse(BACK_LINK_YAML))
+                                                         .get(0);
+        assertEquals("EmployeeTimesheet", nullify.get("itemLineSource"));
+        assertEquals("nullify", nullify.get("itemLineRelease"));
+        assertEquals("restrict",
+                GlueIntentGenerator.buildGeneratesForTest(IntentParser.parse(BACK_LINK_YAML.replace(", whenTargetDeleted: nullify", "")))
+                                   .get(0)
+                                   .get("itemLineRelease"));
+        assertFalse(GlueIntentGenerator
+                                       .buildGeneratesForTest(IntentParser.parse(
+                                               BACK_LINK_YAML.replace("whenTargetDeleted: nullify", "whenTargetDeleted: cascade")))
+                                       .get(0)
+                                       .containsKey("itemLineRelease"),
+                "a cascading mark is left to the document's delete");
+        assertFalse(GlueIntentGenerator.buildGeneratesForTest(IntentParser.parse(YAML))
+                                       .get(0)
+                                       .containsKey("itemLineRelease"),
+                "an items block without a mark has no line rule");
     }
 
     /**

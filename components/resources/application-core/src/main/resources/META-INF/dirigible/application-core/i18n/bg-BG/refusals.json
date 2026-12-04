@@ -2,6 +2,7 @@
   "refusals": {
     "dataImport": {
       "importFailed": "Данните не бяха импортирани: {reason}",
+      "recordRefused": "Базата данни отказа запис и импортирането спря. Импортирани записи преди него: {imported}. Причина: {reason}",
       "scriptFailed": "SQL скриптът не беше изпълнен: {reason}"
     },
     "dataManagement": {

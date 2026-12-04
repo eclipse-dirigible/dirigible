@@ -199,6 +199,7 @@
       "fieldSelection": "The '{label}' selection must be the chosen ids, comma-separated",
       "fieldLeafOnly": "The '{label}' must reference a leaf {target} - the selected one has children",
       "fieldWorkflowOwned": "'{label}' changes through the workflow, not a direct edit",
+      "fieldReferenceMissing": "{label} {id} does not exist",
       "actionStatusNotAllowed": "{action} is allowed only from {allowed} - this {entity} is {status}",
       "actionConditionNotMet": "{action} requires {condition}",
       "actionAlreadyGenerated": "{action} was already generated from this {entity}",

@@ -123,14 +123,14 @@
         <maven-jacoco-plugin.version>0.8.16</maven-jacoco-plugin.version>
         <maven-spotbugs-plugin.version>4.10.5.0</maven-spotbugs-plugin.version>
         <maven-formatter-plugin.version>2.29.0</maven-formatter-plugin.version>
-        <maven-exec-plugin.version>3.7.0</maven-exec-plugin.version>
+        <maven-exec-plugin.version>3.8.0</maven-exec-plugin.version>
         <maven-enforcer-plugin.version>3.7.0</maven-enforcer-plugin.version>
         <maven.minimum.version>3.9.0</maven.minimum.version>
         <maven-git-commit-id-plugin.version>4.9.10</maven-git-commit-id-plugin.version>
         <maven-download-plugin.version>1.13.0</maven-download-plugin.version>
         <maven-dependency-plugin.version>3.11.0</maven-dependency-plugin.version>
         <maven-jar-plugin.version>3.5.1</maven-jar-plugin.version>
-        <maven-build-helper-plugin.version>3.8.0</maven-build-helper-plugin.version>
+        <maven-build-helper-plugin.version>3.9.0</maven-build-helper-plugin.version>
 
         <!-- JDT Language Server bundled at build time.
              Served from our own mirror (dirigiblelabs/jdtls-mirror releases) because
@@ -217,7 +217,7 @@
 
         <!-- AWS SDK v2 - the single line every software.amazon.awssdk artifact in the fat jar
              carries, imported as a BOM below so no consumer pins its own. -->
-        <awssdk.version>2.59.11</awssdk.version>
+        <awssdk.version>2.59.13</awssdk.version>
 
         <!-- QLDB -->
         <qldb.driver.version>2.3.1</qldb.driver.version>

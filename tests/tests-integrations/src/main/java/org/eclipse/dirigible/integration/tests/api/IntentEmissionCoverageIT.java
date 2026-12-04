@@ -4603,27 +4603,28 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         }
         // One overdraw check per capacity-bearing roll-up (#7448): PledgePayment draws on its pledge's
         // total AND on its fund's budget, and the repository that used to carry a single guard - the
-        // first declaration to win - must now carry both, on the create and on the update path alike.
+        // first declaration to win - must now carry both, on the create and on the update path alike, and
+        // for the row a delete or a move takes out of its parent (#8965).
         String pledgePaymentRepository = contentOf("gen/emission/data/pledge/PledgePaymentRepository.java");
         assertTrue(pledgePaymentRepository.contains("PledgeEntity guardParent = new PledgeRepository().findById(entity.Pledge)"),
                 "the pledge capacity must be guarded: " + pledgePaymentRepository);
         assertTrue(pledgePaymentRepository.contains("PledgeFundEntity guardParent = new PledgeFundRepository().findById(entity.Fund)"),
                 "the fund capacity must be guarded alongside it - not dropped: " + pledgePaymentRepository);
-        assertEquals(2, countOf(pledgePaymentRepository, "throw org.eclipse.dirigible.sdk.db.RecordRefusals.capacityExceeded("),
-                "the pledge guard runs on create and on update: " + pledgePaymentRepository);
-        assertEquals(2,
+        assertEquals(3, countOf(pledgePaymentRepository, "throw org.eclipse.dirigible.sdk.db.RecordRefusals.capacityExceeded("),
+                "the pledge guard runs on create, on update and on a removal: " + pledgePaymentRepository);
+        assertEquals(3,
                 countOf(pledgePaymentRepository, ".checks.PledgePayment_rollupGuard_Fund_Budget\", \"This fund has only {remaining}"),
                 "so does the fund guard, refusing in the authored words (#7542) as a catalog entry (#8775): " + pledgePaymentRepository);
         // WHICH rows the fund's capacity counts (#7542): the filter narrows the re-sum, and the row being
         // written is tested the same way - a row the filter excludes changes no sum, so cancelling an
         // allocation is never refused by the ceiling the cancellation frees. The fit guard (#8096) projects
         // the fund's total over the same rows, so the filter appears once more per path for it.
-        assertEquals(2,
+        assertEquals(3,
                 countOf(pledgePaymentRepository, "guardRow : findAll(Criteria.create().eq(\"Fund\", entity.Fund).ne(\"Status\", 2))"),
                 "the fund re-sum must count only the rows the roll-up counts: " + pledgePaymentRepository);
         assertEquals(2, countOf(pledgePaymentRepository, "fitRow : findAll(Criteria.create().eq(\"Fund\", entity.Fund).ne(\"Status\", 2))"),
                 "the fund total's fit must be projected over the rows the roll-up counts (#8096): " + pledgePaymentRepository);
-        assertEquals(4, countOf(pledgePaymentRepository, "!(entity.Status != null && entity.Status.longValue() == 2L)"),
+        assertEquals(5, countOf(pledgePaymentRepository, "!(entity.Status != null && entity.Status.longValue() == 2L)"),
                 "a cancelled allocation must not be guarded at all - capacity and fit alike: " + pledgePaymentRepository);
         // ...and the asynchronous recompute reads the SAME clauses, which is what keeps the stored
         // balance and the enforced ceiling from disagreeing.
@@ -5540,7 +5541,25 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertTrue(partnerList.contains("exportRowsCsv(this.items"), "the partner list must export the own rows as CSV");
         String partnerListView = contentOf("gen/emission/views/partner/PartnerTicket-list.html");
         assertTrue(partnerListView.contains("defaults.export") && partnerListView.contains("printList()"),
-                "the partner list toolbar must carry the Export and Print actions");
+                "the partner list must carry the Export and Print actions");
+        // #7390: the partner list takes the personal list's shape - one action row led by the page's
+        // title (the Partner shell shows no breadcrumb), Export / Print under More actions, and the
+        // failed and empty loads as info pages.
+        assertTrue(partnerListView.contains("<h1 ") && partnerListView.contains(".defaults.myEntity', 'My {{name}}'"),
+                "the partner list leads its action row with its own title");
+        assertFalse(partnerListView.contains("<div x-h-toolbar"), "the partner list's actions are one row, not a toolbar");
+        assertTrue(
+                partnerListView.contains("defaults.moreActions")
+                        && partnerListView.contains("x-h-menu-item :aria-disabled=\"items.length === 0\" @click=\"exportCsv()\""),
+                "the partner list keeps Export and Print under More actions");
+        assertTrue(
+                partnerListView.contains("x-h-info-page") && partnerListView.contains("@click=\"load()\"")
+                        && partnerListView.contains("defaults.retry"),
+                "the partner list reports a failed load as the info page with Retry");
+        assertTrue(
+                partnerListView.contains("messages.noDataYet") && partnerListView.contains("messages.getStarted")
+                        && partnerListView.contains("defaults.newEntity"),
+                "the partner list's empty state invites the partner to create the first record");
 
         // collection-driven generation: the job creates the parent AND its per-working-day children.
         String job = contentOf("gen/events/emission/MonthlyClaimsJob.java");
@@ -6533,8 +6552,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 "a prompted create-from must accept the declared inputs in the posted body");
         assertTrue(promptedGenerate.contains("FieldRefusals.required(REFUSAL_CATALOG, \"Amount\""),
                 "a missing required prompt input must answer 400, naming the input, before anything is written");
-        assertTrue(promptedGenerate.contains("new java.math.BigDecimal(String.valueOf(raw))"),
-                "a decimal prompt input must convert to the generated entity's BigDecimal field");
+        assertTrue(promptedGenerate.contains("FieldValues.read(raw, java.math.BigDecimal.class, \"Amount\")"),
+                "a decimal prompt input must convert to the generated entity's BigDecimal field, refusing another type (#9009)");
         String promptedDescriptor = contentOf("add-voucher-line-generate-action.json");
         assertTrue(promptedDescriptor.contains("\"prompt\"") && promptedDescriptor.contains("\"promptEntity\": \"VoucherLine\""),
                 "the action descriptor must carry the prompt and the target entity for the dialog's metadata lookup");

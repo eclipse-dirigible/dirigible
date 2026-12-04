@@ -494,11 +494,10 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
 
         if (RETRY.getActionName()
                  .equals(actionData.getAction())) {
-            return retryJob(id);
+            return retryJob(id, false);
         } else if (SKIP.getActionName()
                        .equals(actionData.getAction())) {
-            setProcessInstanceVariable(id, DIRIGIBLE_BPM_INTERNAL_SKIP_STEP, SKIP.getActionName());
-            return retryJob(id);
+            return retryJob(id, true);
         } else {
             throw Refusal.badRequest("application-core:refusals.bpm.unknownInstanceAction",
                     "A process instance can only be retried or have its failed step skipped.")
@@ -507,16 +506,26 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
     }
 
     /**
-     * Retry job.
+     * Retries the instance's failed step, passing it over when it is to be skipped. The skip mark is
+     * written only once there is a dead-letter job to retry, so a refused action changes nothing - a
+     * refused skip used to leave the mark behind and the next step of the instance was silently passed
+     * over (dirigible #8963). A plain retry clears the mark, so the step it retries runs even on an
+     * instance such a refused skip marked.
      *
      * @param processInstanceId the process instance id
+     * @param skipStep whether the retried step is passed over
      * @return the response entity
      */
-    private ResponseEntity<Void> retryJob(String processInstanceId) {
+    private ResponseEntity<Void> retryJob(String processInstanceId, boolean skipStep) {
         List<Job> jobs = bpmService.getDeadLetterJobs(processInstanceId);
 
         if (jobs.isEmpty()) {
             throw Refusal.conflict("application-core:refusals.bpm.nothingToRetry", "This process instance has no failed step to retry.");
+        }
+        if (skipStep) {
+            setProcessInstanceVariable(processInstanceId, DIRIGIBLE_BPM_INTERNAL_SKIP_STEP, SKIP.getActionName());
+        } else {
+            bpmService.removeVariable(processInstanceId, DIRIGIBLE_BPM_INTERNAL_SKIP_STEP);
         }
         bpmService.retryDeadLetterJob(jobs.get(0), 1);
         return ResponseEntity.ok()

@@ -10,10 +10,13 @@
 package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.both;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.lessThan;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -260,6 +263,49 @@ class IntentGeneratesItemsIT extends IntegrationTest {
                                                  .statusCode(200)
                                                  .body("Status", equalTo(1)),
                 TIMEOUT_SECONDS);
+    }
+
+    /**
+     * A deleted invoice is gone as surely as a voided one (#8977): the delete returns its proforma
+     * through the same declared reopen, in the delete's own unit, so the proforma is invoiced again.
+     * Deleted, the invoice used to leave the proforma Invoiced with nothing behind it, and the
+     * from-status guard refused every later run.
+     */
+    @Test
+    void deleting_the_invoice_returns_its_proforma_through_the_declared_reopen() {
+        generateProject();
+        publishProject();
+        synchronizationProcessor.forceProcessSynchronizers();
+
+        int proforma = create("/proforma/ProformaController", "{\"Number\":\"PF-3\"}");
+        create("/proforma/ProformaItemController", "{\"Proforma\":" + proforma + ",\"Name\":\"a\",\"Quantity\":1,\"Price\":5}");
+        int invoice = run(proforma);
+        assertHeader("/proforma/ProformaController/" + proforma, "Status", 2);
+
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .delete(API + "/invoice/InvoiceController/" + invoice)
+                                                 .then()
+                                                 .statusCode(both(greaterThanOrEqualTo(200)).and(lessThan(300))));
+        // Returned by the delete itself, not by a listener after it: asked once, not awaited.
+        assertHeader("/proforma/ProformaController/" + proforma, "Status", 1);
+        int again = run(proforma);
+        assertNotEquals(invoice, again);
+        assertHeader("/proforma/ProformaController/" + proforma, "Status", 2);
+    }
+
+    private int run(int proforma) {
+        AtomicInteger invoice = new AtomicInteger();
+        restAssuredExecutor.execute(() -> invoice.set(JsonPath.from(given().contentType("application/json")
+                                                                           .body("{\"id\":" + proforma + "}")
+                                                                           .when()
+                                                                           .post(GENERATE_RUN)
+                                                                           .then()
+                                                                           .statusCode(200)
+                                                                           .extract()
+                                                                           .asString())
+                                                              .getInt("Id")),
+                TIMEOUT_SECONDS);
+        return invoice.get();
     }
 
     private void assertHeader(String path, String property, Object expected) {

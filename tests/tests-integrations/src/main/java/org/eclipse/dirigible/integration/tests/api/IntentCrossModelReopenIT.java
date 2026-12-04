@@ -52,7 +52,9 @@ import org.springframework.test.annotation.DirtiesContext;
  * <p>
  * The flip rides the retirement's committed {@code -transitioned} notice: a void the invoice
  * refuses rolls back and publishes nothing, so the milestone stays invoiced; a void that commits
- * returns it to REACHED, and a second Generate bills it again.
+ * returns it to REACHED, and a second Generate bills it again. Deleting the invoice returns the
+ * milestone the same way, in the delete's own unit (#8977) - the billing module's repository asks
+ * the reopen of the projects module before it deletes.
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class IntentCrossModelReopenIT extends IntegrationTest {
@@ -208,6 +210,16 @@ class IntentCrossModelReopenIT extends IntegrationTest {
         assertNotEquals(first, second);
         assertMilestone(milestone, 3);
         assertInvoice(first, 3);
+
+        // Deleting the live invoice in the OTHER module returns the milestone as its void would - at
+        // once, the delete and the return being one unit - and the milestone is billed a third time.
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .delete(OWNER_API + "/invoice/InvoiceController/" + second)
+                                                 .then()
+                                                 .statusCode(both(greaterThanOrEqualTo(200)).and(lessThan(300))));
+        assertMilestone(milestone, 2);
+        assertNotEquals(second, generate(milestone));
+        assertMilestone(milestone, 3);
     }
 
     private int generate(int milestone) {
