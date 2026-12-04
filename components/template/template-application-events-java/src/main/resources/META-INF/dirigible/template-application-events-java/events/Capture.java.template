@@ -19,11 +19,11 @@
         }
 #end
         if (!readAny) {
-            flags.add(CaptureFlag.of(label, CaptureFlag.Reason.MISSING, null, "not found on the document"));
+            flags.add(CaptureFlag.of(label, CaptureFlag.Reason.MISSING, null, null));
         } else if (ambiguous) {
-            flags.add(CaptureFlag.of(label, CaptureFlag.Reason.AMBIGUOUS_MATCH, last, "several ${relation.targetEntity} records match what the document prints"));
+            flags.add(CaptureFlag.of(label, CaptureFlag.Reason.AMBIGUOUS_MATCH, last, null));
         } else {
-            flags.add(CaptureFlag.of(label, CaptureFlag.Reason.NO_MATCH, last, "no ${relation.targetEntity} matches what the document prints"));
+            flags.add(CaptureFlag.of(label, CaptureFlag.Reason.NO_MATCH, last, null));
         }
 #end
 package gen.events.${javaGenFolderName};
@@ -175,11 +175,11 @@ public class ${className}Capture {
         } catch (IOException e) {
             LOG.error("Capture {}: cannot read the uploaded file [{}]", NAME, fileName, e);
             Response.setStatus(400);
-            return Json.stringify(Map.of("error", "the uploaded file cannot be read"));
+            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(org.eclipse.dirigible.sdk.db.EventMessages.captureFileUnreadable()));
         }
         if (file == null) {
             Response.setStatus(400);
-            return Json.stringify(Map.of("error", "the upload holds no file"));
+            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(org.eclipse.dirigible.sdk.db.EventMessages.captureNoFile()));
         }
         Outcome outcome = run(#if($hasMaster)master, #{end}file.getName(), file.getContent());
         Response.setStatus(outcome.status());
@@ -222,7 +222,7 @@ public class ${className}Capture {
      *
 #if($hasMaster)
      * @param master the ${masterEntity} the ${entity} is created under; a missing or locked one is refused
-     *        (ResponseStatusException 400, 404 or 409) before the document is read
+     *        (ValidationException 400, ResponseStatusException 404 or 409) before the document is read
 #end
      * @param fileName the file's name; its extension tells an image from a PDF
      * @param content the file's bytes
@@ -258,7 +258,9 @@ public class ${className}Capture {
                 case UPSTREAM -> 502;
                 case REFUSED, UNREADABLE -> 422;
             };
-            return new Outcome(refused(CaptureResult.failed(NAME, fileName, checksum, e.getMessage())), status);
+            // The provider's own text is for the log; the reader is told by the status.
+            LOG.warn("Capture {}: the reading service did not read [{}] ({})", NAME, fileName, e.getKind(), e);
+            return new Outcome(refused(CaptureResult.failed(NAME, fileName, checksum, null)), status);
         }
         List<CaptureFlag> flags = new ArrayList<>();
         CaptureValues read = reading.fields();
@@ -297,8 +299,9 @@ public class ${className}Capture {
 #end
 #end
         if (!absent.isEmpty()) {
-            return new Outcome(refused(CaptureResult.rejected(NAME, fileName, checksum, reading,
-                    "a ${entity} cannot be created without " + String.join(", ", absent) + ", which the document did not give", flags)), 400);
+            LOG.info("Capture {}: [{}] gives no {} - nothing was saved", NAME, fileName, absent);
+            return new Outcome(refused(CaptureResult.rejected(NAME, fileName, checksum, reading, org.eclipse.dirigible.sdk.db.EventMessages.captureValuesMissing(), flags)),
+                    400);
         }
 #end
 #if($hasItems)
@@ -319,17 +322,14 @@ public class ${className}Capture {
             // A line that lacks what a ${itemEntity} cannot be inserted without is left out and flagged:
             // one unreadable line must not cost the whole document.
             if (#foreach($field in $itemFields)#if($field.required)child.${field.property} == null || #end#end#foreach($relation in $itemRelations)#if($relation.required)child.${relation.property} == null || #end#end false) {
-                flags.add(CaptureFlag.of(at, CaptureFlag.Reason.LINE_SKIPPED, null, "the line was not created: a value it requires was not read"));
+                flags.add(CaptureFlag.of(at, CaptureFlag.Reason.LINE_SKIPPED, null, org.eclipse.dirigible.sdk.db.EventMessages.captureLineValueMissing()));
                 skipped++;
                 continue;
             }
 #end
             // A line carries one confidence for all its values.
             if (line.confidence("") != CaptureConfidence.HIGH) {
-                flags.add(CaptureFlag.of(at, CaptureFlag.Reason.LINE, null, "read with " + line.confidence("")
-                                                                                              .name()
-                                                                                              .toLowerCase(java.util.Locale.ROOT)
-                        + " confidence"));
+                flags.add(CaptureFlag.of(at, CaptureFlag.Reason.LINE, null, null));
             }
             lines.add(child);
             lineLabels.add(at);
@@ -372,8 +372,7 @@ public class ${className}Capture {
                     try {
                         gen.${javaGenFolderName}.api.${javaItemPerspective}.${itemEntity}Controller.validate(lineRepository.calculatedForCreate(child));
                     } catch (ValidationException refusal) {
-                        flags.add(CaptureFlag.of(lineLabels.get(index), CaptureFlag.Reason.LINE_SKIPPED, null,
-                                "the line was not created: " + refusal.getMessage()));
+                        flags.add(CaptureFlag.of(lineLabels.get(index), CaptureFlag.Reason.LINE_SKIPPED, null, refusal.getMessage()));
                         continue;
                     }
                     lineRepository.save(child);
@@ -422,8 +421,8 @@ public class ${className}Capture {
             }
             // Anything else is a fault, not a refusal: its text is for the log, never for the caller.
             LOG.error("Capture {}: the record read from [{}] could not be saved - nothing was saved", NAME, fileName, e);
-            return new Outcome(refused(CaptureResult.rejected(NAME, fileName, checksum, reading, "the record could not be saved", flags)),
-                    500);
+            return new Outcome(refused(CaptureResult.rejected(NAME, fileName, checksum, reading,
+                    org.eclipse.dirigible.sdk.db.EventMessages.captureNotSaved(), flags)), 500);
         }
 #foreach($field in $compares)
         compare(read, ${field.nameLiteral}, saved.${field.property}, VALUES::${field.conversion}, flags);
@@ -466,8 +465,8 @@ public class ${className}Capture {
      */
     private void requireMaster(${masterKeyJavaClass} master) {
         if (master == null) {
-            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
-                    "Name the ${masterEntity} the ${entity} is captured under (?${masterBackRef}=<id>)");
+            LOG.info("Capture {}: an upload names no ${masterEntity} (?${masterBackRef}=<id>)", NAME);
+            throw org.eclipse.dirigible.sdk.db.EventMessages.captureMasterRequired();
         }
         if (new gen.${javaGenFolderName}.data.${javaMasterPerspective}.${masterEntity}Repository().findOne(master)
                                                                                          .isEmpty()) {
@@ -487,21 +486,18 @@ public class ${className}Capture {
             List<CaptureFlag> flags) {
         String raw = read.text(name);
         if (raw == null) {
-            flags.add(CaptureFlag.of(label, CaptureFlag.Reason.MISSING, null, "not found on the document"));
+            flags.add(CaptureFlag.of(label, CaptureFlag.Reason.MISSING, null, null));
             return null;
         }
         T value;
         try {
             value = conversion.apply(raw);
         } catch (IllegalArgumentException e) {
-            flags.add(CaptureFlag.of(label, CaptureFlag.Reason.UNREADABLE, raw, e.getMessage()));
+            flags.add(CaptureFlag.of(label, CaptureFlag.Reason.UNREADABLE, raw, null));
             return null;
         }
         if (ownConfidence && read.confidence(name) != CaptureConfidence.HIGH) {
-            flags.add(CaptureFlag.of(label, CaptureFlag.Reason.LOW_CONFIDENCE, raw, "read with " + read.confidence(name)
-                                                                                                         .name()
-                                                                                                         .toLowerCase(java.util.Locale.ROOT)
-                    + " confidence"));
+            flags.add(CaptureFlag.of(label, CaptureFlag.Reason.LOW_CONFIDENCE, raw, null));
         }
         return value;
     }
@@ -527,8 +523,7 @@ public class ${className}Capture {
         }
         flags.removeIf(flag -> name.equals(flag.getField()));
         if (read != null && !same(read, value)) {
-            flags.add(CaptureFlag.of(name, CaptureFlag.Reason.QR_MISMATCH, String.valueOf(read),
-                    "the document's code says " + printed + "; the code's value was kept"));
+            flags.add(CaptureFlag.of(name, CaptureFlag.Reason.QR_MISMATCH, String.valueOf(read), org.eclipse.dirigible.sdk.db.EventMessages.captureCodeDiffers(printed)));
         }
         return value;
     }
@@ -548,11 +543,11 @@ public class ${className}Capture {
         try {
             printed = conversion.apply(raw);
         } catch (IllegalArgumentException e) {
-            flags.add(CaptureFlag.of(name, CaptureFlag.Reason.UNREADABLE, raw, e.getMessage()));
+            flags.add(CaptureFlag.of(name, CaptureFlag.Reason.UNREADABLE, raw, null));
             return;
         }
         if (printed != null && !same(printed, held)) {
-            flags.add(CaptureFlag.of(name, CaptureFlag.Reason.MISMATCH, raw, "the document prints " + raw + ", the record holds " + held));
+            flags.add(CaptureFlag.of(name, CaptureFlag.Reason.MISMATCH, raw, org.eclipse.dirigible.sdk.db.EventMessages.capturePrintedDiffers(raw, held)));
         }
     }
 #end
