@@ -80,21 +80,10 @@ public class CsvimProcessor {
             "Error while trying to process CSV record from location [%s]. The number of CSV items should be equal to the number of columns of the database entity.";
 
     /**
-     * The Constant ERROR_MESSAGE_INSERT_RECORD.
-     */
-    private static final String ERROR_MESSAGE_INSERT_RECORD =
-            "Error occurred while trying to insert in table [%s] a CSV record [%s] from location [%s].";
-
-    /**
      * The Constant PROBLEM_MESSAGE_DIFFERENT_COLUMNS_SIZE.
      */
     private static final String PROBLEM_MESSAGE_DIFFERENT_COLUMNS_SIZE =
             "Error while trying to process CSV record with Id [%s]. The number of CSV items should be equal to the number of columns of the database entity.";
-
-    /**
-     * The Constant PROBLEM_MESSAGE_INSERT_RECORD.
-     */
-    private static final String PROBLEM_MESSAGE_INSERT_RECORD = "Error occurred while trying to insert in table [%s] a CSV record [%s].";
 
     /** The Constant PROBLEM_WITH_TABLE_METADATA_OR_CSVPARSER. */
     private static final String PROBLEM_WITH_TABLE_METADATA_OR_CSVPARSER =
@@ -189,6 +178,7 @@ public class CsvimProcessor {
 
             int countAll = 0;
             int countBatch = 0;
+            int imported = 0;
             int batchSize = getCsvDataBatchSize();
             for (CSVRecord csvRecord : csvParser) {
                 countAll++;
@@ -217,25 +207,15 @@ public class CsvimProcessor {
                 }
                 if (countBatch >= batchSize) {
                     countBatch = 0;
-                    if (recordsToInsert.size() > 0) {
-                        insertCsvRecords(dataSource, connection, targetSchema, tableMetadata, recordsToInsert, csvParser.getHeaderNames(),
-                                csvFile);
-                    }
-                    if (Boolean.TRUE.equals(csvFile.getUpsert()) && recordsToUpdate.size() > 0) {
-                        updateCsvRecords(connection, targetSchema, tableMetadata, recordsToUpdate, csvParser.getHeaderNames(), pkName,
-                                csvFile);
-                    }
+                    imported = writeBatch(dataSource, connection, targetSchema, tableMetadata, recordsToInsert, recordsToUpdate,
+                            csvParser.getHeaderNames(), pkName, csvFile, imported);
                     recordsToInsert.clear();
                     recordsToUpdate.clear();
                 }
             }
 
-            if (recordsToInsert.size() > 0) {
-                insertCsvRecords(dataSource, connection, targetSchema, tableMetadata, recordsToInsert, csvParser.getHeaderNames(), csvFile);
-            }
-            if (Boolean.TRUE.equals(csvFile.getUpsert()) && recordsToUpdate.size() > 0) {
-                updateCsvRecords(connection, targetSchema, tableMetadata, recordsToUpdate, csvParser.getHeaderNames(), pkName, csvFile);
-            }
+            writeBatch(dataSource, connection, targetSchema, tableMetadata, recordsToInsert, recordsToUpdate, csvParser.getHeaderNames(),
+                    pkName, csvFile, imported);
             updateSequence(csvFile, connection, countAll);
             if (countAll > 0) {
                 // CSV inserts always carry an explicit PK value; the DB's IDENTITY counter is therefore
@@ -638,7 +618,36 @@ public class CsvimProcessor {
     }
 
     /**
-     * Insert csv records.
+     * Writes one batch of a CSV file's records - its inserts, then, for an upsert, its updates - and
+     * counts what the import has written so far.
+     *
+     * @return the records written, the batch's included
+     * @throws CsvRecordsRefusedException when the database refused a record of the batch: the import
+     *         stops there, with the batches before it written (#9098)
+     */
+    private int writeBatch(DirigibleDataSource dataSource, Connection connection, String schema, TableMetadata tableModel,
+            List<CSVRecord> recordsToInsert, List<CSVRecord> recordsToUpdate, List<String> headerNames, String pkName, CsvFile csvFile,
+            int imported) throws CsvRecordsRefusedException {
+        int written = imported;
+        try {
+            if (!recordsToInsert.isEmpty()) {
+                insertCsvRecords(dataSource, connection, schema, tableModel, recordsToInsert, headerNames, csvFile);
+                written += recordsToInsert.size();
+            }
+            if (Boolean.TRUE.equals(csvFile.getUpsert()) && !recordsToUpdate.isEmpty()) {
+                updateCsvRecords(connection, schema, tableModel, recordsToUpdate, headerNames, pkName, csvFile);
+                written += recordsToUpdate.size();
+            }
+            return written;
+        } catch (SQLException e) {
+            throw new CsvRecordsRefusedException(tableModel.getName(), csvFile.getFile(), written, e);
+        }
+    }
+
+    /**
+     * Insert csv records, in a transaction of their own: a refused record leaves none of the batch
+     * behind. The transaction holds the inserts only - the existence probes before them may fail on
+     * purpose (a text key compared to a number column), which on PostgreSQL would abort it.
      *
      * @param connection the connection
      * @param schema the schema
@@ -646,42 +655,34 @@ public class CsvimProcessor {
      * @param recordsToProcess the records to process
      * @param headerNames the header names
      * @param csvFile the csv file
+     * @throws SQLException when the database refused a record of the batch
      */
     private void insertCsvRecords(DirigibleDataSource dataSource, Connection connection, String schema, TableMetadata tableModel,
-            List<CSVRecord> recordsToProcess, List<String> headerNames, CsvFile csvFile) {
-        try {
-            List<CsvRecord> csvRecords = recordsToProcess.stream()
-                                                         .map(e -> new CsvRecord(e, tableModel, headerNames,
-                                                                 csvFile.getDistinguishEmptyFromNull(), csvFile.getParsedLocale()))
-                                                         .collect(Collectors.toList());
+            List<CSVRecord> recordsToProcess, List<String> headerNames, CsvFile csvFile) throws SQLException {
+        List<CsvRecord> csvRecords = recordsToProcess.stream()
+                                                     .map(e -> new CsvRecord(e, tableModel, headerNames,
+                                                             csvFile.getDistinguishEmptyFromNull(), csvFile.getParsedLocale()))
+                                                     .collect(Collectors.toList());
 
-            // MSSQL refuses INSERTs that supply a value for an IDENTITY column unless
-            // SET IDENTITY_INSERT <table> ON is in effect. Every other CSVIM-supported engine
-            // happily accepts the explicit value and just leaves its own counter behind.
-            boolean toggleMssqlIdentityInsert = dataSource.isOfType(DatabaseSystem.MSSQL)
-                    && csvSuppliesIdentityColumn(connection, schema, tableModel.getName(), headerNames);
+        // MSSQL refuses INSERTs that supply a value for an IDENTITY column unless
+        // SET IDENTITY_INSERT <table> ON is in effect. Every other CSVIM-supported engine
+        // happily accepts the explicit value and just leaves its own counter behind.
+        boolean toggleMssqlIdentityInsert = dataSource.isOfType(DatabaseSystem.MSSQL)
+                && csvSuppliesIdentityColumn(connection, schema, tableModel.getName(), headerNames);
+        if (toggleMssqlIdentityInsert) {
+            setMssqlIdentityInsert(connection, schema, tableModel.getName(), true);
+        }
+        try {
+            inTransaction(connection, () -> csvProcessor.insert(connection, schema, tableModel, csvRecords, headerNames, csvFile));
+        } finally {
             if (toggleMssqlIdentityInsert) {
-                setMssqlIdentityInsert(connection, schema, tableModel.getName(), true);
-            }
-            try {
-                csvProcessor.insert(connection, schema, tableModel, csvRecords, headerNames, csvFile);
-            } finally {
-                if (toggleMssqlIdentityInsert) {
-                    setMssqlIdentityInsert(connection, schema, tableModel.getName(), false);
-                }
-            }
-        } catch (Exception e) {
-            String csvRecordValue = e.getMessage();
-            CsvimUtils.logProcessorErrors(String.format(PROBLEM_MESSAGE_INSERT_RECORD, tableModel.getName(), csvRecordValue),
-                    ERROR_TYPE_PROCESSOR, csvFile.getFile(), CsvFile.ARTEFACT_TYPE, MODULE);
-            if (logger.isErrorEnabled()) {
-                logger.error(String.format(ERROR_MESSAGE_INSERT_RECORD, tableModel.getName(), csvRecordValue, csvFile.getFile()), e);
+                setMssqlIdentityInsert(connection, schema, tableModel.getName(), false);
             }
         }
     }
 
     /**
-     * Update csv records.
+     * Update csv records, in a transaction of their own, like {@link #insertCsvRecords}.
      *
      * @param connection the connection
      * @param schema the schema
@@ -690,22 +691,38 @@ public class CsvimProcessor {
      * @param headerNames the header names
      * @param pkName the pk name
      * @param csvFile the csv file
+     * @throws SQLException when the database refused a record of the batch
      */
     private void updateCsvRecords(Connection connection, String schema, TableMetadata tableModel, List<CSVRecord> recordsToProcess,
-            List<String> headerNames, String pkName, CsvFile csvFile) {
+            List<String> headerNames, String pkName, CsvFile csvFile) throws SQLException {
+        List<CsvRecord> csvRecords = recordsToProcess.stream()
+                                                     .map(e -> new CsvRecord(e, tableModel, headerNames,
+                                                             csvFile.getDistinguishEmptyFromNull(), csvFile.getParsedLocale()))
+                                                     .collect(Collectors.toList());
+        inTransaction(connection, () -> csvProcessor.update(connection, schema, tableModel, csvRecords, headerNames, pkName, csvFile));
+    }
+
+    /** A batch write that may be refused. */
+    @FunctionalInterface
+    private interface BatchWrite {
+
+        void run() throws SQLException;
+    }
+
+    /**
+     * Runs a batch write as one transaction, and leaves the connection's auto-commit as it found it.
+     */
+    private static void inTransaction(Connection connection, BatchWrite write) throws SQLException {
+        boolean autoCommit = connection.getAutoCommit();
+        connection.setAutoCommit(false);
         try {
-            List<CsvRecord> csvRecords = recordsToProcess.stream()
-                                                         .map(e -> new CsvRecord(e, tableModel, headerNames,
-                                                                 csvFile.getDistinguishEmptyFromNull(), csvFile.getParsedLocale()))
-                                                         .collect(Collectors.toList());
-            csvProcessor.update(connection, schema, tableModel, csvRecords, headerNames, pkName, csvFile);
-        } catch (SQLException e) {
-            String csvRecordValue = e.getMessage();
-            CsvimUtils.logProcessorErrors(String.format(PROBLEM_MESSAGE_INSERT_RECORD, tableModel.getName(), csvRecordValue),
-                    ERROR_TYPE_PROCESSOR, csvFile.getFile(), CsvFile.ARTEFACT_TYPE, MODULE);
-            if (logger.isErrorEnabled()) {
-                logger.error(String.format(ERROR_MESSAGE_INSERT_RECORD, tableModel.getName(), csvRecordValue, csvFile.getFile()), e);
-            }
+            write.run();
+            connection.commit();
+        } catch (SQLException | RuntimeException e) {
+            connection.rollback();
+            throw e;
+        } finally {
+            connection.setAutoCommit(autoCommit);
         }
     }
 
