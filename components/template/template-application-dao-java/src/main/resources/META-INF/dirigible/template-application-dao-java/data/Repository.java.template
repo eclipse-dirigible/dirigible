@@ -670,16 +670,17 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 
     /**
      * Creates a share link to the issued copy of a ${name} on behalf of the application - a notify's
-     * {shareUrl} (#8616) - and answers its URL, which the message hands out and nothing logs. The
-     * rules are the Share action's: the record is in its share: state, its copy is stored, the tenant
-     * allows sharing, and the link lives {@link #shareExpiresAfterDays} days.
+     * {shareUrl} (#8616) - and answers it with its URL, which the message hands out and nothing logs.
+     * The rules are the Share action's: the record is in its share: state, its copy is stored, the
+     * tenant allows sharing, and the link lives {@link #shareExpiresAfterDays} days. A send whose
+     * message then does not go out hands the link to {@link #revokeShareLink} (#9028).
      *
      * @param entity the record the message is about
      * @param createdBy who the link is recorded as created by - the system, naming the send
-     * @return the link's URL
+     * @return the link and its URL
      * @throws IllegalStateException when no link can be created, saying why - the message must then not go out
      */
-    public static String createShareUrl(${name}Entity entity, String createdBy) {
+    public static org.eclipse.dirigible.sdk.share.ShareLinks.Created createShareLink(${name}Entity entity, String createdBy) {
         var id = entity.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end;
         if (!isShareable(entity)) {
             throw new IllegalStateException("${name} [" + id + "] cannot be shared in its current state");
@@ -689,7 +690,30 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
             throw new IllegalStateException("${name} [" + id + "] has no issued copy yet - mail its link after the copy is minted");
         }
         return org.eclipse.dirigible.sdk.share.ShareLinks.create(SHARE_SUBJECT, id, issued.StoragePath, issued.FileName,
-                issued.ContentType, shareExpiresAfterDays(entity), createdBy).url();
+                issued.ContentType, shareExpiresAfterDays(entity), createdBy);
+    }
+
+    /**
+     * Revokes the link {@link #createShareLink} minted for a message that did not go out (#9028) - its
+     * URL reached nobody and can never be shown again, so every retry of the send would otherwise leave
+     * one more live public link behind. A null link (none was minted, or its message was delivered) is
+     * a no-op. It never throws: it runs on the send's failure path, which must still record and report
+     * that failure - a link it cannot revoke is logged instead.
+     *
+     * @param entity the record the message was about
+     * @param link the link minted for the message, or null
+     * @param revokedBy who the link is recorded as revoked by - the send that minted it
+     */
+    public static void revokeShareLink(${name}Entity entity, org.eclipse.dirigible.sdk.share.ShareLinks.Created link, String revokedBy) {
+        if (link == null) {
+            return;
+        }
+        var id = entity.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end;
+        try {
+            org.eclipse.dirigible.sdk.share.ShareLinks.revoke(SHARE_SUBJECT, id, link.link().id(), revokedBy);
+        } catch (RuntimeException ex) {
+            LOG.error("Could not revoke the share link [{}] of ${name} [{}], minted for a message that did not go out", link.link().id(), id, ex);
+        }
     }
 #end
 
