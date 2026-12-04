@@ -39,8 +39,8 @@ public final class ThreadLanguage {
 
     /**
      * Binds a language to the current thread; whoever binds it clears it, so a pooled thread never
-     * keeps it. Prefer {@link OriginatingUser#bind(String, String)}, whose scope restores what was
-     * bound before.
+     * keeps it - an HTTP request's binding also ends with the request (#9043). Prefer
+     * {@link OriginatingUser#bind(String, String)}, whose scope restores what was bound before.
      *
      * @param language the language; {@code null} or blank clears the binding
      */
