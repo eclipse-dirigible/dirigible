@@ -12,6 +12,24 @@
       "invalidValue": "The value entered is not valid.",
       "wholeNumber": "Enter a whole number.",
       "unreadable": "The request could not be read."
+    },
+    "cms": {
+      "pathRequired": "Choose a document or folder.",
+      "pathInvalid": "The path is not valid.",
+      "nameRequired": "Enter a name.",
+      "nameHasSeparator": "A name cannot contain / or \\.",
+      "nameNotAllowed": "This name cannot be used. Choose another one.",
+      "nameTaken": "An item named {name} already exists in this folder.",
+      "documentExists": "A document named {name} already exists in this folder.",
+      "rootUnchangeable": "The root folder cannot be renamed or deleted.",
+      "archiveInvalid": "The file is not a valid zip archive.",
+      "accessPathRequired": "Choose the folder or document the rule applies to.",
+      "accessPathReserved": "Access rules cannot be set on a top-level folder whose name begins with __.",
+      "accessRoleRequired": "Enter a role.",
+      "accessMethodInvalid": "Choose Read or Write."
+    },
+    "print": {
+      "shippedTemplate": "{name} is a shipped print template version, which cannot be changed. Duplicate it in Settings > Print Templates and customise the copy."
     }
   }
 }

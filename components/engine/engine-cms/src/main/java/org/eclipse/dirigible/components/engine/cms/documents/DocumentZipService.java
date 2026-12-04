@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.engine.cms.documents;
 
 import java.io.ByteArrayInputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -17,10 +18,12 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.function.Predicate;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipException;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
 import org.apache.commons.io.IOUtils;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.cms.CmisDocument;
 import org.eclipse.dirigible.components.engine.cms.CmisFolder;
 import org.eclipse.dirigible.components.engine.cms.CmisObject;
@@ -146,6 +149,10 @@ public class DocumentZipService {
                 byte[] content = IOUtils.toByteArray(zip);
                 documentsService.upload(parent.getPath(), fileName, null, content.length, new ByteArrayInputStream(content), true, request);
             }
+        } catch (ZipException | EOFException e) {
+            // A corrupt or truncated archive - what the person uploaded, not a failure of the CMS
+            throw Refusal.badRequest("application-core:refusals.cms.archiveInvalid", "The file is not a valid zip archive.")
+                         .causedBy(e);
         }
     }
 

@@ -47,8 +47,8 @@ class RefusalSourcesTest {
      * The modules whose refusals a person reads were moved to the catalog - each module's own issue of
      * #8856 adds it here.
      */
-    private static final List<String> MIGRATED_MODULES =
-            List.of("engine/engine-java", "data/data-import", "data/data-export", "data/data-management", "data/data-migrations");
+    private static final List<String> MIGRATED_MODULES = List.of("engine/engine-java", "engine/engine-cms", "data/data-import",
+            "data/data-export", "data/data-management", "data/data-migrations");
 
     /**
      * The modules of a staff shell, whose 500s carry the failure's message for the staff to

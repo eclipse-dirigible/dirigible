@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ContentDisposition;
@@ -112,8 +113,8 @@ public class DocumentsEndpoint extends BaseEndpoint {
      */
     @PutMapping
     public ResponseEntity<Void> rename(@RequestBody Map<String, String> body, HttpServletRequest request) {
-        String path = required(body, "path");
-        String name = required(body, "name");
+        String path = requiredPath(body);
+        String name = requiredName(body);
         call(() -> {
             documentsService.rename(path, name, request);
             return null;
@@ -151,7 +152,7 @@ public class DocumentsEndpoint extends BaseEndpoint {
     @PostMapping("/folder")
     public ResponseEntity<FolderDto> createFolder(@RequestBody Map<String, String> body, HttpServletRequest request) {
         String parent = body.get("parentFolder");
-        String name = required(body, "name");
+        String name = requiredName(body);
         return ResponseEntity.ok(call(() -> documentsService.createFolder(parent, name, request)));
     }
 
@@ -245,7 +246,9 @@ public class DocumentsEndpoint extends BaseEndpoint {
     }
 
     /**
-     * Runs a CMS operation, mapping its failures onto the HTTP statuses the clients expect.
+     * Runs a CMS operation, mapping its failures onto the HTTP statuses the clients expect. A
+     * {@link Refusal} is answered by the platform's refusal handler; no exception's text reaches the
+     * body.
      *
      * @param <T> the result type
      * @param operation the operation
@@ -254,30 +257,36 @@ public class DocumentsEndpoint extends BaseEndpoint {
     private <T> T call(CmsOperation<T> operation) {
         try {
             return operation.run();
+        } catch (Refusal e) {
+            throw e;
         } catch (DocumentAccessDeniedException e) {
             LOGGER.debug("Access denied", e);
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, e.getMessage());
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         } catch (DocumentNotFoundException e) {
             LOGGER.debug("Not found", e);
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, e.getMessage());
-        } catch (DocumentConflictException e) {
-            LOGGER.debug("Conflict", e);
-            throw new ResponseStatusException(HttpStatus.CONFLICT, e.getMessage());
-        } catch (DocumentInvalidPathException e) {
-            LOGGER.debug("Invalid path", e);
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         } catch (IOException | RuntimeException e) {
             LOGGER.error("Documents operation failed", e);
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
         }
     }
 
-    private static String required(Map<String, String> body, String key) {
-        String value = body == null ? null : body.get(key);
-        if (value == null || value.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The [" + key + "] must be provided");
+    private static String requiredPath(Map<String, String> body) {
+        String path = body == null ? null : body.get("path");
+        if (path == null || path.isBlank()) {
+            throw Refusal.badRequest("application-core:refusals.cms.pathRequired", "Choose a document or folder.")
+                         .about("path");
         }
-        return value;
+        return path;
+    }
+
+    private static String requiredName(Map<String, String> body) {
+        String name = body == null ? null : body.get("name");
+        if (name == null || name.isBlank()) {
+            throw Refusal.badRequest("application-core:refusals.cms.nameRequired", "Enter a name.")
+                         .about("name");
+        }
+        return name;
     }
 
     private static String folderName(String path) {
