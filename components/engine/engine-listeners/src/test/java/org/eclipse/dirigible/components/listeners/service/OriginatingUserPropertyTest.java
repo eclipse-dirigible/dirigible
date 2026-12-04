@@ -40,9 +40,17 @@ class OriginatingUserPropertyTest {
     @Mock
     private HttpServletRequest request;
 
+    private boolean contextSetUp;
+
+    /**
+     * Tears down only a context this test set up: an unmatched tearDown leaves the thread's context
+     * half-open, and a later test on the same thread then fails reading it.
+     */
     @AfterEach
     void tearDown() {
-        ThreadContextFacade.tearDown();
+        if (contextSetUp) {
+            ThreadContextFacade.tearDown();
+        }
     }
 
     @Test
@@ -79,6 +87,7 @@ class OriginatingUserPropertyTest {
         lenient().when(request.getHeader("Accept-Language"))
                  .thenReturn(acceptLanguage);
         ThreadContextFacade.setUp();
+        contextSetUp = true;
         ThreadContextFacade.set(HttpServletRequest.class.getCanonicalName(), request);
     }
 }
