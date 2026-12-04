@@ -395,6 +395,9 @@ public class FormIntentGenerator implements IntentTargetGenerator {
         // ?taskId=&processInstanceId=. Each action completes the current task via the platform BPM API,
         // passing the action name plus the form model as process variables so a downstream gateway can
         // branch on them. A form opened outside a task (no taskId) reports it instead of failing silently.
+        // Every outcome is reported in the form runtime's own words ($scope.messages), which the user
+        // reads in their language (#8785): a title saying what happened, then the reason - for a failure
+        // the server's refusal when it may be quoted, never a fault's technical text.
         sb.append(
                 """
                         const __taskParams = new URLSearchParams(window.location.search);
@@ -404,7 +407,7 @@ public class FormIntentGenerator implements IntentTargetGenerator {
 
                         function __completeTask(action) {
                             if (!__taskId) {
-                                __notifications.show({ type: 'negative', title: 'Cannot submit', description: 'This form was not opened from a task (no taskId).' });
+                                __notifications.show({ type: 'negative', title: $scope.messages.cannotSubmit(), description: $scope.messages.notOpenedFromTask() });
                                 return;
                             }
                             // The clicked button's `action` MUST win. The form model can carry a STALE
@@ -424,17 +427,12 @@ public class FormIntentGenerator implements IntentTargetGenerator {
                                 action: 'COMPLETE',
                                 data: __data
                             }).then(() => {
-                                __notifications.show({
-                                    type: 'positive',
-                                    title: T('application-core:shell.taskForm.submitted', 'Task submitted'),
-                                    description: T('application-core:shell.taskForm.completed', 'The task was completed ({{action}}).', { action })
-                                });
+                                __notifications.show({ type: 'positive', title: $scope.messages.taskSubmitted(), description: $scope.messages.taskCompleted() });
                                 __dialogs.closeWindow();
                                 window.close();
                             }).catch((error) => {
-                                const message = App.services.apiErrors.refusalMessageFor(error,
-                                    T('application-core:shell.taskForm.submitFailed', 'Could not submit the task.'));
-                                __notifications.show({ type: 'negative', title: T('application-core:shell.taskForm.submitFailedTitle', 'Submit failed'), description: message });
+                                const message = App.services.apiErrors.refusalMessageFor(error, $scope.messages.taskNotSubmitted());
+                                __notifications.show({ type: 'negative', title: $scope.messages.taskSubmitFailed(), description: message });
                             });
                         }
 

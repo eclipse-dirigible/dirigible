@@ -355,22 +355,12 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
             @RequestParam(value = "type", required = false) String type, @RequestParam(value = "limit", required = false) Integer limit) {
         // One instance's open tasks are a handful; the limit is still honoured, before the per-task
         // mapping (dirigible #7982).
-        List<TaskDTO> taskDTOS = bpmService.findTasks(id, extractPrincipalType(type))
+        List<TaskDTO> taskDTOS = bpmService.findTasks(id, TaskListingType.operator(type))
                                            .stream()
                                            .limit(limit != null && limit > 0 ? limit : Long.MAX_VALUE)
                                            .map(this::mapToDTO)
                                            .collect(Collectors.toList());
         return ResponseEntity.ok(taskDTOS);
-    }
-
-    private static PrincipalType extractPrincipalType(String type) {
-        PrincipalType principalType;
-        try {
-            principalType = PrincipalType.fromString(type);
-        } catch (IllegalArgumentException e) {
-            principalType = PrincipalType.ASSIGNEE;
-        }
-        return principalType;
     }
 
     private TaskDTO mapToDTO(Task task) {
@@ -397,7 +387,7 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
 
     @GetMapping(value = "/bpm-processes/tasks")
     public ResponseEntity<List<TaskDTO>> getTasks(@RequestParam(value = "type", required = false) String type) {
-        List<TaskDTO> taskDTOS = bpmService.findTasks(extractPrincipalType(type))
+        List<TaskDTO> taskDTOS = bpmService.findTasks(TaskListingType.operator(type))
                                            .stream()
                                            .map(this::mapToDTO)
                                            .collect(Collectors.toList());
@@ -533,11 +523,10 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
 
         if (RETRY.getActionName()
                  .equals(actionData.getAction())) {
-            return retryJob(id);
+            return retryJob(id, false);
         } else if (SKIP.getActionName()
                        .equals(actionData.getAction())) {
-            setProcessInstanceVariable(id, DIRIGIBLE_BPM_INTERNAL_SKIP_STEP, SKIP.getActionName());
-            return retryJob(id);
+            return retryJob(id, true);
         } else {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                                  .contentType(MediaType.TEXT_PLAIN)
@@ -546,17 +535,28 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
     }
 
     /**
-     * Retry job.
+     * Retries the instance's failed step, passing it over when it is to be skipped. The skip mark is
+     * written only once there is a dead-letter job to retry, so a refused action changes nothing - a
+     * refused skip used to leave the mark behind and the next step of the instance was silently passed
+     * over (dirigible #8963). A plain retry clears the mark, so the step it retries runs even on an
+     * instance such a refused skip marked.
      *
      * @param processInstanceId the process instance id
+     * @param skipStep whether the retried step is passed over
      * @return the response entity
      */
-    private ResponseEntity<String> retryJob(String processInstanceId) {
+    private ResponseEntity<String> retryJob(String processInstanceId, boolean skipStep) {
         List<Job> jobs = bpmService.getDeadLetterJobs(processInstanceId);
 
         if (jobs.isEmpty()) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                                 .contentType(MediaType.TEXT_PLAIN)
                                  .body("No dead letter jobs found for process instance id [" + processInstanceId + "]");
+        }
+        if (skipStep) {
+            setProcessInstanceVariable(processInstanceId, DIRIGIBLE_BPM_INTERNAL_SKIP_STEP, SKIP.getActionName());
+        } else {
+            bpmService.removeVariable(processInstanceId, DIRIGIBLE_BPM_INTERNAL_SKIP_STEP);
         }
         bpmService.retryDeadLetterJob(jobs.get(0), 1);
         return ResponseEntity.ok()

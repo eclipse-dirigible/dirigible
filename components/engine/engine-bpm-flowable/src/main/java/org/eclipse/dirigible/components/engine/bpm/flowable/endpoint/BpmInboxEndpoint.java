@@ -54,7 +54,7 @@ public class BpmInboxEndpoint extends BaseEndpoint {
     @GetMapping(value = "/instance/{id}/tasks")
     public ResponseEntity<List<TaskDTO>> getProcessInstanceTasks(@PathVariable("id") String id,
             @RequestParam(value = "type", required = false) String type) {
-        return ResponseEntity.ok(mapToDTOs(bpmService.findTasksWithProcessVariables(id, extractPrincipalType(type))));
+        return ResponseEntity.ok(mapToDTOs(bpmService.findTasksWithProcessVariables(id, TaskListingType.callerScoped(type))));
     }
 
     /**
@@ -120,16 +120,6 @@ public class BpmInboxEndpoint extends BaseEndpoint {
             logger.debug("Task [{}] was completed while the task list was being built - omitted from the list", task.getId(), ex);
             return Optional.empty();
         }
-    }
-
-    private static PrincipalType extractPrincipalType(String type) {
-        PrincipalType principalType;
-        try {
-            principalType = PrincipalType.fromString(type);
-        } catch (IllegalArgumentException e) {
-            principalType = PrincipalType.ASSIGNEE;
-        }
-        return principalType;
     }
 
     private TaskDTO mapToDTO(Task task, Map<String, Optional<ProcessLabelKeys>> labelKeys, Map<String, ProcessInstanceData> instances) {
@@ -225,7 +215,7 @@ public class BpmInboxEndpoint extends BaseEndpoint {
     public ResponseEntity<List<TaskDTO>> getTasks(@RequestParam(value = "type", required = false) String type,
             @RequestParam(value = "limit", required = false) Integer limit,
             @RequestParam(value = "offset", required = false) Integer offset) {
-        PrincipalType principalType = extractPrincipalType(type);
+        PrincipalType principalType = TaskListingType.callerScoped(type);
         if (limit == null) {
             return ResponseEntity.ok(mapToDTOs(bpmService.findTasksWithProcessVariables(principalType)));
         }

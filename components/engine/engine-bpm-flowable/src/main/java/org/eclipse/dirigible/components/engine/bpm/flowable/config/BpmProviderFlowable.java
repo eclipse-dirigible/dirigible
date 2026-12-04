@@ -28,6 +28,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.apache.commons.io.IOUtils;
+import org.eclipse.dirigible.components.base.context.LoginIdentity;
 import org.eclipse.dirigible.components.base.tenant.Tenant;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.engine.bpm.BpmProvider;
@@ -772,7 +773,8 @@ public class BpmProviderFlowable implements BpmProvider {
      * {@code taskSeparateFrom} - the tasks of the same instance whose completer it keeps out, so a
      * document's submitter never approves it - and the user completed one of them (issue #8111), or the
      * list names {@code personal} and the user is the record's owner, as its trigger seeded them into
-     * {@code __personalUser} (issue #8560).
+     * {@code __personalUser} (issue #8560). Both are compared with the user in the
+     * {@link LoginIdentity} canonical form.
      *
      * @param taskId the task id
      * @param user the user about to act on it
@@ -790,7 +792,13 @@ public class BpmProviderFlowable implements BpmProvider {
                                                       .getVariables(task.getProcessInstanceId(), separateFrom.stream()
                                                                                                              .map(BpmProviderFlowable::separatedUserVariable)
                                                                                                              .toList());
-        if (!completers.containsValue(user)) {
+        // The owner is the stored identity value and a completer the login the platform recorded: both
+        // are compared with the user in their canonical form, exactly.
+        String login = LoginIdentity.canonical(user);
+        if (completers.values()
+                      .stream()
+                      .noneMatch(completer -> completer instanceof String name && LoginIdentity.canonical(name)
+                                                                                               .equals(login))) {
             return null;
         }
         return property(userTask, TASK_SEPARATION_MESSAGE_PROPERTY).orElse("You cannot complete a task separated from one you completed");

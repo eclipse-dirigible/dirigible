@@ -116,21 +116,21 @@
         <!-- Maven -->
         <maven-compiler-plugin.version>3.16.0</maven-compiler-plugin.version>
         <maven-javadoc-plugin.version>3.12.0</maven-javadoc-plugin.version>
-        <maven-surefire-plugin.version>3.6.0</maven-surefire-plugin.version>
+        <maven-surefire-plugin.version>3.6.1</maven-surefire-plugin.version>
         <maven-failsafe-plugin.version>3.6.1</maven-failsafe-plugin.version>
         <maven-source-plugin.version>3.4.0</maven-source-plugin.version>
         <maven-gpg-plugin.version>3.2.8</maven-gpg-plugin.version>
         <maven-jacoco-plugin.version>0.8.16</maven-jacoco-plugin.version>
         <maven-spotbugs-plugin.version>4.10.5.0</maven-spotbugs-plugin.version>
         <maven-formatter-plugin.version>2.29.0</maven-formatter-plugin.version>
-        <maven-exec-plugin.version>3.7.0</maven-exec-plugin.version>
+        <maven-exec-plugin.version>3.8.0</maven-exec-plugin.version>
         <maven-enforcer-plugin.version>3.7.0</maven-enforcer-plugin.version>
         <maven.minimum.version>3.9.0</maven.minimum.version>
         <maven-git-commit-id-plugin.version>4.9.10</maven-git-commit-id-plugin.version>
         <maven-download-plugin.version>1.13.0</maven-download-plugin.version>
         <maven-dependency-plugin.version>3.11.0</maven-dependency-plugin.version>
         <maven-jar-plugin.version>3.5.1</maven-jar-plugin.version>
-        <maven-build-helper-plugin.version>3.8.0</maven-build-helper-plugin.version>
+        <maven-build-helper-plugin.version>3.9.0</maven-build-helper-plugin.version>
 
         <!-- JDT Language Server bundled at build time.
              Served from our own mirror (dirigiblelabs/jdtls-mirror releases) because
@@ -193,11 +193,11 @@
         <maven-resolver-maven.version>3.10.2</maven-resolver-maven.version>
 
         <!-- Camel -->
-        <camel.version>4.23.0</camel.version>
+        <camel.version>4.24.0</camel.version>
 
 
         <!-- Velocity -->
-        <velocity.version>2.4.1</velocity.version>
+        <velocity.version>2.5</velocity.version>
 
         <!-- JGit -->
         <jgit.version>7.8.1.202611041320-r</jgit.version>
@@ -212,12 +212,12 @@
         <!-- JDBC -->
         <ngdbc.version>2.30.12</ngdbc.version>
         <snowflake.version>4.4.1</snowflake.version>
-        <mssql.version>13.6.2.jre11</mssql.version>
+        <mssql.version>13.6.3.jre11</mssql.version>
         <mysql.version>8.4.0</mysql.version>
 
         <!-- AWS SDK v2 - the single line every software.amazon.awssdk artifact in the fat jar
              carries, imported as a BOM below so no consumer pins its own. -->
-        <awssdk.version>2.59.8</awssdk.version>
+        <awssdk.version>2.59.14</awssdk.version>
 
         <!-- QLDB -->
         <qldb.driver.version>2.3.1</qldb.driver.version>
@@ -265,7 +265,7 @@
         <!-- Tests -->
         <testcontainers.version>2.0.5</testcontainers.version>
         <selenide.version>7.19.2</selenide.version>
-        <axe-core-selenium.version>4.14.0</axe-core-selenium.version>
+        <axe-core-selenium.version>4.14.1</axe-core-selenium.version>
         <rest-assured.version>6.3.0</rest-assured.version>
 
         <antlr4-maven-plugin.version>4.13.2</antlr4-maven-plugin.version>
@@ -1091,7 +1091,7 @@
             <dependency>
                 <groupId>org.apache.groovy</groupId>
                 <artifactId>groovy-bom</artifactId>
-                <version>6.0.0</version>
+                <version>6.0.1</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>

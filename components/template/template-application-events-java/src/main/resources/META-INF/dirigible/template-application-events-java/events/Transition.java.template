@@ -32,6 +32,9 @@ import org.eclipse.dirigible.sdk.http.Controller;
 import org.eclipse.dirigible.sdk.http.Post;
 import org.eclipse.dirigible.sdk.http.Response;
 import org.eclipse.dirigible.sdk.security.User;
+#if(!$personal && $withholdsReads)
+import org.eclipse.dirigible.sdk.security.WithheldFields;
+#end
 import org.eclipse.dirigible.sdk.utils.Json;
 
 /**
@@ -48,7 +51,8 @@ import org.eclipse.dirigible.sdk.utils.Json;
 #if($promptFields.size() > 0)
  *
  * The move asks for input (intent `prompt:`): the answers posted as "values" are written in the same
- * targeted write as the status, and a required one left out is a 400 that moves nothing.
+ * targeted write as the status, and a required one left out - or one the record's own rules refuse -
+ * is a 400 that moves nothing.
 #end
  *
  * Generated from the intent transitions block - do not edit; it is re-generated with the application.
@@ -87,6 +91,9 @@ public class ${controllerClass} {
     }
 
 #end
+    /** The model catalog this transition's refusals are translated in (dirigible #8775). */
+    private static final String REFUSAL_CATALOG = ${refusalCatalogJava};
+
     public static class Request {
         public Integer id;
 #if($promptFields.size() > 0)
@@ -97,7 +104,7 @@ public class ${controllerClass} {
 
     @Post("/run")
     public String run(@Body Request req) {
-        // Every branch returns a JSON body - the guard errors carry {"error": reason}.
+        // Every branch returns a JSON body - a guard's refusal carries its message, and {"error": reason}.
         Response.setContentType("application/json");
 #if($personal)
         // The personal gate (issue #8406): the caller runs the transition on their OWN ${entity}, so
@@ -147,14 +154,16 @@ public class ${controllerClass} {
             }
             // The status FK read with the Calc semantics (null reads as 0 - never an allowed seed id).
             int currentStatus = org.eclipse.dirigible.sdk.utils.Calc.eval("${statusProperty}", source, 0).intValue();
+            // A refused move answers in the reader's language, naming the action, the entity and the statuses
+            // by their labels, with the body every generated refusal carries (#8775).
             if (!(${allowedExpr})) {
-                Response.setStatus(409);
-                return "{\"error\": \"${name} is allowed only from status [${fromStatuses}] - current status is [" + currentStatus + "]\"}";
+                return refused(org.eclipse.dirigible.sdk.db.RecordRefusals.statusNotAllowed(REFUSAL_CATALOG, ${actionLabelJava}, ${entityLabelJava},
+                        gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository.statusLabels(${fromStatuses}),
+                        gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository.statusLabel(currentStatus)));
             }
 #if($guardExpr != "")
             if (!(${guardExpr})) {
-                Response.setStatus(409);
-                return "{\"error\": \"${name} requires ${guardText}\"}";
+                return refused(org.eclipse.dirigible.sdk.db.RecordRefusals.conditionNotMet(REFUSAL_CATALOG, ${actionLabelJava}, "${guardText}"));
             }
 #end
 #if($promptFields.size() > 0)
@@ -163,7 +172,9 @@ public class ${controllerClass} {
             // thing, and this is what makes it hold for any other caller. An answer is set on the loaded
             // record too, so the checks gated on the target status read it before the move is accepted, and
             // it is written in the same targeted write as the status - which an immutableWhen lock, a rule
-            // about user edits, does not refuse. An optional one left out keeps the stored value.
+            // about user edits, does not refuse. An optional one left out keeps the stored value. An answer
+            // that is not of its field's type is that field's 400 too (#9009).
+            gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Entity stored = repository.findById(req.id);
             java.util.Map<String, Object> prompted = new java.util.LinkedHashMap<>();
 #foreach($p in $promptFields)
             {
@@ -178,6 +189,16 @@ public class ${controllerClass} {
 #end
                 }
             }
+#end
+            // The answers are held to the record's own rules before anything is written (#9009, #8978), as a
+            // create-from's prompted target is (#7819): its controller's validation - lengths, patterns, the
+            // ungated row checks - and the reference check of every generated write (#8100), so a to-one
+            // answer names a record that exists. The targeted write below applies neither.
+            gen.${javaGenFolderName}.api.${javaPerspective}.${entity}Controller.validate(source);
+            repository.requireReferencesExist(source, stored);
+            // Written as the validation left them - a `normalize:` rule applied.
+#foreach($p in $promptFields)
+            prompted.computeIfPresent("${p.prop}", (property, answer) -> source.${p.prop});
 #end
 #end
             // The status write and its "-transitioned" notice commit together: the topic rides the
@@ -244,11 +265,19 @@ public class ${controllerClass} {
         // The record as the personal surface serves it: its sensitive and role-scoped fields withheld.
         return "{\"record\": " + Json.stringify(personalController.getById(req.id)) + ", \"notify\": " + Json.stringify(notified) + "}";
 #else
+#if($withholdsReads)
+        // The record as its controller serves it: a field withheld from the caller is not read back from the move.
+        return "{\"record\": " + Json.stringify(WithheldFields.redact(source)) + ", \"notify\": " + Json.stringify(notified) + "}";
+#else
         return "{\"record\": " + Json.stringify(source) + ", \"notify\": " + Json.stringify(notified) + "}";
+#end
 #end
 #elseif($personal)
         // The record as the personal surface serves it: its sensitive and role-scoped fields withheld.
         return Json.stringify(personalController.getById(req.id));
+#elseif($withholdsReads)
+        // The record as its controller serves it: a field withheld from the caller is not read back from the move.
+        return Json.stringify(WithheldFields.redact(source));
 #else
         return Json.stringify(source);
 #end
@@ -257,7 +286,7 @@ public class ${controllerClass} {
 
     /**
      * The caller's identity record id, resolved exactly as ${entity}MyController resolves it: the
-     * ${personalIdentityProperty} of the identity entity matched against the EFFECTIVE username - the
+     * ${personalIdentityProperty} of the identity entity matched (ignoring letter case) against the EFFECTIVE username - the
      * acting identity when an entitled user armed "act as", else the real login. Null when no record maps.
      */
     private static Object me() {
@@ -265,10 +294,9 @@ public class ${controllerClass} {
         if (username == null || username.isBlank()) {
             return null;
         }
-        var matches = new ${personalIdentityRepositoryClass}().findAll(
-                org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()
-                                                                                   .eq("${personalIdentityProperty}", username));
-        return matches.isEmpty() ? null : matches.get(0).Id;
+        return new ${personalIdentityRepositoryClass}().findByIdentity("${personalIdentityProperty}", username)
+                                                       .map(identity -> identity.Id)
+                                                       .orElse(null);
     }
 #end
 #if($notify == "true")
@@ -374,6 +402,12 @@ public class ${controllerClass} {
         try {
 #else
     private static java.util.Map<String, Object> sendNotification(gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Entity entity) {
+#if($usesShareUrl == "true")
+        // The {shareUrl} link minted for this message (#9028): the catch revokes it when the message does
+        // not go out - nobody received it. Cleared once the message is out - a delivered link is the
+        // recipient's.
+        org.eclipse.dirigible.sdk.share.ShareLinks.Created shareLink = null;
+#end
         try {
 #end
 #foreach($load in $notifyRelationLoads)
@@ -440,8 +474,9 @@ public class ${controllerClass} {
             // The generated repository applies the entity's share: exactly as the Share action does; a record it
             // refuses fails this send like an unreachable mailbox - never a mail without its link. The URL is
             // built on the configured base URL and is never logged.
-            String shareUrl = gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository.createShareUrl(entity,
+            shareLink = gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository.createShareLink(entity,
                     "system (notify ${name})");
+            String shareUrl = shareLink.url();
 #end
             part.put("text", ${notifyBodyExpression});
             java.util.List<java.util.Map> parts = new java.util.ArrayList<>();
@@ -510,6 +545,9 @@ public class ${controllerClass} {
             org.eclipse.dirigible.sdk.mail.Mail.sendAsApplication(new String[] {to}, new String[0], new String[0],
                     ${notifySubjectExpression}, parts);
 #end
+#if($usesShareUrl == "true")
+            shareLink = null;
+#end
 #if($notifyOutcomeProperty != "")
             stampNotifyOutcome(entity.${notifyOutcomeKeyProperty}, null);
 #end
@@ -527,6 +565,9 @@ public class ${controllerClass} {
             return outcome(SENT, null);
         } catch (Exception ex) {
             LOG.error("Transition ${name}: the record transitioned but its mail could not be sent", ex);
+#if($usesShareUrl == "true")
+            gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository.revokeShareLink(entity, shareLink, "system (notify ${name})");
+#end
 #if($notifyOutcomeProperty != "")
             stampNotifyOutcome(entity.${notifyOutcomeKeyProperty}, ex);
 #end
@@ -673,4 +714,10 @@ public class ${controllerClass} {
         return isBlank(value) ? new String[0] : new String[] {value};
     }
 #end
+
+    /** Answers a refused move with 409 and the refusal's body - its message, key, parameters and field. */
+    private static String refused(org.eclipse.dirigible.sdk.db.ValidationException refusal) {
+        Response.setStatus(409);
+        return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(refusal));
+    }
 }

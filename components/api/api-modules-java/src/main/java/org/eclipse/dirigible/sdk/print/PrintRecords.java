@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import org.eclipse.dirigible.sdk.db.Reference;
+import org.eclipse.dirigible.sdk.security.WithheldFields;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -58,6 +59,22 @@ public final class PrintRecords {
      *        map for every call of one payload, so a record referenced from many rows is read once
      */
     public static void expandReferences(Object record, Map<String, Object> target, Map<String, Map<String, Object>> loaded) {
+        expandReferences(record, target, loaded, false);
+    }
+
+    /**
+     * As {@link #expandReferences(Object, Map, Map)}, for the signed-in caller the print is answered to
+     * when {@code forCaller} is set: each referenced record is then copied without the fields its
+     * entity withholds from that caller ({@link WithheldFields}), as its own controllers answer it.
+     *
+     * @param record the loaded record
+     * @param target the payload node the record's fields were copied onto
+     * @param loaded the records already loaded for this payload, by repository and key - pass the same
+     *        map for every call of one payload
+     * @param forCaller whether the payload is answered to the signed-in caller
+     */
+    public static void expandReferences(Object record, Map<String, Object> target, Map<String, Map<String, Object>> loaded,
+            boolean forCaller) {
         if (record == null) {
             return;
         }
@@ -74,7 +91,8 @@ public final class PrintRecords {
             String cacheKey = reference.repository() + "#" + key;
             if (!loaded.containsKey(cacheKey)) {
                 loaded.put(cacheKey, load(reference, key, record.getClass()
-                                                                .getClassLoader()));
+                                                                .getClassLoader(),
+                        forCaller));
             }
             Map<String, Object> referenced = loaded.get(cacheKey);
             if (referenced != null) {
@@ -107,7 +125,7 @@ public final class PrintRecords {
      *
      * @return the record's fields, or {@code null} when it cannot be loaded
      */
-    private static Map<String, Object> load(Reference reference, Object key, ClassLoader loader) {
+    private static Map<String, Object> load(Reference reference, Object key, ClassLoader loader, boolean forCaller) {
         try {
             Class<?> repositoryClass = Class.forName(reference.repository(), true, loader);
             Object repository = repositoryClass.getDeclaredConstructor()
@@ -118,7 +136,7 @@ public final class PrintRecords {
                 return null;
             }
             Map<String, Object> fields = new LinkedHashMap<>();
-            copyFields(referenced, fields);
+            copyFields(forCaller ? WithheldFields.redact(referenced) : referenced, fields);
             return fields;
         } catch (ReflectiveOperationException | LinkageError | RuntimeException ex) {
             LOGGER.warn("Could not load [{}] through [{}] for the print payload - the reference keeps its key", key, reference.repository(),

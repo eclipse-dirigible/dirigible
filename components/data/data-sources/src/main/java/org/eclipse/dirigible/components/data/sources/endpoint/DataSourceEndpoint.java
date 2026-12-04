@@ -18,12 +18,14 @@ import jakarta.annotation.security.RolesAllowed;
 import jakarta.validation.Valid;
 
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
+import org.eclipse.dirigible.components.base.endpoint.RequiredFields;
 import org.eclipse.dirigible.components.data.sources.domain.DataSource;
 import org.eclipse.dirigible.components.data.sources.service.DataSourceService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -34,6 +36,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 import io.swagger.v3.oas.annotations.Parameter;
 
@@ -88,7 +91,7 @@ public class DataSourceEndpoint extends BaseEndpoint {
      */
     @GetMapping("/{id}")
     public ResponseEntity<DataSource> get(@PathVariable("id") Long id) {
-        return ResponseEntity.ok(datasourceService.findById(id));
+        return ResponseEntity.ok(findExisting(id));
     }
 
     /**
@@ -99,7 +102,9 @@ public class DataSourceEndpoint extends BaseEndpoint {
      */
     @GetMapping("/search")
     public ResponseEntity<DataSource> findByName(@RequestParam("name") String name) {
-        return ResponseEntity.ok(datasourceService.findByName(name));
+        return ResponseEntity.ok(datasourceService.findOptionalByName(name)
+                                                  .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                                                          "There is no data source named [" + name + "]")));
     }
 
     /**
@@ -121,6 +126,7 @@ public class DataSourceEndpoint extends BaseEndpoint {
      */
     @PostMapping
     public ResponseEntity<URI> createDataSource(@Valid @RequestBody DataSourceParameter datasourceParameter) throws URISyntaxException {
+        validate(datasourceParameter, null);
         DataSource datasource =
                 new DataSource("API_" + datasourceParameter.getName(), datasourceParameter.getName(), "", datasourceParameter.getDriver(),
                         datasourceParameter.getUrl(), datasourceParameter.getUsername(), datasourceParameter.getPassword());
@@ -151,7 +157,9 @@ public class DataSourceEndpoint extends BaseEndpoint {
     }
 
     /**
-     * Updates the data source.
+     * Updates the data source. The password is write-only: no read answers it back, so an update that
+     * omits it keeps the stored one, and only a password the caller sends (an empty one included)
+     * replaces it.
      *
      * @param id the id of the data source
      * @param datasourceParameter the datasource parameter
@@ -161,9 +169,11 @@ public class DataSourceEndpoint extends BaseEndpoint {
     @PutMapping("{id}")
     public ResponseEntity<URI> updateDataSource(@PathVariable("id") Long id, @Valid @RequestBody DataSourceParameter datasourceParameter)
             throws URISyntaxException {
-        DataSource datasource =
-                new DataSource("API_" + datasourceParameter.getName(), datasourceParameter.getName(), "", datasourceParameter.getDriver(),
-                        datasourceParameter.getUrl(), datasourceParameter.getUsername(), datasourceParameter.getPassword());
+        DataSource existing = findExisting(id);
+        validate(datasourceParameter, id);
+        String password = datasourceParameter.getPassword() != null ? datasourceParameter.getPassword() : existing.getPassword();
+        DataSource datasource = new DataSource("API_" + datasourceParameter.getName(), datasourceParameter.getName(), "",
+                datasourceParameter.getDriver(), datasourceParameter.getUrl(), datasourceParameter.getUsername(), password);
         datasource.setId(id);
         datasource.updateKey();
         datasource = datasourceService.save(datasource);
@@ -180,10 +190,45 @@ public class DataSourceEndpoint extends BaseEndpoint {
      */
     @DeleteMapping("{id}")
     public ResponseEntity<URI> deleteDataSource(@PathVariable("id") Long id) throws URISyntaxException {
-        DataSource datasource = datasourceService.findById(id);
+        DataSource datasource = findExisting(id);
         datasourceService.delete(datasource);
         return ResponseEntity.noContent()
                              .build();
     }
 
+    /**
+     * Finds a data source by id.
+     *
+     * @param id the id
+     * @return the data source
+     * @throws ResponseStatusException 404 when there is none
+     */
+    private DataSource findExisting(Long id) {
+        return datasourceService.findOptionalById(id)
+                                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                                        "There is no data source with id [" + id + "]"));
+    }
+
+    /**
+     * Refuses a data source body with an empty name, driver or url, or with a name another data source
+     * holds.
+     *
+     * @param datasourceParameter the body
+     * @param id the id of the data source being updated, null on create
+     * @throws ResponseStatusException 400 naming the empty fields, 409 for a taken name
+     */
+    private void validate(DataSourceParameter datasourceParameter, Long id) {
+        RequiredFields.of()
+                      .field("name", datasourceParameter.getName())
+                      .field("driver", datasourceParameter.getDriver())
+                      .field("url", datasourceParameter.getUrl())
+                      .check();
+        datasourceService.findOptionalByName(datasourceParameter.getName())
+                         .filter(holder -> !holder.getId()
+                                                  .equals(id))
+                         .ifPresent(holder -> {
+                             throw new ResponseStatusException(HttpStatus.CONFLICT,
+                                     "A data source named [" + datasourceParameter.getName() + "] already exists");
+                         });
+    }
 }

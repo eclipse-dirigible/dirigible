@@ -406,7 +406,7 @@ document.addEventListener('alpine:init', () => {
     // The heading the sheet carries over the record's properties: what KIND of thing it is. The
     // record's own key is in the header beside it, and its values are in the block below.
     sheetTitle() {
-      return window.T ? T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}') : '${entityLabel}';
+      return T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}');
     },
 
     // ----- What the sheet offers for the selected record -------------------------------------------
@@ -836,7 +836,7 @@ document.addEventListener('alpine:init', () => {
 
     // ----- The Filter menu and its chips (presentation over the model above) ----------------------
     // A column's own label, the one its table header shows.
-    filterLabel(col) { return window.T ? T(col.tkey, col.label) : col.label; },
+    filterLabel(col) { return T(col.tkey, col.label); },
 
     // The columns a filter can be added on. A MULTISELECT column ('none') is excluded rather than
     // offered and then ignored: its value is a key list, which neither EQ nor LIKE can match.
@@ -861,7 +861,6 @@ document.addEventListener('alpine:init', () => {
         const from = v.from ? this.displayValue(v.from, true) : '';
         const to = v.to ? this.displayValue(v.to, true) : '';
         if (from && to) return from + ' - ' + to;
-        if (!window.T) return from ? 'From ' + from : 'To ' + to;
         return from ? T('application-core:shell.list.dateFromValue', 'From {{date}}', { date: from })
                     : T('application-core:shell.list.dateToValue', 'To {{date}}', { date: to });
       }
@@ -970,11 +969,9 @@ document.addEventListener('alpine:init', () => {
       if (!total) return '';
       const from = (this.currentPage - 1) * this.pageSize + 1;
       const to = from + this.paginatedItems.length - 1;
-      const name = window.T ? T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') : '${menuLabel}';
-      return window.T
-        ? T('$projectName:${tprefix}.defaults.showing', '{{from}}-{{to}} of {{total}} {{name}}',
-            { from: from, to: to, total: total, name: name })
-        : from + '-' + to + ' of ' + total + ' ' + name;
+      const name = T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}');
+      return T('$projectName:${tprefix}.defaults.showing', '{{from}}-{{to}} of {{total}} {{name}}',
+        { from: from, to: to, total: total, name: name });
     },
 
     goPage(n) { this.currentPage = Math.max(1, Math.min(n, this.totalPages)); this.refreshIcons(); },
@@ -1025,7 +1022,7 @@ document.addEventListener('alpine:init', () => {
     },
     printList(scope) {
       this.printRows(this.exportScopeRows(scope), this.exportColumns, (r, c) => this.exportCell(r, c),
-        window.T ? window.T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') : '${menuLabel}');
+        T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}'));
     },
 
 #if($calendarView)
@@ -1061,7 +1058,7 @@ document.addEventListener('alpine:init', () => {
 #end
     newEntity() {
       const route = '/${name}/create';
-      if (this.inlineHosted()) return this.openInDialog(route, window.T ? T('application-core:shell.related.addNew', 'Add new') : 'Add new');
+      if (this.inlineHosted()) return this.openInDialog(route, T('application-core:shell.related.addNew', 'Add new'));
       window.PineconeRouter.navigate(route);
     },
 #if($hierarchyProperty)
@@ -1071,7 +1068,7 @@ document.addEventListener('alpine:init', () => {
     // where it was - the edit form's picker.
     newChild(row) {
       const route = '/${name}/create?${hierarchyProperty}=' + encodeURIComponent(row.${primaryKeysString});
-      if (this.inlineHosted()) return this.openInDialog(route, window.T ? T('$projectName:${tprefix}.defaults.addChild', 'Add child') : 'Add child');
+      if (this.inlineHosted()) return this.openInDialog(route, T('$projectName:${tprefix}.defaults.addChild', 'Add child'));
       window.PineconeRouter.navigate(route);
     },
 #end
@@ -1087,7 +1084,7 @@ document.addEventListener('alpine:init', () => {
     },
     // The singular entity label, for the dialog that holds one record's form.
     entityTitle() {
-      return window.T ? T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}') : '${entityLabel}';
+      return T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}');
     },
 #if($immutableStatusProperty || $immutableAlways)
 

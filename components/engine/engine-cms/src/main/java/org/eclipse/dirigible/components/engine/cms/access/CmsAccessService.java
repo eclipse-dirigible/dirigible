@@ -9,12 +9,14 @@
  */
 package org.eclipse.dirigible.components.engine.cms.access;
 
+import java.io.IOException;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -121,6 +123,80 @@ public class CmsAccessService {
         LOGGER.info("Revoked [{}] on [{}] from role [{}] by [{}]", method, path, role, user);
     }
 
+    /**
+     * Moves a path and carries the grants on it and on everything under it to where it lands, so a
+     * rename never leaves a subtree behind on a path no grant covers.
+     * <p>
+     * No moment exists at which the moved content is unprotected: the grants are first copied to the
+     * new paths, then the content is moved, and only then are the old paths' grants removed. A move
+     * that fails takes the copies back. Should removing the old grants fail after the move succeeded,
+     * the move stands and the failure is logged: the grants left on the old paths restrict nothing that
+     * is still there.
+     *
+     * @param fromPath the path being moved
+     * @param toPath where it lands
+     * @param user who is moving it
+     * @param move the move itself
+     * @throws IOException when the move fails, or when the grants could not be carried - the move is
+     *         not made then
+     */
+    public void relocate(String fromPath, String toPath, String user, PathMove move) throws IOException {
+        String source = CmsAccessResolution.normalize(fromPath);
+        String target = CmsAccessResolution.normalize(toPath);
+        List<CmsAccessGrant> carried = grants().stream()
+                                               .filter(grant -> isAtOrUnder(CmsAccessResolution.normalize(grant.path()), source))
+                                               .toList();
+        if (carried.isEmpty()) {
+            move.run();
+            return;
+        }
+        List<CmsAccessGrant> rebased = carried.stream()
+                                              .map(grant -> new CmsAccessGrant(target + CmsAccessResolution.normalize(grant.path())
+                                                                                                           .substring(source.length()),
+                                                      grant.method(), grant.role()))
+                                              .toList();
+        List<CmsAccessGrant> added;
+        try {
+            added = store.addAll(rebased, user);
+        } catch (SQLException e) {
+            throw new IOException("The access grants of [" + source + "] could not be carried to [" + target + "]", e);
+        } finally {
+            invalidate();
+        }
+        try {
+            move.run();
+        } catch (IOException | RuntimeException e) {
+            takeBack(added, e);
+            throw e;
+        }
+        try {
+            store.removeAll(carried);
+        } catch (SQLException e) {
+            LOGGER.error("Moved [{}] to [{}] with its access grants, but the grants could not be removed from the old paths",
+                    LogSanitizer.sanitize(source), LogSanitizer.sanitize(target), e);
+        } finally {
+            invalidate();
+        }
+        LOGGER.info("Carried {} access grant(s) from [{}] to [{}] for [{}]", carried.size(), LogSanitizer.sanitize(source),
+                LogSanitizer.sanitize(target), LogSanitizer.sanitize(user));
+    }
+
+    private void takeBack(List<CmsAccessGrant> added, Exception cause) {
+        try {
+            store.removeAll(added);
+        } catch (SQLException e) {
+            LOGGER.error("Failed to remove the {} access grant(s) copied for a move that failed: {}", added.size(),
+                    LogSanitizer.sanitize(added), e);
+            cause.addSuppressed(e);
+        } finally {
+            invalidate();
+        }
+    }
+
+    private static boolean isAtOrUnder(String path, String ancestor) {
+        return path.equals(ancestor) || path.startsWith(ancestor.endsWith("/") ? ancestor : ancestor + "/");
+    }
+
     /** Drops the current tenant's cached grants. */
     public void invalidate() {
         cache.remove(tenantKey());
@@ -155,6 +231,21 @@ public class CmsAccessService {
             LOGGER.debug("No tenant in scope; using the default cache key", e);
             return DEFAULT_TENANT;
         }
+    }
+
+    /**
+     * A move of CMS content, run by {@link #relocate} between carrying the grants and removing the old
+     * ones.
+     */
+    @FunctionalInterface
+    public interface PathMove {
+
+        /**
+         * Moves the content.
+         *
+         * @throws IOException when the CMS cannot be written
+         */
+        void run() throws IOException;
     }
 
     /**

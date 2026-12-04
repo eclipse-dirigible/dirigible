@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.ide.lsp.java.process;
 
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.base.dependencies.DependenciesChangedEvent;
+import org.eclipse.dirigible.components.workspace.domain.WorkspacePaths;
 import org.eclipse.dirigible.engine.java.runtime.ClassPathIndex;
 import org.eclipse.dirigible.engine.java.runtime.JavaCompiledEvent;
 import org.eclipse.dirigible.engine.java.runtime.JavaCompiledOutputDirectory;
@@ -26,9 +27,11 @@ import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitOption;
 import java.nio.file.FileVisitResult;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -41,6 +44,8 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.jar.JarFile;
 import java.util.stream.Stream;
@@ -69,6 +74,8 @@ import java.util.stream.Stream;
 public class JdtLsManager implements DisposableBean, ApplicationRunner, ApplicationListener<JavaCompiledEvent> {
 
     private static final Logger logger = LoggerFactory.getLogger(JdtLsManager.class);
+
+    private static final String PREFER_IPV6_ADDRESSES = "java.net.preferIPv6Addresses";
 
     /** key = "username/workspace" → running instance */
     private final Map<String, JdtLsInstance> instances = new ConcurrentHashMap<>();
@@ -147,9 +154,23 @@ public class JdtLsManager implements DisposableBean, ApplicationRunner, Applicat
      * project metadata files exist for every Java project currently in the workspace. Thread-safe; at
      * most one process is ever started per key.
      *
+     * <p>
+     * The workspace must be one of the user's own existing workspaces: its name is checked by the
+     * workspace rule ({@link WorkspacePaths#name}) and its folder must exist under the user's own
+     * folder, before any instance is looked up or started.
+     *
+     * @param username the user the instance serves, as authenticated
+     * @param workspace the workspace name, as the caller gave it
+     * @return the live instance
+     * @throws org.eclipse.dirigible.components.workspace.domain.InvalidWorkspacePathException when the
+     *         name is not a single folder name
+     * @throws UnknownWorkspaceException when the user has no such workspace
+     * @throws LanguageServerCapacityException when a new instance is needed and there is no room for it
      * @throws IllegalStateException if JDT.LS has not finished initializing or is not available
+     * @throws Exception when the process cannot be started
      */
     public JdtLsInstance getOrStart(String username, String workspace) throws Exception {
+        Path workspaceRootPath = existingWorkspaceRoot(username, workspace);
         if (!available) {
             throw new IllegalStateException(
                     "[java-lsp] JDT.LS is not yet available — still starting up or not bundled in this build. Try again in a moment.");
@@ -157,16 +178,18 @@ public class JdtLsManager implements DisposableBean, ApplicationRunner, Applicat
         String key = instanceKey(username, workspace);
         JdtLsInstance existing = instances.get(key);
         if (existing != null && existing.isAlive()) {
-            ensureEclipseProjectFilesForWorkspace(workspaceRoot(username, workspace));
+            ensureEclipseProjectFilesForWorkspace(workspaceRootPath);
             return existing;
         }
         synchronized (this) {
             existing = instances.get(key);
             if (existing != null && existing.isAlive()) {
-                ensureEclipseProjectFilesForWorkspace(workspaceRoot(username, workspace));
+                ensureEclipseProjectFilesForWorkspace(workspaceRootPath);
                 return existing;
             }
-            JdtLsInstance fresh = startInstance(username, workspace);
+            instances.values()
+                     .removeIf(instance -> !instance.isAlive());
+            JdtLsInstance fresh = startInstance(username, workspace, workspaceRootPath);
             instances.put(key, fresh);
             return fresh;
         }
@@ -242,9 +265,8 @@ public class JdtLsManager implements DisposableBean, ApplicationRunner, Applicat
     // Process startup
     // -------------------------------------------------------------------------
 
-    private JdtLsInstance startInstance(String username, String workspace) throws Exception {
-        Path workspaceRootPath = workspaceRoot(username, workspace);
-        Files.createDirectories(workspaceRootPath);
+    private JdtLsInstance startInstance(String username, String workspace, Path workspaceRootPath) throws Exception {
+        long heap = heapForNewInstance(username, workspace);
         ensureEclipseProjectFilesForWorkspace(workspaceRootPath);
 
         Path dataDir = jdtlsHome.resolve("data")
@@ -281,11 +303,90 @@ public class JdtLsManager implements DisposableBean, ApplicationRunner, Applicat
             realRoot += "/";
         }
 
-        List<String> cmd = buildCommand(launcherJar, configDir, dataDir.toString());
-        logger.info("[java-lsp] Starting JDT.LS for {}/{} → {}", sanitize(username), sanitize(workspace), workspaceRootPath);
+        List<String> cmd = buildCommand(launcherJar, configDir, dataDir.toString(), heap);
+        logger.info("[java-lsp] Starting JDT.LS for {}/{} → {} with a {} MiB heap", sanitize(username), sanitize(workspace),
+                workspaceRootPath, heap / LanguageServerMemory.MIB);
 
         Process process = new ProcessBuilder(cmd).start();
-        return new JdtLsInstance(process, virtualRoot, realRoot, workspaceRootPath);
+        return new JdtLsInstance(process, virtualRoot, realRoot, workspaceRootPath, heap, sanitize(instanceKey(username, workspace)));
+    }
+
+    /**
+     * Resolves the user's own existing workspace a language server may serve.
+     *
+     * @param username the user, as authenticated
+     * @param workspace the workspace name, as the caller gave it
+     * @return the workspace's folder
+     */
+    private static Path existingWorkspaceRoot(String username, String workspace) {
+        String name = WorkspacePaths.name("Workspace", workspace);
+        Path root;
+        try {
+            root = workspaceRoot(username, name);
+        } catch (InvalidPathException notAFolderName) {
+            // A name the file system cannot hold (a line break on Windows) names no workspace. The
+            // exception is not chained: its message repeats the name as the caller gave it.
+            logger.debug("[java-lsp] Workspace name [{}] is not a valid folder name", WorkspacePaths.printable(workspace));
+            throw new UnknownWorkspaceException(workspace);
+        }
+        if (!Files.isDirectory(root)) {
+            throw new UnknownWorkspaceException(workspace);
+        }
+        return root;
+    }
+
+    /**
+     * Decides the heap of a new instance, refusing it when the instance already runs the most servers
+     * it allows or when the memory left does not fit one. See {@link LanguageServerMemory}.
+     */
+    private long heapForNewInstance(String username, String workspace) {
+        int limit = DirigibleConfig.JAVA_LSP_MAX_INSTANCES.getIntValue();
+        if (instances.size() >= limit) {
+            logger.warn(
+                    "[java-lsp] Not starting JDT.LS for {}/{}: {} servers run already, the most DIRIGIBLE_JAVA_LSP_MAX_INSTANCES allows",
+                    sanitize(username), sanitize(workspace), instances.size());
+            throw new LanguageServerCapacityException(
+                    "The instance already runs " + instances.size() + " Java language servers, the most it allows");
+        }
+        long running = instances.values()
+                                .stream()
+                                .mapToLong(JdtLsInstance::footprint)
+                                .sum();
+        long totalMemory = totalMemory();
+        long platformMaxHeap = Runtime.getRuntime()
+                                      .maxMemory();
+        try {
+            return LanguageServerMemory.heapForNewServer(totalMemory, platformMaxHeap, running, configuredHeap());
+        } catch (LanguageServerCapacityException e) {
+            logger.warn(
+                    "[java-lsp] Not starting JDT.LS for {}/{}: memory {} MiB, platform heap {} MiB, running language servers {} MiB, DIRIGIBLE_JAVA_LSP_MAX_HEAP [{}]",
+                    sanitize(username), sanitize(workspace), totalMemory / LanguageServerMemory.MIB,
+                    platformMaxHeap / LanguageServerMemory.MIB, running / LanguageServerMemory.MIB,
+                    sanitize(DirigibleConfig.JAVA_LSP_MAX_HEAP.getStringValue()), e);
+            throw e;
+        }
+    }
+
+    /**
+     * The heap configured with {@code DIRIGIBLE_JAVA_LSP_MAX_HEAP}; a value the JVM would not accept is
+     * reported and ignored, so the server is sized from the memory left instead of failing to start.
+     */
+    private static OptionalLong configuredHeap() {
+        String configured = DirigibleConfig.JAVA_LSP_MAX_HEAP.getStringValue();
+        if (configured == null || configured.isBlank()) {
+            return OptionalLong.empty();
+        }
+        OptionalLong heap = LanguageServerMemory.parseHeap(configured);
+        if (heap.isEmpty()) {
+            logger.warn("[java-lsp] DIRIGIBLE_JAVA_LSP_MAX_HEAP [{}] is not a heap size such as 1536m or 2g - "
+                    + "the Java language server is sized from the memory left instead", sanitize(configured));
+        }
+        return heap;
+    }
+
+    /** The memory the instance has: the container's limit inside a container, else the machine's. */
+    private static long totalMemory() {
+        return ((com.sun.management.OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean()).getTotalMemorySize();
     }
 
     /**
@@ -412,7 +513,7 @@ public class JdtLsManager implements DisposableBean, ApplicationRunner, Applicat
         }
     }
 
-    private List<String> buildCommand(String launcherJar, String configDir, String dataDir) {
+    private List<String> buildCommand(String launcherJar, String configDir, String dataDir, long heap) {
         // Re-use the same JVM that runs Dirigible so the JDK path is always known.
         String javaExe = ProcessHandle.current()
                                       .info()
@@ -429,7 +530,8 @@ public class JdtLsManager implements DisposableBean, ApplicationRunner, Applicat
         cmd.add("-Dlog.protocol=true");
         cmd.add("-Dlog.level=ALL");
         cmd.add("-noverify");
-        cmd.add("-Xmx" + DirigibleConfig.JAVA_LSP_MAX_HEAP.getStringValue());
+        cmd.add("-Xmx" + heap / LanguageServerMemory.MIB + "m");
+        cmd.addAll(loopbackPreferenceArguments(System.getProperties()));
         cmd.add("-jar");
         cmd.add(launcherJar);
         cmd.add("-configuration");
@@ -442,6 +544,21 @@ public class JdtLsManager implements DisposableBean, ApplicationRunner, Applicat
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    /**
+     * The JVM arguments that make JDT.LS pick the same loopback address as this JVM. The debug adapter
+     * binds {@code InetAddress.getLoopbackAddress()} in JDT.LS and the debugger connects to
+     * {@code InetAddress.getLoopbackAddress()} here; {@code java.net.preferIPv6Addresses} is the
+     * property that decides between {@code 127.0.0.1} and {@code ::1}, and a child process does not
+     * inherit it.
+     *
+     * @param properties this JVM's system properties
+     * @return the arguments, empty when the property is not set
+     */
+    static List<String> loopbackPreferenceArguments(Properties properties) {
+        String preferIpv6 = properties.getProperty(PREFER_IPV6_ADDRESSES);
+        return preferIpv6 == null ? List.of() : List.of("-D" + PREFER_IPV6_ADDRESSES + "=" + preferIpv6);
+    }
 
     private static String instanceKey(String username, String workspace) {
         return username + "/" + workspace;
@@ -538,6 +655,11 @@ public class JdtLsManager implements DisposableBean, ApplicationRunner, Applicat
      * bundles explicitly listed there are installed — placing a JAR in the {@code plugins/} directory
      * alone is not sufficient. This method therefore both copies the JAR and appends the bundle
      * reference to every platform-specific {@code config.ini}.
+     *
+     * <p>
+     * The jar is installed as rewritten by {@link DebugAdapterLoopbackBinding}, so its Debug Adapter
+     * Protocol server listens on the loopback interface only; a plugin that cannot be rewritten is not
+     * installed.
      */
     private void installDebugPlugin() {
         try (InputStream bundled = getClass().getClassLoader()
@@ -581,14 +703,18 @@ public class JdtLsManager implements DisposableBean, ApplicationRunner, Applicat
             }
 
             Path target = pluginsDir.resolve(targetFileName);
-            Files.move(staging, target, StandardCopyOption.REPLACE_EXISTING);
-            logger.info("[java-lsp] Installed debug plugin at {}", target);
+            try {
+                DebugAdapterLoopbackBinding.rewritePlugin(staging, target);
+            } finally {
+                Files.deleteIfExists(staging);
+            }
+            logger.info("[java-lsp] Installed debug plugin at {} with its debug adapter bound to the loopback interface", target);
 
             // Register in config.ini — required because JDT.LS/Equinox ignores JARs that are not
             // listed in the osgi.bundles property of config_<platform>/config.ini.
             registerInConfigIni(targetFileName);
         } catch (Exception e) {
-            logger.warn("[java-lsp] Could not install debug plugin: {}", e.getMessage());
+            logger.error("[java-lsp] Could not install the debug plugin - the Java debugger is unavailable", e);
         }
     }
 

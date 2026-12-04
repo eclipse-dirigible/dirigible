@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.tenants.service;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -21,8 +22,13 @@ import org.eclipse.dirigible.components.tenants.domain.Tenant;
 import org.eclipse.dirigible.components.tenants.domain.User;
 import org.eclipse.dirigible.components.tenants.domain.UserRoleAssignment;
 import org.eclipse.dirigible.components.tenants.exceptions.TenantNotFoundException;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * The Class UserService.
@@ -45,6 +51,9 @@ public class UserService {
     /** The assignment repository. */
     private final UserRoleAssignmentRepository assignmentRepository;
 
+    /** One transaction for a user and its role assignments. */
+    private final TransactionTemplate transactions;
+
     /**
      * Instantiates a new user service.
      *
@@ -53,14 +62,17 @@ public class UserService {
      * @param userRepository the user repository
      * @param passwordEncoder the password encoder
      * @param assignmentRepository the assignment repository
+     * @param transactionManager the transaction manager
      */
     public UserService(TenantService tenantService, RoleService roleService, UserRepository userRepository,
-            BCryptPasswordEncoder passwordEncoder, UserRoleAssignmentRepository assignmentRepository) {
+            BCryptPasswordEncoder passwordEncoder, UserRoleAssignmentRepository assignmentRepository,
+            @Qualifier("transactionManager") PlatformTransactionManager transactionManager) {
         this.tenantService = tenantService;
         this.roleService = roleService;
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.assignmentRepository = assignmentRepository;
+        this.transactions = new TransactionTemplate(transactionManager);
     }
 
     /**
@@ -231,21 +243,104 @@ public class UserService {
     }
 
     /**
-     * Assign user role by id.
+     * Creates a user with its roles as one unit. The tenant, every role and the uniqueness of the name
+     * are checked before anything is written, and the user commits together with its assignments, so a
+     * refused call leaves no user behind.
      *
-     * @param user the user
-     * @param roleIds the role ids
+     * @param username the user name
+     * @param password the raw password
+     * @param tenantId the tenant id
+     * @param roleIds the ids of the roles to assign, may be null
+     * @return the created user
+     * @throws ResponseStatusException 400 for an unknown tenant or role, 409 for a taken user name
      */
-    public void assignUserRolesByIds(User user, Long[] roleIds) {
-        for (Long roleId : roleIds) {
-            Role role = roleService.findById(roleId);
-            UserRoleAssignment assignment = new UserRoleAssignment();
-            assignment.setUser(user);
-            assignment.setRole(role);
-            if (!assignmentRepository.findByUserAndRole(user, role)
-                                     .isPresent()) {
-                assignmentRepository.save(assignment);
-            }
+    public User createUser(String username, String password, String tenantId, Long[] roleIds) {
+        Tenant tenant = findRequestedTenant(tenantId);
+        Role[] roles = findRequestedRoles(roleIds);
+        refuseTakenUsername(username, tenantId, null);
+        return transactions.execute(status -> {
+            User user = new User(tenant, username, passwordEncoder.encode(password));
+            user.updateKey();
+            User created = userRepository.save(user);
+            assignUserRoles(created, roles);
+            return created;
+        });
+    }
+
+    /**
+     * Updates a user and adds the given roles as one unit, checked before anything is written.
+     *
+     * @param id the user id
+     * @param username the user name
+     * @param password the raw password, or null/blank/the stored hash to keep the stored one
+     * @param tenantId the tenant id
+     * @param roleIds the ids of the roles to assign, may be null
+     * @return the updated user
+     * @throws ResponseStatusException 404 for an unknown user, 400 for an unknown tenant or role, 409
+     *         for a user name another user of the tenant holds
+     */
+    public User updateUser(String id, String username, String password, String tenantId, Long[] roleIds) {
+        if (userRepository.findById(id)
+                          .isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "There is no user with id [" + id + "]");
         }
+        findRequestedTenant(tenantId);
+        Role[] roles = findRequestedRoles(roleIds);
+        refuseTakenUsername(username, tenantId, id);
+        return transactions.execute(status -> {
+            User updated = updateUser(id, username, password, tenantId);
+            assignUserRoles(updated, roles);
+            return updated;
+        });
+    }
+
+    /**
+     * Finds the tenant a request names.
+     *
+     * @param tenantId the tenant id
+     * @return the tenant
+     * @throws ResponseStatusException 400 when there is none
+     */
+    private Tenant findRequestedTenant(String tenantId) {
+        return tenantService.findById(tenantId)
+                            .orElseThrow(
+                                    () -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "There is no tenant [" + tenantId + "]"));
+    }
+
+    /**
+     * Finds the roles a request names.
+     *
+     * @param roleIds the role ids, may be null
+     * @return the roles
+     * @throws ResponseStatusException 400 naming the first unknown id
+     */
+    private Role[] findRequestedRoles(Long[] roleIds) {
+        if (roleIds == null) {
+            return new Role[0];
+        }
+        return Arrays.stream(roleIds)
+                     .map(roleId -> Optional.ofNullable(roleId)
+                                            .flatMap(roleService::findOptionalById)
+                                            .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                                                    "There is no role with id [" + roleId + "]")))
+                     .toArray(Role[]::new);
+    }
+
+    /**
+     * Refuses a user name another user of the tenant already holds.
+     *
+     * @param username the user name
+     * @param tenantId the tenant id
+     * @param id the id of the user being updated, null on create
+     * @throws ResponseStatusException 409 when the name is taken
+     */
+    private void refuseTakenUsername(String username, String tenantId, String id) {
+        userRepository.findUserByUsernameAndTenantId(username, tenantId)
+                      .filter(holder -> !holder.getId()
+                                               .equals(id))
+                      .ifPresent(holder -> {
+                          throw new ResponseStatusException(HttpStatus.CONFLICT,
+                                  "User [" + username + "] already exists in tenant [" + tenantId + "]");
+                      });
     }
 }

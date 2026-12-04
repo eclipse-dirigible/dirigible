@@ -355,7 +355,7 @@ class IntentReversalIT extends IntegrationTest {
 
         // A draft is not offered the action, and refused it when called anyway.
         int draft = create(ENTRIES, "{\"Date\":\"" + today + "\",\"Note\":\"draft\"}");
-        reverse(draft, 409, "current status is [1]");
+        reverse(draft, 409, "is allowed only from");
 
         // Reverse the posted entry: the twin is a DRAFT dated today, pointing at the original.
         int twin = reverse(original);
@@ -380,20 +380,20 @@ class IntentReversalIT extends IntegrationTest {
                                                  .body("Rate", equalTo(List.of(1.5f, 1.5f)))
                                                  .body("Note", equalTo(List.of("expense", "liability"))),
                 TIMEOUT_SECONDS);
-        // A typo in the master filter is the caller's mistake: a 400 naming the parameter, like an
+        // A typo in the master filter is the caller's mistake: a 400 about the parameter, like an
         // unparsable $limit, and never a 500 carrying Hibernate's coercion message (dirigible #8237).
         restAssuredExecutor.execute(() -> given().when()
                                                  .get(LINES + "?Entry=abc")
                                                  .then()
                                                  .statusCode(400)
-                                                 .body("message", containsString("Invalid value for query parameter [Entry]: abc"))
-                                                 .body("message", not(containsString("coercing"))),
+                                                 .body("message", equalTo("The value entered is not valid."))
+                                                 .body("field", equalTo("Entry")),
                 TIMEOUT_SECONDS);
         restAssuredExecutor.execute(() -> given().when()
                                                  .get(ENTRIES + "?$limit=abc")
                                                  .then()
                                                  .statusCode(400)
-                                                 .body("message", containsString("Invalid value for query parameter [$limit]: abc")),
+                                                 .body("field", equalTo("$limit")),
                 TIMEOUT_SECONDS);
         // The original stays as it was, and names its reversal - written past its immutableWhen.
         restAssuredExecutor.execute(() -> given().when()
@@ -421,7 +421,7 @@ class IntentReversalIT extends IntegrationTest {
                                                  .put(API + "/fiscalperiod/FiscalPeriodController/" + period)
                                                  .then()
                                                  .statusCode(200));
-        reverse(another, 400, "The FiscalPeriod covering this date is closed");
+        reverse(another, 400, "The Fiscal Period covering this date is closed");
         restAssuredExecutor.execute(() -> given().when()
                                                  .get(ENTRIES + "/" + another)
                                                  .then()
@@ -657,7 +657,7 @@ class IntentReversalIT extends IntegrationTest {
                                                  .post(OPENING_BALANCES + "/run")
                                                  .then()
                                                  .statusCode(409)
-                                                 .body(containsString("already generated 4 OpeningBalance rows")),
+                                                 .body(containsString("already generated 4 Opening Balance rows")),
                 TIMEOUT_SECONDS);
 
         // Undo deletes exactly the rows the run wrote; another year's row stays.

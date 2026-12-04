@@ -251,6 +251,27 @@ class ReportIntentGeneratorTest {
         assertFalse(widget.containsKey("countColumn"));
     }
 
+    @Test
+    void aWidgetCarriesItsDashboardPlacement() {
+        IntentModel model = IntentParser.parse(COUNT_INTENT.replace("widget: { kind: count, label: Invoices, icon: file-text }",
+                "widget: { kind: count, label: Invoices, icon: file-text, section: Sales, order: 2 }"));
+        Map<String, Map<String, Object>> measures = new LinkedHashMap<>();
+        measures.put("count(*)", column("Count", "INTEGER", null));
+        measures.put("sum(total)", column("Sum Total", "DECIMAL", "### ### ### ##0.00"));
+
+        Map<String, Object> placed = ReportIntentGenerator.widget(model.getReports()
+                                                                       .get(0),
+                new LinkedHashMap<>(), measures);
+        Map<String, Object> unplaced = ReportIntentGenerator.widget(model.getReports()
+                                                                         .get(1),
+                new LinkedHashMap<>(), new LinkedHashMap<>());
+
+        assertEquals("Sales", placed.get("section"));
+        assertEquals(2, placed.get("order"));
+        assertFalse(unplaced.containsKey("section") || unplaced.containsKey("order") || unplaced.containsKey("size"),
+                "an absent key is not written: " + unplaced);
+    }
+
     private static final String STATUS_FILTER_INTENT = """
             name: billing
             entities:

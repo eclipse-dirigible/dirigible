@@ -62,7 +62,7 @@
           <span x-text="$store.intent.appName || T('builder:builder.apps.untitled', 'New app')"></span>
           <svg role="presentation" x-h-lucide data-lucide="chevrons-up-down"></svg>
         </button>
-        <ul x-h-menu aria-label="Apps" data-align="bottom-start">
+        <ul x-h-menu :aria-label="T('builder:builder.apps.title', 'Your apps')" data-align="bottom-start">
           <div x-h-menu-label x-text="T('builder:builder.apps.title', 'Your apps')"></div>
           <template x-for="project in $store.intent.apps" :key="project">
             <li x-h-menu-item @click="openApp(project)">
@@ -92,7 +92,7 @@
         </button>
 
         <button x-h-button data-variant="transparent" data-size="icon-sm" @click="toggleSource()"
-                :title="T('builder:builder.source.view', 'View source')" aria-label="View source">
+                :title="T('builder:builder.source.view', 'View source')" :aria-label="T('builder:builder.source.view', 'View source')">
           <svg role="presentation" x-h-lucide data-lucide="file-code-2"></svg>
         </button>
 
@@ -100,7 +100,7 @@
                 :aria-label="T('application-core:shell.theme.title', 'Theme')" :title="T('application-core:shell.theme.title', 'Theme')">
           <svg x-h-lucide role="presentation" :data-lucide="$store.theme.icon"></svg>
         </button>
-        <ul x-h-menu aria-label="Theme" data-align="bottom-end">
+        <ul x-h-menu :aria-label="T('application-core:shell.theme.title', 'Theme')" data-align="bottom-end">
           <li x-h-menu-radio-item="'light'" name="theme" x-model="$store.theme.mode">
             <svg role="presentation" x-h-lucide data-lucide="sun"></svg>
             <span x-text="T('application-core:shell.theme.light', 'Light')"></span>
@@ -129,7 +129,7 @@
             <span x-h-toolbar-title class="shrink-0" x-text="T('application-core:shell.notifications.title', 'Notifications')"></span>
             <div x-h-toolbar-spacer></div>
             <button x-h-button data-variant="transparent" data-size="icon-sm" @click="$store.notifications.markAllRead()"
-                    title="Mark all as read" aria-label="Mark all as read"><svg role="presentation" x-h-lucide data-lucide="check-check"></svg></button>
+                    :title="T('application-core:shell.notifications.markAllRead', 'Mark all as read')" :aria-label="T('application-core:shell.notifications.markAllRead', 'Mark all as read')"><svg role="presentation" x-h-lucide data-lucide="check-check"></svg></button>
           </div>
           <div x-show="$store.notifications.items.length === 0" x-h-text.muted class="p-3 text-sm"
                x-text="T('application-core:shell.notifications.caughtUp', 'You’re all caught up.')"></div>
@@ -154,7 +154,7 @@
                 :aria-label="$store.currentUser.name || 'Account'">
           <svg role="presentation" x-h-lucide data-lucide="circle-user"></svg>
         </button>
-        <ul x-h-menu aria-label="User menu" data-align="bottom-end">
+        <ul x-h-menu :aria-label="T('application-core:shell.user.menu', 'User menu')" data-align="bottom-end">
           <li role="presentation">
             <div x-h-tile class="mb-1">
               <div x-h-tile-media><svg role="presentation" x-h-lucide data-lucide="circle-user" class="size-6"></svg></div>
@@ -239,7 +239,7 @@
                         :disabled="$store.conversation.busy"></textarea>
               <button x-h-button data-variant="primary" data-size="icon" @click="send()"
                       :disabled="$store.conversation.busy || !$store.conversation.input.trim()"
-                      aria-label="Send" title="Send">
+                      :aria-label="T('application-core:generated.defaults.send', 'Send')" :title="T('application-core:generated.defaults.send', 'Send')">
                 <svg role="presentation" x-h-lucide data-lucide="send-horizontal"></svg>
               </button>
             </div>
@@ -394,7 +394,7 @@
       <div x-h-dialog style="width: 92vw; max-width: 900px;">
         <div x-h-dialog-header>
           <h2 x-h-dialog-title x-text="T('builder:builder.source.title', 'app.intent')"></h2>
-          <button x-h-dialog-close @click="sourceOpen = false" aria-label="Close"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
+          <button x-h-dialog-close @click="sourceOpen = false" :aria-label="T('application-core:generated.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
         </div>
         <div x-h-dialog-content>
           <pre class="builder-source" x-text="$store.intent.yaml || T('builder:builder.source.emptyText', 'Nothing yet.')"></pre>
@@ -425,7 +425,7 @@
             <span x-h-notification-description x-show="description" x-text="description"></span>
           </div>
           <div x-h-notification-actions data-orientation="vertical">
-            <button x-h-button x-h-notification-close class="rounded-full" data-variant="transparent" data-size="icon-md" aria-label="Dismiss">
+            <button x-h-button x-h-notification-close class="rounded-full" data-variant="transparent" data-size="icon-md" :aria-label="T('application-core:generated.defaults.dismiss', 'Dismiss')">
               <svg x-h-icon data-icon="close" role="img" aria-label="close"></svg>
             </button>
           </div>

@@ -128,7 +128,12 @@ Never `mvn install` while an IT run is in progress in any worktree (`pgrep -fl m
    the same code shape (`EntityController` vs `EntityMyController` vs `EntityPartnerController`;
    `Generate` vs `Job` vs `Posting`; the generate vs notify branch of `Job.java.template`; the power vs
    my/partner/admin views). A fix that reaches one of them is not done.
-6. Say plainly in the PR what was verified and what was not. Never describe a check you did not run.
+6. No new English text a person reads (`conventions.md`, "Every new text a person reads is
+   translatable"). `git diff origin/master -U0 | grep -E '^\+.*(aria-label="[A-Z][a-z]|title="[A-Z][a-z]|placeholder="[A-Z][a-z]|ValidationException\("[A-Z])'`
+   comes back empty, the added JS builds no sentence by concatenation, and every key the change adds is
+   in every shipped language's catalog (each `i18n/<locale>/` folder; today `en-US` and `bg-BG`). An issue whose fix adds a message names its key in
+   "Done when".
+7. Say plainly in the PR what was verified and what was not. Never describe a check you did not run.
 
 ### Commit, push, PR
 
@@ -153,7 +158,11 @@ edit to `.claude/docs/intent-dsl-features.md` or to the assistant guide. Such a 
 the platform PR: `components/engine/engine-intent/CLAUDE.md` ("Documentation sync") names the three
 repositories, and the first of them is **proposal-first** — a `proposals/NNNN-<slug>.md` PR in
 `IntentFile/intent-specification` with `Closes #<issue>`, never an edit to `versions/`, and never only
-an issue. The chain's step 8a is where they are opened, in the same session, and the platform PR body
+an issue. **A doc PR refers to the platform issue, it never closes it:** write `Refs
+https://github.com/eclipse-dirigible/dirigible/issues/NNNN`, not `Closes`/`Fixes` with that URL -
+GitHub closes a cross-repository issue when the doc PR merges, and the spec PRs merge first: #8775 read
+CLOSED while its platform PR #8850 was still open. `Closes #<n>` is only for an issue of the doc
+repository itself; the platform PR's `Fixes #NNNN` is the one that closes. The chain's step 8a is where they are opened, in the same session, and the platform PR body
 lists their URLs. The 2026-11-04 audit (intent-specification #138-#166) is what a month of skipping
 this step costs.
 

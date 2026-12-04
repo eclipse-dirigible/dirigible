@@ -31,6 +31,7 @@ import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.eclipse.dirigible.sdk.db.DeleteRefusals;
 import org.graalvm.polyglot.Context;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.Resource;
@@ -67,22 +68,37 @@ class I18nKeyCoverageIT {
     private static final String CORE_I18N = DIRIGIBLE + "application-core/i18n/";
 
     /**
+     * The platform catalog's section of the refusal sentences every model shares (#8775) - read by the
+     * server, not a page's chrome.
+     */
+    private static final String SHARED_REFUSALS = "generated.checks.";
+
+    /** A check message's placeholder: {@code {name}}. */
+    private static final Pattern SINGLE_BRACE_PLACEHOLDER = Pattern.compile("(?<!\\{)\\{(\\w+)\\}(?!\\})");
+
+    /**
      * The sections of a generated page's chrome keys - the ones {@code i18n.js} resolves through the
      * platform's shared {@code generated} catalog.
      */
     private static final Set<String> CHROME_SECTIONS = Set.of("aria", "state", "messages", "defaults");
+
+    /** Where the form builder asks for its chrome keys (#8785). */
+    private static final String FORM_TEMPLATES = "classpath*:" + DIRIGIBLE + "template-form-builder-harmonia/**/*.template";
 
     /** The application-core section holding the shared chrome. */
     private static final String GENERATED_SECTION = "generated.";
 
     /** Where the keys are asked for: the generated-application templates and the shells. */
     private static final List<String> SOURCES = List.of("classpath*:" + DIRIGIBLE + "template-application-ui-harmonia-java/**/*.template",
-            "classpath*:" + DIRIGIBLE + "template-application-ui-harmonia-java/**/*.js",
+            "classpath*:" + DIRIGIBLE + "template-application-ui-harmonia-java/**/*.js", FORM_TEMPLATES,
             "classpath*:" + DIRIGIBLE + "application-core/**/*.js", "classpath*:" + DIRIGIBLE + "application-core/**/*.html",
             "classpath*:" + DIRIGIBLE + "application/**/*.js", "classpath*:" + DIRIGIBLE + "application/**/*.html",
             "classpath*:" + DIRIGIBLE + "admin/**/*.js", "classpath*:" + DIRIGIBLE + "admin/**/*.html",
             "classpath*:" + DIRIGIBLE + "partner/**/*.js", "classpath*:" + DIRIGIBLE + "partner/**/*.html",
-            "classpath*:" + DIRIGIBLE + "personal/**/*.js", "classpath*:" + DIRIGIBLE + "personal/**/*.html");
+            "classpath*:" + DIRIGIBLE + "personal/**/*.js", "classpath*:" + DIRIGIBLE + "personal/**/*.html",
+            "classpath*:" + DIRIGIBLE + "builder/**/*.js", "classpath*:" + DIRIGIBLE + "builder/**/*.html",
+            "classpath*:" + DIRIGIBLE + "database/**/*.js", "classpath*:" + DIRIGIBLE + "database/**/*.html",
+            "classpath*:" + DIRIGIBLE + "monitoring/**/*.js", "classpath*:" + DIRIGIBLE + "monitoring/**/*.html");
 
     /**
      * A generated page's own key: {@code T('$projectName:${tprefix}.<path>', ...)} with a literal path.
@@ -93,10 +109,10 @@ class I18nKeyCoverageIT {
     private static final Pattern CORE_KEY = Pattern.compile("['\"]application-core:([A-Za-z0-9_.]+)['\"]");
 
     /**
-     * The shell stores' helpers ({@code $store.tenant.t('shell...')}, the warnings dialog's
-     * {@code t('shell...')}) prefix {@code application-core:} themselves.
+     * The shell stores' helpers ({@code $store.tenant.t('shell...')}) and the one they delegate to
+     * ({@code App.utils.shellT('shell...')}) prefix {@code application-core:} themselves.
      */
-    private static final Pattern SHELL_HELPER_KEY = Pattern.compile("(?<![\\w$])t\\(\\s*'(shell\\.[A-Za-z0-9_.]+)'");
+    private static final Pattern SHELL_HELPER_KEY = Pattern.compile("(?<![\\w$])(?:t|shellT)\\(\\s*'(shell\\.[A-Za-z0-9_.]+)'");
 
     /**
      * A placeholder's name, with or without the format a language applies to its value
@@ -106,6 +122,11 @@ class I18nKeyCoverageIT {
 
     /** The generated-application templates, whose {@code T(key, fallback)} pairs must agree. */
     private static final String HARMONIA_TEMPLATES = "classpath*:" + DIRIGIBLE + "template-application-ui-harmonia-java/**/*.template";
+
+    /**
+     * The fewest keys with a fallback the generated pages, the shared chrome and monitoring each have.
+     */
+    private static final int MANY_KEYS = 11;
 
     /** The monitoring shell, whose {@code T(key, fallback)} pairs must agree. */
     private static final List<String> MONITORING_SOURCES =
@@ -129,8 +150,7 @@ class I18nKeyCoverageIT {
      * Keys whose fallbacks still disagree, each with the change that settles it. Remove an entry once
      * that change is merged - the test then guards the key like every other.
      */
-    private static final Map<String, String> KNOWN_DRIFT =
-            Map.of("generated:messages.deleteConfirm", "#8790: the my/partner delete dialogs pass the long sentence with {{name}}");
+    private static final Map<String, String> KNOWN_DRIFT = Map.of();
 
     /** The i18next build the shells load, from its webjar. */
     private static final String I18NEXT = "classpath*:META-INF/resources/webjars/i18next/*/dist/umd/i18next.min.js";
@@ -224,6 +244,99 @@ class I18nKeyCoverageIT {
             }
         }
         assertNoneMissing("generated.json out of step with the en-US one", problems);
+    }
+
+    /**
+     * dirigible #8775: the refusal sentences every model shares - a required value, a status move, a
+     * locked record - are translated once, in the platform catalog a model's own catalog falls back to
+     * on the server. Each sentence the SDK defines ships there in every language with the SDK's own
+     * placeholders, and the default language's text is the SDK's, word for word. The sentences that
+     * carry a {@code {count}} ship in their plural forms too (dirigible #8777), so no language reads
+     * "record(s)".
+     */
+    @Test
+    void everySharedRefusalSentenceShipsInEveryLanguage() throws ReflectiveOperationException {
+        Map<String, String> sdk = new TreeMap<>();
+        for (Class<?> refusals : List.of(org.eclipse.dirigible.sdk.db.FieldRefusals.class,
+                org.eclipse.dirigible.sdk.db.DeleteRefusals.class, org.eclipse.dirigible.sdk.db.GenerateRefusals.class,
+                org.eclipse.dirigible.sdk.db.RecordRefusals.class)) {
+            for (java.lang.reflect.Field key : refusals.getFields()) {
+                String name = key.getName();
+                if (name.endsWith("_KEY")) {
+                    String text = name.substring(0, name.length() - "_KEY".length()) + "_TEXT";
+                    sdk.put(SHARED_REFUSALS + key.get(null), (String) refusals.getField(text)
+                                                                              .get(null));
+                }
+            }
+        }
+        sdk.put(SHARED_REFUSALS + DeleteRefusals.REFERENCE_KEY + "_one", DeleteRefusals.REFERENCE_ONE_TEXT);
+        sdk.put(SHARED_REFUSALS + DeleteRefusals.REFERENCE_KEY + "_other", DeleteRefusals.REFERENCE_TEXT);
+        sdk.put(SHARED_REFUSALS + DeleteRefusals.HAS_CHILDREN_KEY + "_one", DeleteRefusals.HAS_CHILDREN_COUNT_ONE_TEXT);
+        sdk.put(SHARED_REFUSALS + DeleteRefusals.HAS_CHILDREN_KEY + "_other", DeleteRefusals.HAS_CHILDREN_COUNT_TEXT);
+        List<String> problems = new ArrayList<>();
+        for (String locale : languages()) {
+            Map<String, String> catalog = coreCatalog(locale);
+            for (Map.Entry<String, String> sentence : sdk.entrySet()) {
+                String translated = catalog.get(sentence.getKey());
+                if (translated == null || translated.isBlank()) {
+                    problems.add(locale + ": " + sentence.getKey() + " missing");
+                } else if (!singleBracePlaceholders(translated).equals(singleBracePlaceholders(sentence.getValue()))) {
+                    problems.add(locale + ": " + sentence.getKey() + " placeholders " + singleBracePlaceholders(translated) + " != "
+                            + singleBracePlaceholders(sentence.getValue()));
+                } else if ("en-US".equals(locale) && !translated.equals(sentence.getValue())) {
+                    problems.add(
+                            locale + ": " + sentence.getKey() + " reads [" + translated + "], the SDK's [" + sentence.getValue() + "]");
+                }
+            }
+            for (String key : catalog.keySet()) {
+                if (key.startsWith(SHARED_REFUSALS) && !sdk.containsKey(key)) {
+                    problems.add(locale + ": " + key + " is no refusal the SDK raises");
+                }
+            }
+        }
+        assertNoneMissing("shared refusal sentences out of step with the SDK", problems);
+    }
+
+    /**
+     * dirigible #8856: the platform's refusals - the {@code refusals} section of the application-core
+     * catalog, which the server translates - ship in every language with the same {@code {name}}
+     * placeholders, so no language drops a value the sentence names. {@code RefusalSourcesTest}
+     * (core-base) holds the en-US text to the code's.
+     */
+    @Test
+    void everyPlatformRefusalShipsInEveryLanguageWithItsPlaceholders() {
+        Map<String, String> reference = coreCatalog("en-US");
+        List<String> problems = new ArrayList<>();
+        long refusals = reference.keySet()
+                                 .stream()
+                                 .filter(key -> key.startsWith("refusals."))
+                                 .count();
+        assertTrue(refusals > 0, "no platform refusal found - the catalog stopped loading");
+        for (String locale : languages()) {
+            Map<String, String> catalog = coreCatalog(locale);
+            reference.forEach((key, text) -> {
+                if (!key.startsWith("refusals.")) {
+                    return;
+                }
+                String translated = catalog.get(key);
+                if (translated == null || translated.isBlank()) {
+                    problems.add(locale + ": " + key + " missing");
+                } else if (!singleBracePlaceholders(translated).equals(singleBracePlaceholders(text))) {
+                    problems.add(locale + ": " + key + " placeholders " + singleBracePlaceholders(translated) + " != "
+                            + singleBracePlaceholders(text));
+                }
+            });
+        }
+        assertNoneMissing("platform refusals out of step across languages", problems);
+    }
+
+    private static Set<String> singleBracePlaceholders(String text) {
+        Set<String> names = new TreeSet<>();
+        Matcher matcher = SINGLE_BRACE_PLACEHOLDER.matcher(text);
+        while (matcher.find()) {
+            names.add(matcher.group(1));
+        }
+        return names;
     }
 
     @Test
@@ -367,23 +480,28 @@ class I18nKeyCoverageIT {
     @Test
     void everyKeyKeepsTheFallbackItsCatalogSays() {
         List<String> problems = new ArrayList<>();
+        problems.addAll(fallbackDrift("generated:", List.of(HARMONIA_TEMPLATES), "\\$projectName:\\$\\{tprefix\\}\\.",
+                generatedChrome("en-US"), MANY_KEYS));
         problems.addAll(
-                fallbackDrift("generated:", List.of(HARMONIA_TEMPLATES), "\\$projectName:\\$\\{tprefix\\}\\.", generatedChrome("en-US")));
-        problems.addAll(fallbackDrift("application-core:", List.of(HARMONIA_TEMPLATES), "application-core:", coreCatalog("en-US")));
+                fallbackDrift("application-core:", List.of(HARMONIA_TEMPLATES), "application-core:", coreCatalog("en-US"), MANY_KEYS));
         Map<String, String> monitoring = new TreeMap<>();
         for (Resource resource : resources("classpath*:" + DIRIGIBLE + "monitoring/i18n/en-US/*.json")) {
             monitoring.putAll(flatten(json(resource)));
         }
         assertFalse(monitoring.isEmpty(), "the monitoring shell's en-US catalog was not found");
-        problems.addAll(fallbackDrift("monitoring:", MONITORING_SOURCES, "monitoring:", monitoring));
+        problems.addAll(fallbackDrift("monitoring:", MONITORING_SOURCES, "monitoring:", monitoring, MANY_KEYS));
+        // the form builder's chrome (#8785) - a handful of keys, so a smaller floor
+        problems.addAll(fallbackDrift("form:", List.of(FORM_TEMPLATES), "\\$projectName:\\$\\{tprefix\\}\\.", generatedChrome("en-US"), 5));
         assertNoneMissing("keys whose fallback is not their en-US catalog text", problems);
     }
 
     /**
      * The drift of one namespace: a key written with two different fallbacks, or with one that is not
-     * its catalog text. A key the catalog lacks is the coverage tests' business, not this one's.
+     * its catalog text. A key the catalog lacks is the coverage tests' business, not this one's. Fewer
+     * keys with a fallback than {@code minimumKeys} means a source pattern stopped matching.
      */
-    private static List<String> fallbackDrift(String namespace, List<String> sources, String keyPrefix, Map<String, String> catalog) {
+    private static List<String> fallbackDrift(String namespace, List<String> sources, String keyPrefix, Map<String, String> catalog,
+            int minimumKeys) {
         Pattern pattern = Pattern.compile(KEYED_FALLBACK.formatted(keyPrefix));
         Map<String, Map<String, Set<String>>> fallbacks = new TreeMap<>();
         for (String location : sources) {
@@ -400,7 +518,7 @@ class I18nKeyCoverageIT {
                 }
             }
         }
-        assertTrue(fallbacks.size() > 10,
+        assertTrue(fallbacks.size() >= minimumKeys,
                 "only " + fallbacks.size() + " " + namespace + " keys with a fallback found - a source pattern stopped matching");
         List<String> problems = new ArrayList<>();
         fallbacks.forEach((key, written) -> {
@@ -434,6 +552,20 @@ class I18nKeyCoverageIT {
         return PLACEHOLDER.matcher(VELOCITY_REFERENCE.matcher(text)
                                                      .replaceAll("{{value}}"))
                           .replaceAll("{{value}}");
+    }
+
+    /**
+     * A form-builder form whose module has no Bulgarian catalog reports its outcome in Bulgarian, from
+     * the platform's copy of the chrome (#8785).
+     */
+    @Test
+    void aFormInBulgarianFallsBackToThePlatformChrome() {
+        try (Context context = loadI18n("bg", JSON.createObjectNode(), STUB_I18NEXT)) {
+            assertEquals("Изпратено успешно.", t(context, "orders:ApproveOrder-form.messages.submitted", "Submitted successfully."));
+            assertEquals("Изпращането е неуспешно.", t(context, "orders:ApproveOrder-form.messages.submitFailed", "Submit failed."));
+            assertEquals("Неуспешно изпращане", t(context, "orders:ApproveOrder-form.messages.taskSubmitFailed", "Submit failed"));
+            assertEquals("Избор на седмица", t(context, "orders:ApproveOrder-form.defaults.chooseWeek", "Choose week"));
+        }
     }
 
     /**
@@ -548,6 +680,22 @@ class I18nKeyCoverageIT {
                                                                                      .asString());
             assertEquals("Валути: 3 от 160 записа нямат превод на български.", context.eval("js", count.formatted(3))
                                                                                       .asString());
+        }
+    }
+
+    /**
+     * The Documents delete confirmation (#8941) reads in the user's language for one item and for
+     * several: one key, whose plural forms the shell catalog carries - evaluated over the real i18next,
+     * whose plural rules decide.
+     */
+    @Test
+    void aDocumentsDeleteInBulgarianPicksItsPluralForm() {
+        String confirm = "T('application-core:shell.documents.deleteConfirm', 'x', { count: %d, name: 'offer.pdf' })";
+        try (Context context = loadI18n("bg", JSON.createObjectNode(), read(resources(I18NEXT).get(0)))) {
+            assertEquals("Да се изтрие ли offer.pdf? Това не може да бъде отменено.", context.eval("js", confirm.formatted(1))
+                                                                                             .asString());
+            assertEquals("Да се изтрият ли 3 елемента? Това не може да бъде отменено.", context.eval("js", confirm.formatted(3))
+                                                                                               .asString());
         }
     }
 
@@ -783,7 +931,8 @@ class I18nKeyCoverageIT {
     private static Map<String, String> generatedChrome(String locale) {
         Map<String, String> chrome = new TreeMap<>();
         coreCatalog(locale).forEach((key, value) -> {
-            if (key.startsWith(GENERATED_SECTION)) {
+            // The shared refusal sentences (#8775) live beside the chrome, read by the server.
+            if (key.startsWith(GENERATED_SECTION) && !key.startsWith(SHARED_REFUSALS)) {
                 chrome.put(key.substring(GENERATED_SECTION.length()), value);
             }
         });

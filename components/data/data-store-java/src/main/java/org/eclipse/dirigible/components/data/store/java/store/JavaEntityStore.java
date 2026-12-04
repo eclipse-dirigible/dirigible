@@ -14,6 +14,7 @@ import java.sql.SQLException;
 import java.sql.Savepoint;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -35,6 +36,7 @@ import org.eclipse.dirigible.components.data.store.java.outbox.EventOutbox;
 import org.eclipse.dirigible.components.data.store.java.repository.Criteria;
 import org.eclipse.dirigible.components.data.store.java.repository.DerivedWrite;
 import org.eclipse.dirigible.components.data.store.java.repository.DomainEvent;
+import org.eclipse.dirigible.components.engine.bpm.flowable.service.RecordsUnitOfWork;
 import org.eclipse.dirigible.components.engine.numbering.WriteTransaction;
 import org.eclipse.dirigible.sdk.db.ConcurrentWriteException;
 import org.eclipse.dirigible.sdk.utils.Json;
@@ -47,6 +49,8 @@ import org.hibernate.engine.spi.PersistenceContext;
 import org.hibernate.engine.spi.SharedSessionContractImplementor;
 import org.hibernate.query.MutationQuery;
 import org.hibernate.query.Query;
+import org.hibernate.resource.jdbc.spi.PhysicalJdbcTransaction;
+import org.hibernate.resource.transaction.spi.TransactionStatus;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -69,10 +73,11 @@ import jakarta.persistence.PessimisticLockException;
  * <p>
  * Audit fields ({@code @CreatedAt}, {@code @UpdatedAt}, {@code @CreatedBy}, {@code @UpdatedBy}) are
  * populated automatically on {@link #save(Object)} / {@link #update(Object)} from
- * {@link UserFacade#getName()} and {@link Instant#now()}.
+ * {@link UserFacade#getName()} and {@link Instant#now()}; an update keeps the stored creation stamp
+ * whatever the entity it is given carries.
  */
 @Component
-public class JavaEntityStore implements WriteTransaction {
+public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(JavaEntityStore.class);
 
@@ -115,10 +120,15 @@ public class JavaEntityStore implements WriteTransaction {
      * so a rolled-back unit can leave a history row - an append-only record of an attempt, not business
      * state.
      *
+     * <p>
+     * A task completion runs the steps after the task in one such unit (#8962), so a step that refuses
+     * takes back the record writes of the steps before it.
+     *
      * @param <R> the block's result type
      * @param work the block to run
      * @return whatever the block returned
      */
+    @Override
     public <R> R inUnitOfWork(Supplier<R> work) {
         UnitOfWork joined = UNIT_OF_WORK.get();
         if (joined != null) {
@@ -131,6 +141,7 @@ public class JavaEntityStore implements WriteTransaction {
             R result;
             try {
                 result = work.get();
+                requireNoSwallowedFailure(unit.transaction);
                 unit.transaction.commit();
             } catch (Throwable ex) {
                 // Throwable, not RuntimeException: an Error — an assertion, a StackOverflow from a
@@ -160,7 +171,9 @@ public class JavaEntityStore implements WriteTransaction {
      * The block's failure is rethrown for the caller to decide on; one that catches it and goes on (a
      * scheduled generation leaving out a child the target refused) keeps the rest of the unit. The
      * session's cache is cleared with the rollback, so no row the block wrote - or a parent total it
-     * moved - is read back from memory afterwards.
+     * moved - is read back from memory afterwards. The block's writes are sent to the database before
+     * it ends, so a statement the database refuses fails inside the block, where its savepoint takes it
+     * back - and with it the mark a failed statement leaves on the transaction (#8962).
      *
      * <p>
      * Outside a unit of work this is {@link #inUnitOfWork}. A database without savepoints cannot take
@@ -172,6 +185,7 @@ public class JavaEntityStore implements WriteTransaction {
      * @param work the block to run
      * @return whatever the block returned
      */
+    @Override
     public <R> R inNestedUnitOfWork(Supplier<R> work) {
         UnitOfWork unit = UNIT_OF_WORK.get();
         if (unit == null) {
@@ -184,8 +198,11 @@ public class JavaEntityStore implements WriteTransaction {
                                                                                    .supportsSavepoints() ? connection.setSavepoint()
                                                                                            : null);
         int recorded = unit.events.size();
+        boolean markedBefore = unit.transaction.getRollbackOnly();
         try {
-            return work.get();
+            R result = work.get();
+            unit.session.flush();
+            return result;
         } catch (Throwable ex) {
             if (savepoint == null) {
                 throw new IllegalStateException("The database does not support savepoints, so a failed nested unit of work cannot be"
@@ -203,7 +220,44 @@ public class JavaEntityStore implements WriteTransaction {
             unit.session.clear();
             unit.events.subList(recorded, unit.events.size())
                        .clear();
+            if (!markedBefore) {
+                clearRollbackOnly(unit.session);
+            }
             throw ex;
+        }
+    }
+
+    /**
+     * Refuses to commit a unit whose transaction Hibernate marked for rollback (#8962). A statement
+     * inside it failed - a constraint, a value too long - and the failure was caught on its way out of
+     * the block, so its commit would quietly roll every write of the unit back while the caller takes
+     * it for done. The unit rolls back with this failure instead. A nested unit whose block failed
+     * takes the statement back on its savepoint and clears the mark, so its enclosing unit still
+     * commits.
+     */
+    private static void requireNoSwallowedFailure(Transaction transaction) {
+        if (transaction.getRollbackOnly()) {
+            throw new IllegalStateException(
+                    "A statement of this unit of work failed and the failure was caught inside it - the unit is rolled back, nothing was saved");
+        }
+    }
+
+    /**
+     * Clears the rollback mark Hibernate sets on the transaction when a statement fails (#8962). Called
+     * once a nested unit's savepoint has taken the failed statement back - on PostgreSQL that also ends
+     * the aborted state the failure left the transaction in - so the transaction is sound again; with
+     * the mark kept, the enclosing unit could not commit. Hibernate has no call that clears the mark,
+     * and beginning the JDBC transaction again is what resets it: the connection is already out of
+     * auto-commit, so nothing happens on it.
+     */
+    private static void clearRollbackOnly(Session session) {
+        // ponytail: internal Hibernate SPI (begin() resets the status); re-check it on a Hibernate upgrade.
+        PhysicalJdbcTransaction transaction = session.unwrap(SharedSessionContractImplementor.class)
+                                                     .getJdbcCoordinator()
+                                                     .getLogicalConnection()
+                                                     .getPhysicalJdbcTransaction();
+        if (transaction.getStatus() == TransactionStatus.MARKED_ROLLBACK) {
+            transaction.begin();
         }
     }
 
@@ -335,6 +389,7 @@ public class JavaEntityStore implements WriteTransaction {
      *
      * @return {@code true} while a unit of work is open on this thread
      */
+    @Override
     public boolean isInUnitOfWork() {
         return UNIT_OF_WORK.get() != null;
     }
@@ -494,7 +549,9 @@ public class JavaEntityStore implements WriteTransaction {
     }
 
     /**
-     * Update an existing entity by id.
+     * Update an existing entity by id. Its {@code @UpdatedAt} / {@code @UpdatedBy} properties are
+     * stamped and its {@code @CreatedAt} / {@code @CreatedBy} properties are set back to the stored
+     * values, on the given object too, whatever it carried.
      *
      * @param <T> the entity type
      * @param entity the entity to update
@@ -531,9 +588,10 @@ public class JavaEntityStore implements WriteTransaction {
     public <T> T update(T entity, String eventTopic, List<DomainEvent> additionalEvents) {
         RegisteredEntity meta = resolve(entity.getClass());
         applyUpdateAudit(entity, meta);
-        Map<String, Object> data = EntityBeanMapper.toMap(entity, meta);
         prepareOutbox(eventTopic != null || !additionalEvents.isEmpty());
         return write((session, events) -> {
+            keepCreateAudit(session, entity, meta);
+            Map<String, Object> data = EntityBeanMapper.toMap(entity, meta);
             // Hibernate 7: update(entityName, ...) is gone. merge() is the standardized
             // replacement — copies state from the detached map onto the managed instance.
             session.merge(meta.entityName(), data);
@@ -694,7 +752,7 @@ public class JavaEntityStore implements WriteTransaction {
                  .any()) {
             return values;
         }
-        Instant now = Instant.now();
+        Instant now = auditNow();
         String user = currentUserSafely();
         for (RegisteredEntity.PropertyInfo p : meta.properties()) {
             if (p.updatedAt()) {
@@ -1379,7 +1437,7 @@ public class JavaEntityStore implements WriteTransaction {
             return;
         }
         try {
-            Instant now = Instant.now();
+            Instant now = auditNow();
             String user = currentUserSafely();
             for (RegisteredEntity.PropertyInfo p : meta.properties()) {
                 if (p.createdAt()) {
@@ -1396,13 +1454,48 @@ public class JavaEntityStore implements WriteTransaction {
         }
     }
 
+    /**
+     * Puts the stored creation stamp back on an entity about to be written as a full row. The store is
+     * the only writer of the {@code @CreatedAt} / {@code @CreatedBy} properties, as it is of the
+     * update-audit ones: an update carries whatever the caller's object holds, so without this a body
+     * that omits the stamp nulls both columns and a body that sends one rewrites who created the row
+     * and when. Read on the write's own session, so inside a unit of work it sees a row the unit
+     * created. A row that does not exist yet is inserted by the merge, so it is stamped as a create.
+     */
+    private void keepCreateAudit(Session session, Object entity, RegisteredEntity meta) {
+        RegisteredEntity.AuditFlags audit = meta.audit();
+        if (audit.createdAtProperty() == null && audit.createdByProperty() == null) {
+            return;
+        }
+        Object id = EntityBeanMapper.toMap(entity, meta)
+                                    .get(meta.idField()
+                                             .getName());
+        Map<String, Object> stored = id == null ? null : mapById(session, meta, id);
+        if (stored == null) {
+            applyCreateAudit(entity, meta);
+            return;
+        }
+        Object storedEntity = toBean(entity.getClass(), meta, stored);
+        try {
+            for (RegisteredEntity.PropertyInfo p : meta.properties()) {
+                if (p.createdAt() || p.createdBy()) {
+                    Field field = p.field();
+                    field.setAccessible(true);
+                    field.set(entity, field.get(storedEntity));
+                }
+            }
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException("Cannot keep the creation stamp of [" + meta.entityName() + "] with id [" + id + "]", e);
+        }
+    }
+
     private void applyUpdateAudit(Object entity, RegisteredEntity meta) {
         if (!meta.audit()
                  .any()) {
             return;
         }
         try {
-            Instant now = Instant.now();
+            Instant now = auditNow();
             String user = currentUserSafely();
             for (RegisteredEntity.PropertyInfo p : meta.properties()) {
                 if (p.updatedAt()) {
@@ -1417,6 +1510,17 @@ public class JavaEntityStore implements WriteTransaction {
         } catch (ReflectiveOperationException e) {
             LOGGER.warn("Failed to apply update-audit fields: {}", e.getMessage());
         }
+    }
+
+    /**
+     * The moment an audit stamp records, at the precision the databases store a timestamp in
+     * (microseconds on H2 and PostgreSQL). {@link Instant#now()} carries nanoseconds where the clock
+     * has them (Linux), so a stamp written at full precision was answered to the caller with digits the
+     * stored row does not have, and the same record read back carried another value.
+     */
+    private static Instant auditNow() {
+        return Instant.now()
+                      .truncatedTo(ChronoUnit.MICROS);
     }
 
     private static String currentUserSafely() {

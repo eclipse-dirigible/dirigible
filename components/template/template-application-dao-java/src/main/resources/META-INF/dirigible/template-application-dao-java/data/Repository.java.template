@@ -1,4 +1,10 @@
 package gen.${javaGenFolderName}.data.${javaPerspectiveName};
+## The refusals resolve their sentence and the names they quote from the model's catalog (#8775); a
+## context rendered without one refuses in the default language, naming the entities by their names.
+#set($catalogJava = "null")
+#if($messageCatalogJava)#set($catalogJava = $messageCatalogJava)#end
+#if(!$entityRefusalLabelJava)#set($entityRefusalLabelJava = 'new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label("' + $name + '", null)')#end
+#macro(lockRefusalLabel $level)#if($level.labelJava)${level.labelJava}#{else}new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label("${level.entity}", null)#end#end
 
 #set($preservedOnUpdate = [])
 #set($reportedOnUpdate = [])
@@ -12,6 +18,17 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 #set($hasStatusStamps = $statusStamps && $statusStamps.size() > 0)
 ## The single flags (#8101): booleans at most one row holds, fleet-wide or per scope.
 #set($hasSingleFlags = $singleFlags && $singleFlags.size() > 0)
+## The gated duplicates (#7750): `checks: duplicate` with a status gate - refused at the move into it.
+## Every write that can carry the gate status runs in a unit of work, so the check can hold its lock
+## until the write commits.
+#set($hasGatedDuplicates = false)
+#if($documentChecks)
+#foreach($check in $documentChecks)
+#if($check.kind == "duplicate")
+#set($hasGatedDuplicates = true)
+#end
+#end
+#end
 ## The `resolves:` lookups that copy a register row's scalar onto this record (#7911) - see resolveCopies().
 #set($hasResolveCopies = $resolveCopies && $resolveCopies.size() > 0)
 ## The case-insensitive keys (#8095): `unique: { ignoreCase: true }` fields.
@@ -202,12 +219,17 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
                 }
                 java.math.BigDecimal guardIncoming = entity.${rollupGuard.ofField} == null ? java.math.BigDecimal.ZERO : #rollupDecimal($rollupGuard.ofFieldType "entity.${rollupGuard.ofField}");
                 if (guardConsumed.add(guardIncoming).compareTo(#rollupDecimal($rollupGuard.capacityFieldType "guardParent.${rollupGuard.capacityField}")) > 0) {
-#if($rollupGuard.messageExpression && $rollupGuard.messageExpression != "")
-                    throw new ValidationException(${rollupGuard.messageExpression});
+## The refusal names what the write asked for (#8775): an authored message is a catalog entry whose
+## figures are placeholders, the default the shared capacityExceeded sentence.
+#if($rollupGuard.messageArgsJava)
+                    throw org.eclipse.dirigible.sdk.db.CheckMessages.fieldRefusal("${rollupGuard.ofField}", ${rollupGuard.messageArgsJava},
+                            "capacity", guardParent.${rollupGuard.capacityField}, "sum", guardConsumed, "requested", guardIncoming,
+                            "remaining", #rollupDecimal($rollupGuard.capacityFieldType "guardParent.${rollupGuard.capacityField}").subtract(guardConsumed));
 #else
-                    throw new ValidationException("${rollupGuard.parentEntity} capacity exceeded (id " + entity.${rollupGuard.fkProperty}
-                            + "): capacity " + guardParent.${rollupGuard.capacityField} + ", already consumed " + guardConsumed
-                            + ", requested " + guardIncoming);
+#set($guardParentLabel = 'new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label("' + $rollupGuard.parentEntity + '", null)')
+#if($rollupGuard.parentLabelJava)#set($guardParentLabel = $rollupGuard.parentLabelJava)#end
+                    throw org.eclipse.dirigible.sdk.db.RecordRefusals.capacityExceeded(${catalogJava}, ${guardParentLabel},
+                            "${rollupGuard.ofField}", guardParent.${rollupGuard.capacityField}, guardConsumed, guardIncoming);
 #end
                 }
             }
@@ -274,7 +296,9 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 #macro(normalizeSubsets)
 #foreach($property in $properties)
 #if($property.widgetType == "MULTISELECT")
-        entity.${property.name} = normalizeKeySet("${property.name}", entity.${property.name});
+#set($refusalField = '"' + $property.name + '", "' + $property.name + '", null')
+#if($property.refusalFieldArgsJava)#set($refusalField = $property.refusalFieldArgsJava)#end
+        entity.${property.name} = normalizeKeySet(entity.${property.name}, ${refusalField});
 #end
 #end
 #end
@@ -386,8 +410,10 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## A text value that is blank is as missing as a null one (#7719): the write has trimmed it already, so
 ## a whitespace-only value arrives here empty.
 #if(!$property.dataPrimaryKey && $property.dataNotNull && !$property.dataDefaultValue && !$property.numberStampOnCreate)
+#set($refusalField = '"' + $property.name + '", "' + $property.name + '", null')
+#if($property.refusalFieldArgsJava)#set($refusalField = $property.refusalFieldArgsJava)#end
         if (entity.${property.name} == null#if($property.dataTypeJavaClass == "String") || org.eclipse.dirigible.sdk.db.Normalize.isBlank(entity.${property.name})#end) {
-            throw new ValidationException("${name}.${property.name} is required");
+            throw org.eclipse.dirigible.sdk.db.FieldRefusals.required(${catalogJava}, ${refusalField});
         }
 #end
 #end
@@ -644,16 +670,17 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 
     /**
      * Creates a share link to the issued copy of a ${name} on behalf of the application - a notify's
-     * {shareUrl} (#8616) - and answers its URL, which the message hands out and nothing logs. The
-     * rules are the Share action's: the record is in its share: state, its copy is stored, the tenant
-     * allows sharing, and the link lives {@link #shareExpiresAfterDays} days.
+     * {shareUrl} (#8616) - and answers it with its URL, which the message hands out and nothing logs.
+     * The rules are the Share action's: the record is in its share: state, its copy is stored, the
+     * tenant allows sharing, and the link lives {@link #shareExpiresAfterDays} days. A send whose
+     * message then does not go out hands the link to {@link #revokeShareLink} (#9028).
      *
      * @param entity the record the message is about
      * @param createdBy who the link is recorded as created by - the system, naming the send
-     * @return the link's URL
+     * @return the link and its URL
      * @throws IllegalStateException when no link can be created, saying why - the message must then not go out
      */
-    public static String createShareUrl(${name}Entity entity, String createdBy) {
+    public static org.eclipse.dirigible.sdk.share.ShareLinks.Created createShareLink(${name}Entity entity, String createdBy) {
         var id = entity.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end;
         if (!isShareable(entity)) {
             throw new IllegalStateException("${name} [" + id + "] cannot be shared in its current state");
@@ -663,7 +690,30 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
             throw new IllegalStateException("${name} [" + id + "] has no issued copy yet - mail its link after the copy is minted");
         }
         return org.eclipse.dirigible.sdk.share.ShareLinks.create(SHARE_SUBJECT, id, issued.StoragePath, issued.FileName,
-                issued.ContentType, shareExpiresAfterDays(entity), createdBy).url();
+                issued.ContentType, shareExpiresAfterDays(entity), createdBy);
+    }
+
+    /**
+     * Revokes the link {@link #createShareLink} minted for a message that did not go out (#9028) - its
+     * URL reached nobody and can never be shown again, so every retry of the send would otherwise leave
+     * one more live public link behind. A null link (none was minted, or its message was delivered) is
+     * a no-op. It never throws: it runs on the send's failure path, which must still record and report
+     * that failure - a link it cannot revoke is logged instead.
+     *
+     * @param entity the record the message was about
+     * @param link the link minted for the message, or null
+     * @param revokedBy who the link is recorded as revoked by - the send that minted it
+     */
+    public static void revokeShareLink(${name}Entity entity, org.eclipse.dirigible.sdk.share.ShareLinks.Created link, String revokedBy) {
+        if (link == null) {
+            return;
+        }
+        var id = entity.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end;
+        try {
+            org.eclipse.dirigible.sdk.share.ShareLinks.revoke(SHARE_SUBJECT, id, link.link().id(), revokedBy);
+        } catch (RuntimeException ex) {
+            LOG.error("Could not revoke the share link [{}] of ${name} [{}], minted for a message that did not go out", link.link().id(), id, ex);
+        }
     }
 #end
 
@@ -675,12 +725,25 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #set($hasCapacityGuards = true)
 #end
 #end
+## Whether a guard is asked for the group a row LEAVES (#8965) - see requireGuardsKeptWithout: the
+## capacity guards above, and every aggregate guard that blocks (task and reject never fail a write).
+#set($hasRemovalGuards = $hasCapacityGuards)
+#if($guardChecks && $guardChecks.size() > 0)
+#foreach($guard in $guardChecks)
+#if($guard.outcome != "task" && $guard.outcome != "reject")
+#set($hasRemovalGuards = true)
+#end
+#end
+#end
     @Override
     public ${name}Entity save(${name}Entity entity) {
-#if($hasSingleFlags || $documentItem || $hasCapacityGuards || $periodStatusProperty)
+#if($hasSingleFlags || $documentItem || $hasGatedDuplicates || $hasCapacityGuards || $periodStatusProperty)
 #if($hasSingleFlags)
         // A single flag changes hands in ONE unit of work with the write that takes it, so the holder
         // it demotes and this row commit together or not at all.
+#end
+#if($hasGatedDuplicates)
+        // A gated duplicate check holds its lock until this write commits (#7750).
 #end
 #if($documentItem)
         // A document line commits in ONE unit of work with the header total it moves: a total the
@@ -893,10 +956,11 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 
     @Override
     public ${name}Entity update(${name}Entity entity) {
-#if($hasSingleFlags || $documentItem || $preservedOnUpdate.size() > 0 || $hasCapacityGuards || $periodStatusProperty || $hasNotExistsChecks)
+#if($hasSingleFlags || $documentItem || $preservedOnUpdate.size() > 0 || $hasGatedDuplicates || $hasCapacityGuards || $periodStatusProperty || $hasNotExistsChecks)
         // One unit with the header total(s) it moves - see save() (#8096) - with the row lock the
-        // carried-over system-owned columns are read under (#8109), and with the lock a capacity guard
-        // holds on its parent (#7827).
+        // carried-over system-owned columns are read under (#8109), with the lock a capacity guard
+        // holds on its parent (#7827), and with the lock a gated duplicate check holds until the write
+        // commits (#7750).
 #if($periodStatusProperty)
         // A period row's overlap check holds the register locked until this write commits (#7829).
 #end
@@ -1032,6 +1096,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #rollupGuardCheck()
 #gatedRollupGuardCheck()
 #aggregateGuardCheck()
+#if($hasRemovalGuards && $groupingKeys && $groupingKeys.size() > 0)
+        // ...and the group a move takes the row out of (#8965), its parent locked after the new one.
+        requireGuardsKeptWithout(groupingPrevious, entity);
+#end
 #measuredBalances()
 #rollupFitCheck()
 #if($documentChecks && $documentChecks.size() > 0)
@@ -1131,6 +1199,103 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
         return updated;
     }
+#if($hasRemovalGuards)
+
+    /**
+     * Holds a stored ${name} that LEAVES a group to that group's guards (dirigible #8965) - by its
+     * delete, or by an update that moves it to another parent or key. save() and update() guard the
+     * group a row is written into, and that alone let a delete or a move do what they refuse: a receipt
+     * deleted after the stock it brought was issued, a receipt moved off a cash desk that had paid it
+     * out. Refused only when taking the row out moves the sum towards the breach - a negative amount out
+     * of an enforced capacity roll-up, a positive one out of an aggregate with a minimum - and the rows
+     * left behind breach it, so a removal that relieves a group already in breach goes through. A gated
+     * capacity guard ({@code guardAt}) holds its ceiling at its status only, and an aggregate guard whose
+     * outcome is task or reject never fails a write: neither is asked. Nor is anything asked while the
+     * record the group belongs to is itself being deleted - the whole group goes with it.
+     *
+     * @param entity the ${name} as stored; {@code null} asks nothing
+     * @param written the row as the update writes it, or {@code null} for a delete
+     */
+    private void requireGuardsKeptWithout(${name}Entity entity, ${name}Entity written) {
+        if (entity == null) {
+            return;
+        }
+#foreach($rollupGuard in $rollupGuards)
+#if($rollupGuard.capacityField && (!$rollupGuard.guardStatusProperty || $rollupGuard.guardStatusProperty == ""))
+#if($rollupGuard.parentGenFolder && $rollupGuard.parentGenFolder != "")
+#set($guardParentType = "gen.${rollupGuard.parentGenFolder}.data.${rollupGuard.parentPerspective}.${rollupGuard.parentEntity}")
+#else
+#set($guardParentType = "${rollupGuard.parentEntity}")
+#end
+        if (entity.${rollupGuard.fkProperty} != null && entity.${rollupGuard.ofField} != null && (written == null || !entity.${rollupGuard.fkProperty}.equals(written.${rollupGuard.fkProperty}))#if($rollupGuard.incomingMatch && $rollupGuard.incomingMatch != "") && ${rollupGuard.incomingMatch}#end) {
+            java.math.BigDecimal guardLeaving = #rollupDecimal($rollupGuard.ofFieldType "entity.${rollupGuard.ofField}");
+            if (guardLeaving.signum() < 0 && !isBeingDeleted(${guardParentType}Entity.class.getName(), entity.${rollupGuard.fkProperty})) {
+                // Locked from this read to the commit, as save() locks the parent a row is written into (#7827).
+                new ${guardParentType}Repository().lockForUpdate(entity.${rollupGuard.fkProperty});
+                ${guardParentType}Entity guardParent = new ${guardParentType}Repository().findById(entity.${rollupGuard.fkProperty});
+                if (guardParent != null && guardParent.${rollupGuard.capacityField} != null) {
+                    java.math.BigDecimal guardKept = java.math.BigDecimal.ZERO;
+                    for (${name}Entity guardRow : findAll(Criteria.create().eq("${rollupGuard.fkProperty}", entity.${rollupGuard.fkProperty})#if($rollupGuard.filterChain)${rollupGuard.filterChain}#end)) {
+                        if (guardRow.${rollupGuard.ofField} != null && !entity.${rollupGuard.childIdField}.equals(guardRow.${rollupGuard.childIdField})) {
+                            guardKept = guardKept.add(#rollupDecimal($rollupGuard.ofFieldType "guardRow.${rollupGuard.ofField}"));
+                        }
+                    }
+                    if (guardKept.compareTo(#rollupDecimal($rollupGuard.capacityFieldType "guardParent.${rollupGuard.capacityField}")) > 0) {
+                        // Refused as the update lowering the amount by as much is: the sum with the row, and what taking it out adds.
+                        java.math.BigDecimal guardConsumed = guardKept.add(guardLeaving);
+                        java.math.BigDecimal guardRequested = guardLeaving.negate();
+#if($rollupGuard.messageArgsJava)
+                        throw org.eclipse.dirigible.sdk.db.CheckMessages.fieldRefusal("${rollupGuard.ofField}", ${rollupGuard.messageArgsJava},
+                                "capacity", guardParent.${rollupGuard.capacityField}, "sum", guardConsumed, "requested", guardRequested,
+                                "remaining", #rollupDecimal($rollupGuard.capacityFieldType "guardParent.${rollupGuard.capacityField}").subtract(guardConsumed));
+#else
+#set($guardParentLabel = 'new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label("' + $rollupGuard.parentEntity + '", null)')
+#if($rollupGuard.parentLabelJava)#set($guardParentLabel = $rollupGuard.parentLabelJava)#end
+                        throw org.eclipse.dirigible.sdk.db.RecordRefusals.capacityExceeded(${catalogJava}, ${guardParentLabel},
+                                "${rollupGuard.ofField}", guardParent.${rollupGuard.capacityField}, guardConsumed, guardRequested);
+#end
+                    }
+                }
+            }
+        }
+#end
+#end
+#if($guardChecks && $guardChecks.size() > 0)
+#foreach($guard in $guardChecks)
+#if($guard.outcome != "task" && $guard.outcome != "reject")
+## A key that is a relation names the record its group belongs to; while that record is being deleted
+## the group goes with it.
+#set($guardAnchors = "")
+#foreach($k in $guard.keys)
+#foreach($property in $properties)
+#if($property.name == $k.key && $property.targetEntityClass)
+#set($guardAnchors = $guardAnchors + ' && !isBeingDeleted("' + $property.targetEntityClass + '", entity.' + $k.key + ')')
+#end
+#end
+#end
+#if($guard.enabledBy && $guard.enabledBy != "")
+        if ("true".equalsIgnoreCase(org.eclipse.dirigible.sdk.core.Configurations.get("${guard.enabledBy}", ""))) {
+#end
+        if (#foreach($k in $guard.keys)#if($foreach.first)entity.${k.key} != null#else && entity.${k.key} != null#end#end && (written == null#foreach($k in $guard.keys) || !java.util.Objects.equals(entity.${k.key}, written.${k.key})#end)
+                && entity.${guard.sumField} != null && entity.${guard.sumField}.signum() > 0${guardAnchors}) {
+            java.math.BigDecimal guardSum = java.math.BigDecimal.ZERO;
+            for (${name}Entity aggRow : findAll(Criteria.create()#foreach($k in $guard.keys).eq("${k.key}", entity.${k.key})#end)) {
+                if (aggRow.${guard.sumField} != null && !entity.${guard.pk}.equals(aggRow.${guard.pk})) {
+                    guardSum = guardSum.add(aggRow.${guard.sumField});
+                }
+            }
+            if (guardSum.compareTo(new java.math.BigDecimal("${guard.minimum}")) < 0) {
+                throw org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${guard.messageArgsJava});
+            }
+        }
+#if($guard.enabledBy && $guard.enabledBy != "")
+        }
+#end
+#end
+#end
+#end
+    }
+#end
 
     /**
      * Persists changes WITHOUT publishing the "-updated" event. Intended for system-managed
@@ -1139,9 +1304,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * re-fire onUpdate reactions (notifications, roll-ups, integrations) for a change the user never made.
      */
     public ${name}Entity updateWithoutEvent(${name}Entity entity) {
-#if($hasSingleFlags || $documentItem || $periodStatusProperty || $hasNotExistsChecks)
-        // One unit with the header total(s) it moves - see save() (#8096) - and with the register lock a
-        // period row's overlap check holds (#7829).
+#if($hasSingleFlags || $documentItem || $hasGatedDuplicates || $periodStatusProperty || $hasNotExistsChecks)
+        // One unit with the header total(s) it moves - see save() (#8096) - with the lock a gated
+        // duplicate check holds until the write commits (#7750), and with the register lock a period
+        // row's overlap check holds (#7829).
 #if($hasDuplicateKeys)
         try {
             return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.${periodUnit}(() -> updateWithoutEventInUnit(entity));
@@ -1309,9 +1475,11 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 
     @Override
     public int updateProperties(Object id, java.util.Map<String, Object> values, String eventTopic) {
-#if($documentItem || $hasNotExistsChecks)
-        // One unit with the header total(s) it moves - see save() (#8096) - and with the row lock a
-        // notExists check counts under (#8002).
+#if($documentItem || $hasGatedDuplicates || $hasNotExistsChecks)
+        // One unit with the header total(s) it moves - see save() (#8096) - with the row lock a
+        // notExists check counts under (#8002), and with the lock a gated duplicate check holds until
+        // the write commits (#7750): a transition button and a workflow setter move the status through
+        // here.
         return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> updatePropertiesInUnit(id, values, eventTopic));
     }
 
@@ -1529,7 +1697,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($property.overflowMessageArgsJava)
             case "${property.name}" -> {
                 if (value.setScale(${property.dataScale}, java.math.RoundingMode.HALF_UP).precision() > ${property.dataPrecision}) {
-                    throw org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${property.overflowMessageArgsJava}, "value", value.setScale(${property.dataScale}, java.math.RoundingMode.HALF_UP).toPlainString());
+                    throw org.eclipse.dirigible.sdk.db.CheckMessages.fieldRefusal("${property.name}", ${property.overflowMessageArgsJava}, "value", value.setScale(${property.dataScale}, java.math.RoundingMode.HALF_UP).toPlainString());
                 }
             }
 #end
@@ -1589,11 +1757,13 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * (recording, with {@code history: true}, a change nobody made). The delimiter, the order and the
      * de-duplication are not authorable, so nothing here is configurable either.
      *
-     * @param property the property being written, for the rejection message
      * @param value the incoming value
+     * @param field the property being written, for the rejection
+     * @param label the property's default-language label
+     * @param labelKey the catalog key of that label, or null
      * @return the value in its normative shape, or null for an empty selection
      */
-    private static String normalizeKeySet(String property, String value) {
+    private static String normalizeKeySet(String value, String field, String label, String labelKey) {
         if (value == null || value.isBlank()) {
             return null;
         }
@@ -1608,8 +1778,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
             } catch (NumberFormatException e) {
                 // Not the documented shape at all. Rejected rather than repaired: dropping the offending
                 // key would persist a DIFFERENT selection than the caller asked for, silently.
-                throw new ValidationException("The '" + property + "' selection must be the chosen ids, comma-separated"
-                        + " (e.g. \"1,3\"), got \"" + value + "\"");
+                throw org.eclipse.dirigible.sdk.db.FieldRefusals.selection(${catalogJava}, field, label, labelKey);
             }
         }
         if (keys.isEmpty()) {
@@ -1653,6 +1822,43 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         return true;
     }
 #end
+#if($hasStatusLabel)
+
+    /**
+     * A status of this ${name} as the person reading a refusal reads it (dirigible #8775): the status
+     * row's label, which its repository translates for the request's language when the status entity
+     * is multilingual - else the bare id. Shared by every refusal that names a status: the lifecycle's,
+     * a transition's and a create-from's.
+     *
+     * @param status the status id, may be null
+     * @return the label; empty for no status
+     */
+    public static String statusLabel(Object status) {
+        if (status == null) {
+            return "";
+        }
+#if($statusLabelRepositoryClass)
+        ${statusLabelEntityClass} row = new ${statusLabelRepositoryClass}().findById(status);
+        return row == null || row.${statusLabelProperty} == null ? String.valueOf(status) : String.valueOf(row.${statusLabelProperty});
+#else
+        return String.valueOf(status);
+#end
+    }
+
+    /**
+     * The statuses an action accepts, as {@link #statusLabel} names them, comma-separated.
+     *
+     * @param statuses the status ids
+     * @return the labels
+     */
+    public static String statusLabels(int... statuses) {
+        java.util.StringJoiner labels = new java.util.StringJoiner(", ");
+        for (int status : statuses) {
+            labels.add(statusLabel(status));
+        }
+        return labels.toString();
+    }
+#end
 #if($lifecycleEdges)
 
     /**
@@ -1680,8 +1886,14 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         return names;
     }
 
-    /** A status as a person reads it: its seeded name when it has one, else the bare id. */
+    /** A status as a person reads it: its row's label, else its seeded name, else the bare id. */
     private static String lifecycleLabel(Object status) {
+#if($hasStatusLabel)
+        String label = statusLabel(status);
+        if (!label.equals(String.valueOf(status))) {
+            return label;
+        }
+#end
         String id = String.valueOf(status);
         String name = LIFECYCLE_STATUS_NAMES.get(id);
         return name == null ? id : name;
@@ -1711,11 +1923,12 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
             return;
         }
         if (next == null) {
-            throw new ValidationException("This ${name} is " + lifecycleLabel(previous) + " and cannot be left without a status");
+            throw org.eclipse.dirigible.sdk.db.RecordRefusals.lifecycleNoStatus(${catalogJava}, ${entityRefusalLabelJava},
+                    "${lifecycleStatusProperty}", lifecycleLabel(previous));
         }
         if (!LIFECYCLE_EDGES.contains(String.valueOf(previous) + ">" + String.valueOf(next))) {
-            throw new ValidationException("This ${name} cannot move from " + lifecycleLabel(previous) + " to "
-                    + lifecycleLabel(next) + " - that is not a step its lifecycle allows");
+            throw org.eclipse.dirigible.sdk.db.RecordRefusals.lifecycleMove(${catalogJava}, ${entityRefusalLabelJava},
+                    "${lifecycleStatusProperty}", lifecycleLabel(previous), lifecycleLabel(next));
         }
     }
 #if($lifecycleInitialStatus)
@@ -1728,8 +1941,8 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      */
     private void enforceLifecycleStart(Object status) {
         if (status != null && !"${lifecycleInitialStatus}".equals(String.valueOf(status))) {
-            throw new ValidationException("A new ${name} starts at " + lifecycleLabel("${lifecycleInitialStatus}") + ", not at "
-                    + lifecycleLabel(status));
+            throw org.eclipse.dirigible.sdk.db.RecordRefusals.lifecycleStart(${catalogJava}, ${entityRefusalLabelJava},
+                    "${lifecycleStatusProperty}", lifecycleLabel("${lifecycleInitialStatus}"), lifecycleLabel(status));
         }
     }
 #end
@@ -2039,6 +2252,8 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         return false;
     }
 
+## The values a gated duplicate compares (#7750), as a fresh Criteria per call - the builder is mutable.
+#macro(duplicateCriteria $check)org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()#foreach($field in $check.fields)#if($check.normalizedFields && $check.normalizedFields.contains($field)).eqNormalized("${field}", entity.${field})#else.eq("${field}", entity.${field})#end#end#end
     /**
      * Declarative document checks (intent {@code checks:}): each runs when the document is persisted
      * carrying its gate status. Throws {@code ValidationException} with the authored message - mapped to
@@ -2090,6 +2305,38 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
             Object requiredValue = ${check.valueExpression};
             if ((${requiredGuard}) && (requiredValue == null || org.eclipse.dirigible.sdk.db.Normalize.isBlank(String.valueOf(requiredValue)))) {
                 throw #if($check.refusalJava)${check.refusalJava}#{else}org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${check.messageArgsJava})#end;
+            }
+#elseif($check.kind == "duplicate")
+            // The refusing twin of the duplicate warning (intent `checks: duplicate` with a status gate,
+            // #7750): the move into the gate status is refused while ANOTHER row with the same values
+            // holds one of the `among` statuses - two draft bills with one supplier invoice number may
+            // coexist, the second may not be approved. The values compare as the warning compares them
+            // (#7524), and an unset value repeats nothing.
+            if (#foreach($field in $check.fields)entity.${field} != null#if($foreach.hasNext) && #end#end) {
+                if (store().isInUnitOfWork()) {
+                    // Two such moves at once would both count before either committed. The rows carrying
+                    // these values take turns on ONE lock - the oldest of them, this row included - held
+                    // until the write commits, so the second writer waits and then counts the first one's
+                    // row. One lock per move, the same one for every writer, so the turns cannot deadlock.
+                    // (checkFor() asks outside a unit and takes no lock; the write it precedes does.)
+                    java.util.List<${name}Entity> lockScope = findAll(#duplicateCriteria($check).orderByAsc("${pkPropertyName}"), 1, 0);
+                    if (!lockScope.isEmpty()) {
+                        lockForUpdate(lockScope.get(0).${pkPropertyName});
+                    }
+                }
+                org.eclipse.dirigible.components.data.store.java.repository.Criteria duplicateOf = #duplicateCriteria($check)
+                        .in("${check.statusProperty}", java.util.List.of(#foreach($among in $check.among)${entityStatusJavaClass}.valueOf("${among}")#if($foreach.hasNext), #end#end));
+                if (entity.${pkPropertyName} != null) {
+                    duplicateOf.ne("${pkPropertyName}", entity.${pkPropertyName});
+                }
+                java.util.List<${name}Entity> duplicates = findAll(duplicateOf, 1, 0);
+                if (!duplicates.isEmpty()) {
+#if($check.matchProperty)
+                    throw org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${check.messageArgsJava}, "match", duplicates.get(0).${check.matchProperty});
+#else
+                    throw org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${check.messageArgsJava});
+#end
+                }
             }
 #elseif($check.kind == "forbidWhen")
             // The reject-twin of requiredWhen (intent `checks: forbidWhen`), gated on the status at
@@ -2621,22 +2868,11 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
     }
 #end
-#if($warningChecks && $warningChecks.size() > 0)
-
-    /**
-     * The soft checks (intent {@code checks:} with {@code severity: warn}, a {@code duplicate} or an
-     * {@code itemsCompare} - issue #7466): what this write would WARN about, never a refusal. The
-     * generated controllers hand the list to {@code Warnings.requireConfirmed} before they persist, so
-     * the person saving is asked first and a REST caller is told the same thing (428 with the codes it
-     * confirms in {@code X-Confirm-Warnings}). Nothing else calls it: a process step or a job writes on
-     * nobody's behalf, and a warning is a question for a person.
-     *
-     * @param entity the record about to be written (carrying its id on an update)
-     * @return the warnings, in declaration order; empty when there is nothing to confirm
-     */
-    public java.util.List<org.eclipse.dirigible.sdk.db.Warning> warnings(${name}Entity entity) {
+## The body of a warnings method: every check of the given list, in declaration order. A gated check
+## (#9050) reads the `status` local of the method it is rendered into.
+#macro(warningChecksBody $checks)
 #set($checksLoadHops = false)
-#foreach($check in $warningChecks)
+#foreach($check in $checks)
 #if($check.pathLoads && $check.pathLoads.size() > 0)
 #set($checksLoadHops = true)
 #end
@@ -2647,7 +2883,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         java.util.Map<String, Object> loadedHops = new java.util.HashMap<>();
 #end
 #set($duplicateWarnings = false)
-#foreach($check in $warningChecks)
+#foreach($check in $checks)
 #if($check.kind == "duplicate")
 #set($duplicateWarnings = true)
 #end
@@ -2658,7 +2894,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         ${name}Entity duplicateStored = entity.${pkPropertyName} == null ? null : super.findById(entity.${pkPropertyName});
 #end
         java.util.List<org.eclipse.dirigible.sdk.db.Warning> warnings = new java.util.ArrayList<>();
-#foreach($check in $warningChecks)
+#foreach($check in $checks)
+#if($check.status && $check.status != "")
+        if (status == ${check.status})
+#end
 #if($check.kind == "duplicate")
         // Another record carrying the same values (intent `checks: duplicate`): legitimate - two companies
         // may share a registered name - so asked, not refused. An unset value repeats nothing, and a text
@@ -2787,12 +3026,62 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         }
 #end
 #end
+#end
+#if($warningChecks && $warningChecks.size() > 0)
+
+    /**
+     * The soft checks (intent {@code checks:} with {@code severity: warn}, a {@code duplicate} or an
+     * {@code itemsCompare} - issue #7466): what this write would WARN about, never a refusal. The
+     * generated controllers hand the list to {@code Warnings.requireConfirmed} before they persist, so
+     * the person saving is asked first and a REST caller is told the same thing (428 with the codes it
+     * confirms in {@code X-Confirm-Warnings}). Nothing else calls it: a process step or a job writes on
+     * nobody's behalf, and a warning is a question for a person.
+     *
+     * @param entity the record about to be written (carrying its id on an update)
+     * @return the warnings, in declaration order; empty when there is nothing to confirm
+     */
+    public java.util.List<org.eclipse.dirigible.sdk.db.Warning> warnings(${name}Entity entity) {
+#warningChecksBody($warningChecks)
+        return warnings;
+    }
+#end
+#if($gatedWarningChecks && $gatedWarningChecks.size() > 0)
+
+    /**
+     * The soft checks gated on a status (intent {@code checks:} with {@code severity: warn} and a
+     * {@code status} - issue #9050): what moving this record into that status would WARN about. The
+     * question is asked by the create-from button that writes the status - its generated endpoint
+     * hands the list to {@code Warnings.requireConfirmed} before it creates anything - and by nothing
+     * else: a save never enters a status on a person's behalf, and a transition, a process step or an
+     * event-driven run has nobody to ask.
+     *
+     * @param entity the record as it stands before the move
+     * @param status the status the record is about to enter
+     * @return the warnings, in declaration order; empty when there is nothing to confirm
+     */
+    public java.util.List<org.eclipse.dirigible.sdk.db.Warning> warningsOnEntering(${name}Entity entity, int status) {
+#warningChecksBody($gatedWarningChecks)
         return warnings;
     }
 #end
 
     @Override
     public void delete(${name}Entity entity) {
+#if($hasCapacityGuards)
+        // The re-check of the group the row leaves and the delete are ONE unit, the parent it leaves locked
+        // from the re-check's read to the commit, as save() locks the one a row enters (#7827, #8965).
+        org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+            requireGuardsKeptWithout(entity.${pkPropertyName} == null ? null : super.findById(entity.${pkPropertyName}), null);
+            deleteInUnit(entity);
+            return null;
+        });
+    }
+
+    private void deleteInUnit(${name}Entity entity) {
+#elseif($hasRemovalGuards)
+        // The group the row leaves keeps its guard (#8965) - unlocked, as save()'s aggregate guard is.
+        requireGuardsKeptWithout(entity.${pkPropertyName} == null ? null : super.findById(entity.${pkPropertyName}), null);
+#end
 #if($compositionChildren && $compositionChildren.size() > 0)
         // The record and the children it owns leave together or not at all: a repository call is
         // otherwise its own transaction, so a failure half-way through the cascade would commit some of
@@ -2840,6 +3129,19 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 
     @Override
     public void deleteById(Object id) {
+#if($hasCapacityGuards)
+        // One unit with the re-check of the group the row leaves - see delete(entity) (#8965).
+        org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+            requireGuardsKeptWithout(super.findById(id), null);
+            deleteByIdInUnit(id);
+            return null;
+        });
+    }
+
+    private void deleteByIdInUnit(Object id) {
+#elseif($hasRemovalGuards)
+        requireGuardsKeptWithout(super.findById(id), null);
+#end
 #if($compositionChildren && $compositionChildren.size() > 0)
         // One transaction for the record and the children it owns, the record locked and its references
         // counted before the children are touched - see delete(entity).
@@ -2891,23 +3193,20 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      */
     public void requireDeleteAllowed(${name}Entity entity) {
 #if($immutableAlways)
-        throw new org.eclipse.dirigible.sdk.db.DeleteRestrictionException(
-                "This ${name} is append-only - records can neither be edited nor deleted");
+        throw new org.eclipse.dirigible.sdk.db.DeleteRestrictionException(org.eclipse.dirigible.sdk.db.RecordRefusals.appendOnly(${catalogJava}, ${entityRefusalLabelJava}));
 #else
 #if($immutableStatusProperty)
         if (entity.${immutableStatusProperty} != null) {
             for (String immutable : "${immutableStatusValues}".split(",")) {
                 if (immutable.equals(String.valueOf(entity.${immutableStatusProperty}))) {
-                    throw new org.eclipse.dirigible.sdk.db.DeleteRestrictionException(
-                            "This ${name} is immutable in its current status - corrections go through the workflow");
+                    throw new org.eclipse.dirigible.sdk.db.DeleteRestrictionException(org.eclipse.dirigible.sdk.db.RecordRefusals.immutable(${catalogJava}, ${entityRefusalLabelJava}));
                 }
             }
         }
 #end
 #if($periodLock)
         if (isPeriodClosed(entity.${periodLock.dateProperty})) {
-            throw new org.eclipse.dirigible.sdk.db.DeleteRestrictionException(
-                    "The ${periodLock.entity} covering this date is closed - book the correction in an open period");
+            throw new org.eclipse.dirigible.sdk.db.DeleteRestrictionException(org.eclipse.dirigible.sdk.db.RecordRefusals.periodClosed(${catalogJava}, #lockRefusalLabel($periodLock)));
         }
 #end
 #set($deleteChecksLoadHops = false)
@@ -2997,18 +3296,22 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
 #end
 ## The rows are read again for the delete: a sibling child's own cascade may already have removed some.
+        // This ${name} counts as being deleted while they go, so a guard over a group it holds lets its
+        // rows go one by one (#8965).
+        whileDeleting(id, () -> {
 #foreach($owned in $compositionChildren)
 #if($owned.refuse != "true")
 #if($owned.deleteRefusals != "true")
-        gen.${javaGenFolderName}.data.${owned.javaChildPerspective}.${owned.childEntity}Repository ${owned.childEntity}Owner =
-                new gen.${javaGenFolderName}.data.${owned.javaChildPerspective}.${owned.childEntity}Repository();
+            gen.${javaGenFolderName}.data.${owned.javaChildPerspective}.${owned.childEntity}Repository ${owned.childEntity}Owner =
+                    new gen.${javaGenFolderName}.data.${owned.javaChildPerspective}.${owned.childEntity}Repository();
 #end
-        for (gen.${javaGenFolderName}.data.${owned.javaChildPerspective}.${owned.childEntity}Entity ${owned.childEntity}Row : ${owned.childEntity}Owner
-                .findAll(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().eq("${owned.fkProperty}", id))) {
-            ${owned.childEntity}Owner.delete(${owned.childEntity}Row);
-        }
+            for (gen.${javaGenFolderName}.data.${owned.javaChildPerspective}.${owned.childEntity}Entity ${owned.childEntity}Row : ${owned.childEntity}Owner
+                    .findAll(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().eq("${owned.fkProperty}", id))) {
+                ${owned.childEntity}Owner.delete(${owned.childEntity}Row);
+            }
 #end
 #end
+        });
     }
 #end
 #if($hasTreeEdges)
@@ -3071,11 +3374,12 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * relation instead of a stored row pointing at nothing. On an update only a reference the write
      * CHANGES is asked: one it carries back as stored is not the caller's choice, so a row stored
      * before this check existed stays editable. A {@code whenTargetDeleted: keep} relation is not
-     * checked at all - its reference outlives its target by declaration.
+     * checked at all - its reference outlives its target by declaration. Public for a targeted write of
+     * answers a person typed, which applies no check of its own - a prompted transition (#8978).
      *
      * @param stored the row as stored before this write, {@code null} for a create
      */
-    private void requireReferencesExist(${name}Entity entity, ${name}Entity stored) {
+    public void requireReferencesExist(${name}Entity entity, ${name}Entity stored) {
 #if($hierarchyProperty)
         // A parent this write gives the row gains a child, which a leaf that leafOnly relations - of
         // this model or another - reference must not (dirigible #7826). Asked FIRST, so the parent is
@@ -3086,8 +3390,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
 #foreach($property in $properties)
 #if($property.targetEntityClass)
+#set($refusalField = '"' + $property.name + '", "' + $property.name + '", null')
+#if($property.refusalFieldArgsJava)#set($refusalField = $property.refusalFieldArgsJava)#end
         if (stored == null || !java.util.Objects.equals(stored.${property.name}, entity.${property.name})) {
-            requireReferenceExists("${property.name}", "${property.targetEntityClass}", entity.${property.name});
+            requireReferenceExists(${catalogJava}, ${refusalField}, "${property.targetEntityClass}", entity.${property.name});
 #if($property.widgetLeafOnly && $property.leafOnlyRepositoryClass && $property.widgetHierarchyProperty)
             // leafOnly (#7826): counted under the share lock the check above took on the referenced
             // ${property.relationshipEntityName}, so a child being given to it either committed first and is
@@ -3152,7 +3458,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         refusals.put("${uniqueConstraint.nameJavaLiteral}",
                 () -> org.eclipse.dirigible.sdk.db.CheckMessages.refusal("${uniqueConstraint.messageCatalogKeyJavaLiteral}", "${uniqueConstraint.messageJavaLiteral}"));
 #else
-        refusals.put("${uniqueConstraint.nameJavaLiteral}", () -> new org.eclipse.dirigible.sdk.db.ValidationException("${uniqueConstraint.messageJavaLiteral}"));
+        refusals.put("${uniqueConstraint.nameJavaLiteral}", () -> org.eclipse.dirigible.sdk.db.CheckMessages.refusal(null, "${uniqueConstraint.messageJavaLiteral}"));
 #end
 #end
 #end
@@ -3363,7 +3669,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
                 && !new ${guard.repositoryClass}()
                         .findAll(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().eq("${guard.fkProperty}", id))
                         .isEmpty()) {
-            throw new ValidationException("${guard.messageJavaLiteral}");
+            throw org.eclipse.dirigible.sdk.db.CheckMessages.fieldRefusal("${guard.property}", ${guard.messageArgsJava});
         }
 #end
     }
@@ -3618,8 +3924,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
     // as on the controllers: periods are declared as they are needed.
     private void requirePeriodOpen(${periodLock.dateJavaClass} date) {
         if (isPeriodClosed(date)) {
-            throw new ValidationException(
-                    "The ${periodLock.entity} covering this date is closed - book the correction in an open period");
+            throw org.eclipse.dirigible.sdk.db.RecordRefusals.periodClosed(${catalogJava}, #lockRefusalLabel($periodLock));
         }
     }
 
@@ -3696,9 +4001,17 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
                                                                                                                          .ne("${pkPropertyName}", entity.${pkPropertyName}));
         if (!overlapping.isEmpty()) {
             ${name}Entity other = overlapping.get(0);
-            throw new org.eclipse.dirigible.sdk.db.DuplicateKeyException(new org.eclipse.dirigible.sdk.db.ValidationException("The ${name} from "
-                    + start + " to " + end + " overlaps ${name} " + other.${pkPropertyName} + " (" + other.${periodStartProperty} + " to "
-                    + other.${periodEndProperty} + ") - a date can fall in only one ${name}", null, null, "${periodStartProperty}"));
+## The row already holding the window is named as a dropdown names it - by its Name - and by its id
+## when the register has none.
+#set($periodRow = "other.${pkPropertyName}")
+#foreach($property in $properties)
+#if($property.name.equalsIgnoreCase("Name") && !$property.dataPrimaryKey)
+#set($periodRow = "other.${property.name} == null ? other.${pkPropertyName} : other.${property.name}")
+#end
+#end
+            throw new org.eclipse.dirigible.sdk.db.DuplicateKeyException(org.eclipse.dirigible.sdk.db.RecordRefusals.periodOverlap(${catalogJava},
+                    ${entityRefusalLabelJava}, "${periodStartProperty}", start, end, ${periodRow}, other.${periodStartProperty},
+                    other.${periodEndProperty}));
         }
     }
 

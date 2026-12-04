@@ -55,4 +55,32 @@ public class ${name}Entity {
     public java.util.List<String> ${column.name};
 
 #end
+## A property whose VALUE is withheld from callers outside its roles (the modeler's roleRead, the
+## intent's `visibleTo:` allow-list): the rule every surface handing out this entity's values asks.
+#set($hasWithheldReads = false)
+#foreach($property in $properties)
+#if($property.roleRead)
+#set($hasWithheldReads = true)
+#end
+#end
+#if($hasWithheldReads)
+    /**
+     * Whether the value of a role-scoped property is withheld from the caller - who holds none of the
+     * property's read roles. The one rule the REST controller's responses and filters and an export's
+     * file apply.
+     *
+     * @param property the property name
+     * @return whether the caller may not read the property's value
+     */
+    public static boolean isWithheldFromCaller(String property) {
+        return switch (property) {
+#foreach($property in $properties)
+#if($property.roleRead)
+            case "${property.name}" -> !(#foreach($role in $property.roleRead.split(","))#if($foreach.index > 0) || #{end}org.eclipse.dirigible.sdk.security.User.isInRole("${role.trim()}")#end);
+#end
+#end
+            default -> false;
+        };
+    }
+#end
 }

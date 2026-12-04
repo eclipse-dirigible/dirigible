@@ -120,7 +120,7 @@ document.addEventListener('alpine:init', () => {
 
     get pageTitle() {
       const trail = this.breadcrumbTrail;
-      return trail.length ? trail[trail.length - 1].label : (window.T ? T('application-core:shell.nav.home', 'Home') : 'Home');
+      return trail.length ? trail[trail.length - 1].label : T('application-core:shell.nav.home', 'Home');
     },
 
     get isDashboard() {
@@ -134,34 +134,47 @@ document.addEventListener('alpine:init', () => {
       // The dashboard names itself like every other page: the home icon ahead of it is the route,
       // this crumb is the label - the page itself carries no heading of its own.
       if (this.isDashboard) {
-        return [{ label: window.T ? T('application-core:shell.nav.dashboard', 'Dashboard') : 'Dashboard', route: null }];
+        return [{ label: T('application-core:shell.nav.dashboard', 'Dashboard'), route: null }];
       }
       const segments = this.currentPath.split('/').filter(Boolean);
       const top = segments[0];
       const crumbs = [];
 
-      const SHELL = { inbox: 'Inbox', documents: 'Documents', settings: 'Settings', reports: 'Reports' };
+      // Named through the same keys as their sidebar entries (#8950).
+      const SHELL = {
+        inbox: ['application-core:shell.nav.inbox', 'Inbox'],
+        documents: ['application-core:shell.nav.documents', 'Documents'],
+        settings: ['application-core:shell.nav.settings', 'Settings'],
+        reports: ['application-core:shell.nav.reports', 'Reports'],
+      };
       if (SHELL[top]) {
+        const [key, fallback] = SHELL[top];
         const selectedReport = top === 'reports' && this.$store.reports && this.$store.reports.selected;
-        crumbs.push({ label: SHELL[top], route: selectedReport ? '/' + top : null });
+        crumbs.push({ label: window.T ? T(key, fallback) : fallback, route: selectedReport ? '/' + top : null });
         if (selectedReport) crumbs.push({ label: this.$store.reports.displayLabel(this.$store.reports.selected), route: null });
         return crumbs;
       }
 
       const navKeys = window.__harmoniaNavKeys || {};
-      const entityLabel = (entity) => window.T ? T(navKeys[entity], this.navLabel(this.navLabels[entity] || entity)) : this.navLabel(this.navLabels[entity] || entity);
-      const actionLabel = (last) => last === 'create' ? (window.T ? T('application-core:shell.nav.create', 'Create') : 'Create')
-              : last === 'edit' ? (window.T ? T('application-core:shell.nav.edit', 'Edit') : 'Edit')
-              : last === 'preview' ? (window.T ? T('application-core:shell.nav.preview', 'Preview') : 'Preview')
+      const entityLabel = (entity) => T(navKeys[entity], this.navLabel(this.navLabels[entity] || entity));
+      const actionLabel = (last) => last === 'create' ? T('application-core:shell.nav.create', 'Create')
+              : last === 'edit' ? T('application-core:shell.nav.edit', 'Edit')
+              : last === 'preview' ? T('application-core:shell.nav.preview', 'Preview')
               : this.navLabel(last);
 
       // The personal surface: /my/<Entity> (or /my/<Entity>/list beside a personal calendar) is the
       // browse page, named as its sidebar entry is ("My Invoices") - there is no page at /my, so "My"
-      // is no crumb of its own - and /create and /:id/edit add the action after it (#7390).
-      if (top === 'my' && segments.length > 1) {
+      // is no crumb of its own - and /create and /:id/edit add the action after it (#7390). The phrase
+      // is the sidebar's catalog one, a language may word it otherwise than "My <label>" (#8940).
+      // The partner surface is read the same way: /partner/<Entity> is the partner's own list, titled
+      // "My <label>" as that page is, and there is no page at /partner either.
+      if ((top === 'my' || top === 'partner') && segments.length > 1) {
         const entity = segments[1];
         const isBrowse = segments.length === 2 || (segments.length === 3 && segments[2] === 'list');
-        crumbs.push({ label: 'My ' + entityLabel(entity), route: isBrowse ? null : '/my/' + entity });
+        const label = window.T
+                ? T('application-core:generated.defaults.myEntity', 'My {{name}}', { name: entityLabel(entity) })
+                : 'My ' + entityLabel(entity);
+        crumbs.push({ label, route: isBrowse ? null : '/' + top + '/' + entity });
         if (!isBrowse) crumbs.push({ label: actionLabel(segments[segments.length - 1]), route: null });
         return crumbs;
       }
@@ -171,8 +184,6 @@ document.addEventListener('alpine:init', () => {
       // the table, not on a page of its own - so it is one crumb, the list's. Only the routes that
       // really are their own page (/create, /:id/edit, /:id/preview) add a second one; without this
       // the id fell through to the action branch and the trail read "Expenses > 4".
-      // Held to a KNOWN entity: /partner/<Entity> is two segments as well, and its second one is the
-      // entity, which still earns its own crumb.
       const knownEntity = Object.prototype.hasOwnProperty.call(this.navLabels, top);
       const isRecordOnList =
               knownEntity && segments.length === 2 && segments[1] !== 'create' && segments[1] !== 'list';

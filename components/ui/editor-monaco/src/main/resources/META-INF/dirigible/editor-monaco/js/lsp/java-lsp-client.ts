@@ -101,6 +101,13 @@ export async function connect(resourcePath: string): Promise<void> {
                 + `?workspace=${encodeURIComponent(workspace)}`;
 
     const ws = new WebSocket(wsUrl);
+    // The server closes the session with a reason when it does not serve it (a workspace that is not
+    // the caller's, no room for another language server) or when the language server fails or stops.
+    ws.addEventListener('close', (event: CloseEvent) => {
+        if (event.code !== 1000 && event.reason) {
+            (window as any).javaLspUnavailable?.(event.reason);
+        }
+    });
     await new Promise<void>((resolve, reject) => {
         ws.onopen  = () => resolve();
         ws.onerror = () => reject(new Error(`[java-lsp] WebSocket connect failed: ${wsUrl}`));

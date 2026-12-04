@@ -72,7 +72,7 @@ window.MonitoringOps = (() => {
      */
     processName: (instance) => {
       const name = instance.processDefinitionName || instance.processDefinitionKey || '';
-      return window.T ? T(instance.processDefinitionNameKey, name) : name;
+      return T(instance.processDefinitionNameKey, name);
     },
 
     /** What the engine records: { historyLevel } - 'none' means completed instances leave no trace. */

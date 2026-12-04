@@ -137,7 +137,7 @@ document.addEventListener('alpine:init', () => {
     },
     printList() {
       this.printRows(this.items, this.columns, (r, c) => this.exportCell(r, c),
-        window.T ? window.T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') : '${menuLabel}');
+        T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}'));
     },
 
     newEntity() { this.navigate('/partner/${name}/create'); },

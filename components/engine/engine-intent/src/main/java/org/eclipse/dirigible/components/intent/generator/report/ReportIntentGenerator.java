@@ -31,6 +31,7 @@ import org.eclipse.dirigible.components.intent.generator.IntentGenerationContext
 import org.eclipse.dirigible.components.intent.generator.StatementSupport;
 import org.eclipse.dirigible.components.intent.generator.edm.CrossModelSupport;
 import org.eclipse.dirigible.components.intent.generator.edm.EdmIntentGenerator;
+import org.eclipse.dirigible.components.intent.generator.DashboardPlacement;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
 import org.eclipse.dirigible.components.intent.generator.PermissionSupport;
 import org.eclipse.dirigible.components.intent.generator.NotifySupport;
@@ -341,19 +342,16 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("name", name);
         entry.put("label", document.get("label"));
-        for (String key : List.of("description", "dashboard", "chart", "tId", "descriptionTId", "period")) {
+        for (String key : List.of("description", "chart", "tId", "descriptionTId", "period")) {
             if (document.containsKey(key)) {
                 entry.put(key, document.get(key));
             }
         }
-        List<Map<String, Object>> columns = columnsOf(document);
-        // The dashboard sizes a report's tile by how many columns it shows; a single integer is all
-        // it needs, so only a widget report carries the column list itself (a list widget shows the
-        // report's selected ones) rather than copying it into every page of the shell.
-        entry.put("columnCount", columns.size());
+        // Only a KPI tile reads the columns (a list widget shows the report's selected ones), so a
+        // report without a widget does not carry them into every page of the shell.
         if (document.containsKey("widget")) {
             entry.put("widget", document.get("widget"));
-            entry.put("columns", columns);
+            entry.put("columns", columnsOf(document));
         }
         // A list tile links each row to the records it counts (#8374).
         if (document.containsKey("drill")) {
@@ -588,9 +586,6 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             // Externalize the description as its own catalog key so it localizes alongside the label.
             document.put("descriptionTId", tId + "Description");
         }
-        // dashboard: false excludes the report's tile from the home dashboard (it still shows in the
-        // sidebar). Carried on the .report; the Harmonia reports store reads it.
-        document.put("dashboard", report.isDashboardExcluded() ? Boolean.FALSE : Boolean.TRUE);
         // chart: bar (or line/pie/...) makes the report page render the aggregated rows as that chart
         // type instead of a table (the grouping dimension labels the axis, one dataset per measure).
         if (report.getChart() != null && !report.getChart()
@@ -3042,6 +3037,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         widget.put("tId", translationId("widget" + report.getName()));
         widget.put("icon", intent.getIcon() != null && !intent.getIcon()
                                                               .isBlank() ? intent.getIcon() : "gauge");
+        DashboardPlacement.put(widget, intent.getOrder(), intent.getSize(), intent.getSection());
         if ("value".equals(kind)) {
             Map<String, Object> measureColumn = measureColumns.get(expressionKey(intent.getValue()));
             if (measureColumn == null) {
@@ -3782,11 +3778,39 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         expressions.add(report.getDebit());
         expressions.add(report.getCredit());
         expressions.add(report.getAccount());
+        for (RestrictedField restricted : restrictedFields(model, source, expressions)) {
+            warnRestrictedColumn(context, report, restricted.entity()
+                                                            .getName(),
+                    restricted.field());
+        }
+    }
+
+    /**
+     * A {@code visibleTo:} field an expression reads.
+     *
+     * @param entity the entity that declares, and restricts, the field
+     * @param field the field
+     */
+    public record RestrictedField(EntityIntent entity, FieldIntent field) {
+    }
+
+    /**
+     * The {@code visibleTo:} fields the expressions read off a source entity: its own fields, and the
+     * fields of a same-model entity one {@code relation.field} hop away. A token is matched as a whole
+     * word, so {@code supplier.name} reads the supplier's name and not the source's own.
+     *
+     * @param model the intent
+     * @param source the entity the expressions are rooted at
+     * @param expressions the expressions; null entries are skipped
+     * @return the restricted fields read, own fields first, without repeats
+     */
+    public static List<RestrictedField> restrictedFields(IntentModel model, EntityIntent source, List<String> expressions) {
+        List<RestrictedField> restricted = new ArrayList<>();
         for (FieldIntent field : source.getFields()) {
             if (!field.getVisibleTo()
                       .isEmpty()
                     && mentions(expressions, field.getName())) {
-                warnRestrictedColumn(context, report, source.getName(), field);
+                restricted.add(new RestrictedField(source, field));
             }
         }
         for (RelationIntent relation : source.getRelations()) {
@@ -3798,10 +3822,11 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 if (!field.getVisibleTo()
                           .isEmpty()
                         && mentions(expressions, relation.getName() + "." + field.getName())) {
-                    warnRestrictedColumn(context, report, target.getName(), field);
+                    restricted.add(new RestrictedField(target, field));
                 }
             }
         }
+        return restricted;
     }
 
     /** The report re-exposes one restricted field - say which, and to whom the entity restricts it. */
@@ -4077,7 +4102,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         security.put("generateDefaultRoles", authoredRead != null ? "false" : "true");
         String project = context.getProjectName();
         String prefix = project == null || project.isEmpty() ? IntentNaming.baseName(context) : project;
-        security.put("roleRead", gates.readGate(reportName, prefix + ".Report." + reportName + "ReadOnly"));
+        security.put("roleRead", gates.reportReadGate(prefix, reportName));
         return security;
     }
 

@@ -2,6 +2,7 @@ package gen.events.${javaGenFolderName};
 
 import org.eclipse.dirigible.components.data.store.java.repository.Criteria;
 import org.eclipse.dirigible.sdk.component.Component;
+import org.eclipse.dirigible.sdk.db.TargetDeleteRule;
 import org.eclipse.dirigible.sdk.log.Logger;
 import org.eclipse.dirigible.sdk.log.Logging;
 import org.eclipse.dirigible.sdk.messaging.ListenerKind;
@@ -11,7 +12,7 @@ import org.eclipse.dirigible.sdk.utils.Json;
 /**
  * Declared reopen of the create-from ${name} (intent `sourceStatusOnRetire:`): when the ${toEntity}
  * generated from a ${fromEntity} is RETIRED - its ${retiredStatusProperty} reaches a status the seeds
- * classify `stage: cancelled` or `stage: void` - the ${fromEntity} is returned to status
+ * classify `stage: cancelled` or `stage: void` - or is DELETED, the ${fromEntity} is returned to status
  * ${reopenStatusValue}, where it stood before that ${toEntity} existed.
  *
  * Generated from the intent generates block's `sourceStatusOnRetire:` (issue #6868) - do not edit; it
@@ -41,10 +42,14 @@ import org.eclipse.dirigible.sdk.utils.Json;
  *   riding that write into the outbox - so the flip and its announcement commit together and
  *   ${className}GenerateOnEvent cannot miss the moment that frees it. The reissue itself is then the
  *   ORDINARY path: the trigger re-fires, the guard steps over the retired document, and the
- *   replacement is minted. The retired ${toEntity} is kept, never edited and never re-pointed.
+ *   replacement is minted. The retired ${toEntity} is kept, never edited and never re-pointed;
+ * - a deleted ${toEntity} is gone as surely as a retired one (issue #8977): its repository asks this
+ *   delete rule inside the delete's own unit of work, so the ${fromEntity} is returned by the same rule,
+ *   with the delete or not at all. Deleted, a ${toEntity} used to leave its ${fromEntity} standing at
+ *   ${sourceStatusValue} with nothing behind it, and the create-from's guard refused every later run.
  */
 @Component("${javaGenFolderName}_${className}GenerateReopen")
-public class ${className}GenerateReopen implements MessageHandler {
+public class ${className}GenerateReopen implements MessageHandler, TargetDeleteRule {
 
     private static final Logger LOG = Logging.getLogger("gen.events.${javaGenFolderName}.${className}GenerateReopen");
 
@@ -75,6 +80,21 @@ public class ${className}GenerateReopen implements MessageHandler {
         if (target.${backRefProperty} == null) {
             return; // this row back-references no ${fromEntity}, so there is nothing to return
         }
+        if (reopen(target)) {
+            LOG.info("Generate ${name}: ${toEntity} [{}] was retired - ${fromEntity} [{}] returned to status ${reopenStatusValue}",
+                    target.${toPk}, target.${backRefProperty});
+        }
+    }
+
+    /**
+     * Returns the ${fromEntity} of a ${toEntity} that is LEAVING - retired, or being deleted - while it
+     * still stands where this create-from's completion hook left it and no other ${toEntity} of it still
+     * counts.
+     *
+     * @param target the ${toEntity} that no longer counts
+     * @return whether the ${fromEntity} was returned
+     */
+    private static boolean reopen(gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Entity target) {
         gen.${fromGenFolder}.data.${fromJavaPerspective}.${fromEntity}Repository sourceRepository =
                 new gen.${fromGenFolder}.data.${fromJavaPerspective}.${fromEntity}Repository();
         gen.${fromGenFolder}.data.${fromJavaPerspective}.${fromEntity}Entity source =
@@ -84,27 +104,57 @@ public class ${className}GenerateReopen implements MessageHandler {
             // The ${fromEntity} is not standing where this create-from's completion hook left it: it was
             // already returned, or it has moved on down its own lifecycle and the reissue is no longer
             // this rule's to decide.
-            return;
+            return false;
         }
         // Is the slot actually free? The create-from's own at-most-once guard, asked from this end and
-        // over the SAME retiring classification: if any ${toEntity} of this ${fromEntity} still counts,
-        // a creation would hand that one back rather than mint a replacement, so returning the
+        // over the SAME retiring classification: if any OTHER ${toEntity} of this ${fromEntity} still
+        // counts, a creation would hand that one back rather than mint a replacement, so returning the
         // ${fromEntity} would leave it re-opened with a live ${toEntity} against it. That is precisely
         // what a REDELIVERED retirement looks like once the replacement exists - and delivery is
-        // at-least-once.
+        // at-least-once. The leaving ${toEntity} itself is not asked: a deleted one may still be live.
         for (gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Entity candidate :
                 new gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Repository().findAll(
                         Criteria.create()
                                 .eq("${backRefProperty}", target.${backRefProperty}))) {
-            if (candidate.${retiredStatusProperty} == null || !(${retiredStatusCondition})) {
-                return;
+            if (!target.${toPk}.equals(candidate.${toPk})
+                    && (candidate.${retiredStatusProperty} == null || !(${retiredStatusCondition}))) {
+                return false;
             }
         }
         sourceRepository.updateAuthored(target.${backRefProperty},
                 java.util.Map.of("${sourceStatusProperty}", ${reopenStatusValue}),
                 "${fromProjectName}-${fromPerspective}-${fromEntity}-transitioned");
-        LOG.info("Generate ${name}: ${toEntity} [{}] was retired - ${fromEntity} [{}] returned to status ${reopenStatusValue}",
-                target.${toPk}, target.${backRefProperty});
+        return true;
+    }
+
+    /** A delete is never refused here, only followed - see {@link #release(String, Object)}. */
+    @Override
+    public int countRestricting(String targetEntity, Object targetId) {
+        return 0;
+    }
+
+    /**
+     * Returns the ${fromEntity} of a ${toEntity} being deleted, in the delete's own unit of work (issue
+     * #8977): a draft deleted is the document that never existed, so its ${fromEntity} stands where it
+     * stood before - as a retirement returns it.
+     */
+    @Override
+    public void release(String targetEntity, Object targetId) {
+        if (!gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Entity.class.getName()
+                                                                                  .equals(targetEntity)) {
+            return;
+        }
+        gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Entity target =
+                new gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Repository().findById(targetId);
+        if (target != null && target.${backRefProperty} != null && reopen(target)) {
+            LOG.info("Generate ${name}: ${toEntity} [{}] was deleted - ${fromEntity} [{}] returned to status ${reopenStatusValue}",
+                    target.${toPk}, target.${backRefProperty});
+        }
+    }
+
+    @Override
+    public String referencingLabel() {
+        return "${fromEntity}";
     }
 
     @Override

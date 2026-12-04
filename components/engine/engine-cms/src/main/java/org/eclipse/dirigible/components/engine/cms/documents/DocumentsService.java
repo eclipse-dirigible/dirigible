@@ -16,10 +16,12 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.cms.CmisDocument;
 import org.eclipse.dirigible.components.engine.cms.CmisFolder;
 import org.eclipse.dirigible.components.engine.cms.CmisObject;
 import org.eclipse.dirigible.components.engine.cms.ObjectType;
+import org.eclipse.dirigible.components.engine.cms.access.CmsAccessService;
 import org.eclipse.dirigible.components.engine.cms.service.CmsService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,9 +36,12 @@ import jakarta.servlet.http.HttpServletRequest;
  * delete.
  * <p>
  * Every path is a CMS path (tenant-resolved downstream by the CMIS session), and every operation is
- * gated by {@link DocumentAccessEvaluator}. Two folders are never exposed here: {@code __internal},
- * which holds the CMS's own bookkeeping, and {@code __EXPORTS}, which holds database export dumps
- * and is readable only by the roles entitled to produce one.
+ * gated by {@link DocumentAccessEvaluator} - on the path it names AND on everything under it that
+ * it reads or changes: an archive leaves out what the caller may not list, a delete refuses a tree
+ * holding anything the caller may not write, and a rename carries the access grants of the whole
+ * subtree to its new path. Two folders are never exposed here: {@code __internal}, which holds the
+ * CMS's own bookkeeping, and {@code __EXPORTS}, which holds database export dumps and is readable
+ * only by the roles entitled to produce one.
  */
 @Component
 public class DocumentsService {
@@ -51,21 +56,23 @@ public class DocumentsService {
 
     private final CmsService cmsService;
     private final DocumentAccessEvaluator accessEvaluator;
+    private final CmsAccessService accessService;
     private final ContentTypeResolver contentTypeResolver;
     private final List<DocumentWriteGuard> writeGuards;
 
     @Autowired
-    DocumentsService(CmsService cmsService, DocumentAccessEvaluator accessEvaluator, ContentTypeResolver contentTypeResolver,
-            ObjectProvider<DocumentWriteGuard> writeGuards) {
+    DocumentsService(CmsService cmsService, DocumentAccessEvaluator accessEvaluator, CmsAccessService accessService,
+            ContentTypeResolver contentTypeResolver, ObjectProvider<DocumentWriteGuard> writeGuards) {
         // An assembly without a guard is fine - a plain List would fail the context start
-        this(cmsService, accessEvaluator, contentTypeResolver, writeGuards.orderedStream()
-                                                                          .toList());
+        this(cmsService, accessEvaluator, accessService, contentTypeResolver, writeGuards.orderedStream()
+                                                                                         .toList());
     }
 
-    DocumentsService(CmsService cmsService, DocumentAccessEvaluator accessEvaluator, ContentTypeResolver contentTypeResolver,
-            List<DocumentWriteGuard> writeGuards) {
+    DocumentsService(CmsService cmsService, DocumentAccessEvaluator accessEvaluator, CmsAccessService accessService,
+            ContentTypeResolver contentTypeResolver, List<DocumentWriteGuard> writeGuards) {
         this.cmsService = cmsService;
         this.accessEvaluator = accessEvaluator;
+        this.accessService = accessService;
         this.contentTypeResolver = contentTypeResolver;
         this.writeGuards = List.copyOf(writeGuards);
     }
@@ -91,13 +98,10 @@ public class DocumentsService {
         List<ChildDto> children = new ArrayList<>();
         for (CmisObject child : folder.getChildren()) {
             String childPath = childPath(folderPath, child.getName());
-            if (isHidden(childPath) || !isExportsAccessible(childPath, request)) {
+            if (!isVisible(childPath, request)) {
                 continue;
             }
             DocumentAccessEvaluator.AccessFlags flags = accessEvaluator.flags(childPath, request);
-            if (!flags.readable()) {
-                continue;
-            }
             children.add(new ChildDto(child.getName(), child.getType()
                                                             .getId(),
                     child.getId(), childPath, flags.readOnly(), true));
@@ -149,15 +153,19 @@ public class DocumentsService {
         requireCleanName(name);
         CmisFolder folder = folderOrRoot(folderPath);
         assertWritable(folder.getPath(), request);
+        // A grant on the document itself decides whether it may be replaced, not only its folder's
+        assertWritable(childPath(folder.getPath(), name), request);
         assertChangeable(childPath(folder.getPath(), name));
         String resolvedType = contentTypeResolver.beforeUpload(name, contentType);
         CmisDocument existing = cmsService.getChildDocumentByName(folder, name);
         if (existing != null) {
             if (!overwrite) {
-                throw new DocumentConflictException(childPath(folder.getPath(), name));
+                throw Refusal.conflict("application-core:refusals.cms.documentExists",
+                        "A document named {name} already exists in this folder.", "name", name);
             }
             cmsService.updateDocument(folder, existing, resolvedType, size, content);
         } else {
+            assertNameFree(folder, name);
             cmsService.createDocument(folder, name, resolvedType, size, content);
         }
         return childPath(folder.getPath(), name);
@@ -178,12 +186,15 @@ public class DocumentsService {
         CmisFolder parent = folderOrRoot(parentPath);
         assertWritable(parent.getPath(), request);
         assertNotHidden(childPath(parent.getPath(), name));
+        assertNameFree(parent, name);
         CmisFolder created = cmsService.createFolder(parent, name);
         return new FolderDto(created.getName(), created.getId(), created.getPath(), parent.getId(), List.of());
     }
 
     /**
-     * Renames a document or folder.
+     * Renames a document or folder. The access grants on it and on everything under it move with it, in
+     * the same operation - otherwise they would stay behind on the old paths and the renamed subtree
+     * would be open to everybody.
      *
      * @param path the object's path
      * @param name the new name
@@ -195,13 +206,18 @@ public class DocumentsService {
         requireCleanName(name);
         assertNotHidden(path);
         assertWritable(path, request);
-        CmisObject object = cmsService.getObjectByPath(path);
         String canonical = canonicalPath(path);
+        assertNotRoot(canonical);
+        CmisObject object = cmsService.getObjectByPath(path);
         assertChangeable(object, canonical);
+        String renamed = childPath(parentPath(canonical), name);
         if (!isFolder(object)) {
-            assertChangeable(childPath(parentPath(canonical), name));
+            assertChangeable(renamed);
         }
-        object.rename(name);
+        if (!name.equals(object.getName())) {
+            assertNameFree(folderOrRoot(parentPath(canonical)), name);
+        }
+        accessService.relocate(canonical, renamed, request == null ? null : request.getRemoteUser(), () -> object.rename(name));
     }
 
     /**
@@ -217,8 +233,13 @@ public class DocumentsService {
             requireCleanPath(path);
             assertNotHidden(path);
             assertWritable(path, request);
+            String canonical = canonicalPath(path);
+            assertNotRoot(canonical);
             CmisObject object = cmsService.getObjectByPath(path);
-            assertChangeable(object, canonicalPath(path));
+            assertChangeable(object, canonical);
+            if (isFolder(object)) {
+                assertTreeWritable((CmisFolder) object, canonical, request);
+            }
             if (isFolder(object) && forceDelete) {
                 deleteTree((CmisFolder) object);
             } else {
@@ -294,16 +315,27 @@ public class DocumentsService {
      * @return the same path
      */
     static String requireCleanPath(String path) {
-        if (path == null) {
-            return null;
-        }
-        for (int index = 0; index < path.length(); index++) {
-            char character = path.charAt(index);
-            if (character == '\n' || character == '\r' || character == '\0' || Character.isISOControl(character)) {
-                throw new DocumentInvalidPathException();
-            }
+        if (path != null && hasControlCharacter(path)) {
+            throw invalidPath();
         }
         return path;
+    }
+
+    private static boolean hasControlCharacter(String value) {
+        for (int index = 0; index < value.length(); index++) {
+            char character = value.charAt(index);
+            if (character == '\n' || character == '\r' || character == '\0' || Character.isISOControl(character)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The refusal of a path no document or folder can have; it deliberately does not echo the value.
+     */
+    private static Refusal invalidPath() {
+        return Refusal.badRequest("application-core:refusals.cms.pathInvalid", "The path is not valid.");
     }
 
     /**
@@ -314,9 +346,17 @@ public class DocumentsService {
      * @return the same name
      */
     static String requireCleanName(String name) {
-        requireCleanPath(name);
-        if (name == null || name.isBlank() || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0 || ".".equals(name) || "..".equals(name)) {
-            throw new DocumentInvalidPathException();
+        if (name == null || name.isBlank()) {
+            throw Refusal.badRequest("application-core:refusals.cms.nameRequired", "Enter a name.")
+                         .about("name");
+        }
+        if (name.indexOf('/') >= 0 || name.indexOf('\\') >= 0) {
+            throw Refusal.badRequest("application-core:refusals.cms.nameHasSeparator", "A name cannot contain / or \\.")
+                         .about("name");
+        }
+        if (".".equals(name) || "..".equals(name) || hasControlCharacter(name)) {
+            throw Refusal.badRequest("application-core:refusals.cms.nameNotAllowed", "This name cannot be used. Choose another one.")
+                         .about("name");
         }
         return name;
     }
@@ -337,12 +377,24 @@ public class DocumentsService {
                 continue;
             }
             if ("..".equals(segment)) {
-                throw new DocumentInvalidPathException();
+                throw invalidPath();
             }
             canonical.append('/')
                      .append(segment);
         }
         return canonical.isEmpty() ? "/" : canonical.toString();
+    }
+
+    /**
+     * Whether the caller may see the path at all - the one rule both the listing of a folder and its
+     * archive apply to each child, so an archive never holds what browsing the folder does not show.
+     *
+     * @param path the CMS path
+     * @param request the current request, null outside one
+     * @return true when the path is listed to the caller
+     */
+    boolean isVisible(String path, HttpServletRequest request) {
+        return !isHidden(path) && isExportsAccessible(path, request) && accessEvaluator.isReadable(path, request);
     }
 
     /** Whether the path is one the Documents surface never exposes. */
@@ -383,13 +435,47 @@ public class DocumentsService {
         }
     }
 
+    /**
+     * Refuses a delete of a folder holding anything, at any depth, the caller may not write: deleting
+     * the folder deletes all of it, and a grant on a descendant must not be bypassed through its
+     * ancestor.
+     */
+    private void assertTreeWritable(CmisFolder folder, String path, HttpServletRequest request) throws IOException {
+        for (CmisObject child : folder.getChildren()) {
+            String childPath = childPath(path, child.getName());
+            assertWritable(childPath, request);
+            if (isFolder(child)) {
+                assertTreeWritable((CmisFolder) child, childPath, request);
+            }
+        }
+    }
+
     /** Refuses a change a {@link DocumentWriteGuard} protects the document at the path from. */
     private void assertChangeable(String path) {
         for (DocumentWriteGuard guard : writeGuards) {
-            Optional<String> refusal = guard.refusal(path);
+            Optional<Refusal> refusal = guard.refuse(path);
             if (refusal.isPresent()) {
-                throw new DocumentConflictException(path, refusal.get());
+                throw refusal.get();
             }
+        }
+    }
+
+    /** Refuses to rename or delete the root folder, which holds everything else. */
+    private static void assertNotRoot(String canonicalPath) {
+        if ("/".equals(canonicalPath)) {
+            throw Refusal.conflict("application-core:refusals.cms.rootUnchangeable", "The root folder cannot be renamed or deleted.");
+        }
+    }
+
+    /** Refuses a name a document or folder in the folder already has. */
+    private void assertNameFree(CmisFolder folder, String name) throws IOException {
+        boolean taken = folder.getChildren()
+                              .stream()
+                              .anyMatch(child -> name.equals(child.getName()));
+        if (taken) {
+            throw Refusal.conflict("application-core:refusals.cms.nameTaken", "An item named {name} already exists in this folder.", "name",
+                    name)
+                         .about("name");
         }
     }
 

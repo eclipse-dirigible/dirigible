@@ -85,6 +85,47 @@ class EdmIntentGeneratorTest {
     }
 
     /**
+     * An {@code identity:} field is stored trimmed and lower-cased - the form the login is compared in
+     * - through the repository's normalize, so its plain unique key refuses the same address typed in
+     * another case. A transform that leaves another form is refused.
+     */
+    @Test
+    void anIdentityIsStoredTrimmedAndLowerCased() {
+        String yaml = """
+                name: staff
+                entities:
+                  - name: Employee
+                    identity: email
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: email, type: string, length: 100, unique: true }
+                      - { name: code, type: string, length: 10, unique: true }
+                  - name: Contact
+                    identity: email
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: email, type: string, length: 100 }
+                """;
+        List<Map<String, Object>> entities = entities(EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml), "staff"));
+        Map<String, Object> email = propertyByName(entityByName(entities, "Employee"), "Email");
+        assertEquals("true", email.get("dataUnique"));
+        assertNull(email.get("dataUniqueIgnoreCase"));
+        assertEquals("true", email.get("normalizeTrim"));
+        assertEquals("lower", email.get("normalizeCase"));
+        assertNull(propertyByName(entityByName(entities, "Employee"), "Code").get("normalizeCase"));
+        assertEquals("lower", propertyByName(entityByName(entities, "Contact"), "Email").get("normalizeCase"));
+
+        IntentValidationException upper = assertThrows(IntentValidationException.class,
+                () -> IntentParser.parse(yaml.replace("{ name: email, type: string, length: 100 }",
+                        "{ name: email, type: string, length: 100, normalize: upper }")));
+        assertTrue(upper.getIssues()
+                        .contains("entity [Contact] identity [email] is stored trimmed and lower-cased to match the login"
+                                + " - its normalize may not list upper or strip"),
+                upper.getIssues()
+                     .toString());
+    }
+
+    /**
      * {@code unique: { ignoreCase: true }} (#8095) keeps the column's UNIQUE and adds the marker the
      * repository's case-insensitive check is generated from; {@code unique: true} is the same key
      * without it, and the object form is refused on a field with no letter case.
@@ -1490,14 +1531,14 @@ class EdmIntentGeneratorTest {
     }
 
     /**
-     * A settlement matches invoices by columns of the PAYMENT row, so a corrected match value (the
-     * payment re-filed under another Customer) moves the whole allocation between counterparties. The
-     * payment must track those columns as grouping keys - the DAO's "-rekeyed" publish is the only
-     * signal the settlement's re-key handler ever gets.
+     * A settlement pairs a payment and an invoice by their match columns, so a corrected match value on
+     * EITHER side (the payment, or the invoice, re-filed under another Customer) moves the allocation
+     * between counterparties. Both must track those columns as grouping keys - the DAO's "-rekeyed"
+     * publish is the only signal that side's re-key handler ever gets (#6864, #8964).
      */
     @Test
     @SuppressWarnings("unchecked")
-    void aSettlementsMatchColumnsAreThePaymentsGroupingKeys() {
+    void aSettlementsMatchColumnsAreGroupingKeysOfBothSides() {
         String yaml = """
                 name: settle
                 entities:
@@ -1537,9 +1578,11 @@ class EdmIntentGeneratorTest {
         assertEquals(1, keys.size(), "the payment must track its settlement match column");
         assertEquals("Customer", keys.get(0)
                                      .get("key"));
-        // The invoice side is matched by the RECORD's own column and never moves an allocation by
-        // itself - only the payment's match value re-targets the settlement.
-        assertNull(entityByName(entities(model), "Invoice").get("groupingKeys"));
+        List<Map<String, String>> invoiceKeys = (List<Map<String, String>>) entityByName(entities(model), "Invoice").get("groupingKeys");
+        assertEquals(List.of("Customer"), invoiceKeys.stream()
+                                                     .map(k -> k.get("key"))
+                                                     .toList(),
+                "an invoice re-filed under another customer must be noticed too (#8964)");
     }
 
     /**
@@ -2457,6 +2500,43 @@ class EdmIntentGeneratorTest {
         assertEquals(List.of("Code", "Note", "Shelf", "Warehouse"), duplicate.get("fields"));
         assertEquals(List.of("Code", "Note"), duplicate.get("normalizedFields"));
         assertEquals("Id", duplicate.get("matchProperty"));
+    }
+
+    /**
+     * #7750: a gated {@code duplicate} is no warning - it carries no severity or confirmation code, but
+     * the gate status, the status property it is read from and the {@code among} seed ids the
+     * repository counts.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aGatedDuplicateCarriesItsGateAndAmongInsteadOfAWarningCode() {
+        String yaml = """
+                name: purchases
+                entities:
+                  - name: BillStatus
+                    kind: setting
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string }
+                  - name: Bill
+                    checks:
+                      - { kind: duplicate, fields: [supplierNumber], status: 2, among: [2, 3], message: "Already approved: {match}" }
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: supplierNumber, type: string }
+                    relations:
+                      - { name: Status, kind: manyToOne, to: BillStatus, function: EntityStatus, init: 1 }
+                """;
+        Map<String, Object> model = EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml), "purchases");
+
+        Map<String, Object> duplicate = ((List<Map<String, Object>>) entityByName(entities(model), "Bill").get("checks")).get(0);
+        assertEquals("duplicate", duplicate.get("kind"));
+        assertNull(duplicate.get("severity"));
+        assertNull(duplicate.get("code"));
+        assertEquals("2", duplicate.get("status"));
+        assertEquals("Status", duplicate.get("statusProperty"));
+        assertEquals(List.of("2", "3"), duplicate.get("among"));
+        assertEquals(List.of("SupplierNumber"), duplicate.get("normalizedFields"));
     }
 
     /**
@@ -3575,6 +3655,66 @@ class EdmIntentGeneratorTest {
         assertEquals("09:00", appointment.get("slotOpen"));
         assertEquals("17:00", appointment.get("slotClose"));
         assertEquals("15", appointment.get("slotStep"));
+        assertNull(appointment.get("slotTitleProperty"), "no title and no to-one: the picker keeps <Entity> #<id>");
+    }
+
+    @Test
+    void slotsTitleNamesWhatABookedSlotReadsAs() {
+        // #8936: the picker labelled every booking "Appointment #11". slots.title names a field or a
+        // to-one (whose referenced label the page resolves), like calendar.title; unset, the one
+        // required to-one other than the resource is used, and with two candidates there is no default.
+        String yaml = """
+                name: clinic
+                entities:
+                  - name: Customer
+                    fields:
+                      - { name: id,   type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string, length: 100 }
+                  - name: Employee
+                    fields:
+                      - { name: id,   type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string, length: 100 }
+                  - name: Appointment
+                    view: slots
+                    slots: { start: startsAt, title: Customer }
+                    fields:
+                      - { name: id,       type: integer, primaryKey: true, generated: true }
+                      - { name: startsAt, type: timestamp, required: true }
+                    relations:
+                      - { name: customer, kind: manyToOne, to: Customer, required: true }
+                  - name: Visit
+                    view: slots
+                    slots: { start: startsAt, title: note }
+                    fields:
+                      - { name: id,       type: integer, primaryKey: true, generated: true }
+                      - { name: startsAt, type: timestamp, required: true }
+                      - { name: note,     type: string, length: 100 }
+                  - name: Session
+                    view: slots
+                    slots: { start: startsAt, resource: employee }
+                    fields:
+                      - { name: id,       type: integer, primaryKey: true, generated: true }
+                      - { name: startsAt, type: timestamp, required: true }
+                    relations:
+                      - { name: employee, kind: manyToOne, to: Employee, required: true }
+                      - { name: customer, kind: manyToOne, to: Customer, required: true }
+                  - name: Consult
+                    view: slots
+                    slots: { start: startsAt }
+                    fields:
+                      - { name: id,       type: integer, primaryKey: true, generated: true }
+                      - { name: startsAt, type: timestamp, required: true }
+                    relations:
+                      - { name: employee, kind: manyToOne, to: Employee, required: true }
+                      - { name: customer, kind: manyToOne, to: Customer, required: true }
+                """;
+        List<Map<String, Object>> entities = entities(EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml), "clinic"));
+
+        assertEquals("Customer", entityByName(entities, "Appointment").get("slotTitleProperty"), "an explicit to-one, as declared");
+        assertEquals("Note", entityByName(entities, "Visit").get("slotTitleProperty"), "an explicit field");
+        assertEquals("Customer", entityByName(entities, "Session").get("slotTitleProperty"),
+                "unset: the one required to-one besides the resource");
+        assertNull(entityByName(entities, "Consult").get("slotTitleProperty"), "two candidates: no default");
     }
 
     @SuppressWarnings("unchecked")

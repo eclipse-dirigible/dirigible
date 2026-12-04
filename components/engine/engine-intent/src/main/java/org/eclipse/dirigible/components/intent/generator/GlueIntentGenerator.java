@@ -217,6 +217,14 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         glue.put("generateReopens", generates.stream()
                                              .filter(entry -> Boolean.TRUE.equals(entry.get("hasReopen")))
                                              .toList());
+        // The consumed-row subset (issue #8977): the delete rule that frees, or holds, the row a generated
+        // line carries. Emitted only when used, so every other intent's descriptor stays byte-identical.
+        List<Map<String, Object>> generateLineReleases = generates.stream()
+                                                                  .filter(entry -> entry.containsKey("itemLineRelease"))
+                                                                  .toList();
+        if (!generateLineReleases.isEmpty()) {
+            glue.put("generateLineReleases", generateLineReleases);
+        }
         glue.put("transitions", transitions);
         // The personal subset (issue #8406), filtered from the same descriptors so the owner's run and
         // the power one cannot disagree about the guards and the write: a transition opted into the
@@ -300,6 +308,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             // application: the property names the reader resolves live against the record (#7077).
             trigger.put("subjectFields", TaskSubjectSupport.subjectFields(byName.get(entity)));
             putPersonalOwner(trigger, byName.get(entity), model, byName, compositionParents, context);
+            putRestartRefusalNames(trigger, process, entity, model, context);
             triggers.add(trigger);
         }
         return triggers;
@@ -1393,6 +1402,11 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             // no role at all included.
             e.put("sourceWriteRoles", createFromWriteGate(g.getFrom(), fromUses, sourceInfo, gates, projectName, compositionParents));
             e.put("targetWriteRoles", createFromWriteGate(g.getTo(), uses, target, gates, projectName, compositionParents));
+            // What the run answers is the created target, stripped as its controller strips it. Recorded only
+            // when the target withholds something (another model's: when its owner says so, or cannot be read).
+            if (target != null ? target.withholdsReads() : crossModel || IntentEntities.withholdsReads(byName.get(g.getTo()))) {
+                e.put("targetWithholdsReads", true);
+            }
             // A hop reads the related row, which the create-from must load first: the resolver renders the
             // null-guarded access and accumulates one load per distinct relation, and `relationLoads`
             // hands those to the template - the same pair a notification's relation.field recipient uses.
@@ -1451,8 +1465,16 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             e.put("guardStatusProperty", guard == null ? "" : guard.statusProperty());
             e.put("guardStatusExpr", guard == null ? "" : guard.expression());
             e.put("guardStatusText", guard == null ? "" : guard.text(g.getFrom()));
+            // Which refusal the guard answers with (#8775): an authored allow-list names the statuses, an
+            // implied guard says the action already ran.
+            e.put("guardStatusImplied", guard != null && guard.allowed()
+                                                              .isEmpty());
             e.put("guardStatuses", guard == null ? "" : guard.statuses());
             putWhenGuard(g, e, source, byName);
+            // The source's warnings gated on the status this button writes (#9050): the click asks them
+            // before anything is created. Only a local source - another model's repository is the
+            // owner's to generate - and only a button, an event-driven run having nobody to ask.
+            e.put("hasSourceWarnings", guard != null && hasGatedSourceWarning(g, source));
             e.put("sourceStatusProperty", sourceStatusProperty);
             e.put("sourceStatusValue",
                     g.getSourceStatus() == null || sourceStatusProperty.isEmpty() ? "" : String.valueOf(g.getSourceStatus()));
@@ -1552,6 +1574,9 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                                     + items.getFrom() + "], which belongs to model [" + g.getFromUses() + "]"));
                 }
                 e.put("itemBackLink", itemBackLink);
+                if (itemSource == null && items.hasBackLink()) {
+                    putLineRelease(e, items, byName.get(items.getFrom()));
+                }
             } else if (hasItemLines) {
                 // The synthetic lines write into the TARGET document's composition line-items child,
                 // resolved automatically (never named in the intent): same-model from this model,
@@ -1633,6 +1658,23 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
+     * What a refused restart of the trigger's process is translated through (dirigible #9061), onto its
+     * glue entry: the intent's model catalog ({@code refusalCatalog}) and the default-language labels
+     * of the record's entity and of the process, each beside the catalog key the en-US catalog writes
+     * it under ({@code ...LabelKey}).
+     */
+    private static void putRestartRefusalNames(Map<String, Object> trigger, ProcessIntent process, String entity, IntentModel model,
+            IntentGenerationContext context) {
+        String contextProject = context == null ? null : context.getProjectName();
+        String projectName = contextProject != null && !contextProject.isBlank() ? contextProject : model.getName();
+        String catalog = refusalCatalog(model, context, projectName);
+        trigger.put("refusalCatalog", catalog);
+        putEntityLabel(trigger, "entity", entity, catalog, IntentNaming.upperSnake(modelBaseName(model, context)));
+        trigger.put("processLabel", IntentNaming.humanize(process.getName()));
+        trigger.put("processLabelKey", catalog + ".processes." + process.getName());
+    }
+
+    /**
      * What a create-from's refusals are translated through (dirigible #8646), onto its glue entry: the
      * intent's model catalog ({@code refusalCatalog}), the default-language labels of the source, the
      * target, the source's item entity and the action, each beside the catalog key the en-US catalog
@@ -1652,6 +1694,10 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         // Only an action with a button has a label in the catalog (EdmIntentGenerator's
         // customActionLabels); an event-only one is named by its label alone.
         e.put("actionLabelKey", g.hasButton() ? catalog + ".actions." + g.getName() : "");
+        // The guard on the source's own values answers with its authored sentence, from the catalog
+        // (#8775).
+        e.put("whenMessageKey",
+                g.hasWhen() && g.hasButton() ? catalog + ".checks." + IntentNaming.generateWhenRefusedKey(g.getName()) : "");
         e.put("itemRefuseKey", String.valueOf(e.get("itemRefuse"))
                                      .isEmpty() ? "" : catalog + ".checks." + IntentNaming.generateItemsRefusedKey(g.getName()));
     }
@@ -1711,6 +1757,23 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
+     * Whether the source declares a warning gated on the status this create-from's button writes
+     * (#9050) - the warnings its click asks before it creates anything.
+     */
+    private static boolean hasGatedSourceWarning(GeneratesIntent g, EntityIntent source) {
+        if (!g.hasButton() || g.getSourceStatus() == null || source == null || source.getChecks() == null) {
+            return false;
+        }
+        for (org.eclipse.dirigible.components.intent.model.CheckIntent check : source.getChecks()) {
+            if (check.isWarning() && g.getSourceStatus()
+                                      .equals(check.getStatus())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * The guard of a create-from on the source's own values (issue #7992), onto its glue entry: the
      * {@code when:} terms re-owned onto the {@code source} local the click reads under its row lock,
      * and the authored refusal. Emitted only where the parser admits the guard - a local source and a
@@ -1757,6 +1820,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         negate(e, "fieldAssignments", negated, "source");
         negate(e, "itemFieldAssignments", negated, "srcItem");
         List<Map<String, Object>> refusals = new ArrayList<>();
+        int index = 0;
         for (ReversalRefusalIntent refusal : reversal.getRefuse()) {
             List<Map<String, Object>> terms = new ArrayList<>();
             // The terms read the record being written ("entity"); here that record is the loaded original.
@@ -1768,6 +1832,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("terms", terms);
             entry.put("message", refusal.getMessage());
+            // Its catalog entry (#8775), the key the .model writes the sentence under.
+            entry.put("messageKey", IntentNaming.generateReversalRefusedKey(g.getName(), index++));
             refusals.add(entry);
         }
         e.put("hasRefusals", !refusals.isEmpty());
@@ -1888,6 +1954,42 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                                                                           .map(String::valueOf)
                                                                           .toList())
                 : "");
+    }
+
+    /**
+     * What deleting a generated line does to the source row it carries (issue #8977): a row stays
+     * consumed only while a line carries it, so the line's delete applies the mark's own
+     * {@code whenTargetDeleted} to that one row - {@code nullify} frees it, {@code restrict} refuses
+     * the delete - as the document's delete applies it to all of its rows. The line names its row
+     * through the items map's copy of the row's key, which the parser requires beside
+     * {@code backLink:}. Put only where it applies, so every other descriptor stays as it was: a
+     * cascading or kept mark is left to the document's delete.
+     *
+     * @param e the glue entry being built
+     * @param items the create-from's items block, declaring {@code backLink:}
+     * @param itemSource the local entity the rows belong to
+     */
+    private static void putLineRelease(Map<String, Object> e, GeneratesItemsIntent items, EntityIntent itemSource) {
+        String rule = itemSource.getRelations()
+                                .stream()
+                                .filter(relation -> items.getBackLink()
+                                                         .equals(relation.getName()))
+                                .map(RelationIntent::getTargetDeleteRule)
+                                .findFirst()
+                                .orElse("keep");
+        String rowKey = IntentEntities.keyFieldName(itemSource);
+        String lineSource = items.getMap()
+                                 .entrySet()
+                                 .stream()
+                                 .filter(mapping -> rowKey.equals(IntentNaming.pascalCase(mapping.getValue())))
+                                 .map(mapping -> IntentNaming.pascalCase(mapping.getKey()))
+                                 .findFirst()
+                                 .orElse("");
+        if (lineSource.isEmpty() || !("nullify".equals(rule) || "restrict".equals(rule))) {
+            return;
+        }
+        e.put("itemLineSource", lineSource);
+        e.put("itemLineRelease", rule);
     }
 
     /**
@@ -2388,6 +2490,12 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             // The role gate of the click (issue #7913): the flip writes the record, so its caller must hold
             // the record's WRITE gate - the roles its generated controller demands for the same write.
             e.put("writeRoles", createFromWriteGate(t.getForEntity(), null, null, gates, projectName, compositionParents));
+            // The record is answered as its controller answers it: stripped of what it withholds from the
+            // caller. Recorded only when it withholds something, so an entity without a visibleTo: field
+            // generates what it always did.
+            if (IntentEntities.withholdsReads(entity)) {
+                e.put("withholdsReads", true);
+            }
             List<String> terms = new ArrayList<>();
             List<String> fromIds = new ArrayList<>();
             for (Integer from : t.getFrom()) {
@@ -2413,6 +2521,13 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             }
             e.put("guardReading", guardReading);
             e.put("guardText", guardText);
+            // What its refusals are translated through (#8775): the model catalog, the button's label and
+            // the entity's, as a create-from's are.
+            String catalog = refusalCatalog(model, context, projectName);
+            e.put("refusalCatalog", catalog);
+            e.put("actionLabel", IntentNaming.customActionLabel(t.getName(), t.getLabel()));
+            e.put("actionLabelKey", catalog + ".actions." + t.getName());
+            putEntityLabel(e, "entity", t.getForEntity(), catalog, IntentNaming.upperSnake(modelBaseName(model, context)));
             // Optional outbound mail after the flip commits ("on Void, mail the counterparty"),
             // resolved against the transitioned record - the same notify block a schedule or a
             // process step authors. Fail-soft in the generated controller: the flip is the contract.
@@ -2421,7 +2536,6 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             if (t.hasPrompt()) {
                 // The record's own inputs (#7909), written with the status: converted and refused exactly as
                 // a create-from's prompt is, in the model catalog's language.
-                String catalog = refusalCatalog(model, context, projectName);
                 List<Map<String, Object>> prompted = new ArrayList<>();
                 for (org.eclipse.dirigible.components.intent.model.PromptFieldIntent p : t.getPrompt()) {
                     Map<String, Object> field = p.getField() == null ? null : localPromptField(p, entity, catalog);
@@ -2430,7 +2544,6 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                     }
                 }
                 e.put("promptFields", prompted);
-                e.put("refusalCatalog", catalog);
             }
             if (t.stampsNumber()) {
                 // The move issues the document (#8493): its stampOn: issue number is drawn and written

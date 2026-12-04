@@ -71,6 +71,36 @@ class WebhookUrlGuardTest {
                 url + " -> " + problem);
     }
 
+    /**
+     * 10.0.0.1, 169.254.169.254 and 127.0.0.1 carried inside IPv6 addresses a translator or relay
+     * delivers to.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"https://[64:ff9b::a00:1]/", "https://[64:ff9b::10.0.0.1]/", "https://[64:ff9b::a9fe:a9fe]/",
+            "https://[2002:a00:1::]/", "https://[2002:a9fe:a9fe:1::5]/", "https://[2001:0:4136:e378:8000:63bf:f5ff:fffe]/",
+            "https://[2001:0:4136:e378:8000:63bf:5601:5601]/", "https://[::10.0.0.1]/", "https://[::a9fe:a9fe]/",
+            "https://[64:ff9b::7f00:1]/", "https://[64:ff9b:1::5db8:d822]/", "https://[64:ff9b:1:ffff::1]/"})
+    void refusesAnIpv6AddressCarryingAnInternalIpv4Address(String url) {
+        Optional<String> problem = check(url, false);
+        assertTrue(problem.isPresent() && problem.get()
+                                                 .startsWith("resolves to an internal address"),
+                url + " -> " + problem);
+    }
+
+    /** 93.184.216.34 carried inside the same forms is a public destination. */
+    @ParameterizedTest
+    @ValueSource(strings = {"https://[64:ff9b::5db8:d822]/", "https://[2002:5db8:d822::1]/",
+            "https://[2001:0:4136:e378:8000:63bf:a247:27dd]/", "https://[::93.184.216.34]/"})
+    void acceptsAnIpv6AddressCarryingAPublicIpv4Address(String url) {
+        assertEquals(Optional.empty(), check(url, false), url);
+    }
+
+    @Test
+    void theTestSwitchStillTreatsTheIpv6LoopbackAsLoopback() {
+        assertEquals(Optional.empty(), check("http://[::1]:8080/hook", true));
+        assertTrue(check("https://[::]/", false).isPresent());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"http://hooks.example.com/", "ftp://hooks.example.com/", "hooks.example.com/hook", ""})
     void refusesAnythingButHttps(String url) {

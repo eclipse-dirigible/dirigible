@@ -246,8 +246,7 @@
                 async apiError(res) {
                     let reason = '';
                     try {
-                        const body = await res.json();
-                        if (body) reason = String(body.message || body.error || '');
+                        reason = App.services.apiErrors.messageOf(await res.json());
                     } catch (e) { /* no JSON body */ }
                     if (reason) console.error('[admin] HTTP ' + res.status + ': ' + reason);
                     const err = new Error(App.services.apiErrors.refusalMessageFor(

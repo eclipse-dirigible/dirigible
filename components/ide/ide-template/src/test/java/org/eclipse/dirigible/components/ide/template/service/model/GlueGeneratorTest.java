@@ -50,14 +50,22 @@ class GlueGeneratorTest {
         refusal.put("terms", List.of(term));
         refusal.put("message", "Entry \"7\" is already reversed");
 
-        List<Map<String, Object>> rendered = GlueGenerator.refusals(List.of(refusal));
+        List<Map<String, Object>> rendered = GlueGenerator.refusals(List.of(refusal), "");
 
         assertThat(rendered).hasSize(1);
         assertThat(rendered.get(0)
                            .get("condition")).isEqualTo("((source == null ? null : source.ReversedBy) != null)");
         assertThat(rendered.get(0)
                            .get("message")).isEqualTo("Entry \\\"7\\\" is already reversed");
-        assertThat(GlueGenerator.refusals(null)).isEmpty();
+        assertThat(rendered.get(0)
+                           .get("messageKeyJava")).isEqualTo("null");
+        assertThat(GlueGenerator.refusals(null, "")).isEmpty();
+
+        // #8775: the message is an entry of the model catalog, under the key the .model writes it.
+        refusal.put("messageKey", "reverseEntryReversalRefused0");
+        assertThat(GlueGenerator.refusals(List.of(refusal), "ledger:ledger-model")
+                                .get(0)
+                                .get("messageKeyJava")).isEqualTo("\"ledger:ledger-model.checks.reverseEntryReversalRefused0\"");
     }
 
     @Test
@@ -639,6 +647,56 @@ class GlueGeneratorTest {
         assertThat(bound.get("specExpression")).isEqualTo(
                 "ExportField.named(\"Tax\\\"Base\").width(12).alignRight().pad('\\'').scale(2).decimalSeparator(\",\")");
         assertThat(bound.get("valueExpression")).isEqualTo("row.get(\"Sum Tax Base\")");
+        assertThat(bound).doesNotContainKey("withheldCondition");
+        assertThat(context).containsEntry("hasWithheld", Boolean.FALSE);
+    }
+
+    /**
+     * A field reading a property withheld from its caller is bound behind the guard of each such
+     * property, and every guard asks the entity's own rule.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void anExportFieldReadingAWithheldPropertyIsBoundBehindItsGuards() throws IOException {
+        Map<String, Object> field = new LinkedHashMap<>();
+        field.put("name", "Bonus");
+        field.put("reading", Map.of("kind", "read", "owner", "row", "property", "Bonus"));
+        field.put("withheldBy", List.of("withheldClaimBonus", "withheldClaimRate"));
+        Map<String, Object> line = new LinkedHashMap<>();
+        line.put("constant", "LINE_0");
+        line.put("element", "line");
+        line.put("fields", List.of(field));
+        Map<String, Object> guard = new LinkedHashMap<>();
+        guard.put("local", "withheldClaimBonus");
+        guard.put("entity", "Claim");
+        guard.put("perspective", "Claim");
+        guard.put("property", "Bonus");
+        guard.put("label", "Claim.bonus");
+        Map<String, Object> export = new LinkedHashMap<>();
+        export.put("name", "Claims");
+        export.put("className", "Claims");
+        export.put("format", "delimited");
+        export.put("ledger", "ExportRun");
+        export.put("ledgerPerspective", "ExportRun");
+        export.put("sourceKind", "entity");
+        export.put("entity", "Claim");
+        export.put("perspective", "Claim");
+        export.put("lineRecords", List.of(line));
+        export.put("withheld", List.of(guard));
+        export.put("fileNameReading", Map.of("kind", "string", "text", "claims.csv"));
+
+        Map<String, Object> context = boundArrival("exports", export);
+
+        assertThat(context).containsEntry("hasWithheld", Boolean.TRUE);
+        Map<String, Object> boundGuard = (Map<String, Object>) ((List<Object>) context.get("withheldGuards")).get(0);
+        assertThat(boundGuard.get("local")).isEqualTo("withheldClaimBonus");
+        assertThat(boundGuard.get("entityClass")).isEqualTo("gen.shop.data.claim.ClaimEntity");
+        assertThat(boundGuard.get("propertyJavaLiteral")).isEqualTo("Bonus");
+        assertThat(boundGuard.get("labelJavaLiteral")).isEqualTo("Claim.bonus");
+        Map<String, Object> bound =
+                (Map<String, Object>) ((List<Object>) ((Map<String, Object>) ((List<Object>) context.get("lineRecords")).get(0)).get(
+                        "fields")).get(0);
+        assertThat(bound.get("withheldCondition")).isEqualTo("withheldClaimBonus || withheldClaimRate");
     }
 
     /**

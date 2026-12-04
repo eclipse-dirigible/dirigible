@@ -11,6 +11,7 @@ package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.matchesPattern;
@@ -58,6 +59,9 @@ class IntentTransitionPromptIT extends IntegrationTest {
     private static final String TRANSITIONS = "/services/java/" + PROJECT + "/gen/events/" + PROJECT + "/";
     private static final String DUE_REFUSAL = "An issued invoice needs a due date";
     private static final String UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+    /** What the record's own controller answers a value of the wrong type with (#8856). */
+    private static final String INVALID_VALUE = "application-core:refusals.request.invalidValue";
+    private static final String WHOLE_NUMBER = "application-core:refusals.request.wholeNumber";
     private static final long TIMEOUT_SECONDS = 90;
 
     private static final String NUMBERS_JSON = """
@@ -139,7 +143,12 @@ class IntentTransitionPromptIT extends IntegrationTest {
         // spends no number.
         transition("IssueInvoice", "{\"id\":" + invoice + "}").statusCode(400)
                                                               .body(containsString(DUE_REFUSAL));
+        // An answer that is no date is the field's 400, as the record's own controller answers a value
+        // of the wrong type (#9009) - never the parser's message as a 500.
+        refused("IssueInvoice", invoice, "{\"DueDate\":\"not-a-date\"}", "DueDate", INVALID_VALUE);
+        refused("IssueInvoice", invoice, "{\"DueDate\":20261231}", "DueDate", INVALID_VALUE);
         read(invoice).body("Status", equalTo(1))
+                     .body("DueDate", nullValue())
                      .body("Number", matchesPattern(UUID));
 
         // Answered, it lands with the status and the number in the same write.
@@ -164,8 +173,19 @@ class IntentTransitionPromptIT extends IntegrationTest {
                                                              .body("message", containsString("Reason for voiding"));
         transition("VoidInvoice", "{\"id\":" + invoice + ",\"values\":{\"VoidReason\":\"  \"}}").statusCode(400)
                                                                                                 .body("field", equalTo("VoidReason"));
+        // An answer is held to the record's own rules (#9009): a to-one key that is no whole number,
+        // a reason longer than its column - each the field's 400, never the database's error.
+        refused("VoidInvoice", invoice, "{\"VoidReason\":\"r\",\"ReplacedBy\":\"abc\"}", "ReplacedBy", INVALID_VALUE);
+        refused("VoidInvoice", invoice, "{\"VoidReason\":\"r\",\"ReplacedBy\":1.5}", "ReplacedBy", WHOLE_NUMBER);
+        refused("VoidInvoice", invoice, "{\"VoidReason\":\"" + "x".repeat(300) + "\"}", "VoidReason", ".checks.fieldTooLong").body(
+                "message", containsString("maximum length of 200"));
+        // ...and a to-one answer names a record that exists, as every generated write's must (#8100):
+        // the voided invoice is immutable, so a dangling one could never be corrected (#8978).
+        refused("VoidInvoice", invoice, "{\"VoidReason\":\"r\",\"ReplacedBy\":\"99999\"}", "ReplacedBy",
+                ".checks.fieldReferenceMissing").body("message", containsString("99999 does not exist"));
         read(invoice).body("Status", equalTo(2))
                      .body("VoidReason", nullValue())
+                     .body("ReplacedBy", nullValue())
                      .body("VoidedOn", nullValue());
 
         // Answered, the reason and the replacing invoice are written with the move, through the lock.
@@ -187,6 +207,19 @@ class IntentTransitionPromptIT extends IntegrationTest {
                                                               .post(TRANSITIONS + name + "Transition/run")
                                                               .then()));
         return response.get();
+    }
+
+    /**
+     * A run whose answers are refused: the field's 400, carrying the sentence's catalog key - the full
+     * key, or the end of a model catalog's ({@code .checks.<key>}).
+     */
+    private io.restassured.response.ValidatableResponse refused(String name, int invoice, String values, String field, String messageKey) {
+        return transition(name, "{\"id\":" + invoice + ",\"values\":" + values + "}").statusCode(400)
+                                                                                     .body("field", equalTo(field))
+                                                                                     .body("messageKey",
+                                                                                             messageKey.startsWith(".")
+                                                                                                     ? endsWith(messageKey)
+                                                                                                     : equalTo(messageKey));
     }
 
     private io.restassured.response.ValidatableResponse read(int invoice) {

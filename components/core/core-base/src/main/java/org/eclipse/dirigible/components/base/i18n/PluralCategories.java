@@ -7,7 +7,7 @@
  *
  * SPDX-FileCopyrightText: Eclipse Dirigible contributors SPDX-License-Identifier: EPL-2.0
  */
-package org.eclipse.dirigible.sdk.db;
+package org.eclipse.dirigible.components.base.i18n;
 
 import java.util.HashMap;
 import java.util.Locale;
@@ -24,21 +24,21 @@ import java.util.function.LongFunction;
  * The JDK has no plural API, and a count of records is always a whole number, so this is the CLDR
  * rule of an integer for the languages a Dirigible application is translated into - not a general
  * implementation. A language outside the table has no category, and its catalog is read by the
- * plain key.
+ * plain key. The SDK's check messages and the platform's refusals (dirigible #8856) share it.
  */
-final class PluralCategories {
+public final class PluralCategories {
 
     /** CLDR {@code one}. */
-    static final String ONE = "one";
+    public static final String ONE = "one";
 
     /** CLDR {@code few}. */
-    static final String FEW = "few";
+    public static final String FEW = "few";
 
     /** CLDR {@code many}. */
-    static final String MANY = "many";
+    public static final String MANY = "many";
 
     /** CLDR {@code other}, the category every language has. */
-    static final String OTHER = "other";
+    public static final String OTHER = "other";
 
     /** {@code one} for exactly 1 (English, Bulgarian, German, ...). */
     private static final LongFunction<String> ONE_IF_ONE = n -> n == 1 ? ONE : OTHER;
@@ -88,7 +88,7 @@ final class PluralCategories {
      * @param count the count
      * @return the CLDR category, or {@code null} for a language outside the table
      */
-    static String of(String language, long count) {
+    public static String of(String language, long count) {
         if (language == null) {
             return null;
         }

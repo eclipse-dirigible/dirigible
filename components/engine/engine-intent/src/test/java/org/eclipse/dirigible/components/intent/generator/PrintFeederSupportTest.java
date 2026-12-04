@@ -428,4 +428,50 @@ class PrintFeederSupportTest {
         assertEquals("Payroll", feeders.get(0)
                                        .get("readRoles"));
     }
+
+    /**
+     * A feeder strips what a record it loads withholds from its caller - and only a feeder that loads
+     * such a record says so, so one over entities without a {@code visibleTo:} field generates what it
+     * always did.
+     */
+    @Test
+    void onlyAFeederLoadingAWithheldFieldStripsItsPayload() {
+        assertFalse(withholdsReads("{ name: name, type: string }"), "no visibleTo: anywhere - the feeder generates as before");
+        assertTrue(withholdsReads("{ name: name, type: string, visibleTo: [Payroll] }"), "a withheld field of a record two relations away");
+    }
+
+    private static boolean withholdsReads(String regionName) {
+        IntentModel local = IntentParser.parse("""
+                name: sales
+                entities:
+                  - name: SalesInvoice
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: number, type: string, documentTitle: true }
+                    relations:
+                      - { name: Customer, kind: manyToOne, to: Customer }
+                  - name: SalesInvoiceItem
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: quantity, type: decimal, required: true }
+                    relations:
+                      - { name: SalesInvoice, kind: manyToOne, to: SalesInvoice, composition: true, required: true }
+                  - name: Customer
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string }
+                    relations:
+                      - { name: Region, kind: manyToOne, to: Region }
+                  - name: Region
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - %s
+                permissions:
+                  - { role: Payroll, can: [SalesInvoice:write] }
+                """.formatted(regionName));
+        List<Map<String, Object>> feeders = PrintFeederSupport.buildPrintFeeders(local, IntentEntities.byName(local),
+                IntentEntities.compositionParents(local), null, TestContexts.context(local));
+        return Boolean.TRUE.equals(feeders.get(0)
+                                          .get("withholdsReads"));
+    }
 }

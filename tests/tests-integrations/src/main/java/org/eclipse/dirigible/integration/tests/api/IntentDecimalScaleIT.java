@@ -193,7 +193,8 @@ class IntentDecimalScaleIT extends IntegrationTest {
                                                  .post(ALLOCATIONS)
                                                  .then()
                                                  .statusCode(400)
-                                                 .body("message", equalTo("The 'Days' must be a whole number")),
+                                                 .body("message", equalTo("Enter a whole number."))
+                                                 .body("field", equalTo("Days")),
                 TIMEOUT_SECONDS);
         int allocation = create(ALLOCATIONS, "{\"Hours\":1,\"Rate\":1,\"Days\":2}");
         restAssuredExecutor.execute(() -> given().contentType("application/json")
@@ -202,7 +203,8 @@ class IntentDecimalScaleIT extends IntegrationTest {
                                                  .put(ALLOCATIONS + "/" + allocation)
                                                  .then()
                                                  .statusCode(400)
-                                                 .body("message", equalTo("The 'Days' must be a whole number")));
+                                                 .body("message", equalTo("Enter a whole number."))
+                                                 .body("field", equalTo("Days")));
         restAssuredExecutor.execute(() -> given().when()
                                                  .get(ALLOCATIONS + "/" + allocation)
                                                  .then()

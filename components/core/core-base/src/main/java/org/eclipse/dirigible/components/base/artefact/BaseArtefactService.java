@@ -13,6 +13,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
 import java.util.List;
+import java.util.Optional;
 
 /**
  * The Class BaseArtefactService.
@@ -71,6 +72,16 @@ public abstract class BaseArtefactService<A extends Artefact, ID> implements Art
     public A findById(ID id) {
         return getRepo().findById(id)
                         .orElseThrow(() -> new IllegalArgumentException(this.getClass() + ": missing artefact with [" + id + "]"));
+    }
+
+    /**
+     * Finds an artefact by id without throwing when there is none.
+     *
+     * @param id the id
+     * @return the artefact, or empty
+     */
+    public Optional<A> findOptionalById(ID id) {
+        return getRepo().findById(id);
     }
 
     /**

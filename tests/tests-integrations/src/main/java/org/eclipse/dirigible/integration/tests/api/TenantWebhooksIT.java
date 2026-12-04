@@ -272,6 +272,11 @@ class TenantWebhooksIT extends IntegrationTest {
                 "resolves to an internal address");
         putRegistry(tenant, 1, List.of(subscription("s-private", "https://10.0.0.1/hook", List.of(CREATED), SECRET, null)), 400,
                 "resolves to an internal address");
+        // 10.0.0.1 carried inside IPv6: NAT64 well-known prefix and 6to4
+        putRegistry(tenant, 1, List.of(subscription("s-nat64", "https://[64:ff9b::a00:1]/hook", List.of(CREATED), SECRET, null)), 400,
+                "resolves to an internal address");
+        putRegistry(tenant, 1, List.of(subscription("s-6to4", "https://[2002:a00:1::]/hook", List.of(CREATED), SECRET, null)), 400,
+                "resolves to an internal address");
         putRegistry(tenant, 1, List.of(subscription("s-internal", url("/main"), List.of(PROJECT + "-Leave-Leave-rekeyed"), SECRET, null)),
                 400, "which no published application declares");
         putRegistry(tenant, 1, List.of(subscription("s-nosecret", url("/main"), List.of(CREATED), null, null)), 400,

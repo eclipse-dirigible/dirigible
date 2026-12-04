@@ -24,8 +24,13 @@ import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.base.http.request.RequestIds;
 import org.eclipse.dirigible.components.base.http.roles.Roles;
+import org.eclipse.dirigible.components.base.i18n.RequestLanguage;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
+import org.eclipse.dirigible.components.base.refusal.RefusalBody;
+import org.eclipse.dirigible.components.base.refusal.RefusalMessages;
 import org.eclipse.dirigible.sdk.db.ConcurrentWriteException;
 import org.eclipse.dirigible.sdk.db.ConfirmationRequiredException;
+import org.eclipse.dirigible.sdk.db.ConflictException;
 import org.eclipse.dirigible.sdk.db.DeleteRestrictionException;
 import org.eclipse.dirigible.sdk.db.DuplicateKeyException;
 import org.eclipse.dirigible.sdk.db.ValidationException;
@@ -34,6 +39,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -63,10 +69,23 @@ public class ControllerInvoker {
     private static final Set<Class<?>> WHOLE_NUMBER_TYPES =
             Set.of(Integer.class, int.class, Long.class, long.class, Short.class, short.class, Byte.class, byte.class, BigInteger.class);
 
+    /** A request the controller could not read: the sentences of the platform catalog (#8856). */
+    private static final String INVALID_VALUE = "application-core:refusals.request.invalidValue";
+
+    private static final String WHOLE_NUMBER = "application-core:refusals.request.wholeNumber";
+
+    private static final String UNREADABLE = "application-core:refusals.request.unreadable";
+
     private final ObjectMapper objectMapper;
 
+    /**
+     * Translates a refusal for the request; absent in a minimal context, where it reads its default
+     * text.
+     */
+    private final ObjectProvider<RefusalMessages> refusalMessages;
+
     @Autowired
-    public ControllerInvoker(ObjectProvider<ObjectMapper> objectMapperProvider) {
+    public ControllerInvoker(ObjectProvider<ObjectMapper> objectMapperProvider, ObjectProvider<RefusalMessages> refusalMessages) {
         // Prefer the Spring-managed primary ObjectMapper (so users get the platform's Jackson
         // configuration); fall back to a fresh one if no bean is registered — e.g. in minimal test
         // contexts where JacksonAutoConfiguration didn't fire.
@@ -105,11 +124,15 @@ public class ControllerInvoker {
                                                         DirigibleConfig.JAVA_CONTROLLER_DATES_AS_TIMESTAMPS.getBooleanValue())
                                                 .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
                                                 .build();
+        this.refusalMessages = refusalMessages;
     }
 
-    /** Test-friendly constructor — bypasses Spring's ObjectProvider. */
+    /**
+     * Test-friendly constructor — bypasses Spring's ObjectProvider; refusals read their default text.
+     */
     ControllerInvoker(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
+        this.refusalMessages = new StaticListableBeanFactory().getBeanProvider(RefusalMessages.class);
     }
 
     /**
@@ -129,6 +152,12 @@ public class ControllerInvoker {
             invokeInternal(match, request, response);
         } catch (ConfirmationRequiredException e) {
             writeConfirmationRequired(response, e);
+        } catch (Refusal refusal) {
+            RefusalMessages messages = refusalMessages.getIfAvailable();
+            String message = messages == null ? refusal.getMessage() : messages.message(refusal, RequestLanguage.of(request));
+            writeBody(response, refusal.getStatus()
+                                       .value(),
+                    RefusalBody.of(refusal.getStatus(), message, refusal.getMessageKey(), refusal.getMessageParams(), refusal.getField()));
         } catch (ResponseStatusException e) {
             writeError(response, e);
         }
@@ -141,16 +170,15 @@ public class ControllerInvoker {
         Object[] args;
         try {
             args = bindParameters(route, match.pathParameters(), request, response);
-        } catch (BindingException e) {
-            // Logged as well as answered: the caller gets the reason, but a mistyped JSON field that
-            // Jackson could not coerce into the target Java type is a deployment problem the developer
-            // reads in the log, not something only the calling program sees.
-            LOGGER.warn("Bad request binding for [{}#{}]: {}", match.entry()
-                                                                    .fqn(),
+        } catch (Refusal refusal) {
+            // The person reads a sentence from the catalog (#8856); what Jackson or the coercion said -
+            // a mistyped JSON field is a deployment problem the developer reads - goes to the log only.
+            LOGGER.warn("Bad request binding for [{}#{}], input [{}]", match.entry()
+                                                                            .fqn(),
                     route.method()
                          .getName(),
-                    e.getMessage());
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage(), e);
+                    refusal.getField(), refusal.getCause());
+            throw refusal;
         }
 
         Method method = route.method();
@@ -165,7 +193,7 @@ public class ControllerInvoker {
             LOGGER.error("Cannot invoke controller method [{}#{}]: {}", match.entry()
                                                                              .fqn(),
                     method.getName(), e.getMessage(), e);
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, null, e);
         } catch (InvocationTargetException e) {
             Throwable cause = e.getCause() != null ? e.getCause() : e;
             if (cause instanceof ResponseStatusException rse) {
@@ -183,6 +211,14 @@ public class ControllerInvoker {
                 LOGGER.debug("Controller [{}#{}] collided with a business key: {}", match.entry()
                                                                                          .fqn(),
                         method.getName(), cause.getMessage(), cause);
+                throw new ResponseStatusException(HttpStatus.CONFLICT, cause.getMessage(), cause);
+            }
+            if (cause instanceof ConflictException) {
+                // A write the record's current state refuses (#8775) - a locked record, a fixed field, a
+                // workflow-owned status: well-formed, refused only because of what the record is now.
+                LOGGER.debug("Controller [{}#{}] refused the write in the record's current state: {}", match.entry()
+                                                                                                            .fqn(),
+                        method.getName(), cause.getMessage());
                 throw new ResponseStatusException(HttpStatus.CONFLICT, cause.getMessage(), cause);
             }
             if (cause instanceof ValidationException) {
@@ -212,10 +248,11 @@ public class ControllerInvoker {
                         method.getName(), cause.getMessage(), cause);
                 throw new ResponseStatusException(HttpStatus.CONFLICT, cause.getMessage(), cause);
             }
+            // A fault, not a refusal: logged with its stack trace, its text never reaches the body (#8856).
             LOGGER.error("Controller [{}#{}] threw: {}", match.entry()
                                                               .fqn(),
                     method.getName(), cause.getMessage(), cause);
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, cause.getMessage(), cause);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, null, cause);
         }
 
         writeResponse(response, method, returnValue);
@@ -251,7 +288,7 @@ public class ControllerInvoker {
     }
 
     private Object[] bindParameters(Route route, Map<String, String> pathParameters, HttpServletRequest request,
-            HttpServletResponse response) throws BindingException {
+            HttpServletResponse response) {
         List<ParamBinding> bindings = route.paramBindings();
         Object[] args = new Object[bindings.size()];
         for (int i = 0; i < bindings.size(); i++) {
@@ -261,8 +298,13 @@ public class ControllerInvoker {
         return args;
     }
 
-    private Object bind(ParamBinding binding, Map<String, String> pathParameters, HttpServletRequest request, HttpServletResponse response)
-            throws BindingException {
+    /**
+     * The argument of one parameter. A value that does not bind is the person's input refused (#8856):
+     * a sentence of the platform catalog about the input it names - never what Jackson or the coercion
+     * said, which the caller logs.
+     */
+    private Object bind(ParamBinding binding, Map<String, String> pathParameters, HttpServletRequest request,
+            HttpServletResponse response) {
         switch (binding.kind()) {
             case BODY:
                 try {
@@ -272,26 +314,25 @@ public class ControllerInvoker {
                     // as a 500 instead of the 400 a bad request owes the caller. ControllerInvokerBindingTest
                     // caught exactly that.
                 } catch (IOException | JacksonException e) {
-                    String fractionField = fractionRefusedField(e);
-                    if (fractionField != null) {
-                        // Named in the generated controllers' own shape ("The 'Name' property is
-                        // required"), which the generated UI reads to mark the field it names.
-                        throw new BindingException("The '" + fractionField + "' must be a whole number", e);
+                    String field = refusedField(e);
+                    if (field == null) {
+                        throw Refusal.badRequest(UNREADABLE, "The request could not be read.")
+                                     .causedBy(e);
                     }
-                    throw new BindingException("Failed to parse request body as " + binding.targetType()
-                                                                                           .getSimpleName()
-                            + ": " + e.getMessage(), e);
+                    Refusal refusal = isFractionForWholeNumber(e) ? Refusal.badRequest(WHOLE_NUMBER, "Enter a whole number.")
+                            : Refusal.badRequest(INVALID_VALUE, "The value entered is not valid.");
+                    throw refusal.about(field)
+                                 .causedBy(e);
                 }
             case PATH: {
                 String raw = pathParameters.get(binding.name());
                 if (raw == null) {
-                    throw new BindingException("Missing path parameter [" + binding.name() + "]");
+                    throw invalidValue(binding, new IllegalArgumentException("Missing path parameter [" + binding.name() + "]"));
                 }
                 try {
                     return TypeCoercer.coerce(raw, binding.targetType());
                 } catch (IllegalArgumentException e) {
-                    throw new BindingException(
-                            "Invalid value for path parameter [" + binding.name() + "]: " + raw + " (" + e.getMessage() + ")", e);
+                    throw invalidValue(binding, e);
                 }
             }
             case QUERY: {
@@ -299,8 +340,7 @@ public class ControllerInvoker {
                 try {
                     return TypeCoercer.coerce(raw, binding.targetType());
                 } catch (IllegalArgumentException e) {
-                    throw new BindingException(
-                            "Invalid value for query parameter [" + binding.name() + "]: " + raw + " (" + e.getMessage() + ")", e);
+                    throw invalidValue(binding, e);
                 }
             }
             case CTX_REQUEST:
@@ -317,17 +357,32 @@ public class ControllerInvoker {
                        });
                 return merged;
             default:
-                throw new BindingException("Unknown parameter binding kind: " + binding.kind());
+                throw new IllegalStateException("Unknown parameter binding kind: " + binding.kind());
         }
     }
 
+    /** A path or query parameter that does not coerce: the parameter's value is refused. */
+    private static Refusal invalidValue(ParamBinding binding, IllegalArgumentException cause) {
+        return Refusal.badRequest(INVALID_VALUE, "The value entered is not valid.")
+                      .about(binding.name())
+                      .causedBy(cause);
+    }
+
     /**
-     * The field a body sent a fractional number for where it declares a whole number (#8178), or
-     * {@code null} when the failure is anything else or names no field.
+     * Whether a body sent a fractional number where a whole number is declared (#8178) - refused, not
+     * truncated.
      */
-    private static String fractionRefusedField(Exception e) {
-        if (!(e instanceof InvalidFormatException refused) || !(refused.getValue() instanceof Number)
-                || !WHOLE_NUMBER_TYPES.contains(refused.getTargetType())) {
+    private static boolean isFractionForWholeNumber(Exception e) {
+        return e instanceof InvalidFormatException refused && refused.getValue() instanceof Number
+                && WHOLE_NUMBER_TYPES.contains(refused.getTargetType());
+    }
+
+    /**
+     * The innermost property a body failed to bind at, or {@code null} when the failure names none - a
+     * body that is not JSON at all.
+     */
+    private static String refusedField(Exception e) {
+        if (!(e instanceof JacksonException refused)) {
             return null;
         }
         String field = null;
@@ -340,41 +395,41 @@ public class ControllerInvoker {
     }
 
     /**
-     * Render a failed request as {@code {"status","error","message","requestId"}} with the exception's
-     * reason. A committed response is left alone (the controller already wrote something).
+     * Render a failed request as the refusal body with the exception's reason - the sentence of a
+     * refusal; a fault carries none.
      */
     private void writeError(HttpServletResponse response, ResponseStatusException e) {
-        int status = e.getStatusCode()
-                      .value();
+        String messageKey = null;
+        Map<String, Object> messageParams = null;
+        String field = null;
+        if (e.getCause() instanceof ValidationException validation) {
+            // A translated check message (#7611): the key and the parameters ride next to the text
+            // resolved for the request's language, so a client can render the message again in another;
+            // and the property the refusal is about (#8596, #8597), so a form marks that field without
+            // reading it out of a sentence that may be in any language.
+            messageKey = validation.getMessageKey();
+            messageParams = validation.getMessageParams();
+            field = validation.getField();
+        } else if (e.getCause() instanceof DeleteRestrictionException restriction) {
+            // A translated delete refusal (#8569), carried the same way.
+            messageKey = restriction.getMessageKey();
+            messageParams = restriction.getMessageParams();
+        }
+        writeBody(response, e.getStatusCode()
+                             .value(),
+                RefusalBody.of(e.getStatusCode(), e.getReason(), messageKey, messageParams, field));
+    }
+
+    /**
+     * Writes an error body - the platform's refusal body (#8856). A committed response is left alone
+     * (the controller already wrote something).
+     */
+    private void writeBody(HttpServletResponse response, int status, Map<String, Object> body) {
         if (response.isCommitted()) {
             return;
         }
         response.setStatus(status);
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("status", status);
-        body.put("error", HttpStatus.valueOf(status)
-                                    .getReasonPhrase());
-        if (e.getReason() != null) {
-            body.put("message", e.getReason());
-        }
-        RequestIds.current()
-                  .ifPresent(requestId -> body.put(RequestIds.MDC_KEY, requestId));
-        if (e.getCause() instanceof ValidationException validation && validation.getMessageKey() != null) {
-            // A translated check message (#7611): the key and the parameters ride next to the text
-            // resolved for the request's language, so a client can render the message again in another.
-            body.put("messageKey", validation.getMessageKey());
-            body.put("messageParams", validation.getMessageParams());
-        } else if (e.getCause() instanceof DeleteRestrictionException restriction && restriction.getMessageKey() != null) {
-            // A translated delete refusal (#8569), carried the same way.
-            body.put("messageKey", restriction.getMessageKey());
-            body.put("messageParams", restriction.getMessageParams());
-        }
-        if (e.getCause() instanceof ValidationException validation && validation.getField() != null) {
-            // The property the refusal is about (#8596, #8597), so a form marks that field without reading
-            // it out of a sentence that may be in any language.
-            body.put("field", validation.getField());
-        }
         try {
             // Same channel as writeResponse: the output stream, written and flushed here rather than
             // left to the container's commit.
@@ -382,7 +437,7 @@ public class ControllerInvoker {
             response.getOutputStream()
                     .flush();
         } catch (IOException writeFailure) {
-            LOGGER.warn("Could not write the error body for status [{}]: {}", status, writeFailure.getMessage());
+            LOGGER.warn("Could not write the error body for status [{}]", status, writeFailure);
         }
     }
 
@@ -458,20 +513,8 @@ public class ControllerInvoker {
                 objectMapper.writeValue(response.getOutputStream(), returnValue);
             }
         } catch (IOException e) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to serialise response: " + e.getMessage(), e);
-        }
-    }
-
-    /** Internal binding failure — surfaces as HTTP 400. */
-    private static final class BindingException extends Exception {
-        private static final long serialVersionUID = 1L;
-
-        BindingException(String message) {
-            super(message);
-        }
-
-        BindingException(String message, Throwable cause) {
-            super(message, cause);
+            LOGGER.error("Failed to serialise the response of [{}]", method.getName(), e);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, null, e);
         }
     }
 }

@@ -61,7 +61,7 @@ class TenantDataSourceProvisioningEndpoint extends BaseEndpoint {
     @PutMapping("/default")
     ResponseEntity<Void> registerDefaultDataSource(@PathVariable("tenantId") String tenantId,
             @Valid @RequestBody TenantDataSourceParameter parameter) {
-        Tenant tenant = registrationService.requireTenant(tenantId);
+        Tenant tenant = registrationService.requireProvisionedByCaller(tenantId, "have its data source registered");
         boolean created = dataSourceRegistrationService.register(tenant, parameter);
         return ResponseEntity.status(created ? HttpStatus.CREATED : HttpStatus.OK)
                              .build();

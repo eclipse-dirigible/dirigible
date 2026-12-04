@@ -16,8 +16,7 @@ package org.eclipse.dirigible.components.intent.model;
  * <li>{@code kind: kpi} — a compact number tile; {@link #url} is a REST endpoint (typically a
  * client-Java {@code @Controller} under the project's {@code custom/} folder) returning
  * {@code {value, description?}};</li>
- * <li>{@code kind: page} — a large tile embedding the HTML page at {@link #url} (like a report
- * preview tile).</li>
+ * <li>{@code kind: page} — a large tile embedding the HTML page at {@link #url}.</li>
  * </ul>
  * The kind implies how the URL is consumed (JSON fetch vs iframe) — there is no separate source
  * type.
@@ -34,6 +33,16 @@ public class CustomWidgetIntent {
     /** Lucide icon name; defaults to {@code gauge}. */
     private String icon;
     private String description;
+
+    /** Placement on the dashboard: position within the section, lower first (unordered ones follow). */
+    private Integer order;
+    /**
+     * Placement on the dashboard: {@code narrow}, {@code wide} or {@code full}; absent = by what it
+     * shows.
+     */
+    private String size;
+    /** The dashboard section (tab) the tile belongs to. A widget without one is not shown. */
+    private String section;
 
     public String getName() {
         return name;
@@ -81,5 +90,29 @@ public class CustomWidgetIntent {
 
     public void setDescription(String description) {
         this.description = description;
+    }
+
+    public Integer getOrder() {
+        return order;
+    }
+
+    public void setOrder(Integer order) {
+        this.order = order;
+    }
+
+    public String getSize() {
+        return size;
+    }
+
+    public void setSize(String size) {
+        this.size = size;
+    }
+
+    public String getSection() {
+        return section;
+    }
+
+    public void setSection(String section) {
+        this.section = section;
     }
 }

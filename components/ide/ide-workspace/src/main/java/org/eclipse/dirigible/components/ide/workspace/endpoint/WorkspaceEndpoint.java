@@ -9,7 +9,6 @@
  */
 package org.eclipse.dirigible.components.ide.workspace.endpoint;
 
-import java.io.IOException;
 import java.io.UnsupportedEncodingException;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -453,52 +452,6 @@ public class WorkspaceEndpoint {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, error);
         }
         return move(workspace, content);
-    }
-
-    /**
-     * Link project.
-     *
-     * @param workspace the workspace
-     * @param content the content
-     * @return the response
-     * @throws URISyntaxException the URI syntax exception
-     * @throws DecoderException the decoder exception
-     * @throws IOException IO error
-     */
-    @PostMapping("{workspace}/linkProject")
-    public ResponseEntity<URI> link(@PathVariable("workspace") String workspace, @Valid @RequestBody WorkspaceSourceTargetPair content)
-            throws URISyntaxException, DecoderException, IOException {
-        if ((content.getSources() == null) || (content.getTarget() == null) || (content.getSourceWorkspace() == null)
-                || (content.getTargetWorkspace() == null)) {
-            String error = "Source and Target paths and workspaces have to be present in the body of the request";
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, error);
-        }
-
-        RepositoryPath targetPath = new RepositoryPath(UrlFacade.decode(content.getTarget()));
-        if (targetPath.getSegments().length == 0) {
-            String error = "Target path is empty";
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, error);
-        }
-
-        for (String source : content.getSources()) {
-
-            RepositoryPath sourcePath = new RepositoryPath(UrlFacade.decode(source));
-            if (sourcePath.getSegments().length == 0) {
-                String error = "Source path is empty";
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, error);
-            }
-
-            String sourceProject = sourcePath.getSegments()[0];
-            String targetProject = targetPath.getPath();
-            if (sourcePath.getSegments().length == 1) {
-                // a project is selected as a source
-                workspaceService.linkProject(workspace, sourceProject, targetProject);
-                return ResponseEntity.created(workspaceService.getURI(workspace, sourceProject, null))
-                                     .build();
-            }
-        }
-        String error = "Invalid project name";
-        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, error);
     }
 
 }

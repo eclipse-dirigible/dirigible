@@ -29,7 +29,9 @@ RUN mkdir -p /modules /root/.dirigible/resolved-modules
 # MaxRAMPercentage sizes the heap to the container, ExitOnOutOfMemoryError exits on heap exhaustion
 # instead of staying Up with a poisoned store, UseCompactObjectHeaders shrinks every object header
 # (#8902), and -jar makes the JVM honor the Launcher-Agent-Class manifest entry while
-# PropertiesLauncher honors -Dloader.path.
+# PropertiesLauncher honors -Dloader.path. The memory the platform's heap leaves is where the Java
+# editor's language servers (one JVM per open workspace) run: each is sized from it and refused, not
+# started, when it does not fit - raise the container's memory, not MaxRAMPercentage, for the editor.
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50.0", "-XX:+ExitOnOutOfMemoryError", "-XX:+UseCompactObjectHeaders", "--add-opens", "java.base/java.lang=ALL-UNNAMED", "--add-opens", "java.base/java.lang.reflect=ALL-UNNAMED", "--add-opens", "java.base/java.nio=ALL-UNNAMED", "-Dloader.path=/modules", "-jar", "/dirigible.jar"]
 
 # 8080 for the spring boot application

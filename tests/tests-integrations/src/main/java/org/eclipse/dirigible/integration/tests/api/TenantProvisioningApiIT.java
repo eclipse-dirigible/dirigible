@@ -60,6 +60,7 @@ class TenantProvisioningApiIT extends IntegrationTest {
     private static final String OTHER_TENANT_ID = "provisioning-api-it-other";
     private static final String ROLLBACK_TENANT_ID = "provisioning-api-it-rollback";
     private static final String UNPROTECTED_TENANT_ID = "provisioning-api-it-authz";
+    private static final String DEFAULT_TENANT_ID = "default-tenant";
 
     private static final String PLAIN_USER = "provisioning-api-it-plain";
     private static final String PROVISIONER_USER = "provisioning-api-it-provisioner";
@@ -241,6 +242,52 @@ class TenantProvisioningApiIT extends IntegrationTest {
         assertFalse(dataSourceService.findOptionalByName(externallyOwned + "_DefaultDB")
                                      .isPresent(),
                 "the built-in provisioner must not create a data source for a tenant it does not own");
+    }
+
+    /**
+     * The default tenant is the application's own, created at boot on the application's own data
+     * source. None of the writing operations of this API applies to it: each answers 400 naming the
+     * operation, and the tenant row and the application's data source are left exactly as they were.
+     */
+    @Test
+    void theDefaultTenantIsNeverChangedThroughTheApi() {
+        Tenant before = tenantService.findById(DEFAULT_TENANT_ID)
+                                     .orElseThrow();
+        String applicationDataSourceUser = dataSourceService.findOptionalByName("DefaultDB")
+                                                            .map(dataSource -> dataSource.getUsername())
+                                                            .orElse(null);
+
+        restAssuredExecutor.execute(() -> {
+            registerWithSubdomain(DEFAULT_TENANT_ID, "provisioning-api-it-renamed", "provisioning-api-it-renamed").then()
+                                                                                                                  .statusCode(400)
+                                                                                                                  .body("message", equalTo(
+                                                                                                                          "The default tenant ["
+                                                                                                                                  + DEFAULT_TENANT_ID
+                                                                                                                                  + "] can never be registered"));
+            given().contentType(ContentType.JSON)
+                   .body(Map.of("username", "provisioning-api-it-user", "password", PASSWORD, "schema", "PROVISIONING_API_IT"))
+                   .when()
+                   .put(TENANTS_PATH + DEFAULT_TENANT_ID + "/datasources/default")
+                   .then()
+                   .statusCode(400)
+                   .body("message", equalTo("The default tenant [" + DEFAULT_TENANT_ID + "] can never have its data source registered"));
+            given().when()
+                   .post(TENANTS_PATH + DEFAULT_TENANT_ID + "/activation")
+                   .then()
+                   .statusCode(400)
+                   .body("message", equalTo("The default tenant [" + DEFAULT_TENANT_ID + "] can never be activated"));
+        });
+
+        Tenant after = tenantService.findById(DEFAULT_TENANT_ID)
+                                    .orElseThrow();
+        assertEquals(before.getName(), after.getName());
+        assertEquals(before.getSubdomain(), after.getSubdomain());
+        assertEquals(before.getLocation(), after.getLocation());
+        assertEquals(before.getKey(), after.getKey());
+        assertEquals(applicationDataSourceUser, dataSourceService.findOptionalByName("DefaultDB")
+                                                                 .map(dataSource -> dataSource.getUsername())
+                                                                 .orElse(null),
+                "the application's own data source");
     }
 
     /** The rollback path: a provisioner that gives up before activating can take the tenant back. */

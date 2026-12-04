@@ -213,14 +213,15 @@ public enum DirigibleConfig {
                                                                                             .tenant(16)),
 
     /**
-     * How many requests a minute the public share route answers per remote address, and per link - the
-     * rest are answered 429 until the minute ends.
+     * How many requests a minute the public share route answers per link - the rest are answered 429
+     * until the minute ends.
      */
     DOCUMENTS_SHARE_RATE_LIMIT_PER_MINUTE("DIRIGIBLE_DOCUMENTS_SHARE_RATE_LIMIT_PER_MINUTE", "60"),
 
     /**
      * How many unknown, expired or revoked links one remote address may ask the public share route for
-     * within ten minutes before it is answered 429 for the rest of them.
+     * within ten minutes before every further one is answered 429 for the rest of them. A link that
+     * answers is served whatever the address has missed.
      */
     DOCUMENTS_SHARE_MISS_LIMIT("DIRIGIBLE_DOCUMENTS_SHARE_MISS_LIMIT", "10"),
 
@@ -492,8 +493,15 @@ public enum DirigibleConfig {
     /** Directory where the JDT Language Server is installed (or will be extracted to). */
     JAVA_LSP_INSTALL_DIR("DIRIGIBLE_JAVA_LSP_INSTALL_DIR", null),
 
-    /** Max heap (-Xmx) for the JDT.LS process; 512m OOMs when indexing the full platform classpath. */
-    JAVA_LSP_MAX_HEAP("DIRIGIBLE_JAVA_LSP_MAX_HEAP", "2g"),
+    /**
+     * Max heap (-Xmx, JVM syntax such as {@code 1536m} or {@code 2g}) of each JDT.LS process. Unset, it
+     * is sized from the memory the instance has left beside the platform's own heap, at most 2g; set,
+     * it is still refused when it does not fit into that memory.
+     */
+    JAVA_LSP_MAX_HEAP("DIRIGIBLE_JAVA_LSP_MAX_HEAP", null),
+
+    /** The most JDT.LS processes one instance runs at a time. */
+    JAVA_LSP_MAX_INSTANCES("DIRIGIBLE_JAVA_LSP_MAX_INSTANCES", "8"),
 
     /** Default JDWP port the Java debug adapter attaches to. */
     JAVA_DEBUG_JDWP_PORT("DIRIGIBLE_JAVA_DEBUG_JDWP_PORT", "8000"),
@@ -803,6 +811,14 @@ public enum DirigibleConfig {
     REPOSITORY_SEARCH_ROOT_FOLDER_IS_ABSOLUTE("DIRIGIBLE_REPOSITORY_SEARCH_ROOT_FOLDER_IS_ABSOLUTE", null), //
     REPOSITORY_SEARCH_INDEX_LOCATION("DIRIGIBLE_REPOSITORY_SEARCH_INDEX_LOCATION", null), //
     REPOSITORY_VERSIONING_ENABLED("DIRIGIBLE_REPOSITORY_VERSIONING_ENABLED", null), //
+    /**
+     * Largest total, in bytes, an imported zip archive may expand to. An import reads the whole archive
+     * into memory before it writes any of it, so this bounds the heap one import takes; the bytes are
+     * counted as they are read, never taken from the archive's own declarations. 512 MiB.
+     */
+    REPOSITORY_IMPORT_MAX_UNCOMPRESSED_SIZE("DIRIGIBLE_REPOSITORY_IMPORT_MAX_UNCOMPRESSED_SIZE", "536870912"), //
+    /** Most entries an imported zip archive may carry. */
+    REPOSITORY_IMPORT_MAX_ENTRIES("DIRIGIBLE_REPOSITORY_IMPORT_MAX_ENTRIES", "100000"), //
     DATABASE_PROVIDER("DIRIGIBLE_DATABASE_PROVIDER", null), //
     DATABASE_DEFAULT_SET_AUTO_COMMIT("DIRIGIBLE_DATABASE_DEFAULT_SET_AUTO_COMMIT", null, meta().deprecated()), //
     DATABASE_DEFAULT_MAX_CONNECTIONS_COUNT("DIRIGIBLE_DATABASE_DEFAULT_MAX_CONNECTIONS_COUNT", null, meta().deprecated()), //

@@ -76,6 +76,9 @@ public class WebService {
      * @return the resource
      */
     public ResponseEntity getResource(@PathVariable("path") String path) {
+        if (WebContentPolicy.isServerSide(path)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Requested resource is not web content.");
+        }
         if (ExposeManager.isPathExposed(path)) {
             if (path.trim()
                     .isEmpty()) {

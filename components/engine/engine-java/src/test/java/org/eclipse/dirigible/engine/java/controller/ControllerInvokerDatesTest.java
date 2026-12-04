@@ -29,6 +29,7 @@ import org.eclipse.dirigible.sdk.http.Get;
 import org.eclipse.dirigible.sdk.http.Post;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.eclipse.dirigible.components.base.refusal.RefusalMessages;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
@@ -57,14 +58,14 @@ class ControllerInvokerDatesTest {
 
     @Test
     void anInstantIsAnsweredAsIso8601Utc() {
-        String body = get(new ControllerInvoker(noSpringMapper()));
+        String body = get(new ControllerInvoker(noSpringMapper(), noRefusalMessages()));
 
         assertTrue(body.contains("\"CreatedAt\":\"2026-10-23T10:34:10.343660Z\""), body);
     }
 
     @Test
     void aLocalDateIsAnsweredAsIsoDate() {
-        String body = get(new ControllerInvoker(noSpringMapper()));
+        String body = get(new ControllerInvoker(noSpringMapper(), noRefusalMessages()));
 
         assertTrue(body.contains("\"dueDate\":\"2026-11-02\""), body);
         assertTrue(body.contains("\"remindAt\":\"2026-11-02T09:30:00\""), body);
@@ -75,7 +76,7 @@ class ControllerInvokerDatesTest {
     void theSwitchRestoresEpochTimestamps() {
         Configuration.set(SWITCH, "true");
 
-        String body = get(new ControllerInvoker(noSpringMapper()));
+        String body = get(new ControllerInvoker(noSpringMapper(), noRefusalMessages()));
 
         assertTrue(body.contains("\"CreatedAt\":1792751650.343660000"), body);
         assertTrue(body.contains("\"dueDate\":[2026,11,2]"), body);
@@ -85,7 +86,7 @@ class ControllerInvokerDatesTest {
 
     @Test
     void aNumericDateInTheBodyStillBinds() {
-        FakeResponse response = invoke(new ControllerInvoker(noSpringMapper()), "echo",
+        FakeResponse response = invoke(new ControllerInvoker(noSpringMapper(), noRefusalMessages()), "echo",
                 "{\"CreatedAt\":1792751650.343660000,\"dueDate\":[2026,11,2],\"remindAt\":\"2026-11-02 09:30\",\"opensAt\":\"09:30\"}");
 
         assertEquals(200, response.status(), response.body());
@@ -100,6 +101,10 @@ class ControllerInvokerDatesTest {
     /** A context with no ObjectMapper bean - the invoker falls back to a fresh mapper. */
     private static ObjectProvider<ObjectMapper> noSpringMapper() {
         return new StaticListableBeanFactory().getBeanProvider(ObjectMapper.class);
+    }
+
+    private static ObjectProvider<RefusalMessages> noRefusalMessages() {
+        return new StaticListableBeanFactory().getBeanProvider(RefusalMessages.class);
     }
 
     private String get(ControllerInvoker invoker) {

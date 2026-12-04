@@ -62,10 +62,6 @@
                                 <bk-form-label for="idDescription" colon="true">Description</bk-form-label>
                                 <bk-textarea id="idDescription" name="description" ng-model="report.description" ng-maxlength="1024" placeholder="Enter description (shown on the dashboard tile)"></bk-textarea>
                             </bk-form-item>
-                            <bk-form-item horizontal="false">
-                                <bk-checkbox id="idDashboard" ng-model="report.dashboard"></bk-checkbox>
-                                <bk-checkbox-label for="idDashboard">Show on the home dashboard</bk-checkbox-label>
-                            </bk-form-item>
                         </bk-panel-content>
                     </bk-panel>
                     <!-- End General Section-->
@@ -403,7 +399,7 @@
                             <bk-form-group class="fd-container fd-form-layout-grid-container">
                                 <bk-form-item class="fd-row">
                                     <bk-checkbox id="widgetEnabled" ng-model="widgetEnabled" ng-change="toggleWidget()"></bk-checkbox>
-                                    <bk-checkbox-label for="widgetEnabled">Show as a dashboard KPI tile (replaces the report's preview tile)</bk-checkbox-label>
+                                    <bk-checkbox-label for="widgetEnabled">Show on the dashboard (only inside a section)</bk-checkbox-label>
                                 </bk-form-item>
                                 <div ng-if="report.widget" class="bk-full-width">
                                     <bk-form-item class="fd-row fd-margin-top--tiny">
@@ -412,7 +408,7 @@
                                         </div>
                                         <div class="fd-col fd-col-md--4 fd-col-lg--3">
                                             <bk-select id="widgetKind" ng-model="report.widget.kind" ng-change="widgetKindChanged()" dropdown-fixed="true">
-                                                <bk-option ng-repeat="k in widgetKinds" text="{{k.label}}" value="k.value"></bk-option>
+                                                <bk-option ng-repeat="k in widgetKindOptions()" text="{{k.label}}" value="k.value"></bk-option>
                                             </bk-select>
                                         </div>
                                     </bk-form-item>
@@ -430,6 +426,32 @@
                                         </div>
                                         <div class="fd-col fd-col-md--4 fd-col-lg--3">
                                             <bk-input id="widgetIcon" type="text" ng-model="report.widget.icon" ng-maxlength="255" placeholder="Lucide icon name, e.g. gauge"></bk-input>
+                                        </div>
+                                    </bk-form-item>
+                                    <bk-form-item class="fd-row fd-margin-top--tiny">
+                                        <div class="fd-col fd-col-md--2">
+                                            <bk-form-label for="widgetSection" colon="true">Section</bk-form-label>
+                                        </div>
+                                        <div class="fd-col fd-col-md--4 fd-col-lg--3">
+                                            <bk-input id="widgetSection" type="text" ng-model="report.widget.section" ng-maxlength="255" placeholder="Dashboard tab, e.g. Sales"></bk-input>
+                                        </div>
+                                    </bk-form-item>
+                                    <bk-form-item class="fd-row fd-margin-top--tiny">
+                                        <div class="fd-col fd-col-md--2">
+                                            <bk-form-label for="widgetOrder" colon="true">Order</bk-form-label>
+                                        </div>
+                                        <div class="fd-col fd-col-md--4 fd-col-lg--3">
+                                            <bk-input id="widgetOrder" type="number" step="1" ng-model="report.widget.order" ng-change="widgetOrderChanged()" placeholder="Lower first"></bk-input>
+                                        </div>
+                                    </bk-form-item>
+                                    <bk-form-item ng-if="widgetSizable()" class="fd-row fd-margin-top--tiny">
+                                        <div class="fd-col fd-col-md--2">
+                                            <bk-form-label for="widgetSize" colon="true">Size</bk-form-label>
+                                        </div>
+                                        <div class="fd-col fd-col-md--4 fd-col-lg--3">
+                                            <bk-select id="widgetSize" ng-model="report.widget.size" ng-change="widgetSizeChanged()" dropdown-fixed="true">
+                                                <bk-option ng-repeat="z in widgetSizes" text="{{z.label}}" value="z.value"></bk-option>
+                                            </bk-select>
                                         </div>
                                     </bk-form-item>
                                     <bk-form-item ng-if="report.widget.kind === 'value'" class="fd-row fd-margin-top--tiny">

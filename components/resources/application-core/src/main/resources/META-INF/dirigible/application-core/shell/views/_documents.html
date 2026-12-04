@@ -22,9 +22,9 @@
     <!-- Section caption, unified with the entity/inbox titles (text-2xl semibold); the breadcrumb
          below it is the in-folder path navigator (root = Home). -->
     <span x-h-toolbar-title class="shrink-0 text-2xl font-semibold tracking-tight" x-text="T('application-core:shell.nav.documents', 'Documents')"></span>
-    <button x-h-button data-variant="transparent" data-size="icon-sm" :disabled="!hasBack()" @click="goBack()" aria-label="Back"><svg role="presentation" x-h-lucide data-lucide="arrow-left"></svg></button>
-    <button x-h-button data-variant="transparent" data-size="icon-sm" :disabled="!hasForward()" @click="goForward()" aria-label="Forward"><svg role="presentation" x-h-lucide data-lucide="arrow-right"></svg></button>
-    <button x-h-button data-variant="transparent" data-size="icon-sm" @click="refresh()" aria-label="Refresh"><svg role="presentation" x-h-lucide data-lucide="refresh-cw"></svg></button>
+    <button x-h-button data-variant="transparent" data-size="icon-sm" :disabled="!hasBack()" @click="goBack()" :aria-label="T('application-core:generated.defaults.back', 'Back')"><svg role="presentation" x-h-lucide data-lucide="arrow-left"></svg></button>
+    <button x-h-button data-variant="transparent" data-size="icon-sm" :disabled="!hasForward()" @click="goForward()" :aria-label="T('application-core:shell.documents.forward', 'Forward')"><svg role="presentation" x-h-lucide data-lucide="arrow-right"></svg></button>
+    <button x-h-button data-variant="transparent" data-size="icon-sm" @click="refresh()" :aria-label="T('application-core:generated.defaults.refresh', 'Refresh')"><svg role="presentation" x-h-lucide data-lucide="refresh-cw"></svg></button>
     <nav x-h-breadcrumb data-overflow="scroll" class="px-1">
       <ol x-h-breadcrumb-list>
         <template x-for="(c, i) in breadcrumbs" :key="c.path + ':' + i">
@@ -36,13 +36,13 @@
       </ol>
     </nav>
     <div x-h-toolbar-spacer></div>
-    <button x-h-button data-variant="transparent" data-size="icon-sm" :aria-pressed="search.show" @click="toggleSearch()" aria-label="Find item"><svg role="presentation" x-h-lucide data-lucide="search"></svg></button>
-    <button x-h-button data-variant="transparent" data-size="icon-sm" @click="askNewFolder()" aria-label="New folder"><svg role="presentation" x-h-lucide data-lucide="folder-plus"></svg></button>
+    <button x-h-button data-variant="transparent" data-size="icon-sm" :aria-pressed="search.show" @click="toggleSearch()" :aria-label="T('application-core:shell.documents.findItem', 'Find item')"><svg role="presentation" x-h-lucide data-lucide="search"></svg></button>
+    <button x-h-button data-variant="transparent" data-size="icon-sm" @click="askNewFolder()" :aria-label="T('application-core:shell.documents.newFolder', 'New folder')"><svg role="presentation" x-h-lucide data-lucide="folder-plus"></svg></button>
     <button x-h-button data-variant="transparent" data-size="icon-sm" @click="askAccess(null)" :aria-label="T('application-core:shell.documents.manageAccess', 'Manage access')" :title="T('application-core:shell.documents.manageAccess', 'Manage access')"><svg role="presentation" x-h-lucide data-lucide="shield"></svg></button>
-    <button x-h-button data-variant="transparent" data-size="icon-sm" :disabled="!anySelected()" @click="askDeleteSelected()" aria-label="Delete selected"><svg role="presentation" x-h-lucide data-lucide="trash-2"></svg></button>
-    <a x-h-button data-variant="transparent" data-size="icon-sm" :href="zipUrl()" target="_blank" aria-label="Download folder as zip"><svg role="presentation" x-h-lucide data-lucide="folder-down"></svg></a>
-    <button x-h-menu-trigger.dropdown x-h-button data-variant="transparent" data-size="icon-sm" aria-label="Upload"><svg role="presentation" x-h-lucide data-lucide="upload"></svg></button>
-    <ul x-h-menu aria-label="Upload" data-align="bottom-end">
+    <button x-h-button data-variant="transparent" data-size="icon-sm" :disabled="!anySelected()" @click="askDeleteSelected()" :aria-label="T('application-core:shell.documents.deleteSelected', 'Delete selected')"><svg role="presentation" x-h-lucide data-lucide="trash-2"></svg></button>
+    <a x-h-button data-variant="transparent" data-size="icon-sm" :href="zipUrl()" target="_blank" :aria-label="T('application-core:shell.documents.downloadZip', 'Download folder as zip')"><svg role="presentation" x-h-lucide data-lucide="folder-down"></svg></a>
+    <button x-h-menu-trigger.dropdown x-h-button data-variant="transparent" data-size="icon-sm" :aria-label="T('application-core:generated.defaults.upload', 'Upload')"><svg role="presentation" x-h-lucide data-lucide="upload"></svg></button>
+    <ul x-h-menu :aria-label="T('application-core:generated.defaults.upload', 'Upload')" data-align="bottom-end">
       <li x-h-menu-item @click="triggerUpload(false)" x-text="T('application-core:shell.documents.uploadFiles', 'Upload files')"></li>
       <li x-h-menu-item @click="triggerUpload(true)" x-text="T('application-core:shell.documents.uploadZip', 'Upload zip contents')"></li>
     </ul>
@@ -78,7 +78,7 @@
             <thead x-h-table-header>
               <tr x-h-table-row>
                 <th x-h-table-head scope="col" style="width:2.5rem;">
-                  <span x-h-checkbox><input type="checkbox" aria-label="Select all" x-model="selection.allSelected" @change="selectAllChanged()" /></span>
+                  <span x-h-checkbox><input type="checkbox" :aria-label="T('application-core:shell.documents.selectAll', 'Select all')" x-model="selection.allSelected" @change="selectAllChanged()" /></span>
                 </th>
                 <th x-h-table-head scope="col" x-text="T('application-core:shell.documents.name', 'Name')"></th>
                 <th x-h-table-head scope="col" data-col-actions data-sticky="end"></th>
@@ -91,7 +91,7 @@
               <template x-for="item in filteredChildren" :key="item.path || item.name">
                 <tr x-h-table-row data-hoverable="true" :data-state="selectedFile && selectedFile.name === item.name ? 'selected' : ''">
                   <td x-h-table-cell>
-                    <span x-h-checkbox><input type="checkbox" :aria-label="'Select ' + item.name" x-model="item.selected" @change="selectionChanged()" @click.stop /></span>
+                    <span x-h-checkbox><input type="checkbox" :aria-label="T('application-core:shell.documents.selectNamed', 'Select {{name}}', { name: item.name })" x-model="item.selected" @change="selectionChanged()" @click.stop /></span>
                   </td>
                   <th x-h-table-head scope="row">
                     <button x-h-button data-variant="link" class="justify-start" @click="onRowClick(item)">
@@ -99,8 +99,8 @@
                     </button>
                   </th>
                   <td x-h-table-cell data-row-actions data-sticky="end">
-                    <button x-h-menu-trigger.dropdown x-h-table-cell-button aria-label="Item actions"><svg role="presentation" x-h-lucide data-lucide="ellipsis"></svg></button>
-                    <ul x-h-menu aria-label="Item actions" data-align="bottom-end">
+                    <button x-h-menu-trigger.dropdown x-h-table-cell-button :aria-label="T('application-core:shell.documents.itemActions', 'Item actions')"><svg role="presentation" x-h-lucide data-lucide="ellipsis"></svg></button>
+                    <ul x-h-menu :aria-label="T('application-core:shell.documents.itemActions', 'Item actions')" data-align="bottom-end">
                       <li x-show="isDocument(item)" x-h-menu-item @click="copyLink(item)" x-text="T('application-core:shell.documents.copyLink', 'Copy link')"></li>
                       <li x-h-menu-item @click="askRename(item)" x-text="T('application-core:shell.documents.rename', 'Rename')"></li>
                       <li x-show="isDocument(item)" x-h-menu-item @click="window.open(downloadUrl(item), '_blank')" x-text="T('application-core:shell.documents.download', 'Download')"></li>
@@ -138,7 +138,7 @@
         </div>
         <!-- Other types → iframe over /preview -->
         <iframe x-show="selectedFile && canPreview && !previewLoading && previewType === 'web'"
-                :src="previewUrl" @load="onPreviewLoaded()" title="File preview" class="flex-1" style="width:100%; border:0;"></iframe>
+                :src="previewUrl" @load="onPreviewLoaded()" :title="T('application-core:shell.documents.filePreview', 'File Preview')" class="flex-1" style="width:100%; border:0;"></iframe>
         <!-- Loading -->
         <div x-show="selectedFile && canPreview && previewLoading" class="p-4"><div x-h-spinner></div></div>
         <!-- Empty / not previewable -->
@@ -156,7 +156,7 @@
   <!-- New folder dialog -->
   <div x-h-dialog-overlay :data-open="newFolderOpen">
     <div x-h-dialog>
-      <div x-h-dialog-header><h2 x-h-dialog-title x-text="T('application-core:shell.documents.newFolder', 'New folder')"></h2><button x-h-dialog-close @click="newFolderOpen = false" aria-label="Close"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button></div>
+      <div x-h-dialog-header><h2 x-h-dialog-title x-text="T('application-core:shell.documents.newFolder', 'New folder')"></h2><button x-h-dialog-close @click="newFolderOpen = false" :aria-label="T('application-core:shell.documents.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button></div>
       <div x-h-dialog-content>
         <div x-h-field>
           <label x-h-label for="nf" x-text="T('application-core:shell.documents.folderName', 'Folder name')"></label>
@@ -177,7 +177,7 @@
     <div x-h-dialog>
       <div x-h-dialog-header>
         <h2 x-h-dialog-title x-text="T('application-core:shell.documents.manageAccess', 'Manage access')"></h2>
-        <button x-h-dialog-close @click="accessOpen = false" aria-label="Close"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
+        <button x-h-dialog-close @click="accessOpen = false" :aria-label="T('application-core:shell.documents.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
       </div>
       <div x-h-dialog-content>
         <p class="text-sm text-muted-foreground mb-3">
@@ -198,7 +198,7 @@
               <div class="hbox items-center gap-2 py-1">
                 <span x-h-badge data-variant="outline" x-text="g.method"></span>
                 <span class="text-sm flex-1" x-text="g.role"></span>
-                <button x-h-button data-variant="transparent" data-size="icon-sm" @click="removeGrant(g)" :disabled="busy" aria-label="Remove"><svg role="presentation" x-h-lucide data-lucide="trash-2"></svg></button>
+                <button x-h-button data-variant="transparent" data-size="icon-sm" @click="removeGrant(g)" :disabled="busy" :aria-label="T('application-core:generated.defaults.remove', 'Remove')"><svg role="presentation" x-h-lucide data-lucide="trash-2"></svg></button>
               </div>
             </template>
           </div>
@@ -243,7 +243,7 @@
   <!-- Rename dialog -->
   <div x-h-dialog-overlay :data-open="renameOpen">
     <div x-h-dialog>
-      <div x-h-dialog-header><h2 x-h-dialog-title x-text="T('application-core:shell.documents.rename', 'Rename')"></h2><button x-h-dialog-close @click="renameOpen = false" aria-label="Close"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button></div>
+      <div x-h-dialog-header><h2 x-h-dialog-title x-text="T('application-core:shell.documents.rename', 'Rename')"></h2><button x-h-dialog-close @click="renameOpen = false" :aria-label="T('application-core:shell.documents.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button></div>
       <div x-h-dialog-content>
         <div x-h-field>
           <label x-h-label for="rn" x-text="T('application-core:shell.documents.newName', 'New name')"></label>
@@ -261,10 +261,9 @@
   <!-- Delete dialog -->
   <div x-h-dialog-overlay :data-open="deleteOpen">
     <div x-h-dialog>
-      <div x-h-dialog-header><h2 x-h-dialog-title x-text="T('application-core:shell.documents.delete', 'Delete')"></h2><button x-h-dialog-close @click="deleteOpen = false" aria-label="Close"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button></div>
+      <div x-h-dialog-header><h2 x-h-dialog-title x-text="T('application-core:shell.documents.delete', 'Delete')"></h2><button x-h-dialog-close @click="deleteOpen = false" :aria-label="T('application-core:shell.documents.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button></div>
       <div x-h-dialog-content>
-        <p x-show="deleteTargets.length === 1">Delete <strong x-text="deleteTargets[0] && deleteTargets[0].name"></strong>? This cannot be undone.</p>
-        <p x-show="deleteTargets.length > 1">Delete <strong x-text="deleteTargets.length"></strong> items? This cannot be undone.</p>
+        <p x-text="T('application-core:shell.documents.deleteConfirm', deleteTargets.length === 1 ? 'Delete {{name}}? This cannot be undone.' : 'Delete {{count}} items? This cannot be undone.', { count: deleteTargets.length, name: deleteTargets[0] && deleteTargets[0].name })"></p>
       </div>
       <div x-h-dialog-footer>
         <button x-h-button data-variant="outline" @click="deleteOpen = false" :disabled="busy" x-text="T('application-core:shell.documents.cancel', 'Cancel')"></button>

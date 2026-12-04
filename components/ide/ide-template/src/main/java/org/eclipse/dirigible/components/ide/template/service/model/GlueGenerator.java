@@ -54,8 +54,8 @@ class GlueGenerator {
             "aborts", "deleteAborts", "setters", "claimListeners", "writers", "notifications", "schedules", "integrations", "inbound",
             "inboundMessages", "inboundFiles", "imports", "captures", "outbound", "exports", "stepEvents", "rollups", "expansions",
             "expansionCleanups", "settlements", "settlementListeners", "settlementCleanups", "generates", "generateEvents",
-            "generateReopens", "transitions", "personalTransitions", "sends", "posts", "aggregates", "postings", "postingReopens",
-            "postReopens", "periodReopenNotices", "printFeeders", "snapshots", "numbering", "resolves");
+            "generateReopens", "generateLineReleases", "transitions", "personalTransitions", "sends", "posts", "aggregates", "postings",
+            "postingReopens", "postReopens", "periodReopenNotices", "printFeeders", "snapshots", "numbering", "resolves");
 
     /** The renderer. */
     private final ModelTemplateRenderer renderer;
@@ -122,11 +122,12 @@ class GlueGenerator {
             // The payment's delete moment (issue #7061) - the same descriptor, rendered by its own
             // template, so a settlement contributes exactly one cleanup handler per collection entry.
             case "settlementCleanups" -> each(collection, source, content, model, parameters, GlueGenerator::bindSettlementListener);
-            // All three collections carry the SAME create-from descriptors (generateEvents is the
-            // event-driven subset, generateReopens the declared-reopen one), so they share one binding -
-            // the listeners and the create-from they surround cannot be rendered from divergent data.
-            case "generates", "generateEvents", "generateReopens" -> each(collection, source, content, model, parameters,
-                    GlueGenerator::bindGenerate);
+            // All four collections carry the SAME create-from descriptors (generateEvents is the
+            // event-driven subset, generateReopens the declared-reopen one, generateLineReleases the one
+            // whose generated lines carry a consumed row), so they share one binding - the listeners and
+            // the create-from they surround cannot be rendered from divergent data.
+            case "generates", "generateEvents", "generateReopens", "generateLineReleases" -> each(collection, source, content, model,
+                    parameters, GlueGenerator::bindGenerate);
             case "transitions" -> each(collection, source, content, model, parameters, GlueGenerator::bindTransition);
             // The owner's run from the personal surface (issue #8406): the same descriptor and the same
             // template as the power run, bound with the personal scope on top.
@@ -211,6 +212,13 @@ class GlueGenerator {
         }
         context.put("relationLinks", relationLinks(item.get("relationLinks"), parameters));
         context.put("itemLinks", itemLinks(item.get("itemLinks"), parameters));
+        // What a refused restart names (#9061); a .glue written before the keys has no catalog and names
+        // the entity and the process by their humanized names.
+        context.put("refusalCatalogJava", javaStringOrNull(strOr(item, "refusalCatalog", "")));
+        context.put("entityLabelJava", labelJava(strOr(item, "entityLabel", NamingHelper.humanizeName(strOr(item, "entity", ""))),
+                strOr(item, "entityLabelKey", "")));
+        context.put("processLabelJava", labelJava(strOr(item, "processLabel", NamingHelper.humanizeName(strOr(item, "process", ""))),
+                strOr(item, "processLabelKey", "")));
     }
 
     /**
@@ -747,6 +755,11 @@ class GlueGenerator {
                     Map<String, Object> boundField = new LinkedHashMap<>();
                     boundField.put("specExpression", exportFieldSpec(field));
                     boundField.put("valueExpression", JavaExpressions.qualifiedExpression(field.get("reading")));
+                    if (field.get("withheldBy") instanceof List<?> guards && !guards.isEmpty()) {
+                        List<String> locals = new ArrayList<>();
+                        guards.forEach(guard -> locals.add(String.valueOf(guard)));
+                        boundField.put("withheldCondition", String.join(" || ", locals));
+                    }
                     fields.add(boundField);
                 }
                 record.put("fields", fields);
@@ -765,6 +778,18 @@ class GlueGenerator {
             aggregates.add(aggregate);
         }
         context.put("aggregates", aggregates);
+        List<Object> withheld = new ArrayList<>();
+        for (Map<String, Object> declared : asMaps(item.get("withheld"))) {
+            Map<String, Object> guard = new LinkedHashMap<>();
+            guard.put("local", str(declared, "local"));
+            guard.put("entityClass", "gen." + str(parameters, "javaGenFolderName") + ".data." + sanitize(declared, "perspective") + "."
+                    + str(declared, "entity") + "Entity");
+            guard.put("propertyJavaLiteral", JavaLiterals.escape(str(declared, "property")));
+            guard.put("labelJavaLiteral", JavaLiterals.escape(str(declared, "label")));
+            withheld.add(guard);
+        }
+        context.put("withheldGuards", withheld);
+        context.put("hasWithheld", !withheld.isEmpty());
         context.put("fileNameExpression", JavaExpressions.qualifiedExpression(item.get("fileNameReading")));
         String roles = str(item, "roles");
         List<String> quotedRoles = new ArrayList<>();
@@ -1167,7 +1192,19 @@ class GlueGenerator {
                 // currentStatus local, the status FK it reads and the human half of the 409. Gated on
                 // the boolean - a .glue written before these keys existed carries none and renders the
                 // unguarded run() it always had.
-                "hasStatusGuard", "guardStatusProperty", "guardStatusExpr", "guardStatusText", "guardStatuses");
+                "hasStatusGuard", "guardStatusProperty", "guardStatusExpr", "guardStatusText", "guardStatuses",
+                // The source's warnings gated on the status the button writes (#9050), asked on the click.
+                "hasSourceWarnings");
+        // Which refusal the from-status guard answers with (#8775). A .glue written before the key tells
+        // the implied guard by the sentence it carried.
+        context.put("guardStatusImplied", item.containsKey("guardStatusImplied") ? truthy(item, "guardStatusImplied")
+                : strOr(item, "guardStatusText", "").startsWith("was already generated"));
+        // A status is named by its row's label through the repository of the entity it belongs to (#8775) -
+        // only one this model generates, since another model's repository may predate the lookup.
+        context.put("sourceStatusLabels", !truthy(item, "crossModelSource"));
+        context.put("targetStatusLabels", !truthy(item, "crossModel"));
+        context.put("undoStatusIds", strOr(item, "undoStatuses", "").replace("[", "")
+                                                                    .replace("]", ""));
         bindWhenGuard(item, context);
         // The mapped values, each rendered from the reading the glue carries (issue #7425) - a copy off
         // the source, a typed literal, today in the target field's shape, a Calc arithmetic cell.
@@ -1192,6 +1229,9 @@ class GlueGenerator {
         // never the ungated one it used to be.
         context.put("sourceWriteRolesJavaLiteral", JavaLiterals.escape(strOr(item, "sourceWriteRoles", "")));
         context.put("targetWriteRolesJavaLiteral", JavaLiterals.escape(strOr(item, "targetWriteRoles", "")));
+        // Whether the created target withholds a field from its caller, so the answer strips it as its
+        // controller does.
+        context.put("targetWithholdsReads", Boolean.TRUE.equals(item.get("targetWithholdsReads")));
         context.put("fromJavaPerspective", sanitize(item, "fromPerspective"));
         // The SOURCE's gen folder / owning project: this project unless the source belongs to another
         // model (intent `fromUses:`). That is what lets a create-from be authored on the module owning
@@ -1224,6 +1264,10 @@ class GlueGenerator {
         // before.
         String itemBackLink = strOr(item, "itemBackLink", "");
         context.put("itemBackLink", itemBackLink);
+        // What deleting a generated line does to the row it carries (issue #8977) - read only by the
+        // line-release rule, which only a descriptor carrying them is rendered for.
+        context.put("itemLineSource", strOr(item, "itemLineSource", ""));
+        context.put("itemLineRelease", strOr(item, "itemLineRelease", ""));
         context.put("itemUnconsumed", itemBackLink.isEmpty() ? "" : ".isNull(\"" + JavaLiterals.escape(itemBackLink) + "\")");
         // The refusal is written into a Java string literal, so a quote or a backslash in the authored
         // message would end that literal and fail the compile of the whole generated module (#7241).
@@ -1243,7 +1287,7 @@ class GlueGenerator {
         // original receives. A .glue written before the keys existed carries no booleans and renders the
         // create-from it always had.
         copy(context, item, "hasRefusals", "hasBackLink", "backLinkProperty");
-        context.put("refusals", refusals(item.get("refusals")));
+        context.put("refusals", refusals(item.get("refusals"), strOr(item, "refusalCatalog", "")));
         // Lines read from a report's result rows (issue #8329): the report run with the source's values,
         // the line and counter cells, the row rule, the test of a live document a second run is refused
         // over, and the undo booking the target's reversal. A .glue written before the keys existed
@@ -1322,8 +1366,9 @@ class GlueGenerator {
     /**
      * The guard of a create-from on the source's own values (issue #7992): its condition over the
      * {@code source} local the click reads under its row lock, and the authored refusal as a Java
-     * string literal's content. A .glue written before the keys existed carries no {@code hasWhenGuard}
-     * and renders the run() it always had.
+     * string literal's content beside its catalog key as a Java expression (#8775) - {@code null} for a
+     * .glue written before the key, whose refusal keeps the authored text. A .glue written before the
+     * keys existed carries no {@code hasWhenGuard} and renders the run() it always had.
      *
      * @param item the descriptor
      * @param context the template context
@@ -1339,16 +1384,19 @@ class GlueGenerator {
         context.put("hasWhenGuard", guarded);
         context.put("whenGuardCondition", guarded ? condition : "");
         context.put("whenMessage", guarded ? JavaLiterals.escape(strOr(item, "whenMessage", "")) : "");
+        context.put("whenMessageKeyJava", guarded ? javaStringOrNull(strOr(item, "whenMessageKey", "")) : "null");
     }
 
     /**
-     * A reversal's refusals (issue #7886), each its condition over the loaded original and the message
-     * as a Java string literal's content.
+     * A reversal's refusals (issue #7886), each its condition over the loaded original, the message as
+     * a Java string literal's content and the message's catalog key as a Java expression (#8775) -
+     * {@code null} for a .glue written before the key, whose refusal keeps its default text.
      *
      * @param raw the declared refusals, may be absent
+     * @param catalog the model catalog the messages are entries of, blank for none
      * @return the refusals the template renders
      */
-    static List<Map<String, Object>> refusals(Object raw) {
+    static List<Map<String, Object>> refusals(Object raw, String catalog) {
         List<Map<String, Object>> refusals = new ArrayList<>();
         for (Map<String, Object> declared : asMaps(raw)) {
             String condition = JavaLiterals.conditionExpression(asMaps(declared.get("terms")));
@@ -1360,6 +1408,9 @@ class GlueGenerator {
             Map<String, Object> refusal = new LinkedHashMap<>();
             refusal.put("condition", condition);
             refusal.put("message", JavaLiterals.escape(str(declared, "message")));
+            String messageKey = strOr(declared, "messageKey", "");
+            refusal.put("messageKeyJava", catalog.isBlank() || messageKey.isBlank() ? "null"
+                    : javaString(catalog + "." + ModelTranslations.CHECKS_CATALOG + "." + messageKey));
             refusals.add(refusal);
         }
         return refusals;
@@ -1367,9 +1418,10 @@ class GlueGenerator {
 
     /**
      * Binds the {@code prompt:} inputs of a create-from (issue #6685) or a transition (#7909): each
-     * input's conversion rendered from the type it carries, its source default (#7748; one written
-     * before the key existed has none), and the label and catalog key a missing required input is
-     * refused with (#8646) - a .glue written before the label existed names it by its humanized name.
+     * input's conversion rendered from the type it carries - an answer of another type refused naming
+     * the input (#9009) - its source default (#7748; one written before the key existed has none), and
+     * the label and catalog key a missing required input is refused with (#8646) - a .glue written
+     * before the label existed names it by its humanized name.
      *
      * @param item the descriptor
      * @param context the template context
@@ -1377,6 +1429,10 @@ class GlueGenerator {
     private static void bindPromptFields(Map<String, Object> item, Map<String, Object> context) {
         List<Map<String, Object>> promptFields = assignments(item.get("promptFields"));
         promptFields.forEach(field -> {
+            String answer = JavaExpressions.answer(field.get("reading"), str(field, "prop"));
+            if (answer != null) {
+                field.put("expr", answer);
+            }
             field.putIfAbsent("defaultProp", "");
             field.put("labelJava", javaString(strOr(field, "label", NamingHelper.humanizeName(str(field, "prop")))));
             field.put("labelKeyJava", javaStringOrNull(strOr(field, "labelKey", "")));
@@ -1403,6 +1459,16 @@ class GlueGenerator {
         // The role gate of the click (issue #7913), as for a create-from: a .glue written before the key
         // existed renders an empty gate that no caller satisfies, never the ungated run() it used to be.
         context.put("writeRolesJavaLiteral", JavaLiterals.escape(strOr(item, "writeRoles", "")));
+        // Whether the record withholds a field from its caller, so the answer strips it as its controller
+        // does.
+        context.put("withholdsReads", Boolean.TRUE.equals(item.get("withholdsReads")));
+        // What the guards' refusals are translated through (#8775); a .glue written before the keys has no
+        // catalog and names the action and the entity by their humanized names.
+        context.put("refusalCatalogJava", javaStringOrNull(strOr(item, "refusalCatalog", "")));
+        context.put("actionLabelJava", labelJava(strOr(item, "actionLabel", NamingHelper.humanizeName(strOr(item, "name", ""))),
+                strOr(item, "actionLabelKey", "")));
+        context.put("entityLabelJava", labelJava(strOr(item, "entityLabel", NamingHelper.humanizeName(strOr(item, "entity", ""))),
+                strOr(item, "entityLabelKey", "")));
         context.put("javaPerspective", sanitize(item, "perspective"));
         context.put("notifyRelationLoads", relationLoads(item.get("notifyRelationLoads"), parameters));
         context.put("javaForEachPerspective", NamingHelper.sanitizeJavaIdentifier(strOr(item, "forEachPerspective", "")));
@@ -1728,6 +1794,8 @@ class GlueGenerator {
         // The role gate of the endpoint (issue #7921), as for a click (#7913): a .glue written before the
         // key existed renders an empty gate that no caller satisfies, never the ungated endpoint.
         context.put("readRolesJavaLiteral", JavaLiterals.escape(strOr(item, "readRoles", "")));
+        // Whether a record of the payload may withhold a field from the caller, so serve() strips it.
+        context.put("withholdsReads", Boolean.TRUE.equals(item.get("withholdsReads")));
         List<Object> itemNodes = feederNodes(item.get("itemNodes"), parameters, false);
         List<Object> nodes = feederNodes(item.get("nodes"), parameters, true);
         context.put("itemNodes", itemNodes);

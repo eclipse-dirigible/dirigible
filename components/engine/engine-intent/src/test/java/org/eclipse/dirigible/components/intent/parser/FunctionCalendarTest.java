@@ -9,6 +9,7 @@
  */
 package org.eclipse.dirigible.components.intent.parser;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -93,5 +94,25 @@ class FunctionCalendarTest {
         assertTrue(error.getMessage()
                         .contains("slots.resource [subject] is not a manyToOne/oneToOne relation"),
                 error.getMessage());
+    }
+
+    /** What a booked slot reads as (#8936) is a field or a to-one, like calendar.title. */
+    @Test
+    void aSlotsTitleThatNamesNothingIsRejected() {
+        IntentValidationException error = assertThrows(IntentValidationException.class, () -> IntentParser.parse(entity("""
+                    view: slots
+                    slots: { start: startsAt, title: customer }
+                """)));
+        assertTrue(error.getMessage()
+                        .contains("slots.title [customer] is not a declared field or manyToOne/oneToOne relation"),
+                error.getMessage());
+        IntentModel model = IntentParser.parse(entity("""
+                    view: slots
+                    slots: { start: startsAt, title: Subject }
+                """));
+        assertEquals("Subject", model.getEntities()
+                                     .get(0)
+                                     .getSlots()
+                                     .getTitle());
     }
 }

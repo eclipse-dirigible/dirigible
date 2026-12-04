@@ -46,6 +46,12 @@ import org.springframework.test.annotation.DirtiesContext;
  * The source rows are not the source's own composition: the expense lines belong to their claims
  * and point at the project they are billed to, and the run invoices one project. Deleting the
  * invoice frees its lines through the relation's own {@code whenTargetDeleted: nullify}.
+ *
+ * <p>
+ * Each generated line carries the key of the row it was made from (the items {@code map:} copies
+ * it), so a row stays consumed only while a line carries it (issue #8977): deleting the line does
+ * to that row what deleting the invoice does to all of them - a {@code nullify} mark is cleared, a
+ * {@code restrict} one refuses the line's delete.
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class IntentGeneratesItemsConsumedIT extends IntegrationTest {
@@ -56,6 +62,7 @@ class IntentGeneratesItemsConsumedIT extends IntegrationTest {
     private static final String API = "/services/java/" + PROJECT + "/gen/" + PROJECT + "/api";
     private static final String GENERATE_RUN =
             "/services/java/" + PROJECT + "/gen/events/" + PROJECT + "/InvoiceBillableExpensesGenerate/run";
+    private static final String TIME_RUN = "/services/java/" + PROJECT + "/gen/events/" + PROJECT + "/InvoiceBillableTimeGenerate/run";
     private static final long TIMEOUT_SECONDS = 90;
 
     private static final String INTENT_YAML = """
@@ -84,6 +91,16 @@ class IntentGeneratesItemsConsumedIT extends IntegrationTest {
                   - { name: Project,       kind: manyToOne, to: Project }
                   - { name: BilledInvoice, kind: manyToOne, to: Invoice, whenTargetDeleted: nullify }
 
+              - name: TimeEntry
+                fields:
+                  - { name: id,          type: integer, primaryKey: true, generated: true }
+                  - { name: description, type: string, length: 200 }
+                  - { name: amount,      type: decimal, precision: 18, scale: 2, required: true }
+                  - { name: billable,    type: boolean, defaultValue: false }
+                relations:
+                  - { name: Project,       kind: manyToOne, to: Project }
+                  - { name: BilledInvoice, kind: manyToOne, to: Invoice }
+
               - name: Invoice
                 fields:
                   - { name: id,     type: integer, primaryKey: true, generated: true }
@@ -97,7 +114,9 @@ class IntentGeneratesItemsConsumedIT extends IntegrationTest {
                   - { name: name,   type: string, length: 200 }
                   - { name: amount, type: decimal, precision: 18, scale: 2, required: true }
                 relations:
-                  - { name: Invoice, kind: manyToOne, to: Invoice, composition: true, required: true }
+                  - { name: Invoice,          kind: manyToOne, to: Invoice, composition: true, required: true }
+                  - { name: ExpenseClaimItem, kind: manyToOne, to: ExpenseClaimItem }
+                  - { name: TimeEntry,        kind: manyToOne, to: TimeEntry }
 
             generates:
               - name: invoice-billable-expenses
@@ -115,6 +134,24 @@ class IntentGeneratesItemsConsumedIT extends IntegrationTest {
                   map:
                     name: description
                     amount: amount
+                    ExpenseClaimItem: id
+
+              - name: invoice-billable-time
+                from: Project
+                to: Invoice
+                forEntity: Project
+                map:
+                  Project: id
+                items:
+                  from: TimeEntry
+                  to: InvoiceItem
+                  where:
+                    - { field: billable, op: eq, value: true }
+                  backLink: BilledInvoice
+                  map:
+                    name: description
+                    amount: amount
+                    TimeEntry: id
             """;
 
     @Autowired
@@ -181,6 +218,74 @@ class IntentGeneratesItemsConsumedIT extends IntegrationTest {
         assertBilled(parking, second);
     }
 
+    /**
+     * A line's delete frees exactly the row it carried, for the next run (issue #8977) - and under the
+     * default {@code restrict} the mark holds the line instead, as it holds the invoice.
+     */
+    @Test
+    void deleting_a_generated_line_frees_the_row_it_carried_or_is_refused_while_a_restricting_mark_holds_it() {
+        generateProject();
+        publishProject();
+        synchronizationProcessor.forceProcessSynchronizers();
+
+        int project = create("/project/ProjectController", "{\"Name\":\"Gamma\"}");
+        int claim = create("/expenseclaim/ExpenseClaimController", "{\"Number\":\"EC-2\"}");
+        int taxi = line(claim, project, "taxi", 10, true);
+        int hotel = line(claim, project, "hotel", 20, true);
+        int invoice = run(project);
+        assertLines(invoice, List.of("taxi", "hotel"));
+
+        // The taxi line goes: its expense is free at once - the delete and the release are one unit -
+        // and the hotel, still on the invoice, stays billed.
+        deleteLine(invoice, "ExpenseClaimItem", taxi, 200);
+        assertLines(invoice, List.of("hotel"));
+        assertBilled(taxi, null);
+        assertBilled(hotel, invoice);
+        int rebilled = run(project);
+        assertLines(rebilled, List.of("taxi"));
+        assertBilled(taxi, rebilled);
+
+        // A time entry's mark restricts: its line cannot go while the entry is billed through it.
+        int design = create("/timeentry/TimeEntryController",
+                "{\"Project\":" + project + ",\"Description\":\"design\",\"Amount\":30,\"Billable\":true}");
+        AtomicInteger timeInvoice = new AtomicInteger();
+        restAssuredExecutor.execute(() -> timeInvoice.set(JsonPath.from(given().contentType("application/json")
+                                                                               .body("{\"id\":" + project + "}")
+                                                                               .when()
+                                                                               .post(TIME_RUN)
+                                                                               .then()
+                                                                               .statusCode(200)
+                                                                               .extract()
+                                                                               .asString())
+                                                                  .getInt("Id")),
+                TIMEOUT_SECONDS);
+        deleteLine(timeInvoice.get(), "TimeEntry", design, 409);
+        assertLines(timeInvoice.get(), List.of("design"));
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(API + "/timeentry/TimeEntryController/" + design)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("BilledInvoice", equalTo(timeInvoice.get())));
+    }
+
+    /**
+     * Deletes the line of the invoice carrying the given source row, answered with the given status.
+     */
+    private void deleteLine(int invoice, String carried, int row, int status) {
+        restAssuredExecutor.execute(() -> {
+            int carrying = given().when()
+                                  .get(API + "/invoice/InvoiceItemController?Invoice=" + invoice)
+                                  .then()
+                                  .statusCode(200)
+                                  .extract()
+                                  .path("find { it." + carried + " == " + row + " }.Id");
+            given().when()
+                   .delete(API + "/invoice/InvoiceItemController/" + carrying)
+                   .then()
+                   .statusCode(status == 200 ? both(greaterThanOrEqualTo(200)).and(lessThan(300)) : equalTo(status));
+        });
+    }
+
     private int line(int claim, int project, String description, int amount, boolean billable) {
         return create("/expenseclaim/ExpenseClaimItemController", "{\"ExpenseClaim\":" + claim + ",\"Project\":" + project
                 + ",\"Description\":\"" + description + "\",\"Amount\":" + amount + ",\"Billable\":" + billable + "}");
@@ -220,10 +325,10 @@ class IntentGeneratesItemsConsumedIT extends IntegrationTest {
 
     private void assertInvoices(int project, int count) {
         restAssuredExecutor.execute(() -> given().when()
-                                                 .get(API + "/invoice/InvoiceController?Project=" + project)
+                                                 .get(API + "/invoice/InvoiceController")
                                                  .then()
                                                  .statusCode(200)
-                                                 .body("", hasSize(count)));
+                                                 .body("findAll { it.Project == " + project + " }", hasSize(count)));
     }
 
     private int create(String controller, String body) {

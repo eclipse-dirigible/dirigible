@@ -27,8 +27,10 @@
  * tree once through the core repository API and collects every `.../reports/<Name>/index.html` page.
  * That API answers ADMINISTRATOR and OPERATOR only, so for anyone else the walk finds nothing.
  *
- * KPI widget values are loaded only when a dashboard asks for them (loadWidgets), never at boot: a
- * deep link to a record must not pay for the dashboard's queries.
+ * Only a report with a `widget` reaches a dashboard, and only inside the widget's `section` (see
+ * services/dashboardLayout.js). Widget values are loaded only when a dashboard asks for them
+ * (loadWidgets), never at boot: a deep link to a record must not pay for the dashboard's queries, and
+ * a dashboard asks for the tiles of the section it shows, not of every section.
  */
 // Mirror of NamingHelper.sanitizeJavaIdentifier (the generation pipeline) — the rule that maps
 // a raw gen-folder name to the Java package folder the generated report controller lives under.
@@ -65,6 +67,7 @@ document.addEventListener('alpine:init', () => {
     loaded: false,
     widgetData: {}, // KPI widget value cache, keyed by report name: { loaded, value | rows | forbidden | error }
     widgetsWanted: false, // a dashboard asked for the widget values before discovery finished
+    widgetsSelect: null,  // which reports it asked for (a function over the items), null = every widget report
     returnTo: null, // the shell route the Reports page was entered from - its Back button's target (#8430)
 
     init() {
@@ -104,7 +107,7 @@ document.addEventListener('alpine:init', () => {
         console.error('reports: discovery failed', e);
       }
       this.loaded = true;
-      if (this.widgetsWanted) this.loadWidgets();
+      if (this.widgetsWanted) this.loadWidgets(false, this.widgetsSelect);
     },
 
     async _discover() {
@@ -149,12 +152,9 @@ document.addEventListener('alpine:init', () => {
     _fromManifest(r, project) {
       const it = {
         name: r.name, label: r.label || humanizeReportName(r.name), url: r.url, project, apiBase: r.apiBase,
-        dashboard: r.dashboard !== false,
       };
       if (r.description) it.description = r.description;
       if (r.chart) it.chart = r.chart;
-      // How many columns the report shows: the dashboard sizes a table tile by it.
-      if (typeof r.columnCount === 'number') it.columnCount = r.columnCount;
       if (r.tId) it.tId = r.tId;
       if (r.descriptionTId) it.descriptionTId = r.descriptionTId;
       if (r.widget) {
@@ -191,11 +191,10 @@ document.addEventListener('alpine:init', () => {
     },
 
     // Enrich each discovered report from its .report model file (project root): the human label, the
-    // description (shown on the dashboard tile), and the dashboard exclude flag. Best-effort — a
-    // missing/unreadable .report just leaves the defaults (label = humanized name, shown on dashboard).
+    // description (shown on the dashboard tile). Best-effort — a missing/unreadable .report just leaves
+    // the defaults (label = humanized name).
     async _enrich() {
       await Promise.all(this.items.map(async (it) => {
-        if (it.dashboard === undefined) it.dashboard = true;
         if (!it.project) return;
         try {
           const r = await fetch('/services/core/repository/registry/public/' + it.project + '/' + it.name + '.report', {
@@ -206,17 +205,13 @@ document.addEventListener('alpine:init', () => {
           if (!def) return;
           if (def.label) it.label = def.label;
           if (def.description) it.description = def.description;
-          if (def.dashboard === false) it.dashboard = false;
           if (def.tId) it.tId = def.tId;
           // The report's chart type (line / pie / bar / ...), when it declares one. The dashboard
-          // reads it to pick the tile shape: a chart preview is a padded, borderless card like the
-          // reference's chart cards, a row preview the bordered full-bleed table card.
+          // reads it to pick the tile shape (a chart tile is a padded, borderless card).
           if (def.chart) it.chart = def.chart;
-          // The selected columns, counted as the generator does (a column is shown unless select is false).
-          if (Array.isArray(def.columns)) it.columnCount = def.columns.filter(c => c.select !== false).length;
           if (def.descriptionTId) it.descriptionTId = def.descriptionTId;
-          // A report-attached KPI widget: the dashboard shows a compact KPI tile (count / single
-          // aggregate value / top-N list) instead of the report's iframe preview tile.
+          // A report-attached widget: the dashboard shows a compact KPI tile (count / single
+          // aggregate value), a top-N list or the report's chart - in the widget's section.
           if (def.widget) {
             it.widget = def.widget;
             it.columns = def.columns || [];
@@ -235,26 +230,27 @@ document.addEventListener('alpine:init', () => {
     //     from the report's generated controller and formatted for display; shared by the standalone
     //     per-app dashboard and the application shell so both render identical KPI tiles. ---
 
-    // Reports carrying a KPI widget and allowed on the dashboard; a role-guarded report the user may
-    // not read (403 on the value fetch) is hidden, not shown as an error tile, and so is one the
-    // dashboard cannot run for want of a parameter value (#8749).
+    // Reports carrying a widget; a role-guarded report the user may not read (403 on the value fetch)
+    // is hidden, not shown as an error tile, and so is one the dashboard cannot run for want of a
+    // parameter value (#8749). A chart tile embeds the report's own page, which asks for its parameters
+    // itself, so it needs none.
     kpiReports() {
-      return this.items.filter(r => r.widget && r.dashboard !== false && !(r.requiredParameters && r.requiredParameters.length))
+      return this.items.filter(r => r.widget && (r.widget.kind === 'chart' || !(r.requiredParameters && r.requiredParameters.length)))
         .filter(r => !(this.widgetData[r.name] && this.widgetData[r.name].forbidden));
     },
-
-    // Non-widget reports shown on the dashboard as an iframe preview tile.
-    previewReports() { return this.items.filter(r => r.dashboard !== false && !r.widget); },
 
     // Load each KPI widget's value (memoized in widgetData); tiles render independently, an error on
     // one never blocks the rest. Pass force=true to re-pull already-loaded widgets — used when the
     // dashboard is re-entered so freshly entered records show without a full browser refresh; the
     // current tile value is kept until the new one arrives (no skeleton flash on refresh). The shells
     // call it on entering the dashboard; called before discovery has finished, it is remembered and
-    // runs once the reports are known.
-    async loadWidgets(force) {
-      if (!this.loaded) { this.widgetsWanted = true; return; }
-      await Promise.all(this.items.filter(r => r.widget).map(async (r) => {
+    // runs once the reports are known. `select` (a function) names the reports a dashboard shows, so
+    // the tabs it does not show cost no request; without it every widget report is loaded. A chart
+    // tile has no value to load - it is the report's own page in a frame.
+    async loadWidgets(force, select) {
+      if (!this.loaded) { this.widgetsWanted = true; this.widgetsSelect = select || null; return; }
+      const wanted = select ? select() : this.items;
+      await Promise.all(wanted.filter(r => r.widget && r.widget.kind !== 'chart').map(async (r) => {
         if (this.widgetData[r.name] && !force) return;
         if (!this.widgetData[r.name]) this.widgetData[r.name] = { loaded: false };
         const result = await this.loadWidgetValue(r);
@@ -291,18 +287,18 @@ document.addEventListener('alpine:init', () => {
 
     // Translated display labels. Reports ship per-project catalogs under the '<Name>-report'
     // translation prefix (the report template's translate action); the fully-qualified i18next key
-    // is '<project>:<Name>-report.t.<tId>'. In the default language the baked label wins (window.T's
-    // contract), and without the i18n service (or a tId off an older .report) the raw label renders.
+    // is '<project>:<Name>-report.t.<tId>'. In the default language the baked label wins (T's
+    // contract), and a tId off an older .report renders the raw label.
     tkey(it, tId) { return it.project + ':' + it.name + '-report.t.' + tId; },
     displayLabel(it) {
-      return (window.T && it.tId) ? T(this.tkey(it, it.tId), it.label) : it.label;
+      return it.tId ? T(this.tkey(it, it.tId), it.label) : it.label;
     },
     displayDescription(it) {
-      return (window.T && it.descriptionTId) ? T(this.tkey(it, it.descriptionTId), it.description) : it.description;
+      return it.descriptionTId ? T(this.tkey(it, it.descriptionTId), it.description) : it.description;
     },
     widgetLabel(it) {
       const w = it.widget || {};
-      return (window.T && w.tId) ? T(this.tkey(it, w.tId), w.label) : w.label;
+      return w.tId ? T(this.tkey(it, w.tId), w.label) : w.label;
     },
     // The window a period report's tile shows (#8506) - its default preset, which is what the tile's
     // unparameterized read covers - translated; '' for a report without one or a custom default.
@@ -315,7 +311,7 @@ document.addEventListener('alpine:init', () => {
         previousYear: 'Previous year',
       };
       const label = fallback[preset] || preset;
-      return window.T ? T('application-core:shell.report.periods.' + preset, label) : label;
+      return T('application-core:shell.report.periods.' + preset, label);
     },
     // A dashboard tile's title: the label with the window it covers - "Sales By Product (Last 30 days)",
     // so a number on the dashboard is never read without its period.
@@ -328,7 +324,7 @@ document.addEventListener('alpine:init', () => {
     // A list tile's column header: the report catalog carries one entry per column (its tId), the
     // same label the report page itself shows - never the raw column alias (#7610).
     widgetColumnLabel(it, c) {
-      return (window.T && c.tId) ? T(this.tkey(it, c.tId), c.label) : c.label;
+      return c.tId ? T(this.tkey(it, c.tId), c.label) : c.label;
     },
 
     // Load a KPI widget's data from the report's generated controller. Returns

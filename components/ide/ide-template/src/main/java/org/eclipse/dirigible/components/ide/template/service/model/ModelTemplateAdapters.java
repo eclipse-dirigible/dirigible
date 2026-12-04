@@ -207,7 +207,10 @@ final class ModelTemplateAdapters {
                                                          .stream()
                                                          .anyMatch(entity -> ModelValues.isTrue(entity, "multilingual")));
         parameters.put("appTranslatableEntities", JavaScriptJson.compact(translatableEntities(model, parameters)));
-        parameters.put("customWidgets", model.get("widgets") == null ? new ArrayList<>() : model.get("widgets"));
+        // The custom dashboard widgets as one JavaScript literal: their label, description and section are
+        // authored text, so the template must not splice them into quotes of its own.
+        parameters.put("customWidgetsJson",
+                JavaScriptJson.compact(model.get("widgets") == null ? new ArrayList<>() : model.get("widgets")));
         // Country-scoped field labels, rendered into the application's configuration as a JSON object
         // the shared i18n runtime prefers over the language catalogs (see countryLabelOverlay).
         parameters.put("countryLabels", JavaScriptJson.compact(countryLabelOverlay(model, parameters)));

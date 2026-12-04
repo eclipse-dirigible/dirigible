@@ -9,13 +9,11 @@
  */
 package org.eclipse.dirigible.components.workspace.domain;
 
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
 import org.eclipse.dirigible.components.workspace.json.WorkspaceGitHelper;
 import org.eclipse.dirigible.repository.api.ICollection;
-import org.eclipse.dirigible.repository.api.IRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -43,7 +41,7 @@ public class Workspace extends Folder {
      * @return the i project
      */
     public Project createProject(String name) {
-        ICollection collection = this.createCollection(name);
+        ICollection collection = this.createCollection(projectName(name));
         return new Project(collection);
     }
 
@@ -54,7 +52,7 @@ public class Workspace extends Folder {
      * @return the project
      */
     public Project getProject(String name) {
-        ICollection collection = this.getCollection(name);
+        ICollection collection = this.getCollection(projectName(name));
         return new Project(collection);
     }
 
@@ -78,7 +76,7 @@ public class Workspace extends Folder {
      * @param name the name
      */
     public void deleteProject(String name) {
-        ICollection projectCollection = this.getCollection(name);
+        ICollection projectCollection = this.getCollection(projectName(name));
         java.io.File gitFolder = WorkspaceGitHelper.getGitFolderForProject(projectCollection.getRepository(), projectCollection.getPath());
         if (gitFolder != null && gitFolder.exists()) {
             try {
@@ -99,8 +97,8 @@ public class Workspace extends Folder {
      * @param targetProject the target project
      */
     public void copyProject(String sourceProject, String targetProject) {
-        ICollection collection = this.createCollection(sourceProject);
-        collection.copyTo(this.getCollection(targetProject)
+        ICollection collection = this.createCollection(projectName(sourceProject));
+        collection.copyTo(this.getCollection(projectName(targetProject))
                               .getPath());
     }
 
@@ -113,10 +111,10 @@ public class Workspace extends Folder {
      * @param targetFolderPath the target folder path
      */
     public void copyFolder(String sourceProject, String sourceFolderPath, String targetProject, String targetFolderPath) {
-        ICollection collection = this.createCollection(sourceProject);
-        collection.getCollection(sourceFolderPath)
-                  .copyTo(this.getCollection(targetProject)
-                              .getCollection(targetFolderPath)
+        ICollection collection = this.createCollection(projectName(sourceProject));
+        collection.getCollection(WorkspacePaths.relative(sourceFolderPath))
+                  .copyTo(this.getCollection(projectName(targetProject))
+                              .getCollection(WorkspacePaths.relative(targetFolderPath))
                               .getPath());
     }
 
@@ -129,10 +127,10 @@ public class Workspace extends Folder {
      * @param targetFilePath the target file path
      */
     public void copyFile(String sourceProject, String sourceFilePath, String targetProject, String targetFilePath) {
-        ICollection collection = this.createCollection(sourceProject);
-        collection.getResource(sourceFilePath)
-                  .copyTo(this.getCollection(targetProject)
-                              .getResource(targetFilePath)
+        ICollection collection = this.createCollection(projectName(sourceProject));
+        collection.getResource(WorkspacePaths.relative(sourceFilePath))
+                  .copyTo(this.getCollection(projectName(targetProject))
+                              .getResource(WorkspacePaths.relative(targetFilePath))
                               .getPath());
     }
 
@@ -143,8 +141,8 @@ public class Workspace extends Folder {
      * @param targetProject the target project
      */
     public void moveProject(String sourceProject, String targetProject) {
-        ICollection collection = this.createCollection(sourceProject);
-        collection.moveTo(this.getCollection(targetProject)
+        ICollection collection = this.createCollection(projectName(sourceProject));
+        collection.moveTo(this.getCollection(projectName(targetProject))
                               .getPath());
     }
 
@@ -157,10 +155,10 @@ public class Workspace extends Folder {
      * @param targetFolderPath the target folder path
      */
     public void moveFolder(String sourceProject, String sourceFolderPath, String targetProject, String targetFolderPath) {
-        ICollection collection = this.createCollection(sourceProject);
-        collection.getCollection(sourceFolderPath)
-                  .moveTo(this.getCollection(targetProject)
-                              .getCollection(targetFolderPath)
+        ICollection collection = this.createCollection(projectName(sourceProject));
+        collection.getCollection(WorkspacePaths.relative(sourceFolderPath))
+                  .moveTo(this.getCollection(projectName(targetProject))
+                              .getCollection(WorkspacePaths.relative(targetFolderPath))
                               .getPath());
     }
 
@@ -173,24 +171,22 @@ public class Workspace extends Folder {
      * @param targetFilePath the target file path
      */
     public void moveFile(String sourceProject, String sourceFilePath, String targetProject, String targetFilePath) {
-        ICollection collection = this.createCollection(sourceProject);
-        collection.getResource(sourceFilePath)
-                  .moveTo(this.getCollection(targetProject)
-                              .getResource(targetFilePath)
+        ICollection collection = this.createCollection(projectName(sourceProject));
+        collection.getResource(WorkspacePaths.relative(sourceFilePath))
+                  .moveTo(this.getCollection(projectName(targetProject))
+                              .getResource(WorkspacePaths.relative(targetFilePath))
                               .getPath());
     }
 
     /**
-     * Link project.
+     * Checks a project name given to this workspace.
      *
-     * @param sourceProject the source project
-     * @param targetPath the target path
-     * @throws IOException Signals that an I/O exception has occurred.
+     * @param name the project name
+     * @return the name
+     * @throws InvalidWorkspacePathException when the name is not a single folder name
      */
-    public void linkProject(String sourceProject, String targetPath) throws IOException {
-        this.getRepository()
-            .linkPath(this.getPath() + IRepository.SEPARATOR + sourceProject, targetPath);
-
+    private static String projectName(String name) {
+        return WorkspacePaths.name("Project", name);
     }
 
 }

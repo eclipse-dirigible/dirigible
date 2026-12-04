@@ -12,11 +12,13 @@ package org.eclipse.dirigible.integration.tests.api;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -49,6 +51,7 @@ class IntentSeparateFromPersonalIT extends IntegrationTest {
     private static final String PROJECT_PATH = IRepositoryStructure.PATH_USERS + "/admin/" + WORKSPACE + "/" + PROJECT;
     private static final String EMPLOYEES = "/services/java/" + PROJECT + "/gen/" + PROJECT + "/api/employee/EmployeeController";
     private static final String LEAVES = "/services/java/" + PROJECT + "/gen/" + PROJECT + "/api/leaverequest/LeaveRequestController";
+    private static final String MY_LEAVES = "/services/java/" + PROJECT + "/gen/" + PROJECT + "/api/leaverequest/LeaveRequestMyController";
     private static final String TASKS = "/services/inbox/tasks";
     private static final long TIMEOUT_SECONDS = 90;
 
@@ -57,6 +60,11 @@ class IntentSeparateFromPersonalIT extends IntegrationTest {
     private static final String OWNER = "leave-owner";
     /** Another member of the approving group. */
     private static final String APPROVER = "leave-approver";
+    /**
+     * A manager whose address the clerk types in capitals: the identity is stored lower-cased, so it is
+     * the same person as the login, and the separation and the personal assignment apply to them.
+     */
+    private static final String CASED_OWNER = "leave-cased-owner";
     /** Files requests on the employees' behalf, approves none. */
     private static final String CLERK = "leave-clerk";
 
@@ -82,6 +90,7 @@ class IntentSeparateFromPersonalIT extends IntegrationTest {
                 trigger: { onCreate: LeaveRequest }
                 steps:
                   - { name: approve, kind: userTask, args: { assignee: manager, form: ApproveLeave, separateFrom: personal } }
+                  - { name: acknowledge, kind: userTask, args: { assignee: personal } }
 
             forms:
               - { name: ApproveLeave, forEntity: LeaveRequest, fields: [days], actions: [approve] }
@@ -104,7 +113,7 @@ class IntentSeparateFromPersonalIT extends IntegrationTest {
     private SecurityUtil securityUtil;
 
     @Test
-    void the_records_owner_may_neither_claim_nor_complete_its_approval_whoever_filed_it() {
+    void the_records_owner_may_neither_claim_nor_complete_its_approval_whoever_filed_it_in_whatever_letter_case() {
         generateAndPublish();
         securityUtil.createUserInDefaultTenant(OWNER, PASSWORD, "Manager");
         securityUtil.createUserInDefaultTenant(APPROVER, PASSWORD, "Manager");
@@ -119,19 +128,74 @@ class IntentSeparateFromPersonalIT extends IntegrationTest {
         // Filed by a clerk on the owner's behalf: still the owner's request.
         int onBehalf = createLeave(CLERK, employee);
         assertOwnerKeptOffAndAnotherManagerApproves(taskFor(onBehalf));
+
+        // The clerk types the owner's address in capitals: the identity is stored trimmed and
+        // lower-cased, the form the login is compared in.
+        securityUtil.createUserInDefaultTenant(CASED_OWNER, PASSWORD, "Manager");
+        AtomicReference<String> stored = new AtomicReference<>();
+        int casedEmployee = create(CLERK, EMPLOYEES, "{\"Email\":\" " + CASED_OWNER.toUpperCase(Locale.ROOT) + " \"}", stored);
+        assertEquals(CASED_OWNER, stored.get());
+
+        // So the same address typed in another case is the same key and is refused: the login cannot
+        // end up mapped to two employees.
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .body("{\"Email\":\"" + CASED_OWNER + "\"}")
+                                                 .when()
+                                                 .post(EMPLOYEES)
+                                                 .then()
+                                                 .statusCode(409),
+                "localhost", CLERK, PASSWORD);
+
+        int casedRequest = createLeave(CLERK, casedEmployee);
+
+        // The login maps to its records: the owner's personal list shows the request...
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(MY_LEAVES)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("Id", hasItem(casedRequest)),
+                "localhost", CASED_OWNER, PASSWORD);
+
+        // ...the owner is kept off its approval...
+        assertOwnerKeptOffAndAnotherManagerApproves(taskFor(casedRequest), CASED_OWNER);
+
+        // ...and the task assigned to the owner personally reaches their Inbox and is theirs to complete.
+        String acknowledge = acknowledgeFor(casedRequest);
+        restAssuredExecutor.execute(() -> act(acknowledge, "{\"action\":\"COMPLETE\"}").then()
+                                                                                       .statusCode(200),
+                "localhost", CASED_OWNER, PASSWORD);
+    }
+
+    /** The owner's open Acknowledge task of this request's instance, as their own Inbox lists it. */
+    private String acknowledgeFor(int leave) {
+        String match = "find { it.processInstanceBusinessKey == '" + leave + "' && it.name == 'Acknowledge' }";
+        AtomicReference<String> task = new AtomicReference<>();
+        restAssuredExecutor.execute(() -> task.set(given().when()
+                                                          .get(TASKS + "?type=assignee")
+                                                          .then()
+                                                          .statusCode(200)
+                                                          .body(match, notNullValue())
+                                                          .extract()
+                                                          .path(match + ".id")),
+                CASED_OWNER, PASSWORD, TIMEOUT_SECONDS);
+        return task.get();
     }
 
     private void assertOwnerKeptOffAndAnotherManagerApproves(String approve) {
+        assertOwnerKeptOffAndAnotherManagerApproves(approve, OWNER);
+    }
+
+    private void assertOwnerKeptOffAndAnotherManagerApproves(String approve, String owner) {
         // Each refusal is attempted ONCE: a retried 200 would have claimed or completed the task.
         restAssuredExecutor.execute(() -> act(approve, "{\"action\":\"CLAIM\"}").then()
                                                                                 .statusCode(403)
                                                                                 .body(containsString(
                                                                                         "You cannot approve your own leave request")),
-                "localhost", OWNER, PASSWORD);
+                "localhost", owner, PASSWORD);
         restAssuredExecutor.execute(() -> act(approve, completion()).then()
                                                                     .statusCode(403)
                                                                     .body(containsString("You cannot approve your own leave request")),
-                "localhost", OWNER, PASSWORD);
+                "localhost", owner, PASSWORD);
         restAssuredExecutor.execute(() -> act(approve, completion()).then()
                                                                     .statusCode(200),
                 "localhost", APPROVER, PASSWORD);
@@ -146,16 +210,21 @@ class IntentSeparateFromPersonalIT extends IntegrationTest {
     }
 
     private int create(String user, String url, String body) {
+        return create(user, url, body, new AtomicReference<>());
+    }
+
+    private int create(String user, String url, String body, AtomicReference<String> storedEmail) {
         AtomicInteger id = new AtomicInteger();
-        restAssuredExecutor.execute(() -> id.set(given().contentType("application/json")
-                                                        .body(body)
-                                                        .when()
-                                                        .post(url)
-                                                        .then()
-                                                        .statusCode(200)
-                                                        .extract()
-                                                        .path("Id")),
-                user, PASSWORD, TIMEOUT_SECONDS);
+        restAssuredExecutor.execute(() -> {
+            Response created = given().contentType("application/json")
+                                      .body(body)
+                                      .when()
+                                      .post(url);
+            created.then()
+                   .statusCode(200);
+            id.set(created.path("Id"));
+            storedEmail.set(created.path("Email"));
+        }, user, PASSWORD, TIMEOUT_SECONDS);
         return id.get();
     }
 

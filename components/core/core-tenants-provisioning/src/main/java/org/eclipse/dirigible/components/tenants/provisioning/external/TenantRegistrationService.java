@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.tenants.provisioning.external;
 
 import java.util.Optional;
 
+import org.eclipse.dirigible.components.tenants.domain.TenantIds;
 import org.eclipse.dirigible.components.tenants.domain.Tenant;
 import org.eclipse.dirigible.components.tenants.domain.TenantStatus;
 import org.eclipse.dirigible.components.tenants.service.TenantService;
@@ -64,15 +65,21 @@ class TenantRegistrationService {
     /** The initialization status calculator. */
     private final TenantInitializationStatusCalculator statusCalculator;
 
+    /** Keeps the default tenant out of this API. */
+    private final DefaultTenantGuard defaultTenantGuard;
+
     /**
      * Instantiates a new tenant registration service.
      *
      * @param tenantService the tenant service
      * @param statusCalculator the initialization status calculator
+     * @param defaultTenantGuard keeps the default tenant out of this API
      */
-    TenantRegistrationService(TenantService tenantService, TenantInitializationStatusCalculator statusCalculator) {
+    TenantRegistrationService(TenantService tenantService, TenantInitializationStatusCalculator statusCalculator,
+            DefaultTenantGuard defaultTenantGuard) {
         this.tenantService = tenantService;
         this.statusCalculator = statusCalculator;
+        this.defaultTenantGuard = defaultTenantGuard;
     }
 
     /**
@@ -86,6 +93,7 @@ class TenantRegistrationService {
         if (!TenantIds.isValid(tenantId)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, TenantIds.invalidMessage(tenantId));
         }
+        defaultTenantGuard.rejectDefaultTenant(tenantId, "be registered");
         String subdomain = parameter.getSubdomain() == null || parameter.getSubdomain()
                                                                         .isBlank() ? tenantId : parameter.getSubdomain();
         if (!TenantIds.isValid(subdomain)) {
@@ -136,6 +144,19 @@ class TenantRegistrationService {
         return tenantService.findById(tenantId)
                             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                                     "There is no tenant with id [" + tenantId + "]"));
+    }
+
+    /**
+     * Finds a tenant the caller may change: any tenant but the default one, which answers 400, or 404
+     * for an unknown id - the precondition of every operation of this API that writes a tenant.
+     *
+     * @param tenantId the tenant id
+     * @param operation what the operation does to the tenant, as {@link DefaultTenantGuard} words it
+     * @return the tenant
+     */
+    Tenant requireProvisionedByCaller(String tenantId, String operation) {
+        defaultTenantGuard.rejectDefaultTenant(tenantId, operation);
+        return requireTenant(tenantId);
     }
 
     /**

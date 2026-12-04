@@ -1,0 +1,8 @@
+name: web-content-it
+description: web-content-it intent source
+
+entities:
+  - name: Note
+    fields:
+      - { name: id,   type: integer, primaryKey: true, generated: true }
+      - { name: text, type: string, length: 100 }

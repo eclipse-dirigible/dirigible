@@ -78,7 +78,7 @@ document.addEventListener('alpine:init', () => {
 
     /** A localized heading for a configuration group, falling back to the server's label. */
     tenantConfigGroupLabel(group) {
-      return window.T ? T('application-core:shell.settings.tenantConfigGroups.' + group.group, group.label) : group.label;
+      return T('application-core:shell.settings.tenantConfigGroups.' + group.group, group.label);
     },
 
     /** The input a key gets: 'boolean' (default / on / off) when its name or platform value says so, else 'text'. */
@@ -90,7 +90,7 @@ document.addEventListener('alpine:init', () => {
 
     /** The "not overridden" option of a boolean key, naming the platform value it falls back to. */
     tenantConfigDefaultLabel(entry) {
-      const label = window.T ? T('application-core:shell.settings.tenantConfigDefault', 'Platform default') : 'Platform default';
+      const label = T('application-core:shell.settings.tenantConfigDefault', 'Platform default');
       return entry.defaultValue ? label + ' (' + entry.defaultValue + ')' : label;
     },
 
@@ -114,9 +114,7 @@ document.addEventListener('alpine:init', () => {
         DIRIGIBLE_CMS_ROLES_ENABLED: 'cmsRoles',
         DIRIGIBLE_DOCUMENTS_EXT_CONTENT_TYPE_MS_ENABLED: 'msOfficeContentTypes',
       }[key];
-      return (suffix && window.T)
-        ? T('application-core:shell.settings.tenantConfigLabels.' + suffix, derived)
-        : derived;
+      return suffix ? T('application-core:shell.settings.tenantConfigLabels.' + suffix, derived) : derived;
     },
 
     /** Load the predefined properties and the current tenant's value for each. */
@@ -508,7 +506,8 @@ document.addEventListener('alpine:init', () => {
         // without a full browser refresh (the reports store memoizes, so force a reload).
         if (p === '/dashboard') {
           const reports = Alpine.store('reports');
-          if (reports) reports.loadWidgets(true);
+          this.dashRefreshed = {};
+          this.dashLoadActive();
         }
         if (p === '/settings' || p.indexOf('/settings/') === 0) {
           // Settings master-detail: /settings (list only) or /settings/<perspective-id>[/<inner-route>] (one
@@ -858,6 +857,9 @@ document.addEventListener('alpine:init', () => {
       try { localStorage.setItem(PROJECTION_KEY, p.id); } catch (e) { /* no storage */ }
       if (this.hostedId && !this.visibleGroups().some(g => (g.items || []).some(i => i.id === this.hostedId))) {
         this.navigate('/dashboard');
+      } else if (this.currentPath === '/dashboard') {
+        // The projection decides which tiles a tab holds: load the ones it brings into view.
+        this.dashLoadActive();
       } else {
         // The hosted app stays on screen under the new projection: its page re-reads (#8130).
         this.reenterHostedApp();
@@ -915,25 +917,59 @@ document.addEventListener('alpine:init', () => {
     },
 
     visibleReports() { return Alpine.store('reports').items.filter(r => this.inProjection(r.url)); },
-    dashKpiReports() { return Alpine.store('reports').kpiReports().filter(r => this.inProjection(r.url)); },
-    // The KPI widgets split by the shape they render as: the number tiles fill rows of their own, the
-    // top-N tables are content tiles beside the report previews.
-    summaryKpis() { return this.dashKpiReports().filter(r => r.widget.kind !== 'list'); },
-    listKpis() { return this.dashKpiReports().filter(r => r.widget.kind === 'list'); },
-    dashPreviewReports() { return Alpine.store('reports').previewReports().filter(r => this.inProjection(r.url)); },
-    // Column spans of the number tiles: rows of up to four, filled evenly (application-core's
-    // DashboardLayout, shared with the generated application's dashboard).
+
+    // The dashboard shows only what a widget declares, inside the widget's section (one tab each);
+    // sections of the same name from different apps are one tab, and an app whose widgets name none
+    // contributes nothing (application-core's DashboardLayout.sections, shared with the generated
+    // application's dashboard).
+    dashSection: '', // the tab the reader chose; kept in component state, the shell's hash routes carry no query
+    dashRefreshed: {}, // the tabs whose values were pulled during this visit to the dashboard
+    // The tabs are known from the manifest alone: only the active tab's values are loaded, so a section
+    // whose every tile answers 403 (or is skipped) shows as a tab until it is opened, and is then empty.
+    // Probing every tile's permission up front is exactly the cost the lazy tabs avoid.
+    dashSections() {
+      return window.DashboardLayout.sections(Alpine.store('reports').kpiReports()
+        .filter(r => this.inProjection(r.url))
+        .map(r => ({ item: r, section: r.widget.section, order: r.widget.order })));
+    },
+    // The tab shown: the chosen one while it exists, else the first.
+    dashActive() {
+      const sections = this.dashSections();
+      return sections.find(s => s.name === this.dashSection) || sections[0] || null;
+    },
+    dashActiveReports() { return (this.dashActive() ? this.dashActive().tiles : []).map(t => t.item); },
+    // Loads the values of the active tab's tiles - the other tabs render nothing and ask for nothing.
+    // The first time a tab is shown during a visit its values are re-pulled (the store memoizes, so
+    // that is forced), so records entered since the last visit show on every tab, not only the one the
+    // visit began on; showing it again within the visit reuses them.
+    dashLoadActive() {
+      const reports = Alpine.store('reports');
+      if (!reports) return;
+      const active = this.dashActive();
+      const fresh = !active || !this.dashRefreshed[active.name];
+      if (active) this.dashRefreshed[active.name] = true;
+      reports.loadWidgets(fresh, () => this.dashActiveReports());
+    },
+    dashSelectSection(name) {
+      this.dashSection = name;
+      this.dashLoadActive();
+    },
+    // The active tab's widgets split by the shape they render as: the number tiles fill rows of their
+    // own, the top-N tables and charts are content tiles.
+    summaryKpis() { return this.dashActiveReports().filter(r => r.widget.kind !== 'list' && r.widget.kind !== 'chart'); },
+    // Column spans of the number tiles: rows of up to four, filled evenly.
     dashKpiSpans() { return window.DashboardLayout.kpiSpans(this.summaryKpis().length); },
-    // The top-N tables, then the report previews, each wide or narrow by what it shows and packed into
-    // full rows of 12 columns, a chart preferably beside a chart. Rendered in the packed order.
+    // The active tab's top-N tables and charts, each wide, narrow or full by its `size` or what it
+    // shows, and packed into full rows of 12 columns, a chart preferably beside a chart. Rendered in
+    // the packed order.
     dashContentTiles() {
       const L = window.DashboardLayout;
-      return L.pack([
-        ...this.listKpis().map(r => ({ type: 'list', key: 'list:' + r.url, item: r,
-          weight: L.tableWeight(Alpine.store('reports').widgetColumns(r).length) })),
-        ...this.dashPreviewReports().map(r => ({ type: 'report', key: 'report:' + r.url, item: r,
-          weight: L.reportWeight(r), chart: !!r.chart })),
-      ]);
+      return L.pack(this.dashActiveReports()
+        .filter(r => r.widget.kind === 'list' || r.widget.kind === 'chart')
+        .map(r => r.widget.kind === 'list'
+          ? { type: 'list', key: 'list:' + r.url, item: r,
+              weight: L.tileWeight(r.widget.size, L.tableWeight(Alpine.store('reports').widgetColumns(r).length)) }
+          : { type: 'chart', key: 'chart:' + r.url, item: r, weight: L.reportWeight(r), chart: true }));
     },
 
     /** Settings entities scoped to the projection: those of a group the projection lists (a group
@@ -955,13 +991,13 @@ document.addEventListener('alpine:init', () => {
      *  its own breadcrumb, so this trail is the only one on screen. The last crumb is the current page;
      *  a crumb with `open` links back. */
     get breadcrumbTrail() {
-      if (this.isDashboard) return [{ label: this.tr('application-core:shell.nav.dashboard', 'Dashboard') }];
+      if (this.isDashboard) return [{ label: T('application-core:shell.nav.dashboard', 'Dashboard') }];
       if (this.currentPath.indexOf('/app/') === 0) return this.hostedAppTrail();
       const [top, rest, ...inner] = this.currentPath.split('/').filter(Boolean);
       if (top === 'settings') return this.settingsTrail(rest ? decodeURIComponent(rest) : '', inner.join('/'));
       const BUILTIN = { inbox: 'Inbox', issues: 'Issues', documents: 'Documents', reports: 'Reports' };
       if (!BUILTIN[top]) return [];
-      const label = this.tr('application-core:shell.nav.' + top, BUILTIN[top]);
+      const label = T('application-core:shell.nav.' + top, BUILTIN[top]);
       const reports = Alpine.store('reports');
       const report = top === 'reports' && reports.selected;
       if (!report) return [{ label }];
@@ -978,7 +1014,7 @@ document.addEventListener('alpine:init', () => {
         'print-templates': ['printTemplates', 'Print Templates'],
         'tenant-export': ['tenantExport', 'Data export'],
       };
-      return BUILTIN[id] ? this.tr('application-core:shell.settings.' + BUILTIN[id][0], BUILTIN[id][1]) : '';
+      return BUILTIN[id] ? T('application-core:shell.settings.' + BUILTIN[id][0], BUILTIN[id][1]) : '';
     },
 
     /** The name of the selected setting, built-in or an app's entity ('' with none selected). */
@@ -991,7 +1027,7 @@ document.addEventListener('alpine:init', () => {
     /** Settings > the selected setting [> the page its app shows]. Settings itself does not link: its list
      *  stays beside the detail. The entity links back to its list in place, like a hosted app's landing. */
     settingsTrail(id, inner) {
-      const crumbs = [{ label: this.tr('application-core:shell.nav.settings', 'Settings') }];
+      const crumbs = [{ label: T('application-core:shell.nav.settings', 'Settings') }];
       const builtin = this.builtinSettingLabel(id);
       const item = !builtin && this.settingsItems.find(i => i.id === id);
       if (builtin) {
@@ -1031,8 +1067,8 @@ document.addEventListener('alpine:init', () => {
       const rest = segments.slice(landing.length);
       if (rest.length === 0 || (rest.length === 1 && rest[0] !== 'create')) return '';
       const last = rest[rest.length - 1];
-      if (last === 'create') return this.tr('application-core:shell.nav.create', 'Create');
-      if (last === 'edit') return this.tr('application-core:shell.nav.edit', 'Edit');
+      if (last === 'create') return T('application-core:shell.nav.create', 'Create');
+      if (last === 'edit') return T('application-core:shell.nav.edit', 'Edit');
       return last.charAt(0).toUpperCase() + last.slice(1);
     },
 
@@ -1073,8 +1109,7 @@ document.addEventListener('alpine:init', () => {
       else win.location.hash = '#' + route;
     },
 
-    itemLabel(it) { return it.tkey ? this.tr(it.tkey, it.label) : it.label; },
-    tr(key, fallback) { return window.T ? T(key, fallback) : fallback; },
+    itemLabel(it) { return it.tkey ? T(it.tkey, it.label) : it.label; },
 
     isBuiltinActive(route) { return !this.hostedUrl && this.currentPath === route; },
     isAppActive(item) { return this.hostedId === item.id; },

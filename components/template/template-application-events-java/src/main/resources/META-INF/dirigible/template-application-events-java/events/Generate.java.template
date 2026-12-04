@@ -132,6 +132,13 @@ import org.eclipse.dirigible.sdk.http.Response;
  * The guard reads the source under a row lock held until the run commits (#7827), so concurrent
  * clicks take turns: one creates the ${toEntity}, the others find the flipped status and are refused.
 #end
+#if($hasSourceWarnings)
+ *
+ * Confirmable warnings (issue #9050): the ${fromEntity}'s `severity: warn` checks gated on status
+ * ${sourceStatusValue} are asked on the click - 428 with the warnings until the request confirms their
+ * codes in X-Confirm-Warnings, the contract the entity controllers use for a save. An event-driven run
+ * asks nobody.
+#end
 #if($hasWhenGuard)
  *
  * Source guard (intent `when:` - issue #7992): the endpoint refuses the run with 409 and the authored
@@ -195,11 +202,21 @@ public class ${className}Generate {
 #end
 #if($hasRefusals || $hasReportItems || $hasReportRows || $hasWhenGuard)
 
-    /** A declared refusal held under the original's row lock - answered with 409 and its message. */
+    /**
+     * A refusal held under the original's row lock - answered with 409 and the refusal's body, its
+     * message resolved for the reader's language (#8775).
+     */
     static final class Refused extends RuntimeException {
 
-        Refused(String message) {
-            super(message);
+        private final transient org.eclipse.dirigible.sdk.db.ValidationException refusal;
+
+        Refused(org.eclipse.dirigible.sdk.db.ValidationException refusal) {
+            super(refusal.getMessage());
+            this.refusal = refusal;
+        }
+
+        org.eclipse.dirigible.sdk.db.ValidationException refusal() {
+            return refusal;
         }
     }
 #end
@@ -302,8 +319,17 @@ public class ${className}Generate {
                 // The source guard (intent `when:`, #7992): the ${fromEntity}'s own values must admit the
                 // click - decided here, before anything is created or a number is spent.
                 if (!(${whenGuardCondition})) {
-                    throw new Refused("${whenMessage}");
+                    throw new Refused(org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${whenMessageKeyJava}, "${whenMessage}"));
                 }
+#end
+#if($hasSourceWarnings)
+                // The ${fromEntity}'s warnings gated on status ${sourceStatusValue} (intent `checks:` with
+                // `severity: warn` and that `status` - #9050): the run is legitimate, but the person
+                // clicking is asked first. Unconfirmed, the click is answered 428 listing them and nothing
+                // is created; the same request naming their codes in X-Confirm-Warnings goes through.
+                // Asked under the lock and after the guards, so a click that would be refused is never
+                // asked, and a confirmed one is judged on the ${fromEntity} it then generates from.
+                org.eclipse.dirigible.sdk.http.Warnings.requireConfirmed(sourceRepository.warningsOnEntering(source, ${sourceStatusValue}));
 #end
                 return ${runCall};
             });
@@ -311,7 +337,19 @@ public class ${className}Generate {
         } catch (WrongStatus refused) {
             // Thrown before the run wrote anything; the unit it ends holds only the lock.
             Response.setStatus(409);
-            return "{\"error\": \"${name} ${guardStatusText} - current status is [" + refused.currentStatus + "]\"}";
+            // Answered in the reader's language, with the body every generated refusal carries (#8775).
+#if($guardStatusImplied)
+            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(org.eclipse.dirigible.sdk.db.RecordRefusals.alreadyGenerated(
+                    REFUSAL_CATALOG, ${actionLabelJava}, ${fromEntityLabelJava})));
+#elseif($sourceStatusLabels)
+            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(org.eclipse.dirigible.sdk.db.RecordRefusals.statusNotAllowed(
+                    REFUSAL_CATALOG, ${actionLabelJava}, ${fromEntityLabelJava},
+                    gen.${fromGenFolder}.data.${fromJavaPerspective}.${fromEntity}Repository.statusLabels(${guardStatuses}),
+                    gen.${fromGenFolder}.data.${fromJavaPerspective}.${fromEntity}Repository.statusLabel(refused.currentStatus))));
+#else
+            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(org.eclipse.dirigible.sdk.db.RecordRefusals.statusNotAllowed(
+                    REFUSAL_CATALOG, ${actionLabelJava}, ${fromEntityLabelJava}, "${guardStatuses}", String.valueOf(refused.currentStatus))));
+#end
 #end
 #else
             saved = ${runCall};
@@ -320,7 +358,7 @@ public class ${className}Generate {
         } catch (Refused refused) {
             // Thrown inside the unit, so nothing it wrote survives; the message is the authored one.
             Response.setStatus(409);
-            return Json.stringify(java.util.Map.of("error", refused.getMessage()));
+            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(refused.refusal()));
 #end
         }
 #else
@@ -329,6 +367,15 @@ public class ${className}Generate {
         if (saved == null) {
             return sourceNotFound(req.id); // no such ${fromEntity}, or deleted since it was asked for
         }
+#if($targetWithholdsReads)
+        // Answered as the ${toEntity}'s controller answers it: a field withheld from the caller is not read
+        // back from the run.
+#if($hasReportRows)
+        saved.forEach(org.eclipse.dirigible.sdk.security.WithheldFields::redact);
+#else
+        org.eclipse.dirigible.sdk.security.WithheldFields.redact(saved);
+#end
+#end
         return Json.stringify(saved);
     }
 #if($hasUndo)
@@ -353,11 +400,14 @@ public class ${className}Generate {
             reversals = undo(req.id);
         } catch (Refused refused) {
             Response.setStatus(409);
-            return Json.stringify(java.util.Map.of("error", refused.getMessage()));
+            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(refused.refusal()));
         }
         if (reversals == null) {
             return sourceNotFound(req.id);
         }
+#if($targetWithholdsReads)
+        reversals.forEach(org.eclipse.dirigible.sdk.security.WithheldFields::redact);
+#end
         return Json.stringify(reversals);
     }
 #end
@@ -407,8 +457,8 @@ public class ${className}Generate {
                                                             .eq("${backRefProperty}", sourceId))
                                            .size();
             if (existing > 0) {
-                throw new Refused("${name} already generated " + existing + " ${toEntity} rows from this ${fromEntity} - undo them"
-                        + " before running it again");
+                throw new Refused(org.eclipse.dirigible.sdk.db.GenerateRefusals.alreadyGeneratedRows(REFUSAL_CATALOG, ${actionLabelJava}, existing, ${toEntityLabelJava},
+                        ${fromEntityLabelJava}));
             }
 #reportRows()
             java.util.List<gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Entity> rows = new java.util.ArrayList<>();
@@ -491,7 +541,7 @@ public class ${className}Generate {
             }
     #foreach($refusal in $refusals)
             if (${refusal.condition}) {
-                throw new Refused("${refusal.message}");
+                throw new Refused(org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${refusal.messageKeyJava}, "${refusal.message}"));
             }
     #end
     #if($hasEvent && !$appendMode)
@@ -584,8 +634,8 @@ public class ${className}Generate {
                     Criteria.create()
                             .eq("${backRefProperty}", sourceId))) {
                 if (${liveCondition}) {
-                    throw new Refused("${name} already generated ${toEntity} [" + candidate.${toPk}
-                            + "] from this ${fromEntity} - undo it before running it again");
+                    throw new Refused(org.eclipse.dirigible.sdk.db.GenerateRefusals.alreadyGeneratedDocument(REFUSAL_CATALOG, ${actionLabelJava}, ${toEntityLabelJava},
+                            candidate.${toPk}, ${fromEntityLabelJava}));
                 }
             }
 #reportRows()
@@ -650,7 +700,8 @@ public class ${className}Generate {
             // property has exactly one writer). The required ones without a source default were already
             // checked in run(), which is this method's only caller - a prompted create-from cannot be
             // event-driven, there being nobody to answer. An absent optional input with no default leaves
-            // the target's own default in place.
+            // the target's own default in place. An answer that is not of its field's type is that field's
+            // 400 (#9009).
     #foreach($p in $promptFields)
             {
                 Object raw = values == null ? null : values.get("${p.prop}");
@@ -866,7 +917,7 @@ public class ${className}Generate {
                     targetRepository.findAll(Criteria.create()
                                                      .eq("${backRefProperty}", sourceId));
             if (deleted.isEmpty()) {
-                throw new Refused("${name} has generated no ${toEntity} from this ${fromEntity} - there is nothing to undo");
+                throw new Refused(org.eclipse.dirigible.sdk.db.GenerateRefusals.nothingToUndo(REFUSAL_CATALOG, false, ${actionLabelJava}, ${toEntityLabelJava}, ${fromEntityLabelJava}));
             }
             for (gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Entity row : deleted) {
                 targetRepository.delete(row);
@@ -882,28 +933,34 @@ public class ${className}Generate {
                 }
                 if (candidate.${undoBackLinkProperty} != null) {
                     // Reversed already: the reversal retires it once it is posted.
-                    throw new Refused("${toEntity} [" + candidate.${toPk} + "] is already reversed by [" + candidate.${undoBackLinkProperty}
-                            + "] - post that reversal");
+                    throw new Refused(org.eclipse.dirigible.sdk.db.GenerateRefusals.alreadyReversed(REFUSAL_CATALOG, ${toEntityLabelJava}, candidate.${toPk},
+                            candidate.${undoBackLinkProperty}));
                 }
 #if($undoStatusProperty != "")
                 int undoStatus = candidate.${undoStatusProperty} == null ? 0 : candidate.${undoStatusProperty};
                 if (!(${undoStatusExpr})) {
-                    throw new Refused("${toEntity} [" + candidate.${toPk} + "] is not in a status its reversal accepts ${undoStatuses} - current"
-                            + " status is [" + undoStatus + "]");
+#if($targetStatusLabels)
+                    throw new Refused(org.eclipse.dirigible.sdk.db.GenerateRefusals.reversalStatus(REFUSAL_CATALOG, ${toEntityLabelJava}, candidate.${toPk},
+                            gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Repository.statusLabels(${undoStatusIds}),
+                            gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Repository.statusLabel(undoStatus)));
+#else
+                    throw new Refused(org.eclipse.dirigible.sdk.db.GenerateRefusals.reversalStatus(REFUSAL_CATALOG, ${toEntityLabelJava}, candidate.${toPk}, "${undoStatusIds}",
+                            String.valueOf(undoStatus)));
+#end
                 }
 #end
 #if($undoReversalRefuses)
                 try {
                     reversals.add(new ${undoReversalClass}Generate().create(candidate.${toPk}));
                 } catch (${undoReversalClass}Generate.Refused refused) {
-                    throw new Refused(refused.getMessage());
+                    throw new Refused(refused.refusal());
                 }
 #else
                 reversals.add(new ${undoReversalClass}Generate().create(candidate.${toPk}));
 #end
             }
             if (reversals.isEmpty()) {
-                throw new Refused("${name} has generated no live ${toEntity} from this ${fromEntity} - there is nothing to undo");
+                throw new Refused(org.eclipse.dirigible.sdk.db.GenerateRefusals.nothingToUndo(REFUSAL_CATALOG, true, ${actionLabelJava}, ${toEntityLabelJava}, ${fromEntityLabelJava}));
             }
             return reversals;
 #end

@@ -38,7 +38,7 @@ function relatedPanel(def, recordId) {
     // label; a cross-project one has none (its catalog belongs to its application) and shows the
     // label the model declares.
     get title() {
-      return (window.T && this.def.tkey) ? T(this.def.tkey, this.def.label) : this.def.label;
+      return this.def.tkey ? T(this.def.tkey, this.def.label) : this.def.label;
     },
 
     // The source's own controller has no master-filter query parameter (that exists only for a

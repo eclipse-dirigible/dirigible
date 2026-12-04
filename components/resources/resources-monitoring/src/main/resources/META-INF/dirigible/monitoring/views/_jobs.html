@@ -91,7 +91,7 @@
             <span x-h-toolbar-title class="shrink-0" x-text="state.selected.name"></span>
             <div x-h-toolbar-spacer></div>
             <button x-h-button data-variant="transparent" data-size="icon-sm" @click="state.selectedName = ''"
-                    aria-label="Close"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
+                    :aria-label="T('application-core:generated.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
           </div>
           <div class="flex-1 min-h-0 overflow-auto p-3">
             <div x-show="state.logsLoading" x-cloak class="vbox gap-2">
@@ -135,7 +135,7 @@
     <div x-h-dialog style="max-width: 520px;">
       <div x-h-dialog-header>
         <h2 x-h-dialog-title x-text="T('monitoring:jobs.triggerTitle', 'Run {{job}} now', { job: state.triggerJobName })"></h2>
-        <button x-h-dialog-close @click="state.closeTrigger()" aria-label="Close">
+        <button x-h-dialog-close @click="state.closeTrigger()" :aria-label="T('application-core:generated.defaults.close', 'Close')">
           <svg role="presentation" x-h-lucide data-lucide="x"></svg>
         </button>
       </div>

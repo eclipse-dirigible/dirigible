@@ -702,6 +702,8 @@ Notable env-vars (non-exhaustive — full list lives in the source):
 | `DIRIGIBLE_GRAALIUM_ENABLE_DEBUG` | `true` (in Docker) | Toggle JS debug. |
 | `DIRIGIBLE_JAVA_DEBUG_JDWP_PORT` | `8000` | JDWP port used by the Java debugger view. |
 | `DIRIGIBLE_JAVA_LSP_ENABLED` / `_INSTALL_DIR` | — | JDT.LS install controls. |
+| `DIRIGIBLE_JAVA_LSP_MAX_HEAP` | sized from the memory left, at most `2g` | Heap of each JDT.LS process; refused when it does not fit. |
+| `DIRIGIBLE_JAVA_LSP_MAX_INSTANCES` | `8` | Most JDT.LS processes one instance runs. |
 | `DIRIGIBLE_MAIL_*` | — | SMTP defaults for the Mail API. |
 | `DIRIGIBLE_FLOWABLE_*` | — | Flowable engine datasource + mail settings. |
 | `DIRIGIBLE_MS_SHAREPOINT_*` | — | SharePoint CMS credentials (only with the SharePoint add-on on the classpath). |

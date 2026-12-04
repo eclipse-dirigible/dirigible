@@ -9,11 +9,14 @@
  */
 package org.eclipse.dirigible.components.ide.lsp.java.handler;
 
+import org.eclipse.dirigible.components.ide.lsp.java.process.EditorSessions;
 import org.eclipse.dirigible.components.ide.lsp.java.process.JdtLsInstance;
 import org.eclipse.dirigible.components.ide.lsp.java.process.JdtLsManager;
+import org.eclipse.dirigible.components.ide.lsp.java.process.LanguageServerCapacityException;
+import org.eclipse.dirigible.components.ide.lsp.java.process.UnknownWorkspaceException;
+import org.eclipse.dirigible.components.workspace.domain.InvalidWorkspacePathException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
@@ -36,6 +39,12 @@ import java.nio.charset.StandardCharsets;
  * The {@code project} query parameter is accepted but optional; it is only used for logging. A
  * single JDT.LS instance covers the entire workspace so that sibling projects can resolve
  * cross-project references.
+ *
+ * <p>
+ * A session is served only over one of the caller's own existing workspaces. Every session that is
+ * not served is closed with a reason the editor shows: {@code 1008} for a workspace that is not the
+ * caller's, {@code 1013} when the server is not available or there is no room for another one, and
+ * {@code 1011} when it fails to start or stops.
  */
 @Component
 @ConditionalOnProperty(name = "java.lsp.enabled", havingValue = "true", matchIfMissing = true)
@@ -43,8 +52,14 @@ public class JavaLspWebSocketHandler extends TextWebSocketHandler {
 
     private static final Logger logger = LoggerFactory.getLogger(JavaLspWebSocketHandler.class);
 
-    @Autowired
-    private JdtLsManager manager;
+    /** The reason a session is closed with when its language server could not be started. */
+    static final String START_FAILED_REASON = "The Java language server could not be started - see the server log";
+
+    private final JdtLsManager manager;
+
+    public JavaLspWebSocketHandler(JdtLsManager manager) {
+        this.manager = manager;
+    }
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
@@ -54,7 +69,7 @@ public class JavaLspWebSocketHandler extends TextWebSocketHandler {
 
         if (workspace == null) {
             logger.warn("[java-lsp] Missing 'workspace' query param — closing session {}", session.getId());
-            closeQuietly(session);
+            EditorSessions.close(session, CloseStatus.POLICY_VIOLATION, "Missing 'workspace'");
             return;
         }
 
@@ -66,9 +81,17 @@ public class JavaLspWebSocketHandler extends TextWebSocketHandler {
         try {
             JdtLsInstance instance = manager.getOrStart(username, workspace);
             instance.addSession(session);
+        } catch (InvalidWorkspacePathException | UnknownWorkspaceException refused) {
+            logger.warn("[java-lsp] Refused session {} of {}: {}", session.getId(), sanitize(username), sanitize(refused.getMessage()),
+                    refused);
+            EditorSessions.close(session, CloseStatus.POLICY_VIOLATION, refused.getMessage());
+        } catch (LanguageServerCapacityException | IllegalStateException unavailable) {
+            logger.warn("[java-lsp] No JDT.LS for {}/{}: {}", sanitize(username), sanitize(workspace), unavailable.getMessage(),
+                    unavailable);
+            EditorSessions.close(session, CloseStatus.SERVICE_OVERLOAD, unavailable.getMessage());
         } catch (Exception e) {
             logger.error("[java-lsp] Failed to get/start JDT.LS instance for {}/{}", sanitize(username), sanitize(workspace), e);
-            closeQuietly(session);
+            EditorSessions.close(session, CloseStatus.SERVER_ERROR, START_FAILED_REASON);
         }
     }
 
@@ -124,12 +147,5 @@ public class JavaLspWebSocketHandler extends TextWebSocketHandler {
             }
         }
         return null;
-    }
-
-    private static void closeQuietly(WebSocketSession session) {
-        try {
-            session.close(CloseStatus.BAD_DATA);
-        } catch (Exception ignored) {
-        }
     }
 }

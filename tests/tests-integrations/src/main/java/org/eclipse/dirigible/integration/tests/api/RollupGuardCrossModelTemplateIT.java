@@ -54,7 +54,8 @@ class RollupGuardCrossModelTemplateIT {
                 "the guard must load the parent out of the owner's gen folder: " + rendered);
         assertTrue(rendered.contains("guardParent.Amount != null"),
                 "the guard must read the foreign parent's capacity column: " + rendered);
-        assertTrue(rendered.contains("throw new ValidationException(\"CustomerPayment capacity exceeded"),
+        assertTrue(rendered.contains(
+                "RecordRefusals.capacityExceeded(null, new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label(\"CustomerPayment\", null),"),
                 "the refusal must name the parent: " + rendered);
     }
 
@@ -76,6 +77,30 @@ class RollupGuardCrossModelTemplateIT {
         int first = rendered.indexOf(OWNER_TYPE + "Entity guardParent");
         int second = rendered.indexOf(OWNER_TYPE + "Entity guardParent", first + 1);
         assertTrue(first >= 0 && second > first, "the guard must be emitted for both the create and the update path: " + rendered);
+    }
+
+    /**
+     * The parent a row LEAVES is held to its capacity too (#8965) - by the delete, and by an update
+     * that moves the row - locked and loaded out of the owner's gen folder like the one a row enters,
+     * and left alone while that parent is itself being deleted.
+     */
+    @Test
+    void theForeignParentARowLeavesIsGuardedOnDeleteAndOnAMove() throws Exception {
+        Map<String, Object> parameters = context(guard("customer_payments"));
+        parameters.put("groupingKeys", List.of(Map.of("key", "CustomerPayment")));
+        parameters.put("groupingSourcePk", "Id");
+        String rendered = render(parameters);
+
+        assertTrue(rendered.contains("!isBeingDeleted(" + OWNER_TYPE + "Entity.class.getName(), entity.CustomerPayment)"),
+                "the re-check must stand aside while the foreign parent itself is deleted: " + rendered);
+        assertTrue(rendered.contains("new " + OWNER_TYPE + "Repository().lockForUpdate(entity.CustomerPayment);"),
+                "the parent a row leaves must be locked as the one it enters is: " + rendered);
+        assertTrue(rendered.contains("requireGuardsKeptWithout(entity.Id == null ? null : super.findById(entity.Id), null);"),
+                "delete(entity) must re-check the group the row leaves: " + rendered);
+        assertTrue(rendered.contains("requireGuardsKeptWithout(super.findById(id), null);"),
+                "deleteById must re-check the group the row leaves: " + rendered);
+        assertTrue(rendered.contains("requireGuardsKeptWithout(groupingPrevious, entity);"),
+                "an update must re-check the group a move takes the row out of: " + rendered);
     }
 
     @Test
@@ -203,12 +228,12 @@ class RollupGuardCrossModelTemplateIT {
     @Test
     void anAuthoredMessageReplacesTheGeneratedOne() throws Exception {
         Map<String, Object> guard = guard("");
-        guard.put("messageExpression", "\"Only \" + guardParent.Amount.subtract(guardConsumed) + \" left.\"");
+        guard.put("messageArgsJava", "\"checks.Payment_rollupGuard\", \"Only {remaining} left.\"");
         String rendered = render(context(guard));
 
-        assertTrue(rendered.contains("throw new ValidationException(\"Only \" + guardParent.Amount.subtract(guardConsumed) + \" left.\");"),
+        assertTrue(rendered.contains("CheckMessages.fieldRefusal(\"Amount\", \"checks.Payment_rollupGuard\", \"Only {remaining} left.\","),
                 "the authored message must be the refusal: " + rendered);
-        assertFalse(rendered.contains("CustomerPayment capacity exceeded"),
+        assertFalse(rendered.contains("RecordRefusals.capacityExceeded("),
                 "the generated wording must not be emitted beside the authored one: " + rendered);
     }
 
@@ -258,8 +283,8 @@ class RollupGuardCrossModelTemplateIT {
         assertTrue(rendered.contains(OWNER_TYPE + "Entity guardParent = new " + OWNER_TYPE + "Repository().findById("),
                 "the foreign parent's check must be rendered alongside it: " + rendered);
         assertTrue(
-                rendered.contains("throw new ValidationException(\"SalesInvoice capacity exceeded")
-                        && rendered.contains("throw new ValidationException(\"CustomerPayment capacity exceeded"),
+                rendered.contains("new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label(\"SalesInvoice\", null)")
+                        && rendered.contains("new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label(\"CustomerPayment\", null)"),
                 "both refusals must name their own parent: " + rendered);
         assertTrue(rendered.contains("import gen.sales_invoices.data.salesinvoice.SalesInvoiceEntity;"),
                 "the local parent of the second guard is still imported: " + rendered);

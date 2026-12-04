@@ -78,7 +78,8 @@
     "noFiles": "No log files.",
     "search": "Filter messages",
     "title": "Logs",
-    "waiting": "Waiting for log records..."
+    "waiting": "Waiting for log records...",
+    "reload": "Reload"
   },
   "messaging": {
     "colConsumers": "Consumers",
@@ -167,7 +168,10 @@
     "tabDiagram": "Diagram",
     "tabTasks": "Tasks",
     "tabVariables": "Variables",
-    "title": "Processes"
+    "title": "Processes",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "fit": "Fit"
   },
   "shell": {
     "nav": {

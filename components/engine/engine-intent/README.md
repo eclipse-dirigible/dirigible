@@ -40,7 +40,7 @@ filters) are covered at the generation layer by `IntentEngineIT` and the parser 
 | [`expansions`](#expansions--child-rows-from-a-date-span) | generated child rows per day/week/month |
 | [`rollups`](#rollups--denormalised-parent-totals) | counts, sums, balance + status maintenance, transitive chains |
 | [`settlements`](#settlements--payment-allocation) | auto-allocation of payments across open invoices |
-| [`reports`](#reports--read-only-aggregations) | aggregations, charts, dashboard KPI tiles, balance reports |
+| [`reports`](#reports--read-only-aggregations) | aggregations, charts, dashboard tiles, balance reports |
 | [`widgets`](#widgets--custom-dashboard-tiles) | custom KPI / embedded-page dashboard tiles |
 | [`seeds`](#seeds--initial-data) | initial data, CSV-backed sets, translations |
 | [`notifications`](#notifications--email-on-change) | email on create/update/delete |
@@ -205,11 +205,13 @@ zero. Those are **warnings** (#7466):
 
 - `severity: warn` softens an ungated row-level check (`compare`, `requiredWhen`, `forbidWhen`,
   `exactlyOne`, `agree`). A gated check runs inside a workflow transition, where nobody can answer a
-  question, so the two are refused together.
+  question, so the two are refused together - except at the status a create-from button writes, see
+  "A warning a create-from button asks" below.
 - `duplicate` - another record already carries the same `fields` (own fields or to-one relations).
   A `string`/`text` field is compared ignoring case and surrounding spaces, so "ACME Ltd" is asked
   about when "Acme Ltd " exists; `{match}` in the message is the existing record's label (its `name`,
-  else its id). Always a warning; the hard version is `unique:`.
+  else its id). Ungated it is always a warning; the hard version is `unique:`. With a `status:` gate
+  and `among:` it refuses the move into that status instead (#7750) - see below.
 - `itemsCompare` - on the document: every item's `field` compared with `op` to the `value` literal.
   `{count}` in the message is the number of lines that break it. Always a warning; the hard version is
   a `compare` on the items entity.
@@ -229,6 +231,57 @@ the repeat is asked about again. The generated UI does this for every form and l
 shared API service: one confirm dialog listing all the warnings, then the repeat. A write with no HTTP
 caller (a process step, a job) is never stopped, and each confirmation is logged with the user who
 gave it.
+
+#### A warning a create-from button asks (`severity: warn` + `status:`, #9050)
+
+A rule about the moment a `generates:` action runs - "this month has not ended yet, invoice it
+anyway?" - is a `severity: warn` check **gated on the status that action writes**:
+
+```yaml
+- name: ProjectMonth
+  checks:
+    - { kind: compare, field: periodEnd, op: lt, value: CURRENT_DATE, status: INVOICED, severity: warn,
+        message: "This month has not ended yet - invoice it anyway?" }
+generates:
+  - name: generate-invoice
+    from: ProjectMonth
+    to: Invoice
+    sourceStatus: INVOICED      # the gate of the warning above
+```
+
+`<Action>Generate.run` evaluates those warnings on the source - under its row lock, after the
+`fromStatus` / `when` guards, before anything is created - and answers the same **428** until the
+request confirms their codes in `X-Confirm-Warnings`; the generated button shows the confirm dialog
+a save shows and repeats the click. Nothing is created, flipped or numbered by an unconfirmed click.
+
+- Kinds: `compare` (a literal or a field of the same record), `requiredWhen`, `forbidWhen`.
+- The gate must be the `sourceStatus` of a `generates:` action **of the same model, from this
+  entity, with a button**; a gated warning no such button writes the status of is a validation error.
+- It is asked on that click only: a save is not asked (the warning is about the move, not the
+  draft), and a transition, a process step or an event-driven run writing the same status has nobody
+  to ask. A gated check NOT marked `warn` keeps refusing the move as before.
+
+**A duplicate refused at a status gate (#7750).** Two draft bills from one supplier with the same
+supplier invoice number may coexist (a recurring schedule drafts with a placeholder, a clerk re-keys a
+bill), but the second may not be approved while the first is approved or paid. A `duplicate` with a
+`status:` gate is that refusal:
+
+```yaml
+- name: Bill
+  checks:
+    - { kind: duplicate, fields: [Supplier, supplierNumber], message: "Already entered: {match}" }   # the warning, at drafting
+    - { kind: duplicate, fields: [Supplier, supplierNumber], status: APPROVED, among: [APPROVED, PARTIAL, PAID],
+        message: "This supplier invoice number is already approved for this supplier: {match}" }
+```
+
+The generated repository runs it with the other gated checks, when the record is persisted carrying
+the gate status (a transition, a workflow setter, an update): it is refused with `400` and the message
+while ANOTHER row with the same values (compared as the warning compares them) holds one of `among`.
+`among` is required - every default would read a status nobody named - and a row in a status it leaves
+out (a cancelled bill) never counts. Every write of such an entity runs in a unit of work, and the check
+locks the oldest row carrying the values before it counts, so two approvals of twins at once take turns
+and only one passes. A create directly in the gate status with no earlier row carrying the values has
+nothing to lock (#8815).
 
 ### Translating check messages (#7611)
 
@@ -750,7 +803,7 @@ generates:
     when: "active == true"            # optional guard on the SOURCE's own values (forbidWhen grammar)
     whenMessage: "Activate the template first"   # the 409 a refused click receives
     sourceStatus: 3                   # optional completion hook: the SOURCE's EntityStatus after creation
-    sourceStatusOnRetire: 2           # optional INVERSE: where the SOURCE returns when the target is retired
+    sourceStatusOnRetire: 2           # optional INVERSE: where the SOURCE returns when the target is retired or deleted
 ```
 
 `items:` has two mutually-exclusive shapes. As an OBJECT (above) it MIRRORS each source child row
@@ -797,7 +850,7 @@ mints the target with nobody clicking; the `map:` entry copying the source's key
 source may be generated from again. `sourceStatusOnRetire:` is the INVERSE of the completion hook and
 what makes that reissue automatic: retiring the target returns the source to the named status - one
 targeted write carrying the source's `-transitioned` - so the ordinary trigger re-fires and mints the
-replacement. It fires only while the source still stands at `sourceStatus` and no target of it still
+replacement. Deleting the target returns it the same way, inside the delete's own transaction (#8977). It fires only while the source still stands at `sourceStatus` and no target of it still
 counts, so a redelivered retirement is a no-op. Without it, a source flipped by `sourceStatus:` can never re-qualify and only a shared
 `button: true` can reissue. It needs an `event:` to re-fire, `sourceStatus:` (a different
 status), a target whose nomenclature classifies a retiring stage, `mode: once`, and - when the
@@ -959,7 +1012,7 @@ reports:
     measures: ["count(*)", "sum(total)"]
     filter: "total > 0"
     chart: bar                                # render as a chart page
-    widget: { value: "sum(total)", at: { "month(orderDate)": now }, label: Revenue (this month) }
+    widget: { value: "sum(total)", at: { "month(orderDate)": now }, label: Revenue (this month), section: Sales }
   - name: TrialBalance
     kind: balance                             # opening / period / closing debit+credit per dimension
     source: JournalEntryItem
@@ -985,9 +1038,12 @@ name passes into the SQL untranslated.
 
 ```yaml
 widgets:
-  - { name: SystemHealth, kind: kpi,  url: /services/js/myapp/custom/health.js, icon: activity }
-  - { name: SalesFunnel,  kind: page, url: /services/web/myapp/custom/funnel/index.html }
+  - { name: SystemHealth, kind: kpi,  url: /services/js/myapp/custom/health.js, icon: activity, section: Operations }
+  - { name: SalesFunnel,  kind: page, url: /services/web/myapp/custom/funnel/index.html, section: Operations, size: wide }
 ```
+
+A widget (this one or a report's `widget:`) is shown only inside its `section:` (a dashboard tab);
+`order:` and `size:` (`narrow | wide | full`) place it within the tab.
 
 ## seeds - initial data
 

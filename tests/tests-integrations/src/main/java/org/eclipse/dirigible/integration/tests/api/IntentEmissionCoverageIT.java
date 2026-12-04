@@ -3485,6 +3485,15 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // A move the lifecycle refuses (OPEN has no edge to CLOSED) is never written, so it stamps nothing.
         int refused = createRecord(clearances, "{\"Note\":\"refused\"}");
         updateRecord(clearances, refused, "{\"Id\":" + refused + ",\"Note\":\"refused\",\"Status\":4}", 400);
+        // ...refused from the catalog, naming the status it is about (#8775).
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .body("{\"Id\":" + refused + ",\"Note\":\"refused\",\"Status\":4}")
+                                                 .when()
+                                                 .put(API + clearances + "/" + refused)
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("messageKey", endsWith(".checks.lifecycleMove"))
+                                                 .body("field", equalTo("Status")));
         Map<String, Object> unmoved = readRecord(clearances, refused);
         assertEquals(1, ((Number) unmoved.get("Status")).intValue(), "a refused move leaves the status where it was: " + unmoved);
         assertNull(unmoved.get("ClosedOn"), "a refused move into a stamped status must stamp nothing: " + unmoved);
@@ -3842,7 +3851,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                         "!(new java.math.BigDecimal(entity.Paid.toString()).compareTo(new java.math.BigDecimal(\"0\")) >= 0)"),
                 "checks: compare against a numeric literal must compare by value through BigDecimal, got: " + entryController);
         String snapshotController = contentOf("gen/emission/api/snapshot/SnapshotController.java");
-        assertTrue(snapshotController.contains("requireMutable") && snapshotController.contains("append-only"),
+        assertTrue(snapshotController.contains("requireMutable") && snapshotController.contains("RecordRefusals.appendOnly("),
                 "immutable: true must emit the unconditional append-only gate in the REST controller");
         // The immutability UI pre-check (GET /{id}/mutable): the controller exposes it and the
         // generated pages gate their Edit affordances on it - the form/document pages ask the
@@ -3898,16 +3907,14 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertEquals(3, countOf(ledgerBookingRepository, "requirePeriodOpen(entity.BookedOn);"),
                 "immutableInPeriod must be enforced on save, update and updateWithoutEvent in the repository, got: "
                         + ledgerBookingRepository);
-        assertTrue(
-                ledgerBookingRepository.contains(
-                        "\"The AccountingPeriod covering this date is closed - book the correction in an open period\""),
-                "the repository refuses with the period sentence, got: " + ledgerBookingRepository);
+        assertTrue(ledgerBookingRepository.contains("throw org.eclipse.dirigible.sdk.db.RecordRefusals.periodClosed("),
+                "the repository refuses with the period sentence, from the catalog (#8775), got: " + ledgerBookingRepository);
         String ledgerBookingController = contentOf("gen/emission/api/ledgerbooking/LedgerBookingController.java");
         assertTrue(ledgerBookingController.contains("requirePeriodOpen(") && ledgerBookingController.contains("AccountingPeriodRepository"),
                 "immutableInPeriod must emit the period guard querying the declared register");
         assertTrue(ledgerBookingController.contains("/{id}/mutable"),
                 "immutableInPeriod must emit the GET /{id}/mutable pre-check endpoint in the REST controller");
-        assertTrue(entryController.contains("must reference a leaf"),
+        assertTrue(entryController.contains("org.eclipse.dirigible.sdk.db.FieldRefusals.leafOnly("),
                 "leafOnly must emit the server-side children check in the REST controller");
 
         // related: the read-only register of the records REFERENCING Account. The registration is
@@ -4239,8 +4246,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertTrue(
                 walletRepository.contains("new gen.emission.data.walletcoupon.WalletCouponRepository()")
                         && walletRepository.contains(".eq(\"Wallet\", id))")
-                        && walletRepository.contains(
-                                "throw new ValidationException(\"A coupon is redeemed only against a wallet of its own party\")"),
+                        && walletRepository.contains("\", \"A coupon is redeemed only against a wallet of its own party\");"),
                 "a parent of an agree junction must refuse re-pointing the agreed property while referenced, got: " + walletRepository);
         assertEquals(2, countOf(walletRepository, "requireAgreementKept(entity);"), "update() and updateWithoutEvent() must both ask");
         assertTrue(walletRepository.contains("requireAgreementKept(id, agreedBefore, entity);"),
@@ -4431,7 +4437,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // and the system write alike. The generated form normalizes too; that is the belt, not the rule
         // (#6897).
         String campaignRepository = contentOf("gen/emission/data/campaign/CampaignRepository.java");
-        assertEquals(3, campaignRepository.split("normalizeKeySet\\(\"Channels\"", -1).length - 1,
+        assertEquals(3, campaignRepository.split("normalizeKeySet\\(entity.Channels, \"Channels\"", -1).length - 1,
                 "every write path of the repository must normalize the subset value, got: " + campaignRepository);
         assertTrue(entryRepository.contains("EntryLineRepository"),
                 "aggregate: true must make the master repository recompute totals from its items child");
@@ -4597,26 +4603,28 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         }
         // One overdraw check per capacity-bearing roll-up (#7448): PledgePayment draws on its pledge's
         // total AND on its fund's budget, and the repository that used to carry a single guard - the
-        // first declaration to win - must now carry both, on the create and on the update path alike.
+        // first declaration to win - must now carry both, on the create and on the update path alike, and
+        // for the row a delete or a move takes out of its parent (#8965).
         String pledgePaymentRepository = contentOf("gen/emission/data/pledge/PledgePaymentRepository.java");
         assertTrue(pledgePaymentRepository.contains("PledgeEntity guardParent = new PledgeRepository().findById(entity.Pledge)"),
                 "the pledge capacity must be guarded: " + pledgePaymentRepository);
         assertTrue(pledgePaymentRepository.contains("PledgeFundEntity guardParent = new PledgeFundRepository().findById(entity.Fund)"),
                 "the fund capacity must be guarded alongside it - not dropped: " + pledgePaymentRepository);
-        assertEquals(2, countOf(pledgePaymentRepository, "throw new ValidationException(\"Pledge capacity exceeded"),
-                "the pledge guard runs on create and on update: " + pledgePaymentRepository);
-        assertEquals(2, countOf(pledgePaymentRepository, "throw new ValidationException(\"This fund has only \""),
-                "so does the fund guard, refusing in the authored words (#7542): " + pledgePaymentRepository);
+        assertEquals(3, countOf(pledgePaymentRepository, "throw org.eclipse.dirigible.sdk.db.RecordRefusals.capacityExceeded("),
+                "the pledge guard runs on create, on update and on a removal: " + pledgePaymentRepository);
+        assertEquals(3,
+                countOf(pledgePaymentRepository, ".checks.PledgePayment_rollupGuard_Fund_Budget\", \"This fund has only {remaining}"),
+                "so does the fund guard, refusing in the authored words (#7542) as a catalog entry (#8775): " + pledgePaymentRepository);
         // WHICH rows the fund's capacity counts (#7542): the filter narrows the re-sum, and the row being
         // written is tested the same way - a row the filter excludes changes no sum, so cancelling an
         // allocation is never refused by the ceiling the cancellation frees. The fit guard (#8096) projects
         // the fund's total over the same rows, so the filter appears once more per path for it.
-        assertEquals(2,
+        assertEquals(3,
                 countOf(pledgePaymentRepository, "guardRow : findAll(Criteria.create().eq(\"Fund\", entity.Fund).ne(\"Status\", 2))"),
                 "the fund re-sum must count only the rows the roll-up counts: " + pledgePaymentRepository);
         assertEquals(2, countOf(pledgePaymentRepository, "fitRow : findAll(Criteria.create().eq(\"Fund\", entity.Fund).ne(\"Status\", 2))"),
                 "the fund total's fit must be projected over the rows the roll-up counts (#8096): " + pledgePaymentRepository);
-        assertEquals(4, countOf(pledgePaymentRepository, "!(entity.Status != null && entity.Status.longValue() == 2L)"),
+        assertEquals(5, countOf(pledgePaymentRepository, "!(entity.Status != null && entity.Status.longValue() == 2L)"),
                 "a cancelled allocation must not be guarded at all - capacity and fit alike: " + pledgePaymentRepository);
         // ...and the asynchronous recompute reads the SAME clauses, which is what keeps the stored
         // balance and the enforced ceiling from disagreeing.
@@ -4942,7 +4950,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // personal: the ADDITIONAL scoped controller exists, resolves the current user through the
         // identity entity's repository, and scrubs the sensitive field from responses.
         String claimMy = contentOf("gen/emission/api/claim/ClaimMyController.java");
-        assertTrue(claimMy.contains("eq(\"Email\", username)"), "personal must emit the identity match against the logged-in username");
+        assertTrue(claimMy.contains("findByIdentity(\"Email\", username)"),
+                "personal must emit the identity match against the logged-in username");
         assertTrue(claimMy.contains("entity.Rate = null"), "sensitive must emit the response scrub in the personal controller");
         assertTrue(claimMy.contains("entity.Person = me"), "personal must force the owner FK server-side on create");
         // act-as (delegated entry): the identity resolution reads the EFFECTIVE user, so an armed
@@ -5514,7 +5523,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // partner: the EXTERNAL-partner surface - an ADDITIONAL scoped controller (identity match +
         // forced owner FK + sensitive strip) and a perspective on the DISJOINT Partner-shell point.
         String partnerController = contentOf("gen/emission/api/partnerticket/PartnerTicketPartnerController.java");
-        assertTrue(partnerController.contains("eq(\"Email\", username)"),
+        assertTrue(partnerController.contains("findByIdentity(\"Email\", username)"),
                 "partner must emit the identity match against the logged-in username");
         assertTrue(partnerController.contains("entity.Person = me"), "partner must force the owner FK server-side on create");
         assertTrue(partnerController.contains("entity.Secret = null"), "sensitive must be stripped in the partner controller");
@@ -5532,7 +5541,25 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertTrue(partnerList.contains("exportRowsCsv(this.items"), "the partner list must export the own rows as CSV");
         String partnerListView = contentOf("gen/emission/views/partner/PartnerTicket-list.html");
         assertTrue(partnerListView.contains("defaults.export") && partnerListView.contains("printList()"),
-                "the partner list toolbar must carry the Export and Print actions");
+                "the partner list must carry the Export and Print actions");
+        // #7390: the partner list takes the personal list's shape - one action row led by the page's
+        // title (the Partner shell shows no breadcrumb), Export / Print under More actions, and the
+        // failed and empty loads as info pages.
+        assertTrue(partnerListView.contains("<h1 ") && partnerListView.contains(".defaults.myEntity', 'My {{name}}'"),
+                "the partner list leads its action row with its own title");
+        assertFalse(partnerListView.contains("<div x-h-toolbar"), "the partner list's actions are one row, not a toolbar");
+        assertTrue(
+                partnerListView.contains("defaults.moreActions")
+                        && partnerListView.contains("x-h-menu-item :aria-disabled=\"items.length === 0\" @click=\"exportCsv()\""),
+                "the partner list keeps Export and Print under More actions");
+        assertTrue(
+                partnerListView.contains("x-h-info-page") && partnerListView.contains("@click=\"load()\"")
+                        && partnerListView.contains("defaults.retry"),
+                "the partner list reports a failed load as the info page with Retry");
+        assertTrue(
+                partnerListView.contains("messages.noDataYet") && partnerListView.contains("messages.getStarted")
+                        && partnerListView.contains("defaults.newEntity"),
+                "the partner list's empty state invites the partner to create the first record");
 
         // collection-driven generation: the job creates the parent AND its per-working-day children.
         String job = contentOf("gen/events/emission/MonthlyClaimsJob.java");
@@ -6525,8 +6552,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 "a prompted create-from must accept the declared inputs in the posted body");
         assertTrue(promptedGenerate.contains("FieldRefusals.required(REFUSAL_CATALOG, \"Amount\""),
                 "a missing required prompt input must answer 400, naming the input, before anything is written");
-        assertTrue(promptedGenerate.contains("new java.math.BigDecimal(String.valueOf(raw))"),
-                "a decimal prompt input must convert to the generated entity's BigDecimal field");
+        assertTrue(promptedGenerate.contains("FieldValues.read(raw, java.math.BigDecimal.class, \"Amount\")"),
+                "a decimal prompt input must convert to the generated entity's BigDecimal field, refusing another type (#9009)");
         String promptedDescriptor = contentOf("add-voucher-line-generate-action.json");
         assertTrue(promptedDescriptor.contains("\"prompt\"") && promptedDescriptor.contains("\"promptEntity\": \"VoucherLine\""),
                 "the action descriptor must carry the prompt and the target entity for the dialog's metadata lookup");
@@ -7457,7 +7484,9 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .put(API + "/entry/EntryController/" + entryId)
                                                  .then()
                                                  .statusCode(409)
-                                                 .body(containsString("changes through the workflow")));
+                                                 .body(containsString("changes through the workflow"))
+                                                 .body("messageKey", endsWith(".checks.fieldWorkflowOwned"))
+                                                 .body("field", equalTo("Status")));
 
         // checks: itemsMin - carrying the gate status with no lines must be rejected.
         restAssuredExecutor.execute(() -> given().contentType("application/json")
@@ -7904,7 +7933,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .post(API + "/campaign/CampaignStageStepController")
                                                  .then()
                                                  .statusCode(409)
-                                                 .body(containsString("The Campaign of this CampaignStageStep is immutable")));
+                                                 .body("message", containsString("The Campaign of this Campaign Stage Step is immutable"))
+                                                 .body("messageKey", endsWith(".checks.masterImmutable")));
         restAssuredExecutor.execute(() -> given().contentType("application/json")
                                                  .body("{\"Id\":" + step.get() + ",\"CampaignStage\":" + stage.get()
                                                          + ",\"Title\":\"renamed\"}")
@@ -7956,7 +7986,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .when()
                                                  .put(API + "/snapshot/SnapshotController/" + snapshot.get())
                                                  .then()
-                                                 .statusCode(409));
+                                                 .statusCode(409)
+                                                 .body("messageKey", endsWith(".checks.recordAppendOnly")));
         restAssuredExecutor.execute(() -> given().when()
                                                  .delete(API + "/snapshot/SnapshotController/" + snapshot.get())
                                                  .then()
@@ -8011,7 +8042,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .when()
                                                  .put(API + "/ledgerbooking/LedgerBookingController/" + ledgerBooking.get())
                                                  .then()
-                                                 .statusCode(409));
+                                                 .statusCode(409)
+                                                 .body("messageKey", endsWith(".checks.recordPeriodClosed")));
         restAssuredExecutor.execute(() -> given().when()
                                                  .delete(API + "/ledgerbooking/LedgerBookingController/" + ledgerBooking.get())
                                                  .then()
@@ -8056,7 +8088,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .post("/services/java/" + PROJECT + "/gen/events/emission/BookingFromPeriodGenerate/run")
                                                  .then()
                                                  .statusCode(400)
-                                                 .body(containsString("The AccountingPeriod covering this date is closed")));
+                                                 .body("message", containsString("The Accounting Period covering this date is closed"))
+                                                 .body("messageKey", endsWith(".checks.recordPeriodClosed")));
         AtomicInteger openPeriod = new AtomicInteger();
         restAssuredExecutor.execute(() -> openPeriod.set(given().contentType("application/json")
                                                                 .body("{\"Name\":\"2026-05\",\"StartDate\":\"2026-05-01\",\"EndDate\":\"2026-05-31\",\"Status\":1}")
@@ -8131,7 +8164,10 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .when()
                                                  .post(transitionRun)
                                                  .then()
-                                                 .statusCode(409));
+                                                 .statusCode(409)
+                                                 .body("messageKey", endsWith(".checks.actionStatusNotAllowed"))
+                                                 .body("message", containsString(" is allowed only from "))
+                                                 .body("error", containsString(" is allowed only from ")));
         // ...and the when guard rejects a DRAFT entry with something paid, leaving it DRAFT.
         AtomicInteger guarded = new AtomicInteger();
         restAssuredExecutor.execute(() -> guarded.set(given().contentType("application/json")
@@ -8147,7 +8183,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .when()
                                                  .post(transitionRun)
                                                  .then()
-                                                 .statusCode(409));
+                                                 .statusCode(409)
+                                                 .body("messageKey", endsWith(".checks.actionConditionNotMet")));
         restAssuredExecutor.execute(() -> given().when()
                                                  .get(API + "/entry/EntryController/" + guarded.get())
                                                  .then()
@@ -8221,7 +8258,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .when()
                                                  .post(API + "/bill/BillLineController")
                                                  .then()
-                                                 .statusCode(409));
+                                                 .statusCode(409)
+                                                 .body("messageKey", endsWith(".checks.masterImmutable")));
         restAssuredExecutor.execute(() -> {
             Object amount = given().when()
                                    .get(API + "/bill/BillController/" + bill.get())
@@ -8589,16 +8627,16 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .then()
                                                  .statusCode(200)
                                                  .body("$", hasSize(1)));
-        // A parent id that is not a number is the caller's mistake (#8099): a 400 naming the parameter
-        // and the shape it must have, on the personal and the power list of the child alike - never a
-        // 500, and never the JDK's NumberFormatException text.
+        // A parent id that is not a number is the caller's mistake (#8099): a 400 about the parameter,
+        // the platform catalog's sentence with the parameter in `field` (#8856), on the personal and the
+        // power list of the child alike - never a 500, and never the JDK's NumberFormatException text.
         for (String list : List.of("/claim/ClaimLineMyController?Claim=abc", "/claim/ClaimLineController?Claim=abc")) {
             restAssuredExecutor.execute(() -> given().when()
                                                      .get(API + list)
                                                      .then()
                                                      .statusCode(400)
-                                                     .body("message", equalTo(
-                                                             "Invalid value for query parameter [Claim]: abc (expected a whole number)"))
+                                                     .body("message", equalTo("The value entered is not valid."))
+                                                     .body("field", equalTo("Claim"))
                                                      .body(not(containsString("For input string")))
                                                      .body(not(containsString("Exception"))));
         }
@@ -8701,7 +8739,9 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .post(API + "/pledge/PledgePaymentController")
                                                  .then()
                                                  .statusCode(400)
-                                                 .body(containsString("Pledge capacity exceeded")));
+                                                 .body("message", containsString("The Pledge capacity is exceeded"))
+                                                 .body("messageKey", endsWith(".checks.capacityExceeded"))
+                                                 .body("field", equalTo("Amount")));
         // ...and so does the SECOND: 1000 more is inside the other pledge's total but overdraws the fund,
         // which has 500 left. This is the request that used to return 200.
         restAssuredExecutor.execute(() -> given().contentType("application/json")
@@ -8714,7 +8754,9 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  // ...in the AUTHORED words (#7542): `message:` with its
                                                  // four figures spliced in where the author placed them.
                                                  .body(containsString("This fund has only 500.00 left of 1500.00"))
-                                                 .body(containsString("this allocation asks 1000")));
+                                                 .body(containsString("this allocation asks 1000"))
+                                                 .body("messageKey", endsWith(".checks.PledgePayment_rollupGuard_Fund_Budget"))
+                                                 .body("field", equalTo("Amount")));
         // What fits under both is still accepted, and the fund's own roll-up follows it.
         restAssuredExecutor.execute(() -> given().contentType("application/json")
                                                  .body("{\"Pledge\":" + secondPledge.get() + ",\"Fund\":" + fundId.get()
@@ -8915,8 +8957,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .get(API + "/partnerticket/PartnerTicketStampPartnerController?PartnerTicket=abc")
                                                  .then()
                                                  .statusCode(400)
-                                                 .body("message", equalTo(
-                                                         "Invalid value for query parameter [PartnerTicket]: abc (expected a whole number)"))
+                                                 .body("message", equalTo("The value entered is not valid."))
+                                                 .body("field", equalTo("PartnerTicket"))
                                                  .body(not(containsString("For input string"))));
         AtomicReference<Integer> partnerTicket = new AtomicReference<>();
         restAssuredExecutor.execute(() -> partnerTicket.set(given().when()
@@ -10052,10 +10094,14 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         try (Context context = Context.newBuilder("js")
                                       .option("engine.WarnInterpreterOnly", "false")
                                       .build()) {
-            context.eval("js", "var pages = {}; var window = this; var localStorage = { getItem: () => null };"
-                    + " var document = { addEventListener: (event, callback) => callback() };"
-                    + " var Alpine = { data: (name, factory) => { pages[name] = factory; } };" + " window.location = { hash: '" + hash
-                    + "', pathname: '/' };" + " var App = { services: {} }; var __posts = []; var __lists = 0;" + " App.services.api = {"
+            context.eval("js",
+                    "var pages = {}; var window = this; var localStorage = { getItem: () => null };"
+                            + " var document = { addEventListener: (event, callback) => callback() };"
+                            + " var Alpine = { data: (name, factory) => { pages[name] = factory; }, directive: () => {} };"
+                            + " window.location = { hash: '" + hash + "', pathname: '/' };");
+            // the shared runtime a generated index.html loads first: T() and App
+            context.eval("js", classpathResource("/META-INF/dirigible/application-core/shell/js/app.js"));
+            context.eval("js", "var __posts = []; var __lists = 0;" + " App.services.api = {"
                     + "   getAll: (url, options) => { if (options && options.baseUrl === '') return Promise.resolve(" + lookupRows
                     + "); __lists++; return Promise.resolve([]); },"
                     + "   post: (url, body) => { __posts.push(JSON.stringify(body.conditions)); return Promise.resolve([{ Id: 9 }]); } };");

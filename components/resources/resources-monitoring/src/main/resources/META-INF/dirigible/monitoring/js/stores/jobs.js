@@ -71,7 +71,8 @@ document.addEventListener('alpine:init', () => {
       } catch (e) {
         console.error('monitoring: could not ' + (enabled ? 'enable' : 'disable') + ' job ' + job.name, e);
         this.actionResult = { variant: 'negative',
-          text: (e && e.errorMessage) || T('monitoring:jobs.actionFailed', 'The action failed.') };
+          // the server's sentence for a refusal (400/409), else the page's own (#8856)
+          text: App.services.apiErrors.refusalMessageFor(e, T('monitoring:jobs.actionFailed', 'The action failed.')) };
       }
     },
 
@@ -116,7 +117,8 @@ document.addEventListener('alpine:init', () => {
       } catch (e) {
         console.error('monitoring: could not trigger job ' + name, e);
         this.actionResult = { variant: 'negative',
-          text: (e && e.errorMessage) || T('monitoring:jobs.actionFailed', 'The action failed.') };
+          // the server's sentence for a refusal (400/409), else the page's own (#8856)
+          text: App.services.apiErrors.refusalMessageFor(e, T('monitoring:jobs.actionFailed', 'The action failed.')) };
       } finally {
         this.triggering = false;
       }

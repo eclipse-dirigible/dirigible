@@ -43,7 +43,8 @@ class TenantRegistrationServiceTest {
 
     private final TenantService tenantService = mock(TenantService.class);
     private final TenantInitializationStatusCalculator statusCalculator = mock(TenantInitializationStatusCalculator.class);
-    private final TenantRegistrationService service = new TenantRegistrationService(tenantService, statusCalculator);
+    private final TenantRegistrationService service =
+            new TenantRegistrationService(tenantService, statusCalculator, new DefaultTenantGuard("default-tenant"));
 
     @BeforeEach
     void echoSavedTenant() {
@@ -165,6 +166,33 @@ class TenantRegistrationServiceTest {
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
         verify(tenantService, never()).save(any());
+    }
+
+    /**
+     * The default tenant is the application's own: a registration would rewrite its name, subdomain and
+     * location as though the provisioner owned it.
+     */
+    @Test
+    void theDefaultTenantIsNeverRegistered() {
+        when(tenantService.findById("default-tenant")).thenReturn(
+                Optional.of(tenant("default-tenant", "default", "default", TenantStatus.PROVISIONED)));
+
+        ResponseStatusException ex =
+                assertThrows(ResponseStatusException.class, () -> service.register("default-tenant", parameter("Renamed", "renamed")));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertEquals("The default tenant [default-tenant] can never be registered", ex.getReason());
+        verify(tenantService, never()).save(any());
+    }
+
+    @Test
+    void theDefaultTenantIsNeverHandedToAWritingOperation() {
+        ResponseStatusException ex =
+                assertThrows(ResponseStatusException.class, () -> service.requireProvisionedByCaller("default-tenant", "be activated"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertEquals("The default tenant [default-tenant] can never be activated", ex.getReason());
+        verify(tenantService, never()).findById(any());
     }
 
     /**

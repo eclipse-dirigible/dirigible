@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.ide.lsp.java.endpoint;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -23,6 +24,9 @@ import java.util.concurrent.CompletableFuture;
 
 import org.eclipse.dirigible.components.ide.lsp.java.process.JdtLsInstance;
 import org.eclipse.dirigible.components.ide.lsp.java.process.JdtLsManager;
+import org.eclipse.dirigible.components.ide.lsp.java.process.LanguageServerCapacityException;
+import org.eclipse.dirigible.components.ide.lsp.java.process.UnknownWorkspaceException;
+import org.eclipse.dirigible.components.workspace.domain.InvalidWorkspacePathException;
 import org.eclipse.dirigible.components.workspace.domain.Workspace;
 import org.eclipse.dirigible.components.ide.workspace.service.WorkspaceService;
 import org.eclipse.dirigible.repository.api.IRepository;
@@ -33,6 +37,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -133,6 +139,32 @@ class JavaLspQueryEndpointTest {
 
         assertThat(body).isEqualTo(SNAPSHOT);
         verifyNoInteractions(workspaceService);
+    }
+
+    @Test
+    void aWorkspaceNameThatIsNotASingleFolderIsAnswered400() throws Exception {
+        when(manager.getOrStart(USERNAME, "../escaped")).thenThrow(new InvalidWorkspacePathException("Workspace name [../escaped]"));
+
+        assertRefused(() -> endpoint.prepareCallHierarchy("{\"workspace\": \"../escaped\"}", PRINCIPAL), HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void aWorkspaceTheCallerDoesNotHaveIsAnswered404() throws Exception {
+        when(manager.getOrStart(USERNAME, "missing")).thenThrow(new UnknownWorkspaceException("missing"));
+
+        assertRefused(() -> endpoint.subtypes("{\"workspace\": \"missing\"}", PRINCIPAL), HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void noRoomForAnotherLanguageServerIsAnswered503() throws Exception {
+        when(manager.getOrStart(USERNAME, WORKSPACE)).thenThrow(new LanguageServerCapacityException("Not enough memory"));
+
+        assertRefused(() -> endpoint.supertypes(REQUEST, PRINCIPAL), HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
+    private static void assertRefused(Runnable request, HttpStatus status) {
+        assertThatThrownBy(request::run).isInstanceOf(ResponseStatusException.class)
+                                        .hasFieldOrPropertyWithValue("statusCode", status);
     }
 
     private void write(String path, String content) {

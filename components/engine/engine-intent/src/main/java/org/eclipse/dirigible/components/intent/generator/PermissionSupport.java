@@ -284,6 +284,37 @@ public final class PermissionSupport {
         }
 
         /**
+         * Everyone the generated controller of an entity lets read its rows: the entity's
+         * {@link #readGate(String, String, String) read gate}, then its
+         * {@link #writeGate(String, String, String) write gate}, since the controller admits either on a
+         * read. A surface that hands out the entity's rows on a user's request (a print, an export) demands
+         * this, so it never answers what the controller refuses.
+         *
+         * @param projectName the project the convention roles are prefixed with
+         * @param rolePerspective the entity's composition root (the entity itself when it is one)
+         * @param entity the entity's declared name
+         * @return the comma-separated roles, without repeats
+         */
+        public String readAccess(String projectName, String rolePerspective, String entity) {
+            Set<String> roles = new LinkedHashSet<>(List.of(readGate(projectName, rolePerspective, entity).split(",")));
+            roles.addAll(List.of(writeGate(projectName, rolePerspective, entity).split(",")));
+            return String.join(",", roles);
+        }
+
+        /**
+         * The read gate of a report as its generated controller checks it: the roles a {@code can:} token
+         * grants, else the convention {@code <project>.Report.<Report>ReadOnly} - see
+         * {@link #readGate(String, String)}.
+         *
+         * @param projectName the project the convention role is prefixed with
+         * @param report the report's declared name
+         * @return the comma-separated read roles
+         */
+        public String reportReadGate(String projectName, String report) {
+            return readGate(report, projectName + ".Report." + report + "ReadOnly");
+        }
+
+        /**
          * The roles the {@code additive} entries add to an entity's gate: those naming the resource its
          * gate is bound to and those naming the entity itself. The two are one resource unless the entity
          * is a composition child inheriting its root's gate - which then takes the root's additive roles

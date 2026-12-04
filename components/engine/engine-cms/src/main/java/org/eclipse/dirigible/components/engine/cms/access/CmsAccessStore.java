@@ -101,25 +101,8 @@ class CmsAccessStore {
         DirigibleDataSource dataSource = dataSourcesManager.getDefaultDataSource();
         try (Connection connection = dataSource.getConnection()) {
             ensureTableExists(connection);
-            if (exists(connection, grant)) {
-                return;
-            }
-            String sql = SqlFactory.getNative(connection)
-                                   .insert()
-                                   .into(TABLE_NAME)
-                                   .column(COLUMN_PATH)
-                                   .column(COLUMN_METHOD)
-                                   .column(COLUMN_ROLE)
-                                   .column(COLUMN_CREATED_BY)
-                                   .column(COLUMN_CREATED_AT)
-                                   .build();
-            try (PreparedStatement statement = connection.prepareStatement(sql)) {
-                statement.setString(1, grant.path());
-                statement.setString(2, grant.method());
-                statement.setString(3, grant.role());
-                statement.setString(4, user);
-                statement.setTimestamp(5, new Timestamp(System.currentTimeMillis()));
-                statement.executeUpdate();
+            if (!exists(connection, grant)) {
+                insert(connection, grant, user);
             }
         }
     }
@@ -134,19 +117,102 @@ class CmsAccessStore {
         DirigibleDataSource dataSource = dataSourcesManager.getDefaultDataSource();
         try (Connection connection = dataSource.getConnection()) {
             ensureTableExists(connection);
-            String sql = SqlFactory.getNative(connection)
-                                   .delete()
-                                   .from(TABLE_NAME)
-                                   .where(COLUMN_PATH + " = ?")
-                                   .where(COLUMN_METHOD + " = ?")
-                                   .where(COLUMN_ROLE + " = ?")
-                                   .build();
-            try (PreparedStatement statement = connection.prepareStatement(sql)) {
-                statement.setString(1, grant.path());
-                statement.setString(2, grant.method());
-                statement.setString(3, grant.role());
-                statement.executeUpdate();
-            }
+            delete(connection, grant);
+        }
+    }
+
+    /**
+     * Adds grants in one transaction, ignoring those already stored.
+     *
+     * @param grants the grants
+     * @param user who granted them
+     * @return the grants that were actually added - those a later {@link #removeAll} may take back
+     * @throws SQLException when the write fails; nothing is added then
+     */
+    List<CmsAccessGrant> addAll(List<CmsAccessGrant> grants, String user) throws SQLException {
+        DirigibleDataSource dataSource = dataSourcesManager.getDefaultDataSource();
+        try (Connection connection = dataSource.getConnection()) {
+            ensureTableExists(connection);
+            return inTransaction(connection, () -> {
+                List<CmsAccessGrant> added = new ArrayList<>();
+                for (CmsAccessGrant grant : grants) {
+                    if (!exists(connection, grant)) {
+                        insert(connection, grant, user);
+                        added.add(grant);
+                    }
+                }
+                return added;
+            });
+        }
+    }
+
+    /**
+     * Removes grants in one transaction.
+     *
+     * @param grants the grants
+     * @throws SQLException when the write fails; nothing is removed then
+     */
+    void removeAll(List<CmsAccessGrant> grants) throws SQLException {
+        DirigibleDataSource dataSource = dataSourcesManager.getDefaultDataSource();
+        try (Connection connection = dataSource.getConnection()) {
+            ensureTableExists(connection);
+            inTransaction(connection, () -> {
+                for (CmsAccessGrant grant : grants) {
+                    delete(connection, grant);
+                }
+                return null;
+            });
+        }
+    }
+
+    private static <T> T inTransaction(Connection connection, SqlWork<T> work) throws SQLException {
+        boolean autoCommit = connection.getAutoCommit();
+        connection.setAutoCommit(false);
+        try {
+            T result = work.run();
+            connection.commit();
+            return result;
+        } catch (SQLException | RuntimeException e) {
+            connection.rollback();
+            throw e;
+        } finally {
+            connection.setAutoCommit(autoCommit);
+        }
+    }
+
+    private void insert(Connection connection, CmsAccessGrant grant, String user) throws SQLException {
+        String sql = SqlFactory.getNative(connection)
+                               .insert()
+                               .into(TABLE_NAME)
+                               .column(COLUMN_PATH)
+                               .column(COLUMN_METHOD)
+                               .column(COLUMN_ROLE)
+                               .column(COLUMN_CREATED_BY)
+                               .column(COLUMN_CREATED_AT)
+                               .build();
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, grant.path());
+            statement.setString(2, grant.method());
+            statement.setString(3, grant.role());
+            statement.setString(4, user);
+            statement.setTimestamp(5, new Timestamp(System.currentTimeMillis()));
+            statement.executeUpdate();
+        }
+    }
+
+    private void delete(Connection connection, CmsAccessGrant grant) throws SQLException {
+        String sql = SqlFactory.getNative(connection)
+                               .delete()
+                               .from(TABLE_NAME)
+                               .where(COLUMN_PATH + " = ?")
+                               .where(COLUMN_METHOD + " = ?")
+                               .where(COLUMN_ROLE + " = ?")
+                               .build();
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, grant.path());
+            statement.setString(2, grant.method());
+            statement.setString(3, grant.role());
+            statement.executeUpdate();
         }
     }
 
@@ -195,5 +261,22 @@ class CmsAccessStore {
             }
             throw e;
         }
+    }
+
+    /**
+     * A unit of statements run inside {@link #inTransaction}.
+     *
+     * @param <T> the result type
+     */
+    @FunctionalInterface
+    private interface SqlWork<T> {
+
+        /**
+         * Runs the statements.
+         *
+         * @return the result
+         * @throws SQLException when a statement fails
+         */
+        T run() throws SQLException;
     }
 }

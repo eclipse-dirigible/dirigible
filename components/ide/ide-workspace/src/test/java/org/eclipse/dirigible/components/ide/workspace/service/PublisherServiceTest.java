@@ -132,6 +132,84 @@ class PublisherServiceTest {
         assertThat(repository.hasResource(REGISTRY + "/shop/shop/ConvJob.java")).isTrue();
     }
 
+    @Test
+    void unpublishingStarUnpublishesEveryProjectOfTheWorkspaceAndNoOther() {
+        write(WORKSPACE_LOCATION + "/shop/jobs/conv.job");
+        write(WORKSPACE_LOCATION + "/billing/billing.table");
+        publisher.publish(USER, WORKSPACE, "*", "");
+        // another workspace's project, or one installed by other means
+        write(REGISTRY + "/other/other.table");
+
+        publisher.unpublish(USER, WORKSPACE, "/*");
+
+        assertThat(repository.hasCollection(REGISTRY + "/shop")).isFalse();
+        assertThat(repository.hasCollection(REGISTRY + "/billing")).isFalse();
+        assertThat(repository.hasResource(REGISTRY + "/other/other.table")).isTrue();
+        verify(handler).afterUnpublish(REGISTRY + "/shop");
+        verify(handler).afterUnpublish(REGISTRY + "/billing");
+    }
+
+    @Test
+    void aPublishUnpublishesTheFilesAPublishBeforeTheRecordLeftInTheRegistry() {
+        // what a release before 15.5 left: the registry folder, and no record of what it copied
+        write(REGISTRY + "/shop/jobs/tick.job");
+        write(REGISTRY + "/shop/jobs/tick.js");
+        write(REGISTRY + "/shop/api/service.ts");
+        write(WORKSPACE_LOCATION + "/shop/api/service.ts");
+
+        publisher.publish(USER, WORKSPACE, "shop", "");
+
+        assertThat(repository.hasResource(REGISTRY + "/shop/jobs/tick.job")).isFalse();
+        assertThat(repository.hasResource(REGISTRY + "/shop/jobs/tick.js")).isFalse();
+        assertThat(repository.hasResource(REGISTRY + "/shop/api/service.ts")).isTrue();
+        verify(handler).afterUnpublish(REGISTRY + "/shop/jobs/tick.job");
+    }
+
+    @Test
+    void aPublishUnpublishesTheFilesARecordWrittenBeforeThisReleaseMisses() {
+        // 15.5 to 16.0 recorded what the workspace had at the first publish, not what an older one left
+        write(REGISTRY + "/shop/jobs/tick.job");
+        write(WORKSPACE_LOCATION + "/shop/project.json");
+        repository.createResource("/registry/.published/shop", "project.json".getBytes(StandardCharsets.UTF_8));
+
+        publisher.publish(USER, WORKSPACE, "shop", "");
+
+        assertThat(repository.hasResource(REGISTRY + "/shop/jobs/tick.job")).isFalse();
+    }
+
+    @Test
+    void aPublishWithoutARecordKeepsWhatThePlatformWroteIntoTheRegistry() {
+        write(REGISTRY + "/shop/api/service.ts");
+        write(REGISTRY + "/shop/api/service.js");
+        write(REGISTRY + "/shop/docs/guide.md");
+        write(REGISTRY + "/shop/docs/guide.html");
+        write(REGISTRY + "/shop/node_modules/lib/index.js");
+        write(REGISTRY + "/publisher-shipped/shipped.txt");
+        write(WORKSPACE_LOCATION + "/shop/api/service.ts");
+        write(WORKSPACE_LOCATION + "/shop/docs/guide.md");
+        write(WORKSPACE_LOCATION + "/publisher-shipped/project.json");
+
+        publisher.publish(USER, WORKSPACE, "*", "");
+
+        assertThat(repository.hasResource(REGISTRY + "/shop/api/service.js")).isTrue();
+        assertThat(repository.hasResource(REGISTRY + "/shop/docs/guide.html")).isTrue();
+        assertThat(repository.hasResource(REGISTRY + "/shop/node_modules/lib/index.js")).isTrue();
+        assertThat(repository.hasResource(REGISTRY + "/publisher-shipped/shipped.txt")).isTrue();
+        verify(handler, never()).afterUnpublish(anyString());
+    }
+
+    @Test
+    void aPublishWithoutARecordKeepsTheWorkingDirectoryOfANativeApp() {
+        write(REGISTRY + "/shop/app.nativeapp");
+        write(REGISTRY + "/shop/data/orders.db");
+        write(WORKSPACE_LOCATION + "/shop/app.nativeapp");
+
+        publisher.publish(USER, WORKSPACE, "shop", "");
+
+        assertThat(repository.hasResource(REGISTRY + "/shop/data/orders.db")).isTrue();
+        verify(handler, never()).afterUnpublish(anyString());
+    }
+
     private void write(String location) {
         repository.createResource(location, location.getBytes(StandardCharsets.UTF_8));
     }

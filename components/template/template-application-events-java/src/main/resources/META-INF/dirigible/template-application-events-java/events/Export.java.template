@@ -100,7 +100,7 @@ public class ${className}Export {
 #end
         ${ledger}Entity run;
         try {
-            run = run(parameters);
+            run = run(parameters#if($hasWithheld), true#end);
         } catch (IllegalArgumentException ex) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ex.getMessage(), ex);
         } catch (IllegalStateException ex) {
@@ -128,7 +128,34 @@ public class ${className}Export {
      *         recorded FAILED
      */
     public ${ledger}Entity run(Map<String, ?> parameters) {
+#if($hasWithheld)
+        return run(parameters, false);
+    }
+
+    /**
+     * The run, for the signed-in caller of the download or for code. For the caller, a field reading a
+     * property withheld from them (its entity's isWithheldFromCaller, the rule its controller applies)
+     * is written empty, in its place; code - a job, a custom class - is not a caller and gets every
+     * value.
+     */
+    private ${ledger}Entity run(Map<String, ?> parameters, boolean forCaller) {
+#end
         Map<String, Object> arguments = arguments(parameters);
+#foreach($guard in $withheldGuards)
+        boolean ${guard.local} = forCaller && ${guard.entityClass}.isWithheldFromCaller("${guard.propertyJavaLiteral}");
+#end
+#if($hasWithheld)
+        List<String> withheld = new java.util.ArrayList<>();
+#foreach($guard in $withheldGuards)
+        if (${guard.local}) {
+            withheld.add("${guard.labelJavaLiteral}");
+        }
+#end
+        if (!withheld.isEmpty()) {
+            LOG.info("Export ${nameJavaLiteral}: {} written empty for [{}], from whom the value is withheld", withheld,
+                    org.eclipse.dirigible.sdk.security.User.getName());
+        }
+#end
 #if($reportSource)
         Map<String, Object> filter = filter(arguments);
 #else
@@ -184,7 +211,7 @@ public class ${className}Export {
 #end
             ExportFile file = ${fileFactory};
 #foreach($record in $headerRecords)
-            file.record("${record.elementJavaLiteral}", ${record.constant}#foreach($field in $record.fields), ${field.valueExpression}#end);
+            file.record("${record.elementJavaLiteral}", ${record.constant}#foreach($field in $record.fields), #if($field.withheldCondition)(${field.withheldCondition} ? ExportFile.WITHHELD : ${field.valueExpression})#else${field.valueExpression}#end#end);
 #end
 #if($reportSource)
             for (Map<String, Object> row : rows) {
@@ -196,11 +223,11 @@ public class ${className}Export {
                         : ${load.local}Cache.computeIfAbsent(row.${load.fkProperty}, key -> new gen.${load.javaGenFolder}.data.${load.javaTargetPerspective}.${load.targetEntity}Repository().findById(key));
 #end
 #foreach($record in $lineRecords)
-                file.record("${record.elementJavaLiteral}", ${record.constant}#foreach($field in $record.fields), ${field.valueExpression}#end);
+                file.record("${record.elementJavaLiteral}", ${record.constant}#foreach($field in $record.fields), #if($field.withheldCondition)(${field.withheldCondition} ? ExportFile.WITHHELD : ${field.valueExpression})#else${field.valueExpression}#end#end);
 #end
             }
 #foreach($record in $trailerRecords)
-            file.record("${record.elementJavaLiteral}", ${record.constant}#foreach($field in $record.fields), ${field.valueExpression}#end);
+            file.record("${record.elementJavaLiteral}", ${record.constant}#foreach($field in $record.fields), #if($field.withheldCondition)(${field.withheldCondition} ? ExportFile.WITHHELD : ${field.valueExpression})#else${field.valueExpression}#end#end);
 #end
             byte[] content = file.content();
             Attachments.Attachment stored = Attachments.store("${ledger}", ${fileNameExpression}, file.getContentType(), content);

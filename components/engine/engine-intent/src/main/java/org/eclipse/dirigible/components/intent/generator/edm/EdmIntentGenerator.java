@@ -38,6 +38,7 @@ import org.eclipse.dirigible.components.intent.generator.CaptureSupport;
 import org.eclipse.dirigible.components.intent.generator.capture.CaptureIntentGenerator;
 import org.eclipse.dirigible.components.intent.generator.ImportSupport;
 import org.eclipse.dirigible.components.intent.generator.IntentEntities;
+import org.eclipse.dirigible.components.intent.generator.DashboardPlacement;
 import org.eclipse.dirigible.components.intent.generator.IntentGenerationContext;
 import org.eclipse.dirigible.components.intent.generator.ReportItemsSupport;
 import org.eclipse.dirigible.components.intent.generator.CheckMessageParams;
@@ -86,6 +87,7 @@ import org.eclipse.dirigible.components.intent.model.PostIntent;
 import org.eclipse.dirigible.components.intent.model.PostingIntent;
 import org.eclipse.dirigible.components.intent.model.RelatedIntent;
 import org.eclipse.dirigible.components.intent.model.RelationIntent;
+import org.eclipse.dirigible.components.intent.model.ReversalRefusalIntent;
 import org.eclipse.dirigible.components.intent.model.ShareIntent;
 import org.eclipse.dirigible.components.intent.model.RollupIntent;
 import org.eclipse.dirigible.components.intent.model.SettlementIntent;
@@ -166,6 +168,10 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     @Override
     public void generate(IntentGenerationContext context) {
         IntentModel model = context.getModel();
+        // Before the entities guard: an intent of nothing but custom widgets has no model to write, and
+        // its widgets still owe the author the word that they are not shown.
+        DashboardPlacement.advisories(model)
+                          .forEach(context::addAdvisory);
         if (model.getEntities()
                  .isEmpty()) {
             return;
@@ -413,6 +419,12 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                     if (slotResource != null) {
                         entityMap.put("slotResourceProperty", IntentNaming.pascalCase(slotResource.getName()));
                     }
+                    // What a booked slot reads as (#8936) - the picker labelled every booking
+                    // "<Entity> #<id>". A to-one's FK is resolved to its referenced label by the page.
+                    String slotTitle = slotTitle(entity, slotsCfg, slotResource);
+                    if (slotTitle != null) {
+                        entityMap.put("slotTitleProperty", IntentNaming.pascalCase(slotTitle));
+                    }
                     entityMap.put("slotOpen", notBlank(slotsCfg.getOpen()) ? slotsCfg.getOpen()
                                                                                      .trim()
                             : "08:00");
@@ -650,6 +662,15 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                     continue;
                 }
                 Map<String, Object> property = propertyMap(name, field);
+                // The identity is stored in its LoginIdentity canonical form - trimmed and lower-cased -
+                // by the repository's normalize, the one writer of every write path, so the login,
+                // brought to the same form, is matched exactly, and a plain unique key refuses the
+                // same address typed in another case.
+                if (field.getName()
+                         .equals(entity.getIdentity())) {
+                    property.put("normalizeTrim", "true");
+                    property.put("normalizeCase", "lower");
+                }
                 // A roll-up target is derived whether or not the author wrote readOnly (#8442): the flag
                 // is what keeps it out of a REST create and preserves it on a full-row update, while the
                 // roll-up handler writes it through the targeted updateDerived.
@@ -918,13 +939,16 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                     addGroupingKey(groupingKeys, seenGroupingKeys, rollup.getVia());
                 }
             }
-            // A settlement matches invoices by columns of the PAYMENT row (its Customer, its Company),
-            // so a correction that moves one of them re-targets the whole allocation - the settlement's
-            // rekey handler releases and re-allocates from the store. Without these keys the DAO never
-            // notices the move and the junction rows keep paying the OLD counterparty's invoices.
+            // A settlement pairs a payment and an invoice by their match columns (Customer, Company), so a
+            // correction that moves one of them on EITHER side re-targets the allocation - that side's
+            // rekey handler releases and re-settles from the store. Without these keys the DAO never
+            // notices the move and the junction rows keep paying the OLD counterparty's invoices
+            // (payment side #6864, invoice side #8964).
             for (SettlementIntent settlement : model.getSettlements()) {
-                if (entity.getName()
-                          .equals(settlement.getPayment())
+                if ((entity.getName()
+                           .equals(settlement.getPayment())
+                        || entity.getName()
+                                 .equals(settlement.getInvoice()))
                         && settlement.getMatch() != null) {
                     for (String matchColumn : settlement.getMatch()) {
                         addGroupingKey(groupingKeys, seenGroupingKeys, matchColumn);
@@ -1113,7 +1137,10 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     /**
      * The authored {@code items: refuse:} sentences of the create-froms, by the key the generated run
      * resolves them under ({@link IntentNaming#generateItemsRefusedKey}) - only for a rule that
-     * refuses, the same condition {@code GlueIntentGenerator} emits the sentence on.
+     * refuses, the same condition {@code GlueIntentGenerator} emits the sentence on - and the authored
+     * {@code refuse:} sentences of the reversals, under
+     * {@link IntentNaming#generateReversalRefusedKey}, and the authored {@code whenMessage:} of a
+     * source guard, under {@link IntentNaming#generateWhenRefusedKey} (#8775).
      */
     private static Map<String, String> buildGenerateRefusals(IntentModel model) {
         Map<String, String> refusals = new LinkedHashMap<>();
@@ -1123,6 +1150,23 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                                                          .isBlank()
                     && items != null && items.hasWhere() && items.hasRefuse()) {
                 refusals.put(IntentNaming.generateItemsRefusedKey(generates.getName()), items.getRefuse());
+            }
+            // The authored refusal of the guard on the source's own values (#8775, the when: of #7992).
+            if (generates.getName() != null && !generates.getName()
+                                                         .isBlank()
+                    && generates.hasWhen() && generates.hasButton()) {
+                refusals.put(IntentNaming.generateWhenRefusedKey(generates.getName()), generates.getWhenMessage());
+            }
+            // A reversal's authored refusals (#8775), each under its position in the refuse: list.
+            if (generates.getName() != null && !generates.getName()
+                                                         .isBlank()
+                    && generates.getReversal() != null) {
+                List<ReversalRefusalIntent> refuse = generates.getReversal()
+                                                              .getRefuse();
+                for (int index = 0; index < refuse.size(); index++) {
+                    refusals.put(IntentNaming.generateReversalRefusedKey(generates.getName(), index), refuse.get(index)
+                                                                                                            .getMessage());
+                }
             }
         }
         return refusals;
@@ -1471,6 +1515,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                                               .replace(".", "")
                                               .replace(":", ""));
             entry.put("icon", notBlank(widget.getIcon()) ? widget.getIcon() : "gauge");
+            DashboardPlacement.put(entry, widget.getOrder(), widget.getSize(), widget.getSection());
             if (notBlank(widget.getDescription())) {
                 entry.put("description", widget.getDescription());
             }
@@ -3403,9 +3448,25 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             if ("duplicate".equals(check.getKind())) {
                 // Another record already carrying the same values (#7466) - a warning, never a
                 // refusal: that is `unique:`. Each field is an own field or a to-one (compared by FK).
+                // With a status gate it is the refusal of the move into that status while another row
+                // with the same values holds one of `among` (#7750) - the repository's, like every
+                // other gated check.
                 if (check.getFields() == null || check.getFields()
                                                       .isEmpty()) {
                     continue; // the parser already reported it
+                }
+                if (check.getStatus() != null) {
+                    RelationIntent gate = entityStatusRelation(entity);
+                    if (gate == null || check.getAmong() == null || check.getAmong()
+                                                                         .isEmpty()) {
+                        continue; // the parser already reported it
+                    }
+                    checkMap.put("status", String.valueOf(check.getStatus()));
+                    checkMap.put("statusProperty", IntentNaming.pascalCase(gate.getName()));
+                    checkMap.put("among", check.getAmong()
+                                               .stream()
+                                               .map(String::valueOf)
+                                               .toList());
                 }
                 checkMap.put("fields", check.getFields()
                                             .stream()
@@ -4823,6 +4884,41 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         List<String> relations = check.getRelations();
         return "The " + IntentNaming.humanize(relations.get(0)) + " and the " + IntentNaming.humanize(relations.get(1))
                 + " must have the same " + IntentNaming.humanize(check.getOnProperty());
+    }
+
+    /**
+     * The authored name of what a booked slot reads as (#8936): {@code slots.title} - a field or a
+     * to-one, as declared - and, when that is unset, the entity's one required to-one relation other
+     * than the {@code resource} (an appointment's customer). Null when there is no such single choice:
+     * the picker then keeps its "&lt;Entity&gt; #&lt;id&gt;" label.
+     */
+    private static String slotTitle(EntityIntent entity, SlotsIntent slots, RelationIntent resource) {
+        if (notBlank(slots.getTitle())) {
+            String title = slots.getTitle()
+                                .trim();
+            RelationIntent relation = CheckSupport.toOne(entity, title);
+            if (relation != null) {
+                return relation.getName();
+            }
+            for (FieldIntent field : entity.getFields()) {
+                if (title.equalsIgnoreCase(field.getName())) {
+                    return field.getName();
+                }
+            }
+            return title;
+        }
+        String candidate = null;
+        for (RelationIntent relation : entity.getRelations()) {
+            if (relation == resource || !relation.isRequired() || relation.getName() == null
+                    || CheckSupport.toOne(entity, relation.getName()) != relation) {
+                continue;
+            }
+            if (candidate != null) {
+                return null;
+            }
+            candidate = relation.getName();
+        }
+        return candidate;
     }
 
     /** The entity's to-one relation with the given authored name, or null when there is none. */

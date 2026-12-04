@@ -274,23 +274,15 @@ angular.module('WorkspaceService', []).provider('WorkspaceService', function Wor
             return $http.post(url, {});
         }.bind(this);
 
-        // TODO: Check if this API works
-        // const linkProject = function (workspace, projectName, path) {
-        //     const url = UriBuilder().path(this.workspaceManagerServiceUrl.split('/')).path(workspace).path('linkProject').build();
-        //     return $http.post(url, {
-        //         sources: Array.isArray(projectName) ? projectName : [projectName],
-        //         target: path
-        //     });
-        // }.bind(this);
-
         /**
          * Deletes a project inside a workspace.
          * @param {string} workspace - Workspace name.
          * @param {string} projectName - Project name.
+         * @param {boolean} [unpublish] - Whether to unpublish it too; the server refuses to delete a published project without it.
          */
-        const deleteProject = function (workspace, projectName) {
+        const deleteProject = function (workspace, projectName, unpublish) {
             const url = UriBuilder().path(this.workspacesServiceUrl.split('/')).path(workspace).path(projectName).build();
-            return $http.delete(url, { headers: { 'Dirigible-Editor': 'Workspace' } });
+            return $http.delete(url, { params: { unpublish: unpublish }, headers: { 'Dirigible-Editor': 'Workspace' } });
         }.bind(this);
 
         /**
@@ -333,7 +325,6 @@ angular.module('WorkspaceService', []).provider('WorkspaceService', function Wor
             createWorkspace: createWorkspace,
             deleteWorkspace: deleteWorkspace,
             createProject: createProject,
-            // linkProject: linkProject,
             deleteProject: deleteProject,
             search: search,
             getFullURL: getFullURL,

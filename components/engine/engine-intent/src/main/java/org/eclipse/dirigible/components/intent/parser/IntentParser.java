@@ -412,6 +412,7 @@ public final class IntentParser {
             return new IntentModel();
         }
         rejectRemovedNumberKeys(tree);
+        rejectRemovedReportDashboard(tree);
         rejectEmptyVisibleTo(tree);
         rejectLifecycleOn(tree);
         rejectCheckOn(tree);
@@ -1260,6 +1261,15 @@ public final class IntentParser {
                 if (slotsCfg.getResource() != null && CheckSupport.toOne(entity, slotsCfg.getResource()) == null) {
                     issues.add(
                             "entity [" + name + "] slots.resource [" + slotsCfg.getResource() + "] is not a manyToOne/oneToOne relation");
+                }
+                // What a booked slot reads as (#8936): a field's value, or a to-one's referenced label.
+                String slotTitle = slotsCfg.getTitle() == null ? ""
+                        : slotsCfg.getTitle()
+                                  .trim();
+                if (!slotTitle.isEmpty() && !fieldNames.contains(slotTitle.toLowerCase())
+                        && CheckSupport.toOne(entity, slotTitle) == null) {
+                    issues.add(
+                            "entity [" + name + "] slots.title [" + slotTitle + "] is not a declared field or manyToOne/oneToOne relation");
                 }
                 continue;
             }
@@ -5889,6 +5899,7 @@ public final class IntentParser {
                 Set<String> checkIds = new java.util.HashSet<>();
                 for (CheckIntent check : entity.getChecks()) {
                     validateCheck(entity, check, byName, model.getEntities(), model.getAggregates(), usesAliases, issues);
+                    validateSeverity(entity, check, model.getGenerates(), issues);
                     String checkSubject =
                             "entity [" + entity.getName() + "] check [" + (check.getKind() == null ? "?" : check.getKind()) + "]";
                     validateCheckId(checkSubject, check, checkIds, issues);
@@ -6707,7 +6718,8 @@ public final class IntentParser {
     /**
      * {@code identity: <field>} names the field of this entity matched against the logged-in username
      * (the personal-surface mapping). It must be an own string field - the natural shape is a unique
-     * e-mail/username column.
+     * e-mail/username column - and is stored trimmed and lower-cased, so its {@code normalize:} may not
+     * fold to upper case or strip characters.
      */
     private static void validateIdentity(EntityIntent entity, List<String> issues) {
         String subject = "entity [" + entity.getName() + "] identity [" + entity.getIdentity() + "]";
@@ -6730,6 +6742,11 @@ public final class IntentParser {
                        .toLowerCase(Locale.ROOT);
         if (!"string".equals(type) && !"text".equals(type)) {
             issues.add(subject + " must be a string field (it is matched against the login username), got [" + field.getType() + "]");
+        }
+        // The identity is stored trimmed and lower-cased, the form the login is compared in; a
+        // transform that leaves another form would store a value no login can match.
+        if ("upper".equals(field.normalizeCase()) || field.normalizeStrip() != null) {
+            issues.add(subject + " is stored trimmed and lower-cased to match the login - its normalize may not list upper or strip");
         }
     }
 
@@ -7830,7 +7847,6 @@ public final class IntentParser {
             Set<String> usesAliases, List<String> issues) {
         String subject = "entity [" + entity.getName() + "] check [" + (check.getKind() == null ? "?" : check.getKind()) + "]";
         String kind = check.getKind();
-        validateSeverity(check, subject, issues);
         validateVerbs(check, subject, issues);
         // A message may name the record's values (#8665): each {field} / {Relation.field} must resolve.
         for (String placeholder : CheckMessageParams.placeholders(check.getMessage())) {
@@ -7842,6 +7858,9 @@ public final class IntentParser {
         if ("duplicate".equals(kind)) {
             validateDuplicateCheck(entity, check, subject, issues);
             return;
+        }
+        if (check.getAmong() != null) {
+            issues.add(subject + " carries `among` - only a duplicate check with a `status` gate counts the statuses of other rows");
         }
         if ("itemsCompare".equals(kind)) {
             validateItemsCompareCheck(entity, check, entities, subject, issues);
@@ -8013,11 +8032,17 @@ public final class IntentParser {
     /**
      * {@code severity:} (#7466) is {@code error} (the default, a refusal) or {@code warn} (the soft
      * tier: the person writing is told and confirms). A warning is asked of a PERSON, so it lives where
-     * a person writes - the generated controllers - which is why only the ungated row-level kinds take
-     * it: a gated check fires inside a workflow transition, where there is nobody to answer a prompt,
-     * and a guard already has its own soft outcomes ({@code task}, {@code reject}).
+     * a person writes - the generated controllers - which is why only the row-level kinds take it: a
+     * gated check fires inside a workflow transition, where there is nobody to answer a prompt, and a
+     * guard already has its own soft outcomes ({@code task}, {@code reject}).
+     *
+     * <p>
+     * The one gated warning (#9050) is the one whose status a create-from BUTTON writes: a
+     * {@code generates:} action of this model, from this entity, whose {@code sourceStatus} is the
+     * gate. A person clicks that button, so its endpoint asks the question before it creates anything.
      */
-    private static void validateSeverity(CheckIntent check, String subject, List<String> issues) {
+    private static void validateSeverity(EntityIntent entity, CheckIntent check, List<GeneratesIntent> generates, List<String> issues) {
+        String subject = "entity [" + entity.getName() + "] check [" + (check.getKind() == null ? "?" : check.getKind()) + "]";
         String severity = check.getSeverity();
         if (severity == null) {
             return;
@@ -8027,10 +8052,20 @@ public final class IntentParser {
             return;
         }
         String kind = check.getKind();
+        if ("duplicate".equals(kind) && check.getStatus() != null) {
+            // The gated duplicate (#7750) is a refusal at a transition, where nobody can confirm a warning.
+            if ("warn".equals(severity)) {
+                issues.add(subject + " carries both `severity: warn` and a `status` gate - a gated duplicate refuses the move into"
+                        + " that status, where there is nobody to confirm a warning; drop the gate or the severity");
+            }
+            return;
+        }
         if ("duplicate".equals(kind) || "itemsCompare".equals(kind)) {
             if ("error".equals(severity)) {
                 issues.add(subject + " exists only as a warning and cannot carry `severity: error` - "
-                        + ("duplicate".equals(kind) ? "a hard refusal of a second record with the same values is `unique:`"
+                        + ("duplicate".equals(kind)
+                                ? "a hard refusal of a second record with the same values is `unique:`, and a refusal at a"
+                                        + " transition is a duplicate with a `status` gate and `among`"
                                 : "a hard per-line rule is a `compare` check on the items entity"));
             }
             return;
@@ -8040,9 +8075,44 @@ public final class IntentParser {
                 issues.add(subject + " cannot carry `severity: warn` - only the row-level kinds compare, requiredWhen, forbidWhen,"
                         + " exactlyOne and agree (and duplicate, itemsCompare) are warnings a person can confirm");
             } else if (check.getStatus() != null) {
-                issues.add(subject + " carries both `severity: warn` and a `status` gate - a gated check runs inside the workflow"
-                        + " transition, where there is nobody to confirm a warning; drop the gate or the severity");
+                validateGatedWarning(entity, check, generates, subject, issues);
             }
+        }
+    }
+
+    /** The kinds a gated warning (#9050) may be: the ones read off the record alone, and gateable. */
+    private static final Set<String> GATED_WARNABLE_KINDS = Set.of("compare", "requiredWhen", "forbidWhen");
+
+    /**
+     * A {@code severity: warn} check carrying a {@code status} gate (#9050) is asked on the click of
+     * the create-from button that moves the record into that status, so one must exist: a
+     * {@code generates:} entry of this model with this entity as its {@code from}, the gate as its
+     * {@code sourceStatus}, and a button. Any other writer of the status - a transition, a process
+     * step, an event-driven create-from - has nobody to ask.
+     */
+    private static void validateGatedWarning(EntityIntent entity, CheckIntent check, List<GeneratesIntent> generates, String subject,
+            List<String> issues) {
+        if (!GATED_WARNABLE_KINDS.contains(check.getKind())) {
+            issues.add(subject + " carries both `severity: warn` and a `status` gate - only compare, requiredWhen and forbidWhen are"
+                    + " warnings a create-from button can ask at the status it writes; drop the gate or the severity");
+            return;
+        }
+        if (ResolvePathSupport.isPath(check.getThan())) {
+            issues.add(subject + " carries `severity: warn` and compares with [" + check.getThan() + "], a value of another record -"
+                    + " a warning compares the record's own fields or a literal; drop the severity");
+            return;
+        }
+        boolean asked = generates != null && generates.stream()
+                                                      .anyMatch(g -> !g.isCrossModelSource() && entity.getName()
+                                                                                                      .equals(g.getFrom())
+                                                              && check.getStatus()
+                                                                      .equals(g.getSourceStatus())
+                                                              && g.hasButton());
+        if (!asked) {
+            issues.add(subject + " carries both `severity: warn` and a `status` gate no create-from button writes - a gated warning"
+                    + " is asked on the click of a `generates:` action from [" + entity.getName() + "] whose `sourceStatus` is ["
+                    + check.getStatus() + "]; anywhere else a gated check runs inside the workflow transition, where there is nobody"
+                    + " to confirm a warning; drop the gate or the severity");
         }
     }
 
@@ -8051,6 +8121,14 @@ public final class IntentParser {
      * {@code fields} - the rule for which a hard {@code unique:} is wrong because two legitimate
      * records may share them (two companies with the same registered name under different registration
      * numbers). Each field is the entity's own field or to-one relation.
+     *
+     * <p>
+     * With a {@code status} gate it is the hard twin (#7750): the move into that status is refused
+     * while another row with the same values holds one of {@code among} - two draft bills with one
+     * supplier invoice number may coexist, the second may not be approved. {@code among} is required
+     * with the gate rather than defaulted: every default reads a status nobody named (a cancelled bill
+     * refusing the approval of its replacement, or a paid one not refusing it), and the refusal is
+     * hard.
      */
     private static void validateDuplicateCheck(EntityIntent entity, CheckIntent check, String subject, List<String> issues) {
         if (check.getFields() == null || check.getFields()
@@ -8059,7 +8137,21 @@ public final class IntentParser {
             return;
         }
         if (check.getStatus() != null) {
-            issues.add(subject + " is row-level and cannot carry a `status` gate - it is asked of the person saving the record");
+            if (entityStatusRelationOf(entity) == null) {
+                issues.add(subject + " with a `status` gate requires a `function: EntityStatus` relation on [" + entity.getName()
+                        + "] to read the gate from");
+            }
+            if (check.getAmong() == null || check.getAmong()
+                                                 .isEmpty()) {
+                issues.add(subject + " with a `status` gate requires `among`: the statuses another [" + entity.getName()
+                        + "] must hold to refuse the move (e.g. [APPROVED, PAID]) - a row in any other status is not a duplicate");
+            } else if (check.getAmong()
+                            .contains(null)) {
+                issues.add(subject + " has an empty entry in `among`");
+            }
+        } else if (check.getAmong() != null) {
+            issues.add(subject + " carries `among` without a `status` gate - `among` names the statuses that refuse the move into the"
+                    + " gate; an ungated duplicate is a warning about every other record");
         }
         for (String field : check.getFields()) {
             if (field == null || !hasPropertyIgnoreCase(entity, field)) {
@@ -9318,6 +9410,28 @@ public final class IntentParser {
                                 + " in the Document Numbering settings");
                     }
                 }
+            }
+        }
+        if (!issues.isEmpty()) {
+            throw new IntentValidationException(issues);
+        }
+    }
+
+    /**
+     * A report's {@code dashboard:} flag is retired (#8916): a report reaches the dashboard only
+     * through its {@code widget:}, and only with a {@code section:} on it, so there is nothing left for
+     * the flag to say. It is named here, on the raw tree, rather than left to the generic unknown-key
+     * message, so the author is told what replaces it.
+     */
+    private static void rejectRemovedReportDashboard(Object tree) {
+        if (!(tree instanceof Map<?, ?> root) || !(root.get("reports") instanceof List<?> reports)) {
+            return;
+        }
+        List<String> issues = new ArrayList<>();
+        for (Object reportNode : reports) {
+            if (reportNode instanceof Map<?, ?> report && report.containsKey("dashboard")) {
+                issues.add("report [" + report.get("name") + "] declares `dashboard` - removed in #8916: a report reaches the dashboard"
+                        + " only through `widget:` with a `section:`; delete the key");
             }
         }
         if (!issues.isEmpty()) {
@@ -13009,6 +13123,15 @@ public final class IntentParser {
                     + itemSource.getName() + "] to the target [" + g.getTo() + "]" + (crossModel ? " (model [" + g.getUses() + "])" : "")
                     + " - each consumed row is marked with the document it became a line of");
         }
+        // A row stays consumed only while a line carries it (#8977), and a line names the row it carries
+        // through the items map's copy of the row's key - as the header names its source.
+        if (!g.getItems()
+              .getMap()
+              .containsValue(seedIdField(itemSource))) {
+            issues.add("generates [" + g.getName() + "] items backLink [" + backLink + "] needs the items map to copy the ["
+                    + itemSource.getName() + "]'s [" + seedIdField(itemSource) + "] onto the line (e.g. `map: { " + itemSource.getName()
+                    + ": " + seedIdField(itemSource) + " }`) - deleting a line frees the row it carried through that reference");
+        }
     }
 
     /**
@@ -16338,7 +16461,7 @@ public final class IntentParser {
 
     /** Chart types a report page can render (Chart.js). */
     private static final Set<String> REPORT_CHART_KINDS = Set.of("bar", "line", "pie", "doughnut", "polarArea", "radar");
-    private static final Set<String> WIDGET_KINDS = Set.of("count", "value", "list");
+    private static final Set<String> WIDGET_KINDS = Set.of("count", "value", "list", "chart");
     private static final Set<String> CUSTOM_WIDGET_KINDS = Set.of("kpi", "page");
 
     /**
@@ -16372,15 +16495,36 @@ public final class IntentParser {
             } else if (url.contains("://") || url.startsWith("//")) {
                 issues.add(prefix + " url must be a same-origin path (no scheme/host): [" + url + "]");
             }
+            validateWidgetPlacement(prefix, "page".equals(kind), widget.getSize(), widget.getSection(), issues);
         }
     }
 
     /**
-     * A report {@code widget:} block turns the report into a dashboard KPI tile. {@code kind: count}
+     * The placement keys a dashboard tile carries, on a report {@code widget:} and on a custom
+     * {@code widgets:} entry alike: {@code size} is one of {@link WidgetIntent#SIZES}, {@code section}
+     * a non-blank name. A blank {@code section} is refused because it would read as "no section" and
+     * silently keep the tile off the dashboard.
+     */
+    private static void validateWidgetPlacement(String prefix, boolean sizable, String size, String section, List<String> issues) {
+        if (size != null && !sizable) {
+            issues.add(
+                    prefix + " declares `size`, which applies to list, chart and page widgets - a number tile fills its share of the row");
+        }
+        if (size != null && !WidgetIntent.SIZES.contains(size.trim())) {
+            issues.add(prefix + " has unknown size [" + size + "] - expected one of " + new java.util.TreeSet<>(WidgetIntent.SIZES));
+        }
+        if (section != null && section.isBlank()) {
+            issues.add(prefix + " has a blank section - name the dashboard section it belongs to, or drop the key");
+        }
+    }
+
+    /**
+     * A report {@code widget:} block turns the report into a dashboard tile. {@code kind: count}
      * (default) shows the report's record count - the {@code count(*)} measure summed over the rows
      * when the report aggregates, which it must then declare; {@code kind: value} shows one aggregate
      * cell - {@code value} names a declared measure and {@code at} pins declared dimensions to a token
-     * ({@code now}) or a literal; {@code kind: list} shows the report's first {@code limit} rows.
+     * ({@code now}) or a literal; {@code kind: list} shows the report's first {@code limit} rows;
+     * {@code kind: chart} shows the report's chart, so the report must declare {@code chart:}.
      * Alias/type resolution happens in the report generator (same leniency as report filters).
      */
     private static void validateReportWidget(ReportIntent report, List<String> issues) {
@@ -16392,6 +16536,17 @@ public final class IntentParser {
         if (!WIDGET_KINDS.contains(kind)) {
             issues.add(prefix + " has unknown kind [" + widget.getKind() + "] - expected one of " + WIDGET_KINDS);
             return;
+        }
+        validateWidgetPlacement(prefix, !"count".equals(kind) && !"value".equals(kind), widget.getSize(), widget.getSection(), issues);
+        if ("chart".equals(kind)) {
+            if (report.getChart() == null || report.getChart()
+                                                   .isBlank()) {
+                issues.add(prefix + " of kind [chart] needs the report to declare `chart:` - there is no chart to show");
+            }
+            if (!widget.getAt()
+                       .isEmpty()) {
+                issues.add(prefix + " of kind [chart] must not declare `at` - it applies to kind [value] only");
+            }
         }
         if ("value".equals(kind)) {
             if (widget.getValue() == null || widget.getValue()
@@ -16439,7 +16594,9 @@ public final class IntentParser {
         // whose default is custom - would leave the tile's value to whatever an empty input means, so
         // the tile must say what it runs with. Runs after the period expansion, so the period's
         // from/to pair is among the parameters here.
-        for (ReportParameterIntent parameter : report.getParameters()) {
+        // A chart tile embeds the report's own page, which shows its parameter inputs and runs the
+        // report itself, so it has no such constraint.
+        for (ReportParameterIntent parameter : "chart".equals(kind) ? List.<ReportParameterIntent>of() : report.getParameters()) {
             if (parameter.getName() != null && (parameter.getInitial() == null || parameter.getInitial()
                                                                                            .isBlank())) {
                 issues.add(prefix + " runs the report on the dashboard without its parameters, but parameter [" + parameter.getName()
