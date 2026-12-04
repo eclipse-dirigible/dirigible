@@ -47,7 +47,7 @@ class PlatformErrorAttributesTest {
     @Test
     void an_unhandled_failure_wrapped_by_the_servlet_has_no_message_either() {
         Map<String, Object> attributes =
-                attributes("/services/data/metadata/X", 500, new ServletException(new IllegalStateException(SECRET)));
+                attributes("/services/java/shop/Orders", 500, new ServletException(new IllegalStateException(SECRET)));
 
         assertFalse(attributes.containsKey("message"));
     }
@@ -57,6 +57,22 @@ class PlatformErrorAttributesTest {
         Map<String, Object> attributes = attributes("/services/ide/workspaces/w/p", 500, new IllegalStateException(SECRET));
 
         assertEquals(SECRET, attributes.get("message"));
+    }
+
+    /** The Database shell is a staff shell: its reader troubleshoots from the message (#9124). */
+    @Test
+    void an_unhandled_failure_of_a_database_shell_request_keeps_its_message() {
+        Map<String, Object> attributes =
+                attributes("/services/data/metadata/X", 500, new ServletException(new IllegalStateException(SECRET)));
+
+        assertEquals(SECRET, attributes.get("message"));
+    }
+
+    /** The tenant export is called by the tenant owner's Settings, not by the Database shell. */
+    @Test
+    void an_unhandled_failure_of_the_tenant_export_has_no_message() {
+        assertFalse(attributes("/services/data/tenant-export", 500, new IllegalStateException(SECRET)).containsKey("message"));
+        assertFalse(attributes("/services/data/tenant-export/42/archive", 500, new IllegalStateException(SECRET)).containsKey("message"));
     }
 
     /**

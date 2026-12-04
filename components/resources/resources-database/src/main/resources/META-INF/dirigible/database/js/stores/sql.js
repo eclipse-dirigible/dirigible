@@ -86,7 +86,8 @@ document.addEventListener('alpine:init', () => {
         this.columns = this.rows.length ? Object.keys(this.rows[0]) : [];
       } catch (e) {
         // A statement the database refused is a 400 whose sentence carries the driver's message -
-        // what the person who wrote it needs. A fault keeps the console's own line (#8856).
+        // what the person who wrote it needs. A fault keeps the console's own line, with the
+        // failure's message beside it (#8856, #9124).
         this.error = DatabaseOps.failureMessage(e,
           T('database:sql.failed', 'The statement could not be run.'));
       } finally {

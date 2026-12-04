@@ -166,7 +166,7 @@ public class DataExportEndpoint {
             } catch (SQLException e) {
                 LOGGER.error("Failed to export the topology of schema [{}] of data source [{}]", LogSanitizer.sanitize(schema),
                         LogSanitizer.sanitize(datasource), e);
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
             }
         };
 
