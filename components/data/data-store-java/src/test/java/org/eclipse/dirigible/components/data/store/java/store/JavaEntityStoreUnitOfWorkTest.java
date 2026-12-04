@@ -15,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -38,9 +39,12 @@ import org.hibernate.Session;
 import org.hibernate.SessionFactory;
 import org.hibernate.StaleObjectStateException;
 import org.hibernate.Transaction;
+import org.hibernate.engine.spi.SharedSessionContractImplementor;
 import org.hibernate.exception.LockAcquisitionException;
 import org.hibernate.jdbc.ReturningWork;
 import org.hibernate.jdbc.Work;
+import org.hibernate.resource.jdbc.spi.PhysicalJdbcTransaction;
+import org.hibernate.resource.transaction.spi.TransactionStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
@@ -62,6 +66,9 @@ class JavaEntityStoreUnitOfWorkTest {
 
     private Transaction transaction;
 
+    /** The JDBC transaction under the session - what carries Hibernate's rollback mark. */
+    private PhysicalJdbcTransaction jdbcTransaction;
+
     private JavaEntityStore store;
 
     @BeforeEach
@@ -70,6 +77,13 @@ class JavaEntityStoreUnitOfWorkTest {
         transaction = mock(Transaction.class);
         when(session.beginTransaction()).thenReturn(transaction);
         when(transaction.isActive()).thenReturn(true);
+        SharedSessionContractImplementor implementor = mock(SharedSessionContractImplementor.class, RETURNS_DEEP_STUBS);
+        jdbcTransaction = mock(PhysicalJdbcTransaction.class);
+        when(jdbcTransaction.getStatus()).thenReturn(TransactionStatus.ACTIVE);
+        when(implementor.getJdbcCoordinator()
+                        .getLogicalConnection()
+                        .getPhysicalJdbcTransaction()).thenReturn(jdbcTransaction);
+        when(session.unwrap(SharedSessionContractImplementor.class)).thenReturn(implementor);
 
         SessionFactory sessionFactory = mock(SessionFactory.class);
         when(sessionFactory.openSession()).thenReturn(session);
@@ -466,6 +480,51 @@ class JavaEntityStoreUnitOfWorkTest {
                     throw refusal;
                 })));
         assertSame(refusal, wrapped.getCause());
+    }
+
+    /**
+     * A statement that failed inside a nested unit left Hibernate's rollback mark on the transaction
+     * (#8962): once the savepoint took the statement back, the mark is cleared, so the enclosing unit -
+     * a task completion whose failed step was routed to its error step - still commits.
+     */
+    @Test
+    void aFailedNestedUnitClearsTheRollbackMarkItsStatementLeft() throws SQLException {
+        Connection connection = mock(Connection.class);
+        DatabaseMetaData metaData = mock(DatabaseMetaData.class);
+        when(connection.getMetaData()).thenReturn(metaData);
+        when(metaData.supportsSavepoints()).thenReturn(true);
+        when(connection.setSavepoint()).thenReturn(mock(Savepoint.class));
+        when(session.doReturningWork(any())).thenAnswer(invocation -> invocation.<ReturningWork<?>>getArgument(0)
+                                                                                .execute(connection));
+        RuntimeException failedStatement = new IllegalStateException("value too long for the column");
+
+        store.inUnitOfWork(() -> {
+            assertThrows(IllegalStateException.class, () -> store.inNestedUnitOfWork(() -> {
+                when(jdbcTransaction.getStatus()).thenReturn(TransactionStatus.MARKED_ROLLBACK);
+                throw failedStatement;
+            }));
+            return null;
+        });
+
+        InOrder order = inOrder(jdbcTransaction, transaction);
+        order.verify(jdbcTransaction)
+             .begin();
+        order.verify(transaction)
+             .commit();
+    }
+
+    /**
+     * A failed statement whose failure the block caught and swallowed leaves the transaction marked for
+     * rollback (#8962). Committing it would quietly roll every write back while the caller takes the
+     * unit for done; the unit is refused and rolled back instead.
+     */
+    @Test
+    void aUnitWithASwallowedFailureIsRolledBackNotCommitted() {
+        when(transaction.getRollbackOnly()).thenReturn(true);
+
+        assertThrows(IllegalStateException.class, () -> store.inUnitOfWork(() -> "looks done"));
+
+        assertRolledBackBeforeClose();
     }
 
     /**

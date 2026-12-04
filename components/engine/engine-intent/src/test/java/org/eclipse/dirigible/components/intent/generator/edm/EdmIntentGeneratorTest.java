@@ -1531,14 +1531,14 @@ class EdmIntentGeneratorTest {
     }
 
     /**
-     * A settlement matches invoices by columns of the PAYMENT row, so a corrected match value (the
-     * payment re-filed under another Customer) moves the whole allocation between counterparties. The
-     * payment must track those columns as grouping keys - the DAO's "-rekeyed" publish is the only
-     * signal the settlement's re-key handler ever gets.
+     * A settlement pairs a payment and an invoice by their match columns, so a corrected match value on
+     * EITHER side (the payment, or the invoice, re-filed under another Customer) moves the allocation
+     * between counterparties. Both must track those columns as grouping keys - the DAO's "-rekeyed"
+     * publish is the only signal that side's re-key handler ever gets (#6864, #8964).
      */
     @Test
     @SuppressWarnings("unchecked")
-    void aSettlementsMatchColumnsAreThePaymentsGroupingKeys() {
+    void aSettlementsMatchColumnsAreGroupingKeysOfBothSides() {
         String yaml = """
                 name: settle
                 entities:
@@ -1578,9 +1578,11 @@ class EdmIntentGeneratorTest {
         assertEquals(1, keys.size(), "the payment must track its settlement match column");
         assertEquals("Customer", keys.get(0)
                                      .get("key"));
-        // The invoice side is matched by the RECORD's own column and never moves an allocation by
-        // itself - only the payment's match value re-targets the settlement.
-        assertNull(entityByName(entities(model), "Invoice").get("groupingKeys"));
+        List<Map<String, String>> invoiceKeys = (List<Map<String, String>>) entityByName(entities(model), "Invoice").get("groupingKeys");
+        assertEquals(List.of("Customer"), invoiceKeys.stream()
+                                                     .map(k -> k.get("key"))
+                                                     .toList(),
+                "an invoice re-filed under another customer must be noticed too (#8964)");
     }
 
     /**

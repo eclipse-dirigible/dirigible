@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.eclipse.dirigible.components.intent.model.CheckIntent;
+import org.eclipse.dirigible.components.intent.model.CustomWidgetIntent;
 import org.eclipse.dirigible.components.intent.model.FieldIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
 import org.eclipse.dirigible.components.intent.model.NumberIntent;
@@ -26,6 +27,7 @@ import org.eclipse.dirigible.components.intent.model.OrderByIntent;
 import org.eclipse.dirigible.components.intent.model.PeriodIntent;
 import org.eclipse.dirigible.components.intent.model.PeriodLockIntent;
 import org.eclipse.dirigible.components.intent.model.RelationIntent;
+import org.eclipse.dirigible.components.intent.model.WidgetIntent;
 import org.junit.jupiter.api.Test;
 
 class IntentParserTest {
@@ -2684,11 +2686,11 @@ class IntentParserTest {
 
     @Test
     void widgetUnknownKindIsRejected() {
-        String yaml = WIDGET_HEAD.replace("value: \"sum(total)\"", "kind: chart");
+        String yaml = WIDGET_HEAD.replace("value: \"sum(total)\"", "kind: gauge");
         IntentValidationException ex = assertThrows(IntentValidationException.class, () -> IntentParser.parse(yaml));
         assertTrue(ex.getIssues()
                      .stream()
-                     .anyMatch(i -> i.contains("unknown kind [chart]")),
+                     .anyMatch(i -> i.contains("unknown kind [gauge]")),
                 "expected an unknown-kind issue, got: " + ex.getIssues());
     }
 
@@ -2743,6 +2745,134 @@ class IntentParserTest {
         assertFalse(model.getReports()
                          .get(0)
                          .isAggregated());
+    }
+
+    /** A report widget of kind list: the shape that may carry a size. */
+    private static String listWidget(String extras) {
+        return WIDGET_HEAD.replace("    widget:\n      value: \"sum(total)\"\n      at: { \"month(issuedOn)\": now }\n",
+                "    widget: { kind: list" + extras + " }\n");
+    }
+
+    /** The custom page widget (SalesFunnel) with extra keys; the kpi (SystemHealth) is the first. */
+    private static String pageWidget(String extras) {
+        return CUSTOM_WIDGET_HEAD.replace("    url: /services/web/sales/custom/funnel/index.html\n",
+                "    url: /services/web/sales/custom/funnel/index.html\n" + extras);
+    }
+
+    @Test
+    void widgetPlacementKeysParseOnAReportWidgetAndACustomWidget() {
+        WidgetIntent widget = IntentParser.parse(listWidget(", section: Sales, order: 3, size: full"))
+                                          .getReports()
+                                          .get(0)
+                                          .getWidget();
+        assertEquals("Sales", widget.getSection());
+        assertEquals(3, widget.getOrder());
+        assertEquals("full", widget.getSize());
+
+        CustomWidgetIntent custom = IntentParser.parse(pageWidget("    section: Health\n    order: 1\n    size: narrow\n"))
+                                                .getWidgets()
+                                                .get(1);
+        assertEquals("Health", custom.getSection());
+        assertEquals(1, custom.getOrder());
+        assertEquals("narrow", custom.getSize());
+    }
+
+    @Test
+    void aWidgetSizeOutsideTheVocabularyIsRejected() {
+        IntentValidationException ex = assertThrows(IntentValidationException.class, () -> IntentParser.parse(listWidget(", size: huge")));
+        assertTrue(ex.getIssues()
+                     .stream()
+                     .anyMatch(i -> i.contains("report [RevenueByMonth] widget has unknown size [huge]")),
+                "expected an unknown-size issue, got: " + ex.getIssues());
+
+        ex = assertThrows(IntentValidationException.class, () -> IntentParser.parse(pageWidget("    size: huge\n")));
+        assertTrue(ex.getIssues()
+                     .stream()
+                     .anyMatch(i -> i.contains("widget [SalesFunnel] has unknown size [huge]")),
+                "expected an unknown-size issue, got: " + ex.getIssues());
+    }
+
+    @Test
+    void aSizeOnANumberTileIsRejected() {
+        for (String widget : List.of("kind: count", "kind: value, value: \"sum(total)\"", "value: \"sum(total)\"")) {
+            String yaml = WIDGET_HEAD
+                                     .replace("    widget:\n      value: \"sum(total)\"\n      at: { \"month(issuedOn)\": now }\n",
+                                             "    widget: { " + widget + ", size: wide }\n")
+                                     .replace("measures: [\"sum(total)\"]", "measures: [\"count(*)\", \"sum(total)\"]");
+            IntentValidationException ex = assertThrows(IntentValidationException.class, () -> IntentParser.parse(yaml), widget);
+            assertTrue(ex.getIssues()
+                         .stream()
+                         .anyMatch(i -> i.contains("declares `size`, which applies to list, chart and page widgets")),
+                    "expected a size-on-number-tile issue for [" + widget + "], got: " + ex.getIssues());
+        }
+        String custom = CUSTOM_WIDGET_HEAD.replace("    icon: activity\n", "    icon: activity\n    size: wide\n");
+        IntentValidationException ex = assertThrows(IntentValidationException.class, () -> IntentParser.parse(custom));
+        assertTrue(ex.getIssues()
+                     .stream()
+                     .anyMatch(i -> i.contains("widget [SystemHealth] declares `size`")),
+                "expected a size-on-kpi issue, got: " + ex.getIssues());
+    }
+
+    @Test
+    void aBlankWidgetSectionIsRejected() {
+        String yaml = WIDGET_HEAD.stripTrailing() + "\n      section: \"  \"\n";
+        IntentValidationException ex = assertThrows(IntentValidationException.class, () -> IntentParser.parse(yaml));
+        assertTrue(ex.getIssues()
+                     .stream()
+                     .anyMatch(i -> i.contains("has a blank section")),
+                "expected a blank-section issue, got: " + ex.getIssues());
+    }
+
+    @Test
+    void aNonIntegerWidgetOrderIsRejected() {
+        String yaml = WIDGET_HEAD.stripTrailing() + "\n      order: first\n";
+        IntentValidationException ex = assertThrows(IntentValidationException.class, () -> IntentParser.parse(yaml));
+        assertTrue(ex.getIssues()
+                     .stream()
+                     .anyMatch(i -> i.contains("wrong type")),
+                "expected a wrong-type issue, got: " + ex.getIssues());
+        String fractional = WIDGET_HEAD.stripTrailing() + "\n      order: 1.5\n";
+        assertThrows(IntentValidationException.class, () -> IntentParser.parse(fractional));
+    }
+
+    @Test
+    void theRetiredReportDashboardKeyIsRefusedWithWhatReplacesIt() {
+        String yaml = WIDGET_HEAD.replace("    source: Invoice\n", "    source: Invoice\n    dashboard: false\n");
+        IntentValidationException ex = assertThrows(IntentValidationException.class, () -> IntentParser.parse(yaml));
+        assertTrue(ex.getIssues()
+                     .stream()
+                     .anyMatch(i -> i.contains("report [RevenueByMonth] declares `dashboard` - removed in #8916")
+                             && i.contains("only through `widget:` with a `section:`")),
+                "expected the retired-key issue, got: " + ex.getIssues());
+    }
+
+    @Test
+    void aChartWidgetNeedsTheReportToDeclareAChart() {
+        String widgetOnly = WIDGET_HEAD.replace("    widget:\n      value: \"sum(total)\"\n      at: { \"month(issuedOn)\": now }\n",
+                "    widget: { kind: chart, section: Sales }\n");
+        IntentValidationException ex = assertThrows(IntentValidationException.class, () -> IntentParser.parse(widgetOnly));
+        assertTrue(ex.getIssues()
+                     .stream()
+                     .anyMatch(i -> i.contains("of kind [chart] needs the report to declare `chart:`")),
+                "expected a chart-less-report issue, got: " + ex.getIssues());
+
+        IntentModel model = IntentParser.parse(widgetOnly.replace("    widget:", "    chart: bar\n    widget:"));
+        assertEquals("chart", model.getReports()
+                                   .get(0)
+                                   .getWidget()
+                                   .getKind());
+    }
+
+    @Test
+    void aChartWidgetOnAReportWithAParameterWithoutInitialParses() {
+        // The tile embeds the report's own page, which shows the parameter inputs itself.
+        String yaml = WIDGET_HEAD.replace("    widget:\n      value: \"sum(total)\"\n      at: { \"month(issuedOn)\": now }\n",
+                "    chart: bar\n    parameters:\n      - { name: since, target: issuedOn, op: ge }\n    widget: { kind: chart, section: Sales }\n");
+        assertEquals("chart", IntentParser.parse(yaml)
+                                          .getReports()
+                                          .get(0)
+                                          .getWidget()
+                                          .getKind());
     }
 
     private static final String CUSTOM_WIDGET_HEAD = """

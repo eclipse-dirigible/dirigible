@@ -52,7 +52,11 @@ document.addEventListener('alpine:init', () => {
       const collect = (item) => {
         const path = item && item.path;
         const match = typeof path === 'string' && path.match(/^\/services\/web\/([^\/]+)\/([^#?]*\/)?index\.html/);
-        if (match && !bases.has(match[1])) bases.set(match[1], '/services/web/' + match[1] + '/' + (match[2] || ''));
+        if (!match || bases.has(match[1])) return;
+        // The Administration shell's perspective is an app's admin page, gen/<app>/admin/index.html -
+        // one folder below the app's root, where its js/config.js is generated (#8238).
+        const folder = (match[2] || '').replace(/^(gen\/[^\/]+\/)admin\/$/, '$1');
+        bases.set(match[1], '/services/web/' + match[1] + '/' + folder);
       };
       (perspectives || []).forEach(g => Array.isArray(g.items) ? g.items.forEach(collect) : collect(g));
       const configs = (await Promise.all([...bases].map(([app, base]) => this.readConfig(app, base)))).filter(Boolean);

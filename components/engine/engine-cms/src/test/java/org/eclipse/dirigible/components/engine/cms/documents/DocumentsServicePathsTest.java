@@ -14,7 +14,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 
 /**
  * Path handling of the Documents service: child paths must not double the root separator, and the
@@ -61,8 +63,23 @@ class DocumentsServicePathsTest {
     void aPathCarryingControlCharactersIsRejected() {
         // Such a path reaches logging and the CMIS query layer, where a newline could forge a log
         // record; no document or folder name can contain one, so rejecting is safe.
-        assertThrows(DocumentInvalidPathException.class, () -> DocumentsService.requireCleanPath("/reports\nINFO forged entry"));
-        assertThrows(DocumentInvalidPathException.class, () -> DocumentsService.requireCleanPath("/reports\r\nq1.pdf"));
-        assertThrows(DocumentInvalidPathException.class, () -> DocumentsService.requireCleanPath("/reports" + (char) 0 + "q1.pdf"));
+        assertThrows(Refusal.class, () -> DocumentsService.requireCleanPath("/reports\nINFO forged entry"));
+        assertThrows(Refusal.class, () -> DocumentsService.requireCleanPath("/reports\r\nq1.pdf"));
+        Refusal refusal = assertThrows(Refusal.class, () -> DocumentsService.requireCleanPath("/reports" + (char) 0 + "q1.pdf"));
+        assertEquals("application-core:refusals.cms.pathInvalid", refusal.getMessageKey());
+        assertEquals(HttpStatus.BAD_REQUEST, refusal.getStatus());
+    }
+
+    @Test
+    void aNameThatIsNotOneSegmentIsRefusedAboutTheNameInput() {
+        Refusal blank = assertThrows(Refusal.class, () -> DocumentsService.requireCleanName(" "));
+        assertEquals("application-core:refusals.cms.nameRequired", blank.getMessageKey());
+        assertEquals("name", blank.getField());
+        Refusal separator = assertThrows(Refusal.class, () -> DocumentsService.requireCleanName("a\\b"));
+        assertEquals("application-core:refusals.cms.nameHasSeparator", separator.getMessageKey());
+        assertEquals("A name cannot contain / or \\.", separator.getMessage());
+        Refusal dots = assertThrows(Refusal.class, () -> DocumentsService.requireCleanName(".."));
+        assertEquals("application-core:refusals.cms.nameNotAllowed", dots.getMessageKey());
+        assertEquals("q1.pdf", DocumentsService.requireCleanName("q1.pdf"));
     }
 }

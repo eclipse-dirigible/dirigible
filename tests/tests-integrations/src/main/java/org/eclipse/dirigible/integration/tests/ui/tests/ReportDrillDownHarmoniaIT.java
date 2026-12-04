@@ -83,7 +83,7 @@ class ReportDrillDownHarmoniaIT extends UserInterfaceIntegrationTest {
                 source: Ticket
                 dimensions: [priority, status]
                 measures: ["count(*)"]
-                widget: { kind: list, limit: 5 }
+                widget: { kind: list, limit: 5, section: Sales }
               - name: TicketsByMonth
                 source: Ticket
                 scope: all

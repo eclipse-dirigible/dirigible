@@ -62,8 +62,7 @@ class MigrationsEndpoint extends BaseEndpoint {
             return entries;
         } catch (SQLException ex) {
             LOGGER.error("Failed to read the migrations ledger", ex);
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to read the migrations ledger: " + ex.getMessage(),
-                    ex);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, ex.getMessage(), ex);
         }
     }
 }

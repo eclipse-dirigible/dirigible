@@ -73,9 +73,11 @@
                     <bk-list-content item-title="{{ item.file.name }}">
                         <bk-progress-indicator ng-show="item.isUploading" min-value="0" max-value="100" current-value="item.progress" state="positive" label="Uploading... ({{ item.progress }}%)" aria-label="uploading in progress">
                         </bk-progress-indicator>
-                        <span ng-hide="item.isReady || item.isUploading || item.isSuccess" bk-object-status status="positive"
+                        <span ng-hide="item.isReady || item.isUploading || item.isSuccess || item.isError" bk-object-status status="positive"
                             text="{{ item.file.size > 10240 ? (item.file.size/1024/1024|number:2) + ' MB' : (item.file.size/1024|number:1) + ' kB' }}"></span>
                         <span ng-show="item.isSuccess" bk-object-status status="positive" text="Uploaded"></span>
+                        <!-- wraps: a refusal's sentence starts with what failed, and a single line cut it at the start -->
+                        <div ng-show="item.isError" role="alert" style="color: var(--sapNegativeTextColor); white-space: normal; overflow-wrap: anywhere;">{{ item.errorText }}</div>
                     </bk-list-content>
                     <bk-button ng-hide="item.isReady || item.isUploading || item.isSuccess" bk-list-button state="transparent" glyph="sap-icon--upload" aria-label="Upload" ng-click="item.upload()">
                     </bk-button>

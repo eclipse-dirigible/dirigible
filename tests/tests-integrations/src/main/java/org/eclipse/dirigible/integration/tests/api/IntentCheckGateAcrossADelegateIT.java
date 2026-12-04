@@ -67,6 +67,8 @@ class IntentCheckGateAcrossADelegateIT extends IntegrationTest {
     private static final String TASKS = "/services/inbox/tasks";
     private static final String REFUSAL = "Goods receipt needs at least one line before it can be posted";
     private static final String DELEGATE_REFUSAL = "Negative stock blocked: the store holds less than this receipt returns";
+    /** The note the receipt is saved with, before any completion carries one of its own. */
+    private static final String STORED_NOTE = "delegate refuses";
     private static final long TIMEOUT_SECONDS = 90;
     /** The task appears once the create event has started the instance. */
     private static final long PROCESS_TIMEOUT_SECONDS = 60;
@@ -224,7 +226,7 @@ class IntentCheckGateAcrossADelegateIT extends IntegrationTest {
         publishProject();
         synchronizationProcessor.forceProcessSynchronizers();
 
-        int receipt = create(RECEIPTS, "{\"Note\":\"delegate refuses\"}");
+        int receipt = create(RECEIPTS, "{\"Note\":\"" + STORED_NOTE + "\"}");
         create(LINES, "{\"GoodsReceipt\":" + receipt + ",\"Quantity\":1}");
 
         String task = taskFor(receipt);
@@ -259,13 +261,18 @@ class IntentCheckGateAcrossADelegateIT extends IntegrationTest {
         });
     }
 
-    /** The refused completion rolled back whole: the document is DRAFT and the task is still theirs. */
+    /**
+     * The refused completion rolled back whole: the document is DRAFT and the task is still theirs -
+     * and the note the refused completion carried is not on it, although the form's writer stored it
+     * one step before the delegate refused (issue #8962).
+     */
     private void assertStillTheirs(int receipt, String task) {
         restAssuredExecutor.execute(() -> given().when()
                                                  .get(RECEIPTS + "/" + receipt)
                                                  .then()
                                                  .statusCode(200)
-                                                 .body("Status", equalTo(1)));
+                                                 .body("Status", equalTo(1))
+                                                 .body("Note", equalTo(STORED_NOTE)));
         assertEquals(task, taskFor(receipt), "the refused completion rolled back, so the task is still the poster's");
     }
 

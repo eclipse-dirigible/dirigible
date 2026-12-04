@@ -1,0 +1,74 @@
+package gen.events.${javaGenFolderName};
+
+import org.eclipse.dirigible.sdk.component.Component;
+import org.eclipse.dirigible.sdk.db.TargetDeleteRule;
+
+/**
+ * What deleting a ${toItemEntity} line does to the ${fromItemEntity} it was generated from (intent
+ * `items: backLink:` of the create-from ${name} - issues #7956, #8977). The run marked the row with the
+ * ${toEntity} through ${itemBackLink}, and the line carries the row's key in ${itemLineSource}, so a row
+ * stays consumed only while a line carries it: the line's delete does to that one row what the
+ * ${toEntity}'s delete does to all of its rows - the mark's own `whenTargetDeleted: ${itemLineRelease}`.
+#if($itemLineRelease == "restrict")
+ * The line cannot be deleted while it carries a marked row, as the ${toEntity} cannot.
+#else
+ * The row's mark is cleared, so the next run takes the row again.
+#end
+ *
+ * Generated from the intent generates block - do not edit; it is re-generated with the application.
+ * The ${toItemEntity} repository asks every delete rule inside the delete's own unit of work, so the
+ * row is released together with the line or not at all - a ${toEntity} deleted whole releases each of
+ * its lines this way before its own rule runs.
+ */
+@Component("${javaGenFolderName}_${className}GenerateLineRelease")
+public class ${className}GenerateLineRelease implements TargetDeleteRule {
+
+    @Override
+    public int countRestricting(String targetEntity, Object targetId) {
+#if($itemLineRelease == "restrict")
+        return carried(targetEntity, targetId) == null ? 0 : 1;
+#else
+        return 0;
+#end
+    }
+
+    @Override
+    public void release(String targetEntity, Object targetId) {
+#if($itemLineRelease == "nullify")
+        gen.${fromGenFolder}.data.${fromItemJavaPerspective}.${fromItemEntity}Entity row = carried(targetEntity, targetId);
+        if (row != null) {
+            // The one column, as the run wrote it - a concurrent write to any other column is not reverted.
+            new gen.${fromGenFolder}.data.${fromItemJavaPerspective}.${fromItemEntity}Repository().updateProperty(row.${fromItemPk}, "${itemBackLink}", null);
+        }
+#else
+        // Nothing to release: a carried row restricts the delete above.
+#end
+    }
+
+    /**
+     * The ${fromItemEntity} the ${toItemEntity} being deleted carries, while it is still marked with that
+     * line's own ${toEntity} - a line naming a row billed elsewhere releases nothing.
+     */
+    private static gen.${fromGenFolder}.data.${fromItemJavaPerspective}.${fromItemEntity}Entity carried(String targetEntity, Object targetId) {
+        if (!gen.${toGenFolder}.data.${toJavaPerspective}.${toItemEntity}Entity.class.getName()
+                                         .equals(targetEntity)) {
+            return null;
+        }
+        gen.${toGenFolder}.data.${toJavaPerspective}.${toItemEntity}Entity line = new gen.${toGenFolder}.data.${toJavaPerspective}.${toItemEntity}Repository().findById(targetId);
+        if (line == null || line.${itemLineSource} == null || line.${toFkProperty} == null) {
+            return null;
+        }
+        gen.${fromGenFolder}.data.${fromItemJavaPerspective}.${fromItemEntity}Entity row = new gen.${fromGenFolder}.data.${fromItemJavaPerspective}.${fromItemEntity}Repository().findById(line.${itemLineSource});
+        return row != null && line.${toFkProperty}.equals(row.${itemBackLink}) ? row : null;
+    }
+
+    @Override
+    public String referencingLabel() {
+        return new gen.${fromGenFolder}.data.${fromItemJavaPerspective}.${fromItemEntity}Repository().referencingLabel();
+    }
+
+    @Override
+    public String referencingLabelKey() {
+        return new gen.${fromGenFolder}.data.${fromItemJavaPerspective}.${fromItemEntity}Repository().referencingLabelKey();
+    }
+}

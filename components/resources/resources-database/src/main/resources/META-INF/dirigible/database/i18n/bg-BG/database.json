@@ -1,14 +1,17 @@
 {
   "errors": {
+    "failedBecause": "{{failure}} Причина: {{reason}}",
     "forbidden": "Нямате права да четете това."
   },
   "explorer": {
     "close": "Затвори",
     "contents": "Съдържание",
+    "contentsFailed": "Съдържанието не можа да бъде заредено.",
     "copied": "Копирано {{name}}",
     "copyName": "Копирай името",
     "datasource": "Източник на данни",
     "ddl": "DDL",
+    "ddlFailed": "DDL не можа да бъде зареден.",
     "generateSelect": "Генерирай SELECT",
     "loading": "Зарежда се...",
     "noDatasources": "Няма източници на данни",
@@ -37,6 +40,7 @@
     "clear": "Изчисти",
     "confirmBody": "Тази заявка не е четене. Ще бъде изпълнена върху {{datasource}}.",
     "confirmTitle": "Изпълнение на променяща заявка?",
+    "failed": "Заявката не можа да бъде изпълнена.",
     "placeholder": "SELECT * FROM ...   (Ctrl/Cmd+Enter за изпълнение)",
     "rowsReturned": "Редове: {{count}}",
     "rowsUpdated": "Променени редове: {{count}}",

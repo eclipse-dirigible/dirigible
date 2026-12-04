@@ -217,6 +217,41 @@ public final class JavaExpressions {
     }
 
     /**
+     * A {@code prompt:} input's posted {@code Object raw} answer read as its field's type through the
+     * SDK, which refuses an answer of another type naming the field (dirigible #9009) - the
+     * {@code convert} reading as a prompt writes it.
+     *
+     * @param reading the input's reading
+     * @param field the property the answer is written to
+     * @return the expression, or null when the value is not a {@code convert} reading
+     */
+    public static String answer(Object reading, String field) {
+        if (!(reading instanceof Map<?, ?> map) || !"convert".equals(text(map, "kind"))) {
+            return null;
+        }
+        return "org.eclipse.dirigible.sdk.db.FieldValues.read(raw, " + javaType(text(map, "type")) + ".class, \""
+                + JavaLiterals.escape(field) + "\")";
+    }
+
+    /**
+     * The Java type a prompted field's value is read as.
+     *
+     * @param type the field's intent type, or {@code relation} for a to-one's key
+     * @return the type's name
+     */
+    private static String javaType(String type) {
+        return switch (type == null ? "string" : type) {
+            case "relation", "integer", "int" -> "Integer";
+            case "long" -> "Long";
+            case "decimal" -> "java.math.BigDecimal";
+            case "double" -> "Double";
+            case "boolean" -> "Boolean";
+            case "date" -> "java.time.LocalDate";
+            default -> "String"; // string / text / uuid / month / week
+        };
+    }
+
+    /**
      * Renders one reading.
      *
      * @param raw the reading
