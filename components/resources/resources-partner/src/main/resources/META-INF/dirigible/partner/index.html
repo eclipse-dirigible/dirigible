@@ -259,7 +259,7 @@
                 <li x-h-menu-item @click="$store.shells.open(shell)">
                   <!-- svg placeholder: rendered in place, so the bound :data-lucide stays live (a replaced placeholder reads it once). -->
                   <svg x-h-lucide role="presentation" :data-lucide="$store.shells.iconFor(shell)"></svg>
-                  <span x-text="shell.label"></span>
+                  <span x-text="$store.shells.labelFor(shell)"></span>
                 </li>
               </template>
               <div x-h-menu-separator></div>

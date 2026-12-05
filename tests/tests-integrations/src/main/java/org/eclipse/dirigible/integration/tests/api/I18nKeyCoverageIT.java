@@ -88,7 +88,7 @@ class I18nKeyCoverageIT {
     /** The application-core section holding the shared chrome. */
     private static final String GENERATED_SECTION = "generated.";
 
-    /** Where the keys are asked for: the generated-application templates and the shells. */
+    /** Where the keys are asked for: the generated-application templates, the shells and Home. */
     private static final List<String> SOURCES = List.of("classpath*:" + DIRIGIBLE + "template-application-ui-harmonia-java/**/*.template",
             "classpath*:" + DIRIGIBLE + "template-application-ui-harmonia-java/**/*.js", FORM_TEMPLATES,
             "classpath*:" + DIRIGIBLE + "application-core/**/*.js", "classpath*:" + DIRIGIBLE + "application-core/**/*.html",
@@ -98,7 +98,8 @@ class I18nKeyCoverageIT {
             "classpath*:" + DIRIGIBLE + "personal/**/*.js", "classpath*:" + DIRIGIBLE + "personal/**/*.html",
             "classpath*:" + DIRIGIBLE + "builder/**/*.js", "classpath*:" + DIRIGIBLE + "builder/**/*.html",
             "classpath*:" + DIRIGIBLE + "database/**/*.js", "classpath*:" + DIRIGIBLE + "database/**/*.html",
-            "classpath*:" + DIRIGIBLE + "monitoring/**/*.js", "classpath*:" + DIRIGIBLE + "monitoring/**/*.html");
+            "classpath*:" + DIRIGIBLE + "monitoring/**/*.js", "classpath*:" + DIRIGIBLE + "monitoring/**/*.html",
+            "classpath*:" + DIRIGIBLE + "home/**/*.js", "classpath*:" + DIRIGIBLE + "home/**/*.html");
 
     /**
      * A generated page's own key: {@code T('$projectName:${tprefix}.<path>', ...)} with a literal path.
