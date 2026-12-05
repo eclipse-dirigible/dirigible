@@ -758,6 +758,65 @@
       "saveFailed": "Could not save the record.",
       "deleteFailed": "Could not delete the record.",
       "deleteConfirm": "Delete {{name}} {{id}}?"
+    },
+    "home": {
+      "night": "Welcome back",
+      "morning": "Good morning",
+      "afternoon": "Good afternoon",
+      "evening": "Good evening",
+      "welcome": "Welcome",
+      "welcomeName": "Welcome, {{name}}",
+      "intro": "Everything starts here. Pick where you want to work today.",
+      "empty": "Nothing is published here yet."
+    },
+    "shells": {
+      "applicationShell": {
+        "label": "Applications",
+        "description": "All business applications in one workspace."
+      },
+      "personalShell": {
+        "label": "Personal",
+        "description": "Your tasks and your records - the personal workspace."
+      },
+      "partnerShell": {
+        "label": "Partner",
+        "description": "The portal for external partners."
+      },
+      "adminShell": {
+        "label": "Administration",
+        "description": "The administration surface: every entity as a plain table and form, one level above the database."
+      },
+      "monitoringShell": {
+        "label": "Monitoring",
+        "description": "Is the system healthy - and if not, what broke."
+      },
+      "databaseShell": {
+        "label": "Database",
+        "description": "Browse the schema, look at the data, run a SQL fix."
+      },
+      "builderShell": {
+        "label": "Builder",
+        "description": "Describe an application in plain language and publish it."
+      },
+      "shellIde": {
+        "label": "Workbench",
+        "description": "The development workbench for building on the platform."
+      }
+    },
+    "tenantSelection": {
+      "prompt": "Where are you working today",
+      "title": "Select a tenant",
+      "noAccessTitle": "No access to this application",
+      "intro": "Your account belongs to more than one tenant of this application. Everything you see and change afterwards belongs to the one you pick.",
+      "loading": "Loading your tenants...",
+      "current": "Current",
+      "suspendedBadge": "Suspended",
+      "suspended": "This tenant is suspended. Contact its owner.",
+      "noAccess": "Your account is not assigned to any tenant of this application yet. Ask an administrator to invite you.",
+      "loadFailed": "Could not load your tenants.",
+      "unreachableReload": "Could not reach the server. Check your connection and reload.",
+      "unreachableRetry": "Could not reach the server. Check your connection and try again.",
+      "enterFailed": "Could not enter {{tenant}}."
     }
   }
 }
