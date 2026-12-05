@@ -589,6 +589,19 @@ class TenantSelectionFilterTest {
         assertThat(filter.shouldNotFilter(new MockHttpServletRequest("GET", "/services/web/home/index.html"))).isFalse();
     }
 
+    /** The picker's translator - its two scripts and nothing else of the shell runtime (#9154). */
+    @Test
+    void thePickersTranslatorIsNotFilteredAndTheRestOfTheShellRuntimeIs() {
+        assertThat(filter.shouldNotFilter(
+                new MockHttpServletRequest("GET", "/services/web/application-core/shell/js/stores/locale.js"))).isTrue();
+        assertThat(filter.shouldNotFilter(
+                new MockHttpServletRequest("GET", "/services/web/application-core/shell/js/services/i18n.js"))).isTrue();
+        assertThat(filter.shouldNotFilter(new MockHttpServletRequest("GET", "/services/web/application-core/shell/js/app.js"))).isFalse();
+        assertThat(filter.shouldNotFilter(
+                new MockHttpServletRequest("GET", "/services/web/application-core/shell/views/_tenant-menu.html"))).isFalse();
+        assertThat(filter.shouldNotFilter(new MockHttpServletRequest("GET", "/services/web/application-core/"))).isFalse();
+    }
+
     @Test
     void theShellBootstrapIsNotFilteredAtItsCanonicalPaths() {
         for (String path : List.of("/services/platform/extensions/shells", "/services/platform/extensions/themes",
