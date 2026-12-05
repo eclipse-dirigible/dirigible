@@ -57,7 +57,10 @@ class ReportPageNameIT {
                 "the chart is named for assistive technology by the report's label");
     }
 
-    /** The printout is headed by the same label, and counts its rows in the user's language. */
+    /**
+     * The printout is headed by the same label, and counts its rows in the user's language, in the
+     * right number.
+     */
     @Test
     void aPrintedReportIsHeadedByItsTranslatedLabel() throws IOException {
         try (Context context = page(render(reportParameters(), "table-page.js.template"))) {
@@ -66,7 +69,8 @@ class ReportPageNameIT {
                                  .asString();
             assertTrue(html.contains("<title>sales:sales-model.t.SALES_BY_OWNER_plural|Owner's sales</title>"), html);
             assertTrue(html.contains("<h1>sales:sales-model.t.SALES_BY_OWNER_plural|Owner's sales</h1>"), html);
-            assertTrue(html.contains("<p class=\"meta\">application-core:shell.report.rows|{{count}} rows - "), html);
+            // one row, so the singular form: a count picks _one / _other, and English its own fallback (#9150)
+            assertTrue(html.contains("<p class=\"meta\">application-core:shell.report.rows|{{count}} row - "), html);
         }
     }
 
