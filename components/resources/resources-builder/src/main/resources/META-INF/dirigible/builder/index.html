@@ -176,7 +176,7 @@
               <!-- svg, not <i>: the Lucide plugin REPLACES the element it upgrades, so a bound
                    :data-lucide on an <i> throws and aborts Alpine's walk over the rest of the menu. -->
               <svg x-h-lucide role="presentation" :data-lucide="$store.shells.iconFor(shell)"></svg>
-              <span x-text="shell.label"></span>
+              <span x-text="$store.shells.labelFor(shell)"></span>
             </li>
           </template>
           <div x-h-menu-separator></div>
@@ -300,7 +300,7 @@
                     <template x-for="shell in $store.publish.shells" :key="shell.id">
                       <a x-h-button data-variant="outline" data-size="sm" :href="shell.path" target="_blank" rel="noopener">
                         <svg role="presentation" x-h-lucide data-lucide="external-link"></svg>
-                        <span x-text="shell.label"></span>
+                        <span x-text="$store.shells.labelFor(shell)"></span>
                       </a>
                     </template>
                   </div>

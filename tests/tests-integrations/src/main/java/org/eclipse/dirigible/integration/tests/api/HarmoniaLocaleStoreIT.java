@@ -75,6 +75,22 @@ class HarmoniaLocaleStoreIT {
         }
     }
 
+    /**
+     * A first visit, with nothing saved, opens in the instance's first language (#9153): the store
+     * started from {@code en} and kept it whenever the instance offered it, so an instance offering
+     * {@code bg,en} opened in English for everyone who had not picked a language yet.
+     */
+    @Test
+    void nothingSavedSettlesOnTheInstancesFirstLanguage() {
+        try (Context context = load("")) {
+            eval(context, "App.services.api.request('GET', '/Items');");
+            eval(context, "__releaseLanguages(['bg', 'en']);");
+            assertEquals(1, count(context));
+            assertEquals("bg", eval(context, "__requests[0].language"));
+            assertEquals("bg", eval(context, "Alpine.store('locale').value"));
+        }
+    }
+
     @Test
     void anUnreachableLanguageServiceDoesNotHoldRequestsBack() {
         try (Context context = load("bg")) {
