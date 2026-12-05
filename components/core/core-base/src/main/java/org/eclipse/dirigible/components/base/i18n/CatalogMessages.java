@@ -20,6 +20,7 @@ import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.eclipse.dirigible.commons.config.AppLanguage;
 import org.eclipse.dirigible.repository.api.ICollection;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.repository.api.IResource;
@@ -223,21 +224,9 @@ public final class CatalogMessages {
 
     /** A usable language tag, or {@code null} for none / any. */
     private static String normalize(String language) {
-        if (language == null) {
-            return null;
-        }
-        String trimmed = language.trim()
-                                 .replace('_', '-');
-        if (trimmed.isEmpty() || "*".equals(trimmed)) {
-            return null;
-        }
-        return trimmed;
-    }
-
-    /** The primary subtag of a language tag ({@code bg} of {@code bg-BG}). */
-    private static String primary(String language) {
-        int dash = language.indexOf('-');
-        return (dash > 0 ? language.substring(0, dash) : language).toLowerCase(Locale.ROOT);
+        return AppLanguage.of(language)
+                          .map(AppLanguage::locale)
+                          .orElse(null);
     }
 
     /**
@@ -285,28 +274,15 @@ public final class CatalogMessages {
     }
 
     /**
-     * The locale folder for a language.
+     * The locale folder for a language, by the one rule of {@link AppLanguage#pick} (#9162).
      *
      * @param folders the folder names under {@code i18n/}
      * @param language the language tag
      * @return the folder, or {@code null} when none matches
      */
     public static String localeFolder(List<String> folders, String language) {
-        if (folders == null) {
-            return null;
-        }
-        for (String folder : folders) {
-            if (folder.equalsIgnoreCase(language)) {
-                return folder;
-            }
-        }
-        String primary = primary(language);
-        for (String folder : sorted(folders)) {
-            if (primary(folder).equals(primary)) {
-                return folder;
-            }
-        }
-        return null;
+        return AppLanguage.pick(folders, language)
+                          .orElse(null);
     }
 
     /**

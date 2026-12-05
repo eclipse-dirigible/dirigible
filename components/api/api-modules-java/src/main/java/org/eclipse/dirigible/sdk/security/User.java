@@ -79,7 +79,10 @@ public final class User {
      * ends.
      *
      * @param language the language to bind (a null or blank value leaves the override unset)
+     * @deprecated use {@link #bindLanguage(String)} in a try-with-resources block, which restores the
+     *             language bound before it (#9162)
      */
+    @Deprecated
     public static void setLanguage(String language) {
         UserFacade.setLanguage(language);
     }

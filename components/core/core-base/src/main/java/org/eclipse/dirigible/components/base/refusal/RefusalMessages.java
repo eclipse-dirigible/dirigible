@@ -14,8 +14,8 @@ import java.util.Map;
 import java.util.Optional;
 
 import org.eclipse.dirigible.components.base.i18n.CatalogMessages;
+import org.eclipse.dirigible.components.base.i18n.EffectiveLanguage;
 import org.eclipse.dirigible.components.base.i18n.PluralCategories;
-import org.eclipse.dirigible.components.base.i18n.RequestLanguage;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
@@ -40,15 +40,16 @@ public class RefusalMessages {
     }
 
     /**
-     * The body that answers a refusal, its sentence in the request's language.
+     * The body that answers a refusal, its sentence in the request's language, else the installation's
+     * default (#9162).
      *
      * @param refusal the refusal
      * @param request the request it answers
      * @return the body
      */
     public Map<String, Object> body(Refusal refusal, HttpServletRequest request) {
-        return RefusalBody.of(refusal.getStatus(), message(refusal, RequestLanguage.of(request)), refusal.getMessageKey(),
-                refusal.getMessageParams(), refusal.getField());
+        return RefusalBody.of(refusal.getStatus(), message(refusal, Optional.of(EffectiveLanguage.current(request))),
+                refusal.getMessageKey(), refusal.getMessageParams(), refusal.getField());
     }
 
     /**

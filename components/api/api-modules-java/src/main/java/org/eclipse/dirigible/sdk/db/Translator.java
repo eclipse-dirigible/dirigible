@@ -19,12 +19,12 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
+import org.eclipse.dirigible.commons.config.AppLanguage;
 import org.eclipse.dirigible.commons.config.ApplicationLanguages;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -255,16 +255,17 @@ public final class Translator {
     }
 
     /**
-     * Reduce a locale tag to its primary language subtag, lower-cased ({@code en-US} -> {@code en});
-     * null for a null/blank input.
+     * Reduce a language to its primary subtag by the one rule ({@link AppLanguage#code()}, #9162):
+     * {@code en-US}, {@code en_us} and {@code EN} are {@code en}; the first range of an
+     * {@code Accept-Language}-shaped value counts; null for a null, blank or unreadable input.
      */
     private static String normalize(String language) {
-        if (language == null || language.isBlank()) {
+        if (language == null) {
             return null;
         }
-        String primary = language.trim()
-                                 .split("[-_,;]")[0];
-        return primary.isBlank() ? null : primary.toLowerCase(Locale.ROOT);
+        return AppLanguage.of(language.split("[,;]")[0])
+                          .map(AppLanguage::code)
+                          .orElse(null);
     }
 
     /**

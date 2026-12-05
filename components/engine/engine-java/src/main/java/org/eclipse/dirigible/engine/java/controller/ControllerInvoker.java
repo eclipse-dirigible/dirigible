@@ -18,13 +18,14 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.base.http.request.RequestIds;
 import org.eclipse.dirigible.components.base.http.roles.Roles;
-import org.eclipse.dirigible.components.base.i18n.RequestLanguage;
+import org.eclipse.dirigible.components.base.i18n.EffectiveLanguage;
 import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.base.refusal.RefusalBody;
 import org.eclipse.dirigible.components.base.refusal.RefusalMessages;
@@ -154,7 +155,8 @@ public class ControllerInvoker {
             writeConfirmationRequired(response, e);
         } catch (Refusal refusal) {
             RefusalMessages messages = refusalMessages.getIfAvailable();
-            String message = messages == null ? refusal.getMessage() : messages.message(refusal, RequestLanguage.of(request));
+            String message =
+                    messages == null ? refusal.getMessage() : messages.message(refusal, Optional.of(EffectiveLanguage.current(request)));
             writeBody(response, refusal.getStatus()
                                        .value(),
                     RefusalBody.of(refusal.getStatus(), message, refusal.getMessageKey(), refusal.getMessageParams(), refusal.getField()));
