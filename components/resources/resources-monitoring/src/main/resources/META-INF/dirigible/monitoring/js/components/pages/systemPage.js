@@ -32,7 +32,7 @@ document.addEventListener('alpine:init', () => {
     /** Bytes as MB - every memory figure on this page is in the same unit. */
     mb(bytes) {
       if (!Number.isFinite(bytes) || bytes < 0) return '—';
-      return Math.round(bytes / (1024 * 1024)).toLocaleString() + ' MB';
+      return HarmoniaFormat.number(bytes / (1024 * 1024), '#,##0') + ' MB';
     },
 
     /** A JVM that cannot measure a load reports a negative value - and, on some platforms, NaN. */
@@ -67,11 +67,12 @@ document.addEventListener('alpine:init', () => {
 
     /** A counter's max, when the platform declared one (a pool size, a file-descriptor limit). */
     countText(item) {
-      return item.max ? item.value.toLocaleString() + ' / ' + item.max.toLocaleString() : item.value.toLocaleString();
+      const count = (n) => HarmoniaFormat.number(n, '#,##0');
+      return item.max ? count(item.value) + ' / ' + count(item.max) : count(item.value);
     },
 
     cpuTime(nanos) {
-      return nanos === null || nanos === undefined || nanos < 0 ? '—' : Math.round(nanos / 1000000).toLocaleString() + ' ms';
+      return nanos === null || nanos === undefined || nanos < 0 ? '—' : HarmoniaFormat.number(nanos / 1000000, '#,##0') + ' ms';
     },
   }));
 });

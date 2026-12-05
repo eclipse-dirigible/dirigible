@@ -64,7 +64,7 @@ document.addEventListener('alpine:init', () => {
       const at = instance && (instance.startTime || instance.startedAt);
       if (!at) return '';
       const date = new Date(at);
-      return isNaN(date.getTime()) ? '' : date.toLocaleString();
+      return isNaN(date.getTime()) ? '' : HarmoniaFormat.value(date, true);
     },
 
     /** A variable's declared type - historic and runtime variables name it differently. */
