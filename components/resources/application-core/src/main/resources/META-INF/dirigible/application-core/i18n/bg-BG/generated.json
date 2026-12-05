@@ -140,6 +140,7 @@
       "remove": "Премахни",
       "apply": "Приложи",
       "clearSearch": "Изчисти търсенето",
+      "search": "Търсене",
       "moreActions": "Още действия",
       "general": "Общи",
       "showing": "{{from}}-{{to}} от {{total}} {{name}}",

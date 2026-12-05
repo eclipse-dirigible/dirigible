@@ -102,7 +102,9 @@
       "actAsServing": "Acting as {{person}} — this Inbox serves their tasks, not yours",
       "noTasksActAsHint": "You are acting as {{person}} and this list is theirs. Exit to see your own tasks.",
       "task": "Task",
-      "claimFailed": "The task could not be claimed."
+      "claimFailed": "The task could not be claimed.",
+      "pauseAutoRefresh": "Pause auto-refresh",
+      "resumeAutoRefresh": "Resume auto-refresh"
     },
     "documents": {
       "newFolder": "New folder",

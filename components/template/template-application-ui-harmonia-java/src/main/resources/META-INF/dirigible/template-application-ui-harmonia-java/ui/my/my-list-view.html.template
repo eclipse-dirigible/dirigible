@@ -65,7 +65,7 @@
   <!-- Error -->
   <div x-show="state === 'error'" x-h-info-page>
     <div x-h-info-page-header>
-      <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-error" role="img" aria-label="error"></svg></div>
+      <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-error" role="presentation" aria-hidden="true"></svg></div>
       <div x-h-info-page-title x-text="T('$projectName:${tprefix}.messages.error.loading', 'Could not load')"></div>
       <div x-h-info-page-description x-text="error"></div>
     </div>

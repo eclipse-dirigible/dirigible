@@ -31,7 +31,7 @@
 
   <div x-show="!$store.issues.available" x-h-info-page class="p-4" id="issues-page-unavailable">
     <div x-h-info-page-header>
-      <div x-h-info-page-media.icon><svg x-h-lucide data-lucide="message-square" role="img" aria-label="issues"></svg></div>
+      <div x-h-info-page-media.icon><svg x-h-lucide data-lucide="message-square" role="presentation" aria-hidden="true"></svg></div>
       <div x-h-info-page-title x-text="$store.issues.unavailableMessage()"></div>
     </div>
   </div>
@@ -40,7 +40,7 @@
     <div x-h-split-panel data-size="30%" data-min="280">
       <div x-show="$store.issues.loaded && $store.issues.items.length === 0" x-h-info-page class="p-4">
         <div x-h-info-page-header>
-          <div x-h-info-page-media.icon><svg x-h-lucide data-lucide="message-square" role="img" aria-label="issues"></svg></div>
+          <div x-h-info-page-media.icon><svg x-h-lucide data-lucide="message-square" role="presentation" aria-hidden="true"></svg></div>
           <div x-h-info-page-title x-text="$store.issues.t('shell.issues.none', 'No issues')"></div>
           <div x-h-info-page-description x-text="$store.issues.t('shell.issues.noneHint', 'When something goes wrong, report it from the user menu. You follow it here.')"></div>
         </div>
@@ -70,7 +70,7 @@
     <div x-h-split-panel data-size="70%" data-min="360">
       <div x-show="!$store.issues.selected" x-h-info-page class="p-4">
         <div x-h-info-page-header>
-          <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-info" role="img" aria-label="info"></svg></div>
+          <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-info" role="presentation" aria-hidden="true"></svg></div>
           <div x-h-info-page-title x-text="$store.issues.t('shell.issues.noneSelected', 'No issue selected')"></div>
           <div x-h-info-page-description x-text="$store.issues.t('shell.issues.selectHint', 'Select an issue to read the conversation with the support team.')"></div>
         </div>

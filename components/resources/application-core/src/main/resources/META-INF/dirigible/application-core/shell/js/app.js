@@ -374,6 +374,21 @@ App.listColumns = {
     this.setWidth(table, Math.round(sum));
   },
 
+  gripLabel() {
+    return window.T('application-core:shell.list.resizeColumn', 'Resize column');
+  },
+
+  // A table can mount before the catalogs arrive, and a grip is labelled once - so one effect, set up
+  // with the first grip, re-labels every grip whenever the translator's state changes (#9149).
+  watchGripLabels() {
+    if (this.gripLabelsWatched || !window.Alpine) return;
+    this.gripLabelsWatched = true;
+    Alpine.effect(() => {
+      const label = this.gripLabel();
+      document.querySelectorAll('[data-col-grip]').forEach((grip) => grip.setAttribute('aria-label', label));
+    });
+  },
+
   addGrip(th, state) {
     if (th.querySelector(':scope > [data-col-grip]')) return;
     if (getComputedStyle(th).position === 'static') th.style.position = 'relative';
@@ -382,7 +397,8 @@ App.listColumns = {
     grip.setAttribute('role', 'separator');
     grip.setAttribute('aria-orientation', 'vertical');
     grip.setAttribute('tabindex', '0');
-    grip.setAttribute('aria-label', window.T('application-core:shell.list.resizeColumn', 'Resize column'));
+    grip.setAttribute('aria-label', this.gripLabel());
+    this.watchGripLabels();
     const min = () => Math.round(this.MIN_REM * this.rem());
     // A focusable separator is a widget: it announces the size it controls (here in pixels).
     const announce = () => {
