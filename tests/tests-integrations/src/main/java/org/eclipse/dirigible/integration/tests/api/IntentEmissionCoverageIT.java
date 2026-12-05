@@ -3311,7 +3311,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         }
         int real = createRecord(registrants, "{\"VatNumber\":\" BG123456789 \"}");
         assertEquals("BG123456789", readRecord(registrants, real).get("VatNumber"));
-        assertConflict(registrants, null, "{\"VatNumber\":\"BG123456789\"}", "A Registrant with this 'VatNumber' already exists");
+        // The installation's default language reads the field by its label (#9162), as a person does.
+        assertConflict(registrants, null, "{\"VatNumber\":\"BG123456789\"}", "A Registrant with this 'Vat Number' already exists");
         restAssuredExecutor.execute(() -> given().contentType("application/json")
                                                  .body("{\"VatNumber\":\"not a vat\"}")
                                                  .when()
