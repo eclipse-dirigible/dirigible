@@ -125,6 +125,10 @@ public class TenantSelectionFilter extends OncePerRequestFilter {
             "/services/platform/languages", //
             "/services/platform/country", //
             "/services/platform/clear-cache", //
+            // the two scripts the picker translates its texts through (#9154) - these files only, the
+            // shell's views and the rest of its runtime have no business before a tenant is chosen
+            "/services/web/application-core/shell/js/stores/locale.js", //
+            "/services/web/application-core/shell/js/services/i18n.js", //
             // the logo and favicon branding.js points the picker at
             "/services/web/platform-branding/", //
             "/services/core/theme/", //
