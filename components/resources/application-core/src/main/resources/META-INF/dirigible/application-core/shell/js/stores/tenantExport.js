@@ -257,7 +257,7 @@ document.addEventListener('alpine:init', () => {
     },
 
     limitMessage() {
-      return this.t('shell.tenantExport.limit', 'This tenant keeps up to {{count}} exports. Delete one to make a new one.', { count: this.maxArchives });
+      return this.t('shell.tenantExport.limit', this.maxArchives === 1 ? 'This tenant keeps up to {{count}} export. Delete it to make a new one.' : 'This tenant keeps up to {{count}} exports. Delete one to make a new one.', { count: this.maxArchives });
     },
 
     announce(message) {

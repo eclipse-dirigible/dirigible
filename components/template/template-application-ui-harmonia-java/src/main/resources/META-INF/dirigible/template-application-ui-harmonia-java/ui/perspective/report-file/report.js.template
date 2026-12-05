@@ -639,8 +639,9 @@ document.addEventListener('alpine:init', () => {
         const fontSize = Math.max(6, 10 - Math.max(0, cols.length - 3));
         // The report's name in the user's language, as its page title names it (#8784).
         const title = esc(T('$projectName:${tprefix}.t.${tId}', this.displayName));
-        const rowCount = T('application-core:shell.report.rows', '{{count}} rows', { count: rows.length })
-          + (this.activeFilterCount ? ' ' + T('application-core:shell.report.filtered', '(filtered)') : '');
+        const rowCount = this.activeFilterCount
+          ? T('application-core:shell.report.rowsFiltered', rows.length === 1 ? '{{count}} row (filtered)' : '{{count}} rows (filtered)', { count: rows.length })
+          : T('application-core:shell.report.rows', rows.length === 1 ? '{{count}} row' : '{{count}} rows', { count: rows.length });
         const html = '<!doctype html><html><head><title>' + title + '</title><style>'
           + 'body{font-family:system-ui,-apple-system,sans-serif;margin:24px;color:#111}'
           + 'h1{font-size:18px;margin:0 0 4px}'

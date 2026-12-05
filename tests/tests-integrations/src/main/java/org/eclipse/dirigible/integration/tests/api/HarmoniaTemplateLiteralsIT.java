@@ -66,6 +66,42 @@ class HarmoniaTemplateLiteralsIT {
     /** A page's own title element, which no one reads in a shell (see the class comment). */
     private static final Pattern PAGE_TITLE = Pattern.compile("<title>[^<]*</title>");
 
+    /** The shells' scripts: the stores and pages that build text in JavaScript. */
+    private static final List<String> SHELL_SCRIPTS =
+            List.of("classpath*:META-INF/dirigible/application-core/shell/js/**/*.js", "classpath*:META-INF/dirigible/application/**/*.js",
+                    "classpath*:META-INF/dirigible/admin/**/*.js", "classpath*:META-INF/dirigible/partner/**/*.js",
+                    "classpath*:META-INF/dirigible/personal/**/*.js", "classpath*:META-INF/dirigible/builder/**/*.js",
+                    "classpath*:META-INF/dirigible/database/**/*.js", "classpath*:META-INF/dirigible/monitoring/**/*.js");
+
+    /**
+     * The About store's clipboard report: "Label: value" lines, each a label and its value rather than
+     * a sentence, which #9150 leaves as they are.
+     */
+    private static final String LABEL_VALUE_SCRIPT = "about.js";
+
+    /** The catalogs of the Harmonia shells and of the generated applications' shared chrome. */
+    private static final List<String> SHELL_CATALOGS = List.of("classpath*:META-INF/dirigible/application-core/i18n/**/*.json",
+            "classpath*:META-INF/dirigible/application/i18n/**/*.json", "classpath*:META-INF/dirigible/admin/i18n/**/*.json",
+            "classpath*:META-INF/dirigible/partner/i18n/**/*.json", "classpath*:META-INF/dirigible/personal/i18n/**/*.json",
+            "classpath*:META-INF/dirigible/builder/i18n/**/*.json", "classpath*:META-INF/dirigible/database/i18n/**/*.json",
+            "classpath*:META-INF/dirigible/monitoring/i18n/**/*.json");
+
+    /**
+     * A literal glued in front of a translated piece - the sentence then follows English word order
+     * (#9150).
+     */
+    static final Pattern GLUED_BEFORE = Pattern.compile("'(?:[^'\\\\\\n]|\\\\.)*'\\s*\\+\\s*(?:T|t|shellT)\\(");
+
+    /** A translated piece with a literal glued after it, "Delete" + "?" (#9150). */
+    static final Pattern GLUED_AFTER =
+            Pattern.compile("\\b(?:T|t|shellT)\\(\\s*'[^']*'\\s*,\\s*'(?:[^'\\\\\\n]|\\\\.)*'\\s*\\)\\s*\\+\\s*'");
+
+    /**
+     * A catalog text phrased for every number at once, "{{count}} record(s)" - a count takes _one /
+     * _other (#9150).
+     */
+    static final Pattern EVERY_NUMBER_AT_ONCE = Pattern.compile("\"[^\"]*\\w\\(s\\)[^\"]*\"");
+
     @Test
     void noTemplateCarriesAnUntranslatedLiteral() {
         List<String> problems = new ArrayList<>();
@@ -102,6 +138,65 @@ class HarmoniaTemplateLiteralsIT {
         if (!problems.isEmpty()) {
             fail(problems.size() + " untranslated literal(s) in the shells - bind them through T():\n  " + String.join("\n  ", problems));
         }
+    }
+
+    /**
+     * A sentence is one key with placeholders, never translated pieces joined in English word order
+     * (#9150): "Спри да действаш като" with a name stuck on the end, "Изтриване" + "?".
+     */
+    @Test
+    void noSentenceIsGluedAroundTheTranslator() {
+        List<String> problems = new ArrayList<>();
+        List<String> locations = new ArrayList<>(List.of(TEMPLATES));
+        locations.addAll(SHELL_PAGES);
+        locations.addAll(SHELL_SCRIPTS);
+        for (String location : locations) {
+            for (Resource source : resources(location)) {
+                String path = source.getFilename();
+                if (LABEL_VALUE_SCRIPT.equals(path)) {
+                    continue;
+                }
+                String content = read(source);
+                collect(problems, path, content, GLUED_BEFORE, 0);
+                collect(problems, path, content, GLUED_AFTER, 0);
+            }
+        }
+        if (!problems.isEmpty()) {
+            fail(problems.size() + " sentence(s) glued around a translated piece - make each one key with placeholders:\n  "
+                    + String.join("\n  ", problems));
+        }
+    }
+
+    /** A count takes _one / _other, so "1 запис" and "5 записа" can differ (#9150). */
+    @Test
+    void noCountIsPhrasedForEveryNumberAtOnce() {
+        List<String> problems = new ArrayList<>();
+        for (String location : SHELL_CATALOGS) {
+            for (Resource catalog : resources(location)) {
+                collect(problems, catalog.getFilename(), read(catalog), EVERY_NUMBER_AT_ONCE, 0);
+            }
+        }
+        if (!problems.isEmpty()) {
+            fail(problems.size() + " count text(s) with \"(s)\" - give the key _one / _other forms:\n  " + String.join("\n  ", problems));
+        }
+    }
+
+    /** The glue and the "(s)" are caught in each shape #9150 found. */
+    @Test
+    void aGluedSentenceIsCaught() {
+        List<String> problems = new ArrayList<>();
+        String sample = """
+                <span x-text="T('app:defaults.delete', 'Delete') + '?'"></span>
+                <span x-text="T('app:actAs.stop', 'Stop acting as') + ' ' + name"></span>
+                <span x-text="' ' + T('app:workflowWaiting', 'is waiting for you')"></span>
+                <span x-text="T('app:actAs.stopActing', 'Stop acting as {{name}}', { name: name })"></span>
+                <span x-text="count === 1 ? T('app:one', '{{count}} row', { count }) : ''"></span>
+                """;
+        collect(problems, "sample", sample, GLUED_BEFORE, 0);
+        collect(problems, "sample", sample, GLUED_AFTER, 0);
+        collect(problems, "catalog", "{ \"records\": \"{{count}} record(s)\", \"rows_one\": \"{{count}} row\" }", EVERY_NUMBER_AT_ONCE, 0);
+        assertEquals(List.of("sample:3 ' ' + T(", "sample:1 T('app:defaults.delete', 'Delete') + '",
+                "sample:2 T('app:actAs.stop', 'Stop acting as') + '", "catalog:1 \"{{count}} record(s)\""), problems);
     }
 
     /** The guard is only worth its name if it catches the shapes it was written against. */

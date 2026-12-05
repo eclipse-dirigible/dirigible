@@ -212,8 +212,8 @@
           <div class="p-2" x-show="state.rows.length">
             <span x-h-text.muted class="text-xs"
                   x-text="contentsCapped
-                    ? T('database:explorer.rowsCapped', 'Showing {{count}} rows - the server caps results, so there may be more.', { count: state.rows.length })
-                    : T('database:explorer.rowsShown', 'Showing {{count}} rows.', { count: state.rows.length })"></span>
+                    ? T('database:explorer.rowsCapped', state.rows.length === 1 ? 'Showing {{count}} row - the server caps results, so there may be more.' : 'Showing {{count}} rows - the server caps results, so there may be more.', { count: state.rows.length })
+                    : T('database:explorer.rowsShown', state.rows.length === 1 ? 'Showing {{count}} row.' : 'Showing {{count}} rows.', { count: state.rows.length })"></span>
           </div>
         </div>
 
