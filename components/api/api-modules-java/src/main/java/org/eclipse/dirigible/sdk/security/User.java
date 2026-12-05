@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.sdk.security;
 
 import java.util.Collection;
+import java.util.Optional;
 import org.eclipse.dirigible.components.api.security.ActAsFacade;
 import org.eclipse.dirigible.components.api.security.UserFacade;
 
@@ -68,6 +69,18 @@ public final class User {
 
     public static String getLanguage() {
         return UserFacade.getLanguage();
+    }
+
+    /**
+     * The language of the current thread when one is known, without logging anything when none is: the
+     * language bound to the thread, else the request's {@code Accept-Language}. Work without a request
+     * (a job, a route, a timer step) and without a bound language answers empty, where
+     * {@link #getLanguage()} logs an error.
+     *
+     * @return the language, or empty when none is known
+     */
+    public static Optional<String> findLanguage() {
+        return UserFacade.findLanguage();
     }
 
     /**

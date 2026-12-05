@@ -29,6 +29,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import org.apache.commons.io.IOUtils;
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
+import org.eclipse.dirigible.components.api.security.UserFacade;
 import org.eclipse.dirigible.components.base.context.LoginIdentity;
 import org.eclipse.dirigible.components.base.tenant.Tenant;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
@@ -119,6 +120,18 @@ public class BpmProviderFlowable implements BpmProvider {
      * read multilingual rows in (issue #8776).
      */
     public static final String LAST_COMPLETED_LANGUAGE = "__lastCompletedLanguage";
+
+    /**
+     * The process variable a start records its user in: the user the steps before the first completed
+     * task act for, on the job executor too (issue #9147).
+     */
+    public static final String STARTED_BY = "__startedBy";
+
+    /**
+     * The process variable a start records its user's language in, beside {@link #STARTED_BY}: the
+     * language of the steps before the first completed task (issue #9147).
+     */
+    public static final String STARTED_LANGUAGE = "__startedLanguage";
 
     /**
      * The reserved {@code taskSeparateFrom} name for the record's owner, kept out of a task even when
@@ -335,7 +348,7 @@ public class BpmProviderFlowable implements BpmProvider {
         RuntimeService runtimeService = processEngine.getRuntimeService();
         try {
             ProcessInstance processInstance =
-                    runtimeService.startProcessInstanceByKeyAndTenantId(key, businessKey, variables, getTenantId());
+                    runtimeService.startProcessInstanceByKeyAndTenantId(key, businessKey, withStarter(variables), getTenantId());
             LOGGER.info("Started process instance with id [{}], key [{}] for tenant [{}]", processInstance.getId(), key,
                     processInstance.getTenantId());
             return processInstance.getId();
@@ -343,6 +356,23 @@ public class BpmProviderFlowable implements BpmProvider {
             LOGGER.error("Failed to start process with key [{}]", key, e);
             return null;
         }
+    }
+
+    /**
+     * The start's variables with its user and their language ({@link #STARTED_BY},
+     * {@link #STARTED_LANGUAGE}), when a user is known; a start by nobody (a timer, a seed) records
+     * neither.
+     */
+    private static Map<String, Object> withStarter(Map<String, Object> variables) {
+        Optional<String> user = UserFacade.findName();
+        if (user.isEmpty()) {
+            return variables;
+        }
+        Map<String, Object> started = variables == null ? new HashMap<>() : new HashMap<>(variables);
+        started.put(STARTED_BY, user.get());
+        started.put(STARTED_LANGUAGE, UserFacade.findLanguage()
+                                                .orElse(null));
+        return started;
     }
 
     /**

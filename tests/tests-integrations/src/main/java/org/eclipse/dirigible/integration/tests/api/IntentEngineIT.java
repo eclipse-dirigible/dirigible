@@ -4740,17 +4740,15 @@ class IntentEngineIT extends IntegrationTest {
 
         // Java DAO: every read overlays the translations for the caller's Accept-Language.
         String repository = codeOf("gen/orders/data/settings/CountryRepository.java");
-        assertTrue(repository.contains("Translator.translateList(super.findAll(), User.getLanguage(), \"ORDERS_COUNTRY\")"),
+        assertTrue(repository.contains("Translator.translateList(super.findAll(), User.findLanguage().orElse(null), \"ORDERS_COUNTRY\")"),
                 "the multilingual repository should overlay translations on findAll");
         // orderBy: switches the list to the ordered page, and the my/partner lists read a Criteria page
         // - both must be translated too (#8670).
-        assertTrue(
-                repository.contains(
-                        "Translator.translateList(super.findAll(limit, offset, orderBy), User.getLanguage(), \"ORDERS_COUNTRY\")"),
+        assertTrue(repository.contains(
+                "Translator.translateList(super.findAll(limit, offset, orderBy), User.findLanguage().orElse(null), \"ORDERS_COUNTRY\")"),
                 "the multilingual repository should overlay translations on the ordered findAll(limit, offset, order)");
-        assertTrue(
-                repository.contains(
-                        "Translator.translateList(super.findAll(criteria, limit, offset), User.getLanguage(), \"ORDERS_COUNTRY\")"),
+        assertTrue(repository.contains(
+                "Translator.translateList(super.findAll(criteria, limit, offset), User.findLanguage().orElse(null), \"ORDERS_COUNTRY\")"),
                 "the multilingual repository should overlay translations on the paged findAll(criteria, limit, offset)");
         assertTrue(repository.contains("Translator.translateEntity(super.findById(id)"),
                 "the multilingual repository should overlay translations on findById");
