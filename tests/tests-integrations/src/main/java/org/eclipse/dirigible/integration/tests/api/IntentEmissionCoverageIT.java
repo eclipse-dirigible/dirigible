@@ -47,6 +47,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -56,6 +57,7 @@ import io.restassured.path.json.JsonPath;
 import io.restassured.response.Response;
 
 
+import org.awaitility.Awaitility;
 import org.eclipse.dirigible.components.api.messaging.MessagingFacade;
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
@@ -9568,9 +9570,12 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .body("Note", hasItem("from the file"))
                                                  .body("Note", hasItem("from the file too")),
                 120);
-        // Every read file leaves the drop folder, so the next tick cannot ingest it again.
-        assertTrue(Files.exists(dropFolder.resolve("processed/signals.json")),
-                "an ingested file must be moved out of the drop folder, into processed/");
+        // Every read file leaves the drop folder, so the next tick cannot ingest it again. The handler
+        // moves it right after its rows commit, so the rows can be visible a moment before the move.
+        Awaitility.await()
+                  .atMost(30, TimeUnit.SECONDS)
+                  .untilAsserted(() -> assertTrue(Files.exists(dropFolder.resolve("processed/signals.json")),
+                          "an ingested file must be moved out of the drop folder, into processed/"));
 
         assertArrivalMappingRuntime(signalApi);
     }
