@@ -100,7 +100,7 @@
       <div x-show="!preview" class="hbox flex-wrap items-center gap-2">
         <!-- A report with a period names the window its rows cover (#8506): "Sales (Last 30 days)". -->
         <h1 class="truncate text-xl font-semibold tracking-tight" x-text="T('$projectName:${tprefix}.t.${tId}', displayName) + (periodText ? ' (' + periodText + ')' : '')"></h1>
-        <span x-show="state === 'default'" x-h-badge data-variant="information" x-text="T('application-core:shell.report.rows', '{{count}} rows', { count: count })"></span>
+        <span x-show="state === 'default'" x-h-badge data-variant="information" x-text="T('application-core:shell.report.rows', count === 1 ? '{{count}} row' : '{{count}} rows', { count: count })"></span>
         <!-- The per-column filters live in this menu, the manage list's (#7390): step one lists the
              report's columns, step two edits the one picked, and Apply writes it into `filters` and
              runs the one query that implies. The conditions (a date or number range, a boolean, a

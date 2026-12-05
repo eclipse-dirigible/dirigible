@@ -319,7 +319,7 @@
                     </div>
                     <template x-if="!numberingIsShapeTemplate(row)">
                       <span x-h-text.muted class="text-sm"
-                            x-text="T('application-core:shell.settings.numberingExample', 'Next number:') + ' ' + numberingExample(row)"></span>
+                            x-text="T('application-core:shell.settings.nextNumber', 'Next number: {{example}}', { example: numberingExample(row) })"></span>
                     </template>
                     <template x-if="numberingIsShapeTemplate(row)">
                       <span x-h-text.muted class="text-sm"

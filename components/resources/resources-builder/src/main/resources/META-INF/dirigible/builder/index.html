@@ -119,7 +119,7 @@
              The accessible name repeats the count the badge shows: WCAG 2.5.3 wants the visible text
              inside the name, and axe fails the button otherwise (label-content-name-mismatch). -->
         <button x-h-button x-h-popover-trigger data-variant="transparent" data-size="icon-sm" class="relative"
-                :aria-label="T('application-core:shell.notifications.title', 'Notifications') + ($store.notifications.unreadCount > 0 ? ', ' + T('application-core:shell.notifications.unread', '{{count}} unread', { count: $store.notifications.unreadCount }) : '')">
+                :aria-label="$store.notifications.unreadCount > 0 ? T('application-core:shell.notifications.titleUnread', 'Notifications, {{count}} unread', { count: $store.notifications.unreadCount }) : T('application-core:shell.notifications.title', 'Notifications')">
           <svg role="presentation" x-h-lucide data-lucide="bell"></svg>
           <span x-show="$store.notifications.unreadCount > 0" class="absolute" x-text="$store.notifications.unreadCount"
                 style="right:-2px; bottom:-2px; min-width:15px; height:15px; padding:0 3px; border-radius:9999px; background:#e01b24; color:#fff; font-size:9px; line-height:15px; text-align:center; font-weight:700;"></span>
@@ -276,10 +276,8 @@
                   <span x-h-avatar class="rounded-full" data-variant="positive">
                     <svg x-h-icon data-icon="circle-success" role="img" aria-label="success"></svg>
                   </span>
-                  <span class="text-lg font-medium">
-                    <span x-text="$store.intent.appName"></span>
-                    <span x-text="T('builder:builder.success.isLive', 'is live.')"></span>
-                  </span>
+                  <span class="text-lg font-medium"
+                        x-text="T('builder:builder.success.appLive', '{{app}} is live.', { app: $store.intent.appName })"></span>
                 </div>
 
                 <div x-show="$store.publish.warnings.length" class="builder-warnings vbox gap-1">

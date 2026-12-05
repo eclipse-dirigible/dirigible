@@ -24,8 +24,10 @@
     "noRows": "No rows.",
     "noSchemas": "No schemas in this datasource.",
     "refresh": "Refresh",
-    "rowsCapped": "Showing {{count}} rows - the server caps results, so there may be more.",
-    "rowsShown": "Showing {{count}} rows.",
+    "rowsCapped_one": "Showing {{count}} row - the server caps results, so there may be more.",
+    "rowsCapped_other": "Showing {{count}} rows - the server caps results, so there may be more.",
+    "rowsShown_one": "Showing {{count}} row.",
+    "rowsShown_other": "Showing {{count}} rows.",
     "showContents": "Show contents",
     "showDdl": "Show DDL",
     "title": "Explorer"

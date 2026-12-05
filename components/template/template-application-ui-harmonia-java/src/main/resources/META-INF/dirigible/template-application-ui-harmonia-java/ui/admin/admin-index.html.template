@@ -40,7 +40,7 @@
     <main class="vbox flex-1 overflow-hidden" x-show="selected">
         <div x-h-toolbar>
             <span x-h-toolbar-title x-text="selected ? selected.label : ''"></span>
-            <span class="text-sm opacity-75" x-text="t('shell.admin.records', '{{count}} record(s)', { count: total })"></span>
+            <span class="text-sm opacity-75" x-text="t('shell.admin.records', total === 1 ? '{{count}} record' : '{{count}} records', { count: total })"></span>
             <span class="flex-1"></span>
             <button type="button" x-h-button data-variant="transparent" @click="load()" :aria-label="t('shell.admin.refresh', 'Refresh')">
                 <svg x-h-lucide role="presentation" data-lucide="refresh-cw" class="size-4"></svg>
