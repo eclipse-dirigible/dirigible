@@ -158,7 +158,7 @@
           <!-- Display formats: instance-wide patterns for dates, timestamps and floating-point numbers,
                persisted per user in localStorage (like the language flag) and applied across every app on
                this origin. Picked from presets (#9176) - Europe, USA or ISO, for dates and for numbers - and still stored as
-               patterns, so each field keeps its own decimal count. Apply reloads so all views re-format at once. -->
+               patterns, so each field keeps its own decimal count. A pick reloads so all views re-format at once. -->
           <div class="vbox" :class="languageOptions().length > 1 ? 'mt-8' : ''">
             <h2 x-h-text.h5 x-text="T('application-core:shell.settings.formats', 'Display formats')"></h2>
             <p x-h-text.muted x-text="T('application-core:shell.settings.formatsPresetHint', 'How dates, times and numbers read across all applications.')"></p>
@@ -191,12 +191,6 @@
                   </div>
                 </li>
               </ul>
-              <div x-h-card-footer class="hbox justify-end gap-2 border-t pt-4">
-                <button x-h-button data-variant="outline" @click="$store.formats.reset()"
-                        x-text="T('application-core:shell.settings.resetDefaults', 'Reset to defaults')"></button>
-                <button x-h-button data-variant="primary" @click="$store.formats.apply()"
-                        x-text="T('application-core:shell.settings.apply', 'Apply')"></button>
-              </div>
             </div>
           </div>
           <template x-if="$store.languageCoverage.warnings().length > 0">

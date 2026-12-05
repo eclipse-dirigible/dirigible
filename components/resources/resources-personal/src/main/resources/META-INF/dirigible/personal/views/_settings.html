@@ -89,7 +89,7 @@
         <!-- Display formats: instance-wide patterns for dates, timestamps and floating-point numbers,
              persisted per user in localStorage (like the language flag) and applied across every app on
              this origin. Picked from presets (#9176) - Europe, USA or ISO, for dates and for numbers - and still stored as
-             patterns, so each field keeps its own decimal count. Apply reloads so all views re-format at once. -->
+             patterns, so each field keeps its own decimal count. A pick reloads so all views re-format at once. -->
         <div class="vbox gap-1">
           <span class="text-base font-medium" x-text="T('application-core:shell.settings.formats', 'Display formats')"></span>
           <span x-h-text.muted class="text-sm" x-text="T('application-core:shell.settings.formatsPresetHint', 'How dates, times and numbers read across all applications.')"></span>
@@ -119,10 +119,6 @@
               </div>
             </div>
           </div>
-        </div>
-        <div class="hbox gap-2">
-          <button x-h-button data-variant="primary" @click="$store.formats.apply()" x-text="T('application-core:shell.settings.apply', 'Apply')"></button>
-          <button x-h-button data-variant="outline" @click="$store.formats.reset()" x-text="T('application-core:shell.settings.resetDefaults', 'Reset to defaults')"></button>
         </div>
         <template x-if="$store.languageCoverage.warnings().length > 0">
           <div class="vbox gap-2">

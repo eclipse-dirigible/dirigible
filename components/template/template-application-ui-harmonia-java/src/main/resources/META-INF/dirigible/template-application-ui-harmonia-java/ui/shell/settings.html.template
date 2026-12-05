@@ -149,10 +149,10 @@
                 <li x-h-list-item class="gap-3 px-4 py-3">
                   <p class="flex-1 text-base font-medium" x-text="T('application-core:shell.settings.dateTimeFormat', 'Date and time format')"></p>
                   <div x-h-select class="flex-1" style="max-width: 14rem">
-                    <input x-h-select-input x-model="$store.formats.dates" :aria-label="T('application-core:shell.settings.dateTimeFormat', 'Date and time format')" />
+                    <input x-h-select-input x-model="${dollar}store.formats.dates" :aria-label="T('application-core:shell.settings.dateTimeFormat', 'Date and time format')" />
                     <div x-h-select-content>
                       <div x-h-select-list>
-                        <template x-for="opt in $store.formats.dateOptions()" :key="opt.value">
+                        <template x-for="opt in ${dollar}store.formats.dateOptions()" :key="opt.value">
                           <div x-h-select-option="opt.text" :data-value="opt.value"></div>
                         </template>
                       </div>
@@ -162,10 +162,10 @@
                 <li x-h-list-item class="gap-3 px-4 py-3">
                   <p class="flex-1 text-base font-medium" x-text="T('application-core:shell.settings.numberFormat', 'Number format')"></p>
                   <div x-h-select class="flex-1" style="max-width: 14rem">
-                    <input x-h-select-input x-model="$store.formats.numbers" :aria-label="T('application-core:shell.settings.numberFormat', 'Number format')" />
+                    <input x-h-select-input x-model="${dollar}store.formats.numbers" :aria-label="T('application-core:shell.settings.numberFormat', 'Number format')" />
                     <div x-h-select-content>
                       <div x-h-select-list>
-                        <template x-for="opt in $store.formats.numberOptions()" :key="opt.value">
+                        <template x-for="opt in ${dollar}store.formats.numberOptions()" :key="opt.value">
                           <div x-h-select-option="opt.text" :data-value="opt.value"></div>
                         </template>
                       </div>
@@ -173,12 +173,6 @@
                   </div>
                 </li>
               </ul>
-              <div x-h-card-footer class="hbox justify-end gap-2 border-t pt-4">
-                <button x-h-button data-variant="outline" @click="${dollar}store.formats.reset()"
-                        x-text="T('application-core:shell.settings.resetDefaults', 'Reset to defaults')"></button>
-                <button x-h-button data-variant="primary" @click="${dollar}store.formats.apply()"
-                        x-text="T('application-core:shell.settings.apply', 'Apply')"></button>
-              </div>
             </div>
           </div>
         </div>

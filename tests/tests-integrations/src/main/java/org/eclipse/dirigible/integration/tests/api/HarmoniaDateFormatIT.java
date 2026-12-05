@@ -269,6 +269,11 @@ class HarmoniaDateFormatIT {
             eval(context, "__formats.dates = 'usa'; __formats.numbers = 'europe';");
             assertEquals("MM/dd/yyyy|MM/dd/yyyy h:mm:ss a|#.##0,00",
                     eval(context, "[__formats.date, __formats.dateTime, __formats.number].join('|')").asString());
+            // a pick takes effect at once - stored and reloaded, with no Apply - and once per real change
+            assertEquals("MM/dd/yyyy h:mm:ss a", eval(context, "__stored['codbex.harmonia.format.datetime']").asString());
+            assertEquals(2, eval(context, "__reloads").asInt());
+            eval(context, "__formats.dates = 'usa';");
+            assertEquals(2, eval(context, "__reloads").asInt(), "picking the preset already shown must not reload the page");
         }
         try (Context context = loadWithStore("dd/MM/yy", null, "# ##0,0")) {
             assertEquals("europe europe", eval(context, "__formats.dates + ' ' + __formats.numbers").asString());
@@ -386,6 +391,11 @@ class HarmoniaDateFormatIT {
      */
     private static Context loadWithStore(String datePattern, String dateTimePattern, String numberPattern) {
         Context context = load(datePattern, dateTimePattern, numberPattern);
+        // a picked preset persists itself and reloads, as picking a language does
+        context.eval("js",
+                "var __reloads = 0; localStorage.setItem = function (k, v) { __stored[k] = v; };"
+                        + " localStorage.removeItem = function (k) { delete __stored[k]; };"
+                        + " window.location = { reload: function () { __reloads++; } };");
         context.eval("js", "var __formats = (function () {" + " var stores = {}; var listener;"
                 + " var document = { addEventListener: function (type, f) { if (type === 'alpine:init') listener = f; } };"
                 + " var Alpine = { store: function (name, value) { if (value) { stores[name] = value; if (value.init) value.init(); } return stores[name]; } };"

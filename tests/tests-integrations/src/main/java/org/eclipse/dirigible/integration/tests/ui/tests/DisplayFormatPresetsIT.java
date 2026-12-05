@@ -23,7 +23,7 @@ import com.codeborne.selenide.Selenide;
 /**
  * #9176: Settings → Region & Language offers the display formats as two dropdowns of presets -
  * dates and numbers, each option named by its own example - instead of three pattern fields, and a
- * picked preset re-formats the pages after Apply.
+ * picked preset re-formats the pages at once, with no Apply button.
  */
 class DisplayFormatPresetsIT extends UserInterfaceIntegrationTest {
 
@@ -48,10 +48,12 @@ class DisplayFormatPresetsIT extends UserInterfaceIntegrationTest {
         assertEquals("1 234.56|1.234,56|1,234.56", Selenide.executeJavaScript(
                 "return Alpine.store('formats').numberOptions().map(function (o) { return o.text; }).join('|');"));
 
-        // pick USA dates and European numbers, as the dropdowns' x-model does, and apply (reloads)
-        Selenide.executeJavaScript(
-                "var formats = Alpine.store('formats'); formats.dates = 'usa'; formats.numbers = 'europe'; formats.apply();");
+        // pick USA dates, then European numbers, as the dropdowns' x-model does - each pick applies itself
+        // and reloads the page, with no Apply button
+        Selenide.executeJavaScript("Alpine.store('formats').dates = 'usa';");
         awaitTrue("return !!(window.Alpine && Alpine.store('formats') && Alpine.store('formats').dates === 'usa');");
+        Selenide.executeJavaScript("Alpine.store('formats').numbers = 'europe';");
+        awaitTrue("return !!(window.Alpine && Alpine.store('formats') && Alpine.store('formats').numbers === 'europe');");
 
         assertEquals("12/05/2026 5:02:31 PM",
                 Selenide.executeJavaScript("return HarmoniaFormat.value(new Date(2026, 11, 5, 17, 2, 31), true);"));

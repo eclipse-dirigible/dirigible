@@ -579,19 +579,25 @@
           const n = readKey('number'); if (n) this.number = n;
         },
 
-        // The preset the dates read in (Date + Timestamp together); picking one sets both patterns.
+        // The preset the dates read in (Date + Timestamp together). Picking one takes effect at once,
+        // as picking a language does - only a real change does: a select writing back the value it shows
+        // must not reload the page.
         get dates() { return datesPresetOf(this.date); },
         set dates(id) {
           const preset = PRESETS.dates[id];
-          if (!preset) return;
+          if (!preset || (this.date === preset.date && this.dateTime === preset.dateTime)) return;
           this.date = preset.date;
           this.dateTime = preset.dateTime;
+          this.apply();
         },
 
-        // The preset the numbers read in; picking one sets the Number pattern.
+        // The preset the numbers read in; picking one takes effect at once, as for the dates.
         get numbers() { return numbersPresetOf(this.number); },
         set numbers(id) {
-          if (PRESETS.numbers[id]) this.number = PRESETS.numbers[id];
+          const pattern = PRESETS.numbers[id];
+          if (!pattern || this.number === pattern) return;
+          this.number = pattern;
+          this.apply();
         },
 
         // Each preset named by its own example, so the options need no words.
@@ -608,7 +614,9 @@
         },
 
         // Persist the three patterns (blank -> the instance default) and reload once so every
-        // already-rendered cell re-formats at once — the same reload-to-apply the language flag uses.
+        // already-rendered cell re-formats at once — the same reload-to-apply the language flag uses. A
+        // preset picked applies itself; a Settings page generated before the presets calls this from its
+        // Apply button, and reset() from its Reset one.
         apply() {
           Object.keys(KEYS).forEach((k) => {
             const value = (this[k] || '').trim() || DEFAULTS[k];
