@@ -157,27 +157,38 @@
           </div>
           <!-- Display formats: instance-wide patterns for dates, timestamps and floating-point numbers,
                persisted per user in localStorage (like the language flag) and applied across every app on
-               this origin. Number pattern controls the grouping/decimal separators; each field keeps its
-               own decimal count. Apply reloads so all views re-format at once. -->
+               this origin. Picked from presets (#9176) - Europe, USA or ISO, for dates and for numbers - and still stored as
+               patterns, so each field keeps its own decimal count. Apply reloads so all views re-format at once. -->
           <div class="vbox" :class="languageOptions().length > 1 ? 'mt-8' : ''">
             <h2 x-h-text.h5 x-text="T('application-core:shell.settings.formats', 'Display formats')"></h2>
-            <p x-h-text.muted x-text="T('application-core:shell.settings.formatsHint', 'Patterns for dates, timestamps and numbers across all applications. The number pattern sets the grouping and decimal separators; each field keeps its own number of decimals.')"></p>
+            <p x-h-text.muted x-text="T('application-core:shell.settings.formatsPresetHint', 'How dates, times and numbers read across all applications.')"></p>
             <div x-h-card class="mt-4 w-full overflow-hidden">
               <ul x-h-list>
                 <li x-h-list-item class="gap-3 px-4 py-3">
-                  <p class="flex-1 text-base font-medium" x-text="T('application-core:shell.settings.dateFormat', 'Date format')"></p>
-                  <input x-h-input class="flex-1" style="max-width: 14rem" x-model="$store.formats.date"
-                         placeholder="yyyy-MM-dd" :aria-label="T('application-core:shell.settings.dateFormat', 'Date format')" />
-                </li>
-                <li x-h-list-item class="gap-3 px-4 py-3">
-                  <p class="flex-1 text-base font-medium" x-text="T('application-core:shell.settings.timestampFormat', 'Timestamp format')"></p>
-                  <input x-h-input class="flex-1" style="max-width: 14rem" x-model="$store.formats.dateTime"
-                         placeholder="yyyy-MM-dd HH:mm:ss" :aria-label="T('application-core:shell.settings.timestampFormat', 'Timestamp format')" />
+                  <p class="flex-1 text-base font-medium" x-text="T('application-core:shell.settings.dateTimeFormat', 'Date and time format')"></p>
+                  <div x-h-select class="flex-1" style="max-width: 14rem">
+                    <input x-h-select-input x-model="$store.formats.dates" :aria-label="T('application-core:shell.settings.dateTimeFormat', 'Date and time format')" />
+                    <div x-h-select-content>
+                      <div x-h-select-list>
+                        <template x-for="opt in $store.formats.dateOptions()" :key="opt.value">
+                          <div x-h-select-option="opt.text" :data-value="opt.value"></div>
+                        </template>
+                      </div>
+                    </div>
+                  </div>
                 </li>
                 <li x-h-list-item class="gap-3 px-4 py-3">
                   <p class="flex-1 text-base font-medium" x-text="T('application-core:shell.settings.numberFormat', 'Number format')"></p>
-                  <input x-h-input class="flex-1" style="max-width: 14rem" x-model="$store.formats.number"
-                         placeholder="### ### ### ##0.00" :aria-label="T('application-core:shell.settings.numberFormat', 'Number format')" />
+                  <div x-h-select class="flex-1" style="max-width: 14rem">
+                    <input x-h-select-input x-model="$store.formats.numbers" :aria-label="T('application-core:shell.settings.numberFormat', 'Number format')" />
+                    <div x-h-select-content>
+                      <div x-h-select-list>
+                        <template x-for="opt in $store.formats.numberOptions()" :key="opt.value">
+                          <div x-h-select-option="opt.text" :data-value="opt.value"></div>
+                        </template>
+                      </div>
+                    </div>
+                  </div>
                 </li>
               </ul>
               <div x-h-card-footer class="hbox justify-end gap-2 border-t pt-4">

@@ -238,6 +238,44 @@ class HarmoniaDateFormatIT {
         }
     }
 
+    /**
+     * The USA preset reads on a 12-hour clock (#9176): {@code h} / {@code hh} and {@code a}, in a full
+     * timestamp and in a time of day alone - and its month-first date configures the picker so.
+     */
+    @Test
+    void aUsaTimestampReadsOnATwelveHourClock() {
+        try (Context context = load("MM/dd/yyyy", "MM/dd/yyyy h:mm:ss a")) {
+            assertEquals("12/05/2026 5:02:31 PM", eval(context, "HarmoniaFormat.value(new Date(2026, 11, 5, 17, 2, 31), true)").asString());
+            assertEquals("5:02:31 PM", eval(context, "HarmoniaFormat.time(new Date(2026, 11, 5, 17, 2, 31))").asString());
+            assertEquals("12:05:09 AM", eval(context, "HarmoniaFormat.time(new Date(2026, 11, 5, 0, 5, 9))").asString());
+            assertEquals("12:00:00 PM", eval(context, "HarmoniaFormat.time(new Date(2026, 11, 5, 12, 0, 0))").asString());
+            assertEquals("MDY", eval(context, "HarmoniaFormat.pickerConfig().order").asString());
+        }
+    }
+
+    /**
+     * Display formats are picked from presets (#9176): each option is named by its own example, picking
+     * one sets the patterns everything formats with, and a pattern typed before the presets reads as
+     * the closest one and is kept until the user picks.
+     */
+    @Test
+    void aPresetSetsThePatternsAndIsNamedByItsExample() {
+        try (Context context = loadWithStore(null, null, null)) {
+            assertEquals("2026-12-05 17:02:31|05.12.2026 17:02:31|12/05/2026 5:02:31 PM",
+                    eval(context, "__formats.dateOptions().map(function (o) { return o.text; }).join('|')").asString());
+            assertEquals("1 234.56|1.234,56|1,234.56",
+                    eval(context, "__formats.numberOptions().map(function (o) { return o.text; }).join('|')").asString());
+            assertEquals("iso iso", eval(context, "__formats.dates + ' ' + __formats.numbers").asString(), "ISO is the default");
+            eval(context, "__formats.dates = 'usa'; __formats.numbers = 'europe';");
+            assertEquals("MM/dd/yyyy|MM/dd/yyyy h:mm:ss a|#.##0,00",
+                    eval(context, "[__formats.date, __formats.dateTime, __formats.number].join('|')").asString());
+        }
+        try (Context context = loadWithStore("dd/MM/yy", null, "# ##0,0")) {
+            assertEquals("europe europe", eval(context, "__formats.dates + ' ' + __formats.numbers").asString());
+            assertEquals("dd/MM/yy", eval(context, "__formats.date").asString(), "a typed pattern is kept until a preset is picked");
+        }
+    }
+
     /** An attachment's size in a generated detail panel is that same size (#9155). */
     @Test
     void anAttachmentsSizeReadsTheUsersNumberSeparators() throws Exception {
@@ -332,10 +370,27 @@ class HarmoniaDateFormatIT {
         context.eval("js",
                 "var window = this; " + stored + " var localStorage = { getItem: function (k) { return __stored[k] || null; } };");
         try {
-            context.eval("js", read(FORMAT_JS));
+            String formatJs = read(FORMAT_JS);
+            context.eval("js", formatJs);
+            context.getBindings("js")
+                   .putMember("__formatJs", formatJs);
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to evaluate " + FORMAT_JS, ex);
         }
+        return context;
+    }
+
+    /**
+     * As {@link #load(String, String, String)}, with the {@code formats} store registered as Alpine
+     * would.
+     */
+    private static Context loadWithStore(String datePattern, String dateTimePattern, String numberPattern) {
+        Context context = load(datePattern, dateTimePattern, numberPattern);
+        context.eval("js", "var __formats = (function () {" + " var stores = {}; var listener;"
+                + " var document = { addEventListener: function (type, f) { if (type === 'alpine:init') listener = f; } };"
+                + " var Alpine = { store: function (name, value) { if (value) { stores[name] = value; if (value.init) value.init(); } return stores[name]; } };"
+                + " new Function('document', 'Alpine', 'window', 'localStorage', __formatJs)(document, Alpine, window, localStorage);"
+                + " listener(); return stores.formats; })();");
         return context;
     }
 

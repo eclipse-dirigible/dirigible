@@ -305,7 +305,9 @@
         "msOfficeContentTypes": "Legacy Microsoft Office file types"
       },
       "backToList": "Back to the settings list",
-      "loadFailed": "Could not load this setting."
+      "loadFailed": "Could not load this setting.",
+      "dateTimeFormat": "Date and time format",
+      "formatsPresetHint": "How dates, times and numbers read across all applications."
     },
     "tenantUsers": {
       "title": "Users",

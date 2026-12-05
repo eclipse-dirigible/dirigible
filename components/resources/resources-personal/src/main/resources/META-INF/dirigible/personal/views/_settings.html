@@ -88,23 +88,37 @@
         </div>
         <!-- Display formats: instance-wide patterns for dates, timestamps and floating-point numbers,
              persisted per user in localStorage (like the language flag) and applied across every app on
-             this origin. Number pattern controls the grouping/decimal separators; each field keeps its
-             own decimal count. Apply reloads so all views re-format at once. -->
+             this origin. Picked from presets (#9176) - Europe, USA or ISO, for dates and for numbers - and still stored as
+             patterns, so each field keeps its own decimal count. Apply reloads so all views re-format at once. -->
         <div class="vbox gap-1">
           <span class="text-base font-medium" x-text="T('application-core:shell.settings.formats', 'Display formats')"></span>
-          <span x-h-text.muted class="text-sm" x-text="T('application-core:shell.settings.formatsHint', 'Patterns for dates, timestamps and numbers across all applications. The number pattern sets the grouping and decimal separators; each field keeps its own number of decimals.')"></span>
+          <span x-h-text.muted class="text-sm" x-text="T('application-core:shell.settings.formatsPresetHint', 'How dates, times and numbers read across all applications.')"></span>
         </div>
         <div class="vbox gap-1">
-          <span x-h-text.muted class="text-sm" x-text="T('application-core:shell.settings.dateFormat', 'Date format')"></span>
-          <input x-h-input x-model="$store.formats.date" placeholder="yyyy-MM-dd" />
-        </div>
-        <div class="vbox gap-1">
-          <span x-h-text.muted class="text-sm" x-text="T('application-core:shell.settings.timestampFormat', 'Timestamp format')"></span>
-          <input x-h-input x-model="$store.formats.dateTime" placeholder="yyyy-MM-dd HH:mm:ss" />
+          <span x-h-text.muted class="text-sm" x-text="T('application-core:shell.settings.dateTimeFormat', 'Date and time format')"></span>
+          <div x-h-select>
+            <input x-h-select-input x-model="$store.formats.dates" :aria-label="T('application-core:shell.settings.dateTimeFormat', 'Date and time format')" />
+            <div x-h-select-content>
+              <div x-h-select-list>
+                <template x-for="opt in $store.formats.dateOptions()" :key="opt.value">
+                  <div x-h-select-option="opt.text" :data-value="opt.value"></div>
+                </template>
+              </div>
+            </div>
+          </div>
         </div>
         <div class="vbox gap-1">
           <span x-h-text.muted class="text-sm" x-text="T('application-core:shell.settings.numberFormat', 'Number format')"></span>
-          <input x-h-input x-model="$store.formats.number" placeholder="### ### ### ##0.00" />
+          <div x-h-select>
+            <input x-h-select-input x-model="$store.formats.numbers" :aria-label="T('application-core:shell.settings.numberFormat', 'Number format')" />
+            <div x-h-select-content>
+              <div x-h-select-list>
+                <template x-for="opt in $store.formats.numberOptions()" :key="opt.value">
+                  <div x-h-select-option="opt.text" :data-value="opt.value"></div>
+                </template>
+              </div>
+            </div>
+          </div>
         </div>
         <div class="hbox gap-2">
           <button x-h-button data-variant="primary" @click="$store.formats.apply()" x-text="T('application-core:shell.settings.apply', 'Apply')"></button>

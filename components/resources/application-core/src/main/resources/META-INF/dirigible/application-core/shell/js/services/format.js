@@ -53,6 +53,22 @@
     number: '###' + SPACE + '###' + SPACE + '###' + SPACE + '##0.00',
   };
 
+  // The display formats a user picks from (#9176): one convention for dates (the Date and the Timestamp
+  // pattern together) and one for numbers, each well known in Europe or the USA. ISO is the default, so
+  // nothing changes for a user who never picks. The stored values stay the patterns.
+  const PRESETS = {
+    dates: {
+      iso: { date: DEFAULTS.date, dateTime: DEFAULTS.dateTime },
+      europe: { date: 'dd.MM.yyyy', dateTime: 'dd.MM.yyyy HH:mm:ss' },
+      usa: { date: 'MM/dd/yyyy', dateTime: 'MM/dd/yyyy h:mm:ss a' },
+    },
+    numbers: {
+      iso: DEFAULTS.number,
+      europe: '#.##0,00',
+      usa: '#,##0.00',
+    },
+  };
+
   const readKey = (k) => {
     try {
       return localStorage.getItem(KEYS[k]);
@@ -118,7 +134,10 @@
     return groupingChars.some((c) => intPart.indexOf(c) >= 0);
   };
 
-  // Substitute DateTimeFormatter-style tokens (yyyy, yy, MM, M, dd, d, HH, H, mm, ss) with the value's
+  // The hour on a 12-hour clock: 0 and 12 read 12.
+  const hour12 = (h) => (h % 12 === 0 ? 12 : h % 12);
+
+  // Substitute DateTimeFormatter-style tokens (yyyy, yy, MM, M, dd, d, HH, H, hh, h, mm, ss, a) with the value's
   // components. Longer tokens are replaced before their shorter prefixes; substituted values are digits,
   // so no token re-matches an already-substituted run.
   const applyDatePattern = (pattern, c) => String(pattern)
@@ -130,8 +149,12 @@
     .replace(/d/g, c.da)
     .replace(/HH/g, pad(c.h))
     .replace(/H/g, c.h)
+    .replace(/hh/g, pad(hour12(c.h)))
+    .replace(/h/g, hour12(c.h))
     .replace(/mm/g, pad(c.mi))
-    .replace(/ss/g, pad(c.s));
+    .replace(/ss/g, pad(c.s))
+    // last: the marker it writes ('AM' / 'PM') holds no token
+    .replace(/a/g, c.h < 12 ? 'AM' : 'PM');
 
   // An ISO-ish date / date-time string as a backend or a user may write it: "2026-09-06",
   // "2026-09-06T17:02:31", "2026-09-06 17:02". Its fields are read LITERALLY, as the wall clock they
@@ -153,6 +176,45 @@
   });
 
   // Pattern letters that carry a date field, and the order codes the Harmonia picker's config takes.
+  // A finite number with a field pattern's decimals, in a Number pattern's separators.
+  const formatNumber = (n, fieldPattern, numberPattern) => {
+    const decimals = fieldDecimals(fieldPattern);
+    const { groupSep, decimalSep } = separators(numberPattern);
+    const parts = n.toFixed(decimals.max).split('.');
+    if (parts.length > 1) {
+      // Drop the optional digits the value does not have: trailing zeros past the mandatory count.
+      parts[1] = parts[1].slice(0, decimals.min) + parts[1].slice(decimals.min).replace(/0+$/, '');
+      if (!parts[1]) parts.pop();
+    }
+    if (groupSep && fieldGroups(fieldPattern)) {
+      parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, groupSep);
+    }
+    return parts.length > 1 ? parts[0] + decimalSep + parts[1] : parts[0];
+  };
+
+  // The preset a stored pattern belongs to: its own, else the closest one - a pattern typed before the
+  // presets (#9176) reads as the convention it follows until the user picks one.
+  const datesPresetOf = (datePattern) => {
+    const p = String(datePattern);
+    const own = Object.keys(PRESETS.dates).find((id) => PRESETS.dates[id].date === p);
+    if (own) return own;
+    if (/^M/.test(p)) return 'usa';
+    return /^d/.test(p) ? 'europe' : 'iso';
+  };
+  const numbersPresetOf = (numberPattern) => {
+    const p = String(numberPattern);
+    const own = Object.keys(PRESETS.numbers).find((id) => PRESETS.numbers[id] === p);
+    if (own) return own;
+    const { groupSep, decimalSep } = separators(p);
+    if (decimalSep === ',') return 'europe';
+    return groupSep === ',' ? 'usa' : 'iso';
+  };
+
+  // What a preset looks like - the dropdowns name each option by its own example, so they need no words.
+  const SAMPLE = { y: 2026, mo: 12, da: 5, h: 17, mi: 2, s: 31 };
+  const datesExample = (id) => applyDatePattern(PRESETS.dates[id].dateTime, SAMPLE);
+  const numbersExample = (id) => formatNumber(1234.56, '#,##0.00', PRESETS.numbers[id]);
+
   // The time of day a value stands for, or null when it names none: a Date or an epoch number in the
   // viewer's zone, an offset-carrying string converted to it, an ISO-ish date-time read literally.
   const timeComponents = (v) => {
@@ -172,10 +234,10 @@
   };
 
   // The time part of the instance Timestamp pattern - from its first hour token on ("HH:mm:ss" of
-  // "dd.MM.yyyy HH:mm:ss"); a pattern without one shows the full time.
+  // "dd.MM.yyyy HH:mm:ss", "h:mm:ss a" of "MM/dd/yyyy h:mm:ss a"); a pattern without one shows the full time.
   const timePattern = () => {
     const p = patterns().dateTime;
-    const hour = p.indexOf('H');
+    const hour = p.search(/[Hh]/);
     return hour >= 0 ? p.slice(hour) : 'HH:mm:ss';
   };
 
@@ -281,18 +343,7 @@
       if (value === null || value === undefined || value === '') return empty;
       const n = Number(value);
       if (!isFinite(n)) return value;
-      const decimals = fieldDecimals(fieldPattern);
-      const { groupSep, decimalSep } = separators(patterns().number);
-      const parts = n.toFixed(decimals.max).split('.');
-      if (parts.length > 1) {
-        // Drop the optional digits the value does not have: trailing zeros past the mandatory count.
-        parts[1] = parts[1].slice(0, decimals.min) + parts[1].slice(decimals.min).replace(/0+$/, '');
-        if (!parts[1]) parts.pop();
-      }
-      if (groupSep && fieldGroups(fieldPattern)) {
-        parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, groupSep);
-      }
-      return parts.length > 1 ? parts[0] + decimalSep + parts[1] : parts[0];
+      return formatNumber(n, fieldPattern, patterns().number);
     },
 
     /**
@@ -516,6 +567,8 @@
   if (typeof document !== 'undefined' && document.addEventListener) {
     document.addEventListener('alpine:init', () => {
       Alpine.store('formats', {
+        // The stored patterns. A Settings page generated before the presets (#9176) still edits these
+        // three directly, so they stay the store's state and apply() persists them, as it always did.
         date: DEFAULTS.date,
         dateTime: DEFAULTS.dateTime,
         number: DEFAULTS.number,
@@ -526,11 +579,35 @@
           const n = readKey('number'); if (n) this.number = n;
         },
 
+        // The preset the dates read in (Date + Timestamp together); picking one sets both patterns.
+        get dates() { return datesPresetOf(this.date); },
+        set dates(id) {
+          const preset = PRESETS.dates[id];
+          if (!preset) return;
+          this.date = preset.date;
+          this.dateTime = preset.dateTime;
+        },
+
+        // The preset the numbers read in; picking one sets the Number pattern.
+        get numbers() { return numbersPresetOf(this.number); },
+        set numbers(id) {
+          if (PRESETS.numbers[id]) this.number = PRESETS.numbers[id];
+        },
+
+        // Each preset named by its own example, so the options need no words.
+        dateOptions() {
+          return Object.keys(PRESETS.dates).map((id) => ({ value: id, text: datesExample(id) }));
+        },
+
+        numberOptions() {
+          return Object.keys(PRESETS.numbers).map((id) => ({ value: id, text: numbersExample(id) }));
+        },
+
         defaults() {
           return { ...DEFAULTS };
         },
 
-        // Persist the three edited patterns (blank -> the instance default) and reload once so every
+        // Persist the three patterns (blank -> the instance default) and reload once so every
         // already-rendered cell re-formats at once — the same reload-to-apply the language flag uses.
         apply() {
           Object.keys(KEYS).forEach((k) => {
