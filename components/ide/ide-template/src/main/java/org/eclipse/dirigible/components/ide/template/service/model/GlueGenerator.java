@@ -55,7 +55,7 @@ class GlueGenerator {
             "inboundMessages", "inboundFiles", "imports", "captures", "outbound", "exports", "stepEvents", "rollups", "expansions",
             "expansionCleanups", "settlements", "settlementListeners", "settlementCleanups", "generates", "generateEvents",
             "generateReopens", "generateLineReleases", "transitions", "personalTransitions", "sends", "posts", "aggregates", "postings",
-            "postingReopens", "postReopens", "periodReopenNotices", "printFeeders", "snapshots", "numbering", "resolves");
+            "postingReopens", "postReopens", "periodReopenNotices", "printFeeders", "snapshots", "numbering", "resolves", "members");
 
     /** The renderer. */
     private final ModelTemplateRenderer renderer;
@@ -145,6 +145,7 @@ class GlueGenerator {
             case "snapshots" -> each(collection, source, content, model, parameters, GlueGenerator::bindSnapshot);
             case "numbering" -> each(collection, source, content, model, parameters, GlueGenerator::bindNumbering);
             case "resolves" -> each(collection, source, content, model, parameters, GlueGenerator::bindResolve);
+            case "members" -> each(collection, source, content, model, parameters, GlueGenerator::bindMembers);
             case "rollups" -> rollups(source, content, model, parameters);
             case "aggregates" -> aggregates(source, content, model, parameters);
             default -> List.of();
@@ -444,6 +445,76 @@ class GlueGenerator {
         copy(context, item, "process", "userTask", "className", "entity", "perspective", "keyProperty", "keyAccessor", "field",
                 "claimValue", "unclaimValue");
         context.put("javaPerspective", sanitize(item, "perspective"));
+    }
+
+    /**
+     * Binds an identity entity's {@code members:} (#9180) - the tenant member handler that makes the
+     * record of a member who signs in or whom the users snapshot reports, and writes what a removal and
+     * an erasure write on it. The descriptor carries each value as data (the field, its SQL type, a
+     * literal or the member facts it reads); the Java each one becomes is decided here.
+     *
+     * @param item the descriptor
+     * @param context the template context
+     * @param parameters the generation parameters
+     */
+    private static void bindMembers(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
+        copy(context, item, "className", "entity", "perspective", "keyProperty", "identityProperty");
+        context.put("javaPerspective", sanitize(item, "perspective"));
+        boolean signIn = truthy(item, "createOnSignIn");
+        boolean snapshot = truthy(item, "createOnSnapshot");
+        context.put("createOnSignIn", signIn);
+        context.put("createOnSnapshot", snapshot);
+        context.put("creates", signIn || snapshot);
+        String keyProperty = str(item, "keyProperty");
+        context.put("createAssignments", memberAssignments(asMaps(item.get("create")), keyProperty));
+        List<Map<String, Object>> removed = memberAssignments(asMaps(item.get("removed")), keyProperty);
+        List<Map<String, Object>> forget = memberAssignments(asMaps(item.get("forget")), keyProperty);
+        context.put("removedAssignments", removed);
+        context.put("forgetAssignments", forget);
+        context.put("writesRemoved", !removed.isEmpty());
+        context.put("writesForget", !forget.isEmpty());
+    }
+
+    /**
+     * Renders the values of a {@code members:} {@code set:} map, in the authored order, as the Java
+     * expression each one assigns: {@code null}; a member fact read off the {@code member} handed to
+     * the handler, the first with a value winning; {@code {erased}} as a placeholder unique to the
+     * record held in {@code current}; else the literal in the field's own Java type.
+     *
+     * @param assignments the descriptor's values
+     * @param keyProperty the entity's primary-key property, which {@code {erased}} is made unique by
+     * @return one {@code {field, expression}} per value
+     */
+    static List<Map<String, Object>> memberAssignments(List<Map<String, Object>> assignments, String keyProperty) {
+        List<Map<String, Object>> rendered = new ArrayList<>(assignments.size());
+        for (Map<String, Object> assignment : assignments) {
+            String field = str(assignment, "field");
+            String expression = switch (strOr(assignment, "kind", "")) {
+                case "null" -> "null";
+                case "erased" -> "\"erased-\" + current." + keyProperty;
+                case "fact" -> {
+                    List<String> facts = new ArrayList<>();
+                    Object raw = assignment.get("facts");
+                    if (raw instanceof List<?> list) {
+                        for (Object fact : list) {
+                            facts.add(javaString(String.valueOf(fact)));
+                        }
+                    }
+                    yield "member.firstOf(" + String.join(", ", facts) + ")";
+                }
+                default -> {
+                    String javaClass = ModelDataTypes.parse(str(assignment, "dataType"))
+                                                     .javaClass();
+                    String literal = JavaLiterals.defaultValueExpression(javaClass, str(assignment, "value"), field);
+                    yield literal == null ? javaString(str(assignment, "value")) : literal;
+                }
+            };
+            Map<String, Object> member = new LinkedHashMap<>();
+            member.put("field", field);
+            member.put("expression", expression);
+            rendered.add(member);
+        }
+        return rendered;
     }
 
     /**

@@ -1,5 +1,7 @@
 package ${javaPackageName};
 
+import java.util.Map;
+import java.util.TreeMap;
 import org.eclipse.dirigible.sdk.log.Logger;
 import org.eclipse.dirigible.sdk.log.Logging;
 import org.flowable.engine.delegate.DelegateExecution;
@@ -21,7 +23,13 @@ public class MyServiceTask implements JavaDelegate {
 
     @Override
     public void execute(DelegateExecution execution) {
-        LOGGER.info("Hello World! Process variables: {}", execution.getVariables());
+        // The platform keeps its own bookkeeping in variables whose names begin with "__" (the starter
+        // and their language, the latest completer, ...); the ones the process was started with are
+        // the rest, listed by name.
+        Map<String, Object> variables = new TreeMap<>(execution.getVariables());
+        variables.keySet()
+                 .removeIf(name -> name.startsWith("__"));
+        LOGGER.info("Hello World! Process variables: {}", variables);
     }
 
 }

@@ -198,8 +198,10 @@ public class TenantSelectionManager {
         // The one place both the picker and the auto-selection of a user's only tenant go through, so it
         // is where a sign-in into a tenant is announced. A listener's failure must not undo the selection,
         // which is why listeners catch their own.
-        String email = oauth2Authentication.getPrincipal() instanceof OidcUser oidcUser ? oidcUser.getEmail() : null;
-        events.publishEvent(new TenantEnteredEvent(tenantId, authentication.getName(), email, Instant.now(), previousTenantId));
+        OidcUser oidcUser = oauth2Authentication.getPrincipal() instanceof OidcUser user ? user : null;
+        String email = oidcUser == null ? null : oidcUser.getEmail();
+        String name = oidcUser == null ? null : oidcUser.getFullName();
+        events.publishEvent(new TenantEnteredEvent(tenantId, authentication.getName(), email, Instant.now(), previousTenantId, name));
         return roles;
     }
 
