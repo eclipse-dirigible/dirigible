@@ -30,9 +30,9 @@ import org.flowable.engine.runtime.ProcessInstance;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.server.ResponseStatusException;
 
 /**
  * What a task completion may write into its process, against a REAL Flowable engine (in-memory)
@@ -50,6 +50,7 @@ class BpmServiceCompleteTaskTest {
     private static final String SEPARATED_PROCESS = "separated";
     private static final String CLAIMED_PROCESS = "claimed";
     private static final String OWNER_SEPARATED_PROCESS = "owner-separated";
+    private static final String LABELLED_PROCESS = "labelled";
 
     /** The user {@code UserFacade} names outside a request - who every completion here is made by. */
     private static final String USER = "guest";
@@ -115,6 +116,35 @@ class BpmServiceCompleteTaskTest {
                     </definitions>
                     """;
 
+    /**
+     * An approval generated since #8734: it names the document and its actions by their catalog labels
+     * instead of an English sentence.
+     */
+    private static final String LABELLED_PROCESS_XML =
+            """
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:flowable="http://flowable.org/bpmn" targetNamespace="http://www.flowable.org/processdef">
+                      <process id="labelled" name="Labelled" isExecutable="true">
+                        <startEvent id="start"></startEvent>
+                        <userTask id="submit" name="Submit"></userTask>
+                        <userTask id="approve" name="Approve">
+                          <extensionElements>
+                            <flowable:property name="taskSeparateFrom" value="submit"></flowable:property>
+                            <flowable:property name="taskSeparationDocument" value="app:app-model.t.APP_EXPENSE_CLAIM"></flowable:property>
+                            <flowable:property name="taskSeparationDocumentText" value="Expense Claim"></flowable:property>
+                            <flowable:property name="taskActions" value="approve,sendBack"></flowable:property>
+                            <flowable:property name="taskActionLabelKeys" value="app:Review-form.t.Approve,app:Review-form.t.SendBack"></flowable:property>
+                            <flowable:property name="taskActionLabels" value="Approve,Send Back"></flowable:property>
+                          </extensionElements>
+                        </userTask>
+                        <endEvent id="end"></endEvent>
+                        <sequenceFlow id="flow_start_submit" sourceRef="start" targetRef="submit"></sequenceFlow>
+                        <sequenceFlow id="flow_submit_approve" sourceRef="submit" targetRef="approve"></sequenceFlow>
+                        <sequenceFlow id="flow_approve_end" sourceRef="approve" targetRef="end"></sequenceFlow>
+                      </process>
+                    </definitions>
+                    """;
+
     /** Two tasks: the first may write nothing but its action, the second its editable Solution. */
     private static final String DECLARING_PROCESS_XML =
             """
@@ -173,6 +203,7 @@ class BpmServiceCompleteTaskTest {
         deploy(SEPARATED_PROCESS, SEPARATED_PROCESS_XML);
         deploy(CLAIMED_PROCESS, CLAIMED_PROCESS_XML);
         deploy(OWNER_SEPARATED_PROCESS, OWNER_SEPARATED_PROCESS_XML);
+        deploy(LABELLED_PROCESS, LABELLED_PROCESS_XML);
 
         BpmProviderFlowable bpmProvider =
                 new BpmProviderFlowable(mock(IRepository.class), tenantContext(), mock(FlowableArtefactsValidator.class), engine);
@@ -280,13 +311,62 @@ class BpmServiceCompleteTaskTest {
         assertEquals(USER, variablesOf(instance).get("__completedBy_submit"), "the completion records its own user, never a sent one");
         String approve = taskOf(instance);
 
-        ResponseStatusException completion = assertThrows(ResponseStatusException.class, () -> bpmService.completeTask(approve, null));
-        ResponseStatusException claim = assertThrows(ResponseStatusException.class, () -> bpmService.claimTask(approve, USER));
+        Refusal completion = assertThrows(Refusal.class, () -> bpmService.completeTask(approve, null));
+        Refusal claim = assertThrows(Refusal.class, () -> bpmService.claimTask(approve, USER));
 
-        assertEquals(HttpStatus.FORBIDDEN, completion.getStatusCode());
-        assertEquals("You cannot approve your own claim", completion.getReason());
-        assertEquals(HttpStatus.FORBIDDEN, claim.getStatusCode());
+        // A task generated before #8734 names no labels: it is refused with the sentence it carries.
+        assertEquals(HttpStatus.CONFLICT, completion.getStatus());
+        assertEquals("application-core:refusals.bpm.separation.authored", completion.getMessageKey());
+        assertEquals("You cannot approve your own claim", completion.getMessage());
+        assertEquals(HttpStatus.CONFLICT, claim.getStatus());
         assertEquals(approve, taskOf(instance), "the approval stays open for someone else");
+    }
+
+    @Test
+    void aClaimOfASeparatedTaskNamesTheDocumentByItsCatalogLabel() {
+        String approve = submittedLabelledApproval();
+
+        Refusal claim = assertThrows(Refusal.class, () -> bpmService.claimTask(approve, USER));
+
+        assertEquals(HttpStatus.CONFLICT, claim.getStatus());
+        assertEquals("application-core:refusals.bpm.separation.claim", claim.getMessageKey());
+        assertEquals(Refusal.label("app:app-model.t.APP_EXPENSE_CLAIM", "Expense Claim"), claim.getMessageParams()
+                                                                                               .get("document"));
+        assertEquals("You cannot take this task: it is about your own expense claim.", claim.getMessage());
+    }
+
+    @Test
+    void aCompletionOfASeparatedTaskNamesTheActionItTried() {
+        String approve = submittedLabelledApproval();
+
+        Refusal sendBack = assertThrows(Refusal.class, () -> bpmService.completeTask(approve, completion(Map.of("action", "sendBack"))));
+
+        assertEquals(HttpStatus.CONFLICT, sendBack.getStatus());
+        assertEquals("application-core:refusals.bpm.separation.action", sendBack.getMessageKey());
+        assertEquals(Refusal.label("app:Review-form.t.SendBack", "Send Back"), sendBack.getMessageParams()
+                                                                                       .get("action"));
+        assertEquals("You cannot send back your own expense claim.", sendBack.getMessage());
+    }
+
+    @Test
+    void aCompletionOfASeparatedTaskWithoutAKnownActionIsRefusedInGeneralTerms() {
+        String approve = submittedLabelledApproval();
+
+        Refusal unnamed = assertThrows(Refusal.class, () -> bpmService.completeTask(approve, null));
+        Refusal unknown = assertThrows(Refusal.class, () -> bpmService.completeTask(approve, completion(Map.of("action", "escalate"))));
+
+        assertEquals("application-core:refusals.bpm.separation.generic", unnamed.getMessageKey());
+        assertEquals("application-core:refusals.bpm.separation.generic", unknown.getMessageKey());
+        assertEquals(HttpStatus.CONFLICT, unknown.getStatus());
+    }
+
+    /**
+     * A labelled process whose submission this user completed, so its approval is separated from them.
+     */
+    private String submittedLabelledApproval() {
+        ProcessInstance instance = start(LABELLED_PROCESS, Map.of());
+        bpmService.completeTask(taskOf(instance), null);
+        return taskOf(instance);
     }
 
     @Test
@@ -308,9 +388,10 @@ class BpmServiceCompleteTaskTest {
         ProcessInstance instance = start(CLAIMED_PROCESS, Map.of());
         String confirm = taskOf(instance);
 
-        ResponseStatusException unclaimed = assertThrows(ResponseStatusException.class, () -> bpmService.completeTask(confirm, null));
+        Refusal unclaimed = assertThrows(Refusal.class, () -> bpmService.completeTask(confirm, null));
 
-        assertEquals(HttpStatus.CONFLICT, unclaimed.getStatusCode());
+        assertEquals(HttpStatus.CONFLICT, unclaimed.getStatus());
+        assertEquals("application-core:refusals.bpm.claimRequired", unclaimed.getMessageKey());
         assertEquals(confirm, taskOf(instance), "the refused completion leaves the task open");
 
         bpmService.claimTask(confirm, USER);
@@ -327,12 +408,12 @@ class BpmServiceCompleteTaskTest {
         ProcessInstance instance = start(OWNER_SEPARATED_PROCESS, Map.of("__personalUser", USER));
         String approve = taskOf(instance);
 
-        ResponseStatusException claim = assertThrows(ResponseStatusException.class, () -> bpmService.claimTask(approve, USER));
-        ResponseStatusException completion = assertThrows(ResponseStatusException.class, () -> bpmService.completeTask(approve, null));
+        Refusal claim = assertThrows(Refusal.class, () -> bpmService.claimTask(approve, USER));
+        Refusal completion = assertThrows(Refusal.class, () -> bpmService.completeTask(approve, null));
 
-        assertEquals(HttpStatus.FORBIDDEN, claim.getStatusCode());
-        assertEquals("You cannot approve your own leave request", claim.getReason());
-        assertEquals(HttpStatus.FORBIDDEN, completion.getStatusCode());
+        assertEquals(HttpStatus.CONFLICT, claim.getStatus());
+        assertEquals("You cannot approve your own leave request", claim.getMessage());
+        assertEquals(HttpStatus.CONFLICT, completion.getStatus());
         assertEquals(approve, taskOf(instance), "the approval stays open for another member of the group");
     }
 
@@ -341,11 +422,11 @@ class BpmServiceCompleteTaskTest {
         ProcessInstance instance = start(OWNER_SEPARATED_PROCESS, Map.of("__personalUser", " " + USER.toUpperCase(Locale.ROOT) + " "));
         String approve = taskOf(instance);
 
-        ResponseStatusException claim = assertThrows(ResponseStatusException.class, () -> bpmService.claimTask(approve, USER));
-        ResponseStatusException completion = assertThrows(ResponseStatusException.class, () -> bpmService.completeTask(approve, null));
+        Refusal claim = assertThrows(Refusal.class, () -> bpmService.claimTask(approve, USER));
+        Refusal completion = assertThrows(Refusal.class, () -> bpmService.completeTask(approve, null));
 
-        assertEquals(HttpStatus.FORBIDDEN, claim.getStatusCode());
-        assertEquals(HttpStatus.FORBIDDEN, completion.getStatusCode());
+        assertEquals(HttpStatus.CONFLICT, claim.getStatus());
+        assertEquals(HttpStatus.CONFLICT, completion.getStatus());
         assertEquals(approve, taskOf(instance), "the approval stays open for another member of the group");
     }
 
