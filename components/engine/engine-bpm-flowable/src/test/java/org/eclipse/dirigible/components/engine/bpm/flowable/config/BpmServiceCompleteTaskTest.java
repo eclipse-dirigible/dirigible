@@ -249,6 +249,30 @@ class BpmServiceCompleteTaskTest {
         assertEquals("bg", variablesOf(instance).get(BpmProviderFlowable.LAST_COMPLETED_LANGUAGE));
     }
 
+    /**
+     * A start records its user and their language, for the steps before the first completed task to act
+     * in (issue #9147) - here the user and language an event's handler is bound to.
+     */
+    @Test
+    void theStartRecordsItsUserAndTheirLanguage() {
+        String instanceId;
+        try (OriginatingUser.Binding binding = OriginatingUser.bind("requester", "bg")) {
+            instanceId = bpmService.startProcess(SEPARATED_PROCESS, null, Map.of());
+        }
+        Map<String, Object> variables = engine.getRuntimeService()
+                                              .getVariables(instanceId);
+        assertEquals("requester", variables.get(BpmProviderFlowable.STARTED_BY));
+        assertEquals("bg", variables.get(BpmProviderFlowable.STARTED_LANGUAGE));
+    }
+
+    @Test
+    void aStartByNobodyRecordsNoStarter() {
+        Map<String, Object> variables = engine.getRuntimeService()
+                                              .getVariables(bpmService.startProcess(SEPARATED_PROCESS, null, Map.of()));
+        assertFalse(variables.containsKey(BpmProviderFlowable.STARTED_BY));
+        assertFalse(variables.containsKey(BpmProviderFlowable.STARTED_LANGUAGE));
+    }
+
     @Test
     void whoeverCompletedTheSubmissionMayNeitherClaimNorCompleteTheApproval() {
         ProcessInstance instance = start(SEPARATED_PROCESS, Map.of());

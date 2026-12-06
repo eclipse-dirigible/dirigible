@@ -3680,12 +3680,13 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 
     // ${name} is multilingual: every read overlays the translated property values from the
     // ${tablePrefix}${dataName}_LANG table for the caller's language (the Accept-Language request
-    // header - the Harmonia shell sends the Settings language there). Outside a request scope, or
-    // with no translations for the language, the base values pass through unchanged.
+    // header - the Harmonia shell sends the Settings language there). Outside a request scope (a job,
+    // a route, a timer step) with no bound language, or with no translations for the language, the
+    // base values pass through unchanged - silently: the language is found, never demanded (#9147).
 
     @Override
     public ${name}Entity findById(Object id) {
-        return Translator.translateEntity(super.findById(id), id, User.getLanguage(), "${tablePrefix}${dataName}");
+        return Translator.translateEntity(super.findById(id), id, User.findLanguage().orElse(null), "${tablePrefix}${dataName}");
     }
 
     /**
@@ -3698,7 +3699,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * stores the payload as sent. Translations themselves are seeded, never edited through this write.
      */
     private void keepBaseValues(${name}Entity entity) {
-        Translator.keepBaseValues(entity, entity.${pkPropertyName}, User.getLanguage(), "${tablePrefix}${dataName}",
+        Translator.keepBaseValues(entity, entity.${pkPropertyName}, User.findLanguage().orElse(null), "${tablePrefix}${dataName}",
                 () -> super.findById(entity.${pkPropertyName}));
     }
 
@@ -3706,46 +3707,46 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
     public java.util.Optional<${name}Entity> findOne(Object id) {
         // The generated controller reads single records through findOne - translate that path too.
         return super.findOne(id)
-                    .map(entity -> Translator.translateEntity(entity, id, User.getLanguage(), "${tablePrefix}${dataName}"));
+                    .map(entity -> Translator.translateEntity(entity, id, User.findLanguage().orElse(null), "${tablePrefix}${dataName}"));
     }
 
     @Override
     public List<${name}Entity> findAll() {
-        return Translator.translateList(super.findAll(), User.getLanguage(), "${tablePrefix}${dataName}");
+        return Translator.translateList(super.findAll(), User.findLanguage().orElse(null), "${tablePrefix}${dataName}");
     }
 
     @Override
     public List<${name}Entity> findAll(int limit, int offset) {
-        return Translator.translateList(super.findAll(limit, offset), User.getLanguage(), "${tablePrefix}${dataName}");
+        return Translator.translateList(super.findAll(limit, offset), User.findLanguage().orElse(null), "${tablePrefix}${dataName}");
     }
 
     @Override
     public List<${name}Entity> findAll(int limit, int offset, String orderBy) {
         // The generated controller's list reads its page through this overload when the entity
         // declares orderBy: (#8670).
-        return Translator.translateList(super.findAll(limit, offset, orderBy), User.getLanguage(), "${tablePrefix}${dataName}");
+        return Translator.translateList(super.findAll(limit, offset, orderBy), User.findLanguage().orElse(null), "${tablePrefix}${dataName}");
     }
 
     @Override
     public List<${name}Entity> findAll(Criteria criteria) {
-        return Translator.translateList(super.findAll(criteria), User.getLanguage(), "${tablePrefix}${dataName}");
+        return Translator.translateList(super.findAll(criteria), User.findLanguage().orElse(null), "${tablePrefix}${dataName}");
     }
 
     @Override
     public List<${name}Entity> findAll(Criteria criteria, int limit, int offset) {
         // The generated "my" / partner controllers read their page through this overload (#8670).
-        return Translator.translateList(super.findAll(criteria, limit, offset), User.getLanguage(), "${tablePrefix}${dataName}");
+        return Translator.translateList(super.findAll(criteria, limit, offset), User.findLanguage().orElse(null), "${tablePrefix}${dataName}");
     }
 
     @Override
     public List<${name}Entity> query(String hql, Map<String, Object> parameters) {
-        return Translator.translateList(super.query(hql, parameters), User.getLanguage(), "${tablePrefix}${dataName}");
+        return Translator.translateList(super.query(hql, parameters), User.findLanguage().orElse(null), "${tablePrefix}${dataName}");
     }
 
     @Override
     public List<${name}Entity> query(String hql, Map<String, Object> parameters, int limit, int offset) {
         // The generated controller's POST /search reads its page through this overload (#8633).
-        return Translator.translateList(super.query(hql, parameters, limit, offset), User.getLanguage(), "${tablePrefix}${dataName}");
+        return Translator.translateList(super.query(hql, parameters, limit, offset), User.findLanguage().orElse(null), "${tablePrefix}${dataName}");
     }
 
     /**
