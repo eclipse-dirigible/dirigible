@@ -121,6 +121,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         List<Map<String, Object>> writers = buildWriters(model, settings);
         List<Map<String, Object>> setters = buildSetters(model, settings);
         List<Map<String, Object>> claimListeners = buildClaimListeners(model, settings);
+        List<Map<String, Object>> members = MembersSupport.build(model, settings);
         List<Map<String, Object>> notifications = buildNotifications(model, byName, compositionParents, settings, context);
         List<Map<String, Object>> schedules = buildSchedules(model, byName, compositionParents, settings, context);
         List<Map<String, Object>> integrations = buildIntegrations(model, byName, compositionParents, settings, context);
@@ -161,7 +162,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 && exports.isEmpty() && stepEvents.isEmpty() && rollups.isEmpty() && expansions.isEmpty() && settlements.isEmpty()
                 && generates.isEmpty() && transitions.isEmpty() && printFeeders.isEmpty() && postings.isEmpty() && snapshots.isEmpty()
                 && numbering.isEmpty() && posts.isEmpty() && aggregates.isEmpty() && sends.isEmpty() && resolves.isEmpty()
-                && periodReopenNotices.isEmpty()) {
+                && periodReopenNotices.isEmpty() && members.isEmpty()) {
             // No process glue for this intent - any stale .glue is removed by the post-pass scrub.
             return;
         }
@@ -181,6 +182,9 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         // descriptor stays byte-identical.
         if (!claimListeners.isEmpty()) {
             glue.put("claimListeners", claimListeners);
+        }
+        if (!members.isEmpty()) {
+            glue.put(MembersSupport.COLLECTION, members);
         }
         glue.put("notifications", notifications);
         glue.put("schedules", schedules);

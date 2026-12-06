@@ -270,6 +270,13 @@ public class EntityIntent {
     private String identity;
 
     /**
+     * On the entity that declares {@code identity:}, the record made and kept for each member of the
+     * tenant (#9180): which platform signals make it, what it is made with, what a member's removal and
+     * erasure write on it. Null when the entity keeps no record per member.
+     */
+    private MembersIntent members;
+
+    /**
      * A display-label expression - literals plus {@code &#123;field&#125;} /
      * {@code &#123;Relation.field&#125;} tokens (one hop; {@code |format} applies a date pattern to
      * temporal values). Generates a stored, read-only {@code Name} property recomputed by the
@@ -824,6 +831,14 @@ public class EntityIntent {
 
     public void setIdentity(String identity) {
         this.identity = identity;
+    }
+
+    public MembersIntent getMembers() {
+        return members;
+    }
+
+    public void setMembers(MembersIntent members) {
+        this.members = members;
     }
 
     public String getLabel() {

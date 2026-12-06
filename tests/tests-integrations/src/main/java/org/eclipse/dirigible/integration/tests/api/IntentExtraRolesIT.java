@@ -261,8 +261,8 @@ class IntentExtraRolesIT extends IntegrationTest {
         // The approval opts in to them - and still refuses the one who submitted.
         String approve = taskFor(leave, "Approve");
         restAssuredExecutor.execute(() -> complete(approve, "approve").then()
-                                                                      .statusCode(403)
-                                                                      .body(containsString("You cannot approve your own leave request")),
+                                                                      .statusCode(409)
+                                                                      .body(containsString("You cannot approve your own leave request.")),
                 "localhost", REQUESTER, PASSWORD);
         restAssuredExecutor.execute(() -> complete(approve, "approve").then()
                                                                       .statusCode(200),

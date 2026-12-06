@@ -48,6 +48,7 @@ class RefusalSourcesTest {
      * #8856 adds it here.
      */
     private static final List<String> MIGRATED_MODULES = List.of("engine/engine-java", "engine/engine-cms", "engine/engine-bpm-flowable",
+            "engine/engine-issues", "engine/engine-numbering", "engine/engine-document", "engine/engine-jobs", "engine/engine-native-apps",
             "data/data-import", "data/data-export", "data/data-management", "data/data-migrations");
 
     /**
