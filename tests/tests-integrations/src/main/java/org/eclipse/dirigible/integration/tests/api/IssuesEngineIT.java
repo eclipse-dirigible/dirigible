@@ -189,7 +189,8 @@ class IssuesEngineIT extends IntegrationTest {
                                                  .when()
                                                  .post("/services/inbox/tasks/" + triageTaskId.get())
                                                  .then()
-                                                 .statusCode(400),
+                                                 .statusCode(409)
+                                                 .body("messageKey", equalTo("application-core:refusals.issues.completeFromIssuesPage")),
                 OPERATOR, OPERATOR_PASSWORD);
 
         // 6. the operator confirms it, leaves a memo, and asks the reporter for a screenshot

@@ -21,7 +21,9 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.issues.IssueCaller.Caller;
+import org.eclipse.dirigible.components.engine.issues.IssueViews.IssueDraft;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
@@ -100,9 +102,11 @@ class IssueServiceTenantFilterTest {
         issue.moveTo(IssueStatus.RESOLVED, Instant.now());
         when(issues.findByIdAndTenantIdAndReporter(7L, "t1", "alice")).thenReturn(Optional.of(issue));
 
-        ResponseStatusException refused = assertThrows(ResponseStatusException.class, () -> service.answer(ALICE_IN_T1, 7L, "again"));
+        Refusal refused = assertThrows(Refusal.class, () -> service.answer(ALICE_IN_T1, 7L, "again"));
 
-        assertEquals(HttpStatus.CONFLICT, refused.getStatusCode());
+        assertEquals(HttpStatus.CONFLICT, refused.getStatus());
+        assertEquals("application-core:refusals.issues.closed", refused.getMessageKey());
+        verify(messages, never()).save(any());
     }
 
     @Test
@@ -110,10 +114,10 @@ class IssueServiceTenantFilterTest {
         Issue issue = issue("t1", "alice");
         when(issues.findById(7L)).thenReturn(Optional.of(issue));
 
-        ResponseStatusException refused =
-                assertThrows(ResponseStatusException.class, () -> service.decide("op", 7L, IssueDecision.RESOLVE, null));
+        Refusal refused = assertThrows(Refusal.class, () -> service.decide("op", 7L, IssueDecision.RESOLVE, null));
 
-        assertEquals(HttpStatus.CONFLICT, refused.getStatusCode());
+        assertEquals(HttpStatus.CONFLICT, refused.getStatus());
+        assertEquals("application-core:refusals.issues.notTriaged", refused.getMessageKey());
         verify(lifecycle, never()).complete(any(), any(), any());
     }
 
@@ -123,10 +127,45 @@ class IssueServiceTenantFilterTest {
         issue.moveTo(IssueStatus.OPEN, Instant.now());
         when(issues.findById(7L)).thenReturn(Optional.of(issue));
 
-        ResponseStatusException refused =
-                assertThrows(ResponseStatusException.class, () -> service.decide("op", 7L, IssueDecision.REQUEST, " "));
+        Refusal refused = assertThrows(Refusal.class, () -> service.decide("op", 7L, IssueDecision.REQUEST, " "));
 
-        assertEquals(HttpStatus.BAD_REQUEST, refused.getStatusCode());
+        assertEquals(HttpStatus.BAD_REQUEST, refused.getStatus());
+        assertEquals("application-core:refusals.issues.requestNeedsMessage", refused.getMessageKey());
+        assertEquals("message", refused.getField());
+    }
+
+    @Test
+    void anOpenIssueIsNotConfirmedTwice() {
+        Issue issue = issue("t1", "alice");
+        issue.moveTo(IssueStatus.OPEN, Instant.now());
+        when(issues.findById(7L)).thenReturn(Optional.of(issue));
+
+        Refusal refused = assertThrows(Refusal.class, () -> service.decide("op", 7L, IssueDecision.CONFIRM, null));
+
+        assertEquals(HttpStatus.CONFLICT, refused.getStatus());
+        assertEquals("application-core:refusals.issues.alreadyConfirmed", refused.getMessageKey());
+    }
+
+    @Test
+    void aReportWithoutASubjectIsRefusedAboutTheSubject() {
+        Refusal refused = assertThrows(Refusal.class, () -> service.file(ALICE_IN_T1, new IssueDraft(" ", null, null, null, null)));
+
+        assertEquals(HttpStatus.BAD_REQUEST, refused.getStatus());
+        assertEquals("application-core:refusals.issues.subjectRequired", refused.getMessageKey());
+        assertEquals("subject", refused.getField());
+        verify(issues, never()).save(any());
+    }
+
+    @Test
+    void aTooLongCategoryIsRefusedWithItsLimit() {
+        Refusal refused = assertThrows(Refusal.class,
+                () -> service.file(ALICE_IN_T1, new IssueDraft("It broke", null, null, "c".repeat(Issue.CATEGORY_LENGTH + 1), null)));
+
+        assertEquals(HttpStatus.BAD_REQUEST, refused.getStatus());
+        assertEquals("application-core:refusals.issues.categoryTooLong", refused.getMessageKey());
+        assertEquals(Issue.CATEGORY_LENGTH, refused.getMessageParams()
+                                                   .get("max"));
+        assertEquals("The category is too long: enter at most 64 characters.", refused.getMessage());
     }
 
     @Test

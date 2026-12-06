@@ -27,6 +27,9 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
+import org.eclipse.dirigible.commons.config.Configuration;
+import org.eclipse.dirigible.commons.config.DirigibleConfig;
+import org.eclipse.dirigible.components.base.tenant.TenantMemberEvent;
 import org.eclipse.dirigible.components.base.tenant.TenantUserForgetParticipant;
 import org.eclipse.dirigible.components.tenants.domain.Tenant;
 import org.eclipse.dirigible.components.tenants.domain.TenantProperties;
@@ -34,9 +37,11 @@ import org.eclipse.dirigible.components.tenants.domain.TenantStatus;
 import org.eclipse.dirigible.components.tenants.service.TenantPropertiesService;
 import org.eclipse.dirigible.components.tenants.service.TenantService;
 import org.eclipse.dirigible.components.tenants.service.UserService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -54,10 +59,18 @@ class TenantUserReplicaServiceTest {
     private TenantPropertiesService properties;
     private UserService platformUsers;
     private TenantUserForgetParticipant forgetParticipant;
+    private ApplicationEventPublisher events;
     private TenantUserReplicaService service;
+
+    @AfterEach
+    void switchTenantUsersOff() {
+        Configuration.remove(DirigibleConfig.TENANT_USERS_ENABLED.getKey());
+    }
 
     @BeforeEach
     void setUp() {
+        Configuration.set(DirigibleConfig.TENANT_USERS_ENABLED.getKey(), "true");
+        events = mock(ApplicationEventPublisher.class);
         users = mock(TenantUserRepository.class);
         tenants = mock(TenantService.class);
         when(tenants.findById(TENANT)).thenReturn(Optional.of(mock(Tenant.class)));
@@ -72,7 +85,64 @@ class TenantUserReplicaServiceTest {
         // A mock manager runs every TransactionTemplate callback inline.
         forgetParticipant = mock(TenantUserForgetParticipant.class);
         service = new TenantUserReplicaService(users, tenants, properties, platformUsers, List.of(forgetParticipant), defaultTenant,
-                mock(PlatformTransactionManager.class));
+                mock(PlatformTransactionManager.class), events);
+    }
+
+    @Test
+    void anAppliedLiveUserIsAnnouncedAsASnapshotMember() {
+        service.apply(TENANT, changed(user(" Ann@Example.com ", 6, "INVITED")));
+
+        verify(events).publishEvent(new TenantMemberEvent(TenantMemberEvent.Kind.SNAPSHOT, TENANT, "ann@example.com", null));
+    }
+
+    @Test
+    void anAppliedRemovedUserIsAnnouncedAsRemoved() {
+        stored("ann@example.com", 5, TenantUserStatus.ASSIGNED);
+
+        service.apply(TENANT, changed(user("ann@example.com", 6, "REMOVED")));
+
+        verify(events).publishEvent(new TenantMemberEvent(TenantMemberEvent.Kind.REMOVED, TENANT, "ann@example.com", null));
+    }
+
+    @Test
+    void anIgnoredSnapshotIsNotAnnounced() {
+        stored("ann@example.com", 5, TenantUserStatus.ASSIGNED);
+
+        service.apply(TENANT, changed(user("ann@example.com", 4, "INVITED")));
+
+        verify(events, never()).publishEvent(any(Object.class));
+    }
+
+    @Test
+    void aResyncAnnouncesTheRowsItTombstones() {
+        TenantUser below = stored("below@example.com", 3, TenantUserStatus.ASSIGNED);
+        when(users.findByTenantIdAndStatusNotOrderByEmail(TENANT, TenantUserStatus.REMOVED)).thenReturn(List.of(below));
+
+        service.apply(TENANT, new TenantUserSync(true, 10L, List.of(), null));
+
+        verify(events).publishEvent(new TenantMemberEvent(TenantMemberEvent.Kind.REMOVED, TENANT, "below@example.com", null));
+    }
+
+    @Test
+    void nothingIsAnnouncedWhereTenantUsersManagementIsOff() {
+        Configuration.remove(DirigibleConfig.TENANT_USERS_ENABLED.getKey());
+
+        TenantUserSync.Result result = service.apply(TENANT, changed(user("ann@example.com", 6, "ASSIGNED")));
+
+        assertEquals(1, result.applied());
+        verifyNoInteractions(events);
+    }
+
+    @Test
+    void aFailingAnnouncementNeverFailsTheApply() {
+        org.mockito.Mockito.doThrow(new IllegalStateException("a listener failed"))
+                           .when(events)
+                           .publishEvent(any(Object.class));
+
+        TenantUserSync.Result result =
+                service.apply(TENANT, changed(user("ann@example.com", 6, "ASSIGNED"), user("bob@example.com", 6, "ASSIGNED")));
+
+        assertEquals(2, result.applied());
     }
 
     @Test

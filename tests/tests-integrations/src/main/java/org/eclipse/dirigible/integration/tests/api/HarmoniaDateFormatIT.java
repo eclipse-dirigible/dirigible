@@ -41,6 +41,11 @@ class HarmoniaDateFormatIT {
 
     private static final String FORMAT_JS = "/META-INF/dirigible/application-core/shell/js/services/format.js";
 
+    private static final String DETAIL_PANEL_JS = "/META-INF/dirigible/application-core/shell/js/components/detailPanel.js";
+
+    /** A user's Number pattern with a dot grouping and a comma decimal - "1.234,56". */
+    private static final String COMMA_DECIMAL = "#.##0,00";
+
     /** The generated / shipped surfaces where a date is entered. */
     private static final List<String> PICKER_SURFACES =
             List.of("/META-INF/dirigible/template-application-ui-harmonia-java/ui/perspective/manage/form-view.html.template",
@@ -196,6 +201,55 @@ class HarmoniaDateFormatIT {
         }
     }
 
+    /**
+     * A time of day alone - the Logs, a poll's "updated at", a chart's time axis - reads the time part
+     * of the user's Timestamp pattern, not the browser's locale (#9155).
+     */
+    @Test
+    void aTimeOfDayReadsTheTimePartOfTheTimestampPattern() {
+        try (Context context = load(null, "dd.MM.yyyy HH:mm")) {
+            assertEquals("17:02", eval(context, "HarmoniaFormat.time(new Date(2026, 8, 6, 17, 2, 31))").asString());
+            assertEquals("17:02", eval(context, "HarmoniaFormat.time('2026-09-06T17:02:31')").asString());
+            assertEquals("—", eval(context, "HarmoniaFormat.time(null)").asString());
+        }
+        try (Context context = load(null)) {
+            assertEquals("17:02:31", eval(context, "HarmoniaFormat.time(new Date(2026, 8, 6, 17, 2, 31).getTime())").asString());
+            assertEquals("2026-09-06", eval(context, "HarmoniaFormat.time('2026-09-06')").asString(), "a date names no time");
+        }
+    }
+
+    /**
+     * A size, a count and a share read the separators of the user's Number pattern, never a fixed dot
+     * or the browser's locale (#9155).
+     */
+    @Test
+    void aSizeAndACountReadTheUsersNumberSeparators() {
+        try (Context context = load(null, null, COMMA_DECIMAL)) {
+            assertEquals("1,5 MB", eval(context, "HarmoniaFormat.bytes(1572864)").asString());
+            assertEquals("512 B", eval(context, "HarmoniaFormat.bytes(512)").asString());
+            assertEquals("1,0 KB", eval(context, "HarmoniaFormat.bytes(1024)").asString());
+            assertEquals("1.000,0 GB", eval(context, "HarmoniaFormat.bytes(1000 * 1024 * 1024 * 1024)").asString());
+            assertEquals("", eval(context, "HarmoniaFormat.bytes(null)").asString());
+            assertEquals("1.234", eval(context, "HarmoniaFormat.number(1234, '#,##0')").asString());
+            assertEquals("4,2", eval(context, "HarmoniaFormat.number(4.2, '0.0')").asString());
+        }
+        try (Context context = load(null)) {
+            assertEquals("1.5 MB", eval(context, "HarmoniaFormat.bytes(1572864)").asString(), "the default pattern's decimal is a dot");
+        }
+    }
+
+    /** An attachment's size in a generated detail panel is that same size (#9155). */
+    @Test
+    void anAttachmentsSizeReadsTheUsersNumberSeparators() throws Exception {
+        try (Context context = load(null, null, COMMA_DECIMAL)) {
+            // the panel extends the shared page base; nothing here reads it
+            context.eval("js", "var basePage = () => ({});");
+            context.eval("js", read(DETAIL_PANEL_JS));
+            assertEquals("1,5 MB", eval(context, "detailPanel({}, null, null).fileSizeText({ FileSize: 1572864 })").asString());
+            assertEquals("", eval(context, "detailPanel({}, null, null).fileSizeText({ FileSize: 0 })").asString());
+        }
+    }
+
     @Test
     void everyDatePickerIsConfiguredFromTheInstancePattern() throws Exception {
         for (String surface : PICKER_SURFACES) {
@@ -247,6 +301,11 @@ class HarmoniaDateFormatIT {
      * own defaults, exactly as in a browser with nothing stored).
      */
     private static Context load(String datePattern, String dateTimePattern) {
+        return load(datePattern, dateTimePattern, null);
+    }
+
+    /** As {@link #load(String, String)}, with the user's Number pattern too. */
+    private static Context load(String datePattern, String dateTimePattern, String numberPattern) {
         Context context = Context.newBuilder("js")
                                  .allowAllAccess(true)
                                  // Nothing here is performance sensitive, and the interpreter-only notice
@@ -263,6 +322,11 @@ class HarmoniaDateFormatIT {
         if (dateTimePattern != null) {
             stored.append("__stored['codbex.harmonia.format.datetime'] = '")
                   .append(dateTimePattern)
+                  .append("';");
+        }
+        if (numberPattern != null) {
+            stored.append("__stored['codbex.harmonia.format.number'] = '")
+                  .append(numberPattern)
                   .append("';");
         }
         context.eval("js",

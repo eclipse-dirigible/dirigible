@@ -455,6 +455,7 @@ public final class IntentParser {
             model = new IntentModel();
         }
         restoreSetMaps(tree, model);
+        MembersValidator.restore(tree, model);
         restoreRelationInitFlags(initFlags, model);
         validate(model, issues);
         return model;
@@ -5861,6 +5862,7 @@ public final class IntentParser {
                                                        .isBlank()) {
                 validateIdentity(entity, issues);
             }
+            MembersValidator.validate(entity, issues);
             if (entity.getLabel() != null && !entity.getLabel()
                                                     .isBlank()) {
                 validateLabel(entity, byName, issues);

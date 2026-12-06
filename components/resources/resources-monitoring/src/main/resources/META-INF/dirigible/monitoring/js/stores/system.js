@@ -61,7 +61,7 @@ document.addEventListener('alpine:init', () => {
     /** Append one sample to the session-local histories. */
     sample(metrics) {
       if (!metrics) return;
-      const label = new Date(metrics.timestamp).toLocaleTimeString();
+      const label = HarmoniaFormat.time(new Date(metrics.timestamp));
       // A JVM that cannot measure the load reports a negative value or NaN - both plot as zero
       // rather than breaking the line.
       const load = Number.isFinite(metrics.cpu.processCpuLoad) ? metrics.cpu.processCpuLoad : 0;

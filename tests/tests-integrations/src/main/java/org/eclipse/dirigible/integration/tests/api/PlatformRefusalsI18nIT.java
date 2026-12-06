@@ -171,6 +171,41 @@ class PlatformRefusalsI18nIT extends IntegrationTest {
     }
 
     /**
+     * An issue decision that names no decision is refused about the decision, before the issue is read.
+     */
+    @Test
+    void anIssueDecisionWithoutADecisionIsRefusedInBulgarian() {
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", BG)
+                                                 .contentType(ContentType.JSON)
+                                                 .body("{\"message\": \"x\"}")
+                                                 .when()
+                                                 .post("/services/issues/operator/1/decision")
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("message", equalTo(
+                                                         "Изберете решение: потвърждаване, отхвърляне, решаване или въпрос към докладвалия."))
+                                                 .body("messageKey", equalTo("application-core:refusals.issues.decisionRequired"))
+                                                 .body("field", equalTo("decision")),
+                TIMEOUT_SECONDS);
+    }
+
+    /** Setting a number series' next value without naming the series is refused about the series. */
+    @Test
+    void aNumberSeriesCounterWithoutASeriesIsRefusedInBulgarian() {
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", BG)
+                                                 .contentType(ContentType.JSON)
+                                                 .body("{\"series\": \" \", \"next\": 1}")
+                                                 .when()
+                                                 .put("/services/core/numbering")
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("message", equalTo("Изберете серия за номериране."))
+                                                 .body("messageKey", equalTo("application-core:refusals.numbering.seriesRequired"))
+                                                 .body("field", equalTo("series")),
+                TIMEOUT_SECONDS);
+    }
+
+    /**
      * A statement the database refuses in the Database shell's SQL console is the person's input
      * refused, with the driver's own message as the reason - which stays untranslated.
      */

@@ -1539,6 +1539,37 @@ surface (own `personal:` relation, or scope inherited through a composition pare
 total of a hidden value never travels the personal wire, without the author having to remember to
 mark it.
 
+**One record per member of the tenant (`members:`):** where the tenant's users come from the
+platform's provisioning API, the identity entity may declare that its record is made for every member,
+so nobody has to type an Employee (a Contact, a Customer user) before the person's personal pages work:
+
+```yaml
+- name: Employee
+  identity: username                     # the key: the member's e-mail, lower-cased
+  fields:
+    - { name: username, type: string, required: true, unique: true }   # unique is required here
+    - { name: name,     type: string, required: true }
+    - { name: email,    type: string }
+    - { name: active,   type: boolean, defaultValue: "true" }
+  members:
+    create: [signIn, snapshot]           # the member's sign-in, and/or the users snapshot reporting them
+    set: { email: "{email}", name: "{name|email}" }   # the name claim of the sign-in, else the e-mail
+    removed: { set: { active: false } }  # a member the snapshot reports removed - never a delete
+    forget:                              # the erasure of the person: blank them, keep the row
+      set: { username: "{erased}", name: "{erased}", email: null }
+```
+
+`create:` lists `signIn` and/or `snapshot`; the identity field gets the member's lower-cased e-mail and
+must be `unique: true`. Exactly one record per member: a repeated sign-in or snapshot, and two first
+sign-ins at once, make no second one, and a record that already carries that identity (typed by hand,
+in any case) is adopted and never overwritten. `set:` values are literals of the field's type, `null`,
+or a member fact on a text field - `{email}`, `{name}` (the identity token's name claim, sign-in only),
+`{name|email}` (the first that has a value); a relation is not set here (it takes its `init:`), and the
+entity's defaults and checks apply as on any create. `removed:` and `forget:` write only the fields they
+name (literals or `null`; `forget:` also `{erased}`, a text placeholder unique to the record) and never
+delete; `forget:` must name the identity field, whose value is the person's address. Without the
+provisioning API nothing calls the generated handler, so an instance with plain logins is unchanged.
+
 **Partner surfaces (`partner: true`):** the exact mirror of `personal:` for EXTERNAL parties
 (customers, suppliers) on the Partner shell (`/services/web/partner/`). A record-owning to-one
 relation to a partner entity that declares `identity` (Customer / Supplier carry `identity: email`)
@@ -2265,7 +2296,8 @@ what stops an unresolvable path from minting a task nobody can see.
 
 **Nobody approves their own work.** A user task whose form offers `approve` cannot be claimed or
 completed by whoever completed another user task of the same process instance - the submitter gets a
-403 "You cannot approve your own <record>". Name the steps yourself with `separateFrom: submit` (or a
+409 naming what they tried and the record, in their language ("You cannot approve your own <record>.",
+"You cannot take this task: it is about your own <record>."). Name the steps yourself with `separateFrom: submit` (or a
 list; `separateFrom: []` turns the default off). When the record is submitted by being created - a
 leave request, an expense claim, a timesheet with no submit task - add `separateFrom: personal` (alone
 or in the list, e.g. `[personal, review]`): it keeps the record's owner (the trigger entity's
@@ -6327,6 +6359,7 @@ or a seeded name.
 | field `fixedWhenReferenced` | `true` - a caller-written field (the same refusals as field `fixedAfterCreate`, and not beside it): editable while no record references the row, a changed value in an update answered 409 once one does |
 | relation `fixedWhenReferenced` | `true` - a plain `manyToOne`/`oneToOne` (the same refusals as relation `fixedAfterCreate`, and not beside it): re-pickable while no record references the row, a changed FK in an update answered 409 once one does |
 | relation `readOnly` | `true` - a plain `manyToOne`/`oneToOne` only the system sets (not an `EntityStatus`, a composition parent, the `personal`/`partner`/`owner` relation, nor beside a calculated action, `fixedAfterCreate` or `fixedWhenReferenced`): no picker on New or Edit, a set value shown in the read-only details, a user create carrying it stored without it, a user update keeps the stored value; repository writers (create-from, postings, delegates, workflow steps) set it |
+| entity `members` | on an entity declaring `identity` (a `unique: true` field when it creates): `{ create: [signIn, snapshot], set: { <field>: <literal> \| null \| "{email}" \| "{name}" \| "{name\|email}" }, removed: { set: { <field>: <literal> \| null } }, forget: { set: { <identity field>: null \| "{erased}", <field>: <literal> \| null \| "{erased}" } } }` - one record per tenant member, adopted when it exists, never deleted |
 | relation `owner` | `true` - a `manyToOne`/`oneToOne` to an entity that declares `identity` (at most one per entity): the entity's own list offers All / Mine, and `?mine=true` narrows its list, count and search to the caller's rows (none when no identity record maps the caller) |
 | relation `whenTargetDeleted` | `restrict` (default - the target's delete is answered 409 while this relation still references it), `nullify` (the target is deleted and this relation cleared; not on a required relation), `cascade` (this record is deleted with the target), `keep` (the target is deleted and this relation still names it; cross-model only); plain to-one relations, same-model or cross-model |
 | process `whenDeleted` | `abort` (default - deleting the trigger row cancels the in-flight instance), `refuse` (the REST delete answers 409 while the instance runs); needs an entity trigger |

@@ -426,14 +426,7 @@ function detailPanel(def, masterId, master) {
     fileSizeText(row) {
       const n = Number(row.FileSize);
       if (!isFinite(n) || n <= 0) return "";
-      const units = ["B", "KB", "MB", "GB"];
-      let v = n,
-        i = 0;
-      while (v >= 1024 && i < units.length - 1) {
-        v /= 1024;
-        i++;
-      }
-      return (i === 0 ? v : v.toFixed(1)) + " " + units[i];
+      return HarmoniaFormat.bytes(n);
     },
 
     // Multipart upload of the picked files to the controller's /upload route (master FK query),

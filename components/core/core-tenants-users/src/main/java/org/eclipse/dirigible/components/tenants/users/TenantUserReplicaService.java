@@ -16,7 +16,9 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
+import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.base.tenant.DefaultTenant;
+import org.eclipse.dirigible.components.base.tenant.TenantMemberEvent;
 import org.eclipse.dirigible.components.base.tenant.TenantUserForgetParticipant;
 import org.eclipse.dirigible.components.tenants.domain.Tenant;
 import org.eclipse.dirigible.components.tenants.domain.TenantProperties;
@@ -27,6 +29,7 @@ import org.eclipse.dirigible.components.tenants.service.UserService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -55,6 +58,12 @@ import org.springframework.web.server.ResponseStatusException;
  *
  * Every user is applied in a transaction of its own: a failure on one leaves the others applied,
  * and the provisioning system's next push or resync repairs the rest.
+ *
+ * <p>
+ * Each applied user, once committed, is announced to the applications as a
+ * {@link TenantMemberEvent} (#9180) - {@code SNAPSHOT} for a live one, {@code REMOVED} for a
+ * tombstone, rule 4's included - where tenant users management is switched on. An ignored snapshot
+ * announces nothing.
  */
 @Service
 class TenantUserReplicaService {
@@ -85,6 +94,9 @@ class TenantUserReplicaService {
     /** A read-only transaction for the views, which read the lazy roles. */
     private final TransactionTemplate reads;
 
+    /** Where an applied user is announced to the applications. */
+    private final ApplicationEventPublisher events;
+
     /**
      * Instantiates the service.
      *
@@ -95,11 +107,13 @@ class TenantUserReplicaService {
      * @param forgetParticipants what other modules keep about a person
      * @param defaultTenant the default tenant
      * @param transactionManager the SystemDB transaction manager
+     * @param events where an applied user is announced to the applications
      */
     TenantUserReplicaService(TenantUserRepository users, TenantService tenants, TenantPropertiesService properties,
             UserService platformUsers, List<TenantUserForgetParticipant> forgetParticipants,
             @DefaultTenant org.eclipse.dirigible.components.base.tenant.Tenant defaultTenant,
-            @Qualifier("transactionManager") PlatformTransactionManager transactionManager) {
+            @Qualifier("transactionManager") PlatformTransactionManager transactionManager, ApplicationEventPublisher events) {
+        this.events = events;
         this.users = users;
         this.tenants = tenants;
         this.properties = properties;
@@ -131,6 +145,10 @@ class TenantUserReplicaService {
         for (TenantUserSync.Snapshot snapshot : body.users()) {
             if (applyWithRetry(tenantId, snapshot)) {
                 applied++;
+                announce(TenantUserStatus.REMOVED.name()
+                                                 .equals(snapshot.status()) ? TenantMemberEvent.Kind.REMOVED
+                                                         : TenantMemberEvent.Kind.SNAPSHOT,
+                        tenantId, TenantUserRules.normalize(snapshot.email()));
             } else {
                 ignored++;
             }
@@ -256,6 +274,24 @@ class TenantUserReplicaService {
     }
 
     /**
+     * Announces a committed change of one user to the applications, where tenant users management is
+     * switched on. A listener's failure never undoes or fails the apply.
+     */
+    private void announce(TenantMemberEvent.Kind kind, String tenantId, String email) {
+        if (!DirigibleConfig.TENANT_USERS_ENABLED.getBooleanValue()) {
+            return;
+        }
+        try {
+            events.publishEvent(new TenantMemberEvent(kind, tenantId, email, null));
+        } catch (RuntimeException e) {
+            // The failure's class only: its message may carry the person's address.
+            logger.warn("Tenant users snapshot for tenant [{}]: announcing a [{}] failed with [{}]", LogSanitizer.sanitize(tenantId), kind,
+                    e.getClass()
+                     .getName());
+        }
+    }
+
+    /**
      * Rules 1, 2, 3 and 5 for one user.
      *
      * @return true when applied, false when ignored
@@ -349,6 +385,7 @@ class TenantUserReplicaService {
                                                          .orElse(Boolean.FALSE));
             if (Boolean.TRUE.equals(done)) {
                 removed++;
+                announce(TenantMemberEvent.Kind.REMOVED, tenantId, email);
             }
         }
         return removed;
