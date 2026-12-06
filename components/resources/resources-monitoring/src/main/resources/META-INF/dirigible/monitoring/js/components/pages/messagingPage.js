@@ -24,7 +24,7 @@ document.addEventListener('alpine:init', () => {
     timeText(timestamp) {
       if (!timestamp) return '';
       const at = new Date(timestamp);
-      return isNaN(at.getTime()) ? '' : at.toLocaleString();
+      return isNaN(at.getTime()) ? '' : HarmoniaFormat.value(at, true);
     },
 
     shorten(text, limit = 300) {

@@ -4860,6 +4860,9 @@ class IntentEngineIT extends IntegrationTest {
         assertTrue(page.contains("legend: true") && page.contains("dataLabels: false"),
                 "a doughnut should keep its legend and drop the raw-value-as-percentage slice label");
         assertTrue(page.contains("shareLabels(labels, data[0])"), "doughnut legend entries should carry the slice share");
+        // ... with the separators of the user's Number pattern, not a fixed dot (#9155): the page's own
+        // shareLabels, run over the shipped format.js with "1.234,56" chosen.
+        assertEquals("North - 4,2%|South - 96%", sliceShares(page, "#.##0,00"));
         assertTrue(page.contains(".defaults.yes'"), "a boolean dimension should read Yes/No in the chart, not true/false");
 
         // A project generated before #7889 holds the statement's page in the case-preserved folder;
@@ -5578,6 +5581,29 @@ class IntentEngineIT extends IntegrationTest {
     /** A repository-absolute resource - {@link #resource(String)} is relative to the test project. */
     private IResource resourceOf(String path) {
         return repository.getResource(path);
+    }
+
+    /**
+     * The legend entries a generated report page's {@code shareLabels} writes for two slices of 42 and
+     * 958, run over the shipped {@code format.js} with the given Number pattern stored as the user's.
+     */
+    private static String sliceShares(String page, String numberPattern) {
+        try (Context context = Context.newBuilder("js")
+                                      .option("engine.WarnInterpreterOnly", "false")
+                                      .build()) {
+            context.eval("js",
+                    "var window = this; var localStorage = { getItem: (k) => k === 'codbex.harmonia.format.number' ? '" + numberPattern
+                            + "' : null }; var factory;"
+                            + " var document = { addEventListener: (event, callback) => { if (event === 'alpine:init') callback(); } };"
+                            + " var Alpine = { data: (name, f) => { factory = f; }, store: () => ({}) };"
+                            + " var T = (key, fallback) => fallback; var App = { config: {}, services: {}, utils: {} };");
+            context.eval("js", shellScript("services/format.js"));
+            context.eval("js", page);
+            return context.eval("js",
+                    "const report = factory(); report.count = 2; report.rows = [{}, {}];"
+                            + " report.shareLabels(['North', 'South'], { data: [42, 958] }).join('|')")
+                          .asString();
+        }
     }
 
     /**

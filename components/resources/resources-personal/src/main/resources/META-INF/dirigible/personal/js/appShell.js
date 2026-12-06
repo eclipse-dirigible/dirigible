@@ -210,8 +210,8 @@ document.addEventListener('alpine:init', () => {
     // The arming expires on its own; show when, so the banner is a deadline and not just a state.
     actAsUntil() {
       if (!this.actAs.expiresAt) return '';
-      try { return new Date(this.actAs.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
-      catch (_) { return ''; }
+      const at = new Date(this.actAs.expiresAt);
+      return isNaN(at.getTime()) ? '' : HarmoniaFormat.time(at);
     },
     async armActAs() {
       const username = (this.actAsInput || '').trim();
