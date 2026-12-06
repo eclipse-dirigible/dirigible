@@ -19,6 +19,7 @@ import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.stream.Stream;
 
+import org.eclipse.dirigible.commons.config.AppLanguage;
 import org.eclipse.dirigible.commons.config.ApplicationLanguages;
 import org.eclipse.dirigible.components.extensions.modules.ExtensionModule;
 import org.eclipse.dirigible.components.extensions.modules.ExtensionModuleReader;
@@ -139,17 +140,17 @@ class LocalesAggregator {
     }
 
     /**
-     * The locale a language stands for: the one with that id, else the first whose id starts with it.
+     * The locale a language stands for, by the one rule of {@link AppLanguage#pick} (#9162): the one
+     * with that id, however spelled, else the first by its primary subtag.
      */
     private static Optional<Map<String, Object>> resolve(List<Map<String, Object>> locales, String language) {
-        String prefix = language + "-";
-        return locales.stream()
-                      .filter(locale -> language.equals(locale.get(ID)))
-                      .findFirst()
-                      .or(() -> locales.stream()
-                                       .filter(locale -> String.valueOf(locale.get(ID))
-                                                               .startsWith(prefix))
-                                       .findFirst());
+        return AppLanguage.pick(locales.stream()
+                                       .map(locale -> String.valueOf(locale.get(ID)))
+                                       .toList(),
+                language)
+                          .flatMap(id -> locales.stream()
+                                                .filter(locale -> id.equals(String.valueOf(locale.get(ID))))
+                                                .findFirst());
     }
 
     /** The locale folders the published modules ship catalogs in ({@code <module>/i18n/<locale>}). */
@@ -165,18 +166,12 @@ class LocalesAggregator {
     }
 
     /**
-     * The catalog folder of a language: its exact code, else the first by its primary subtag, else the
-     * code.
+     * The catalog folder of a language, by the one rule of {@link AppLanguage#pick}: its exact code,
+     * else the first by its primary subtag, else the code.
      */
     private static String catalogLocale(SortedSet<String> catalogLocales, String language) {
-        if (catalogLocales.contains(language)) {
-            return language;
-        }
-        String prefix = language + "-";
-        return catalogLocales.stream()
-                             .filter(catalogLocale -> catalogLocale.startsWith(prefix))
-                             .findFirst()
-                             .orElse(language);
+        return AppLanguage.pick(catalogLocales, language)
+                          .orElse(language);
     }
 
     /** The language's name in the language itself, capitalized ({@code bg} is "Български"). */
@@ -202,12 +197,13 @@ class LocalesAggregator {
             if (namespaces != null && !namespaces.contains(module)) {
                 continue;
             }
-            ICollection catalogs = registry.getCollection(module + "/i18n/" + language);
-            if (!catalogs.exists()) {
+            Optional<String> folder = catalogFolder(registry.getCollection(module + "/i18n"), language);
+            if (folder.isEmpty()) {
                 continue;
             }
+            ICollection catalogs = registry.getCollection(module + "/i18n/" + folder.get());
             for (String catalog : catalogs.getResourcesNames()) {
-                String catalogPath = "/" + module + "/i18n/" + language + "/" + catalog;
+                String catalogPath = "/" + module + "/i18n/" + folder.get() + "/" + catalog;
                 if (!catalogPath.equals(commonPath)) {
                     @SuppressWarnings("unchecked")
                     Map<String, Object> merged = (Map<String, Object>) translations.computeIfAbsent(module, key -> new LinkedHashMap<>());
@@ -216,6 +212,15 @@ class LocalesAggregator {
             }
         }
         return translations;
+    }
+
+    /**
+     * The folder of one module's {@code i18n/} a locale reads, chosen per module (#9162): a module
+     * shipping {@code bg} serves the locale {@code bg-BG} as one shipping {@code bg-BG} does, and a
+     * module shipping both serves the exact one.
+     */
+    private static Optional<String> catalogFolder(ICollection i18n, String language) {
+        return i18n.exists() ? AppLanguage.pick(i18n.getCollectionsNames(), language) : Optional.empty();
     }
 
     private Map<String, Object> readCatalog(String registryPath) {

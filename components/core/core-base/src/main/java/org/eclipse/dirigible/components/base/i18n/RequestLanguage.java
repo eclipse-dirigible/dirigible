@@ -14,15 +14,12 @@ import java.util.Locale;
 import java.util.Optional;
 
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
-import org.eclipse.dirigible.components.base.context.ThreadLanguage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import jakarta.servlet.http.HttpServletRequest;
-
 /**
- * The language a request is answered in: the thread-bound one ({@link ThreadLanguage}), else the
- * first range of the request's {@code Accept-Language}.
+ * The language a request names in its {@code Accept-Language}; {@link EffectiveLanguage} is the one
+ * that decides which language the work is in.
  */
 public final class RequestLanguage {
 
@@ -31,24 +28,7 @@ public final class RequestLanguage {
     /** The header a browser names its languages in. */
     public static final String HEADER = "Accept-Language";
 
-    /** The range of a request that names no language. */
-    private static final String ANY_LANGUAGE = "*";
-
     private RequestLanguage() {}
-
-    /**
-     * The language to answer a request in.
-     *
-     * @param request the request
-     * @return the language, or empty when neither the thread nor the request names one
-     */
-    public static Optional<String> of(HttpServletRequest request) {
-        Optional<String> bound = ThreadLanguage.get();
-        if (bound.isPresent()) {
-            return bound;
-        }
-        return firstRange(request.getHeader(HEADER)).filter(range -> !ANY_LANGUAGE.equals(range));
-    }
 
     /**
      * The first language range of an {@code Accept-Language} value. The header is client-controlled: a
@@ -63,7 +43,8 @@ public final class RequestLanguage {
             return Optional.empty();
         }
         try {
-            List<Locale.LanguageRange> ranges = Locale.LanguageRange.parse(header);
+            // bg_BG is a spelling of bg-BG a configuration or a client may send (#9162)
+            List<Locale.LanguageRange> ranges = Locale.LanguageRange.parse(header.replace('_', '-'));
             return ranges.isEmpty() ? Optional.empty()
                     : Optional.of(ranges.get(0)
                                         .getRange());
