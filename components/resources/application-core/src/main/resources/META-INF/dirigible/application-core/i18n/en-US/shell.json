@@ -737,7 +737,8 @@
       "dateHint": "Enter the date as {{pattern}}."
     },
     "print": {
-      "failed": "Print failed"
+      "failed": "Print failed",
+      "noTemplate": "No print template found. Publish the project or add one in Settings > Print Templates."
     },
     "admin": {
       "title": "{{app}} - Administration",

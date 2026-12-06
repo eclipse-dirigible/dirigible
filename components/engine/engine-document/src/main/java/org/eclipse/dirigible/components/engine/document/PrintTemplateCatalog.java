@@ -27,6 +27,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.eclipse.dirigible.components.engine.cms.documents.DocumentAccessEvaluator;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.document.PrintTemplateException.Reason;
 import org.eclipse.dirigible.parsers.document.parser.DocumentParser;
 import org.slf4j.Logger;
@@ -195,7 +196,7 @@ class PrintTemplateCatalog {
      * @throws PrintTemplateException when the document type is not a valid name
      */
     List<String> languages(String entity) throws IOException, PrintTemplateException {
-        requireSegment("document type", entity);
+        requireDocumentType(entity);
         return cmsStore.listFolders(printFolderPath(entity));
     }
 
@@ -310,8 +311,9 @@ class PrintTemplateCatalog {
         PrintTemplateName name = PrintTemplateName.parse(reference)
                                                   .orElseThrow(() -> invalidName(reference));
         if (name.isShipped()) {
-            throw new PrintTemplateException(Reason.CONFLICT, "The print template [" + reference
-                    + "] is a shipped version and cannot be changed - duplicate it into a tenant template to customise it");
+            throw new PrintTemplateException(Refusal.conflict("application-core:refusals.print.shippedNotChanged",
+                    "The print template {name} is a shipped version and cannot be changed: duplicate it into a tenant template to customise it.",
+                    "name", reference));
         }
         requireWritable(folder, name, request);
         requireParses(source);
@@ -344,7 +346,8 @@ class PrintTemplateCatalog {
                                                   .orElseThrow(() -> invalidName(target));
         if (folder.files()
                   .containsKey(copy)) {
-            throw new PrintTemplateException(Reason.CONFLICT, "The print template [" + copy.reference() + "] already exists");
+            throw new PrintTemplateException(Refusal.conflict("application-core:refusals.print.alreadyExists",
+                    "The print template {name} already exists.", "name", copy.reference()));
         }
         requireReadable(folder, source, request);
         requireWritable(folder, copy, request);
@@ -376,8 +379,8 @@ class PrintTemplateCatalog {
         Folder folder = folder(entity, language);
         PrintTemplateName name = existing(folder, reference);
         if (name.isShipped()) {
-            throw new PrintTemplateException(Reason.CONFLICT,
-                    "The print template [" + reference + "] is a shipped version - shipped versions are never deleted");
+            throw new PrintTemplateException(Refusal.conflict("application-core:refusals.print.shippedNotDeleted",
+                    "The print template {name} is a shipped version, and shipped versions are never deleted.", "name", reference));
         }
         requireWritable(folder, name, request);
         // The selection read fresh, past this node's configuration cache: on another node the cached
@@ -385,8 +388,8 @@ class PrintTemplateCatalog {
         PrintTemplateReleases.Snapshot shipped = releases.snapshot(entity, language);
         if (active(folder, shipped, versionOrder(shipped), selection.getEffective(entity, language)).filter(name::equals)
                                                                                                     .isPresent()) {
-            throw new PrintTemplateException(Reason.CONFLICT,
-                    "The print template [" + reference + "] is the active one - select another template before deleting it");
+            throw new PrintTemplateException(Refusal.conflict("application-core:refusals.print.activeNotDeleted",
+                    "The print template {name} is the active one: select another template before deleting it.", "name", reference));
         }
         cmsStore.delete(folder.filePath(name));
         logger.info("Print template [{}] deleted", LoggedPath.of(folder.filePath(name)));
@@ -711,9 +714,10 @@ class PrintTemplateCatalog {
      * taken, so the mapping does not depend on listing order.
      */
     private Folder folder(String entity, String language) throws IOException, PrintTemplateException {
-        requireSegment("document type", entity);
+        requireDocumentType(entity);
         if (!isLanguage(language)) {
-            throw new PrintTemplateException(Reason.INVALID, "[" + language + "] is not a valid language");
+            throw new PrintTemplateException(Refusal.badRequest("application-core:refusals.print.invalidLanguage",
+                    "{language} is not a valid language.", "language", language));
         }
         String path = printFolderPath(entity) + SEPARATOR + language;
         List<String> documents = cmsStore.listDocuments(path);
@@ -795,23 +799,28 @@ class PrintTemplateCatalog {
 
     private static void requireParses(String source) throws PrintTemplateException {
         if (source == null || source.isBlank()) {
-            throw new PrintTemplateException(Reason.INVALID, "The print template is empty");
+            throw new PrintTemplateException(Refusal.badRequest("application-core:refusals.print.empty", "The print template is empty."));
         }
         try {
             new DocumentParser().parse(source);
         } catch (RuntimeException ex) {
-            throw new PrintTemplateException(Reason.INVALID, "The print template does not parse: " + ex.getMessage(), ex);
+            throw new PrintTemplateException(Refusal
+                                                    .badRequest("application-core:refusals.print.doesNotParse",
+                                                            "The print template does not parse: {error}", "error", ex.getMessage())
+                                                    .causedBy(ex));
         }
     }
 
     private static PrintTemplateException invalidName(String reference) {
-        return new PrintTemplateException(Reason.INVALID, "[" + reference
-                + "] is not a tenant template name - use letters, digits, '.', '-' and '_', starting with a letter or digit, and no '@'");
+        return new PrintTemplateException(Refusal.badRequest("application-core:refusals.print.invalidName",
+                "{name} is not a valid template name: use letters, digits, '.', '-' and '_', starting with a letter or digit.", "name",
+                reference));
     }
 
-    private static void requireSegment(String what, String value) throws PrintTemplateException {
-        if (!isSegment(value)) {
-            throw new PrintTemplateException(Reason.INVALID, "[" + value + "] is not a valid " + what);
+    private static void requireDocumentType(String entity) throws PrintTemplateException {
+        if (!isSegment(entity)) {
+            throw new PrintTemplateException(Refusal.badRequest("application-core:refusals.print.invalidDocumentType",
+                    "{type} is not a valid document type.", "type", entity));
         }
     }
 
