@@ -17,6 +17,7 @@ import java.util.stream.Collectors;
 
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.base.tenant.DefaultTenant;
 import org.eclipse.dirigible.components.base.tenant.TenantMemberEvent;
 import org.eclipse.dirigible.components.base.tenant.TenantUserForgetParticipant;
@@ -407,8 +408,10 @@ class TenantUserReplicaService {
         }
         if (TenantStatus.DEPROVISIONING == tenant.get()
                                                  .getStatus()) {
-            // its replica is being deleted; a snapshot written now would leave orphan rows behind
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Tenant [" + tenantId + "] is being deprovisioned");
+            // its replica is being deleted; a snapshot written now would leave orphan rows behind - and an
+            // Owner's list asked meanwhile reads why (#9056)
+            throw Refusal.conflict("application-core:refusals.tenantUsers.tenantDeprovisioning",
+                    "This tenant is being removed. Its users can no longer be changed.");
         }
     }
 }
