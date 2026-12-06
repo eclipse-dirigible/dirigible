@@ -11,33 +11,12 @@
  */
 
 /*
- * The Home landing page component. Standalone on purpose: it loads no shell runtime - only the
- * platform branding (window.PlatformBranding), the logged-in user's name, and the shells
- * aggregated from the `platform-shells` extension point, rendered as the destination entries.
+ * The Home landing page component. Standalone on purpose: it loads no shell runtime but the
+ * translator and a few shared stores - the platform branding (window.PlatformBranding), the
+ * logged-in user's name, and the shells aggregated from the `platform-shells` extension point (the
+ * shared `shells` store, which also names and describes them), rendered as the destination entries.
  */
 document.addEventListener('alpine:init', () => {
-    // Fallbacks for shells that do not declare their own icon/description (older registrations).
-    const ICONS = { applicationShell: 'layout-grid', personalShell: 'inbox', partnerShell: 'handshake', adminShell: 'shield',
-        monitoringShell: 'activity', databaseShell: 'database', shellIde: 'code' };
-    const DESCRIPTIONS = {
-        applicationShell: 'All business applications in one workspace.',
-        personalShell: 'Your tasks and your records - the personal workspace.',
-        partnerShell: 'The portal for external partners.',
-        adminShell: 'Every record as a plain table and form - one level above the database.',
-        monitoringShell: 'Is the system healthy - and if not, what broke.',
-        databaseShell: 'Browse the schema, look at the data, run a SQL fix.',
-        builderShell: 'Describe an application in plain language and publish it.',
-        shellIde: 'The development workbench for building on the platform.',
-    };
-
-    /*
-     * Registered shells that are deliberately not offered as a Home destination. Empty today: the
-     * legacy AngularJS/BlimpKit dashboard used to be hidden here, but it is no longer registered on
-     * `platform-shells` at all (its module stays for the services the generated views load), so
-     * nothing has to be filtered out of a list that is now exactly the shells this stack ships.
-     */
-    const HIDDEN = [];
-
     /*
      * Shells that belong on Home but are not where the working day starts - rendered as quiet rows
      * below the primary destinations, in registration order (Partner above Workbench, least
@@ -59,8 +38,6 @@ document.addEventListener('alpine:init', () => {
     Alpine.data('home', () => ({
         branding: { name: '', subtitle: '', logo: '' },
         userName: '',
-        shells: [],
-        loaded: false,
         _themeMode: 'auto',   // 'light' | 'dark' | 'auto' - the selection
         themeScheme: 'light', // the scheme applied right now
 
@@ -74,8 +51,7 @@ document.addEventListener('alpine:init', () => {
                 if (link) link.href = favicon;
             }
             this.initTheme();
-            await Promise.all([this.loadUser(), this.loadShells()]);
-            this.loaded = true;
+            await this.loadUser();
         },
 
         async loadUser() {
@@ -89,32 +65,16 @@ document.addEventListener('alpine:init', () => {
             }
         },
 
-        async loadShells() {
-            try {
-                const r = await fetch('/services/platform/extensions/shells', { credentials: 'same-origin' });
-                if (!r.ok) return;
-                const list = await r.json();
-                this.shells = (Array.isArray(list) ? list : [])
-                    .filter((s) => s && s.path && s.label && !HIDDEN.includes(s.id))
-                    .sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
-            } catch (e) {
-                console.error('home: could not load the shells', e);
-            }
-        },
-
-        get primaryShells() { return this.shells.filter((s) => !SECONDARY.includes(s.id)); },
-        get secondaryShells() { return this.shells.filter((s) => SECONDARY.includes(s.id)); },
+        get primaryShells() { return Alpine.store('shells').items.filter((s) => !SECONDARY.includes(s.id)); },
+        get secondaryShells() { return Alpine.store('shells').items.filter((s) => SECONDARY.includes(s.id)); },
 
         greeting() {
             const h = new Date().getHours();
-            if (h < 5) return 'Welcome back';
-            if (h < 12) return 'Good morning';
-            if (h < 18) return 'Good afternoon';
-            return 'Good evening';
+            if (h < 5) return T('application-core:shell.home.night', 'Welcome back');
+            if (h < 12) return T('application-core:shell.home.morning', 'Good morning');
+            if (h < 18) return T('application-core:shell.home.afternoon', 'Good afternoon');
+            return T('application-core:shell.home.evening', 'Good evening');
         },
-
-        iconFor(id) { return ICONS[id] || 'box'; },
-        descriptionFor(id) { return DESCRIPTIONS[id] || ''; },
 
         // Harmonia owns the colour scheme: it persists the selection, applies the `.dark` class and
         // keeps every same-origin frame and tab in sync. The listener keeps this control in step

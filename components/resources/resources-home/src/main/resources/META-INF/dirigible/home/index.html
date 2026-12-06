@@ -19,7 +19,8 @@
   name, the logged-in user gets a greeting, and the destinations below are aggregated from the
   `platform-shells` extension point - so every stack shows exactly the shells it ships
   (Applications / Personal / Partner / Workbench, or whatever a stack contributes) with zero
-  configuration. Pure Harmonia + Alpine; no shell runtime is loaded here.
+  configuration. Pure Harmonia + Alpine; of the shell runtime only the translator and the locale,
+  tenant and shells stores are loaded, so Home speaks the language the user chose in a shell.
 -->
 <html lang="en">
 
@@ -56,29 +57,30 @@
         </div>
       </div>
       <div x-h-toolbar-spacer></div>
-      <button x-h-button x-h-menu-trigger.dropdown data-variant="transparent" data-size="icon-sm" aria-label="Theme" title="Theme">
+      <button id="home-theme-trigger" x-h-button x-h-menu-trigger.dropdown data-variant="transparent" data-size="icon-sm"
+              :aria-label="T('application-core:shell.theme.title', 'Theme')" :title="T('application-core:shell.theme.title', 'Theme')">
         <svg x-h-lucide role="presentation" :data-lucide="themeIcon"></svg>
       </button>
-      <ul x-h-menu aria-label="Theme" data-align="bottom-end">
+      <ul x-h-menu :aria-label="T('application-core:shell.theme.title', 'Theme')" data-align="bottom-end">
         <li x-h-menu-radio-item="'light'" name="theme" x-model="themeMode">
           <svg role="presentation" x-h-lucide data-lucide="sun"></svg>
-          <span>Light</span>
+          <span x-text="T('application-core:shell.theme.light', 'Light')"></span>
         </li>
         <li x-h-menu-radio-item="'dark'" name="theme" x-model="themeMode">
           <svg role="presentation" x-h-lucide data-lucide="moon"></svg>
-          <span>Dark</span>
+          <span x-text="T('application-core:shell.theme.dark', 'Dark')"></span>
         </li>
         <li x-h-menu-radio-item="'auto'" name="theme" x-model="themeMode">
           <svg role="presentation" x-h-lucide data-lucide="sun-moon"></svg>
-          <span>Auto</span>
+          <span x-text="T('application-core:shell.theme.auto', 'Auto')"></span>
         </li>
       </ul>
       <!-- The tenant this page runs in, with a switch where the user has another - the ONE fragment the
            shared `tenant` store renders (shell/views/_tenant-menu.html); hidden on a single-tenant instance. -->
       <div class="hbox items-center gap-2" x-show="$store.tenant.visible" x-cloak x-html="$store.tenant.markup"></div>
       <span class="text-sm text-muted-foreground px-2" x-show="userName" x-text="userName"></span>
-      <button x-h-button data-variant="transparent" data-size="sm" @click="logout()">
-        <svg role="presentation" x-h-lucide data-lucide="log-out"></svg> <span>Log out</span>
+      <button id="home-logout" x-h-button data-variant="transparent" data-size="sm" @click="logout()">
+        <svg role="presentation" x-h-lucide data-lucide="log-out"></svg> <span x-text="T('application-core:shell.user.logout', 'Log out')"></span>
       </button>
     </div>
 
@@ -87,12 +89,11 @@
       <div class="mx-auto w-full px-6" style="max-width: 46rem; padding-top: 8vh; padding-bottom: 4rem;">
 
         <p class="text-sm text-muted-foreground" x-text="greeting()"></p>
-        <h1 class="text-3xl font-bold leading-tight tracking-tight" style="margin-top: .25rem;">
-          Welcome<span x-show="userName">, <span x-text="userName"></span></span>
-        </h1>
-        <p class="text-muted-foreground" style="margin-top: .75rem; max-width: 46ch;">
-          Everything starts here. Pick where you want to work today.
-        </p>
+        <h1 class="text-3xl font-bold leading-tight tracking-tight" style="margin-top: .25rem;"
+            x-text="userName ? T('application-core:shell.home.welcomeName', 'Welcome, {{name}}', { name: userName })
+                             : T('application-core:shell.home.welcome', 'Welcome')"></h1>
+        <p class="text-muted-foreground" style="margin-top: .75rem; max-width: 46ch;"
+           x-text="T('application-core:shell.home.intro', 'Everything starts here. Pick where you want to work today.')"></p>
 
         <!--
           The primary destinations - the two places the company actually works. One tile per
@@ -103,14 +104,14 @@
           <template x-for="s in primaryShells" :key="s.id">
             <a class="home-entry home-tile vbox gap-3 rounded-lg border border-border bg-card p-5" :href="s.path">
               <span class="home-tile-icon hbox items-center justify-center rounded-md bg-muted size-11 flex-none">
-                <svg role="presentation" x-h-lucide :data-lucide="s.icon || iconFor(s.id)" class="size-5"></svg>
+                <svg role="presentation" x-h-lucide :data-lucide="$store.shells.iconFor(s)" class="size-5"></svg>
               </span>
               <span class="vbox min-w-0" style="gap: .15rem;">
                 <span class="hbox items-center gap-2 text-lg font-semibold">
-                  <span x-text="s.label"></span>
+                  <span x-text="$store.shells.labelFor(s)"></span>
                   <svg role="presentation" x-h-lucide data-lucide="arrow-right" class="home-entry-arrow size-4"></svg>
                 </span>
-                <span class="text-sm text-muted-foreground" x-text="s.description || descriptionFor(s.id)"></span>
+                <span class="text-sm text-muted-foreground" x-text="$store.shells.descriptionFor(s)"></span>
               </span>
             </a>
           </template>
@@ -121,30 +122,33 @@
              style="margin-top: 2rem; padding-top: 1rem; gap: .25rem;">
           <template x-for="s in secondaryShells" :key="s.id">
             <a class="home-entry hbox items-center gap-3 rounded-md p-3 hover:bg-muted" :href="s.path">
-              <svg role="presentation" x-h-lucide :data-lucide="s.icon || iconFor(s.id)" class="size-4 text-muted-foreground flex-none"></svg>
-              <span class="text-sm font-medium flex-none" x-text="s.label"></span>
+              <svg role="presentation" x-h-lucide :data-lucide="$store.shells.iconFor(s)" class="size-4 text-muted-foreground flex-none"></svg>
+              <span class="text-sm font-medium flex-none" x-text="$store.shells.labelFor(s)"></span>
               <!-- The description is the first thing to give up room on a narrow window. -->
               <span class="text-sm text-muted-foreground truncate hidden sm:block"
-                    x-text="s.description || descriptionFor(s.id)"></span>
+                    x-text="$store.shells.descriptionFor(s)"></span>
               <span class="flex-1"></span>
               <svg role="presentation" x-h-lucide data-lucide="arrow-right" class="home-entry-arrow size-4 text-muted-foreground flex-none"></svg>
             </a>
           </template>
         </div>
 
-        <p x-show="loaded && shells.length === 0" class="text-sm text-muted-foreground"
-           style="margin-top: 2.5rem;">
-          Nothing is published here yet.
-        </p>
+        <p x-show="$store.shells.loaded && $store.shells.items.length === 0" class="text-sm text-muted-foreground"
+           style="margin-top: 2.5rem;" x-text="T('application-core:shell.home.empty', 'Nothing is published here yet.')"></p>
 
       </div>
     </div>
 
     <!-- Instance branding (DIRIGIBLE_BRANDING_*): sets window.PlatformBranding before Alpine starts. -->
     <script src="/services/platform/branding.js" defer></script>
-    <!-- T() and App.utils, which the tenant store translates through (#8943). -->
+    <!-- App.utils, which the tenant store translates through (#8943), and T(), backed by the catalogs of
+         the language the locale store settles on - the one the user chose in a shell's Settings (#9153). -->
     <script src="/services/web/application-core/shell/js/app.js" defer></script>
+    <script src="/services/web/application-core/shell/js/services/i18n.js" defer></script>
+    <script src="/services/web/application-core/shell/js/stores/locale.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/tenant.js" defer></script>
+    <!-- The destinations and their names, shared with every shell's switcher. -->
+    <script src="/services/web/application-core/shell/js/stores/shells.js" defer></script>
     <script src="./js/home.js" defer></script>
 
     <!-- Alpine LAST (the Harmonia bundle auto-starts Alpine - do NOT call Alpine.start()) -->
