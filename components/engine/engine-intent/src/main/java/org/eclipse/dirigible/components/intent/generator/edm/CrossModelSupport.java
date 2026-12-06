@@ -620,15 +620,17 @@ public final class CrossModelSupport {
     /**
      * The properties a multilingual entity's sibling <code>&lt;TABLE&gt;_LANG</code> table carries a
      * column for - mirroring exactly what the schema template emits there: the character-typed
-     * properties that are neither the primary key, nor a foreign key, nor calculated, nor an audit
-     * column, nor marked {@code translatable: false} (a key, not a label). A consumer that reads the
-     * base table directly can only overlay a property that actually has a language column.
+     * properties that are neither the primary key, nor a foreign key, nor a {@code kind: subset} key
+     * list (the {@code MULTISELECT} widget), nor calculated, nor an audit column, nor marked
+     * {@code translatable: false} (a key, not a label). A consumer that reads the base table directly
+     * can only overlay a property that actually has a language column;
+     * {@code SchemaLanguageColumnsTest} holds this rule to the template's.
      *
      * @param multilingual whether the entity keeps per-language values at all
      * @param properties the entity's model properties
      * @return the translatable property names, empty when there is no language table
      */
-    private static java.util.Set<String> translatedProperties(boolean multilingual, List<Map<String, Object>> properties) {
+    static java.util.Set<String> translatedProperties(boolean multilingual, List<Map<String, Object>> properties) {
         if (!multilingual || properties == null) {
             return java.util.Set.of();
         }
@@ -639,6 +641,7 @@ public final class CrossModelSupport {
             boolean character = "VARCHAR".equals(dataType) || "CHAR".equals(dataType) || "CLOB".equals(dataType);
             boolean audit = !"NONE".equals(str(property.get("auditType"), "NONE"));
             if (name == null || !character || audit || "true".equals(String.valueOf(property.get("dataPrimaryKey")))
+                    || "MULTISELECT".equals(property.get("widgetType"))
                     || "true".equals(String.valueOf(property.get("isCalculatedProperty")))
                     || "false".equals(String.valueOf(property.get("translatable"))) || property.get("relationshipEntityName") != null) {
                 continue;
