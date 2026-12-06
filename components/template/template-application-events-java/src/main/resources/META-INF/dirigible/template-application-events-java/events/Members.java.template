@@ -1,0 +1,110 @@
+package gen.events.${javaGenFolderName};
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import org.eclipse.dirigible.sdk.component.Component;
+import org.eclipse.dirigible.sdk.security.TenantMember;
+import org.eclipse.dirigible.sdk.security.TenantMemberHandler;
+
+import gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Entity;
+import gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository;
+
+/**
+ * Keeps one ${entity} record per member of the tenant, keyed on its ${identityProperty} - the
+ * member's e-mail address, lower-cased, which is what their login resolves to (the entity's
+ * members:). Generated from the intent .glue file - do not edit; it is re-generated with the
+ * application.
+ * <p>
+ * The platform hands it the members of the tenant only where it manages the tenant's users; a
+ * sign-in and a users snapshot arrive after the fact, off the request, as the system user, and an
+ * erasure inside the erasure. An existing record with the member's ${identityProperty} is adopted and
+ * never overwritten, and an insert that loses to a concurrent one adopts the record that won: exactly
+ * one record per member. A removed member's record is written, never deleted. Nothing here logs the
+ * member's data.
+ */
+@Component
+public class ${className} implements TenantMemberHandler {
+
+    @Override
+    public void onMember(TenantMember member) {
+        if (member.email() == null || member.email()
+                                            .isBlank()) {
+            return;
+        }
+        switch (member.signal()) {
+            case SIGN_IN -> {
+#if($createOnSignIn)
+                create(member);
+#end
+            }
+            case SNAPSHOT -> {
+#if($createOnSnapshot)
+                create(member);
+#end
+            }
+            case REMOVED -> removed(member);
+            case FORGET -> forget(member);
+        }
+    }
+
+    /** Makes the member's record, unless one with their ${identityProperty} exists. */
+    private void create(TenantMember member) {
+#if($creates)
+        ${entity}Repository repository = new ${entity}Repository();
+        if (repository.findByIdentity("${identityProperty}", member.email())
+                      .isPresent()) {
+            return; // adopted, never overwritten
+        }
+        ${entity}Entity made = new ${entity}Entity();
+        made.${identityProperty} = member.email();
+#foreach($assignment in $createAssignments)
+        made.${assignment.field} = ${assignment.expression};
+#end
+        try {
+            repository.save(made);
+        } catch (RuntimeException failure) {
+            // Another first sign-in of the same member inserted it meanwhile, and the identity's
+            // unique key refused this one: the record that won is adopted. Anything else is a failure.
+            if (repository.findByIdentity("${identityProperty}", member.email())
+                          .isEmpty()) {
+                throw failure;
+            }
+        }
+#end
+    }
+
+    /** Writes what a removal writes on the member's record - never a delete. */
+    private void removed(TenantMember member) {
+#if($writesRemoved)
+        ${entity}Repository repository = new ${entity}Repository();
+        ${entity}Entity current = repository.findByIdentity("${identityProperty}", member.email())
+                                            .orElse(null);
+        if (current == null) {
+            return;
+        }
+        Map<String, Object> values = new LinkedHashMap<>();
+#foreach($assignment in $removedAssignments)
+        values.put("${assignment.field}", ${assignment.expression});
+#end
+        repository.updateProperties(current.${keyProperty}, values);
+#end
+    }
+
+    /** Blanks what the member's record holds about the person - idempotent: a blanked record is found no more. */
+    private void forget(TenantMember member) {
+#if($writesForget)
+        ${entity}Repository repository = new ${entity}Repository();
+        ${entity}Entity current = repository.findByIdentity("${identityProperty}", member.email())
+                                            .orElse(null);
+        if (current == null) {
+            return;
+        }
+        Map<String, Object> values = new LinkedHashMap<>();
+#foreach($assignment in $forgetAssignments)
+        values.put("${assignment.field}", ${assignment.expression});
+#end
+        repository.updateProperties(current.${keyProperty}, values);
+#end
+    }
+}

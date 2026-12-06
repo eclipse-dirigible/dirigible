@@ -568,6 +568,26 @@ controller is unaffected. One `personal` relation per entity; the target must de
 `identity` (a string field, conventionally the unique e-mail/username). No identity row mapped
 to the user = an empty personal surface, never an error.
 
+## members - one identity record per tenant member
+
+```yaml
+- name: Employee
+  identity: username                     # unique: true on the field - the record is keyed on it
+  members:
+    create: [signIn, snapshot]           # which platform signals make the record
+    set: { email: "{email}", name: "{name|email}" }
+    removed: { set: { active: false } }  # a member the users snapshot reports removed - never a delete
+    forget: { set: { username: "{erased}", name: "{erased}", email: null } }   # the erasure
+```
+
+Where the tenant's users come from the provisioning API, the generated `<Entity>Members` handler
+makes the record of a member who signs in (`signIn`) or whom the users snapshot reports present
+(`snapshot`), with the member's lower-cased e-mail in the identity field and the `set:` values
+(literals, `null`, or the member facts `{email}`, `{name}`, `{name|email}`). Exactly one record per
+member: an existing one is adopted and never overwritten, and an insert that loses to a concurrent
+first sign-in adopts the winner. `removed:` and `forget:` write only the fields they name; nothing
+is deleted. Without the provisioning API the handler is never called.
+
 ## multilingual - translated master data
 
 ```yaml
