@@ -12,12 +12,11 @@ package org.eclipse.dirigible.components.engine.bpm.flowable.endpoint;
 import java.util.function.Supplier;
 
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.BpmService;
+import org.flowable.common.engine.api.FlowableTaskAlreadyClaimedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
 
 /**
  * Answers a task action that lost the race against another session acting on the same task with a
@@ -34,38 +33,42 @@ import org.springframework.http.ResponseEntity;
  * Only a task confirmed gone is answered with the conflict: the losing statement waits for the
  * winning transaction's row lock, so by the time it fails the winner has committed and the task is
  * no longer active. A failure on a task that still exists is a real failure and propagates as
- * before.
+ * before - except a claim that lost to another candidate's, which is refused the same way.
  */
 final class TaskActionConflict {
-
-    /** The reason the losing action is answered with. */
-    static final String ALREADY_COMPLETED = "This task has already been completed";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(TaskActionConflict.class);
 
     private TaskActionConflict() {}
 
     /**
-     * Performs a task action, answering 409 when it failed because the task is gone.
+     * Performs a task action, refusing it with a 409 when it failed because the task is gone or was
+     * claimed by another candidate meanwhile.
      *
+     * @param <T> the action's answer
      * @param taskId the task acted on
      * @param bpmService the service telling whether the task still exists
      * @param action the action
-     * @return the action's answer, or a 409 with {@link #ALREADY_COMPLETED} when the task no longer
-     *         exists after the action failed
+     * @return the action's answer
+     * @throws Refusal {@link TaskRefusals#completed()} when the task no longer exists after the action
+     *         failed, {@link TaskRefusals#claimedByAnother()} when another candidate claimed it first
      */
-    static ResponseEntity<String> unlessTaskGone(String taskId, BpmService bpmService, Supplier<ResponseEntity<String>> action) {
+    static <T> T unlessTaskGone(String taskId, BpmService bpmService, Supplier<T> action) {
         try {
             return action.get();
+        } catch (Refusal refusal) {
+            throw refusal;
+        } catch (FlowableTaskAlreadyClaimedException ex) {
+            throw TaskRefusals.claimedByAnother()
+                              .causedBy(ex);
         } catch (RuntimeException ex) {
             if (bpmService.isTaskActive(taskId)) {
                 throw ex;
             }
             LOGGER.debug("Task [{}] was completed by another request while this one acted on it - answering 409",
                     LogSanitizer.sanitize(taskId), ex);
-            return ResponseEntity.status(HttpStatus.CONFLICT)
-                                 .contentType(MediaType.TEXT_PLAIN)
-                                 .body(ALREADY_COMPLETED);
+            throw TaskRefusals.completed()
+                              .causedBy(ex);
         }
     }
 }

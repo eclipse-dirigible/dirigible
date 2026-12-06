@@ -19,17 +19,16 @@ import static org.eclipse.dirigible.components.engine.bpm.flowable.service.BpmSe
 import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.stream.Collectors;
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.api.security.UserFacade;
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.bpm.flowable.config.BpmProviderFlowable;
 import org.eclipse.dirigible.components.engine.bpm.flowable.dto.ActionData;
 import org.eclipse.dirigible.components.engine.bpm.flowable.dto.ActivityStatusData;
@@ -43,7 +42,6 @@ import org.eclipse.dirigible.components.engine.bpm.flowable.dto.TaskDTO;
 import org.eclipse.dirigible.components.engine.bpm.flowable.dto.ValidationErrorDTO;
 import org.eclipse.dirigible.components.engine.bpm.flowable.dto.VariableData;
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.BpmService;
-import org.eclipse.dirigible.components.engine.bpm.flowable.service.PrincipalType;
 import org.eclipse.dirigible.repository.api.RepositoryNotFoundException;
 import org.flowable.common.engine.api.FlowableObjectNotFoundException;
 import org.flowable.engine.history.HistoricProcessInstance;
@@ -57,7 +55,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.lang.Nullable;
 import org.springframework.web.bind.annotation.CrossOrigin;
@@ -409,14 +406,14 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
     }
 
     @PostMapping(value = "/bpm-processes/tasks/{id}")
-    public ResponseEntity<String> executeTaskAction(@PathVariable("id") String id, @RequestBody TaskActionData actionData) {
-        verifyCurrentUserHasPermissionForTask(id);
+    public ResponseEntity<Void> executeTaskAction(@PathVariable("id") String id, @RequestBody TaskActionData actionData) {
+        TaskRefusals.verifyAddressedToCaller(id, bpmService);
         // The same race as the Inbox's (issue #8104): a request losing it to another one acting on the
         // task is answered 409.
         return TaskActionConflict.unlessTaskGone(id, bpmService, () -> performTaskAction(id, actionData));
     }
 
-    private ResponseEntity<String> performTaskAction(String id, TaskActionData actionData) {
+    private ResponseEntity<Void> performTaskAction(String id, TaskActionData actionData) {
         if (CLAIM.getActionName()
                  .equals(actionData.getAction())) {
             bpmService.claimTask(id, UserFacade.getName());
@@ -427,41 +424,14 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
                            .equals(actionData.getAction())) {
             if (bpmService.retireIfRecordGone(id)) {
                 // The same refusal as the Inbox's (issue #8108).
-                return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                                     .body(BpmInboxEndpoint.RECORD_GONE);
+                throw TaskRefusals.recordGone();
             }
             bpmService.completeTask(id, actionData.getData());
         } else {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                                 .contentType(MediaType.TEXT_PLAIN)
-                                 .body("Invalid action id provided [" + actionData.getAction() + "]");
+            throw TaskRefusals.unknownAction();
         }
         return ResponseEntity.ok()
                              .build();
-    }
-
-    private void verifyCurrentUserHasPermissionForTask(String id) {
-        Set<String> userTaskIds = getUserTaskIds();
-        if (!userTaskIds.contains(id)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "Current user [" + UserFacade.getName() + "] doesn't have permissions for task with id " + id);
-        }
-    }
-
-    private Set<String> getUserTaskIds() {
-        Set<String> userRolesTasks = bpmService.findTasks(PrincipalType.CANDIDATE_GROUPS)
-                                               .stream()
-                                               .map(Task::getId)
-                                               .collect(Collectors.toSet());
-
-        Set<String> userAssignedTasks = bpmService.findTasks(PrincipalType.ASSIGNEE)
-                                                  .stream()
-                                                  .map(Task::getId)
-                                                  .collect(Collectors.toSet());
-
-        Set<String> allTasks = new HashSet<>(userRolesTasks);
-        allTasks.addAll(userAssignedTasks);
-        return Collections.unmodifiableSet(allTasks);
     }
 
     /**
@@ -482,7 +452,8 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
      * Sets a variable on a process instance, answering {@code 404} when the instance does not belong to
      * the current tenant. The write must not reach another tenant's instance (dirigible #8078), so the
      * tenant check in the provider is surfaced as a not-found rather than as a server error, without
-     * disclosing whether the instance exists for another tenant.
+     * disclosing whether the instance exists for another tenant - and without a sentence (dirigible
+     * #8856).
      *
      * @param id the process instance id
      * @param name the variable name
@@ -492,8 +463,8 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
         try {
             bpmService.addProcessInstanceVariable(id, name, value);
         } catch (IllegalArgumentException ex) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND,
-                    "Process instance with id [" + id + "] not found or does not belong to the current tenant", ex);
+            logger.debug("Process instance [{}] not found in the current tenant", LogSanitizer.sanitize(id), ex);
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, null, ex);
         }
     }
 
@@ -519,34 +490,42 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
      * @return the response entity
      */
     @PostMapping(value = "/bpm-processes/instance/{id}")
-    public ResponseEntity<String> executeProcessInstanceAction(@PathVariable("id") String id, @RequestBody ActionData actionData) {
+    public ResponseEntity<Void> executeProcessInstanceAction(@PathVariable("id") String id, @RequestBody ActionData actionData) {
 
         if (RETRY.getActionName()
                  .equals(actionData.getAction())) {
-            return retryJob(id);
+            return retryJob(id, false);
         } else if (SKIP.getActionName()
                        .equals(actionData.getAction())) {
-            setProcessInstanceVariable(id, DIRIGIBLE_BPM_INTERNAL_SKIP_STEP, SKIP.getActionName());
-            return retryJob(id);
+            return retryJob(id, true);
         } else {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                                 .contentType(MediaType.TEXT_PLAIN)
-                                 .body("Invalid action id provided [" + actionData.getAction() + "]");
+            throw Refusal.badRequest("application-core:refusals.bpm.unknownInstanceAction",
+                    "A process instance can only be retried or have its failed step skipped.")
+                         .about("action");
         }
     }
 
     /**
-     * Retry job.
+     * Retries the instance's failed step, passing it over when it is to be skipped. The skip mark is
+     * written only once there is a dead-letter job to retry, so a refused action changes nothing - a
+     * refused skip used to leave the mark behind and the next step of the instance was silently passed
+     * over (dirigible #8963). A plain retry clears the mark, so the step it retries runs even on an
+     * instance such a refused skip marked.
      *
      * @param processInstanceId the process instance id
+     * @param skipStep whether the retried step is passed over
      * @return the response entity
      */
-    private ResponseEntity<String> retryJob(String processInstanceId) {
+    private ResponseEntity<Void> retryJob(String processInstanceId, boolean skipStep) {
         List<Job> jobs = bpmService.getDeadLetterJobs(processInstanceId);
 
         if (jobs.isEmpty()) {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                                 .body("No dead letter jobs found for process instance id [" + processInstanceId + "]");
+            throw Refusal.conflict("application-core:refusals.bpm.nothingToRetry", "This process instance has no failed step to retry.");
+        }
+        if (skipStep) {
+            setProcessInstanceVariable(processInstanceId, DIRIGIBLE_BPM_INTERNAL_SKIP_STEP, SKIP.getActionName());
+        } else {
+            bpmService.removeVariable(processInstanceId, DIRIGIBLE_BPM_INTERNAL_SKIP_STEP);
         }
         bpmService.retryDeadLetterJob(jobs.get(0), 1);
         return ResponseEntity.ok()

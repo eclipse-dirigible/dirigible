@@ -247,6 +247,7 @@ class EdmModelRoundTripIT extends IntegrationTest {
                 url: /services/js/meta/custom/open-claims.js
                 label: Open Claims
                 icon: activity
+                section: Claims
 
             # The shell's report manifest (#8277): a structured document value, widget and columns included.
             reports:
@@ -254,7 +255,7 @@ class EdmModelRoundTripIT extends IntegrationTest {
                 source: Claim
                 description: Claims with their filing date
                 dimensions: [number, filedOn]
-                widget: { kind: count, label: Claims, icon: file-text }
+                widget: { kind: count, label: Claims, icon: file-text, section: Claims }
 
             seeds:
               - name: claim-statuses

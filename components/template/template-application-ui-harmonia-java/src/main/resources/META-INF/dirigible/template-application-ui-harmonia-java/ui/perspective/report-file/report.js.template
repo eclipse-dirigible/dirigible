@@ -475,7 +475,7 @@ document.addEventListener('alpine:init', () => {
         const v = values[i];
         if (!(v > 0)) return label;
         const pct = (v / total) * 100;
-        return label + ' - ' + (pct < 10 ? pct.toFixed(1) : String(Math.round(pct))) + '%';
+        return label + ' - ' + HarmoniaFormat.number(pct, pct < 10 ? '0.0' : '0') + '%';
       });
     },
 

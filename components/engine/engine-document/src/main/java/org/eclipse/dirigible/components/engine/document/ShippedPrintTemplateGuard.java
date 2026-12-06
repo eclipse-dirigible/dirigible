@@ -12,6 +12,7 @@ package org.eclipse.dirigible.components.engine.document;
 import java.util.Arrays;
 import java.util.Optional;
 
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.cms.documents.DocumentWriteGuard;
 import org.springframework.stereotype.Component;
 
@@ -27,7 +28,13 @@ import org.springframework.stereotype.Component;
 class ShippedPrintTemplateGuard implements DocumentWriteGuard {
 
     @Override
-    public Optional<String> refusal(String path) {
+    public Optional<Refusal> refuse(String path) {
+        return shippedVersion(path).map(name -> Refusal.conflict("application-core:refusals.print.shippedTemplate",
+                "{name} is a shipped print template version, which cannot be changed. Duplicate it in Settings > Print Templates and customise the copy.",
+                "name", name.reference()));
+    }
+
+    private static Optional<PrintTemplateName> shippedVersion(String path) {
         if (path == null) {
             return Optional.empty();
         }
@@ -41,8 +48,6 @@ class ShippedPrintTemplateGuard implements DocumentWriteGuard {
             return Optional.empty();
         }
         return PrintTemplateName.fromFileName(segments[4])
-                                .filter(PrintTemplateName::isShipped)
-                                .map(name -> "[" + name.reference() + "] is a shipped print template version, which is immutable"
-                                        + " - duplicate it in Settings > Print Templates and customise the copy");
+                                .filter(PrintTemplateName::isShipped);
     }
 }

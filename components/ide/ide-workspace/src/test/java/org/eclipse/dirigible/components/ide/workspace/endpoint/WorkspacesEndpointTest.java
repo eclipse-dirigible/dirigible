@@ -23,6 +23,7 @@ import org.eclipse.dirigible.components.workspace.domain.File;
 import org.eclipse.dirigible.components.workspace.domain.Project;
 import org.eclipse.dirigible.components.workspace.domain.Workspace;
 import org.eclipse.dirigible.components.ide.workspace.service.WorkspaceService;
+import org.eclipse.dirigible.repository.api.IRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -54,6 +55,10 @@ public class WorkspacesEndpointTest {
     /** The workspace service. */
     @Autowired
     private WorkspaceService workspaceService;
+
+    /** The repository. */
+    @Autowired
+    private IRepository repository;
 
     /** The mock mvc. */
     @Autowired
@@ -197,6 +202,43 @@ public class WorkspacesEndpointTest {
         mockMvc.perform(delete("/services/ide/workspaces/workspace1").with(csrf()))
                .andDo(print())
                .andExpect(status().is2xxSuccessful());
+    }
+
+    /**
+     * A published project is deleted from its workspace only when the caller says whether to unpublish
+     * it (#8966).
+     *
+     * @throws Exception the exception
+     */
+    @Test
+    public void deleteAPublishedProject() throws Exception {
+        mockMvc.perform(post("/services/ide/workspaces/workspace1").with(csrf()))
+               .andExpect(status().is2xxSuccessful());
+        for (String project : new String[] {"kept1", "unpublished1"}) {
+            mockMvc.perform(post("/services/ide/workspaces/workspace1/" + project).with(csrf()))
+                   .andExpect(status().is2xxSuccessful());
+            mockMvc.perform(post("/services/ide/publisher/workspace1/" + project).with(csrf()))
+                   .andExpect(status().isOk());
+            assertTrue(repository.hasCollection("/registry/public/" + project));
+            mockMvc.perform(delete("/services/ide/workspaces/workspace1/" + project).with(csrf()))
+                   .andExpect(status().isConflict());
+            assertTrue(workspaceService.existsProject("workspace1", project));
+        }
+
+        mockMvc.perform(delete("/services/ide/workspaces/workspace1/kept1").param("unpublish", "false")
+                                                                           .with(csrf()))
+               .andExpect(status().isNoContent());
+        assertFalse(workspaceService.existsProject("workspace1", "kept1"));
+        assertTrue(repository.hasCollection("/registry/public/kept1"));
+
+        mockMvc.perform(delete("/services/ide/workspaces/workspace1/unpublished1").param("unpublish", "true")
+                                                                                  .with(csrf()))
+               .andExpect(status().isNoContent());
+        assertFalse(workspaceService.existsProject("workspace1", "unpublished1"));
+        assertFalse(repository.hasCollection("/registry/public/unpublished1"));
+
+        mockMvc.perform(delete("/services/ide/publisher/workspace1/kept1").with(csrf()))
+               .andExpect(status().isOk());
     }
 
     /**

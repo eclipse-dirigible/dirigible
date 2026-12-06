@@ -64,7 +64,7 @@ class ReportsAggregatorTest {
         report("shop", "InvoiceTally", """
                 {"name": "InvoiceTally", "label": "Invoice tally", "description": "All invoices", "dashboard": false,
                  "tId": "InvoiceTally", "query": "SELECT 1",
-                 "widget": {"kind": "count", "label": "Invoices on file"},
+                 "widget": {"kind": "count", "label": "Invoices on file", "section": "Sales", "order": 2, "size": "full"},
                  "columns": [{"alias": "Number", "select": true}]}""");
 
         List<Map<String, Object>> reports = aggregate();
@@ -75,11 +75,14 @@ class ReportsAggregatorTest {
         assertEquals("shop", entry.get("project"));
         assertEquals("Invoice tally", entry.get("label"));
         assertEquals("All invoices", entry.get("description"));
-        assertEquals(Boolean.FALSE, entry.get("dashboard"));
+        assertFalse(entry.containsKey("dashboard"), "the retired flag is not carried even by a .report that still has it");
         assertEquals("InvoiceTally", entry.get("tId"));
-        assertEquals("Invoices on file", ((Map<String, Object>) entry.get("widget")).get("label"));
+        Map<String, Object> widget = (Map<String, Object>) entry.get("widget");
+        assertEquals("Invoices on file", widget.get("label"));
+        assertEquals("Sales", widget.get("section"), "the widget's placement travels with it");
+        assertEquals(2, widget.get("order"));
+        assertEquals("full", widget.get("size"));
         assertEquals(List.of(Map.of("alias", "Number", "select", true)), entry.get("columns"));
-        assertEquals(1, entry.get("columnCount"));
         assertEquals("/services/web/shop/gen/Invoice-Tally/reports/InvoiceTally/index.html", entry.get("url"));
         assertEquals("/services/java/shop/gen/invoice_tally/api/reports/InvoiceTallyController", entry.get("apiBase"),
                 "the controller lives under the Java package the gen folder's name sanitizes to");
@@ -160,22 +163,6 @@ class ReportsAggregatorTest {
                 "the shell humanizes the name");
         assertFalse(reports.get(0)
                            .containsKey("widget"));
-        assertFalse(reports.get(0)
-                           .containsKey("columnCount"),
-                "without a report file the column count is unknown");
-    }
-
-    @Test
-    void counts_the_columns_a_report_without_a_widget_shows() {
-        page("shop", "by-status", "ByStatus");
-        report("shop", "ByStatus", """
-                {"name": "ByStatus", "query": "SELECT 1",
-                 "columns": [{"alias": "Status", "select": true}, {"alias": "Count"}, {"alias": "StatusId", "select": false}]}""");
-
-        Map<String, Object> entry = aggregate().get(0);
-
-        assertEquals(2, entry.get("columnCount"), "a column marked select false is grouped by, not shown");
-        assertFalse(entry.containsKey("columns"), "the columns themselves travel only with a widget");
     }
 
     @Test

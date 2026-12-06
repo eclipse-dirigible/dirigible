@@ -21,9 +21,11 @@ import static org.mockito.Mockito.when;
 import java.time.Instant;
 import java.util.Optional;
 
+import org.eclipse.dirigible.components.base.tenant.TenantMemberEvent;
 import org.eclipse.dirigible.components.tenants.tenant.TenantEnteredEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.transaction.PlatformTransactionManager;
 
 class TenantUserSignInListenerTest {
@@ -31,13 +33,58 @@ class TenantUserSignInListenerTest {
     private static final Instant AT = Instant.parse("2026-09-30T10:00:00Z");
 
     private TenantUserRepository users;
+    private ApplicationEventPublisher events;
     private TenantUserSignInListener listener;
 
     @BeforeEach
     void setUp() {
         users = mock(TenantUserRepository.class);
         when(users.findByTenantIdAndEmail(any(), any())).thenReturn(Optional.empty());
-        listener = new TenantUserSignInListener(users, mock(PlatformTransactionManager.class));
+        events = mock(ApplicationEventPublisher.class);
+        listener = new TenantUserSignInListener(users, mock(PlatformTransactionManager.class), events);
+    }
+
+    @Test
+    void aSignInIsAnnouncedToTheApplicationsWithTheNormalizedEmailAndTheNameClaim() {
+        row("ann@example.com", TenantUserStatus.ASSIGNED);
+
+        listener.onTenantEntered(new TenantEnteredEvent("acme", "f3a1", " Ann@Example.com ", AT, null, "Ann Smith"));
+
+        verify(events).publishEvent(new TenantMemberEvent(TenantMemberEvent.Kind.SIGN_IN, "acme", "ann@example.com", "Ann Smith"));
+    }
+
+    @Test
+    void aSignInOfAPersonTheReplicaHasNotReportedYetIsAnnounced() {
+        listener.onTenantEntered(new TenantEnteredEvent("acme", "new@example.com", null, AT));
+
+        verify(events).publishEvent(new TenantMemberEvent(TenantMemberEvent.Kind.SIGN_IN, "acme", "new@example.com", null));
+    }
+
+    @Test
+    void aSignInOfARemovedPersonIsNotAnnounced() {
+        row("gone@example.com", TenantUserStatus.REMOVED);
+
+        listener.onTenantEntered(new TenantEnteredEvent("acme", "x", "gone@example.com", AT));
+
+        verify(events, never()).publishEvent(any(Object.class));
+    }
+
+    @Test
+    void aSignInWithoutAnEmailIsNotAnnounced() {
+        listener.onTenantEntered(new TenantEnteredEvent("acme", "f3a1", null, AT));
+
+        verify(events, never()).publishEvent(any(Object.class));
+    }
+
+    @Test
+    void aFailingAnnouncementNeverBreaksTheSignIn() {
+        TenantUser ann = row("ann@example.com", TenantUserStatus.ASSIGNED);
+        org.mockito.Mockito.doThrow(new IllegalStateException("a listener failed"))
+                           .when(events)
+                           .publishEvent(any(Object.class));
+
+        assertDoesNotThrow(() -> listener.onTenantEntered(new TenantEnteredEvent("acme", "x", "ann@example.com", AT)));
+        assertEquals(AT, ann.getLastSignInAt());
     }
 
     @Test

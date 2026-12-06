@@ -43,6 +43,7 @@ import org.eclipse.dirigible.repository.api.IResource;
 import org.eclipse.dirigible.tests.base.IntegrationTest;
 import org.eclipse.dirigible.tests.framework.mail.GreenMailConfig;
 import org.eclipse.dirigible.tests.framework.restassured.RestAssuredExecutor;
+import org.eclipse.dirigible.tests.framework.util.PortUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -85,8 +86,9 @@ class IntentNotifyShareUrlIT extends IntegrationTest {
 
     /**
      * The process mails the issued invoice: once BEFORE its copy is minted (which must fail and say so)
-     * and once after. The transition and the lifecycle notification mint the same way; the schedule
-     * never fires here and is in the fixture to be compiled.
+     * and once after. The transition and the lifecycle notification mint the same way; the schedules
+     * never fire here and are in the fixture to be compiled - one only mails, the other records a
+     * reminder and mails it in the same unit.
      */
     private static final String INTENT_YAML = """
             name: sharemail
@@ -128,6 +130,13 @@ class IntentNotifyShareUrlIT extends IntegrationTest {
                 relations:
                   - { name: Invoice, kind: manyToOne, to: Invoice, composition: true, required: true }
 
+              - name: InvoiceReminder
+                fields:
+                  - { name: id,     type: integer, primaryKey: true, generated: true }
+                  - { name: sentOn, type: date }
+                relations:
+                  - { name: Invoice, kind: manyToOne, to: Invoice }
+
             permissions:
               - { role: Sharer, description: May hand an issued invoice to its customer }
 
@@ -157,6 +166,18 @@ class IntentNotifyShareUrlIT extends IntegrationTest {
                   body: "Read it at {shareUrl}"
 
             schedules:
+              - name: logged-reminders
+                cron: "0 0 5 1 1 ?"
+                entity: Invoice
+                generate:
+                  to: InvoiceReminder
+                  unique: [Invoice]
+                  map: { Invoice: id }
+                  defaults: { sentOn: now }
+                notify:
+                  to: email
+                  subject: "Logged reminder {title}"
+                  body: "Read it at {shareUrl}"
               - name: reminders
                 cron: "0 0 5 1 1 ?"
                 entity: Invoice
@@ -263,6 +284,101 @@ class IntentNotifyShareUrlIT extends IntegrationTest {
                                                  .body("createdBy", hasItem("system (notify Dispatch)"))
                                                  .body("createdBy", hasItem("system (notify invoiceChanged)"))
                                                  .body("expiresAt", everyItem(notNullValue())));
+    }
+
+    /**
+     * A message that does not go out leaves no live link behind (#9028): with the mailbox unreachable,
+     * every attempt - each retry of the process step, the transition's fail-soft notify, the
+     * notification - revokes the link it minted, so no public link exists that nobody received.
+     */
+    @Test
+    void a_message_that_does_not_go_out_leaves_no_live_link() throws MessagingException {
+        Configuration.set(DirigibleConfig.APP_BASE_URL.getKey(), BASE_URL);
+        generateProject();
+        publishProject();
+        synchronizationProcessor.forceProcessSynchronizers();
+
+        // The mail service reads its port at send time, and nothing listens on this one: every send
+        // fails like an unreachable mailbox, after its link was minted.
+        int smtpPort = DirigibleConfig.MAIL_SMTP_PORT.getIntValue();
+        DirigibleConfig.MAIL_SMTP_PORT.setIntValue(PortUtil.getFreeRandomPort());
+        try {
+            int invoice = createInvoice("Outage");
+            // (1) The process step fails and the engine retries it - each attempt mints its own link.
+            await().atMost(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                   .until(() -> createdBy(links(invoice), "system (notify InvoiceMail.mail)") >= 2);
+            // (2) A transition's notify is fail-soft: the move stands and the response says the mail failed.
+            restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                     .body("{\"id\":" + invoice + "}")
+                                                     .when()
+                                                     .post(DISPATCH)
+                                                     .then()
+                                                     .statusCode(200)
+                                                     .body("notify.status", equalTo("failed")));
+            // (3) A lifecycle notification.
+            update(invoice);
+            await().atMost(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                   .until(() -> createdBy(links(invoice), "system (notify invoiceChanged)") >= 1);
+
+            // None of those links answers: each was revoked by the send that minted it.
+            await().atMost(MAIL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                   .untilAsserted(() -> assertThat(links(invoice)).allSatisfy(
+                           link -> assertThat(link).as("a link of a mail that never left")
+                                                   .containsEntry("status", "REVOKED")
+                                                   .containsEntry("revokedBy", link.get("createdBy"))));
+            assertThat(createdBy(links(invoice), "system (notify Dispatch)")).isEqualTo(1);
+        } finally {
+            DirigibleConfig.MAIL_SMTP_PORT.setIntValue(smtpPort);
+        }
+        assertThat(withSubject("Invoice Outage")).isEmpty();
+        assertThat(withSubject("Sent Outage")).isEmpty();
+        assertThat(withSubject("Changed First")).isEmpty();
+    }
+
+    private List<Map<String, Object>> links(int invoice) {
+        AtomicReference<List<Map<String, Object>>> links = new AtomicReference<>();
+        restAssuredExecutor.execute(() -> links.set(given().when()
+                                                           .get(INVOICES + "/" + invoice + "/share-links")
+                                                           .then()
+                                                           .statusCode(200)
+                                                           .extract()
+                                                           .jsonPath()
+                                                           .getList("")));
+        return links.get();
+    }
+
+    private static long createdBy(List<Map<String, Object>> links, String creator) {
+        return links.stream()
+                    .filter(link -> creator.equals(link.get("createdBy")))
+                    .count();
+    }
+
+    /** A transition with nobody to mail says so in the reader's language, from the catalog (#9146). */
+    @Test
+    void a_transition_with_nobody_to_mail_says_so_in_the_readers_language() {
+        generateProject();
+        publishProject();
+        synchronizationProcessor.forceProcessSynchronizers();
+
+        AtomicReference<Integer> id = new AtomicReference<>();
+        restAssuredExecutor.execute(() -> id.set(given().contentType("application/json")
+                                                        .body("{\"Title\":\"Nobody\",\"Status\":" + ISSUED + "}")
+                                                        .when()
+                                                        .post(INVOICES)
+                                                        .then()
+                                                        .statusCode(200)
+                                                        .extract()
+                                                        .path("Id")),
+                TIMEOUT_SECONDS);
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", "bg")
+                                                 .contentType("application/json")
+                                                 .body("{\"id\":" + id.get() + "}")
+                                                 .when()
+                                                 .post(DISPATCH)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("notify.status", equalTo("skipped"))
+                                                 .body("notify.message", equalTo("в записа няма получател")));
     }
 
     @Test

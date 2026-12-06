@@ -40,7 +40,7 @@ filters) are covered at the generation layer by `IntentEngineIT` and the parser 
 | [`expansions`](#expansions--child-rows-from-a-date-span) | generated child rows per day/week/month |
 | [`rollups`](#rollups--denormalised-parent-totals) | counts, sums, balance + status maintenance, transitive chains |
 | [`settlements`](#settlements--payment-allocation) | auto-allocation of payments across open invoices |
-| [`reports`](#reports--read-only-aggregations) | aggregations, charts, dashboard KPI tiles, balance reports |
+| [`reports`](#reports--read-only-aggregations) | aggregations, charts, dashboard tiles, balance reports |
 | [`widgets`](#widgets--custom-dashboard-tiles) | custom KPI / embedded-page dashboard tiles |
 | [`seeds`](#seeds--initial-data) | initial data, CSV-backed sets, translations |
 | [`notifications`](#notifications--email-on-change) | email on create/update/delete |
@@ -568,6 +568,26 @@ controller is unaffected. One `personal` relation per entity; the target must de
 `identity` (a string field, conventionally the unique e-mail/username). No identity row mapped
 to the user = an empty personal surface, never an error.
 
+## members - one identity record per tenant member
+
+```yaml
+- name: Employee
+  identity: username                     # unique: true on the field - the record is keyed on it
+  members:
+    create: [signIn, snapshot]           # which platform signals make the record
+    set: { email: "{email}", name: "{name|email}" }
+    removed: { set: { active: false } }  # a member the users snapshot reports removed - never a delete
+    forget: { set: { username: "{erased}", name: "{erased}", email: null } }   # the erasure
+```
+
+Where the tenant's users come from the provisioning API, the generated `<Entity>Members` handler
+makes the record of a member who signs in (`signIn`) or whom the users snapshot reports present
+(`snapshot`), with the member's lower-cased e-mail in the identity field and the `set:` values
+(literals, `null`, or the member facts `{email}`, `{name}`, `{name|email}`). Exactly one record per
+member: an existing one is adopted and never overwritten, and an insert that loses to a concurrent
+first sign-in adopts the winner. `removed:` and `forget:` write only the fields they name; nothing
+is deleted. Without the provisioning API the handler is never called.
+
 ## multilingual - translated master data
 
 ```yaml
@@ -803,7 +823,7 @@ generates:
     when: "active == true"            # optional guard on the SOURCE's own values (forbidWhen grammar)
     whenMessage: "Activate the template first"   # the 409 a refused click receives
     sourceStatus: 3                   # optional completion hook: the SOURCE's EntityStatus after creation
-    sourceStatusOnRetire: 2           # optional INVERSE: where the SOURCE returns when the target is retired
+    sourceStatusOnRetire: 2           # optional INVERSE: where the SOURCE returns when the target is retired or deleted
 ```
 
 `items:` has two mutually-exclusive shapes. As an OBJECT (above) it MIRRORS each source child row
@@ -850,7 +870,7 @@ mints the target with nobody clicking; the `map:` entry copying the source's key
 source may be generated from again. `sourceStatusOnRetire:` is the INVERSE of the completion hook and
 what makes that reissue automatic: retiring the target returns the source to the named status - one
 targeted write carrying the source's `-transitioned` - so the ordinary trigger re-fires and mints the
-replacement. It fires only while the source still stands at `sourceStatus` and no target of it still
+replacement. Deleting the target returns it the same way, inside the delete's own transaction (#8977). It fires only while the source still stands at `sourceStatus` and no target of it still
 counts, so a redelivered retirement is a no-op. Without it, a source flipped by `sourceStatus:` can never re-qualify and only a shared
 `button: true` can reissue. It needs an `event:` to re-fire, `sourceStatus:` (a different
 status), a target whose nomenclature classifies a retiring stage, `mode: once`, and - when the
@@ -1012,7 +1032,7 @@ reports:
     measures: ["count(*)", "sum(total)"]
     filter: "total > 0"
     chart: bar                                # render as a chart page
-    widget: { value: "sum(total)", at: { "month(orderDate)": now }, label: Revenue (this month) }
+    widget: { value: "sum(total)", at: { "month(orderDate)": now }, label: Revenue (this month), section: Sales }
   - name: TrialBalance
     kind: balance                             # opening / period / closing debit+credit per dimension
     source: JournalEntryItem
@@ -1038,9 +1058,12 @@ name passes into the SQL untranslated.
 
 ```yaml
 widgets:
-  - { name: SystemHealth, kind: kpi,  url: /services/js/myapp/custom/health.js, icon: activity }
-  - { name: SalesFunnel,  kind: page, url: /services/web/myapp/custom/funnel/index.html }
+  - { name: SystemHealth, kind: kpi,  url: /services/js/myapp/custom/health.js, icon: activity, section: Operations }
+  - { name: SalesFunnel,  kind: page, url: /services/web/myapp/custom/funnel/index.html, section: Operations, size: wide }
 ```
+
+A widget (this one or a report's `widget:`) is shown only inside its `section:` (a dashboard tab);
+`order:` and `size:` (`narrow | wide | full`) place it within the tab.
 
 ## seeds - initial data
 

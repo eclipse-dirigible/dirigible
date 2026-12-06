@@ -7,17 +7,22 @@
  *
  * SPDX-FileCopyrightText: Eclipse Dirigible contributors SPDX-License-Identifier: EPL-2.0
  */
-package org.eclipse.dirigible.components.engine.cms.documents;
+package org.eclipse.dirigible.sdk.db;
 
 /**
- * Raised when a requested path holds characters a CMS path cannot contain. Surfaces as HTTP 400,
- * and deliberately carries no echo of the offending value.
+ * A test-only stand-in for the client SDK's conflict refusal, under its real fully qualified name -
+ * the name is the contract, as for {@link ValidationException}.
  */
-class DocumentInvalidPathException extends RuntimeException {
+public class ConflictException extends ValidationException {
 
     private static final long serialVersionUID = 1L;
 
-    DocumentInvalidPathException() {
-        super("The path contains characters that are not allowed");
+    /**
+     * Creates a conflict refusal.
+     *
+     * @param message the user-facing reason
+     */
+    public ConflictException(String message) {
+        super(message);
     }
 }

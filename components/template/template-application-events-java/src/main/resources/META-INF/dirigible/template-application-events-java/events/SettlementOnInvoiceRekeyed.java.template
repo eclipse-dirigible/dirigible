@@ -1,0 +1,82 @@
+package gen.events.${javaGenFolderName};
+
+import java.util.Objects;
+
+import org.eclipse.dirigible.components.data.store.java.repository.Criteria;
+import org.eclipse.dirigible.sdk.component.Component;
+import org.eclipse.dirigible.sdk.log.Logger;
+import org.eclipse.dirigible.sdk.log.Logging;
+import org.eclipse.dirigible.sdk.messaging.ListenerKind;
+import org.eclipse.dirigible.sdk.messaging.MessageHandler;
+import org.eclipse.dirigible.sdk.utils.Json;
+
+import gen.${javaGenFolderName}.data.${invoiceJavaPerspective}.${invoiceEntity}Entity;
+import gen.${javaGenFolderName}.data.${invoiceJavaPerspective}.${invoiceEntity}Repository;
+import gen.${javaGenFolderName}.data.${junctionJavaPerspective}.${junctionEntity}Entity;
+import gen.${javaGenFolderName}.data.${junctionJavaPerspective}.${junctionEntity}Repository;
+import gen.${paymentGenFolder}.data.${paymentJavaPerspective}.${paymentEntity}Repository;
+
+/**
+ * Auto-settlement (on ${invoiceEntity} re-key): the ${match} columns are grouping keys on the invoice
+ * side too, so a ${invoiceEntity} re-filed under another counterparty gives back every allocation whose
+ * ${paymentEntity} no longer matches it - newest first, through the junction repository, so the paid
+ * roll-ups of both sides follow - and is then settled from the new counterparty's money on account by
+ * the same pull as {@code ${name}OnInvoice} (#8964). The mirror of the payment's re-key handler (#6864):
+ * without it, one customer's money went on settling another customer's invoice.
+ *
+ * The "-rekeyed" payload is the row as it was BEFORE the move; the handler acts on the invoice as it now
+ * stands in the store, and only when a match column actually moved (another grouping key of the
+ * invoice - an aggregate's, a roll-up's - is no reason to touch its allocation). Both re-key notices and
+ * a redelivery converge: what no longer matches is already gone, and the pull takes only what is open.
+ *
+ * Generated from the intent settlements block - do not edit; it is re-generated with the application.
+ * Entity access goes ONLY through the generated repositories (validations / events / i18n).
+ */
+@Component("${javaGenFolderName}_${name}OnInvoiceRekeyed")
+public class ${name}OnInvoiceRekeyed implements MessageHandler {
+
+    private static final Logger LOG = Logging.getLogger("gen.events.${javaGenFolderName}.${name}OnInvoiceRekeyed");
+
+    @Override
+    public String destination() {
+        return "${invoiceTopic}-rekeyed";
+    }
+
+    @Override
+    public ListenerKind kind() {
+        return ListenerKind.TOPIC;
+    }
+
+    @Override
+    public void onMessage(String message) {
+        ${invoiceEntity}Entity previous = Json.parse(message, ${invoiceEntity}Entity.class);
+        if (previous == null || previous.${invoicePk} == null) {
+            return;
+        }
+        ${invoiceEntity}Entity invoice = new ${invoiceEntity}Repository().findById(previous.${invoicePk});
+        if (invoice == null) {
+            return;
+        }
+        boolean matchMoved = false#foreach($m in $match) || !Objects.equals(previous.${m}, invoice.${m})#end;
+        if (!matchMoved) {
+            return;
+        }
+        ${junctionEntity}Repository rows = new ${junctionEntity}Repository();
+        ${paymentEntity}Repository payments = new ${paymentEntity}Repository();
+        for (${junctionEntity}Entity row : rows.findAll(Criteria.create()
+                                                                .eq("${junctionFkInvoice}", invoice.${invoicePk})
+                                                                .orderByDesc("${junctionPk}"))) {
+            if (payments.count(Criteria.create()
+                                       .eq("${paymentPk}", row.${junctionFkPayment})#foreach($m in $match)
+                                       .eq("${m}", invoice.${m})#end) == 0) {
+                rows.delete(row);
+            }
+        }
+        ${name}OnInvoice.settle(invoice.${invoicePk});
+    }
+
+    @Override
+    public void onError(String error) {
+        LOG.error("Settlement ${name}: the listener on [{}] failed - [{}]", destination(), error);
+    }
+}

@@ -46,13 +46,12 @@ class EdmReportManifestTest {
                 source: Invoice
                 description: Invoices not yet paid
                 dimensions: [number, issuedOn]
-                widget: { kind: list, label: Latest, limit: 3 }
+                widget: { kind: list, label: Latest, limit: 3, section: Sales, order: 2, size: wide }
               - name: MonthlyRevenue
                 source: Invoice
                 dimensions: ["month(issuedOn)"]
                 measures: ["sum(total)"]
                 chart: bar
-                dashboard: false
               - name: InvoicesByTotal
                 source: Invoice
                 dimensions: [total]
@@ -85,21 +84,21 @@ class EdmReportManifestTest {
         Map<String, Object> open = reports.get(0);
         assertEquals("Open Invoices", open.get("label"));
         assertEquals("Invoices not yet paid", open.get("description"));
-        assertEquals(Boolean.TRUE, open.get("dashboard"));
+        assertFalse(open.containsKey("dashboard"), "the retired flag is not a manifest key: " + open);
         assertEquals("OpenInvoices", open.get("tId"));
         assertEquals("OpenInvoicesDescription", open.get("descriptionTId"));
         Map<?, ?> widget = (Map<?, ?>) open.get("widget");
         assertEquals("list", widget.get("kind"));
+        assertEquals("Sales", widget.get("section"));
+        assertEquals(2, ((Number) widget.get("order")).intValue());
+        assertEquals("wide", widget.get("size"));
         List<?> columns = (List<?>) open.get("columns");
         assertFalse(columns.isEmpty(), "a list tile shows the report's columns, so they travel with the widget");
-        assertEquals(columns.size(), open.get("columnCount"), "the count is the number of selected columns");
 
         Map<String, Object> revenue = reports.get(1);
-        assertEquals(Boolean.FALSE, revenue.get("dashboard"));
         assertEquals("bar", revenue.get("chart"));
         assertFalse(revenue.containsKey("widget"), "a report without a widget carries none: " + revenue);
         assertFalse(revenue.containsKey("columns"), "nor the columns only a widget tile reads: " + revenue);
-        assertTrue(((Number) revenue.get("columnCount")).intValue() > 0, "but every report carries how many columns it shows: " + revenue);
         assertFalse(revenue.containsKey("description"), "an absent description is not written as an empty one");
         assertFalse(open.containsKey("drill"), "a report that does not count records carries no drill: " + open);
 

@@ -210,8 +210,8 @@ document.addEventListener('alpine:init', () => {
     // The arming expires on its own; show when, so the banner is a deadline and not just a state.
     actAsUntil() {
       if (!this.actAs.expiresAt) return '';
-      try { return new Date(this.actAs.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
-      catch (_) { return ''; }
+      const at = new Date(this.actAs.expiresAt);
+      return isNaN(at.getTime()) ? '' : HarmoniaFormat.time(at);
     },
     async armActAs() {
       const username = (this.actAsInput || '').trim();
@@ -695,7 +695,6 @@ document.addEventListener('alpine:init', () => {
 
     visibleReports() { return Alpine.store('reports').items.filter(r => this.inProjection(r.url)); },
     dashKpiReports() { return Alpine.store('reports').kpiReports().filter(r => this.inProjection(r.url)); },
-    dashPreviewReports() { return Alpine.store('reports').previewReports().filter(r => this.inProjection(r.url)); },
 
     /** Settings entities scoped to the projection: those of a group the projection lists (a group
      *  means everything in it - sidebar items and settings, #8138), explicitly cherry-picked ones, and

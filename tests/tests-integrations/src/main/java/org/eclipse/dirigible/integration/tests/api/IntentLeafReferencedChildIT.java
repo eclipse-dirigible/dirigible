@@ -44,7 +44,8 @@ import io.restassured.response.ValidatableResponse;
  * Asserted on the running, generated code: a create and a re-parent under a referenced leaf are
  * refused with a 400 naming the referencing records, while an unreferenced leaf still gains a
  * child, an edit that keeps a row's parent still saves, and a leafOnly reference to the new group
- * is refused as before.
+ * is refused as before - by the controller, and by the repository for a write that does not come
+ * through one, in the reader's language with the field (#9145).
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class IntentLeafReferencedChildIT extends IntegrationTest {
@@ -56,6 +57,7 @@ class IntentLeafReferencedChildIT extends IntegrationTest {
     private static final String ACCOUNTS = API + "/account/AccountController";
     private static final String LINES = API + "/journalline/JournalLineController";
     private static final String REFUSAL_TAIL = "and cannot be given a child";
+    private static final String PROBE = "/services/java/" + PROJECT + "/custom/LeafProbe";
     private static final long TIMEOUT_SECONDS = 90;
 
     private static final String INTENT_YAML = """
@@ -79,6 +81,36 @@ class IntentLeafReferencedChildIT extends IntegrationTest {
                   - { name: Account, kind: manyToOne, to: Account, required: true, leafOnly: true }
             """;
 
+    /** Books a line through the repository alone, as custom code or a delegate does. */
+    private static final String PROBE_JAVA = """
+            package custom;
+
+            import org.eclipse.dirigible.sdk.db.ValidationException;
+            import org.eclipse.dirigible.sdk.http.Controller;
+            import org.eclipse.dirigible.sdk.http.Get;
+            import org.eclipse.dirigible.sdk.http.QueryParam;
+            import org.eclipse.dirigible.sdk.utils.Json;
+
+            import gen.leafchild.data.journalline.JournalLineEntity;
+            import gen.leafchild.data.journalline.JournalLineRepository;
+
+            @Controller
+            public class LeafProbe {
+
+                @Get("/book")
+                public String book(@QueryParam("account") String account) {
+                    JournalLineEntity line = Json.parse("{\\"Amount\\":1,\\"Account\\":" + Integer.parseInt(account) + "}",
+                            JournalLineEntity.class);
+                    try {
+                        new JournalLineRepository().save(line);
+                        return "saved";
+                    } catch (ValidationException e) {
+                        return e.getMessageKey() + " | " + e.getField() + " | " + e.getMessage();
+                    }
+                }
+            }
+            """;
+
     @Autowired
     private IRepository repository;
 
@@ -93,6 +125,7 @@ class IntentLeafReferencedChildIT extends IntegrationTest {
         generateProject();
         assertTrue(contentOf("i18n/en-US/leafchild.model.json").contains("\"leafReferenced\""),
                 "the refusal's default text must be in the en-US catalog");
+        writeResource(PROJECT_PATH + "/custom/LeafProbe.java", PROBE_JAVA);
         publishProject();
         synchronizationProcessor.forceProcessSynchronizers();
 
@@ -119,6 +152,17 @@ class IntentLeafReferencedChildIT extends IntegrationTest {
         // The group it became takes no leafOnly reference, as before.
         post(LINES, "{\"Amount\":5,\"Account\":" + unbooked + "}").statusCode(400)
                                                                   .body("message", containsString("must reference a leaf Account"));
+        // A write that does not come through a controller is refused by the repository with the same
+        // sentence, from the catalog, in the reader's language and naming the field.
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", "bg")
+                                                 .queryParam("account", unbooked)
+                                                 .when()
+                                                 .get(PROBE + "/book")
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body(containsString("fieldLeafOnly | Account | „"))
+                                                 .body(containsString("трябва да сочи крайен запис")),
+                TIMEOUT_SECONDS);
     }
 
     private ValidatableResponse post(String controller, String body) {

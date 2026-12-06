@@ -10,9 +10,11 @@
 package org.eclipse.dirigible.components.data.export.endpoint;
 
 import static java.text.MessageFormat.format;
-import java.io.IOException;
 import java.io.InputStream;
+import java.sql.SQLException;
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.data.export.service.DataImportService;
 import org.eclipse.dirigible.components.data.management.service.DatabaseMetadataService;
 import org.slf4j.Logger;
@@ -77,11 +79,16 @@ public class DataSQLEndpoint {
             @Validated @PathVariable("schema") String schema, @Validated @RequestParam("file") MultipartFile file) throws Exception {
         try {
             return processSQL(datasource, schema, file);
-        } catch (IOException e) {
-            if (logger.isErrorEnabled()) {
-                logger.error(e.getMessage(), e);
-            }
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "SQL upload failed: " + e.getMessage());
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (SQLException e) {
+            throw Refusal.badRequest("application-core:refusals.dataImport.scriptFailed", "The SQL script failed: {reason}", "reason",
+                    e.getMessage())
+                         .causedBy(e);
+        } catch (Exception e) {
+            logger.error("Failed to run an SQL script in schema [{}] of data source [{}]", LogSanitizer.sanitize(schema),
+                    LogSanitizer.sanitize(datasource), e);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
         }
     }
 

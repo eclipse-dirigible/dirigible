@@ -115,13 +115,24 @@ resultView.controller('DatabaseResultController', ($scope, $http, Dialogs, Statu
                 Dialogs.showAlert({
                     type: AlertTypes.Error,
                     title: 'CRUD operation failed',
-                    message: error ? `Failed to ${data.type} row: ${error}` : `There was an error during the ${data.type} operation. Check console for more inforamtion.`,
+                    message: rowsFailure(error, `There was an error during the ${data.type} operation. Check console for more information.`),
                 });
             }).finally(() => {
                 Dialogs.closeWindow();
             });
         },
     });
+
+    /**
+     * The text for a failed call to the table rows endpoint: its error and, when there is one, why - the
+     * database's refusal, something the request named that is not there, or the server's own failure.
+     * A response that is not the endpoint's (a proxy's page, a network error) keeps the caller's line.
+     */
+    function rowsFailure(response, fallback) {
+        const body = response?.data;
+        if (typeof body?.error !== 'string') return fallback;
+        return body.details ? `${body.error}: ${body.details}` : body.error;
+    }
 
     function extractSpecialAndPrimaryKeys(tableMetadata) {
         const specialColumns = [];
@@ -378,7 +389,7 @@ resultView.controller('DatabaseResultController', ($scope, $http, Dialogs, Statu
                     console.error(reject);
                     $scope.$evalAsync(() => {
                         $scope.state.error = true;
-                        $scope.errorMessage = reject?.data?.message || 'Failed to get all rows';
+                        $scope.errorMessage = rowsFailure(reject, 'Failed to get all rows');
                         $scope.hideProgress();
                     });
                 });

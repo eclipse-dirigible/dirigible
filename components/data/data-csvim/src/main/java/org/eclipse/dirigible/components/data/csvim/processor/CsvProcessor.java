@@ -118,7 +118,7 @@ public class CsvProcessor {
             preparedStatement.executeBatch();
             logger.info("Successfully inserted [{}] data records into table [{}] in schema [{}]", csvRecords.size(),
                     tableMetadata.getName(), schema);
-        } catch (Throwable t) {
+        } catch (SQLException | RuntimeException t) {
             String errorMessage = String.format(
                     "Error occurred while trying to BATCH INSERT CSV records [%s] into table [%s].", csvRecords.stream()
                                                                                                                .map(e -> e.getCsvRecord()
@@ -128,7 +128,8 @@ public class CsvProcessor {
                     tableMetadata.getName());
             CsvimUtils.logProcessorErrors(errorMessage, ERROR_TYPE_PROCESSOR, csvFile.getFile(), CsvFile.ARTEFACT_TYPE, MODULE);
             logger.error(errorMessage, t);
-            // TODO: why not rethrowing the exception
+            // the caller decides what a refused batch means for the import (#9098)
+            throw t;
         }
     }
 
@@ -202,7 +203,7 @@ public class CsvProcessor {
                                                                                                                                  Collectors.toList()),
                     tableMetadata.getName());
             preparedStatement.executeBatch();
-        } catch (Throwable t) {
+        } catch (SQLException | RuntimeException t) {
             String errorMessage = String.format(
                     "Error occurred while trying to BATCH UPDATE CSV records [%s] into table [%s].", csvRecords.stream()
                                                                                                                .map(e -> e.getCsvRecord()
@@ -212,6 +213,7 @@ public class CsvProcessor {
                     tableMetadata.getName());
             CsvimUtils.logProcessorErrors(errorMessage, ERROR_TYPE_PROCESSOR, csvFile.getFile(), CsvFile.ARTEFACT_TYPE, MODULE);
             logger.error(errorMessage, t);
+            throw t;
         }
     }
 

@@ -135,6 +135,33 @@ public final class RecordRefusals {
     /** The default-language sentence refusing the delete of a record whose process is still running. */
     public static final String IN_FLOW_TEXT = "This {entity} is still in its {process} flow - complete or cancel it before deleting";
 
+    /** The key of the sentence refusing the restart of a process whose instance is still running. */
+    public static final String RESTART_RUNNING_KEY = "restartRunning";
+
+    /**
+     * The default-language sentence refusing the restart of a process whose instance is still running.
+     */
+    public static final String RESTART_RUNNING_TEXT = "This {entity} is still in its {process} flow - cancel it before restarting";
+
+    /** The key of the sentence refusing the restart of a process the record already completed. */
+    public static final String RESTART_COMPLETED_KEY = "restartCompleted";
+
+    /** The default-language sentence refusing the restart of a process the record already completed. */
+    public static final String RESTART_COMPLETED_TEXT =
+            "This {entity} has already completed its {process} flow - a restart would run it again over the finished record";
+
+    /**
+     * The key of the sentence refusing the restart of a process whose start condition the record does
+     * not meet.
+     */
+    public static final String RESTART_CONDITION_KEY = "restartConditionNotMet";
+
+    /**
+     * The default-language sentence refusing the restart of a process whose start condition the record
+     * does not meet.
+     */
+    public static final String RESTART_CONDITION_TEXT = "This {entity} does not meet the condition the {process} flow starts on";
+
     /** The key of the sentence refusing a share link for a record its state keeps private. */
     public static final String NOT_SHAREABLE_KEY = "shareNotShareable";
 
@@ -355,6 +382,42 @@ public final class RecordRefusals {
      */
     public static ValidationException inFlow(String catalog, Label entity, Label process) {
         return refusal(catalog, IN_FLOW_KEY, IN_FLOW_TEXT, null, "entity", entity, "process", process);
+    }
+
+    /**
+     * The refusal of a restart of a process whose instance for the record is still running.
+     *
+     * @param catalog the model catalog, or {@code null}
+     * @param entity the record's entity
+     * @param process the process
+     * @return the refusal, carrying the key and the parameters
+     */
+    public static ValidationException restartRunning(String catalog, Label entity, Label process) {
+        return refusal(catalog, RESTART_RUNNING_KEY, RESTART_RUNNING_TEXT, null, "entity", entity, "process", process);
+    }
+
+    /**
+     * The refusal of a restart of a process the record already ran to its end.
+     *
+     * @param catalog the model catalog, or {@code null}
+     * @param entity the record's entity
+     * @param process the process
+     * @return the refusal, carrying the key and the parameters
+     */
+    public static ValidationException restartCompleted(String catalog, Label entity, Label process) {
+        return refusal(catalog, RESTART_COMPLETED_KEY, RESTART_COMPLETED_TEXT, null, "entity", entity, "process", process);
+    }
+
+    /**
+     * The refusal of a restart of a process whose start condition the record does not meet.
+     *
+     * @param catalog the model catalog, or {@code null}
+     * @param entity the record's entity
+     * @param process the process
+     * @return the refusal, carrying the key and the parameters
+     */
+    public static ValidationException restartConditionNotMet(String catalog, Label entity, Label process) {
+        return refusal(catalog, RESTART_CONDITION_KEY, RESTART_CONDITION_TEXT, null, "entity", entity, "process", process);
     }
 
     /**

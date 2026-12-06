@@ -43,6 +43,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.annotation.DirtiesContext;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 /**
@@ -289,7 +291,7 @@ class IntentEngineIT extends IntegrationTest {
                 chart: doughnut
                 # kind: count over an AGGREGATING report: one row per customer, so the tile sums the
                 # count(*) column instead of counting rows, which would show the number of customers.
-                widget: { kind: count, label: Orders, icon: shopping-cart }
+                widget: { kind: count, label: Orders, icon: shopping-cart, section: Sales }
               # month(field) buckets a date dimension into a sortable YYYYMM integer. The widget
               # turns the report into a dashboard KPI: one aggregate cell, the month pinned to now.
               - name: OrdersByMonth
@@ -301,12 +303,13 @@ class IntentEngineIT extends IntegrationTest {
                   at: { "month(orderDate)": now }
                   label: Revenue (this month)
                   icon: banknote
+                  section: Sales
               - name: BigOrderItems
                 source: OrderItem
                 description: Order items with quantity over one, with their order date
                 dimensions: [order.orderDate, quantity]
                 filter: "quantity > 1"
-                widget: { kind: count, label: Big Order Items, icon: alert-triangle }
+                widget: { kind: count, label: Big Order Items, icon: alert-triangle, section: Sales }
               # kind: balance - the accounting shape: opening/period/closing debit+credit totals per
               # dimension between the runtime fromDate/toDate parameters (declared on the .report).
               - name: OrderBalance
@@ -353,9 +356,14 @@ class IntentEngineIT extends IntegrationTest {
                 url: /services/js/orders/custom/health.js
                 label: System Health
                 icon: activity
+                section: Today's work
+                order: 0
               - name: SalesFunnel
                 kind: page
                 url: /services/web/orders/custom/funnel.html
+                section: Sales
+                order: 1
+                size: full
 
             permissions:
               - { role: Sales,   description: Sales staff,   can: [Customer:read, Order:create] }
@@ -3102,6 +3110,17 @@ class IntentEngineIT extends IntegrationTest {
         assertTrue(onInvoiceUpdated.contains("AutoSettleOnInvoice.settle(invoice.Id)"),
                 "the growth listener should run the very pull the on-invoice delegate runs");
 
+        // An invoice re-filed under another Customer gives back the allocations of payments that no
+        // longer match it and is settled from the new customer's money on account (#8964) - the
+        // invoice-side mirror of the payment's re-key handler.
+        String onInvoiceRekeyed = codeOf("gen/events/settle/AutoSettleOnInvoiceRekeyed.java");
+        assertTrue(onInvoiceRekeyed.contains("return \"" + PROJECT + "-Invoice-Invoice-rekeyed\";"),
+                "the invoice re-key listener should bind the invoice's -rekeyed topic");
+        assertTrue(onInvoiceRekeyed.contains(".eq(\"Customer\", invoice.Customer)") && onInvoiceRekeyed.contains("rows.delete(row)"),
+                "it should release the allocations whose payment no longer matches the invoice as stored");
+        assertTrue(onInvoiceRekeyed.contains("AutoSettleOnInvoice.settle(invoice.Id)"),
+                "it should re-settle through the very pull the on-invoice delegate runs");
+
         // What an invoice can still take is re-summed from its allocation ROWS - the rows the capacity
         // guard counts - never read off the paid roll-up column, which lags them (#7559). Sized from the
         // column, a payment event racing the roll-up asked for more than the guard allows and failed.
@@ -3659,12 +3678,32 @@ class IntentEngineIT extends IntegrationTest {
         assertTrue(dashboard.contains("loadKpis"), "the dashboard should carry the KPI loading machinery");
         assertTrue(dashboard.contains("loadWidgetValue"), "the KPI tiles should delegate to the reports store's widget fetch");
         // Custom widgets are baked into the page: the kpi fetches its endpoint, the page is iframed.
-        assertTrue(dashboard.contains("url: '/services/js/orders/custom/health.js'"),
+        assertTrue(dashboard.contains("\"url\":\"/services/js/orders/custom/health.js\""),
                 "the custom kpi widget's endpoint should be baked into the dashboard");
-        assertTrue(dashboard.contains("kind: 'page'") && dashboard.contains("url: '/services/web/orders/custom/funnel.html'"),
+        assertTrue(dashboard.contains("\"kind\":\"page\"") && dashboard.contains("\"url\":\"/services/web/orders/custom/funnel.html\""),
                 "the custom page widget should be baked with its url");
-        assertTrue(dashboard.contains("tkey: '" + PROJECT + ":orders-model.t.widgetSystemHealth'"),
+        assertTrue(dashboard.contains("'" + PROJECT + ":orders-model.t.' + w.tId"),
                 "the custom widget label should carry the model-catalog translation key");
+        // The widgets' placement is baked with them: the tabs are made of it, and a widget without a
+        // section is not shown at all.
+        // The page is evaluated, not grepped: an apostrophe in an authored section once ended the string
+        // literal it was written into, which is a syntax error that takes the whole dashboard down, and
+        // an order of 0 once vanished as falsy.
+        Map<String, Map<String, Object>> baked = evaluateDashboardWidgets(dashboard);
+        assertEquals("Today's work", baked.get("SystemHealth")
+                                          .get("section"));
+        assertEquals(0, ((Number) baked.get("SystemHealth")
+                                       .get("order")).intValue(),
+                "an order of 0 is an order");
+        assertEquals("Sales", baked.get("SalesFunnel")
+                                   .get("section"));
+        assertEquals(1, ((Number) baked.get("SalesFunnel")
+                                       .get("order")).intValue());
+        assertEquals("full", baked.get("SalesFunnel")
+                                  .get("size"));
+        assertEquals("System Health", baked.get("SystemHealth")
+                                           .get("label"));
+        assertTrue(monthly.contains("\"section\": \"Sales\""), "a report widget carries its section on the .report");
         // ... and its label lands in the model translation catalog.
         String modelCatalog = contentOf("i18n/en-US/orders.model.json");
         assertTrue(modelCatalog.contains("\"widgetSystemHealth\": \"System Health\""),
@@ -4701,17 +4740,15 @@ class IntentEngineIT extends IntegrationTest {
 
         // Java DAO: every read overlays the translations for the caller's Accept-Language.
         String repository = codeOf("gen/orders/data/settings/CountryRepository.java");
-        assertTrue(repository.contains("Translator.translateList(super.findAll(), User.getLanguage(), \"ORDERS_COUNTRY\")"),
+        assertTrue(repository.contains("Translator.translateList(super.findAll(), User.findLanguage().orElse(null), \"ORDERS_COUNTRY\")"),
                 "the multilingual repository should overlay translations on findAll");
         // orderBy: switches the list to the ordered page, and the my/partner lists read a Criteria page
         // - both must be translated too (#8670).
-        assertTrue(
-                repository.contains(
-                        "Translator.translateList(super.findAll(limit, offset, orderBy), User.getLanguage(), \"ORDERS_COUNTRY\")"),
+        assertTrue(repository.contains(
+                "Translator.translateList(super.findAll(limit, offset, orderBy), User.findLanguage().orElse(null), \"ORDERS_COUNTRY\")"),
                 "the multilingual repository should overlay translations on the ordered findAll(limit, offset, order)");
-        assertTrue(
-                repository.contains(
-                        "Translator.translateList(super.findAll(criteria, limit, offset), User.getLanguage(), \"ORDERS_COUNTRY\")"),
+        assertTrue(repository.contains(
+                "Translator.translateList(super.findAll(criteria, limit, offset), User.findLanguage().orElse(null), \"ORDERS_COUNTRY\")"),
                 "the multilingual repository should overlay translations on the paged findAll(criteria, limit, offset)");
         assertTrue(repository.contains("Translator.translateEntity(super.findById(id)"),
                 "the multilingual repository should overlay translations on findById");
@@ -4821,6 +4858,9 @@ class IntentEngineIT extends IntegrationTest {
         assertTrue(page.contains("legend: true") && page.contains("dataLabels: false"),
                 "a doughnut should keep its legend and drop the raw-value-as-percentage slice label");
         assertTrue(page.contains("shareLabels(labels, data[0])"), "doughnut legend entries should carry the slice share");
+        // ... with the separators of the user's Number pattern, not a fixed dot (#9155): the page's own
+        // shareLabels, run over the shipped format.js with "1.234,56" chosen.
+        assertEquals("North - 4,2%|South - 96%", sliceShares(page, "#.##0,00"));
         assertTrue(page.contains(".defaults.yes'"), "a boolean dimension should read Yes/No in the chart, not true/false");
 
         // A project generated before #7889 holds the statement's page in the case-preserved folder;
@@ -5542,6 +5582,29 @@ class IntentEngineIT extends IntegrationTest {
     }
 
     /**
+     * The legend entries a generated report page's {@code shareLabels} writes for two slices of 42 and
+     * 958, run over the shipped {@code format.js} with the given Number pattern stored as the user's.
+     */
+    private static String sliceShares(String page, String numberPattern) {
+        try (Context context = Context.newBuilder("js")
+                                      .option("engine.WarnInterpreterOnly", "false")
+                                      .build()) {
+            context.eval("js",
+                    "var window = this; var localStorage = { getItem: (k) => k === 'codbex.harmonia.format.number' ? '" + numberPattern
+                            + "' : null }; var factory;"
+                            + " var document = { addEventListener: (event, callback) => { if (event === 'alpine:init') callback(); } };"
+                            + " var Alpine = { data: (name, f) => { factory = f; }, store: () => ({}) };"
+                            + " var T = (key, fallback) => fallback; var App = { config: {}, services: {}, utils: {} };");
+            context.eval("js", shellScript("services/format.js"));
+            context.eval("js", page);
+            return context.eval("js",
+                    "const report = factory(); report.count = 2; report.rows = [{}, {}];"
+                            + " report.shareLabels(['North', 'South'], { data: [42, 958] }).join('|')")
+                          .asString();
+        }
+    }
+
+    /**
      * Runs {@code body} against a generated Alpine page component - the page script evaluated over the
      * SHIPPED {@code format.js} and {@code basePage.js}, with every {@code App.services.api} read
      * answering {@code rows} - and returns what the body returns. {@code page} is the component
@@ -5574,6 +5637,29 @@ class IntentEngineIT extends IntegrationTest {
      * {@code name|url|apiBase|widget label} lines, a {@code --} line, and the requested URLs, one per
      * line.
      */
+    /**
+     * Evaluates a generated {@code dashboardPage.js} and returns its baked custom widgets by name - the
+     * file has to parse and run for the widgets to exist at all.
+     */
+    private static Map<String, Map<String, Object>> evaluateDashboardWidgets(String dashboardJs) {
+        try (Context context = Context.newBuilder("js")
+                                      .option("engine.WarnInterpreterOnly", "false")
+                                      .build()) {
+            context.eval("js", "var factory; var basePage = () => ({}); var Alpine = { data: (name, f) => { factory = f; } };"
+                    + " var document = { addEventListener: (event, callback) => callback() };");
+            context.eval("js", dashboardJs);
+            String json = context.eval("js", "JSON.stringify(factory().customWidgets)")
+                                 .asString();
+            Map<String, Map<String, Object>> byName = new LinkedHashMap<>();
+            for (JsonElement widget : new Gson().fromJson(json, JsonArray.class)) {
+                Map<String, Object> entry =
+                        new Gson().fromJson(widget, new com.google.gson.reflect.TypeToken<Map<String, Object>>() {}.getType());
+                byName.put((String) entry.get("name"), entry);
+            }
+            return byName;
+        }
+    }
+
     private static String runReportsStore(String config, String forbiddenReport) {
         try (Context context = Context.newBuilder("js")
                                       .option("engine.WarnInterpreterOnly", "false")
@@ -6034,8 +6120,10 @@ class IntentEngineIT extends IntegrationTest {
         // The catalog the translate action emits, keyed by the form's own prefix: every label is in it.
         String catalog = contentOf("i18n/en-US/ApproveInvoice.form.json");
         assertTrue(catalog.contains("\"ApproveInvoice-form\""), "the catalog should be keyed by the form translation prefix");
-        assertTrue(catalog.contains("\"Number\": \"Number\"") && catalog.contains("\"Total\": \"Total\""),
-                "the field labels should land in the catalog, got: " + catalog);
+        // A field's label is keyed by the field's control id, so renaming it keeps its translation (#8786);
+        // a button and a status step stay keyed by their text.
+        assertTrue(catalog.contains("\"NumberId\": \"Number\"") && catalog.contains("\"TotalId\": \"Total\""),
+                "the field labels should land in the catalog under their control ids, got: " + catalog);
         assertTrue(catalog.contains("\"Approve\": \"Approve\"") && catalog.contains("\"Reject\": \"Reject\""),
                 "the action button captions should land in the catalog, got: " + catalog);
         assertTrue(catalog.contains("\"DRAFT\": \"DRAFT\"") && catalog.contains("\"APPROVED\": \"APPROVED\""),
@@ -6051,7 +6139,7 @@ class IntentEngineIT extends IntegrationTest {
                 "the form must bootstrap its catalog namespace - i18n.js reads it at load");
         String prefix = "T('" + PROJECT + ":ApproveInvoice-form.t.";
         assertTrue(index.contains("tracking-tight\" x-text=\"" + prefix), "the form title should resolve through the catalog");
-        assertTrue(index.contains("x-text=\"" + prefix + "Number', 'Number')\""), "a field label should resolve through the catalog");
+        assertTrue(index.contains("x-text=\"" + prefix + "NumberId', 'Number')\""), "a field label should resolve through the catalog");
         assertTrue(index.contains("x-text=\"" + prefix + "Approve', 'Approve')\""),
                 "an action button caption should resolve through the catalog");
         // A step is matched on its seed id - the record's status holds the id, its name is a variable of

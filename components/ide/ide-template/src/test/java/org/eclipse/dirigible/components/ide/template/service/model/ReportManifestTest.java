@@ -39,11 +39,9 @@ class ReportManifestTest {
                   {
                     "name": "OpenOrders",
                     "label": "Open Orders",
-                    "dashboard": true,
                     "tId": "openOrders",
-                    "widget": { "kind": "count", "label": "Open", "icon": "inbox" },
+                    "widget": { "kind": "count", "label": "Open", "icon": "inbox", "section": "Sales", "order": 1, "size": "full" },
                     "columns": [ { "alias": "Number", "type": "VARCHAR", "select": true } ],
-                    "columnCount": 1,
                     "url": "/services/web/shop/gen/openorders/reports/OpenOrders/index.html",
                     "apiBase": "/services/java/shop/gen/openorders/api/reports/OpenOrdersController"
                   },
@@ -51,9 +49,7 @@ class ReportManifestTest {
                     "name": "Revenue",
                     "label": "Revenue",
                     "description": "Revenue by month",
-                    "dashboard": false,
                     "chart": "bar",
-                    "columnCount": 2,
                     "tId": "revenue",
                     "descriptionTId": "revenueDescription",
                     "url": "/services/web/shop/gen/revenue/reports/Revenue/index.html",
@@ -72,6 +68,10 @@ class ReportManifestTest {
         assertEquals("count", withWidget.getAsJsonObject("widget")
                                         .get("kind")
                                         .getAsString());
+        assertEquals("Sales", withWidget.getAsJsonObject("widget")
+                                        .get("section")
+                                        .getAsString(),
+                "the widget's placement reaches the shell with it");
         assertEquals("Number", withWidget.getAsJsonArray("columns")
                                          .get(0)
                                          .getAsJsonObject()
@@ -85,11 +85,7 @@ class ReportManifestTest {
                                              .getAsString());
         assertFalse(withoutWidget.has("widget"), "a report without a widget carries none: " + withoutWidget);
         assertFalse(withoutWidget.has("columns"), "nor the columns only a widget tile reads: " + withoutWidget);
-        assertEquals(2, withoutWidget.get("columnCount")
-                                     .getAsInt(),
-                "the column count reaches the shell for a report without a widget too");
-        assertFalse(withoutWidget.get("dashboard")
-                                 .getAsBoolean());
+        assertFalse(withoutWidget.has("dashboard"), "the retired flag is not a manifest key: " + withoutWidget);
         assertEquals("revenueDescription", withoutWidget.get("descriptionTId")
                                                         .getAsString());
     }
@@ -103,6 +99,25 @@ class ReportManifestTest {
         // Not an empty list: a model the intent did not write may still have standalone reports beside
         // it, generated from the report editor, which only the store's discovery finds.
         assertEquals("null", parameters.get("appReports"), "the configuration is valid JavaScript and tells the store to discover");
+    }
+
+    @Test
+    void customWidgetsReachTheDashboardAsOneEscapedLiteralKeepingAnOrderOfZero() {
+        Map<String, Object> parameters = parameters();
+
+        ModelTemplateAdapters.prepare(TEMPLATE, model("""
+                ,
+                "widgets": [
+                  { "name": "Health", "kind": "kpi", "url": "/h", "label": "Owner's health", "description": "It's fine",
+                    "section": "Today's work", "order": 0.0 }
+                ]
+                """), parameters);
+
+        String json = (String) parameters.get("customWidgetsJson");
+        assertEquals(
+                "[{\"name\":\"Health\",\"kind\":\"kpi\",\"url\":\"/h\",\"label\":\"Owner's health\","
+                        + "\"description\":\"It's fine\",\"section\":\"Today's work\",\"order\":0}]",
+                json, "authored text is a JSON string, the zero an integer 0 that no template test can mistake for absent");
     }
 
     private static String model(String rootExtras) {

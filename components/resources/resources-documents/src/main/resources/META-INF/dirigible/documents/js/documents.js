@@ -638,6 +638,8 @@ documents.controller('DocumentsController', ($scope, $http, $timeout, $element, 
     });
 
     $scope.uploader.headers['X-Requested-With'] = 'Fetch';
+    // The IDE is English only (#8793), as every $http request of it (baseHttpInterceptor, #9121)
+    $scope.uploader.headers['Accept-Language'] = 'en-US';
 
     // UPLOADER FILTERS
 

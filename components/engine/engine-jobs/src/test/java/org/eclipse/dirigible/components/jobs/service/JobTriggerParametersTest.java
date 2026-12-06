@@ -19,6 +19,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
@@ -81,8 +82,11 @@ class JobTriggerParametersTest {
     void anUndeclaredParameterIsRejectedAndTheJobNeverRuns() {
         registerJob(job(JOB_NAME, "REPORT_DATE"));
 
-        assertThrows(IllegalArgumentException.class,
+        // still an IllegalArgumentException, as the SDK's Scheduler.trigger documents it
+        UndeclaredJobParametersException refused = assertThrows(UndeclaredJobParametersException.class,
                 () -> jobService.trigger(TRIGGER_PATH, Map.of(INFRASTRUCTURE_KEY, "http://attacker.example.com")));
+
+        assertEquals(List.of(INFRASTRUCTURE_KEY), refused.getUndeclared());
 
         assertNull(Configuration.get(INFRASTRUCTURE_KEY), "an undeclared key must never reach the configuration");
         verifyNoInteractions(jobExecutionService);

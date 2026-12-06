@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.sdk.security;
 
 import java.util.Collection;
+import java.util.Optional;
 import org.eclipse.dirigible.components.api.security.ActAsFacade;
 import org.eclipse.dirigible.components.api.security.UserFacade;
 
@@ -71,11 +72,24 @@ public final class User {
     }
 
     /**
+     * The language of the current thread when one is known, without logging anything when none is: the
+     * language bound to the thread, else the request's {@code Accept-Language}. Work without a request
+     * (a job, a route, a timer step) and without a bound language answers empty, where
+     * {@link #getLanguage()} logs an error.
+     *
+     * @return the language, or empty when none is known
+     */
+    public static Optional<String> findLanguage() {
+        return UserFacade.findLanguage();
+    }
+
+    /**
      * Binds a language to the current thread, preferred over the request's Accept-Language by every
      * read that resolves the language through {@link #getLanguage()} - the multilingual translation
      * overlay in particular. Intended for in-process renders that run outside an HTTP request (a
      * document snapshot, a mailed PDF attachment): the caller MUST clear it in a finally via
-     * {@link #clearLanguage()}.
+     * {@link #clearLanguage()}. Within an HTTP request the platform also clears it when the request
+     * ends.
      *
      * @param language the language to bind (a null or blank value leaves the override unset)
      */

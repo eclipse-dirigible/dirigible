@@ -9,17 +9,11 @@
  */
 package org.eclipse.dirigible.components.base.http.request;
 
-import java.util.Map;
-
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
-import org.springframework.boot.webmvc.error.DefaultErrorAttributes;
 import org.springframework.boot.webmvc.error.ErrorAttributes;
-import org.springframework.boot.web.error.ErrorAttributeOptions;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
-import org.springframework.web.context.request.RequestAttributes;
-import org.springframework.web.context.request.WebRequest;
 
 import jakarta.servlet.DispatcherType;
 
@@ -61,23 +55,14 @@ class RequestIdConfig {
     }
 
     /**
-     * Spring Boot's error attributes plus {@value RequestIds#MDC_KEY}. Declaring the bean replaces the
-     * default one, which backs off on any {@link ErrorAttributes}.
+     * Spring Boot's error attributes plus {@value RequestIds#MDC_KEY}, without the text of a failure
+     * nobody handled ({@link PlatformErrorAttributes}). Declaring the bean replaces the default one,
+     * which backs off on any {@link ErrorAttributes}.
      *
      * @return the error attributes
      */
     @Bean
     ErrorAttributes requestIdErrorAttributes() {
-        return new DefaultErrorAttributes() {
-
-            @Override
-            public Map<String, Object> getErrorAttributes(WebRequest webRequest, ErrorAttributeOptions options) {
-                Map<String, Object> attributes = super.getErrorAttributes(webRequest, options);
-                if (webRequest.getAttribute(RequestIds.ATTRIBUTE, RequestAttributes.SCOPE_REQUEST) instanceof String requestId) {
-                    attributes.put(RequestIds.MDC_KEY, requestId);
-                }
-                return attributes;
-            }
-        };
+        return new PlatformErrorAttributes();
     }
 }

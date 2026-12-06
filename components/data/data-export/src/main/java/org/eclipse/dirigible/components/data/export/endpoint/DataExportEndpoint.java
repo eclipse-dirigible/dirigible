@@ -18,9 +18,12 @@ import java.sql.SQLException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
 import org.eclipse.dirigible.components.data.export.service.DataExportService;
 import org.eclipse.dirigible.components.data.management.service.DatabaseMetadataService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -42,6 +45,8 @@ import jakarta.annotation.security.RolesAllowed;
 @RequestMapping(BaseEndpoint.PREFIX_ENDPOINT_DATA + "project")
 @RolesAllowed({"ADMINISTRATOR", "OPERATOR"})
 public class DataExportEndpoint {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(DataExportEndpoint.class);
 
     /**
      * The database metadata service.
@@ -159,7 +164,9 @@ public class DataExportEndpoint {
                 sw.write(result);
                 sw.flush();
             } catch (SQLException e) {
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage());
+                LOGGER.error("Failed to export the topology of schema [{}] of data source [{}]", LogSanitizer.sanitize(schema),
+                        LogSanitizer.sanitize(datasource), e);
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage(), e);
             }
         };
 

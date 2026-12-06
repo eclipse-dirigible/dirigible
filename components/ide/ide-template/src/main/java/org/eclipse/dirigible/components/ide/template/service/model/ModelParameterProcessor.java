@@ -2351,6 +2351,8 @@ final class ModelParameterProcessor {
             Map<String, Object> panel = new LinkedHashMap<>();
             panel.put("name", child.get("name"));
             panel.put("label", strOr(child, "menuLabel", str(child, "name")));
+            // One row's label (t.<DATA_NAME>'s text): what a confirmation names the row by.
+            panel.put("rowLabel", ModelTranslations.entityLabel(child));
             // The catalog keys the panel's title (t.<DATA_NAME>_plural) and its columns are minted from.
             panel.put("dataName", child.get("dataName"));
             panel.put("fkProperty", fkProperty);

@@ -141,6 +141,6 @@ document.addEventListener('alpine:init', () => {
     },
 
     newEntity() { this.navigate('/partner/${name}/create'); },
-    openEntity(row) { this.navigate('/partner/${name}/' + row.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end + '/edit'); },
+    openEntity(row) { this.navigate('/partner/${name}/' + row.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end + '/preview'); },
   }));
 });

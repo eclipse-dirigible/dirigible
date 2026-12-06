@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
@@ -49,6 +50,7 @@ class ProcessTriggerRestartIT extends IntegrationTest {
     private static final String API = "/services/java/" + PROJECT + "/gen/tickets/api/ticket/TicketController";
     private static final String RESTART_URL = "/services/bpm/bpm-processes/restart";
     private static final String PROCESS = "TicketApproval";
+    private static final String RESTART_KEY_PREFIX = PROJECT + ":tickets-model.checks.";
 
     private static final long ASSERTION_TIMEOUT_SECONDS = 120;
 
@@ -107,13 +109,25 @@ class ProcessTriggerRestartIT extends IntegrationTest {
         String second = awaitProcessId(id, first);
         assertNotEquals(first, second);
 
-        // An operator's restart is refused while the stamped instance still runs.
+        // An operator's restart is refused while the stamped instance still runs - from the catalog, in
+        // the request's language (#9061).
         restAssuredExecutor.execute(() -> given().when()
                                                  .post(RESTART_URL + "?process=" + PROCESS + "&id=" + id)
                                                  .then()
                                                  .statusCode(409)
-                                                 .body("message", equalTo("Ticket [" + id + "] still has its " + PROCESS + " instance ["
-                                                         + second + "] running - cancel it before restarting")),
+                                                 .body("message", equalTo(
+                                                         "This Ticket is still in its Ticket Approval flow - cancel it before restarting"))
+                                                 .body("messageKey", equalTo(RESTART_KEY_PREFIX + "restartRunning")),
+                ASSERTION_TIMEOUT_SECONDS);
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", "bg")
+                                                 .when()
+                                                 .post(RESTART_URL + "?process=" + PROCESS + "&id=" + id)
+                                                 .then()
+                                                 .statusCode(409)
+                                                 .body("message", equalTo(
+                                                         "Този запис „Ticket“ все още е в процеса „Ticket Approval“ - прекратете го, преди да го стартирате отново"))
+                                                 .body("messageKey", equalTo(RESTART_KEY_PREFIX + "restartRunning"))
+                                                 .body("messageParams.entity", equalTo("Ticket")),
                 ASSERTION_TIMEOUT_SECONDS);
 
         // Cancelled (and so in the history): no event will touch the record again, the restart
@@ -153,9 +167,9 @@ class ProcessTriggerRestartIT extends IntegrationTest {
                                                  .then()
                                                  .statusCode(409)
                                                  .body("message",
-                                                         equalTo("Ticket [" + id + "] already completed its " + PROCESS + " instance ["
-                                                                 + third
-                                                                 + "] - a restart would run the flow again over the finished record")),
+                                                         equalTo("This Ticket has already completed its Ticket Approval flow"
+                                                                 + " - a restart would run it again over the finished record"))
+                                                 .body("messageKey", equalTo(RESTART_KEY_PREFIX + "restartCompleted")),
                 ASSERTION_TIMEOUT_SECONDS);
         assertEquals(third, processIdOf(id), "a refused restart leaves the stamp alone");
 
@@ -169,7 +183,7 @@ class ProcessTriggerRestartIT extends IntegrationTest {
                                                  .post(RESTART_URL + "?process=" + PROCESS + "&id=999999")
                                                  .then()
                                                  .statusCode(404)
-                                                 .body("message", equalTo("No Ticket [999999]")),
+                                                 .body("message", not(containsString("999999"))),
                 ASSERTION_TIMEOUT_SECONDS);
     }
 

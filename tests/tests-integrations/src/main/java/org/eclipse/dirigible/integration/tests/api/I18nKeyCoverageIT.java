@@ -73,8 +73,12 @@ class I18nKeyCoverageIT {
      */
     private static final String SHARED_REFUSALS = "generated.checks.";
 
-    /** A check message's placeholder: {@code {name}}. */
-    private static final Pattern SINGLE_BRACE_PLACEHOLDER = Pattern.compile("(?<!\\{)\\{(\\w+)\\}(?!\\})");
+    /**
+     * A check message's placeholder: {@code {name}}, with the optional format the server's resolver
+     * applies ({@code {name, lowercase}}) - a language that lower-cases a label mid-sentence writes it,
+     * one that does not leaves it out.
+     */
+    private static final Pattern SINGLE_BRACE_PLACEHOLDER = Pattern.compile("(?<!\\{)\\{(\\w+)(?:\\s*,\\s*\\w+)?\\}(?!\\})");
 
     /**
      * The sections of a generated page's chrome keys - the ones {@code i18n.js} resolves through the
@@ -259,7 +263,7 @@ class I18nKeyCoverageIT {
         Map<String, String> sdk = new TreeMap<>();
         for (Class<?> refusals : List.of(org.eclipse.dirigible.sdk.db.FieldRefusals.class,
                 org.eclipse.dirigible.sdk.db.DeleteRefusals.class, org.eclipse.dirigible.sdk.db.GenerateRefusals.class,
-                org.eclipse.dirigible.sdk.db.RecordRefusals.class)) {
+                org.eclipse.dirigible.sdk.db.RecordRefusals.class, org.eclipse.dirigible.sdk.db.EventMessages.class)) {
             for (java.lang.reflect.Field key : refusals.getFields()) {
                 String name = key.getName();
                 if (name.endsWith("_KEY")) {

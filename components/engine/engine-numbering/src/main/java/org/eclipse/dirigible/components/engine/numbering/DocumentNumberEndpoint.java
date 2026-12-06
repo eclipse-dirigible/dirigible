@@ -21,6 +21,9 @@ import java.util.stream.Collectors;
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
 import org.eclipse.dirigible.components.base.http.roles.ApplicationRoles;
 import org.eclipse.dirigible.components.base.http.roles.Roles.RoleNames;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -49,6 +52,8 @@ import jakarta.annotation.security.RolesAllowed;
 @RequestMapping(BaseEndpoint.PREFIX_ENDPOINT_CORE + "numbering")
 @RolesAllowed({ApplicationRoles.OWNER, RoleNames.ADMINISTRATOR, RoleNames.OPERATOR})
 public class DocumentNumberEndpoint extends BaseEndpoint {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(DocumentNumberEndpoint.class);
 
     private final DocumentNumberService service;
     private final NumberSeriesDeclarationService declarationService;
@@ -133,7 +138,8 @@ public class DocumentNumberEndpoint extends BaseEndpoint {
             }
             return ResponseEntity.ok(views);
         } catch (SQLException ex) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to list document-number series", ex);
+            LOGGER.error("Failed to list the document-number series", ex);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
         }
     }
 
@@ -145,8 +151,11 @@ public class DocumentNumberEndpoint extends BaseEndpoint {
             service.setNext(request.series(), request.partition(), request.next());
             return ResponseEntity.noContent()
                                  .build();
+        } catch (IllegalStateException ex) {
+            throw notDeclared(request.series(), ex);
         } catch (SQLException ex) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to set the document-number counter", ex);
+            LOGGER.error("Failed to set the counter of the document-number series [{}]", request.series(), ex);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
         }
     }
 
@@ -154,21 +163,49 @@ public class DocumentNumberEndpoint extends BaseEndpoint {
     @PutMapping("/shape")
     public ResponseEntity<Void> setShape(@RequestBody SetShapeRequest request) {
         requireSeries(request == null ? null : request.series());
+        requireShape(request.prefix(), request.size());
         try {
             service.setShape(request.series(), request.partition(), request.prefix(), request.size());
             return ResponseEntity.noContent()
                                  .build();
-        } catch (IllegalArgumentException ex) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ex.getMessage(), ex);
+        } catch (IllegalStateException ex) {
+            throw notDeclared(request.series(), ex);
         } catch (SQLException ex) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to set the document-number shape", ex);
+            LOGGER.error("Failed to set the shape of the document-number series [{}]", request.series(), ex);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
         }
     }
 
     private static void requireSeries(String series) {
         if (series == null || series.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "series is required");
+            throw Refusal.badRequest("application-core:refusals.numbering.seriesRequired", "Choose a number series.")
+                         .about("series");
         }
+    }
+
+    /**
+     * The settings page's own wording of {@link DocumentNumberService#validateShape}, which words it
+     * for the {@code .numbers} artefact it also validates.
+     */
+    private static void requireShape(String prefix, int size) {
+        int prefixLength = prefix == null ? 0 : prefix.length();
+        if (size <= prefixLength) {
+            throw Refusal.badRequest("application-core:refusals.numbering.sizeTooSmall",
+                    "Make the total width larger than the prefix, so the number has room for its digits.")
+                         .about("size");
+        }
+        if (size > DocumentNumberService.MAX_SIZE) {
+            throw Refusal.badRequest("application-core:refusals.numbering.sizeTooLarge", "The total width may be at most {max}.", "max",
+                    DocumentNumberService.MAX_SIZE)
+                         .about("size");
+        }
+    }
+
+    /** A partition of a series this tenant has no base row of: the series is not declared here. */
+    private static Refusal notDeclared(String series, IllegalStateException cause) {
+        return Refusal.conflict("application-core:refusals.numbering.seriesNotDeclared",
+                "The number series {series} is not declared for this tenant.", "series", series)
+                      .causedBy(cause);
     }
 
     /**

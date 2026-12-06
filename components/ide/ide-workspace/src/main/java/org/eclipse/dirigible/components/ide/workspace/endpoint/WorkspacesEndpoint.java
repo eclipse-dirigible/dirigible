@@ -25,6 +25,7 @@ import org.eclipse.dirigible.components.workspace.domain.Project;
 import org.eclipse.dirigible.components.workspace.domain.Workspace;
 import org.eclipse.dirigible.components.workspace.json.ProjectDescriptor;
 import org.eclipse.dirigible.components.ide.workspace.json.WorkspaceDescriptor;
+import org.eclipse.dirigible.components.ide.workspace.service.PublisherService;
 import org.eclipse.dirigible.components.ide.workspace.service.WorkspaceService;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,6 +41,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import jakarta.annotation.Nullable;
@@ -77,6 +79,10 @@ public class WorkspacesEndpoint {
     private static final String FAILED_TO_DELETE_PROJECT_0_IN_WORKSPACE_1_BECAUSE_IT_DOES_NOT_EXIST =
             "Failed to delete project: [{0}] in workspace: [{1}], because it does not exist";
 
+    /** The Constant PROJECT_0_IS_PUBLISHED. */
+    private static final String PROJECT_0_IS_PUBLISHED = "Project: [{0}] is published. Delete it with unpublish=true to unpublish it too,"
+            + " or with unpublish=false to keep it published.";
+
     /** The Constant PROJECT_0_DOES_NOT_EXIST_IN_WORKSPACE_1. */
     private static final String PROJECT_0_DOES_NOT_EXIST_IN_WORKSPACE_1 = "Project: [{0}] does not exist in workspace: [{1}].";
 
@@ -93,6 +99,10 @@ public class WorkspacesEndpoint {
     /** The workspace service. */
     @Autowired
     private WorkspaceService workspaceService;
+
+    /** The publisher service. */
+    @Autowired
+    private PublisherService publisherService;
 
     // Workspace
 
@@ -237,12 +247,13 @@ public class WorkspacesEndpoint {
      *
      * @param workspace the workspace
      * @param project the project
+     * @param unpublish whether to unpublish the project too, required when it is published
      * @return the response
      * @throws IOException in case of exception
      */
     @DeleteMapping("/{workspace}/{project}")
-    public ResponseEntity<String> deleteProject(@PathVariable("workspace") String workspace, @PathVariable("project") String project)
-            throws IOException {
+    public ResponseEntity<String> deleteProject(@PathVariable("workspace") String workspace, @PathVariable("project") String project,
+            @Nullable @RequestParam(name = "unpublish", required = false) Boolean unpublish) throws IOException {
         if (!workspaceService.existsWorkspace(workspace)) {
             String error = format(WORKSPACE_0_DOES_NOT_EXIST, workspace);
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, error);
@@ -253,7 +264,14 @@ public class WorkspacesEndpoint {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, error);
         }
 
-        // publisherService.unpublish(project);
+        // Never implied (#8966): the registry folder is shared by every workspace's project of the name,
+        // and the Projects view asks Delete or Delete & Unpublish.
+        if (unpublish == null && publisherService.isPublished(project)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, format(PROJECT_0_IS_PUBLISHED, project));
+        }
+        if (Boolean.TRUE.equals(unpublish)) {
+            publisherService.unpublish(project);
+        }
 
         workspaceService.deleteProject(workspace, project);
         return ResponseEntity.noContent()

@@ -13,15 +13,18 @@ import java.util.Optional;
 
 import org.eclipse.dirigible.components.base.context.OriginatingUser;
 import org.eclipse.dirigible.components.base.context.ThreadLanguage;
+import org.eclipse.dirigible.components.base.http.access.UserRequestVerifier;
+import org.eclipse.dirigible.components.base.i18n.RequestLanguage;
 
 import jakarta.jms.JMSException;
 import jakarta.jms.Message;
+import jakarta.servlet.http.HttpServletRequest;
 
 /**
  * Carries the {@link OriginatingUser} from the thread that sends a message to the thread that
  * handles it, the way {@link TenantPropertyManager} carries the tenant. Public because the client
- * Java listeners (engine-java) restore it too. The {@link ThreadLanguage} of the sending thread -
- * the language of that user's write - travels beside it in a property of its own (#8776).
+ * Java listeners (engine-java) restore it too. The language of the sending thread - the language of
+ * that user's write - travels beside it in a property of its own (#8776).
  *
  * <p>
  * The properties are written only by {@link MessageProducer}, from what the platform bound to the
@@ -39,15 +42,25 @@ public final class OriginatingUserProperty {
     private OriginatingUserProperty() {}
 
     /**
-     * Stamps the originating user and the language bound to the current thread, each if any, onto the
-     * message.
+     * Stamps the originating user and the sending thread's language, each if any, onto the message.
      *
      * @param message the message about to be sent
      * @throws JMSException if a property cannot be set
      */
     static void stamp(Message message) throws JMSException {
         stamp(message, PROPERTY_NAME, OriginatingUser.get());
-        stamp(message, LANGUAGE_PROPERTY_NAME, ThreadLanguage.get());
+        stamp(message, LANGUAGE_PROPERTY_NAME, sendingLanguage());
+    }
+
+    /**
+     * The language of the write that sends the message, read the way the event outbox reads it: the
+     * thread-bound {@link ThreadLanguage} (a handler re-sending keeps the originating one), else the
+     * request's {@code Accept-Language} - nothing binds that one to the thread since the request filter
+     * clears it (#9043, #9160) - else none (a job, a seed).
+     */
+    private static Optional<String> sendingLanguage() {
+        HttpServletRequest request = UserRequestVerifier.getRequest();
+        return request == null ? ThreadLanguage.get() : RequestLanguage.of(request);
     }
 
     private static void stamp(Message message, String property, Optional<String> value) throws JMSException {

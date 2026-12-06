@@ -23,8 +23,9 @@ import org.flowable.engine.delegate.DelegateExecution;
 import org.junit.jupiter.api.Test;
 
 /**
- * A process step acts for the user who completed the instance's latest task (issue #8690), unless
- * the thread already acts for a user - and in that user's language (issue #8776).
+ * A process step acts for the user who completed the instance's latest task (issue #8690), else for
+ * its starter (issue #9147), unless the thread already acts for a user - and always in the language
+ * of the user it acts for (issues #8776, #9147).
  */
 class ProcessActingUserTest {
 
@@ -78,8 +79,46 @@ class ProcessActingUserTest {
         }
     }
 
+    @Test
+    void aStepBeforeAnyCompletedTaskActsForItsStarterInTheirLanguage() {
+        try (OriginatingUser.Binding binding = ProcessActingUser.bind(started("requester", "bg", null, null))) {
+            assertEquals(Optional.of("requester"), OriginatingUser.get());
+            assertEquals(Optional.of("bg"), ThreadLanguage.get());
+        }
+    }
+
+    @Test
+    void theLatestCompletionWinsOverTheStart() {
+        try (OriginatingUser.Binding binding = ProcessActingUser.bind(started("requester", "bg", "approver", "en"))) {
+            assertEquals(Optional.of("approver"), OriginatingUser.get());
+            assertEquals(Optional.of("en"), ThreadLanguage.get());
+        }
+    }
+
+    /**
+     * An event recorded without a language binds its user alone; the step must not lend that user the
+     * language of whoever completed the latest task.
+     */
+    @Test
+    void aUserTheThreadActsForIsNeverPairedWithAnotherUsersLanguage() {
+        try (OriginatingUser.Binding raisedBy = OriginatingUser.bind("requester")) {
+            try (OriginatingUser.Binding binding = ProcessActingUser.bind(execution("approver", "bg"))) {
+                assertEquals(Optional.of("requester"), OriginatingUser.get());
+                assertTrue(ThreadLanguage.get()
+                                         .isEmpty());
+            }
+        }
+    }
+
     private static DelegateExecution execution(String completedBy) {
         return execution(completedBy, null);
+    }
+
+    private static DelegateExecution started(String startedBy, String startedLanguage, String completedBy, String completedLanguage) {
+        DelegateExecution execution = execution(completedBy, completedLanguage);
+        when(execution.getVariable(BpmProviderFlowable.STARTED_BY)).thenReturn(startedBy);
+        when(execution.getVariable(BpmProviderFlowable.STARTED_LANGUAGE)).thenReturn(startedLanguage);
+        return execution;
     }
 
     private static DelegateExecution execution(String completedBy, String language) {

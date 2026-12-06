@@ -446,11 +446,12 @@ document.addEventListener('alpine:init', () => {
       }
     },
 
-    /** The refusal in the user's words: the session, the permission, else what the server said. */
+    /** The refusal in the user's words: the session, the permission, the server's sentence for a 400/409. */
     messageFor(status, refusal) {
       if (status === 401) return this.t('shell.printTemplates.error.SESSION', 'Your session has expired. Reload the page to sign in again.');
       if (status === 403) return this.t('shell.printTemplates.error.FORBIDDEN', 'You do not have permission to change the print templates.');
-      if (refusal && typeof refusal.message === 'string' && refusal.message) return refusal.message;
+      const quoted = status === 400 || status === 409 ? App.services.apiErrors.messageOf(refusal) : '';
+      if (quoted) return quoted;
       return this.t('shell.printTemplates.error.FAILED', 'Something went wrong. Please try again.');
     },
 
