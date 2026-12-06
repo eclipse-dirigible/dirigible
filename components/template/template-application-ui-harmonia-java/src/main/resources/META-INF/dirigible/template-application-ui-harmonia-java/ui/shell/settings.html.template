@@ -148,17 +148,17 @@
               <ul x-h-list>
                 <li x-h-list-item class="gap-3 px-4 py-3">
                   <p class="flex-1 text-base font-medium" x-text="T('application-core:shell.settings.dateFormat', 'Date format')"></p>
-                  <input x-h-input class="flex-1" style="max-width: 14rem" x-model="${dollar}store.formats.date"
+                  <input autocomplete="off" x-h-input class="flex-1" style="max-width: 14rem" x-model="${dollar}store.formats.date"
                          placeholder="yyyy-MM-dd" :aria-label="T('application-core:shell.settings.dateFormat', 'Date format')" />
                 </li>
                 <li x-h-list-item class="gap-3 px-4 py-3">
                   <p class="flex-1 text-base font-medium" x-text="T('application-core:shell.settings.timestampFormat', 'Timestamp format')"></p>
-                  <input x-h-input class="flex-1" style="max-width: 14rem" x-model="${dollar}store.formats.dateTime"
+                  <input autocomplete="off" x-h-input class="flex-1" style="max-width: 14rem" x-model="${dollar}store.formats.dateTime"
                          placeholder="yyyy-MM-dd HH:mm:ss" :aria-label="T('application-core:shell.settings.timestampFormat', 'Timestamp format')" />
                 </li>
                 <li x-h-list-item class="gap-3 px-4 py-3">
                   <p class="flex-1 text-base font-medium" x-text="T('application-core:shell.settings.numberFormat', 'Number format')"></p>
-                  <input x-h-input class="flex-1" style="max-width: 14rem" x-model="${dollar}store.formats.number"
+                  <input autocomplete="off" x-h-input class="flex-1" style="max-width: 14rem" x-model="${dollar}store.formats.number"
                          placeholder="#[[### ### ### ##0.00]]#" :aria-label="T('application-core:shell.settings.numberFormat', 'Number format')" />
                 </li>
               </ul>

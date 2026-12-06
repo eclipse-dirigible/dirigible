@@ -5740,7 +5740,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertTrue(claimPowerForm.contains("x-h-checkbox"), "a boolean must render a checkbox on the power form");
         String claimPersonalForm = contentOf("gen/emission/views/my/Claim-form.html");
         assertTrue(claimPersonalForm.contains("x-h-checkbox"), "a boolean must render a checkbox on the personal form, not a text input");
-        assertFalse(claimPersonalForm.contains("<input x-h-input type=\"text\" x-model=\"form.Urgent\""),
+        assertFalse(claimPersonalForm.contains("x-h-input type=\"text\" x-model=\"form.Urgent\""),
                 "the boolean must not fall through to the personal form's text-input branch");
         for (String form : new String[] {claimPowerForm, claimPersonalForm}) {
             assertTrue(form.matches("(?s).*<div class=\"hbox items-center gap-3\">\\s*<span x-h-checkbox>.*"),
@@ -6044,6 +6044,17 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                    .toList();
         assertTrue(rawMessagePages.isEmpty(),
                 "every generated page must route a failure through apiErrors, never print e.message: " + rawMessagePages);
+        // #9182: the browser's own autofill list (the names and VAT numbers typed into earlier
+        // records) has no place under a business field, so every input a person types into is
+        // emitted with autocomplete="off" - on every generated page, not only the forms.
+        List<String> autofillInputs = emittedPages.stream()
+                                                  .filter(page -> page.endsWith(".html"))
+                                                  .flatMap(page -> HarmoniaAutofillIT.inputsOpenToAutofill(page, contentOf(page))
+                                                                                     .stream())
+                                                  .toList();
+        assertTrue(autofillInputs.isEmpty(), "every generated text input must carry autocomplete=\"off\" (#9182): " + autofillInputs);
+        assertTrue(contentOf("gen/emission/views/Claim/Claim-form.html").contains("<input autocomplete=\"off\" x-h-input type=\"text\""),
+                "the power form's text inputs must be emitted with the browser's autofill off (#9182)");
         assertTrue(myList.contains(".messages.error.loadList', 'Could not load the list.')"),
                 "a failed personal list load must show the refusal text or the neutral fallback, never e.message (#7263)");
         assertTrue(partnerList.contains(".messages.error.loadList', 'Could not load the list.')"),

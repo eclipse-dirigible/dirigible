@@ -51,7 +51,7 @@
 #elseif($el.controlId == "input-textarea")
         <div x-h-field class="sm:col-span-2">
           <label x-h-label for="$el.id"#tlabel($el)>$!el.label</label>
-          <textarea x-h-textarea id="$el.id" rows="4" x-model="model.$el.model"#if($el.readonly) readonly#end></textarea>
+          <textarea autocomplete="off" x-h-textarea id="$el.id" rows="4" x-model="model.$el.model"#if($el.readonly) readonly#end></textarea>
         </div>
 #elseif($el.controlId == "input-number")
         <div x-h-field>
@@ -96,7 +96,7 @@
         <div x-h-field>
           <label x-h-label for="$el.id"#tlabel($el)>$!el.label</label>
           <div x-h-date-picker>
-            <input type="text" :placeholder="HarmoniaFormat.dateHint()" id="$el.id"#if($el.readonly) disabled#end />
+            <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" id="$el.id"#if($el.readonly) disabled#end />
             <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
             <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="model.$el.model"></div>
           </div>
@@ -105,7 +105,7 @@
         <div x-h-field>
           <label x-h-label for="$el.id"#tlabel($el)>$!el.label</label>
           <div x-h-datetime-picker>
-            <input type="text" id="$el.id"#if($el.readonly) disabled#end />
+            <input autocomplete="off" type="text" id="$el.id"#if($el.readonly) disabled#end />
             <button x-h-datetime-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDateTime', 'Choose date and time')"></button>
             <div x-h-datetime-picker-popup="HarmoniaFormat.pickerConfig('dateTime')" x-model="model.$el.model"></div>
           </div>
@@ -114,7 +114,7 @@
         <div x-h-field>
           <label x-h-label for="$el.id"#tlabel($el)>$!el.label</label>
           <div x-h-time-picker>
-            <input type="text" x-h-time-picker-input id="$el.id" x-model="model.$el.model"#if($el.readonly) disabled#end />
+            <input autocomplete="off" type="text" x-h-time-picker-input id="$el.id" x-model="model.$el.model"#if($el.readonly) disabled#end />
             <div x-h-time-picker-popup></div>
           </div>
         </div>
@@ -122,7 +122,7 @@
         <div x-h-field>
           <label x-h-label for="$el.id"#tlabel($el)>$!el.label</label>
           <div x-h-month-picker>
-            <input type="text" id="$el.id"#if($el.readonly) disabled#end />
+            <input autocomplete="off" type="text" id="$el.id"#if($el.readonly) disabled#end />
             <button x-h-month-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseMonth', 'Choose month')"></button>
             <div x-h-month-picker-popup x-model="model.$el.model"></div>
           </div>
@@ -131,7 +131,7 @@
         <div x-h-field>
           <label x-h-label for="$el.id"#tlabel($el)>$!el.label</label>
           <div x-h-week-picker>
-            <input type="text" id="$el.id"#if($el.readonly) disabled#end />
+            <input autocomplete="off" type="text" id="$el.id"#if($el.readonly) disabled#end />
             <button x-h-week-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseWeek', 'Choose week')"></button>
             <div x-h-week-picker-popup x-model="model.$el.model"></div>
           </div>
@@ -181,7 +181,7 @@
         <!-- TODO (forms v2): widget '$!el.controlId' not yet rendered in Harmonia -->
         <div x-h-field>
           <label x-h-label for="$!el.id"#tlabel($el)>$!el.label</label>
-          <input x-h-input type="text" id="$!el.id" x-model="model.$!el.model"#if($el.readonly) readonly#end />
+          <input autocomplete="off" x-h-input type="text" id="$!el.id" x-model="model.$!el.model"#if($el.readonly) readonly#end />
         </div>
 #end
 #end
