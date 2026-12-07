@@ -11,6 +11,7 @@ package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.anEmptyMap;
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasItem;
@@ -18,6 +19,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.notNullValue;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
@@ -46,6 +48,13 @@ class OfferedLanguageLocalesIT extends IntegrationTest {
 
     private static final String PROJECT_PATH = IRepositoryStructure.PATH_REGISTRY_PUBLIC + "/" + PROJECT;
 
+    /** A module whose Bulgarian catalog folder is the plain code {@code bg} (#9162). */
+    private static final String CODE_PROJECT = "offered-locale-code-it";
+
+    private static final String CODE_PROJECT_PATH = IRepositoryStructure.PATH_REGISTRY_PUBLIC + "/" + CODE_PROJECT;
+
+    private static final String LANGUAGES = "/services/platform/languages";
+
     private static final String LOCALES = "/services/platform/extensions/locales";
 
     private static final String BG = "translations.'bg-BG'";
@@ -71,8 +80,10 @@ class OfferedLanguageLocalesIT extends IntegrationTest {
     @AfterEach
     void removeProject() {
         Configuration.remove(DirigibleConfig.APPLICATION_LANGUAGES.getKey());
-        if (repository.hasCollection(PROJECT_PATH)) {
-            repository.removeCollection(PROJECT_PATH);
+        for (String path : List.of(PROJECT_PATH, CODE_PROJECT_PATH)) {
+            if (repository.hasCollection(path)) {
+                repository.removeCollection(path);
+            }
         }
         synchronizationProcessor.forceProcessSynchronizers();
     }
@@ -135,6 +146,37 @@ class OfferedLanguageLocalesIT extends IntegrationTest {
                .then()
                .statusCode(404)
                .body("message", containsString("'fr'"));
+    }
+
+    /**
+     * #9162: however the configuration and the request spell Bulgarian, it is offered as {@code bg-BG},
+     * and a module shipping {@code i18n/bg} loads under that locale beside one shipping
+     * {@code i18n/bg-BG}.
+     */
+    @Test
+    void every_spelling_of_a_language_finds_the_catalogs_of_every_module() {
+        Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "en-US,bg_BG");
+        repository.createResource(CODE_PROJECT_PATH + "/i18n/bg/codes.json", "{ \"title\": \"Кодове\" }".getBytes(StandardCharsets.UTF_8),
+                false, "application/json", true);
+        synchronizationProcessor.forceProcessSynchronizers();
+
+        given().when()
+               .get(LANGUAGES)
+               .then()
+               .statusCode(200)
+               .body("", contains("en-US", "bg-BG"));
+        for (String requested : List.of("bg_BG", "BG", "bg-bg")) {
+            restAssuredExecutor.execute(() -> given().queryParam("extensionPoints", "platform-locales", "application-locales")
+                                                     .queryParam("langs", requested)
+                                                     .queryParam("namespaces", PROJECT, CODE_PROJECT)
+                                                     .when()
+                                                     .get(LOCALES)
+                                                     .then()
+                                                     .statusCode(200)
+                                                     .body(BG + ".'" + PROJECT + "'.title", equalTo("Поръчки"))
+                                                     .body(BG + ".'" + CODE_PROJECT + "'.title", equalTo("Кодове")),
+                    ASSERTION_TIMEOUT_SECONDS);
+        }
     }
 
     private void write(String path, String content) {

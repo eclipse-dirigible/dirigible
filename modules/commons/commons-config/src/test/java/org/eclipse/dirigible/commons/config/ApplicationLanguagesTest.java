@@ -43,6 +43,17 @@ public class ApplicationLanguagesTest {
         assertEquals("bg", ApplicationLanguages.defaultLanguage());
     }
 
+    /**
+     * A configured {@code bg_BG} reaches the shells as {@code bg-BG}, not as a code nothing reads
+     * (#9162).
+     */
+    @Test
+    public void normalizesEveryConfiguredCode() {
+        Configuration.set(KEY, "en-US, bg_BG, BG, en-us");
+
+        assertEquals(List.of("en-US", "bg-BG", "bg"), ApplicationLanguages.get());
+    }
+
     @Test
     public void fallsBackToEnglishForABlankValue() {
         Configuration.set(KEY, " , ");

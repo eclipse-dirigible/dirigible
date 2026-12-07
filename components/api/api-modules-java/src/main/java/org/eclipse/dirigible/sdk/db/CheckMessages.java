@@ -15,11 +15,9 @@ import java.util.List;
 import java.util.Map;
 
 import org.eclipse.dirigible.components.api.platform.RepositoryFacade;
-import org.eclipse.dirigible.components.api.security.UserFacade;
 import org.eclipse.dirigible.components.base.i18n.CatalogMessages;
+import org.eclipse.dirigible.components.base.i18n.EffectiveLanguage;
 import org.eclipse.dirigible.components.base.i18n.PluralCategories;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import com.google.gson.JsonElement;
 
@@ -65,7 +63,6 @@ import com.google.gson.JsonElement;
  */
 public final class CheckMessages {
 
-    private static final Logger LOGGER = LoggerFactory.getLogger(CheckMessages.class);
 
     /** The segment of a fully qualified key that starts a catalog's check messages. */
     private static final String CHECKS_SEGMENT = ".checks.";
@@ -257,19 +254,13 @@ public final class CheckMessages {
     }
 
     /**
-     * The language to resolve in - the thread-bound one (a render's override, or the language of the
-     * user whose write raised the event being handled, #8776), else the request's
-     * {@code Accept-Language}; {@code null} when neither is known (a job, a seed), without logging the
-     * facade's no-request error on every refusal.
+     * The language to resolve in ({@link EffectiveLanguage#current()}, #9162) - the thread-bound one (a
+     * render's override, or the language of the user whose write raised the event being handled,
+     * #8776), else the request's {@code Accept-Language}, else the installation's default: a job's
+     * refusal reads in the language its {@code notify:} mail does.
      */
     static String language() {
-        try {
-            return UserFacade.findLanguage()
-                             .orElse(null);
-        } catch (RuntimeException e) {
-            LOGGER.debug("Could not determine the language of a check message; using the default text.", e);
-            return null;
-        }
+        return EffectiveLanguage.current();
     }
 
     /**
