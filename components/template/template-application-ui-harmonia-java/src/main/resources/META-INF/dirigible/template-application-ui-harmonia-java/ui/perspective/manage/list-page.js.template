@@ -588,10 +588,15 @@ document.addEventListener('alpine:init', () => {
     },
 
     lookups: {},   // relationship property name -> { fkValue: label }
+    // relationship property name -> [{ value, text }]: the Filter menu's options, in the order the
+    // form's picker of the same relation lists them (#9183). Kept beside the map because the map
+    // cannot carry an order - an object lists its integer keys ascending, whatever order they arrived in.
+    lookupOptions: {},
     // Fetch the referenced rows for each relationship (DROPDOWN) and MULTISELECT property once,
     // mapping key -> label.
     async loadLookups() {
       const all = {};
+      const options = {};
 #foreach($property in $properties)
 #if($property.widgetType == "DROPDOWN" || $property.widgetType == "DOCUMENT_STATUS" || $property.widgetType == "MULTISELECT")
       try {
@@ -599,12 +604,16 @@ document.addEventListener('alpine:init', () => {
         const map${property.name} = {};
         (opt${property.name} || []).forEach(e => { map${property.name}[e.${property.widgetDropDownKey}] = #labelOf($property "e"); });
         all['${property.name}'] = map${property.name};
+#if($property.widgetType != "MULTISELECT")
+        options['${property.name}'] = this.sortOptions((opt${property.name} || []).map(e => ({ value: String(e.${property.widgetDropDownKey}), text: #labelOf($property "e") })), '$!{property.widgetOptionsOrdered}');
+#end
       } catch (e) {
         console.error('[${name}ManageListPage] failed to load lookup for ${property.name}', e);
       }
 #end
 #end
       this.lookups = all;
+      this.lookupOptions = options;
       this.refreshIcons();
     },
     // A relationship FK shows its referenced label; otherwise fall back to the formatted value.
@@ -904,10 +913,10 @@ document.addEventListener('alpine:init', () => {
       this.applyServerFilter();
     },
 
-    // FK filter dropdown options ({value,text}) from the already-loaded lookup map.
+    // FK filter dropdown options ({value,text}) from the already-loaded lookups, ordered as the form's
+    // picker orders them: the target's own `orderBy:`, else the displayed text (basePage.sortOptions).
     optionsForFilter(name) {
-      const m = this.lookups[name] || {};
-      return Object.keys(m).map(k => ({ value: k, text: m[k] }));
+      return this.lookupOptions[name] || [];
     },
 
     get filteredItems() {
