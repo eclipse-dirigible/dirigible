@@ -22,7 +22,8 @@
  * A saved value is only a candidate until that set is known: a code the instance does not offer
  * falls back to the first entry once the set arrives, so a request sent before then would carry a
  * language the requests after it do not (#7558). settled() is the moment the value is final; the
- * fetch client waits for it before it stamps Accept-Language.
+ * fetch client waits for it before it stamps Accept-Language. With nothing saved - a first visit -
+ * the value is the first entry too, so an instance offering `bg,en` opens in Bulgarian (#9153).
  */
 document.addEventListener('alpine:init', () => {
   const STORAGE_KEY = 'codbex.harmonia.language';
@@ -46,12 +47,12 @@ document.addEventListener('alpine:init', () => {
       // so without the stamp every date renders in the BROWSER's locale whatever this store says.
       this.stamp();
       // Refresh the platform set (DIRIGIBLE_APPLICATION_LANGUAGES); on failure the built-in default
-      // stands. A persisted value outside the set falls back to the first entry.
+      // stands. Nothing saved, or a persisted value outside the set, takes the first entry.
       valueFinal = fetch(LANGUAGES_URL, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
         .then((r) => r.ok ? r.json() : null)
         .then((codes) => {
           if (Array.isArray(codes) && codes.length) this.supported = codes;
-          if (!this.supported.includes(this.value)) this.value = this.supported[0];
+          if (!saved || !this.supported.includes(this.value)) this.value = this.supported[0];
           this.stamp();
         })
         .catch(() => { /* platform default stands */ });
