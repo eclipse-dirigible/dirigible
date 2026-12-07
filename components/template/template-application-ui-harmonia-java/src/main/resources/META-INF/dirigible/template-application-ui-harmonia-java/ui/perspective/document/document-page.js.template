@@ -1291,9 +1291,11 @@ document.addEventListener('alpine:init', () => {
           const prop = col.dependsOn.valueBy ? await this.resolveDependsOnSource(col.dependsOn.valueBy, this.draft) : col.dependsOn.valueFrom;
           if (prop == null && !col.resolved) continue;
           const from = rec == null || prop == null ? null : rec[prop];
-          const value = col.resolved ? await this.resolvedDraftValue(col.name, from) : from;
-          if (value == null) continue;
-          this.draft[col.name] = col.date ? this.toDateInput(value, col.widget) : value;
+          // Not named `value`: a block-scoped `value` here shadows the trigger above for the whole
+          // try block, and the fetch that reads it then throws before anything is copied (#9077).
+          const copied = col.resolved ? await this.resolvedDraftValue(col.name, from) : from;
+          if (copied == null) continue;
+          this.draft[col.name] = col.date ? this.toDateInput(copied, col.widget) : copied;
           this.recalcDraft();
         } catch (e) {
           console.error('[${name}DocumentPage] header dependsOn refresh failed for ' + col.name, e);
