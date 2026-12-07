@@ -170,13 +170,8 @@ public class ReportIntent {
     private String scope;
     private String description;
     /**
-     * Whether this report gets a tile on the home dashboard. Absent (the default) → shown;
-     * {@code dashboard: false} excludes it (it still appears in the sidebar Reports section).
-     */
-    private Boolean dashboard;
-    /**
-     * Optional dashboard KPI derived from this report; when present, the dashboard shows the KPI tile
-     * instead of the report's preview tile.
+     * Optional dashboard tile derived from this report. A report reaches the dashboard only through its
+     * widget, and only with a {@code section} on it.
      */
     private WidgetIntent widget;
     /**
@@ -479,19 +474,6 @@ public class ReportIntent {
 
     public void setDescription(String description) {
         this.description = description;
-    }
-
-    /** Whether this report is excluded from the home dashboard ({@code dashboard: false}). */
-    public boolean isDashboardExcluded() {
-        return Boolean.FALSE.equals(dashboard);
-    }
-
-    public Boolean getDashboard() {
-        return dashboard;
-    }
-
-    public void setDashboard(Boolean dashboard) {
-        this.dashboard = dashboard;
     }
 
     public WidgetIntent getWidget() {

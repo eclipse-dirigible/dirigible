@@ -1,15 +1,23 @@
 {
   "errors": {
+    "failedBecause": "{{failure}} Reason: {{reason}}",
     "forbidden": "You do not have permission to read this."
   },
   "explorer": {
     "close": "Close",
     "contents": "Contents",
+    "contentsFailed": "The contents could not be loaded.",
     "copied": "Copied {{name}}",
     "copyName": "Copy name",
     "datasource": "Datasource",
     "ddl": "DDL",
+    "ddlFailed": "The DDL could not be loaded.",
     "generateSelect": "Generate SELECT",
+    "groups": {
+      "procedure": "Procedures",
+      "table": "Tables",
+      "view": "Views"
+    },
     "loading": "Loading...",
     "noDatasources": "No datasources",
     "noDatasourcesHint": "This instance has no datasource configured.",
@@ -37,6 +45,7 @@
     "clear": "Clear",
     "confirmBody": "This statement is not a read. It will be executed against {{datasource}}.",
     "confirmTitle": "Run a write statement?",
+    "failed": "The statement could not be run.",
     "placeholder": "SELECT * FROM ...   (Ctrl/Cmd+Enter to run)",
     "rowsReturned": "Rows: {{count}}",
     "rowsUpdated": "Rows updated: {{count}}",

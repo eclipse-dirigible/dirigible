@@ -454,7 +454,10 @@ document.addEventListener('alpine:init', () => {
           task.mine = true;
           this.load();
         } catch (e) {
+          // another candidate took it first, or it was completed meanwhile: say so, and show the list as it is now
           console.error('processTasks: unable to claim task', e);
+          App.services.toast(App.services.apiErrors.refusalMessageFor(e, T('application-core:shell.inbox.claimFailed', 'The task could not be claimed.')), 'negative');
+          this.load();
           return;
         }
       }

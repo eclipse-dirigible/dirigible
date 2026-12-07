@@ -146,6 +146,9 @@ public class WorkspaceEndpointTest {
         assertNotNull(file);
         assertEquals("file1.txt", file.getName());
         assertTrue(file.exists());
+        // a move publishes its target; WorkspacesEndpointTest deletes a project of the same name
+        mockMvc.perform(delete("/services/ide/publisher/workspace1/project1").with(csrf()))
+               .andExpect(status().isOk());
         mockMvc.perform(delete("/services/ide/workspaces/workspace1").with(csrf()))
                .andDo(print())
                .andExpect(status().is2xxSuccessful());

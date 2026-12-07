@@ -1635,7 +1635,10 @@ document.addEventListener('alpine:init', () => {
       try {
         const col = this.fillDateColumn();
         const month = String((col && this.draft[col.name]) || '').slice(0, 7);
-        if (!/^\d{4}-\d{2}$/.test(month)) throw new Error('Pick a month to fill.');
+        if (!/^\d{4}-\d{2}$/.test(month)) {
+          this.draftError = T('$projectName:${tprefix}.messages.error.pickMonth', 'Pick a month to fill.');
+          return;
+        }
         const taken = new Set((this.items || []).map(r => this.itemDayOf(r[col.name])).filter(Boolean));
         const pk = this.itemsDef.primaryKey;
         for (const day of this.monthWorkingDays(month)) {

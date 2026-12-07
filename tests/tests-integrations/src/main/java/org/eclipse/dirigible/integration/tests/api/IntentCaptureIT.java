@@ -338,17 +338,26 @@ class IntentCaptureIT extends IntegrationTest {
                                                                                         .contains(
                                                                                                 "A bill line must carry a positive unit price")),
                 "a line the entity's check refuses is flagged with the authored sentence: " + flags.get());
+        // A flag whose reason says it all carries no text of its own; one that adds to it says so in a
+        // catalog sentence, never an exception's text (#9146).
+        assertEquals(
+                Map.of("billedOn", "The document's code says 2026-03-15; the code's value was kept.", "items[3]",
+                        "A value the line requires was not read.", "vat", "The document prints 21.00; the record holds 20.00."),
+                notes(flags.get()), "the notes of the flags: " + flags.get());
 
         // A reading without what the record cannot be created without is refused, with what was read.
         answer.set(ANSWER_WITHOUT_NUMBER);
         AtomicReference<List<Map<String, Object>>> refusedFlags = new AtomicReference<>();
-        restAssuredExecutor.execute(() -> refusedFlags.set(given().multiPart("file", "no-number.png", scan, "image/png")
+        restAssuredExecutor.execute(() -> refusedFlags.set(given().header("Accept-Language", "bg")
+                                                                  .multiPart("file", "no-number.png", scan, "image/png")
                                                                   .when()
                                                                   .post(CAPTURE + "/upload")
                                                                   .then()
                                                                   .statusCode(400)
                                                                   .body("status", equalTo("REJECTED"))
-                                                                  .body("message", containsString("vendorNumber"))
+                                                                  .body("message", equalTo(
+                                                                          "В документа липсват стойности, без които записът не може да бъде създаден"
+                                                                                  + " - липсващите са отбелязани."))
                                                                   .extract()
                                                                   .jsonPath()
                                                                   .getList("flags")));
@@ -370,6 +379,17 @@ class IntentCaptureIT extends IntegrationTest {
         assertEquals(List.of("billScan CAPTURED bill.png anthropic claude-test-model 1800 240 record",
                 "billScan REJECTED no-number.png anthropic claude-test-model 1800 240 -", "billScan FAILED refused.png null null 0 0 -"),
                 ledger());
+    }
+
+    /** The flags that carry a note, by field. */
+    private static Map<String, Object> notes(List<Map<String, Object>> flags) {
+        Map<String, Object> notes = new java.util.TreeMap<>();
+        for (Map<String, Object> flag : flags) {
+            if (flag.get("message") != null && !"items[4]".equals(flag.get("field"))) {
+                notes.put(String.valueOf(flag.get("field")), flag.get("message"));
+            }
+        }
+        return notes;
     }
 
     private static List<String> flagNames(List<Map<String, Object>> flags) {

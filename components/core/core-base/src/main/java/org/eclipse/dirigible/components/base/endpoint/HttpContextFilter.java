@@ -22,6 +22,7 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import org.eclipse.dirigible.components.base.context.ContextException;
 import org.eclipse.dirigible.components.base.context.ThreadContextFacade;
+import org.eclipse.dirigible.components.base.context.ThreadLanguage;
 import org.springframework.stereotype.Component;
 
 /**
@@ -56,7 +57,9 @@ public class HttpContextFilter implements Filter {
      */
     @Override
     public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain) throws IOException, ServletException {
-        try {
+        // A language the request binds to its pooled worker thread (User.setLanguage) ends with the
+        // request, cleared or not, and a request never starts in a language bound before it (#9043).
+        try (ThreadLanguage.Scope language = ThreadLanguage.bind(null)) {
             ThreadContextFacade.setUp();
             try {
                 ThreadContextFacade.set(HttpServletRequest.class.getCanonicalName(), request);

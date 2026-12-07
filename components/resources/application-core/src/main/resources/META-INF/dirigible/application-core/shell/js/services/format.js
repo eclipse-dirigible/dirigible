@@ -153,6 +153,32 @@
   });
 
   // Pattern letters that carry a date field, and the order codes the Harmonia picker's config takes.
+  // The time of day a value stands for, or null when it names none: a Date or an epoch number in the
+  // viewer's zone, an offset-carrying string converted to it, an ISO-ish date-time read literally.
+  const timeComponents = (v) => {
+    if (v instanceof Date || typeof v === 'number') {
+      const d = v instanceof Date ? v : new Date(v < 1e11 ? v * 1000 : v); // epoch seconds or millis
+      return isNaN(d.getTime()) ? null : localComponents(d);
+    }
+    if (typeof v === 'string') {
+      if (ZONED.test(v)) {
+        const d = new Date(v);
+        return isNaN(d.getTime()) ? null : localComponents(d);
+      }
+      const m = ISO_LIKE.exec(v);
+      if (m && m[4] !== undefined) return { y: +m[1], mo: +m[2], da: +m[3], h: +m[4], mi: +m[5], s: +(m[6] || 0) };
+    }
+    return null;
+  };
+
+  // The time part of the instance Timestamp pattern - from its first hour token on ("HH:mm:ss" of
+  // "dd.MM.yyyy HH:mm:ss"); a pattern without one shows the full time.
+  const timePattern = () => {
+    const p = patterns().dateTime;
+    const hour = p.indexOf('H');
+    return hour >= 0 ? p.slice(hour) : 'HH:mm:ss';
+  };
+
   const DATE_FIELDS = { y: 'year', M: 'month', d: 'day' };
   const ORDER_CODES = { year: 'Y', month: 'M', day: 'D' };
 
@@ -304,6 +330,34 @@
         }
       }
       return v;
+    },
+
+    /**
+     * A time of day for display, in the time part of the instance Timestamp pattern - the Logs, a
+     * poll's "updated at", a chart's time axis (#9155). Takes the shapes value(v, true) takes; empty ->
+     * '—', a value naming no time passes through unchanged.
+     */
+    time(v) {
+      if (v === null || v === undefined || v === '') return '—';
+      const c = timeComponents(v);
+      return c ? applyDatePattern(timePattern(), c) : v;
+    },
+
+    /**
+     * A size in bytes for display, in the unit a person reads it in - "512 B", "1.5 MB" - with the
+     * instance Number pattern's separators (#9155). The unit symbols are symbols, not words, and stay
+     * as they are. Empty or not a number -> ''.
+     */
+    bytes(n) {
+      if (n === null || n === undefined || n === '' || !isFinite(Number(n))) return '';
+      const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+      let size = Number(n);
+      let unit = 0;
+      while (size >= 1024 && unit < units.length - 1) {
+        size = size / 1024;
+        unit++;
+      }
+      return this.number(size, unit === 0 ? '#,##0' : '#,##0.0') + ' ' + units[unit];
     },
 
     /**

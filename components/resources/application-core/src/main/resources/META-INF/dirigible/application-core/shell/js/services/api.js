@@ -26,9 +26,13 @@
  * `requestId` is the id the platform gave the failed request (#7948) - from the body, else the
  * X-Request-Id response header. It is safe to show: a user quotes it, and an issue report carries it
  * so the operator finds the request's log lines.
+ *
+ * `bodyMessage` is the body's own `message` and nothing else - empty when the server sent none (a
+ * failure's text is dropped everywhere but the staff shells' paths, #9097 / #9124), where
+ * `errorMessage` falls back to the HTTP reason phrase.
  */
 class ApiError extends Error {
-  constructor({ httpStatus, errorType, errorMessage, errorCauses, requestId, field, messageKey } = {}) {
+  constructor({ httpStatus, errorType, errorMessage, errorCauses, requestId, field, messageKey, bodyMessage } = {}) {
     super(errorMessage || String(httpStatus || ''));
     this.name = 'ApiError';
     this.isApiError = true;
@@ -39,6 +43,7 @@ class ApiError extends Error {
     this.requestId = requestId || null;
     this.field = typeof field === 'string' && field ? field : null;
     this.messageKey = typeof messageKey === 'string' && messageKey ? messageKey : null;
+    this.bodyMessage = typeof bodyMessage === 'string' ? bodyMessage.trim() : '';
   }
 }
 
@@ -285,6 +290,7 @@ App.services.api = {
           requestId,
           field: parsed.field,
           messageKey: parsed.messageKey,
+          bodyMessage: parsed.message,
         })
       : new ApiError({
           httpStatus: r.status,
@@ -349,8 +355,10 @@ App.services.api = {
 App.services.confirmWarnings = function (warnings) {
   // The shell catalog's keys are namespaced: a bare 'warnings.title' resolved against no catalog and
   // the dialog stayed English in every language (#7610).
-  const title = App.utils.shellT('shell.warnings.title', 'Please confirm');
-  const question = App.utils.shellT('shell.warnings.question', 'Do you want to save anyway?');
+  // T is called directly, never through App.utils.shellT: the capture page and the task form load this
+  // file with i18n.js but without app.js, so there is no App.utils on them.
+  const title = T('application-core:shell.warnings.title', 'Please confirm');
+  const question = T('application-core:shell.warnings.question', 'Do you want to save anyway?');
   const messages = warnings.map(w => w.message);
   if (!window.Alpine || typeof document === 'undefined') {
     return Promise.resolve(window.confirm(title + '\n\n' + messages.join('\n') + '\n\n' + question));
@@ -389,8 +397,8 @@ App.services.confirmWarnings = function (warnings) {
     host.querySelector('.warnings-question').textContent = question;
     const no = host.querySelector('[data-answer="no"]');
     const yes = host.querySelector('[data-answer="yes"]');
-    no.textContent = t('shell.warnings.cancel', 'Cancel');
-    yes.textContent = t('shell.warnings.confirm', 'Save anyway');
+    no.textContent = T('application-core:shell.warnings.cancel', 'Cancel');
+    yes.textContent = T('application-core:shell.warnings.confirm', 'Save anyway');
     const answer = (confirmed) => {
       document.removeEventListener('keydown', onKey, true);
       host.remove();

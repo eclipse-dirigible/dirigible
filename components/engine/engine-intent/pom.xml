@@ -68,6 +68,12 @@
 			<artifactId>dirigible-components-template-application-events-java</artifactId>
 			<scope>test</scope>
 		</dependency>
+		<!-- Test: hold the cross-model language overlay to the language table the schema template emits -->
+		<dependency>
+			<groupId>org.eclipse.dirigible</groupId>
+			<artifactId>dirigible-components-template-application-schema</artifactId>
+			<scope>test</scope>
+		</dependency>
 	</dependencies>
 
 	<properties>

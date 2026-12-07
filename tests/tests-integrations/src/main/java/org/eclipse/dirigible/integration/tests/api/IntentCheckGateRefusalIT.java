@@ -65,6 +65,8 @@ class IntentCheckGateRefusalIT extends IntegrationTest {
     private static final String CUSTOMERS = API + "/customer/CustomerController";
     private static final String TASKS = "/services/inbox/tasks";
     private static final String REFUSAL = "Invoice needs at least one line before it can be approved";
+    /** What the approver types into the form's editable note before pressing the button. */
+    private static final String TYPED_NOTE = "typed on the task form";
     private static final long TIMEOUT_SECONDS = 90;
     /** The task appears once the create event has started the instance. */
     private static final long PROCESS_TIMEOUT_SECONDS = 60;
@@ -153,13 +155,13 @@ class IntentCheckGateRefusalIT extends IntegrationTest {
         // UNRATED one, so this route is the only way to the gate: were the action the approver chose not
         // reaching the decision, the flow would fall to the rating arm, find 0 and end at Rejected.
         int direct = create(INVOICES, "{\"Note\":\"direct\",\"Customer\":" + unrated + "}");
-        assertCompletionRefused(direct, "approve");
+        assertCompletionRefused(direct, "direct", "approve");
         assertApprovedAfterALineIsAdded(direct, "approve");
 
         // Route 2 - the arm that converges on the same gate through the rating decision, whose
         // resolver is the node the shared visited set left asynchronous.
         int converging = create(INVOICES, "{\"Note\":\"converging\",\"Customer\":" + rated + "}");
-        assertCompletionRefused(converging, "reject");
+        assertCompletionRefused(converging, "converging", "reject");
         assertApprovedAfterALineIsAdded(converging, "reject");
 
         // The control: the same decision's UNGATED arm. Nothing stands in front of that status write,
@@ -172,12 +174,15 @@ class IntentCheckGateRefusalIT extends IntegrationTest {
     /**
      * The refusal, at the outermost layer: the completion answers 400 with the authored message, the
      * document is untouched, and the task is still the approver's to retry - not a dead-letter job an
-     * administrator has to find in Monitoring.
+     * administrator has to find in Monitoring. Untouched includes the note the approver typed: the
+     * form's edits are written by the step right after the task, and the refusal of the gate after it
+     * takes that write back with the rest of the completion (issue #8962).
      */
-    private void assertCompletionRefused(int invoice, String action) {
+    private void assertCompletionRefused(int invoice, String storedNote, String action) {
         String task = taskFor(invoice);
         restAssuredExecutor.execute(() -> given().contentType("application/json")
-                                                 .body("{\"action\":\"COMPLETE\",\"data\":{\"action\":\"" + action + "\"}}")
+                                                 .body("{\"action\":\"COMPLETE\",\"data\":{\"action\":\"" + action + "\",\"Note\":\""
+                                                         + TYPED_NOTE + "\"}}")
                                                  .when()
                                                  .post(TASKS + "/" + task)
                                                  .then()
@@ -187,15 +192,31 @@ class IntentCheckGateRefusalIT extends IntegrationTest {
                                                  .get(INVOICES + "/" + invoice)
                                                  .then()
                                                  .statusCode(200)
-                                                 .body("Status", equalTo(1)));
+                                                 .body("Status", equalTo(1))
+                                                 .body("Note", equalTo(storedNote)));
         assertEquals(task, taskFor(invoice), "the refused completion rolled back, so the task is still the approver's");
     }
 
-    /** ...and once the document says what the gate asks, the very same completion goes through. */
+    /**
+     * ...and once the document says what the gate asks, the very same completion goes through - and the
+     * note typed with it is written, in the same unit as the status.
+     */
     private void assertApprovedAfterALineIsAdded(int invoice, String action) {
         create(ITEMS, "{\"Invoice\":" + invoice + ",\"Quantity\":1}");
-        complete(taskFor(invoice), action, 200);
+        String task = taskFor(invoice);
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .body("{\"action\":\"COMPLETE\",\"data\":{\"action\":\"" + action + "\",\"Note\":\""
+                                                         + TYPED_NOTE + "\"}}")
+                                                 .when()
+                                                 .post(TASKS + "/" + task)
+                                                 .then()
+                                                 .statusCode(200));
         awaitStatus(invoice, 2);
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(INVOICES + "/" + invoice)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("Note", equalTo(TYPED_NOTE)));
     }
 
     private void complete(String task, String action, int expectedStatus) {

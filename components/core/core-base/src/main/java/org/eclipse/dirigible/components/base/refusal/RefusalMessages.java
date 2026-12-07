@@ -9,13 +9,14 @@
  */
 package org.eclipse.dirigible.components.base.refusal;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 import org.eclipse.dirigible.components.base.i18n.CatalogMessages;
+import org.eclipse.dirigible.components.base.i18n.EffectiveLanguage;
 import org.eclipse.dirigible.components.base.i18n.PluralCategories;
-import org.eclipse.dirigible.components.base.i18n.RequestLanguage;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
@@ -40,15 +41,19 @@ public class RefusalMessages {
     }
 
     /**
-     * The body that answers a refusal, its sentence in the request's language.
+     * The body that answers a refusal, its sentence in the request's language, else the installation's
+     * default (#9162).
      *
      * @param refusal the refusal
      * @param request the request it answers
      * @return the body
      */
     public Map<String, Object> body(Refusal refusal, HttpServletRequest request) {
-        return RefusalBody.of(refusal.getStatus(), message(refusal, RequestLanguage.of(request)), refusal.getMessageKey(),
-                refusal.getMessageParams(), refusal.getField());
+        Optional<String> language = Optional.of(EffectiveLanguage.current(request));
+        CatalogMessages.CatalogReader reader = reader();
+        Map<String, Object> params = params(refusal, language, reader);
+        return RefusalBody.of(refusal.getStatus(), message(refusal, language, reader, params), refusal.getMessageKey(), params,
+                refusal.getField());
     }
 
     /**
@@ -59,10 +64,39 @@ public class RefusalMessages {
      * @return the sentence
      */
     public String message(Refusal refusal, Optional<String> language) {
-        IRepository catalogs = repository.getIfAvailable();
-        CatalogMessages.CatalogReader reader = catalogs == null ? (lang, key) -> null
-                : (lang, key) -> CatalogMessages.readRegistryCatalog(catalogs::getCollection, lang, key);
+        CatalogMessages.CatalogReader reader = reader();
+        return message(refusal, language, reader, params(refusal, language, reader));
+    }
+
+    private static String message(Refusal refusal, Optional<String> language, CatalogMessages.CatalogReader reader,
+            Map<String, Object> params) {
         return CatalogMessages.resolve(language.orElse(null), reader, List.of(refusal.getMessageKey()),
-                Map.of(PluralCategories.OTHER, refusal.getText()), refusal.getMessageParams());
+                Map.of(PluralCategories.OTHER, refusal.getText()), params);
+    }
+
+    /**
+     * The placeholder values, each {@link Refusal.Label} translated into the sentence's language - so
+     * the body's parameters read as its message does.
+     */
+    private static Map<String, Object> params(Refusal refusal, Optional<String> language, CatalogMessages.CatalogReader reader) {
+        Map<String, Object> params = new LinkedHashMap<>();
+        refusal.getMessageParams()
+               .forEach((name, value) -> params.put(name, value instanceof Refusal.Label label ? label(label, language, reader) : value));
+        return params;
+    }
+
+    private static String label(Refusal.Label label, Optional<String> language, CatalogMessages.CatalogReader reader) {
+        if (label.key() == null || label.key()
+                                        .isBlank()) {
+            return label.text();
+        }
+        return CatalogMessages.resolve(language.orElse(null), reader, List.of(label.key()), Map.of(PluralCategories.OTHER, label.text()),
+                Map.of());
+    }
+
+    private CatalogMessages.CatalogReader reader() {
+        IRepository catalogs = repository.getIfAvailable();
+        return catalogs == null ? (lang, key) -> null
+                : (lang, key) -> CatalogMessages.readRegistryCatalog(catalogs::getCollection, lang, key);
     }
 }

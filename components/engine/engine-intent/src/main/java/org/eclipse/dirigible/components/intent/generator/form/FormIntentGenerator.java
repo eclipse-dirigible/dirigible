@@ -784,11 +784,45 @@ public class FormIntentGenerator implements IntentTargetGenerator {
         return row;
     }
 
+    /**
+     * The caption of an action's button on a generated form: the action's name humanized.
+     *
+     * @param action the action name
+     * @return the caption in the default language
+     */
+    public static String actionButtonLabel(String action) {
+        return humanize(action);
+    }
+
+    /**
+     * The catalog key the generated form translates an action's button caption under:
+     * {@code <project>:<form>-form.t.<caption without spaces, '_', '.', ':'>} - the form's catalog
+     * prefix and the id the template engine gives a label that is not an input's (its
+     * {@code ModelTranslations.catalogPrefix} / {@code translationId}). A BPM task names the action a
+     * separation refusal is about by this key (#8734).
+     *
+     * @param project the project name
+     * @param form the form's name
+     * @param action the action name
+     * @return the fully qualified key
+     */
+    public static String actionButtonLabelKey(String project, String form, String action) {
+        String prefix = (form + ".form").replace(" ", "")
+                                        .replace("_", "")
+                                        .replace(".", "-")
+                                        .replace(":", "");
+        String id = actionButtonLabel(action).replace(" ", "")
+                                             .replace("_", "")
+                                             .replace(".", "")
+                                             .replace(":", "");
+        return project + ":" + prefix + ".t." + id;
+    }
+
     private static Map<String, Object> actionButton(String action) {
         Map<String, Object> button = new LinkedHashMap<>();
         button.put("controlId", "button");
         button.put("groupId", "fb-controls");
-        button.put("label", humanize(action));
+        button.put("label", actionButtonLabel(action));
         button.put("type", buttonType(action));
         // Close just dismisses the form (no task completion), so it must not act as a submit button.
         button.put("isSubmit", !isCloseAction(action));

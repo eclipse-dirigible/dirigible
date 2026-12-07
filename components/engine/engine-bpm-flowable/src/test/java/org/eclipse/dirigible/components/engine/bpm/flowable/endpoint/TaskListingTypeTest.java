@@ -12,10 +12,10 @@ package org.eclipse.dirigible.components.engine.bpm.flowable.endpoint;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.PrincipalType;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.server.ResponseStatusException;
 
 /** A listing scoped to the caller never serves every task; the operator's instance listing does. */
 class TaskListingTypeTest {
@@ -30,8 +30,10 @@ class TaskListingTypeTest {
 
     @Test
     void aCallerScopedListingRefusesAll() {
-        ResponseStatusException refused = assertThrows(ResponseStatusException.class, () -> TaskListingType.callerScoped("all"));
-        assertEquals(HttpStatus.BAD_REQUEST, refused.getStatusCode());
+        Refusal refused = assertThrows(Refusal.class, () -> TaskListingType.callerScoped("all"));
+        assertEquals(HttpStatus.BAD_REQUEST, refused.getStatus());
+        assertEquals("application-core:refusals.bpm.listingType", refused.getMessageKey());
+        assertEquals("type", refused.getField());
     }
 
     @Test

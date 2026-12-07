@@ -448,20 +448,20 @@
                   </template>
                   <template x-if="col.widget === 'DATE'">
                     <div x-h-date-picker.table>
-                      <input type="text" :placeholder="HarmoniaFormat.dateHint()" />
+                      <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" />
                       <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
                       <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="s.promptValues[col.name]"></div>
                     </div>
                   </template>
                   <template x-if="col.widget === 'EMAIL'">
-                    <input x-h-input type="email" autocomplete="email" x-model="s.promptValues[col.name]" :data-prompt-field="col.name"
+                    <input x-h-input type="email" autocomplete="off" x-model="s.promptValues[col.name]" :data-prompt-field="col.name"
                            :aria-invalid="s.promptShowsInvalid(col) ? 'true' : null" @blur="s.promptBlur(col)" />
                   </template>
                   <template x-if="col.widget === 'EMAIL'">
                     <p x-h-field-error x-show="s.promptShowsInvalid(col)" x-text="T('application-core:shell.apiErrors.field.Email', 'Enter a valid email address.')"></p>
                   </template>
                   <template x-if="!['DROPDOWN','NUMBER','CHECKBOX','DATE','MULTISELECT','EMAIL'].includes(col.widget)">
-                    <input x-h-input type="text" x-model="s.promptValues[col.name]" :pattern="col.pattern" :title="col.patternTkey ? T(col.patternTkey, col.patternMessage) : null" :data-prompt-field="col.name" />
+                    <input autocomplete="off" x-h-input type="text" x-model="s.promptValues[col.name]" :pattern="col.pattern" :title="col.patternTkey ? T(col.patternTkey, col.patternMessage) : null" :data-prompt-field="col.name" />
                   </template>
                   <p x-h-field-description x-show="col.help" x-text="col.help"></p>
                 </div>
@@ -636,9 +636,11 @@
 #end
 #if($entity.partnerProperty && $entity.layoutType == "MANAGE_DOCUMENT")
     <template x-route="/partner/${entity.name}/create" x-template.target.app="./views/partner/${entity.name}-document.html"></template>
+    <template x-route="/partner/${entity.name}/:id/preview" x-template.target.app="./views/partner/${entity.name}-document.html"></template>
     <template x-route="/partner/${entity.name}/:id/edit" x-template.target.app="./views/partner/${entity.name}-document.html"></template>
 #elseif($entity.partnerProperty || $entity.partnerParent)
     <template x-route="/partner/${entity.name}/create" x-template.target.app="./views/partner/${entity.name}-form.html"></template>
+    <template x-route="/partner/${entity.name}/:id/preview" x-template.target.app="./views/partner/${entity.name}-form.html"></template>
     <template x-route="/partner/${entity.name}/:id/edit" x-template.target.app="./views/partner/${entity.name}-form.html"></template>
 #end
 #end

@@ -80,6 +80,29 @@ class ShellLanguageCoverageIT {
         }
     }
 
+    /**
+     * The Administration shell's perspectives point at an app's admin page, one folder below the app's
+     * root, where no config is generated (#8238): the app is still read from its root.
+     */
+    @Test
+    void an_app_is_read_from_its_root_when_its_perspective_is_its_admin_page() {
+        try (Context context = load()) {
+            context.eval("js", """
+                    var __result = 'pending';
+                    Alpine.store('languageCoverage').load([{ id: 'g', items: [
+                      { path: '/services/web/legacy/gen/legacy/admin/index.html' },
+                      { path: '/services/web/declared/gen/declared/admin/index.html' }
+                    ]}]).then(() => { __result = JSON.stringify(Alpine.store('languageCoverage').warnings()); });
+                    """);
+
+            assertEquals(
+                    "[{\"app\":\"legacy\",\"lines\":[\"legacy" + DECLARE_HINT + "\"]},"
+                            + "{\"app\":\"declared\",\"lines\":[\"Countries: 4 of 4 records have no Bulgarian translation.\"]}]", //
+                    context.eval("js", "__result")
+                           .asString());
+        }
+    }
+
     @Test
     void the_scan_waits_for_settings_and_runs_once() {
         try (Context context = load()) {
@@ -182,7 +205,8 @@ class ShellLanguageCoverageIT {
                 // The secret entity is not the user's to read (403); the broken one fails (500).
                 var fetch = function (url) {
                   __requests.push(url);
-                  var config = /^\\/services\\/web\\/([^\\/]+)\\/.*js\\/config\\.js$/.exec(url);
+                  // Only where the generator writes it: gen/<app>/js/config.js, never below the app's root.
+                  var config = /^\\/services\\/web\\/([^\\/]+)\\/gen\\/\\1\\/js\\/config\\.js$/.exec(url);
                   if (config) return __configs[config[1]] ? answer(200, __configs[config[1]]) : answer(404, '');
                   if (url === '/cov/secret') return answer(403, {});
                   if (__coverage[url]) return answer(200, __coverage[url]);

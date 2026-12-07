@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.engine.nativeapps.endpoint;
 
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.nativeapps.domain.NativeApp;
 import org.eclipse.dirigible.components.engine.nativeapps.domain.NativeAppKind;
 import org.eclipse.dirigible.components.engine.nativeapps.process.NativeAppProcessManager;
@@ -75,8 +76,8 @@ class NativeAppManagementEndpoint extends BaseEndpoint {
         NativeApp app = service.findOptionalById(id)
                                .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "Native app [" + id + "] not found."));
         if (app.getKind() != NativeAppKind.LOCAL) {
-            throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
-                    "Only LOCAL native apps can be started; [" + app.getName() + "] is " + app.getKind() + ".");
+            throw Refusal.conflict("application-core:refusals.nativeApps.notStartable",
+                    "The native app {name} runs outside this instance, so it cannot be started from here.", "name", app.getName());
         }
         NativeAppParser.rehydrateConfig(app);
         processManager.startAndAwaitReady(app);

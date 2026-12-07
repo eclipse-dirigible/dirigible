@@ -412,6 +412,7 @@ public final class IntentParser {
             return new IntentModel();
         }
         rejectRemovedNumberKeys(tree);
+        rejectRemovedReportDashboard(tree);
         rejectEmptyVisibleTo(tree);
         rejectLifecycleOn(tree);
         rejectCheckOn(tree);
@@ -454,6 +455,7 @@ public final class IntentParser {
             model = new IntentModel();
         }
         restoreSetMaps(tree, model);
+        MembersValidator.restore(tree, model);
         restoreRelationInitFlags(initFlags, model);
         validate(model, issues);
         return model;
@@ -5860,6 +5862,7 @@ public final class IntentParser {
                                                        .isBlank()) {
                 validateIdentity(entity, issues);
             }
+            MembersValidator.validate(entity, issues);
             if (entity.getLabel() != null && !entity.getLabel()
                                                     .isBlank()) {
                 validateLabel(entity, byName, issues);
@@ -9409,6 +9412,28 @@ public final class IntentParser {
                                 + " in the Document Numbering settings");
                     }
                 }
+            }
+        }
+        if (!issues.isEmpty()) {
+            throw new IntentValidationException(issues);
+        }
+    }
+
+    /**
+     * A report's {@code dashboard:} flag is retired (#8916): a report reaches the dashboard only
+     * through its {@code widget:}, and only with a {@code section:} on it, so there is nothing left for
+     * the flag to say. It is named here, on the raw tree, rather than left to the generic unknown-key
+     * message, so the author is told what replaces it.
+     */
+    private static void rejectRemovedReportDashboard(Object tree) {
+        if (!(tree instanceof Map<?, ?> root) || !(root.get("reports") instanceof List<?> reports)) {
+            return;
+        }
+        List<String> issues = new ArrayList<>();
+        for (Object reportNode : reports) {
+            if (reportNode instanceof Map<?, ?> report && report.containsKey("dashboard")) {
+                issues.add("report [" + report.get("name") + "] declares `dashboard` - removed in #8916: a report reaches the dashboard"
+                        + " only through `widget:` with a `section:`; delete the key");
             }
         }
         if (!issues.isEmpty()) {
@@ -13100,6 +13125,15 @@ public final class IntentParser {
                     + itemSource.getName() + "] to the target [" + g.getTo() + "]" + (crossModel ? " (model [" + g.getUses() + "])" : "")
                     + " - each consumed row is marked with the document it became a line of");
         }
+        // A row stays consumed only while a line carries it (#8977), and a line names the row it carries
+        // through the items map's copy of the row's key - as the header names its source.
+        if (!g.getItems()
+              .getMap()
+              .containsValue(seedIdField(itemSource))) {
+            issues.add("generates [" + g.getName() + "] items backLink [" + backLink + "] needs the items map to copy the ["
+                    + itemSource.getName() + "]'s [" + seedIdField(itemSource) + "] onto the line (e.g. `map: { " + itemSource.getName()
+                    + ": " + seedIdField(itemSource) + " }`) - deleting a line frees the row it carried through that reference");
+        }
     }
 
     /**
@@ -16429,7 +16463,7 @@ public final class IntentParser {
 
     /** Chart types a report page can render (Chart.js). */
     private static final Set<String> REPORT_CHART_KINDS = Set.of("bar", "line", "pie", "doughnut", "polarArea", "radar");
-    private static final Set<String> WIDGET_KINDS = Set.of("count", "value", "list");
+    private static final Set<String> WIDGET_KINDS = Set.of("count", "value", "list", "chart");
     private static final Set<String> CUSTOM_WIDGET_KINDS = Set.of("kpi", "page");
 
     /**
@@ -16463,15 +16497,36 @@ public final class IntentParser {
             } else if (url.contains("://") || url.startsWith("//")) {
                 issues.add(prefix + " url must be a same-origin path (no scheme/host): [" + url + "]");
             }
+            validateWidgetPlacement(prefix, "page".equals(kind), widget.getSize(), widget.getSection(), issues);
         }
     }
 
     /**
-     * A report {@code widget:} block turns the report into a dashboard KPI tile. {@code kind: count}
+     * The placement keys a dashboard tile carries, on a report {@code widget:} and on a custom
+     * {@code widgets:} entry alike: {@code size} is one of {@link WidgetIntent#SIZES}, {@code section}
+     * a non-blank name. A blank {@code section} is refused because it would read as "no section" and
+     * silently keep the tile off the dashboard.
+     */
+    private static void validateWidgetPlacement(String prefix, boolean sizable, String size, String section, List<String> issues) {
+        if (size != null && !sizable) {
+            issues.add(
+                    prefix + " declares `size`, which applies to list, chart and page widgets - a number tile fills its share of the row");
+        }
+        if (size != null && !WidgetIntent.SIZES.contains(size.trim())) {
+            issues.add(prefix + " has unknown size [" + size + "] - expected one of " + new java.util.TreeSet<>(WidgetIntent.SIZES));
+        }
+        if (section != null && section.isBlank()) {
+            issues.add(prefix + " has a blank section - name the dashboard section it belongs to, or drop the key");
+        }
+    }
+
+    /**
+     * A report {@code widget:} block turns the report into a dashboard tile. {@code kind: count}
      * (default) shows the report's record count - the {@code count(*)} measure summed over the rows
      * when the report aggregates, which it must then declare; {@code kind: value} shows one aggregate
      * cell - {@code value} names a declared measure and {@code at} pins declared dimensions to a token
-     * ({@code now}) or a literal; {@code kind: list} shows the report's first {@code limit} rows.
+     * ({@code now}) or a literal; {@code kind: list} shows the report's first {@code limit} rows;
+     * {@code kind: chart} shows the report's chart, so the report must declare {@code chart:}.
      * Alias/type resolution happens in the report generator (same leniency as report filters).
      */
     private static void validateReportWidget(ReportIntent report, List<String> issues) {
@@ -16483,6 +16538,17 @@ public final class IntentParser {
         if (!WIDGET_KINDS.contains(kind)) {
             issues.add(prefix + " has unknown kind [" + widget.getKind() + "] - expected one of " + WIDGET_KINDS);
             return;
+        }
+        validateWidgetPlacement(prefix, !"count".equals(kind) && !"value".equals(kind), widget.getSize(), widget.getSection(), issues);
+        if ("chart".equals(kind)) {
+            if (report.getChart() == null || report.getChart()
+                                                   .isBlank()) {
+                issues.add(prefix + " of kind [chart] needs the report to declare `chart:` - there is no chart to show");
+            }
+            if (!widget.getAt()
+                       .isEmpty()) {
+                issues.add(prefix + " of kind [chart] must not declare `at` - it applies to kind [value] only");
+            }
         }
         if ("value".equals(kind)) {
             if (widget.getValue() == null || widget.getValue()
@@ -16530,7 +16596,9 @@ public final class IntentParser {
         // whose default is custom - would leave the tile's value to whatever an empty input means, so
         // the tile must say what it runs with. Runs after the period expansion, so the period's
         // from/to pair is among the parameters here.
-        for (ReportParameterIntent parameter : report.getParameters()) {
+        // A chart tile embeds the report's own page, which shows its parameter inputs and runs the
+        // report itself, so it has no such constraint.
+        for (ReportParameterIntent parameter : "chart".equals(kind) ? List.<ReportParameterIntent>of() : report.getParameters()) {
             if (parameter.getName() != null && (parameter.getInitial() == null || parameter.getInitial()
                                                                                            .isBlank())) {
                 issues.add(prefix + " runs the report on the dashboard without its parameters, but parameter [" + parameter.getName()

@@ -18,7 +18,6 @@
       "my": "My",
       "administration": "Administration",
       "partner": "Partner",
-      "partnerPortal": "Partner Portal",
       "issues": "Issues",
       "navigation": "Navigation",
       "loadingPage": "Loading page",
@@ -77,7 +76,8 @@
       "title": "Dashboard",
       "viewAll": "View all",
       "viewAllOf": "Open the {{name}} report",
-      "reportPreview": "Report preview"
+      "empty": "Nothing to show yet - a widget appears here once it names a section.",
+      "sections": "Dashboard sections"
     },
     "inbox": {
       "refresh": "Refresh",
@@ -101,7 +101,8 @@
       "actAsHidden": "Acting as {{person}} — {{count}} of your own tasks are hidden",
       "actAsServing": "Acting as {{person}} — this Inbox serves their tasks, not yours",
       "noTasksActAsHint": "You are acting as {{person}} and this list is theirs. Exit to see your own tasks.",
-      "task": "Task"
+      "task": "Task",
+      "claimFailed": "The task could not be claimed."
     },
     "documents": {
       "newFolder": "New folder",
@@ -360,24 +361,6 @@
         "failed": "Failed:",
         "refused": "Not applied:"
       },
-      "reason": {
-        "FAILED": "The change could not be carried out.",
-        "REVISION_CONFLICT": "The user changed in the meantime. Reload and try again.",
-        "ALREADY_MEMBER": "The person is already a member of this tenant.",
-        "NOT_A_MEMBER": "The person is not a member of this tenant.",
-        "LAST_OWNER": "The tenant would be left without an owner.",
-        "INVALID_ROLE": "One of the roles is not a role of this application.",
-        "NO_ROLES": "No role was chosen.",
-        "TENANT_NOT_ACTIVE": "The tenant is not active.",
-        "WORKSPACE_NOT_PROVISIONED": "The application is not provisioned for this tenant yet.",
-        "ACCOUNT_MISSING": "The person has no account.",
-        "SEAT_LIMIT": "Every seat of the tenant was taken.",
-        "IDENTITY_MISSING": "The person has no sign-in.",
-        "ORGANIZATION_NOT_ACTIVE": "The organization is not active.",
-        "ACCOUNT_NOT_PROVISIONED": "The application is not provisioned for this tenant yet.",
-        "ACCOUNT_SUSPENDED": "This tenant is suspended. Users cannot be changed until it is resumed.",
-        "WRONG_APPLICATION": "The request came from another application than the tenant's, so it was not applied."
-      },
       "status": {
         "ACTIVE": "Active",
         "PENDING": "Pending",
@@ -389,20 +372,9 @@
       "error": {
         "SESSION": "Your session has expired. Reload the page to sign in again.",
         "FAILED": "Something went wrong. Please try again.",
-        "INVALID_EMAIL": "Enter a valid email address.",
-        "INVALID_ROLE": "Choose one of the offered roles.",
-        "NO_ROLES": "Choose at least one role.",
-        "DEFAULT_TENANT": "Select a tenant to manage its users.",
         "NOT_A_TENANT_OWNER": "Only an owner of this tenant can manage its users.",
         "PUBLISH_FAILED": "The change could not be sent. Try again in a moment.",
-        "ALREADY_MEMBER": "This person is already a member - change their roles instead.",
-        "REQUEST_PENDING": "A change for this person is still in progress. Wait for it to finish.",
-        "NOT_A_MEMBER": "This person is not a member whose roles can be changed.",
-        "STALE_REVISION": "This person changed since the list was loaded. Reload and try again.",
-        "NO_CHANGE": "This person already has exactly these roles.",
-        "LAST_OWNER": "This person is the only owner of the tenant. Make someone else an owner first.",
-        "USER_NOT_FOUND": "This person is no longer in the list. Reload it.",
-        "SEAT_LIMIT": "Every seat of this tenant is taken. Remove someone to free a seat, or ask your administrator for more seats."
+        "USER_NOT_FOUND": "This person is no longer in the list. Reload it."
       }
     },
     "tenantExport": {
@@ -736,7 +708,8 @@
       "dateHint": "Enter the date as {{pattern}}."
     },
     "print": {
-      "failed": "Print failed"
+      "failed": "Print failed",
+      "noTemplate": "No print template found. Publish the project or add one in Settings > Print Templates."
     },
     "admin": {
       "title": "{{app}} - Administration",
@@ -757,6 +730,50 @@
       "saveFailed": "Could not save the record.",
       "deleteFailed": "Could not delete the record.",
       "deleteConfirm": "Delete {{name}} {{id}}?"
+    },
+    "home": {
+      "night": "Welcome back",
+      "morning": "Good morning",
+      "afternoon": "Good afternoon",
+      "evening": "Good evening",
+      "welcome": "Welcome",
+      "welcomeName": "Welcome, {{name}}",
+      "intro": "Everything starts here. Pick where you want to work today.",
+      "empty": "Nothing is published here yet."
+    },
+    "shells": {
+      "applicationShell": {
+        "label": "Applications",
+        "description": "All business applications in one workspace."
+      },
+      "personalShell": {
+        "label": "Personal",
+        "description": "Your tasks and your records - the personal workspace."
+      },
+      "partnerShell": {
+        "label": "Partner",
+        "description": "The portal for external partners."
+      },
+      "adminShell": {
+        "label": "Administration",
+        "description": "The administration surface: every entity as a plain table and form, one level above the database."
+      },
+      "monitoringShell": {
+        "label": "Monitoring",
+        "description": "Is the system healthy - and if not, what broke."
+      },
+      "databaseShell": {
+        "label": "Database",
+        "description": "Browse the schema, look at the data, run a SQL fix."
+      },
+      "builderShell": {
+        "label": "Builder",
+        "description": "Describe an application in plain language and publish it."
+      },
+      "shellIde": {
+        "label": "Workbench",
+        "description": "The development workbench for building on the platform."
+      }
     }
   }
 }

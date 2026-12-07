@@ -16,6 +16,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.cms.CmisDocument;
 import org.eclipse.dirigible.components.engine.cms.CmisFolder;
 import org.eclipse.dirigible.components.engine.cms.CmisObject;
@@ -159,10 +160,12 @@ public class DocumentsService {
         CmisDocument existing = cmsService.getChildDocumentByName(folder, name);
         if (existing != null) {
             if (!overwrite) {
-                throw new DocumentConflictException(childPath(folder.getPath(), name));
+                throw Refusal.conflict("application-core:refusals.cms.documentExists",
+                        "A document named {name} already exists in this folder.", "name", name);
             }
             cmsService.updateDocument(folder, existing, resolvedType, size, content);
         } else {
+            assertNameFree(folder, name);
             cmsService.createDocument(folder, name, resolvedType, size, content);
         }
         return childPath(folder.getPath(), name);
@@ -183,6 +186,7 @@ public class DocumentsService {
         CmisFolder parent = folderOrRoot(parentPath);
         assertWritable(parent.getPath(), request);
         assertNotHidden(childPath(parent.getPath(), name));
+        assertNameFree(parent, name);
         CmisFolder created = cmsService.createFolder(parent, name);
         return new FolderDto(created.getName(), created.getId(), created.getPath(), parent.getId(), List.of());
     }
@@ -202,12 +206,16 @@ public class DocumentsService {
         requireCleanName(name);
         assertNotHidden(path);
         assertWritable(path, request);
-        CmisObject object = cmsService.getObjectByPath(path);
         String canonical = canonicalPath(path);
+        assertNotRoot(canonical);
+        CmisObject object = cmsService.getObjectByPath(path);
         assertChangeable(object, canonical);
         String renamed = childPath(parentPath(canonical), name);
         if (!isFolder(object)) {
             assertChangeable(renamed);
+        }
+        if (!name.equals(object.getName())) {
+            assertNameFree(folderOrRoot(parentPath(canonical)), name);
         }
         accessService.relocate(canonical, renamed, request == null ? null : request.getRemoteUser(), () -> object.rename(name));
     }
@@ -225,8 +233,9 @@ public class DocumentsService {
             requireCleanPath(path);
             assertNotHidden(path);
             assertWritable(path, request);
-            CmisObject object = cmsService.getObjectByPath(path);
             String canonical = canonicalPath(path);
+            assertNotRoot(canonical);
+            CmisObject object = cmsService.getObjectByPath(path);
             assertChangeable(object, canonical);
             if (isFolder(object)) {
                 assertTreeWritable((CmisFolder) object, canonical, request);
@@ -306,16 +315,27 @@ public class DocumentsService {
      * @return the same path
      */
     static String requireCleanPath(String path) {
-        if (path == null) {
-            return null;
-        }
-        for (int index = 0; index < path.length(); index++) {
-            char character = path.charAt(index);
-            if (character == '\n' || character == '\r' || character == '\0' || Character.isISOControl(character)) {
-                throw new DocumentInvalidPathException();
-            }
+        if (path != null && hasControlCharacter(path)) {
+            throw invalidPath();
         }
         return path;
+    }
+
+    private static boolean hasControlCharacter(String value) {
+        for (int index = 0; index < value.length(); index++) {
+            char character = value.charAt(index);
+            if (character == '\n' || character == '\r' || character == '\0' || Character.isISOControl(character)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The refusal of a path no document or folder can have; it deliberately does not echo the value.
+     */
+    private static Refusal invalidPath() {
+        return Refusal.badRequest("application-core:refusals.cms.pathInvalid", "The path is not valid.");
     }
 
     /**
@@ -326,9 +346,17 @@ public class DocumentsService {
      * @return the same name
      */
     static String requireCleanName(String name) {
-        requireCleanPath(name);
-        if (name == null || name.isBlank() || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0 || ".".equals(name) || "..".equals(name)) {
-            throw new DocumentInvalidPathException();
+        if (name == null || name.isBlank()) {
+            throw Refusal.badRequest("application-core:refusals.cms.nameRequired", "Enter a name.")
+                         .about("name");
+        }
+        if (name.indexOf('/') >= 0 || name.indexOf('\\') >= 0) {
+            throw Refusal.badRequest("application-core:refusals.cms.nameHasSeparator", "A name cannot contain / or \\.")
+                         .about("name");
+        }
+        if (".".equals(name) || "..".equals(name) || hasControlCharacter(name)) {
+            throw Refusal.badRequest("application-core:refusals.cms.nameNotAllowed", "This name cannot be used. Choose another one.")
+                         .about("name");
         }
         return name;
     }
@@ -349,7 +377,7 @@ public class DocumentsService {
                 continue;
             }
             if ("..".equals(segment)) {
-                throw new DocumentInvalidPathException();
+                throw invalidPath();
             }
             canonical.append('/')
                      .append(segment);
@@ -425,10 +453,29 @@ public class DocumentsService {
     /** Refuses a change a {@link DocumentWriteGuard} protects the document at the path from. */
     private void assertChangeable(String path) {
         for (DocumentWriteGuard guard : writeGuards) {
-            Optional<String> refusal = guard.refusal(path);
+            Optional<Refusal> refusal = guard.refuse(path);
             if (refusal.isPresent()) {
-                throw new DocumentConflictException(path, refusal.get());
+                throw refusal.get();
             }
+        }
+    }
+
+    /** Refuses to rename or delete the root folder, which holds everything else. */
+    private static void assertNotRoot(String canonicalPath) {
+        if ("/".equals(canonicalPath)) {
+            throw Refusal.conflict("application-core:refusals.cms.rootUnchangeable", "The root folder cannot be renamed or deleted.");
+        }
+    }
+
+    /** Refuses a name a document or folder in the folder already has. */
+    private void assertNameFree(CmisFolder folder, String name) throws IOException {
+        boolean taken = folder.getChildren()
+                              .stream()
+                              .anyMatch(child -> name.equals(child.getName()));
+        if (taken) {
+            throw Refusal.conflict("application-core:refusals.cms.nameTaken", "An item named {name} already exists in this folder.", "name",
+                    name)
+                         .about("name");
         }
     }
 

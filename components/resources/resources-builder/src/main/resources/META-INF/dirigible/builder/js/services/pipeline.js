@@ -35,6 +35,8 @@ document.addEventListener('alpine:init', () => {
     appUrl: '',
     shells: [],
 
+    // Each step's English label is the fallback of its catalog key (builder.pipeline.steps.<key>); the
+    // label shown is resolved when a run starts, in the language the user reads the shell in.
     STEPS: [
       { key: 'save', label: 'Saving the app' },
       { key: 'baseline', label: 'Checking the current state' },
@@ -47,7 +49,7 @@ document.addEventListener('alpine:init', () => {
     get running() { return this.state === 'running'; },
 
     reset() {
-      this.steps = this.STEPS.map(s => ({ ...s, status: 'pending', detail: '' }));
+      this.steps = this.STEPS.map(s => ({ ...s, label: T('builder:builder.pipeline.steps.' + s.key, s.label), status: 'pending', detail: '' }));
       this.issues = [];
       this.warnings = [];
       this.problems = [];
@@ -91,7 +93,7 @@ document.addEventListener('alpine:init', () => {
       //    the previous version of the app.
       this.begin('save');
       if (!(await intent.save())) {
-        this.fail('save', intent.saveError || 'The app could not be saved.');
+        this.fail('save', intent.saveError || T('builder:builder.pipeline.failures.save', 'The app could not be saved.'));
         return;
       }
       this.done('save');
@@ -119,7 +121,7 @@ document.addEventListener('alpine:init', () => {
           this.issues = e.issues;
           this.fail('models', '');
         } else {
-          this.fail('models', 'The model could not be generated.');
+          this.fail('models', T('builder:builder.pipeline.failures.models', 'The model could not be generated.'));
         }
         return;
       }
@@ -132,7 +134,7 @@ document.addEventListener('alpine:init', () => {
       const codeStep = this.begin('code');
       const failed = plan.find((entry) => entry.generated === false);
       if (failed) {
-        this.fail('code', `Generating the code from '${failed.path}' failed.`);
+        this.fail('code', T('builder:builder.pipeline.failures.code', 'Generating the code from {{path}} failed.', { path: failed.path }));
         return;
       }
       codeStep.detail = plan.length ? `${plan.length} / ${plan.length}` : '';
@@ -143,7 +145,7 @@ document.addEventListener('alpine:init', () => {
       try {
         await api.publish(intent.project);
       } catch (e) {
-        this.fail('publish', 'Publishing failed.');
+        this.fail('publish', T('builder:builder.pipeline.failures.publish', 'Publishing failed.'));
         return;
       }
       this.done('publish');
@@ -176,8 +178,8 @@ document.addEventListener('alpine:init', () => {
       const notifications = Alpine.store('notifications');
       if (notifications) {
         notifications.add({
-          title: intent.appName + ' is live',
-          description: 'Published and verified - no errors.',
+          title: T('builder:builder.pipeline.toast.live', '{{app}} is live', { app: intent.appName }),
+          description: T('builder:builder.pipeline.toast.verified', 'Published and verified - no errors.'),
           variant: 'positive',
         });
       }

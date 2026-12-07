@@ -38,6 +38,7 @@ import org.eclipse.dirigible.components.intent.generator.CaptureSupport;
 import org.eclipse.dirigible.components.intent.generator.capture.CaptureIntentGenerator;
 import org.eclipse.dirigible.components.intent.generator.ImportSupport;
 import org.eclipse.dirigible.components.intent.generator.IntentEntities;
+import org.eclipse.dirigible.components.intent.generator.DashboardPlacement;
 import org.eclipse.dirigible.components.intent.generator.IntentGenerationContext;
 import org.eclipse.dirigible.components.intent.generator.ReportItemsSupport;
 import org.eclipse.dirigible.components.intent.generator.CheckMessageParams;
@@ -167,6 +168,10 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     @Override
     public void generate(IntentGenerationContext context) {
         IntentModel model = context.getModel();
+        // Before the entities guard: an intent of nothing but custom widgets has no model to write, and
+        // its widgets still owe the author the word that they are not shown.
+        DashboardPlacement.advisories(model)
+                          .forEach(context::addAdvisory);
         if (model.getEntities()
                  .isEmpty()) {
             return;
@@ -934,13 +939,16 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                     addGroupingKey(groupingKeys, seenGroupingKeys, rollup.getVia());
                 }
             }
-            // A settlement matches invoices by columns of the PAYMENT row (its Customer, its Company),
-            // so a correction that moves one of them re-targets the whole allocation - the settlement's
-            // rekey handler releases and re-allocates from the store. Without these keys the DAO never
-            // notices the move and the junction rows keep paying the OLD counterparty's invoices.
+            // A settlement pairs a payment and an invoice by their match columns (Customer, Company), so a
+            // correction that moves one of them on EITHER side re-targets the allocation - that side's
+            // rekey handler releases and re-settles from the store. Without these keys the DAO never
+            // notices the move and the junction rows keep paying the OLD counterparty's invoices
+            // (payment side #6864, invoice side #8964).
             for (SettlementIntent settlement : model.getSettlements()) {
-                if (entity.getName()
-                          .equals(settlement.getPayment())
+                if ((entity.getName()
+                           .equals(settlement.getPayment())
+                        || entity.getName()
+                                 .equals(settlement.getInvoice()))
                         && settlement.getMatch() != null) {
                     for (String matchColumn : settlement.getMatch()) {
                         addGroupingKey(groupingKeys, seenGroupingKeys, matchColumn);
@@ -1507,6 +1515,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                                               .replace(".", "")
                                               .replace(":", ""));
             entry.put("icon", notBlank(widget.getIcon()) ? widget.getIcon() : "gauge");
+            DashboardPlacement.put(entry, widget.getOrder(), widget.getSize(), widget.getSection());
             if (notBlank(widget.getDescription())) {
                 entry.put("description", widget.getDescription());
             }

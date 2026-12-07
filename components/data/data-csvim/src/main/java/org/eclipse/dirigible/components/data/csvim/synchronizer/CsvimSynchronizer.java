@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 import org.apache.commons.io.FilenameUtils;
 import org.eclipse.dirigible.commons.config.Configuration;
@@ -30,6 +31,7 @@ import org.eclipse.dirigible.components.base.synchronizer.SynchronizerCallback;
 import org.eclipse.dirigible.components.base.synchronizer.SynchronizersOrder;
 import org.eclipse.dirigible.components.data.csvim.domain.CsvFile;
 import org.eclipse.dirigible.components.data.csvim.domain.Csvim;
+import org.eclipse.dirigible.components.data.csvim.processor.CsvRecordsRefusedException;
 import org.eclipse.dirigible.components.data.csvim.processor.CsvimProcessor;
 import org.eclipse.dirigible.components.data.csvim.service.CsvFileService;
 import org.eclipse.dirigible.components.data.csvim.service.CsvimService;
@@ -316,12 +318,19 @@ public class CsvimSynchronizer extends MultitenantBaseSynchronizer<Csvim, Long> 
                 csvFile.setImported(true);
                 csvFileService.save(csvFile);
 
-            } catch (RuntimeException ex) {
+            } catch (RuntimeException | CsvRecordsRefusedException ex) {
+                // a file the database refused a record of fails the artefact, with that cause, and is
+                // retried; the csvim's other files are still imported (#9098)
                 errors.add(ex);
             }
         }
         if (!errors.isEmpty()) {
-            CsvimProcessingException ex = new CsvimProcessingException("Failed to import csvim " + csvim.getKey());
+            // the reasons are in the message: the artefact's error is the message, and it does not read
+            // the suppressed exceptions
+            String reasons = errors.stream()
+                                   .map(error -> error.getMessage() == null ? error.toString() : error.getMessage())
+                                   .collect(Collectors.joining("; "));
+            CsvimProcessingException ex = new CsvimProcessingException("Failed to import csvim " + csvim.getKey() + ": " + reasons);
             errors.forEach(ex::addSuppressed);
             throw ex;
         }

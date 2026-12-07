@@ -54,8 +54,8 @@ class GlueGenerator {
             "aborts", "deleteAborts", "setters", "claimListeners", "writers", "notifications", "schedules", "integrations", "inbound",
             "inboundMessages", "inboundFiles", "imports", "captures", "outbound", "exports", "stepEvents", "rollups", "expansions",
             "expansionCleanups", "settlements", "settlementListeners", "settlementCleanups", "generates", "generateEvents",
-            "generateReopens", "transitions", "personalTransitions", "sends", "posts", "aggregates", "postings", "postingReopens",
-            "postReopens", "periodReopenNotices", "printFeeders", "snapshots", "numbering", "resolves");
+            "generateReopens", "generateLineReleases", "transitions", "personalTransitions", "sends", "posts", "aggregates", "postings",
+            "postingReopens", "postReopens", "periodReopenNotices", "printFeeders", "snapshots", "numbering", "resolves", "members");
 
     /** The renderer. */
     private final ModelTemplateRenderer renderer;
@@ -122,11 +122,12 @@ class GlueGenerator {
             // The payment's delete moment (issue #7061) - the same descriptor, rendered by its own
             // template, so a settlement contributes exactly one cleanup handler per collection entry.
             case "settlementCleanups" -> each(collection, source, content, model, parameters, GlueGenerator::bindSettlementListener);
-            // All three collections carry the SAME create-from descriptors (generateEvents is the
-            // event-driven subset, generateReopens the declared-reopen one), so they share one binding -
-            // the listeners and the create-from they surround cannot be rendered from divergent data.
-            case "generates", "generateEvents", "generateReopens" -> each(collection, source, content, model, parameters,
-                    GlueGenerator::bindGenerate);
+            // All four collections carry the SAME create-from descriptors (generateEvents is the
+            // event-driven subset, generateReopens the declared-reopen one, generateLineReleases the one
+            // whose generated lines carry a consumed row), so they share one binding - the listeners and
+            // the create-from they surround cannot be rendered from divergent data.
+            case "generates", "generateEvents", "generateReopens", "generateLineReleases" -> each(collection, source, content, model,
+                    parameters, GlueGenerator::bindGenerate);
             case "transitions" -> each(collection, source, content, model, parameters, GlueGenerator::bindTransition);
             // The owner's run from the personal surface (issue #8406): the same descriptor and the same
             // template as the power run, bound with the personal scope on top.
@@ -144,6 +145,7 @@ class GlueGenerator {
             case "snapshots" -> each(collection, source, content, model, parameters, GlueGenerator::bindSnapshot);
             case "numbering" -> each(collection, source, content, model, parameters, GlueGenerator::bindNumbering);
             case "resolves" -> each(collection, source, content, model, parameters, GlueGenerator::bindResolve);
+            case "members" -> each(collection, source, content, model, parameters, GlueGenerator::bindMembers);
             case "rollups" -> rollups(source, content, model, parameters);
             case "aggregates" -> aggregates(source, content, model, parameters);
             default -> List.of();
@@ -211,6 +213,13 @@ class GlueGenerator {
         }
         context.put("relationLinks", relationLinks(item.get("relationLinks"), parameters));
         context.put("itemLinks", itemLinks(item.get("itemLinks"), parameters));
+        // What a refused restart names (#9061); a .glue written before the keys has no catalog and names
+        // the entity and the process by their humanized names.
+        context.put("refusalCatalogJava", javaStringOrNull(strOr(item, "refusalCatalog", "")));
+        context.put("entityLabelJava", labelJava(strOr(item, "entityLabel", NamingHelper.humanizeName(strOr(item, "entity", ""))),
+                strOr(item, "entityLabelKey", "")));
+        context.put("processLabelJava", labelJava(strOr(item, "processLabel", NamingHelper.humanizeName(strOr(item, "process", ""))),
+                strOr(item, "processLabelKey", "")));
     }
 
     /**
@@ -436,6 +445,76 @@ class GlueGenerator {
         copy(context, item, "process", "userTask", "className", "entity", "perspective", "keyProperty", "keyAccessor", "field",
                 "claimValue", "unclaimValue");
         context.put("javaPerspective", sanitize(item, "perspective"));
+    }
+
+    /**
+     * Binds an identity entity's {@code members:} (#9180) - the tenant member handler that makes the
+     * record of a member who signs in or whom the users snapshot reports, and writes what a removal and
+     * an erasure write on it. The descriptor carries each value as data (the field, its SQL type, a
+     * literal or the member facts it reads); the Java each one becomes is decided here.
+     *
+     * @param item the descriptor
+     * @param context the template context
+     * @param parameters the generation parameters
+     */
+    private static void bindMembers(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
+        copy(context, item, "className", "entity", "perspective", "keyProperty", "identityProperty");
+        context.put("javaPerspective", sanitize(item, "perspective"));
+        boolean signIn = truthy(item, "createOnSignIn");
+        boolean snapshot = truthy(item, "createOnSnapshot");
+        context.put("createOnSignIn", signIn);
+        context.put("createOnSnapshot", snapshot);
+        context.put("creates", signIn || snapshot);
+        String keyProperty = str(item, "keyProperty");
+        context.put("createAssignments", memberAssignments(asMaps(item.get("create")), keyProperty));
+        List<Map<String, Object>> removed = memberAssignments(asMaps(item.get("removed")), keyProperty);
+        List<Map<String, Object>> forget = memberAssignments(asMaps(item.get("forget")), keyProperty);
+        context.put("removedAssignments", removed);
+        context.put("forgetAssignments", forget);
+        context.put("writesRemoved", !removed.isEmpty());
+        context.put("writesForget", !forget.isEmpty());
+    }
+
+    /**
+     * Renders the values of a {@code members:} {@code set:} map, in the authored order, as the Java
+     * expression each one assigns: {@code null}; a member fact read off the {@code member} handed to
+     * the handler, the first with a value winning; {@code {erased}} as a placeholder unique to the
+     * record held in {@code current}; else the literal in the field's own Java type.
+     *
+     * @param assignments the descriptor's values
+     * @param keyProperty the entity's primary-key property, which {@code {erased}} is made unique by
+     * @return one {@code {field, expression}} per value
+     */
+    static List<Map<String, Object>> memberAssignments(List<Map<String, Object>> assignments, String keyProperty) {
+        List<Map<String, Object>> rendered = new ArrayList<>(assignments.size());
+        for (Map<String, Object> assignment : assignments) {
+            String field = str(assignment, "field");
+            String expression = switch (strOr(assignment, "kind", "")) {
+                case "null" -> "null";
+                case "erased" -> "\"erased-\" + current." + keyProperty;
+                case "fact" -> {
+                    List<String> facts = new ArrayList<>();
+                    Object raw = assignment.get("facts");
+                    if (raw instanceof List<?> list) {
+                        for (Object fact : list) {
+                            facts.add(javaString(String.valueOf(fact)));
+                        }
+                    }
+                    yield "member.firstOf(" + String.join(", ", facts) + ")";
+                }
+                default -> {
+                    String javaClass = ModelDataTypes.parse(str(assignment, "dataType"))
+                                                     .javaClass();
+                    String literal = JavaLiterals.defaultValueExpression(javaClass, str(assignment, "value"), field);
+                    yield literal == null ? javaString(str(assignment, "value")) : literal;
+                }
+            };
+            Map<String, Object> member = new LinkedHashMap<>();
+            member.put("field", field);
+            member.put("expression", expression);
+            rendered.add(member);
+        }
+        return rendered;
     }
 
     /**
@@ -1256,6 +1335,10 @@ class GlueGenerator {
         // before.
         String itemBackLink = strOr(item, "itemBackLink", "");
         context.put("itemBackLink", itemBackLink);
+        // What deleting a generated line does to the row it carries (issue #8977) - read only by the
+        // line-release rule, which only a descriptor carrying them is rendered for.
+        context.put("itemLineSource", strOr(item, "itemLineSource", ""));
+        context.put("itemLineRelease", strOr(item, "itemLineRelease", ""));
         context.put("itemUnconsumed", itemBackLink.isEmpty() ? "" : ".isNull(\"" + JavaLiterals.escape(itemBackLink) + "\")");
         // The refusal is written into a Java string literal, so a quote or a backslash in the authored
         // message would end that literal and fail the compile of the whole generated module (#7241).
@@ -1406,9 +1489,10 @@ class GlueGenerator {
 
     /**
      * Binds the {@code prompt:} inputs of a create-from (issue #6685) or a transition (#7909): each
-     * input's conversion rendered from the type it carries, its source default (#7748; one written
-     * before the key existed has none), and the label and catalog key a missing required input is
-     * refused with (#8646) - a .glue written before the label existed names it by its humanized name.
+     * input's conversion rendered from the type it carries - an answer of another type refused naming
+     * the input (#9009) - its source default (#7748; one written before the key existed has none), and
+     * the label and catalog key a missing required input is refused with (#8646) - a .glue written
+     * before the label existed names it by its humanized name.
      *
      * @param item the descriptor
      * @param context the template context
@@ -1416,6 +1500,10 @@ class GlueGenerator {
     private static void bindPromptFields(Map<String, Object> item, Map<String, Object> context) {
         List<Map<String, Object>> promptFields = assignments(item.get("promptFields"));
         promptFields.forEach(field -> {
+            String answer = JavaExpressions.answer(field.get("reading"), str(field, "prop"));
+            if (answer != null) {
+                field.put("expr", answer);
+            }
             field.putIfAbsent("defaultProp", "");
             field.put("labelJava", javaString(strOr(field, "label", NamingHelper.humanizeName(str(field, "prop")))));
             field.put("labelKeyJava", javaStringOrNull(strOr(field, "labelKey", "")));

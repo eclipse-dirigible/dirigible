@@ -24,8 +24,22 @@ import java.time.Instant;
  * @param previousTenantId the tenant the session had selected before, or null when this is the
  *        first selection of the session - a switch between two tenants is told apart from a sign-in
  *        by it
+ * @param name the name claim of the identity token, or null when the token carries none
  */
-public record TenantEnteredEvent(String tenantId, String principal, String email, Instant at, String previousTenantId) {
+public record TenantEnteredEvent(String tenantId, String principal, String email, Instant at, String previousTenantId, String name) {
+
+    /**
+     * A selection whose identity token carries no name claim.
+     *
+     * @param tenantId the tenant entered
+     * @param principal the principal name
+     * @param email the email claim of the identity token, or null
+     * @param at when
+     * @param previousTenantId the tenant the session had selected before, or null
+     */
+    public TenantEnteredEvent(String tenantId, String principal, String email, Instant at, String previousTenantId) {
+        this(tenantId, principal, email, at, previousTenantId, null);
+    }
 
     /**
      * A first selection of the session.
@@ -36,7 +50,7 @@ public record TenantEnteredEvent(String tenantId, String principal, String email
      * @param at when
      */
     public TenantEnteredEvent(String tenantId, String principal, String email, Instant at) {
-        this(tenantId, principal, email, at, null);
+        this(tenantId, principal, email, at, null, null);
     }
 
     /**

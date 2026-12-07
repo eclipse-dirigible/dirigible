@@ -153,8 +153,9 @@ class IntentDeleteRetiresProcessIT extends IntegrationTest {
                                                  .when()
                                                  .post(TASKS + "/" + triage)
                                                  .then()
-                                                 .statusCode(404)
-                                                 .body(equalTo("The record this task is about no longer exists")));
+                                                 .statusCode(409)
+                                                 .body("message", equalTo("The record this task is about no longer exists."))
+                                                 .body("messageKey", equalTo("application-core:refusals.bpm.recordGone")));
 
         restAssuredExecutor.execute(() -> {
             assertEquals(List.of(), runningInstancesFor(List.of(ticket)), "the deleted record's process must be cancelled");

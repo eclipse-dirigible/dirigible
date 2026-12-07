@@ -129,6 +129,12 @@ angular.module('page', ['blimpKit', 'platformView', 'platformShortcuts', 'Worksp
 				$scope.fileChanged();
 			}
 		}
+		// `dashboard` is retired (#8916): a report reaches the dashboard only through its widget's section,
+		// and the intent parser refuses the key, so a saved report must not carry it.
+		if (report.hasOwnProperty('dashboard')) {
+			delete report.dashboard;
+			$scope.fileChanged();
+		}
 		// A count tile's column must be a count(*) one - a count(<field>) sums to the number of rows
 		// carrying that field, not to the record count (dirigible #7161). Drop a stored one that is
 		// not, rather than leave the widget naming a column the picker no longer offers.
@@ -158,9 +164,6 @@ angular.module('page', ['blimpKit', 'platformView', 'platformShortcuts', 'Worksp
 					if (response.data === '') $scope.report = {};
 					else $scope.report = migrateReport(response.data);
 					$scope.widgetEnabled = !!$scope.report.widget;
-					// Absent means shown on the dashboard - make it explicit so the checkbox binds
-					// cleanly (before the dirty-tracking snapshot below, so this is not a change).
-					if ($scope.report.dashboard === undefined) $scope.report.dashboard = true;
 					contents = serializeReport();
 					// Round-trip guard: the builder may only own the query when it can actually
 					// reproduce the stored one. Otherwise (intent-generated or hand-tuned SQL)
@@ -1624,13 +1627,40 @@ angular.module('page', ['blimpKit', 'platformView', 'platformShortcuts', 'Worksp
 	// The `widget` block turns the report into a dashboard KPI tile: kind `count` shows the report's
 	// record count (its `countColumn` summed when the report aggregates), `value` one aggregate cell
 	// (a measure column, optionally pinned by `at` equals conditions over grouping columns), `list`
-	// the first rows as a mini table. Consumed at runtime
-	// by the Harmonia shell's reports store; the tile replaces the report's dashboard preview tile.
+	// the first rows as a mini table, `chart` the report's chart. Consumed at runtime by the Harmonia
+	// shell's reports store; a tile is shown only inside its `section`, placed by `order` and `size`.
 
-	$scope.widgetKinds = [
+	const widgetKinds = [
 		{ value: 'count', label: 'Count - the number of records' },
 		{ value: 'value', label: 'Value - one aggregate cell' },
 		{ value: 'list', label: 'List - the first rows' },
+		{ value: 'chart', label: 'Chart - the report\'s chart' },
+	];
+
+	// A chart tile shows the report's chart, so it is offered only for a report that declares one
+	// (kept while the widget already is one, so the select never loses its selection).
+	$scope.widgetKindOptions = () => widgetKinds.filter(k => k.value !== 'chart' || $scope.report.chart
+		|| ($scope.report.widget && $scope.report.widget.kind === 'chart'));
+
+	// A number tile fills its share of the row; only a list or a chart has a size to give.
+	$scope.widgetSizable = () => $scope.report.widget && ($scope.report.widget.kind === 'list' || $scope.report.widget.kind === 'chart');
+
+	$scope.widgetSizeChanged = () => {
+		if (!$scope.report.widget.size) delete $scope.report.widget.size;
+	};
+
+	// The order is an integer; a cleared or non-numeric input leaves no key at all, a fraction is rounded.
+	$scope.widgetOrderChanged = () => {
+		const widget = $scope.report.widget;
+		if (widget.order === null || widget.order === undefined || Number.isNaN(Number(widget.order))) delete widget.order;
+		else widget.order = Math.round(Number(widget.order));
+	};
+
+	$scope.widgetSizes = [
+		{ value: '', label: 'By content' },
+		{ value: 'narrow', label: 'Narrow' },
+		{ value: 'wide', label: 'Wide' },
+		{ value: 'full', label: 'Full row' },
 	];
 
 	$scope.toggleWidget = () => {
@@ -1661,6 +1691,7 @@ angular.module('page', ['blimpKit', 'platformView', 'platformShortcuts', 'Worksp
 			delete widget.pattern;
 		}
 		if (widget.kind !== 'count') delete widget.countColumn;
+		if (!$scope.widgetSizable()) delete widget.size;
 	};
 
 	// The COUNT column a `count` tile sums. An aggregating report yields one row per group, so its

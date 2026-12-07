@@ -240,7 +240,7 @@ document.addEventListener('alpine:init', () => {
         await App.services.api.post(this.base + '/folder', { parentFolder: this.folder.path, name: this.newFolderName.trim() }, { baseUrl: '' });
         this.newFolderOpen = false; this.newFolderName = '';
         await this.refresh();
-      } catch (e) { this.newFolderError = App.services.apiErrors.messageFor(e, T('application-core:shell.documents.error.createFolder', 'Could not create the folder.')); }
+      } catch (e) { this.newFolderError = App.services.apiErrors.refusalMessageFor(e, T('application-core:shell.documents.error.createFolder', 'Could not create the folder.')); }
       finally { this.busy = false; }
     },
 
@@ -253,7 +253,7 @@ document.addEventListener('alpine:init', () => {
         await App.services.api.request('PUT', this.base, { path: this.fullPath(this.renameTarget.name), name: this.renameName.trim() }, { baseUrl: '' });
         this.renameOpen = false; this.renameTarget = null;
         await this.refresh();
-      } catch (e) { this.renameError = App.services.apiErrors.messageFor(e, T('application-core:shell.documents.error.rename', 'Could not rename.')); }
+      } catch (e) { this.renameError = App.services.apiErrors.refusalMessageFor(e, T('application-core:shell.documents.error.rename', 'Could not rename.')); }
       finally { this.busy = false; }
     },
 
@@ -268,7 +268,7 @@ document.addEventListener('alpine:init', () => {
         await App.services.api.request('DELETE', this.base, paths, { baseUrl: '' });
         this.deleteOpen = false; this.deleteTargets = [];
         await this.refresh();
-      } catch (e) { this.error = App.services.apiErrors.messageFor(e, T('application-core:shell.documents.error.delete', 'Could not delete.')); this.deleteOpen = false; }
+      } catch (e) { this.error = App.services.apiErrors.refusalMessageFor(e, T('application-core:shell.documents.error.delete', 'Could not delete.')); this.deleteOpen = false; }
       finally { this.busy = false; }
     },
 
@@ -302,7 +302,7 @@ document.addEventListener('alpine:init', () => {
         this.accessDraft.role = '';
         await this.loadAccess();
         await this.refresh();
-      } catch (e) { this.accessError = App.services.apiErrors.messageFor(e, T('application-core:shell.documents.error.addRule', 'Could not add the rule.')); }
+      } catch (e) { this.accessError = App.services.apiErrors.refusalMessageFor(e, T('application-core:shell.documents.error.addRule', 'Could not add the rule.')); }
       finally { this.busy = false; }
     },
     async removeGrant(grant) {
@@ -311,7 +311,7 @@ document.addEventListener('alpine:init', () => {
         await App.services.api.request('DELETE', this.accessBase, grant, { baseUrl: '' });
         await this.loadAccess();
         await this.refresh();
-      } catch (e) { this.accessError = App.services.apiErrors.messageFor(e, T('application-core:shell.documents.error.removeRule', 'Could not remove the rule.')); }
+      } catch (e) { this.accessError = App.services.apiErrors.refusalMessageFor(e, T('application-core:shell.documents.error.removeRule', 'Could not remove the rule.')); }
       finally { this.busy = false; }
     },
 
@@ -329,10 +329,18 @@ document.addEventListener('alpine:init', () => {
             ? this.base + '/zip?path=' + this.pathParam(this.folder.path)
             : this.base + '?path=' + this.pathParam(this.folder.path);
           const r = await fetch(url, { method: 'POST', body: fd, credentials: 'same-origin', headers: { 'X-Requested-With': 'Fetch' } });
-          if (!r.ok) throw new Error('upload failed: ' + r.status);
+          if (!r.ok) {
+            // a refusal (a name taken, a protected document, a broken archive) is quoted, anything else is not (#8856)
+            const body = await r.json().catch(() => null);
+            throw new App.services.ApiError({ httpStatus: r.status, errorType: App.services.api.typeFromStatus(r.status),
+              errorMessage: App.services.apiErrors.messageOf(body), messageKey: body && body.messageKey, field: body && body.field });
+          }
         }
         await this.refresh();
-      } catch (e) { this.error = T('application-core:shell.documents.error.upload', 'Could not upload the files.'); console.error(e); }
+      } catch (e) {
+        this.error = App.services.apiErrors.refusalMessageFor(e, T('application-core:shell.documents.error.upload', 'Could not upload the files.'));
+        console.error(e);
+      }
       finally { this.busy = false; this.unpackZips = false; }
     },
     onDragOver(e) { e.preventDefault(); this.showDropZone = true; },

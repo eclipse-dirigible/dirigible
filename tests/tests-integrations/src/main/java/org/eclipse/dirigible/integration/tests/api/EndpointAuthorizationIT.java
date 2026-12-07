@@ -142,7 +142,8 @@ class EndpointAuthorizationIT extends IntegrationTest {
 
     /**
      * A task's variables carry its business payload, so reading them is scoped to the caller's own
-     * inbox exactly like acting on the task - a bare task id must not address them.
+     * inbox exactly like acting on the task - a bare task id must not address them. An id the tenant
+     * does not know is a 404 with no sentence (#9058); one addressed to others only is a 403.
      */
     @Test
     void task_variables_are_not_readable_for_a_foreign_task() {
@@ -151,7 +152,7 @@ class EndpointAuthorizationIT extends IntegrationTest {
         restAssuredExecutor.execute(() -> given().when()
                                                  .get("/services/inbox/tasks/1234567890/variables")
                                                  .then()
-                                                 .statusCode(403),
+                                                 .statusCode(404),
                 PLAIN_USER, PASSWORD);
     }
 

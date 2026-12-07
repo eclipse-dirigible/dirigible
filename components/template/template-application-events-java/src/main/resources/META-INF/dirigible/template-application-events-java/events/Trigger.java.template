@@ -4,6 +4,8 @@ import org.eclipse.dirigible.sdk.bpm.Process;
 import org.eclipse.dirigible.sdk.bpm.ProcessStamps;
 import org.eclipse.dirigible.sdk.bpm.ProcessTrigger;
 import org.eclipse.dirigible.sdk.component.Component;
+import org.eclipse.dirigible.sdk.db.ConflictException;
+import org.eclipse.dirigible.sdk.db.RecordRefusals;
 import org.eclipse.dirigible.sdk.log.Logger;
 import org.eclipse.dirigible.sdk.log.Logging;
 import org.eclipse.dirigible.sdk.messaging.ListenerKind;
@@ -128,19 +130,17 @@ public class ${process}Trigger implements MessageHandler, ProcessTrigger {
         }
         String stamped = ProcessStamps.idFor(entity.ProcessIds, "${process}");
         if (stamped != null && Process.isRunning(stamped)) {
-            throw new IllegalStateException("${entity} [" + id + "] still has its ${process} instance [" + stamped
-                    + "] running - cancel it before restarting");
+            throw new ConflictException(RecordRefusals.restartRunning(${refusalCatalogJava}, ${entityLabelJava}, ${processLabelJava}));
         }
         // A flow that ran to its end has already moved the record to the status it ends in (POSTED,
         // CANCELLED, ...). A fresh instance would run every step again over it - a posted entry
         // rejected, a paid run paid twice (#8189). Only a cancelled or lost instance is restarted.
         if (stamped != null && Process.isCompleted(stamped)) {
-            throw new IllegalStateException("${entity} [" + id + "] already completed its ${process} instance [" + stamped
-                    + "] - a restart would run the flow again over the finished record");
+            throw new ConflictException(RecordRefusals.restartCompleted(${refusalCatalogJava}, ${entityLabelJava}, ${processLabelJava}));
         }
 #if(${guardExpression} != "true")
         if (!(${guardExpression})) {
-            throw new IllegalStateException("${entity} [" + id + "] does not meet the condition the ${process} trigger starts on");
+            throw new ConflictException(RecordRefusals.restartConditionNotMet(${refusalCatalogJava}, ${entityLabelJava}, ${processLabelJava}));
         }
 #end
         String processId = startFor(entity);

@@ -47,6 +47,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -56,6 +57,7 @@ import io.restassured.path.json.JsonPath;
 import io.restassured.response.Response;
 
 
+import org.awaitility.Awaitility;
 import org.eclipse.dirigible.components.api.messaging.MessagingFacade;
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
@@ -3311,7 +3313,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         }
         int real = createRecord(registrants, "{\"VatNumber\":\" BG123456789 \"}");
         assertEquals("BG123456789", readRecord(registrants, real).get("VatNumber"));
-        assertConflict(registrants, null, "{\"VatNumber\":\"BG123456789\"}", "A Registrant with this 'VatNumber' already exists");
+        // The installation's default language reads the field by its label (#9162), as a person does.
+        assertConflict(registrants, null, "{\"VatNumber\":\"BG123456789\"}", "A Registrant with this 'Vat Number' already exists");
         restAssuredExecutor.execute(() -> given().contentType("application/json")
                                                  .body("{\"VatNumber\":\"not a vat\"}")
                                                  .when()
@@ -4311,7 +4314,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         String claimsByUnitRepository = contentOf("gen/claimsbyunit/data/reports/ClaimsByUnitRepository.java");
         assertTrue(claimsByUnitRepository.contains("parameter(\"language\", \"VARCHAR\", language())"),
                 "the report repository must bind the language parameter its query uses");
-        assertTrue(claimsByUnitRepository.contains("User.getLanguage()"),
+        assertTrue(claimsByUnitRepository.contains("User.findLanguage()"),
                 "the report's language must come from the caller's Accept-Language, like every entity read");
         // Authored parameters: declared on the .report with the value they bind when the request
         // carries none, bound by the repository, and exposed as query parameters by the controller.
@@ -4603,27 +4606,28 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         }
         // One overdraw check per capacity-bearing roll-up (#7448): PledgePayment draws on its pledge's
         // total AND on its fund's budget, and the repository that used to carry a single guard - the
-        // first declaration to win - must now carry both, on the create and on the update path alike.
+        // first declaration to win - must now carry both, on the create and on the update path alike, and
+        // for the row a delete or a move takes out of its parent (#8965).
         String pledgePaymentRepository = contentOf("gen/emission/data/pledge/PledgePaymentRepository.java");
         assertTrue(pledgePaymentRepository.contains("PledgeEntity guardParent = new PledgeRepository().findById(entity.Pledge)"),
                 "the pledge capacity must be guarded: " + pledgePaymentRepository);
         assertTrue(pledgePaymentRepository.contains("PledgeFundEntity guardParent = new PledgeFundRepository().findById(entity.Fund)"),
                 "the fund capacity must be guarded alongside it - not dropped: " + pledgePaymentRepository);
-        assertEquals(2, countOf(pledgePaymentRepository, "throw org.eclipse.dirigible.sdk.db.RecordRefusals.capacityExceeded("),
-                "the pledge guard runs on create and on update: " + pledgePaymentRepository);
-        assertEquals(2,
+        assertEquals(3, countOf(pledgePaymentRepository, "throw org.eclipse.dirigible.sdk.db.RecordRefusals.capacityExceeded("),
+                "the pledge guard runs on create, on update and on a removal: " + pledgePaymentRepository);
+        assertEquals(3,
                 countOf(pledgePaymentRepository, ".checks.PledgePayment_rollupGuard_Fund_Budget\", \"This fund has only {remaining}"),
                 "so does the fund guard, refusing in the authored words (#7542) as a catalog entry (#8775): " + pledgePaymentRepository);
         // WHICH rows the fund's capacity counts (#7542): the filter narrows the re-sum, and the row being
         // written is tested the same way - a row the filter excludes changes no sum, so cancelling an
         // allocation is never refused by the ceiling the cancellation frees. The fit guard (#8096) projects
         // the fund's total over the same rows, so the filter appears once more per path for it.
-        assertEquals(2,
+        assertEquals(3,
                 countOf(pledgePaymentRepository, "guardRow : findAll(Criteria.create().eq(\"Fund\", entity.Fund).ne(\"Status\", 2))"),
                 "the fund re-sum must count only the rows the roll-up counts: " + pledgePaymentRepository);
         assertEquals(2, countOf(pledgePaymentRepository, "fitRow : findAll(Criteria.create().eq(\"Fund\", entity.Fund).ne(\"Status\", 2))"),
                 "the fund total's fit must be projected over the rows the roll-up counts (#8096): " + pledgePaymentRepository);
-        assertEquals(4, countOf(pledgePaymentRepository, "!(entity.Status != null && entity.Status.longValue() == 2L)"),
+        assertEquals(5, countOf(pledgePaymentRepository, "!(entity.Status != null && entity.Status.longValue() == 2L)"),
                 "a cancelled allocation must not be guarded at all - capacity and fit alike: " + pledgePaymentRepository);
         // ...and the asynchronous recompute reads the SAME clauses, which is what keeps the stored
         // balance and the enforced ceiling from disagreeing.
@@ -5540,7 +5544,78 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertTrue(partnerList.contains("exportRowsCsv(this.items"), "the partner list must export the own rows as CSV");
         String partnerListView = contentOf("gen/emission/views/partner/PartnerTicket-list.html");
         assertTrue(partnerListView.contains("defaults.export") && partnerListView.contains("printList()"),
-                "the partner list toolbar must carry the Export and Print actions");
+                "the partner list must carry the Export and Print actions");
+        // #7390: the partner list takes the personal list's shape - one action row led by the page's
+        // title (the Partner shell shows no breadcrumb), Export / Print under More actions, and the
+        // failed and empty loads as info pages.
+        assertTrue(partnerListView.contains("<h1 ") && partnerListView.contains(".defaults.myEntity', 'My {{name}}'"),
+                "the partner list leads its action row with its own title");
+        assertFalse(partnerListView.contains("<div x-h-toolbar"), "the partner list's actions are one row, not a toolbar");
+        assertTrue(
+                partnerListView.contains("defaults.moreActions")
+                        && partnerListView.contains("x-h-menu-item :aria-disabled=\"items.length === 0\" @click=\"exportCsv()\""),
+                "the partner list keeps Export and Print under More actions");
+        assertTrue(
+                partnerListView.contains("x-h-info-page") && partnerListView.contains("@click=\"load()\"")
+                        && partnerListView.contains("defaults.retry"),
+                "the partner list reports a failed load as the info page with Retry");
+        assertTrue(
+                partnerListView.contains("messages.noDataYet") && partnerListView.contains("messages.getStarted")
+                        && partnerListView.contains("defaults.newEntity"),
+                "the partner list's empty state invites the partner to create the first record");
+        // #7390: the partner record pages follow the personal ones - a row opens the record in Preview,
+        // whose one filled button is Edit, and an edit ends in the record's preview. The partner surface
+        // carries no contributed record actions, so Delete is all its overflow menu holds.
+        assertTrue(
+                spaIndex.contains(
+                        "x-route=\"/partner/PartnerTicket/:id/preview\" x-template.target.app=\"./views/partner/PartnerTicket-form.html\""),
+                "a partner record must be routed in preview");
+        assertTrue(partnerList.contains("'/preview'); },"), "a partner list row must open its record in preview");
+        String partnerRecord = contentOf("gen/emission/views/partner/PartnerTicket-form.html");
+        assertTrue(partnerRecord.contains("<template x-if=\"isPreview\">") && partnerRecord.contains("<template x-if=\"!isPreview\">"),
+                "the partner form must print values in preview and offer controls while editing");
+        assertTrue(partnerRecord.contains("primaryAction === 'edit'") && partnerRecord.contains("@click=\"save()\""),
+                "a writable partner form must lead preview with Edit and the editable modes with Save");
+        assertTrue(partnerRecord.contains("headerTitle()") && partnerRecord.contains("isPreview &amp;&amp; menuHasDelete"),
+                "the partner form must carry the record header and Delete under More actions");
+        assertFalse(partnerRecord.contains("runRecordAction"), "the partner form offers no contributed record actions");
+        String partnerRecordScript = contentOf("gen/emission/js/components/pages/partner/PartnerTicketPartnerFormPage.js");
+        assertTrue(partnerRecordScript.contains("routePath.endsWith('/preview') ? 'preview' : 'edit'"),
+                "the partner form must take its mode from the route");
+        assertTrue(partnerRecordScript.contains("this.mode === 'edit' ? this.navigate(this.previewRoute()) : this.leavePage()"),
+                "the partner form must return an edit to the record's preview");
+        assertFalse(partnerRecordScript.contains("customActions"), "the partner form asks for no contributed record actions");
+        // A child panel's rows are added, edited and deleted where they are listed, on the record's preview
+        // (editing the record opens its own fields alone): Add and each row's Delete show there when the
+        // record may change, and add/edit open the child-row dialog built from the child's detail
+        // registration instead of the child's own page.
+        assertTrue(
+                partnerRecord.contains("x-show=\"childEditable(child)\" @click=\"addChild(child)\"")
+                        && partnerRecord.contains("data-row-control @click=\"deleteChildRow(child, row)\"")
+                        && partnerRecord.contains("@click=\"childRowClicked($event, child, row)\""),
+                "the partner form's child panel must offer Add and a row Delete, and edit a row on click");
+        assertTrue(partnerRecord.contains(":data-open=\"childDialog\"") && partnerRecord.contains("@click=\"saveChildRow()\""),
+                "the partner form must add and edit a child row in a dialog");
+        assertTrue(
+                partnerRecordScript.contains("App.detailsFor('PartnerTicket')")
+                        && partnerRecordScript.contains("return this.isPreview && this.canEdit && !child.readOnly;"),
+                "the child-row dialog must read the child's registration and take writes on the preview of a record that may change");
+        // A row's trash button asks first: the delete runs only from the confirmation dialog.
+        assertTrue(partnerRecord.contains(":data-open=\"childDeleteOpen\"") && partnerRecord.contains("@click=\"confirmChildDelete()\""),
+                "the partner form must confirm a child row's delete");
+        // A column without a pattern binds null: Alpine writes undefined as pattern="", which matches only
+        // an
+        // empty value, so every typed one read as invalid.
+        assertTrue(partnerRecord.contains(":pattern=\"col.pattern || null\"") && !partnerRecord.contains(":pattern=\"col.pattern\""),
+                "the child-row dialog must not render an empty pattern");
+        assertTrue(partnerRecordScript.contains("rowLabel: 'Partner Ticket Stamp'"),
+                "the confirmation must name the child row by its singular label");
+        // A system-written partner entity is read here, never edited: its record page emits no write.
+        String stampRecord = contentOf("gen/emission/views/partner/PartnerTicketStamp-form.html");
+        assertTrue(
+                !stampRecord.contains("goEdit()") && !stampRecord.contains("@click=\"save()\"")
+                        && !stampRecord.contains("deleteOpen = true"),
+                "a system-written partner record must offer no Edit, Save or Delete");
 
         // collection-driven generation: the job creates the parent AND its per-working-day children.
         String job = contentOf("gen/events/emission/MonthlyClaimsJob.java");
@@ -5666,7 +5741,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertTrue(claimPowerForm.contains("x-h-checkbox"), "a boolean must render a checkbox on the power form");
         String claimPersonalForm = contentOf("gen/emission/views/my/Claim-form.html");
         assertTrue(claimPersonalForm.contains("x-h-checkbox"), "a boolean must render a checkbox on the personal form, not a text input");
-        assertFalse(claimPersonalForm.contains("<input x-h-input type=\"text\" x-model=\"form.Urgent\""),
+        assertFalse(claimPersonalForm.contains("x-h-input type=\"text\" x-model=\"form.Urgent\""),
                 "the boolean must not fall through to the personal form's text-input branch");
         for (String form : new String[] {claimPowerForm, claimPersonalForm}) {
             assertTrue(form.matches("(?s).*<div class=\"hbox items-center gap-3\">\\s*<span x-h-checkbox>.*"),
@@ -5970,6 +6045,17 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                    .toList();
         assertTrue(rawMessagePages.isEmpty(),
                 "every generated page must route a failure through apiErrors, never print e.message: " + rawMessagePages);
+        // #9182: the browser's own autofill list (the names and VAT numbers typed into earlier
+        // records) has no place under a business field, so every input a person types into is
+        // emitted with autocomplete="off" - on every generated page, not only the forms.
+        List<String> autofillInputs = emittedPages.stream()
+                                                  .filter(page -> page.endsWith(".html"))
+                                                  .flatMap(page -> HarmoniaAutofillIT.inputsOpenToAutofill(page, contentOf(page))
+                                                                                     .stream())
+                                                  .toList();
+        assertTrue(autofillInputs.isEmpty(), "every generated text input must carry autocomplete=\"off\" (#9182): " + autofillInputs);
+        assertTrue(contentOf("gen/emission/views/Claim/Claim-form.html").contains("<input autocomplete=\"off\" x-h-input type=\"text\""),
+                "the power form's text inputs must be emitted with the browser's autofill off (#9182)");
         assertTrue(myList.contains(".messages.error.loadList', 'Could not load the list.')"),
                 "a failed personal list load must show the refusal text or the neutral fallback, never e.message (#7263)");
         assertTrue(partnerList.contains(".messages.error.loadList', 'Could not load the list.')"),
@@ -6533,8 +6619,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 "a prompted create-from must accept the declared inputs in the posted body");
         assertTrue(promptedGenerate.contains("FieldRefusals.required(REFUSAL_CATALOG, \"Amount\""),
                 "a missing required prompt input must answer 400, naming the input, before anything is written");
-        assertTrue(promptedGenerate.contains("new java.math.BigDecimal(String.valueOf(raw))"),
-                "a decimal prompt input must convert to the generated entity's BigDecimal field");
+        assertTrue(promptedGenerate.contains("FieldValues.read(raw, java.math.BigDecimal.class, \"Amount\")"),
+                "a decimal prompt input must convert to the generated entity's BigDecimal field, refusing another type (#9009)");
         String promptedDescriptor = contentOf("add-voucher-line-generate-action.json");
         assertTrue(promptedDescriptor.contains("\"prompt\"") && promptedDescriptor.contains("\"promptEntity\": \"VoucherLine\""),
                 "the action descriptor must carry the prompt and the target entity for the dialog's metadata lookup");
@@ -9496,9 +9582,12 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .body("Note", hasItem("from the file"))
                                                  .body("Note", hasItem("from the file too")),
                 120);
-        // Every read file leaves the drop folder, so the next tick cannot ingest it again.
-        assertTrue(Files.exists(dropFolder.resolve("processed/signals.json")),
-                "an ingested file must be moved out of the drop folder, into processed/");
+        // Every read file leaves the drop folder, so the next tick cannot ingest it again. The handler
+        // moves it right after its rows commit, so the rows can be visible a moment before the move.
+        Awaitility.await()
+                  .atMost(30, TimeUnit.SECONDS)
+                  .untilAsserted(() -> assertTrue(Files.exists(dropFolder.resolve("processed/signals.json")),
+                          "an ingested file must be moved out of the drop folder, into processed/"));
 
         assertArrivalMappingRuntime(signalApi);
     }

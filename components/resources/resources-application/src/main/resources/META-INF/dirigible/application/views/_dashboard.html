@@ -3,18 +3,20 @@
   SPDX-License-Identifier: EPL-2.0
 
   Shared application-shell dashboard (the shell's counterpart of the generated app's dashboard, #7412):
-  report-attached KPI widgets aggregated from every published app, plus a preview tile per non-widget
-  report. Rendered into #app within the shell's x-data="app" scope, so it reads `navigate` and the
-  `reports` store directly. Two card shapes, both composed from the card's own slots: a NUMBER tile
-  (description = label, title = value, action = the icon in an avatar, footer = hint) and, for
-  everything that carries content of its own - a top-N table, an embedded report preview - the
-  table-card shape (title over its description, a border-b header, flush content; both the title -
+  the widgets declared by the reports of every published app, in sections (#8916). A widget without a
+  `section` is not shown, and sections of the same name from different apps are one tab; with one
+  section there is no tab bar, with none an empty-state line. Only the active tab renders its tiles,
+  so the other tabs cost no request and no frame. Rendered into #app within the shell's x-data="app"
+  scope, so it reads `navigate` and the `reports` store directly. Two card shapes, both composed from
+  the card's own slots: a NUMBER tile (description = label, title = value, action = the icon in an
+  avatar, footer = hint) and, for everything that carries content of its own - a top-N table, a chart -
+  the table-card shape (title over its description, a border-b header, flush content; both the title -
   a button inside it - and a "View all" button open the report). The blocks carry no headings or page
-  title: every tile names itself and the shell's breadcrumb names the page. The page is two 12-column
+  title: every tile names itself and the shell's breadcrumb names the page. A tab holds two 12-column
   grids (at lg; one column below), laid out as the generated app's dashboard is, by application-core's
   DashboardLayout: the number tiles in rows of up to four that fill the row evenly, then ONE grid of
-  content tiles (top-N lists, report previews) where each tile is wide (8) or narrow (4) by what it
-  shows, packed into full rows - a chart beside a chart, a table beside a table.
+  content tiles (top-N lists, charts) where each tile is wide (8), narrow (4) or full (12) by its
+  `size` or what it shows, packed into full rows - a chart beside a chart, a table beside a table.
 -->
 <div class="vbox size-full overflow-auto">
   <div class="vbox gap-4 p-4">
@@ -22,8 +24,34 @@
     <div x-show="!loading && groups.length === 0 && $store.reports.items.length === 0" x-cloak x-h-text.muted
          x-text="T('application-core:shell.apps.empty', 'No applications published yet.')"></div>
 
-    <!-- Key Indicators: report-attached KPI widgets (reports[].widget) aggregated from every published
-         app. Clicking a number tile opens the full report. Values come from the shared reports store. -->
+    <div x-show="!loading && $store.reports.loaded && dashSections().length === 0 && (groups.length > 0 || $store.reports.items.length > 0)" x-cloak x-h-text.muted
+         x-text="T('application-core:shell.dashboard.empty', 'Nothing to show yet - a widget appears here once it names a section.')"></div>
+
+    <!-- One tab per section, only when there is more than one. The panel below is the active section's
+         tiles; each tab names it through aria-controls, and it names the active tab. -->
+    <template x-if="dashSections().length > 1">
+      <div x-h-tabs data-orientation="horizontal">
+        <div x-h-tab-bar data-floating="true">
+          <div x-h-tab-list :aria-label="T('application-core:shell.dashboard.sections', 'Dashboard sections')">
+            <template x-for="(s, i) in dashSections()" :key="s.name">
+              <div x-h-tab-item>
+                <button :id="'dashboard-tab-' + i" x-h-tab aria-controls="dashboard-panel"
+                        :aria-selected="dashActive() !== null && dashActive().name === s.name"
+                        @click="dashSelectSection(s.name)" x-text="s.name"></button>
+              </div>
+            </template>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <div id="dashboard-panel" class="vbox gap-4" x-show="dashActive() !== null" x-cloak
+         :role="dashSections().length > 1 ? 'tabpanel' : null"
+         :aria-labelledby="dashSections().length > 1 ? 'dashboard-tab-' + dashSections().findIndex(s => s.name === dashActive().name) : null">
+
+    <!-- Key Indicators: report-attached number widgets (reports[].widget, kind count / value) of the
+         active section. Clicking a number tile opens the full report. Values come from the shared
+         reports store. -->
     <section class="vbox" x-show="summaryKpis().length > 0" x-cloak>
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-12">
         <template x-for="(r, i) in summaryKpis()" :key="r.url">
@@ -56,7 +84,7 @@
       </div>
     </section>
 
-    <!-- Content tiles: the top-N tables and the report previews in one grid, each cell spanning what
+    <!-- Content tiles: the top-N tables and the charts in one grid, each cell spanning what
          dashContentTiles packed it to. Each cell is the grid item; its card fills it (h-full), so the
          tiles of a row are equally tall. -->
     <section class="vbox" x-show="dashContentTiles().length > 0" x-cloak>
@@ -65,7 +93,9 @@
           <div :class="p.span" x-data="{ get r() { return p.tile.item } }">
 
             <!-- Top-N list: a table edge to edge (x-h-card-content.flush is a directive modifier, not a
-                 class). Column alignment and number formatting come from the .report's own column metadata. -->
+                 class). Column alignment and number formatting come from the .report's own column metadata. A
+                 text column is cut with an ellipsis before the tile scrolls, the whole value in the cell's
+                 title; numbers and dates are never cut (#9184, the reports store's widget* helpers). -->
             <template x-if="p.tile.type === 'list'">
               <div x-h-card class="h-full overflow-hidden">
                 <div x-h-card-header class="border-b">
@@ -80,13 +110,20 @@
                 <div x-h-card-content.flush>
                   <template x-if="!$store.reports.widgetState(r).loaded"><div class="p-4"><div x-h-skeleton class="h-9 w-full"></div></div></template>
                   <div x-show="$store.reports.widgetState(r).error" x-h-text.muted class="p-4">—</div>
-                  <div x-show="$store.reports.widgetState(r).loaded && !$store.reports.widgetState(r).error" x-h-table-container>
+                  <div x-show="$store.reports.widgetState(r).loaded && !$store.reports.widgetState(r).error && $store.reports.widgetRows(r).length === 0" x-h-info-page>
+                    <div x-h-info-page-header>
+                      <div x-h-info-page-media.icon><svg role="presentation" x-h-lucide data-lucide="inbox"></svg></div>
+                      <div x-h-info-page-title x-text="T('application-core:shell.report.noData', 'No data')"></div>
+                      <div x-h-info-page-description x-text="T('application-core:shell.report.noRows', 'The {{name}} report returned no rows.', { name: $store.reports.tileWidgetLabel(r) })"></div>
+                    </div>
+                  </div>
+                  <div x-show="$store.reports.widgetState(r).loaded && !$store.reports.widgetState(r).error && $store.reports.widgetRows(r).length > 0" x-h-table-container>
                     <table x-h-table>
                       <caption class="sr-only" x-text="$store.reports.tileWidgetLabel(r)"></caption>
                       <thead x-h-table-header>
                         <tr x-h-table-row>
                           <template x-for="c in $store.reports.widgetColumns(r)" :key="c.alias">
-                            <th x-h-table-head scope="col" :class="$store.reports.widgetAlignClass(c)" x-text="$store.reports.widgetColumnLabel(r, c)"></th>
+                            <th x-h-table-head scope="col" :class="$store.reports.widgetAlignClass(c)" :style="$store.reports.widgetHeadStyle(r, c, $store.reports.widgetRows(r))" x-text="$store.reports.widgetColumnLabel(r, c)"></th>
                           </template>
                         </tr>
                       </thead>
@@ -94,7 +131,7 @@
                         <template x-for="(row, i) in $store.reports.widgetRows(r)" :key="i">
                           <tr x-h-table-row data-hoverable="true">
                             <template x-for="c in $store.reports.widgetColumns(r)" :key="c.alias">
-                              <td x-h-table-cell :class="$store.reports.widgetAlignClass(c)" x-text="$store.reports.widgetCellText(r, row, c)"></td>
+                              <td x-h-table-cell :class="$store.reports.widgetCellClass(c)" :style="$store.reports.widgetCellStyle(c)" :title="$store.reports.widgetCellTitle(row, c)" x-text="$store.reports.widgetCellText(r, row, c)"></td>
                             </template>
                           </tr>
                         </template>
@@ -105,40 +142,31 @@
               </div>
             </template>
 
-            <!-- Report preview: a report without a KPI widget, embedded from its own generated page. The
-                 tile takes the shape of what the embedded page renders: a chart report is the padded
-                 borderless card, a rows report the bordered full-bleed table card. -->
-            <template x-if="p.tile.type === 'report'">
-              <div x-h-card class="h-full" :class="r.chart ? '' : 'overflow-hidden'">
-                <div x-h-card-header :class="r.chart ? '' : 'border-b'">
-                  <div x-h-card-title><button type="button" class="cursor-pointer text-left" @click="openReport(r)" x-text="$store.reports.tileLabel(r)"></button></div>
+            <!-- Chart (widget kind chart): the report's chart, embedded from its own generated page so the
+                 query, its parameters and its role gate stay in one place. The padded borderless card;
+                 the frame is taller than a table's because the report page sizes its chart in vh, which
+                 inside an iframe resolves against the FRAME's height. -->
+            <template x-if="p.tile.type === 'chart'">
+              <div x-h-card class="h-full">
+                <div x-h-card-header>
+                  <div x-h-card-title><button type="button" class="cursor-pointer text-left" @click="openReport(r)" x-text="$store.reports.tileWidgetLabel(r)"></button></div>
                   <div x-h-card-description x-show="r.description" x-text="$store.reports.displayDescription(r)"></div>
                   <div x-h-card-action>
                     <button x-h-button data-variant="outline" @click="openReport(r)"
-                            :aria-label="T('application-core:shell.dashboard.viewAllOf', 'Open the {{name}} report', { name: $store.reports.tileLabel(r) })"
+                            :aria-label="T('application-core:shell.dashboard.viewAllOf', 'Open the {{name}} report', { name: $store.reports.tileWidgetLabel(r) })"
                             x-text="T('application-core:shell.dashboard.viewAll', 'View all')"></button>
                   </div>
                 </div>
-                <!-- flush is a directive modifier, not a class, so the two shapes are two elements behind an
-                     x-if. The taller chart frame is not cosmetic: the report page sizes its chart in vh, which
-                     inside an iframe resolves against the FRAME's height. -->
-                <template x-if="r.chart">
-                  <div x-h-card-content>
-                    <iframe :src="r.url + '?preview=1'" :title="T('application-core:shell.dashboard.reportPreview', 'Report preview')" loading="lazy"
-                            style="width:100%; height:18rem; border:0;"></iframe>
-                  </div>
-                </template>
-                <template x-if="!r.chart">
-                  <div x-h-card-content.flush>
-                    <iframe :src="r.url + '?preview=1'" :title="T('application-core:shell.dashboard.reportPreview', 'Report preview')" loading="lazy"
-                            style="width:100%; height:220px; border:0;"></iframe>
-                  </div>
-                </template>
+                <div x-h-card-content>
+                  <iframe :src="r.url + '?preview=1'" :title="$store.reports.tileWidgetLabel(r)" loading="lazy"
+                          style="width:100%; height:18rem; border:0;"></iframe>
+                </div>
               </div>
             </template>
           </div>
         </template>
       </div>
     </section>
+    </div>
   </div>
 </div>

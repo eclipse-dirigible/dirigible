@@ -108,8 +108,7 @@ document.addEventListener('alpine:init', () => {
         'schema:' + schema.name, this.errors,
         () => DatabaseOps.schemaMetadata(this.datasource, schema.name), null);
 
-      const group = (label, kind, items) => ({
-        label,
+      const group = (kind, items) => ({
         kind,
         objects: (items || []).map((item) => ({
           name: item.name,
@@ -122,13 +121,22 @@ document.addEventListener('alpine:init', () => {
       });
 
       schema.groups = [
-        group('Tables', 'TABLE', metadata && metadata.tables),
-        group('Views', 'VIEW', metadata && metadata.views),
-        group('Procedures', 'PROCEDURE', metadata && metadata.procedures)
+        group('TABLE', metadata && metadata.tables),
+        group('VIEW', metadata && metadata.views),
+        group('PROCEDURE', metadata && metadata.procedures)
       ].filter((g) => g.objects.length);
 
       schema.loaded = true;
       schema.loading = false;
+    },
+
+    /** A group's label, translated when the tree renders, so a language switch needs no reload. */
+    groupLabel(group) {
+      switch (group.kind) {
+        case 'TABLE': return T('database:explorer.groups.table', 'Tables');
+        case 'VIEW': return T('database:explorer.groups.view', 'Views');
+        default: return T('database:explorer.groups.procedure', 'Procedures');
+      }
     },
 
     /** Read an object's columns, once. Called when the tree activates the object's row. */
@@ -163,7 +171,8 @@ document.addEventListener('alpine:init', () => {
         this.rows = result.rows || [];
         this.rowColumns = this.rows.length ? Object.keys(this.rows[0]) : [];
       } catch (e) {
-        this.paneError = (e && e.errorMessage) || String(e);
+        this.paneError = DatabaseOps.failureMessage(e,
+          T('database:explorer.contentsFailed', 'The contents could not be loaded.'));
       } finally {
         this.paneLoading = false;
       }
@@ -181,7 +190,8 @@ document.addEventListener('alpine:init', () => {
         const definition = await DatabaseOps.definition(this.datasource, object.schema, object.name);
         this.ddl = typeof definition === 'string' ? definition : JSON.stringify(definition, null, 2);
       } catch (e) {
-        this.paneError = (e && e.errorMessage) || String(e);
+        this.paneError = DatabaseOps.failureMessage(e,
+          T('database:explorer.ddlFailed', 'The DDL could not be loaded.'));
       } finally {
         this.paneLoading = false;
       }

@@ -25,6 +25,7 @@
         "saveLineItem": "Could not save the line item.",
         "deleteLineItem": "Could not delete the line item.",
         "fillMonth": "Could not fill the month.",
+        "pickMonth": "Pick a month to fill.",
         "sendMessage": "Could not send the message.",
         "runReport": "Could not run the report.",
         "exportFailed": "Could not export the data.",
@@ -199,6 +200,7 @@
       "fieldSelection": "The '{label}' selection must be the chosen ids, comma-separated",
       "fieldLeafOnly": "The '{label}' must reference a leaf {target} - the selected one has children",
       "fieldWorkflowOwned": "'{label}' changes through the workflow, not a direct edit",
+      "fieldReferenceMissing": "{label} {id} does not exist",
       "actionStatusNotAllowed": "{action} is allowed only from {allowed} - this {entity} is {status}",
       "actionConditionNotMet": "{action} requires {condition}",
       "actionAlreadyGenerated": "{action} was already generated from this {entity}",
@@ -214,6 +216,9 @@
       "masterImmutable": "The {master} of this {entity} is immutable in its current status - corrections go through the workflow",
       "masterPeriodClosed": "The {period} covering this {master} is closed - book the correction in an open period",
       "recordInFlow": "This {entity} is still in its {process} flow - complete or cancel it before deleting",
+      "restartRunning": "This {entity} is still in its {process} flow - cancel it before restarting",
+      "restartCompleted": "This {entity} has already completed its {process} flow - a restart would run it again over the finished record",
+      "restartConditionNotMet": "This {entity} does not meet the condition the {process} flow starts on",
       "shareNotShareable": "This {entity} cannot be shared in its current state",
       "shareSwitchedOff": "Sharing documents through a link is switched off",
       "shareNoIssuedCopy": "This {entity} has no issued copy yet - a link serves the stored copy, which is minted when the document is issued",
@@ -230,7 +235,17 @@
       "generateNothingToUndo": "{action} has generated no {target} from this {entity} - there is nothing to undo",
       "generateNothingLiveToUndo": "{action} has generated no live {target} from this {entity} - there is nothing to undo",
       "generateAlreadyReversed": "{target} [{id}] is already reversed by [{reversal}] - post that reversal",
-      "generateReversalStatus": "{target} [{id}] is not in a status its reversal accepts ({allowed}) - it is {status}"
+      "generateReversalStatus": "{target} [{id}] is not in a status its reversal accepts ({allowed}) - it is {status}",
+      "captureFileUnreadable": "The uploaded file cannot be read.",
+      "captureNoFile": "The upload holds no file.",
+      "captureMasterRequired": "Choose the record to capture the document under.",
+      "captureValuesMissing": "The document does not give every value a new record needs - the missing ones are flagged.",
+      "captureNotSaved": "The record could not be saved.",
+      "captureLineValueMissing": "A value the line requires was not read.",
+      "captureCodeDiffers": "The document's code says {code}; the code's value was kept.",
+      "capturePrintedDiffers": "The document prints {printed}; the record holds {held}.",
+      "notifyNotRendered": "the document could not be rendered",
+      "notifyNoRecipient": "no recipient on the record"
     }
   }
 }
