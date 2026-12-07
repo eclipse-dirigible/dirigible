@@ -156,6 +156,14 @@ class HarmoniaTextMaxLengthIT extends UserInterfaceIntegrationTest {
         ide.openHomePage();
         browser.openPath(APP + "/Store/create");
         assertEquals("", poll(CODE_VALUE, ""), "the Store form must render");
+        // #9182: once Harmonia has initialised them, the text, date and number inputs all tell the
+        // browser to keep its own autofill list (the values typed into earlier records) away.
+        assertEquals("off|off|off|off",
+                Selenide.executeJavaScript(
+                        """
+                                return ['f_Name', 'f_Code', 'f_Opened', 'f_Capacity'].map(id => document.getElementById(id).getAttribute('autocomplete')).join('|');
+                                """),
+                "every input of the rendered form must carry autocomplete=\"off\"");
         Selenide.$("#f_Code")
                 .sendKeys("A".repeat(40));
         assertEquals("A".repeat(30), Selenide.executeJavaScript(CODE_VALUE), "the input must stop at the column length");
