@@ -47,7 +47,7 @@ class SettingsListScrollIT extends UserInterfaceIntegrationTest {
     /**
      * The pane showing a local setting is looked for among the siblings of the settings iframe: they
      * share the detail content area, which is the panel itself in some shells and a wrapper inside it
-     * (below the compact back toolbar) in the application and partner shells.
+     * (below the compact back toolbar) in the application, partner and admin shells.
      */
     private static final String LAYOUT = "const app = document.getElementById('app');"
             + "const panels = app.querySelectorAll('[x-h-split-panel]');" + "const list = panels[0].querySelector('ul[x-h-list]');"
