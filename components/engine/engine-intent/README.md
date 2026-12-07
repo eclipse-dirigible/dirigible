@@ -212,6 +212,10 @@ zero. Those are **warnings** (#7466):
   about when "Acme Ltd " exists; `{match}` in the message is the existing record's label (its `name`,
   else its id). Ungated it is always a warning; the hard version is `unique:`. With a `status:` gate
   and `among:` it refuses the move into that status instead (#7750) - see below.
+  `except: ['999999999999999']` (#9195) lists the values of the check's one `string`/`text` field
+  that repeat nothing - a placeholder many records share: a record carrying one is skipped like one
+  with the field unset, by the warning and by the gated refusal alike. Quoted text only, compared
+  ignoring case and surrounding spaces; a `duplicate` takes no `when:`.
 - `itemsCompare` - on the document: every item's `field` compared with `op` to the `value` literal.
   `{count}` in the message is the number of lines that break it. Always a warning; the hard version is
   a `compare` on the items entity.

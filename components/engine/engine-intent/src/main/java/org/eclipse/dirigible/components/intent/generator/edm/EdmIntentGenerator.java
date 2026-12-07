@@ -3480,6 +3480,15 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                                                       .filter(field -> isTextType(fieldOf(entity, field)))
                                                       .map(IntentNaming::pascalCase)
                                                       .toList());
+                // The values of the one text field that repeat nothing (#9195): a shared placeholder.
+                if (check.getExcept() != null && !check.getExcept()
+                                                       .isEmpty()) {
+                    checkMap.put("except", check.getExcept()
+                                                .stream()
+                                                .map(value -> String.valueOf(value)
+                                                                    .trim())
+                                                .toList());
+                }
                 // `{match}` in the message names the record collided with: its label, or its id.
                 String label = IntentEntities.labelFieldOf(entity);
                 FieldIntent pk = IntentEntities.primaryKeyOf(entity);

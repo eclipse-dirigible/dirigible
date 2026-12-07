@@ -1540,6 +1540,25 @@ class ModelParameterProcessorTest {
                                    .size());
     }
 
+    /** #9195: a duplicate's excepted values become Java string literal bodies, escaped. */
+    @Test
+    void aDuplicatesExceptedValuesAreEscapedForJava() {
+        Map<String, Object> warning = new LinkedHashMap<>();
+        warning.put("kind", "duplicate");
+        warning.put("severity", "warn");
+        warning.put("code", "Customer.duplicate.0");
+        warning.put("fields", List.of("VatNumber"));
+        warning.put("except", List.of("999999999999999", "n\\a \"none\""));
+        Map<String, Object> entity = entity("Customer", "Customers", property("VatNumber", "VARCHAR"));
+        entity.put("checks", List.of(warning));
+
+        ModelParameterProcessor.process(model(entity), parameters());
+
+        assertEquals(List.of("999999999999999", "n\\\\a \\\"none\\\""), ModelValues.asMaps(entity.get("warningChecks"))
+                                                                                   .get(0)
+                                                                                   .get("exceptJavaLiterals"));
+    }
+
     @Test
     void resolvesTheHopsAConditionalRequirementReadsItsValueThrough() {
         Map<String, Object> hop = new LinkedHashMap<>();

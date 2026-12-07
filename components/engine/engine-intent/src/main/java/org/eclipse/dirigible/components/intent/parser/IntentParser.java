@@ -7864,6 +7864,9 @@ public final class IntentParser {
         if (check.getAmong() != null) {
             issues.add(subject + " carries `among` - only a duplicate check with a `status` gate counts the statuses of other rows");
         }
+        if (check.getExcept() != null) {
+            issues.add(subject + " carries `except` - only a duplicate check leaves values out of its comparison");
+        }
         if ("itemsCompare".equals(kind)) {
             validateItemsCompareCheck(entity, check, entities, subject, issues);
             return;
@@ -8158,6 +8161,61 @@ public final class IntentParser {
         for (String field : check.getFields()) {
             if (field == null || !hasPropertyIgnoreCase(entity, field)) {
                 issues.add(subject + " field [" + field + "] is not a field or to-one relation of [" + entity.getName() + "]");
+            }
+        }
+        if (check.getWhen() != null) {
+            issues.add(subject + " carries `when` - a duplicate check takes no condition; the values it must not ask about are"
+                    + " listed in `except` (except: ['<value>'])");
+        }
+        validateDuplicateExcept(entity, check, subject, issues);
+    }
+
+    /**
+     * {@code except:} on a {@code duplicate} (#9195): the values of its ONE text field that repeat
+     * nothing - a placeholder many records share. Refused on a check over several fields (the list
+     * would not say whose values it holds), on a field that is not text (the values are compared as
+     * text, ignoring case and surrounding spaces), when empty, and for an entry that is not quoted
+     * text: YAML reads a bare {@code 999999999999999} as a number, which no longer is the text typed.
+     */
+    private static void validateDuplicateExcept(EntityIntent entity, CheckIntent check, String subject, List<String> issues) {
+        List<Object> except = check.getExcept();
+        if (except == null) {
+            return;
+        }
+        if (check.getFields()
+                 .size() != 1) {
+            issues.add(subject + " carries `except` over " + check.getFields()
+                                                                  .size()
+                    + " fields - `except` lists the values of the one field a duplicate compares");
+            return;
+        }
+        String name = check.getFields()
+                           .get(0);
+        FieldIntent field = name == null || entity.getFields() == null ? null
+                : entity.getFields()
+                        .stream()
+                        .filter(candidate -> name.equalsIgnoreCase(candidate.getName()))
+                        .findFirst()
+                        .orElse(null);
+        String type = field == null || field.getType() == null ? null
+                : field.getType()
+                       .trim()
+                       .toLowerCase(java.util.Locale.ROOT);
+        if (field != null && !"string".equals(type) && !"text".equals(type)) {
+            issues.add(subject + " carries `except` on [" + name + "], a [" + field.getType()
+                    + "] - `except` lists text values, compared ignoring case and surrounding spaces");
+        } else if (field == null && name != null && hasPropertyIgnoreCase(entity, name)) {
+            issues.add(subject + " carries `except` on the relation [" + name + "] - `except` lists the values of a text field");
+        }
+        if (except.isEmpty()) {
+            issues.add(subject + " has an empty `except` - list the values that repeat nothing, or drop the key");
+        }
+        for (Object value : except) {
+            if (!(value instanceof String text)) {
+                issues.add(subject + " `except` entry [" + value + "] is not text - quote it (except: ['999']), a bare number is"
+                        + " not the text a person types");
+            } else if (text.isBlank()) {
+                issues.add(subject + " has a blank entry in `except` - an unset value already repeats nothing");
             }
         }
     }

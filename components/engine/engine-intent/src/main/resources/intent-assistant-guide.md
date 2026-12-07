@@ -1059,6 +1059,13 @@ a `required` text field is refused when it is blank after that trim - spaces alo
     (statuses by name), `severity: warn` is refused with it (nobody to confirm at a transition), and
     `severity: error` is optional. Declare the ungated warning beside it to ask at drafting time too.
     Two such moves at once take turns on a row lock, so only one passes.
+    **`except:` leaves a shared placeholder out (#9195)** - `{ kind: duplicate, fields: [vatNumber],
+    except: ['999999999999999'], message: "A customer with this VAT number already exists: {match}" }`:
+    a record carrying a listed value repeats nothing, like one with the field unset, so the many
+    records that legitimately share a stand-in are neither asked about nor refused at a gate, while
+    every other value still is. Only on a check over ONE string/text field; each entry is QUOTED text
+    (a bare number is refused), compared ignoring case and surrounding spaces. A `duplicate` takes no
+    `when:` - it is refused; use `except:`.
   - `{ kind: itemsCompare, field: price, op: gt, value: 0, message: "{count} line(s) at price zero" }`
     on the DOCUMENT (the master): every line's `field` compared with the `value` literal, asked ONCE
     when the document is saved for all the lines that break it - not once per line. `{count}` in the

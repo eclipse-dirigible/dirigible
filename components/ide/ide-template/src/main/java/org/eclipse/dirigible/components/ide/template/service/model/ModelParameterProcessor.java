@@ -765,6 +765,13 @@ final class ModelParameterProcessor {
             check.put("thanJavaExpression", "(" + owner + " == null ? null : org.eclipse.dirigible.sdk.utils.Calc.eval(\""
                     + JavaLiterals.escape(thanFormula) + "\", " + owner + ", " + str(check, "thanScale") + "))");
         }
+        // The values a duplicate leaves out of its comparison (#9195), each ready to stand between
+        // two double quotes.
+        if (check.get("except") instanceof List<?> except && !except.isEmpty()) {
+            check.put("exceptJavaLiterals", except.stream()
+                                                  .map(excepted -> JavaLiterals.escape(String.valueOf(excepted)))
+                                                  .toList());
+        }
         List<Map<String, Object>> when = asMaps(check.get("when"));
         if (!when.isEmpty()) {
             String expression = JavaLiterals.conditionExpression(when);
