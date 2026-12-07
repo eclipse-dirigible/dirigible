@@ -643,6 +643,12 @@ final class ModelTranslations {
         if (customActionLabels != null) {
             catalog.put("actions", new LinkedHashMap<>(customActionLabels));
         }
+        // A create-from dialog's own texts (#9197), nested by action name exactly as its descriptor's
+        // `texts` key reads them: description, submit and help.<Property>.
+        Map<String, Object> customActionTexts = asMap(model.get("customActionTexts"));
+        if (customActionTexts != null) {
+            catalog.put("actionTexts", new LinkedHashMap<>(customActionTexts));
+        }
         Map<String, Object> processTaskLabels = asMap(model.get("processTaskLabels"));
         if (processTaskLabels != null) {
             catalog.put("processes", new LinkedHashMap<>(processTaskLabels));

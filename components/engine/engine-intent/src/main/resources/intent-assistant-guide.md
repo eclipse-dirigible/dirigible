@@ -3612,6 +3612,39 @@ generates:
   and `prompt:` cannot be combined with `event:` - an event-driven create-from runs with nobody there
   to answer the form.
 
+**Say what the button does (`description:`, `submit:`, prompt `help:`, #9197).** A create-from's
+dialog shows the action's label and its inputs, which does not tell the person pressing it what
+happens next - whether anything is sent, what is created. Declare it, with the same keys a `call:`
+action's dialog has:
+
+```yaml
+generates:
+  - name: record-callback
+    from: Ticket
+    to: Callback
+    label: Record Callback
+    description: "Records that {Customer} was called back about ticket {number}. No e-mail is sent."
+    submit: Record                         # the run button; default "Run"
+    map: { Ticket: id }
+    prompt:
+      - { field: outcome, required: true, help: "What the customer said, in a sentence." }
+```
+
+- `description:` is one paragraph under the dialog's title - in the prompt, and in the plain confirm
+  of a create-from WITHOUT a `prompt:`. It may name properties of the record the button is on as
+  `{property}`: a field, a to-one relation (its display text), the `Name` a `label:` generates or a
+  collection path the entity's `list:` shows. An unknown property is refused at parse; so is any
+  placeholder on `scope: page` (no record) or over a cross-model source (`fromUses:`) - a text
+  without placeholders is fine on both.
+- `submit:` is the caption of the dialog's run button, in the prompt and the confirm.
+- `help:` on a `prompt` entry is one line under that input's control. It takes no placeholders.
+- All three are translated like the action's label: the generated catalog carries them under
+  `<model>-model.actionTexts.<name>` (`description`, `submit`, `help.<Property>`), so a translator's
+  `i18n/<locale>/<model>.model.json` translates the dialog; a placeholder stays `{property}` in the
+  translation and may move within the sentence.
+- They are the BUTTON's dialog: refused together with `button: false`. A transition's `prompt:`
+  entry takes no `help:`.
+
 **Record it FROM the document it settles (`link:`, #7748).** When the target is recorded from a
 document and must be linked back to it - a payment recorded from the invoice it pays - `link:` writes
 one row of a composition child of the SOURCE (the allocation) in the SAME unit of work as the target:

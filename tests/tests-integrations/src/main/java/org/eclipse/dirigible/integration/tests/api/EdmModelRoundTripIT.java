@@ -199,7 +199,8 @@ class EdmModelRoundTripIT extends IntegrationTest {
 
     // Every DOCUMENT-level value the .model root can carry, in one model: `description` and `icon`
     // directly, `title` from the humanised name, `languages` (the multilingual switch), `widgets`
-    // (the dashboard tiles), `customActionLabels` (from the transition's button) and
+    // (the dashboard tiles), `customActionLabels` (from the transition's button),
+    // `customActionTexts` (from the create-from's dialog texts) and
     // `processTaskLabels` (from the process and its userTask steps). The two label maps and the
     // status seeds are what make the fixture bigger than it looks - a transition needs a classified
     // status nomenclature to name a from/to.
@@ -224,12 +225,29 @@ class EdmModelRoundTripIT extends IntegrationTest {
                 relations:
                   - { name: Status, kind: manyToOne, to: ClaimStatus, function: EntityStatus, init: DRAFT }
 
+              - name: ClaimNote
+                fields:
+                  - { name: id,    type: integer, primaryKey: true, generated: true }
+                  - { name: claim, type: integer }
+                  - { name: text,  type: string }
+
             transitions:
               - name: VoidClaim
                 forEntity: Claim
                 from: [FILED]
                 setStatus: VOIDED
                 label: Void
+
+            # A create-from whose dialog carries its own texts (#9197): a nested document value.
+            generates:
+              - name: add-note
+                from: Claim
+                to: ClaimNote
+                description: "Adds a note to claim {number}."
+                submit: Add
+                map: { claim: id }
+                prompt:
+                  - { field: text, required: true, help: "One sentence." }
 
             processes:
               - name: ClaimApproval
@@ -436,8 +454,8 @@ class EdmModelRoundTripIT extends IntegrationTest {
         JsonObject modelFromIntent = parseModel(contentOf(META_PROJECT_PATH, "meta.model"));
         JsonObject document = modelFromIntent.getAsJsonObject("model");
         // Fixture precondition: the model must actually carry each of them, or the diff proves nothing.
-        for (String key : new String[] {"title", "description", "icon", "languages", "widgets", "customActionLabels", "processTaskLabels",
-                "reports"}) {
+        for (String key : new String[] {"title", "description", "icon", "languages", "widgets", "customActionLabels", "customActionTexts",
+                "processTaskLabels", "reports"}) {
             assertTrue(document.has(key), "fixture precondition: the generated .model should carry document-level [" + key + "]");
         }
 
