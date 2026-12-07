@@ -58,6 +58,13 @@ class RefusalSourcesTest {
     private static final List<String> STAFF_MODULES =
             List.of("data/data-import", "data/data-export", "data/data-management", "data/data-migrations");
 
+    /**
+     * The staff shell endpoints in a module that also serves others, whose 500s carry the failure's
+     * message: the Monitoring shell's process restart (#9125), beside the generated applications'
+     * controllers in engine-java.
+     */
+    private static final List<String> STAFF_SOURCES = List.of("ProcessTriggerRestartEndpoint.java");
+
     /** Files still answering literals, each with the issue that migrates them. */
     private static final Map<String, String> PENDING = Map.of(
             // the SDK's refusals of a generated application: their message IS the sentence the SDK
@@ -132,7 +139,9 @@ class RefusalSourcesTest {
                     String reason = parts.length > 1 ? parts[1].trim() : "";
                     boolean refusalStatus = parts[0].contains("BAD_REQUEST") || parts[0].contains("CONFLICT");
                     boolean literal = reason.startsWith("\"") || reason.contains("+ \"");
-                    boolean staffFailure = STAFF_MODULES.contains(module) && parts[0].contains("INTERNAL_SERVER_ERROR");
+                    boolean staffFailure = (STAFF_MODULES.contains(module) || STAFF_SOURCES.contains(source.getFileName()
+                                                                                                           .toString()))
+                            && parts[0].contains("INTERNAL_SERVER_ERROR");
                     if (refusalStatus && literal || arguments.contains("getMessage()") && !staffFailure) {
                         problems.add(
                                 root.relativize(source) + ":" + line(content, matcher.start()) + " " + arguments.replaceAll("\\s+", " "));
@@ -142,7 +151,7 @@ class RefusalSourcesTest {
         }
         assertEquals(List.of(), problems,
                 "a refusal a person reads is a Refusal with a catalog key, and an exception's text reaches the body only in a staff"
-                        + " module's 500 (#8856, #9124)");
+                        + " shell's 500 (#8856, #9124, #9125)");
     }
 
     /** Every refusal key the sources name, with the English text the code passes. */
