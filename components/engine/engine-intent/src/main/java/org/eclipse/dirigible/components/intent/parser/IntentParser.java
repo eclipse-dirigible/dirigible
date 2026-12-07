@@ -77,6 +77,7 @@ import org.eclipse.dirigible.components.intent.model.PostingIntent;
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.EscalateIntent;
 import org.eclipse.dirigible.components.intent.model.FieldIntent;
+import org.eclipse.dirigible.components.intent.model.FormActionIntent;
 import org.eclipse.dirigible.components.intent.model.FormIntent;
 import org.eclipse.dirigible.components.intent.model.FormItemsIntent;
 import org.eclipse.dirigible.components.intent.model.GeneratesIntent;
@@ -427,6 +428,7 @@ public final class IntentParser {
         normalizeOrderBy(tree);
         normalizeMeasures(tree);
         normalizeActionPrompts(tree);
+        normalizeFormActions(tree);
         // A key the typed model does not declare is dropped by the Gson mapping without a sound, so it
         // is collected here - on the raw tree, while the author's spelling still exists - and reported
         // together with the structural issues below.
@@ -9034,6 +9036,87 @@ public final class IntentParser {
         }
     }
 
+    /** The keys the object form of a {@code forms[].actions} entry takes (#9196). */
+    private static final Set<String> FORM_ACTION_KEYS = Set.of("name", "label", "help", "when", "primary");
+
+    /**
+     * A form's action may be written as an object - {@code { name, label, help, when, primary }}
+     * (#9196) - where it was a bare name. The object form is reduced to its name on the raw tree, for
+     * the reason {@link #normalizeMeasures} reduces a captioned measure: {@code actions} stays the list
+     * of names every validator and generator reads, and what the object said about the button moves to
+     * the form's {@code actionOptions}. A key the object form does not take and a value of the wrong
+     * shape are refused here, where the typed mapping would drop the one and fail on the other.
+     *
+     * @param tree the SnakeYAML-loaded raw tree
+     */
+    @SuppressWarnings("unchecked")
+    private static void normalizeFormActions(Object tree) {
+        if (!(tree instanceof Map<?, ?> root) || !(root.get("forms") instanceof List<?> forms)) {
+            return;
+        }
+        List<String> issues = new ArrayList<>();
+        for (Object formNode : forms) {
+            if (!(formNode instanceof Map<?, ?> form)) {
+                continue;
+            }
+            String prefix = "form [" + form.get("name") + "] ";
+            if (form.containsKey("actionOptions")) {
+                issues.add(prefix + "declares actionOptions, which is not authored - write an action as"
+                        + " `{ name, label, help, when, primary }` under actions:");
+                continue;
+            }
+            if (!(form.get("actions") instanceof List<?> actions)) {
+                continue;
+            }
+            List<Object> names = new ArrayList<>(actions.size());
+            List<Object> options = new ArrayList<>();
+            for (Object action : actions) {
+                if (!(action instanceof Map<?, ?> declared)) {
+                    names.add(action);
+                    continue;
+                }
+                if (!(declared.get("name") instanceof String name) || name.isBlank()) {
+                    issues.add(prefix + "action " + declared + " needs name: - the action the button completes the task with");
+                    continue;
+                }
+                String subject = prefix + "action [" + name + "]";
+                for (Map.Entry<?, ?> entry : declared.entrySet()) {
+                    String key = String.valueOf(entry.getKey());
+                    Object value = entry.getValue();
+                    if (!FORM_ACTION_KEYS.contains(key)) {
+                        issues.add(subject + " has unknown key [" + key + "]" + UnknownKeyValidator.suggestion(key, FORM_ACTION_KEYS)
+                                + " - the object form takes name:, label:, help:, when: and primary:");
+                    } else if (("label".equals(key) || "help".equals(key)) && (!(value instanceof String text) || text.isBlank())) {
+                        issues.add(subject + " " + key + " must be a non-blank text");
+                    } else if ("primary".equals(key) && !(value instanceof Boolean)) {
+                        issues.add(subject + " primary must be true or false");
+                    } else if ("when".equals(key) && !isConditionShape(value)) {
+                        issues.add(subject + " when must be a condition string or a list of them, e.g. `when: \"Method == 1\"`");
+                    }
+                }
+                names.add(name);
+                options.add(declared);
+            }
+            Map<Object, Object> writable = (Map<Object, Object>) form;
+            writable.put("actions", names);
+            if (!options.isEmpty()) {
+                writable.put("actionOptions", options);
+            }
+        }
+        if (!issues.isEmpty()) {
+            throw new IntentValidationException(issues);
+        }
+    }
+
+    /** Whether a raw {@code when} is a string or a non-empty list of strings. */
+    private static boolean isConditionShape(Object when) {
+        if (when instanceof String) {
+            return true;
+        }
+        return when instanceof List<?> terms && !terms.isEmpty() && terms.stream()
+                                                                         .allMatch(String.class::isInstance);
+    }
+
     /**
      * A field's {@code normalize:} is a list of transforms, and one transform may be written without
      * the list ({@code normalize: upper}, {@code normalize: {strip: " "}}, issue #7726). The scalar
@@ -11947,6 +12030,57 @@ public final class IntentParser {
             validateFormRelationFields(form, bound, byName, issues);
             validateFormEditable(form, bound, taskFormTriggers, issues);
             validateFormItems(form, bound, byName, taskFormTriggers, issues);
+            validateFormActionOptions(form, bound, byName, issues);
+        }
+    }
+
+    /**
+     * What the object form of a form's action declares (#9196). An action written twice would be two
+     * buttons completing the task with one value, so the name the process branches on stays one button.
+     * A {@code when} is held to the {@code forbidWhen} grammar over the form's record - its own field
+     * or to-one relation, or a one-hop {@code relation.field} - because the form evaluates it against
+     * the values it holds: a term it could not read would hide the button for good, or never. A one-hop
+     * term is therefore one of the form's own {@code fields:}, the only hops the form is handed.
+     */
+    private static void validateFormActionOptions(FormIntent form, EntityIntent bound, Map<String, EntityIntent> byName,
+            List<String> issues) {
+        if (form.getActionOptions()
+                .isEmpty()) {
+            return;
+        }
+        String prefix = "form [" + form.getName() + "] action [";
+        Set<String> seen = new HashSet<>();
+        for (String action : form.getActions()) {
+            if (action != null && !seen.add(action)) {
+                issues.add(prefix + action + "] is declared twice - one action is one button");
+            }
+        }
+        for (FormActionIntent option : form.getActionOptions()) {
+            if (option.getWhen() == null) {
+                continue;
+            }
+            String subject = prefix + option.getName() + "]";
+            if ("close".equalsIgnoreCase(option.getName())) {
+                issues.add(subject + " carries a `when` - close only leaves the form, and a form is always left");
+                continue;
+            }
+            if (bound == null) {
+                issues.add(subject + " carries a `when`, which reads the form's record - declare the form's forEntity");
+                continue;
+            }
+            for (String term : CheckSupport.terms(option.getWhen())) {
+                int before = issues.size();
+                validateForbidWhenTerm(bound, byName, term, subject, issues);
+                CheckSupport.Comparison comparison = CheckSupport.parse(term);
+                if (issues.size() == before && comparison != null && comparison.property()
+                                                                               .indexOf('.') > 0
+                        && form.getFields()
+                               .stream()
+                               .noneMatch(comparison.property()::equalsIgnoreCase)) {
+                    issues.add(subject + " when [" + term + "] reads [" + comparison.property()
+                            + "], which the form does not hold - list it in the form's fields:");
+                }
+            }
         }
     }
 
