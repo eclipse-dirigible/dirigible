@@ -729,7 +729,10 @@
       "loadFailed": "Could not load the records.",
       "saveFailed": "Could not save the record.",
       "deleteFailed": "Could not delete the record.",
-      "deleteConfirm": "Delete {{name}} {{id}}?"
+      "deleteConfirm": "Delete {{name}} {{id}}?",
+      "backToList": "Back to the entity list",
+      "selectEntity": "Select an entity",
+      "selectEntityHint": "Choose an entity on the left to see and correct its records."
     },
     "home": {
       "night": "Welcome back",
