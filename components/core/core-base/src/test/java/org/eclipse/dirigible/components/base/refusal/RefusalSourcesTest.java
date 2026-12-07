@@ -49,7 +49,7 @@ class RefusalSourcesTest {
      */
     private static final List<String> MIGRATED_MODULES = List.of("engine/engine-java", "engine/engine-cms", "engine/engine-bpm-flowable",
             "engine/engine-issues", "engine/engine-numbering", "engine/engine-document", "engine/engine-jobs", "engine/engine-native-apps",
-            "data/data-import", "data/data-export", "data/data-management", "data/data-migrations");
+            "data/data-import", "data/data-export", "data/data-management", "data/data-migrations", "core/core-tenants-users");
 
     /**
      * The modules of a staff shell, whose 500s carry the failure's message for the staff to
@@ -62,7 +62,10 @@ class RefusalSourcesTest {
     private static final Map<String, String> PENDING = Map.of(
             // the SDK's refusals of a generated application: their message IS the sentence the SDK
             // resolved from the catalog (#7611, #8775), not a fault's text
-            "ControllerInvoker.java", "SDK refusals");
+            "ControllerInvoker.java", "SDK refusals",
+            // the provisioning system's sync (TenantUserSnapshotEndpoint) - machine-facing, no person
+            // reads its answers; the one refusal an Owner's list can meet there is a Refusal
+            "TenantUserReplicaService.java", "machine-facing sync");
 
     private static final String CATALOG =
             "components/resources/application-core/src/main/resources/META-INF/dirigible/application-core/i18n/";

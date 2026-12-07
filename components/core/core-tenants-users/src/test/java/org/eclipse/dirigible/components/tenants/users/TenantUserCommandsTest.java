@@ -158,7 +158,7 @@ class TenantUserCommandsTest {
                 () -> commands.invite(TENANT, new TenantUserCommands.Invite("ann@example.com", List.of("acme.Invoices.InvoiceReadOnly"))));
         assertEquals("INVALID_ROLE", convention.reason());
         assertTrue(convention.getMessage()
-                             .contains("[Owner, User, Accountant]"),
+                             .contains("Owner, User, Accountant"),
                 convention.getMessage());
         assertReason("INVALID_ROLE", HttpStatus.BAD_REQUEST,
                 () -> commands.invite(TENANT, new TenantUserCommands.Invite("ann@example.com", List.of("ADMINISTRATOR"))));
@@ -359,6 +359,15 @@ class TenantUserCommandsTest {
         assertEquals(status, refusal.status());
         assertTrue(refusal.getMessage() != null && !refusal.getMessage()
                                                            .isBlank());
+        if (status == HttpStatus.BAD_REQUEST || status == HttpStatus.CONFLICT) {
+            assertEquals(status, refusal.refusal()
+                                        .getStatus());
+            assertTrue(refusal.refusal()
+                              .getMessageKey()
+                              .startsWith("application-core:refusals.tenantUsers."),
+                    "a refusal a person reads is a catalog sentence: " + refusal.refusal()
+                                                                                .getMessageKey());
+        }
     }
 
     private static Role role(String name, boolean assignable) {

@@ -17,11 +17,11 @@ import java.util.stream.Collectors;
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.base.http.roles.ApplicationRoles;
 import org.eclipse.dirigible.components.base.http.roles.Roles;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.base.tenant.Tenant;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -94,8 +94,8 @@ class TenantUsersAccess {
     String requireTenant() {
         Tenant tenant = currentTenantOrNull();
         if (tenant == null) {
-            throw new TenantUsersException(HttpStatus.CONFLICT, "DEFAULT_TENANT",
-                    "Users are managed per tenant - select a tenant first; the default tenant has none to manage");
+            throw TenantUsersException.refused("DEFAULT_TENANT",
+                    Refusal.conflict("application-core:refusals.tenantUsers.defaultTenant", "Select a tenant to manage its users."));
         }
         return tenant.getId();
     }

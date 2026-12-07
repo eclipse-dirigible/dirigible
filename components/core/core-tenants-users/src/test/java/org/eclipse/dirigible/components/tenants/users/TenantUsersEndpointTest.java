@@ -37,7 +37,8 @@ class TenantUsersEndpointTest {
         tenants = mock(TenantService.class);
         TenantUserRoles roles = mock(TenantUserRoles.class);
         when(roles.catalog()).thenReturn(List.of(new TenantUserRoles.Offer("Owner", null, null)));
-        endpoint = new TenantUsersEndpoint(access, mock(TenantUserReplicaService.class), mock(TenantUserCommands.class), roles, tenants);
+        endpoint = new TenantUsersEndpoint(access, mock(TenantUserReplicaService.class), mock(TenantUserCommands.class), roles, tenants,
+                mock(TenantUserOutcomes.class));
     }
 
     private void inTenant(String tenantId) {
