@@ -168,7 +168,8 @@ class TenantUserReplicaService {
      * case, and lets every {@link TenantUserForgetParticipant} remove what its module keeps about the
      * person. No tombstone is left, so nothing guards this person's ordering any more: no later
      * snapshot is expected to name them. Finding nothing is success, and the tenant's revision is
-     * untouched.
+     * untouched. Its log line names the tenant and the counts, never the email: the person asked to be
+     * erased, and a log line that kept the address would undo that (#9190).
      *
      * @param tenantId the tenant id
      * @param email the email
@@ -186,8 +187,8 @@ class TenantUserReplicaService {
             long replicaRows = users.deleteByTenantIdAndEmail(tenantId, normalized);
             int platformRows = platformUsers.deleteUsersByTenantIdAndUsernameIgnoreCase(tenantId, normalized);
             forgetParticipants.forEach(participant -> participant.forget(tenantId, normalized));
-            logger.info("Tenant [{}] forgot [{}]: deleted [{}] replica user(s) and [{}] platform user(s)", LogSanitizer.sanitize(tenantId),
-                    LogSanitizer.sanitize(normalized), replicaRows, platformRows);
+            logger.info("Tenant [{}] forgot a person: deleted [{}] replica user(s) and [{}] platform user(s)",
+                    LogSanitizer.sanitize(tenantId), replicaRows, platformRows);
         });
     }
 

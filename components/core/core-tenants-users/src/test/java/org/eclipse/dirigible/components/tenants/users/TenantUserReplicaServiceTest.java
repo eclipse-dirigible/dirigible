@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.tenants.users;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -42,11 +43,17 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.web.server.ResponseStatusException;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 class TenantUserReplicaServiceTest {
 
@@ -413,6 +420,32 @@ class TenantUserReplicaServiceTest {
         // the role rows go through the entity's cascade, which TenantUserSnapshotApiIT asserts on the table
         verify(users).deleteByTenantIdAndEmail(TENANT, "ann@example.com");
         verify(platformUsers).deleteUsersByTenantIdAndUsernameIgnoreCase(TENANT, "ann@example.com");
+    }
+
+    @Test
+    void forgetLogsTheTenantAndTheCountsButNeverTheEmail() {
+        when(users.deleteByTenantIdAndEmail(TENANT, "ann@example.com")).thenReturn(1L);
+        Logger logger = (Logger) LoggerFactory.getLogger(TenantUserReplicaService.class);
+        ListAppender<ILoggingEvent> log = new ListAppender<>();
+        log.start();
+        Level level = logger.getLevel();
+        logger.setLevel(Level.INFO);
+        logger.addAppender(log);
+        try {
+            service.forget(TENANT, " Ann@Example.com ");
+        } finally {
+            logger.detachAppender(log);
+            logger.setLevel(level);
+        }
+
+        List<String> lines = log.list.stream()
+                                     .map(ILoggingEvent::getFormattedMessage)
+                                     .toList();
+        assertEquals(List.of("Tenant [acme] forgot a person: deleted [1] replica user(s) and [0] platform user(s)"), lines);
+        assertFalse(lines.stream()
+                         .anyMatch(line -> line.toLowerCase()
+                                               .contains("ann@example.com")),
+                "a log line of the erasure holds the address");
     }
 
     @Test
