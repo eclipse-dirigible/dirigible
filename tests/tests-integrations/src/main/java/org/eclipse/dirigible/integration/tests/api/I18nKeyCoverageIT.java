@@ -132,6 +132,13 @@ class I18nKeyCoverageIT {
      */
     private static final int MANY_KEYS = 11;
 
+    /** The Builder shell, whose {@code T(key, fallback)} pairs and catalogs must agree (#9152). */
+    private static final List<String> BUILDER_SOURCES =
+            List.of("classpath*:" + DIRIGIBLE + "builder/**/*.html", "classpath*:" + DIRIGIBLE + "builder/**/*.js");
+
+    /** A Builder key, wherever it is written: {@code 'builder:<path>'}. */
+    private static final Pattern BUILDER_KEY = Pattern.compile("['\"]builder:([A-Za-z0-9_.]+)['\"]");
+
     /** The monitoring shell, whose {@code T(key, fallback)} pairs must agree. */
     private static final List<String> MONITORING_SOURCES =
             List.of("classpath*:" + DIRIGIBLE + "monitoring/**/*.html", "classpath*:" + DIRIGIBLE + "monitoring/**/*.js");
@@ -494,9 +501,59 @@ class I18nKeyCoverageIT {
         }
         assertFalse(monitoring.isEmpty(), "the monitoring shell's en-US catalog was not found");
         problems.addAll(fallbackDrift("monitoring:", MONITORING_SOURCES, "monitoring:", monitoring, MANY_KEYS));
+        problems.addAll(fallbackDrift("builder:", BUILDER_SOURCES, "builder:", builderCatalog("en-US"), MANY_KEYS));
         // the form builder's chrome (#8785) - a handful of keys, so a smaller floor
         problems.addAll(fallbackDrift("form:", List.of(FORM_TEMPLATES), "\\$projectName:\\$\\{tprefix\\}\\.", generatedChrome("en-US"), 5));
         assertNoneMissing("keys whose fallback is not their en-US catalog text", problems);
+    }
+
+    /**
+     * Every key the Builder shell asks for literally - its page and, since #9152, its scripts - is in
+     * every language's catalog, and the catalogs carry the same keys. A key built at run time from a
+     * step's or a phase's id ends with a dot here and is left to the browser test.
+     */
+    @Test
+    void everyBuilderKeyIsInEveryCatalog() {
+        Map<String, String> english = builderCatalog("en-US");
+        List<String> problems = new ArrayList<>();
+        Map<String, Set<String>> used = new TreeMap<>();
+        for (String location : BUILDER_SOURCES) {
+            for (Resource resource : resources(location)) {
+                Matcher key = BUILDER_KEY.matcher(read(resource));
+                while (key.find()) {
+                    used.computeIfAbsent(key.group(1), k -> new TreeSet<>())
+                        .add(resource.getFilename());
+                }
+            }
+        }
+        assertTrue(used.size() > MANY_KEYS, "only " + used.size() + " builder keys found - a source pattern stopped matching");
+        for (String locale : languages()) {
+            Map<String, String> catalog = builderCatalog(locale);
+            used.forEach((key, files) -> {
+                if (!key.endsWith(".") && !catalog.containsKey(key)) {
+                    problems.add(locale + ": builder:" + key + "  (used in " + files + ")");
+                }
+            });
+            catalog.keySet()
+                   .stream()
+                   .filter(key -> !english.containsKey(key))
+                   .forEach(key -> problems.add(locale + ": builder:" + key + " is in no en-US catalog"));
+            english.keySet()
+                   .stream()
+                   .filter(key -> !catalog.containsKey(key))
+                   .forEach(key -> problems.add(locale + ": builder:" + key + " missing"));
+        }
+        assertNoneMissing("Builder keys missing from a catalog", problems);
+    }
+
+    /** The Builder shell's namespace of one language. */
+    private static Map<String, String> builderCatalog(String locale) {
+        Map<String, String> catalog = new TreeMap<>();
+        for (Resource resource : resources("classpath*:" + DIRIGIBLE + "builder/i18n/" + locale + "/*.json")) {
+            catalog.putAll(flatten(json(resource)));
+        }
+        assertFalse(catalog.isEmpty(), "the Builder shell's " + locale + " catalog was not found");
+        return catalog;
     }
 
     /**
@@ -545,7 +602,16 @@ class I18nKeyCoverageIT {
         return JS_ESCAPE.matcher(fallback.replace("&amp;", "&"))
                         .replaceAll(escape -> Matcher.quoteReplacement(
                                 escape.group(1) != null ? String.valueOf((char) HexFormat.fromHexDigits(escape.group(1)))
-                                        : escape.group(2)));
+                                        : controlCharacter(escape.group(2))));
+    }
+
+    /** What a single-character escape stands for: a line break or a tab, else the character itself. */
+    private static String controlCharacter(String escaped) {
+        return switch (escaped) {
+            case "n" -> "\n";
+            case "t" -> "\t";
+            default -> escaped;
+        };
     }
 
     /**

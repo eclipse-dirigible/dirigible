@@ -35,15 +35,21 @@ document.addEventListener('alpine:init', () => {
 
     _phaseTimer: null,
 
+    // The English wording of each phase is the fallback of builder.conversation.phases.<key>.
     PHASES: [
-      'Reading your description...',
-      'Shaping the entities...',
-      'Working out the relations...',
-      'Designing the processes...',
-      'Adding the forms and reports...',
-      'Checking it all fits together...',
-      'Almost there...',
+      { key: 'reading', text: 'Reading your description...' },
+      { key: 'entities', text: 'Shaping the entities...' },
+      { key: 'relations', text: 'Working out the relations...' },
+      { key: 'processes', text: 'Designing the processes...' },
+      { key: 'formsReports', text: 'Adding the forms and reports...' },
+      { key: 'checking', text: 'Checking it all fits together...' },
+      { key: 'almost', text: 'Almost there...' },
     ],
+
+    phaseText(index) {
+      const phase = this.PHASES[index];
+      return T('builder:builder.conversation.phases.' + phase.key, phase.text);
+    },
 
     /**
      * Ask - once, on load - whether the assistant is usable, so an unconfigured instance says so
@@ -105,10 +111,10 @@ document.addEventListener('alpine:init', () => {
 
     startPhases() {
       let index = 0;
-      this.phase = this.PHASES[0];
+      this.phase = this.phaseText(0);
       this._phaseTimer = setInterval(() => {
         index = Math.min(index + 1, this.PHASES.length - 1);
-        this.phase = this.PHASES[index];
+        this.phase = this.phaseText(index);
       }, 6000);
     },
 
@@ -152,11 +158,11 @@ document.addEventListener('alpine:init', () => {
           this.turns.pop();
           if (e.status === 412) {
             this.notConfigured = true;
-            this.say('error', 'The AI assistant is not configured on this instance. Set DIRIGIBLE_INTENT_AI_API_KEY and reload.');
+            this.say('error', T('builder:builder.notConfigured', 'The AI assistant is not configured on this instance. Set DIRIGIBLE_INTENT_AI_API_KEY on the server and reload this page.'));
           } else if (e.status === 0) {
-            this.say('error', 'The assistant did not answer in time. Please try again.');
+            this.say('error', T('builder:builder.conversation.failures.timeout', 'The assistant did not answer in time. Please try again.'));
           } else {
-            this.say('error', 'The assistant could not be reached. Please try again.');
+            this.say('error', T('builder:builder.conversation.failures.unreachable', 'The assistant could not be reached. Please try again.'));
           }
           return;
         } finally {
@@ -194,11 +200,16 @@ document.addEventListener('alpine:init', () => {
     reportBoundaries(boundaries) {
       for (const boundary of boundaries || []) {
         if (!boundary || !boundary.requirement) continue;
-        const lines = ['Not expressible in the model: ' + boundary.requirement];
+        // The requirement, the explanation and the extension point are the assistant's words, in the
+        // language the user wrote in - wrapped in a translated frame, never translated themselves.
+        const lines = [T('builder:builder.conversation.boundary.notExpressible', 'Not expressible in the model: {{requirement}}',
+          { requirement: boundary.requirement })];
         if (boundary.explanation) lines.push(boundary.explanation);
         if (boundary.extensionKind && boundary.extensionKind !== 'none') {
-          lines.push('Carried by: ' + boundary.extensionKind
-            + (boundary.suggestedClass ? ' (' + boundary.suggestedClass + ', to be written by hand)' : ''));
+          lines.push(boundary.suggestedClass
+            ? T('builder:builder.conversation.boundary.carriedByClass', 'Carried by: {{kind}} ({{className}}, to be written by hand)',
+              { kind: boundary.extensionKind, className: boundary.suggestedClass })
+            : T('builder:builder.conversation.boundary.carriedBy', 'Carried by: {{kind}}', { kind: boundary.extensionKind }));
         }
         this.say('boundary', lines.join('\n'));
       }
@@ -215,12 +226,13 @@ document.addEventListener('alpine:init', () => {
       if (!entries.length) return;
       const uncovered = entries.filter(c => !c.construct || c.construct.trim().toLowerCase() === 'none');
       for (const miss of uncovered) {
-        this.say('boundary', 'Not carried by the proposal: ' + miss.requirement);
+        this.say('boundary', T('builder:builder.conversation.boundary.notCarried', 'Not carried by the proposal: {{requirement}}',
+          { requirement: miss.requirement }));
       }
       const mapped = entries.filter(c => !uncovered.includes(c));
       if (mapped.length) {
-        this.say('note', 'Requirement coverage:\n'
-          + mapped.map(c => '• ' + c.requirement + ' → ' + c.construct).join('\n'));
+        this.say('note', T('builder:builder.conversation.boundary.coverage', 'Requirement coverage:\n{{list}}',
+          { list: mapped.map(c => '• ' + c.requirement + ' → ' + c.construct).join('\n') }));
       }
     },
 
@@ -242,14 +254,17 @@ document.addEventListener('alpine:init', () => {
         const verdict = await App.services.intentApi.validate(proposedYaml, intent.project || undefined);
         const issues = (verdict && Array.isArray(verdict.issues)) ? verdict.issues : [];
         if (issues.length) {
-          this.say('error', 'That change parses, but generating it would not produce what it says, so it was not applied:\n'
-            + issues.map(i => '• ' + i).join('\n'));
+          // The issues are the intent parser's own messages - shown as they arrive, under a translated heading.
+          this.say('error', T('builder:builder.conversation.refused.generation',
+            'That change parses, but generating it would not produce what it says, so it was not applied:\n{{issues}}',
+            { issues: issues.map(i => '• ' + i).join('\n') }));
           return;
         }
         model = verdict.model;
       } catch (e) {
-        const issues = e.issues && e.issues.length ? e.issues : ['The proposal could not be parsed.'];
-        this.say('error', 'That change does not validate yet, so it was not applied:\n' + issues.map(i => '• ' + i).join('\n'));
+        const issues = e.issues && e.issues.length ? e.issues : [T('builder:builder.conversation.refused.unparsable', 'The proposal could not be parsed.')];
+        this.say('error', T('builder:builder.conversation.refused.invalid', 'That change does not validate yet, so it was not applied:\n{{issues}}',
+          { issues: issues.map(i => '• ' + i).join('\n') }));
         return;
       }
       const saved = await intent.apply(proposedYaml, model);
