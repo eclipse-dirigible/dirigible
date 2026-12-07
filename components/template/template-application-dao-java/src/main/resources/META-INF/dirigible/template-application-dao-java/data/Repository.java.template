@@ -78,6 +78,10 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
     #if($property.dataDefaultValueJavaLiteral || ($property.relationshipInitFlag && $property.targetRepositoryClass))
         #set($haveCreateDefaults = "true")
     #end
+## A date that follows another date plus a number of days until a caller sets it (intent follows:, #9210).
+    #if($property.followsDate)
+        #set($haveFollows = "true")
+    #end
     #if($property.widgetType == "MULTISELECT")
         #set($haveSubsets = "true")
     #end
@@ -121,7 +125,9 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## caller PUTs the fields its form edits, so an omitted one is not a clear. Defaults apply on create
 ## only, so without this the update wrote NULL - and a 500 quoting the statement when the column is also
 ## NOT NULL.
-    #if(!$property.dataPrimaryKey && ($property.dataDefaultValue || $property.relationshipInitFlag) && !$preservedOnUpdate.contains($property))
+## A following date (intent follows:, #9210) is kept the same way: an update that leaves it out keeps the
+## date the row holds - a user's own above all - and the formula fills only a row that holds none.
+    #if(!$property.dataPrimaryKey && ($property.dataDefaultValue || $property.relationshipInitFlag || $property.followsDate) && !$preservedOnUpdate.contains($property))
         #set($ignore = $keptWhenOmitted.add($property))
     #end
 #end
@@ -356,6 +362,14 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
                     .orElse(null);
         }
 #end
+#end
+#end
+## A date that follows another date plus a number of days (intent follows:, #9210) is filled where it
+## arrives empty and its inputs are known - never over a value the caller sent. It runs once the
+## record's defaults and copied values are in place, since the date or the days may be one of them.
+#macro(applyFollows)
+#if($haveFollows)
+        applyFollows(entity);
 #end
 #end
 ## Text input is trimmed on every write, before anything reads it (#7719): leading and trailing
@@ -788,6 +802,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($hasResolveCopies)
         resolveCopies(entity, "onCreate");
 #end
+#applyFollows()
 #if($lifecycleInitialStatus)
         enforceLifecycleStart(entity.${lifecycleStatusProperty});
 #end
@@ -1005,6 +1020,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($hasResolveCopies)
         resolveCopies(entity, "onUpdate");
 #end
+#applyFollows()
 #if($lifecycleEdges)
         enforceLifecycle(entity);
 #end
@@ -2636,7 +2652,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($haveScaledDecimals)
         roundDecimals(submitted);
 #end
-#if($haveCalculatedPropertyOnCreate || $haveCreateDefaults || $hasResolveCopies)
+#if($haveCalculatedPropertyOnCreate || $haveCreateDefaults || $hasResolveCopies || $haveFollows)
         ${name}Entity entity = copyOf(submitted);
 #applyDefaults()
 #if($hasResolveCopies)
@@ -2644,6 +2660,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // required price the lookup fills is not missing.
         resolveCopies(entity, "onCreate");
 #end
+#applyFollows()
 #roundToMinorUnits()
 #foreach ($property in $properties)
 #if($property.isCalculatedProperty && $property.calculatedActionOnCreate)
@@ -2690,6 +2707,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($hasResolveCopies)
         resolveCopies(entity, "onUpdate");
 #end
+#applyFollows()
 #if($preservedOnUpdate.size() > 0)
         ${name}Entity stored = entity.${pkPropertyName} == null ? null : findById(entity.${pkPropertyName});
         if (stored != null) {
@@ -2831,6 +2849,41 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
     }
 #end
+#if($haveFollows)
+
+    /**
+     * Fills the dates of a ${name} that follow another date plus a number of days (intent follows:,
+     * #9210): only a date that arrives empty, and only when the date it follows and the days are both
+     * known - a value the caller sent is never replaced, and a missing input leaves the field as it is.
+     * A related record is loaded once, and only when a date is actually waiting for it.
+     *
+     * @param entity the record about to be written, completed in place
+     */
+    private static void applyFollows(${name}Entity entity) {
+        boolean pending = false;
+#foreach($property in $properties)
+#if($property.followsDate)
+        pending |= entity.${property.name} == null && entity.${property.followsDate} != null;
+#end
+#end
+        if (!pending) {
+            return;
+        }
+#foreach($load in $followsLoads)
+        Object ${load.local}Fk = ${load.sourceExpression};
+        ${load.entityClass} ${load.local} = ${load.local}Fk == null ? null : new ${load.repositoryClass}().findById(${load.local}Fk);
+#end
+#foreach($property in $properties)
+#if($property.followsDate)
+        // ${property.name} = ${property.follows}
+        Object days${property.name} = ${property.followsDaysExpression};
+        if (entity.${property.name} == null && entity.${property.followsDate} != null && days${property.name} instanceof Number number) {
+            entity.${property.name} = entity.${property.followsDate}.plusDays(number.longValue());
+        }
+#end
+#end
+    }
+#end
 #if($haveCalculatedPropertyOnCreate || $haveCreateDefaults || $haveCalculatedPropertyOnUpdate || $preservedOnUpdate.size() > 0 || $keptWhenOmitted.size() > 0 || $hasResolveCopies)
 
     private static ${name}Entity copyOf(${name}Entity source) {
@@ -2849,7 +2902,8 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * field it leaves out is not a clear - and the default applies on create only, so without this the
      * update erased it, or failed on the NOT NULL column with a 500 quoting the statement. The stored row
      * is read only when such a field is actually null, through the base find, so a translated read never
-     * stands in for the stored value.
+     * stands in for the stored value. A following date ({@code follows:}, #9210) is kept the same way,
+     * so the formula fills only a row that holds none.
      *
      * @param entity the record about to be updated, completed in place
      */

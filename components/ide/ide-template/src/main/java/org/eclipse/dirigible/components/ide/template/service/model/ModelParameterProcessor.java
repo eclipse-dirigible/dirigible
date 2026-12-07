@@ -168,6 +168,7 @@ final class ModelParameterProcessor {
         resolveDataOrder(entity);
         resolveOrderBy(entity);
         resolveRoundTo(entity, parameters);
+        resolveFollows(entity, parameters);
 
         for (Map<String, Object> property : asMaps(entity.get("properties"))) {
             processProperty(property, entity, entities, parameters);
@@ -1198,6 +1199,36 @@ final class ModelParameterProcessor {
         entity.put("roundToLoads", loads);
         entity.put("roundToDigits", digits);
         entity.put("haveRoundTo", "true");
+    }
+
+    /**
+     * Resolves the records a following date reads its days from (intent {@code follows:}, issue #9210)
+     * into what the repository renders: the hops to load, as generated classes (a cross-model one in
+     * its owner's generation folder). An entity without the key is left untouched.
+     *
+     * @param entity the entity
+     * @param parameters the generation parameters
+     */
+    private static void resolveFollows(Map<String, Object> entity, Map<String, Object> parameters) {
+        boolean follows = false;
+        for (Map<String, Object> property : asMaps(entity.get("properties"))) {
+            follows |= str(property, "followsDate") != null;
+        }
+        if (!follows) {
+            return;
+        }
+        List<Object> loads = new ArrayList<>();
+        for (Map<String, Object> hop : asMaps(entity.get("followsLoads"))) {
+            String qualified = generatedClass(hop, parameters);
+            Map<String, Object> load = new LinkedHashMap<>();
+            load.put("local", hop.get("local"));
+            load.put("sourceExpression", hop.get("sourceExpression"));
+            load.put("entityClass", qualified + "Entity");
+            load.put("repositoryClass", qualified + "Repository");
+            loads.add(load);
+        }
+        entity.put("followsLoads", loads);
+        entity.put("haveFollows", "true");
     }
 
     /**
@@ -2936,11 +2967,27 @@ final class ModelParameterProcessor {
         for (Map<String, Object> entity : entities) {
             for (Map<String, Object> property : asMaps(entity.get("properties"))) {
                 resolveDependsOn(property, entity, entities);
+                resolveFollowsDays(property, entity);
                 resolveWidgetLiterals(property);
                 if (resolveNormalizeLiterals(property)) {
                     entity.put("hasNormalize", Boolean.TRUE);
                 }
             }
+        }
+    }
+
+    /**
+     * Resolves where the form of a following date (intent {@code follows:}, issue #9210) reads its days
+     * when they are on the record a to-one points at: that relation's lookup URL.
+     *
+     * @param property the property
+     * @param entity the owning entity
+     */
+    private static void resolveFollowsDays(Map<String, Object> property, Map<String, Object> entity) {
+        String relation = str(property, "followsDaysRelation");
+        Map<String, Object> source = relation == null ? null : findProperty(entity, relation);
+        if (source != null && truthy(source, "widgetDropdownControllerUrl")) {
+            property.put("followsDaysControllerUrl", source.get("widgetDropdownControllerUrl"));
         }
     }
 

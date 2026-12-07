@@ -37,6 +37,7 @@ import org.eclipse.dirigible.components.intent.generator.ExportSupport;
 import org.eclipse.dirigible.components.intent.generator.IntentEntities;
 import org.eclipse.dirigible.components.intent.generator.action.ActionPlaceholders;
 import org.eclipse.dirigible.components.intent.generator.FileNameSupport;
+import org.eclipse.dirigible.components.intent.generator.FollowsSupport;
 import org.eclipse.dirigible.components.intent.generator.NotificationSupport;
 import org.eclipse.dirigible.components.intent.generator.NotifySupport;
 import org.eclipse.dirigible.components.intent.generator.PayloadSupport;
@@ -5445,6 +5446,85 @@ public final class IntentParser {
 
     /** The declared entity with that exact name, or {@code null}. */
     /**
+     * A date that follows another date plus a number of days ({@code follows: addDays(Date,
+     * Customer.DueDays)}, #9210): a date field the user may still set, following a date field of the
+     * same entity, the days an integer field of the entity or of one of its to-one relations' targets.
+     * A days field on a cross-model target is not known here and is trusted, as for every other path.
+     */
+    private static void validateFollows(EntityIntent entity, FieldIntent field, java.util.Map<String, EntityIntent> byName, String subject,
+            List<String> issues) {
+        if (!"date".equalsIgnoreCase(field.getType())) {
+            issues.add(subject + " follows applies to a date field - got type [" + field.getType() + "]");
+            return;
+        }
+        String owned = followsOwner(field);
+        if (owned != null) {
+            issues.add(subject + " declares follows but " + owned + " - a following field is one the user may still set");
+            return;
+        }
+        FollowsSupport.Follows follows = FollowsSupport.parse(field.getFollows());
+        if (follows == null) {
+            issues.add(subject + " follows [" + field.getFollows() + "] must be `addDays(<date field>, <days>)` - the days an integer"
+                    + " field of the entity or of one of its to-one relations' targets (e.g. `addDays(Date, Customer.DueDays)`)");
+            return;
+        }
+        FieldIntent date = null;
+        for (FieldIntent candidate : entity.getFields()) {
+            if (follows.date()
+                       .equals(candidate.getName())) {
+                date = candidate;
+            }
+        }
+        if (date == null) {
+            issues.add(subject + " follows date [" + follows.date() + "] is not a field of [" + entity.getName() + "]");
+        } else if (date == field) {
+            issues.add(subject + " follows cannot add days to itself");
+        } else if (!"date".equalsIgnoreCase(date.getType())) {
+            issues.add(subject + " follows date [" + follows.date() + "] must be a date field - got type [" + date.getType() + "]");
+        }
+        ResolvePathSupport.Path days = ResolvePathSupport.walker(entity, byName, java.util.Map.of(), null)
+                                                         .resolve(follows.days());
+        if (!days.resolved()) {
+            issues.add(subject + " follows days " + days.failure());
+        } else if (days.terminalType() != null && !Set.of("integer", "int", "long")
+                                                      .contains(days.terminalType()
+                                                                    .toLowerCase(java.util.Locale.ROOT))) {
+            issues.add(subject + " follows days [" + follows.days() + "] must be an integer field - got "
+                    + (ResolvePathSupport.RELATION_TERMINAL.equals(days.terminalType()) ? "a to-one relation"
+                            : "type [" + days.terminalType() + "]"));
+        }
+    }
+
+    /**
+     * Why the platform, not the user, owns a field's value - or {@code null} when the user may set it.
+     */
+    private static String followsOwner(FieldIntent field) {
+        if (field.isPrimaryKey() || field.isGenerated()) {
+            return "the platform assigns a primary key or a generated field";
+        }
+        if (field.isReadOnly()) {
+            return "a readOnly field is never written by a caller";
+        }
+        if (field.isAggregate()) {
+            return "an aggregate is a derived total";
+        }
+        if (!isBlank(field.getCalculatedOnCreate()) || !isBlank(field.getCalculatedOnUpdate())
+                || !isBlank(field.getCalculatedActionOnCreate()) || !isBlank(field.getCalculatedActionOnUpdate())) {
+            return "a calculated field is computed by its expression or action";
+        }
+        if (field.getDependsOn() != null) {
+            return "a dependsOn field is copied from its relation's record";
+        }
+        if (field.getStampOn() != null) {
+            return "a stampOn: field is stamped on a status move";
+        }
+        if (!isBlank(field.getDefaultValue())) {
+            return "its defaultValue fills it first, so it would never follow";
+        }
+        return null;
+    }
+
+    /**
      * A money field rounded to its currency's minor units ({@code roundTo: Invoice.Currency.rounding},
      * #8307 / #8327): a decimal, not the key, and the path a walk of to-one relations off the record to
      * an integer field. A terminal on a cross-model target is not known here and is trusted, as for
@@ -5668,6 +5748,9 @@ public final class IntentParser {
                 }
                 if (field.getRoundTo() != null) {
                     validateRoundTo(entity, field, byName, "entity [" + name + "] field [" + field.getName() + "]", issues);
+                }
+                if (field.getFollows() != null) {
+                    validateFollows(entity, field, byName, "entity [" + name + "] field [" + field.getName() + "]", issues);
                 }
                 if (field.isFixedWhenReferenced()) {
                     validateFixedField(entity, field, "fixedWhenReferenced", issues);
@@ -7195,6 +7278,9 @@ public final class IntentParser {
         }
         if (field.getDependsOn() != null) {
             issues.add(subject + "a dependsOn field is rewritten by the form whenever its relation is re-picked");
+        }
+        if (field.getFollows() != null) {
+            issues.add(subject + "a follows field is rewritten by the form whenever one of its inputs changes");
         }
         if ("timestamp".equals(type)) {
             issues.add(subject + "a timestamp does not survive the form round trip (the input holds a local time to the minute),"

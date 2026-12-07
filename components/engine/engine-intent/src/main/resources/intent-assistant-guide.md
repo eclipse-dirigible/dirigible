@@ -482,6 +482,18 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   (an identification status beside the overall one), model it as a PLAIN to-one relation without
   `function:`.
 - `precision` / `scale` - override the DECIMAL default (16, 2): `{ name: rate, type: decimal, precision: 18, scale: 6 }`.
+- `follows` (on a `date` field, #9210) - the date follows another date plus a number of days until
+  the user sets one of their own: `follows: "addDays(<date field>, <days>)"`, the days an integer
+  field of the entity (`addDays(sentOn, graceDays)`) or of the record one of its to-one relations
+  points at (`addDays(date, Customer.dueDays)` - a payment term, a delivery lead time). The entity
+  form and the document header recompute it when the date or the relation changes, before save, while
+  the field is empty or still holds the date the form computed; a date the user typed stays. The
+  server fills it only where it arrives empty (a REST create, a `generates:` create-from): a value
+  sent is never replaced, an update that leaves it out keeps the stored date, and a missing input (no
+  customer, no days) leaves it empty. Names are written as declared. Use it instead of
+  `calculatedActionOnCreate` (fills once, never follows a later change of the date) and of
+  `calculatedOnUpdate` (follows, but makes the field read-only); not beside `readOnly`, a `calculated*`
+  key, `dependsOn`, `defaultValue`, `stampOn`, `aggregate` or `fixedAfterCreate`.
 - `roundTo` (on a `decimal` field, #8307 / #8327) - round a money amount to the minor units of the
   currency the record is stated in: a path of to-one relations ending in the currency's integer
   digits column, e.g. `roundTo: Currency.rounding` on a document header, `roundTo:
@@ -6355,6 +6367,7 @@ or a seeded name.
 | relation `whenMasterDeleted` | `cascade` (default - a delete of the master deletes the children it owns), `refuse` (the master's delete is rejected while children exist); composition relations only |
 | relation `fixedAfterCreate` | `true` - a plain `manyToOne`/`oneToOne` (not an `EntityStatus`, not with `calculatedActionOnUpdate`): editable on create, read-only on edit, a changed value in an update answered 409. A `composition: true` relation is fixed this way by default (#8306) |
 | field `fixedAfterCreate` | `true` - a caller-written field (not the key, `generated`, `uuid`, `number:`, `stampOn:`, `readOnly`, derived, `aggregate`, `dependsOn`, a `timestamp`, nor a translatable string of a `multilingual` entity): editable on create, read-only on edit, a changed value in an update answered 409 |
+| field `follows` | `addDays(<date field>, <days>)` on a `date` field the user may set (not `readOnly`, calculated, `dependsOn`, defaulted, stamped, an aggregate or `fixedAfterCreate`): `<date field>` a date field of the same entity, `<days>` an integer field of the entity or `<to-one relation>.<integer field>`. Previewed in the form until the user edits the field; the server fills it only when it arrives empty |
 | field `roundTo` | a path of to-one relations off the record ending in an integer field (`Currency.rounding`, `SalesInvoice.Currency.rounding`; a cross-model relation only as the last hop), on a `decimal` field that is not the key: the value is rounded half up to that many decimals, at most the column's `scale`, the `scale` when the path reaches nothing |
 | field `fixedWhenReferenced` | `true` - a caller-written field (the same refusals as field `fixedAfterCreate`, and not beside it): editable while no record references the row, a changed value in an update answered 409 once one does |
 | relation `fixedWhenReferenced` | `true` - a plain `manyToOne`/`oneToOne` (the same refusals as relation `fixedAfterCreate`, and not beside it): re-pickable while no record references the row, a changed FK in an update answered 409 once one does |
