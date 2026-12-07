@@ -15,7 +15,7 @@ import java.util.Optional;
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
 import org.eclipse.dirigible.components.base.http.roles.ApplicationRoles;
 import org.eclipse.dirigible.components.base.http.roles.Roles.RoleNames;
-import org.eclipse.dirigible.components.base.i18n.RequestLanguage;
+import org.eclipse.dirigible.components.base.i18n.EffectiveLanguage;
 import org.eclipse.dirigible.components.tenants.domain.Tenant;
 import org.eclipse.dirigible.components.tenants.service.TenantService;
 import org.springframework.context.annotation.Conditional;
@@ -139,7 +139,7 @@ class TenantUsersEndpoint extends BaseEndpoint {
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
     @RolesAllowed({ApplicationRoles.OWNER, RoleNames.DEVELOPER, RoleNames.ADMINISTRATOR, RoleNames.OPERATOR})
     ResponseEntity<List<TenantUserView>> list(HttpServletRequest request) {
-        Optional<String> language = RequestLanguage.of(request);
+        Optional<String> language = Optional.of(EffectiveLanguage.current(request));
         return ResponseEntity.ok(replica.list(access.requireTenant(), false)
                                         .stream()
                                         .map(user -> outcomes.translated(user, language))
