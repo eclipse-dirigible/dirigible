@@ -9,6 +9,10 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 #set($preservedOnUpdate = [])
 #set($reportedOnUpdate = [])
 #set($keptWhenOmitted = [])
+## The fields an action derives that a caller may also send (#9079): the request's own value for one is
+## judged by the checks beside the derived one. A readOnly field is not a caller's to send.
+#set($actionDerivedOnCreate = [])
+#set($actionDerivedOnUpdate = [])
 ## The document's status (the `function: EntityStatus` relation, rendered as DOCUMENT_STATUS): the
 ## property every status-gated rule is keyed on, and what checkFor() asks about (#7577).
 #set($entityStatusProperty = "")
@@ -73,6 +77,12 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
     #end
     #if($property.isCalculatedProperty && ($property.calculatedActionOnCreate || $property.calculatedActionOnUpdate))
         #set($haveCalculatedPropertyAction = "true")
+    #end
+    #if(!$property.dataPrimaryKey && !$property.isReadOnlyProperty && $property.isCalculatedProperty && $property.calculatedActionOnCreate)
+        #set($ignore = $actionDerivedOnCreate.add($property))
+    #end
+    #if(!$property.dataPrimaryKey && !$property.isReadOnlyProperty && $property.isCalculatedProperty && $property.calculatedActionOnUpdate)
+        #set($ignore = $actionDerivedOnUpdate.add($property))
     #end
 ## The defaults a create applies (applyDefaults) - the checks' candidate row carries them too (#8910).
     #if($property.dataDefaultValueJavaLiteral || ($property.relationshipInitFlag && $property.targetRepositoryClass))
@@ -2717,6 +2727,86 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         return submitted;
 #end
     }
+#if($actionDerivedOnCreate.size() > 0)
+
+    /**
+     * The row a create's checks judge a second time: the candidate row with the request's OWN value
+     * for every field a calculated action derives (#9079). The checks read the derived value, as the
+     * row will be stored (#8000) - so where an action derives a field whatever the caller sent, a
+     * check on that field never saw the request's value, and a value the check exists to refuse (a
+     * customer that is not the project's, a rate out of its bounds) was replaced without a word: a
+     * 200 storing something other than what was sent. A value the request carries that is not the
+     * derived one is therefore judged as well, in the row it was sent for; an omitted field, and one
+     * that already is the derived value, need no second look.
+     *
+     * @param submitted the record about to be created, as the request sent it
+     * @param checked the candidate row, from calculatedForCreate
+     * @return the candidate row carrying the request's own values, or null when it sent none
+     */
+    public ${name}Entity submittedForCreate(${name}Entity submitted, ${name}Entity checked) {
+        ${name}Entity row = null;
+#foreach($property in $actionDerivedOnCreate)
+        if (isOwnValue(submitted.${property.name}, checked.${property.name})) {
+            row = row == null ? copyOf(checked) : row;
+            row.${property.name} = submitted.${property.name};
+        }
+#end
+        return row;
+    }
+#end
+#if($actionDerivedOnUpdate.size() > 0)
+
+    /**
+     * The row an update's checks judge a second time: the candidate row with the request's OWN value
+     * for every field a calculated action derives (#9079), see submittedForCreate. On an update a value
+     * is the request's own only when it is neither the derived one nor the STORED one: a form sends
+     * the whole row back, so the value of the previous save says nothing about what the caller asked
+     * for, and the derived value alone is judged for it (#8000).
+     *
+     * @param submitted the record about to be updated, carrying its id
+     * @param checked the candidate row, from calculatedForUpdate
+     * @return the candidate row carrying the request's own values, or null when it sent none
+     */
+    public ${name}Entity submittedForUpdate(${name}Entity submitted, ${name}Entity checked) {
+        boolean sentOwn = false;
+#foreach($property in $actionDerivedOnUpdate)
+        sentOwn |= isOwnValue(submitted.${property.name}, checked.${property.name});
+#end
+        if (!sentOwn) {
+            return null;
+        }
+        // Read through the BASE find, as update() reads the stored row: the overlaid read of a
+        // multilingual entity answers a translation, which no payload is compared with.
+        ${name}Entity stored = submitted.${pkPropertyName} == null ? null : super.findById(submitted.${pkPropertyName});
+        ${name}Entity row = null;
+#foreach($property in $actionDerivedOnUpdate)
+        if (isOwnValue(submitted.${property.name}, checked.${property.name})
+                && (stored == null || isOwnValue(submitted.${property.name}, stored.${property.name}))) {
+            row = row == null ? copyOf(checked) : row;
+            row.${property.name} = submitted.${property.name};
+        }
+#end
+        return row;
+    }
+#end
+#if($actionDerivedOnCreate.size() > 0 || $actionDerivedOnUpdate.size() > 0)
+
+    /**
+     * Whether a request carries a value of its own for a field: one that is present and is not the
+     * other. A number is compared by amount, not by representation - {@code 20} and {@code 20.00} are
+     * the same rate, and a JSON round-trip routinely changes the scale.
+     */
+    private static boolean isOwnValue(Object sent, Object other) {
+        if (sent == null || java.util.Objects.deepEquals(sent, other)) {
+            return false;
+        }
+        if (sent instanceof Number sentNumber && other instanceof Number otherNumber) {
+            return new java.math.BigDecimal(String.valueOf(sentNumber))
+                    .compareTo(new java.math.BigDecimal(String.valueOf(otherNumber))) != 0;
+        }
+        return true;
+    }
+#end
 #if($haveText)
 
     /**
