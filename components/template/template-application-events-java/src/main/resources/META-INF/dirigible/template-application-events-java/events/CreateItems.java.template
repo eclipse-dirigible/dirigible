@@ -1,0 +1,75 @@
+package gen.events.${javaGenFolderName};
+
+import org.eclipse.dirigible.components.data.store.java.repository.Criteria;
+
+/**
+ * The lines a plain create of a ${toEntity} copies (intent `createItems:` - issue #9194): a ${toEntity}
+ * created naming a ${fromEntity} through ${viaProperty} gets one ${toItemEntity} per ${fromItemEntity} of
+ * that ${fromEntity}, its cells mapped as a create-from's `items:` maps them. The ${toEntity}'s create
+ * controllers hand their save to {@link #create}, so the New form and a POST over REST copy alike.
+ *
+ * The header and its lines are ONE unit of work: a line the ${toItemEntity} refuses takes the ${toEntity}
+ * back with it, and the refusal names the ${fromItemEntity} it was mapped from. The lines are read before
+ * the header is saved and written through the ${toItemEntity}'s own repository, so its checks, its events
+ * and the header's roll-ups run as for a line typed by hand - and the copied lines stay ordinary lines,
+ * editable while the ${toEntity} is.
+ *
+ * Only the controllers' create copies. A ${toEntity} the application itself creates - a `generates:` run
+ * with its own `items:`, an import - is saved through the repository, and a Duplicate brings the lines of
+ * the record it copies and asks for none, so no document gets its lines twice. A line the caller posts
+ * after the create is one more line beside the copied ones: nothing is replaced, and nothing is copied
+ * a second time.
+ *
+ * Generated from the intent createItems block - do not edit; it is re-generated with the application.
+ * Entity access goes ONLY through the generated repositories (validations / events / numbering).
+ */
+public final class ${className} {
+
+    /** The model catalog a refused line is translated in. */
+    private static final String REFUSAL_CATALOG = ${refusalCatalogJava};
+
+    private ${className}() {}
+
+    /**
+     * Saves the ${toEntity} and copies the lines of the ${fromEntity} it names, in one unit of work. A
+     * ${toEntity} naming none is saved as it always was.
+     *
+     * @param header the ${toEntity} to create, as its controller checked it
+     * @param save the controller's save of it - the ${toEntity}'s repository
+     * @return the saved ${toEntity}
+     */
+    public static gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Entity create(
+            gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Entity header,
+            java.util.function.UnaryOperator<gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Entity> save) {
+        if (header.${viaProperty} == null) {
+            return save.apply(header);
+        }
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> {
+            // Read once, and before the header is saved: nothing the copy reads can refuse the create
+            // after it spent a document number.
+            java.util.List<gen.${fromGenFolder}.data.${fromItemJavaPerspective}.${fromItemEntity}Entity> lines =
+                    new gen.${fromGenFolder}.data.${fromItemJavaPerspective}.${fromItemEntity}Repository()
+                            .findAll(Criteria.create()
+                                             .eq("${srcFkProperty}", header.${viaProperty}));
+            gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Entity saved = save.apply(header);
+            gen.${toGenFolder}.data.${toJavaPerspective}.${toItemEntity}Repository lineRepository =
+                    new gen.${toGenFolder}.data.${toJavaPerspective}.${toItemEntity}Repository();
+            for (gen.${fromGenFolder}.data.${fromItemJavaPerspective}.${fromItemEntity}Entity srcItem : lines) {
+                gen.${toGenFolder}.data.${toJavaPerspective}.${toItemEntity}Entity item =
+                        new gen.${toGenFolder}.data.${toJavaPerspective}.${toItemEntity}Entity();
+#foreach($a in $itemFieldAssignments)
+                item.${a.targetProp} = ${a.expr};
+#end
+                item.${toFkProperty} = saved.${toPk};
+                try {
+                    lineRepository.save(item);
+                } catch (org.eclipse.dirigible.sdk.db.ValidationException ex) {
+                    // Name the SOURCE line the refused one was mapped from, as a create-from does (#7069).
+                    throw org.eclipse.dirigible.sdk.db.GenerateRefusals.fromItem(REFUSAL_CATALOG, ex, ${fromItemEntityLabelJava},
+                            srcItem.${fromItemPk});
+                }
+            }
+            return saved;
+        });
+    }
+}

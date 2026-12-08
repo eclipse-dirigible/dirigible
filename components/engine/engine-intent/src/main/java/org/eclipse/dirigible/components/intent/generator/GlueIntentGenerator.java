@@ -30,6 +30,7 @@ import org.eclipse.dirigible.components.intent.model.EscalateIntent;
 import org.eclipse.dirigible.components.intent.model.FieldIntent;
 import org.eclipse.dirigible.components.intent.model.FormIntent;
 import org.eclipse.dirigible.components.intent.model.GenerateChildIntent;
+import org.eclipse.dirigible.components.intent.model.CreateItemsIntent;
 import org.eclipse.dirigible.components.intent.model.GeneratesIntent;
 import org.eclipse.dirigible.components.intent.model.GeneratesItemsIntent;
 import org.eclipse.dirigible.components.intent.model.ReversalIntent;
@@ -141,6 +142,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         List<Map<String, Object>> settlementListeners = buildSettlementListeners(settlements);
         List<Map<String, Object>> settlementCleanups = buildSettlementCleanups(settlements);
         List<Map<String, Object>> generates = buildGenerates(model, byName, compositionParents, settings, context);
+        List<Map<String, Object>> createItems = buildCreateItems(model, byName, compositionParents, settings, context);
         List<Map<String, Object>> transitions = buildTransitions(model, byName, compositionParents, settings, context);
         List<Map<String, Object>> sends = buildSends(model, byName, compositionParents, settings, context);
         List<Map<String, Object>> postings = buildPostings(model, byName, compositionParents, settings, context);
@@ -162,7 +164,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 && exports.isEmpty() && stepEvents.isEmpty() && rollups.isEmpty() && expansions.isEmpty() && settlements.isEmpty()
                 && generates.isEmpty() && transitions.isEmpty() && printFeeders.isEmpty() && postings.isEmpty() && snapshots.isEmpty()
                 && numbering.isEmpty() && posts.isEmpty() && aggregates.isEmpty() && sends.isEmpty() && resolves.isEmpty()
-                && periodReopenNotices.isEmpty() && members.isEmpty()) {
+                && periodReopenNotices.isEmpty() && members.isEmpty() && createItems.isEmpty()) {
             // No process glue for this intent - any stale .glue is removed by the post-pass scrub.
             return;
         }
@@ -228,6 +230,11 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                                                                   .toList();
         if (!generateLineReleases.isEmpty()) {
             glue.put("generateLineReleases", generateLineReleases);
+        }
+        // The create-time line copies (issue #9194): one create-from descriptor per entity `createItems:`
+        // block. Emitted only when used, so every other intent's descriptor stays byte-identical.
+        if (!createItems.isEmpty()) {
+            glue.put("createItems", createItems);
         }
         glue.put("transitions", transitions);
         // The personal subset (issue #8406), filtered from the same descriptors so the owner's run and
@@ -1315,12 +1322,75 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      */
     private static List<Map<String, Object>> buildGenerates(IntentModel model, Map<String, EntityIntent> byName,
             Map<String, String> compositionParents, IntentSettings settings, IntentGenerationContext context) {
+        return buildGenerates(model.getGenerates(), model, byName, compositionParents, settings, context);
+    }
+
+    /**
+     * One glue entry per entity {@code createItems:} block (issue #9194): the create-from descriptor of
+     * the block ({@link CreateItemsSupport#asGenerates}), built by {@link #buildGenerates} as an
+     * authored create-from's is, plus the header's foreign key naming the source document
+     * ({@code viaProperty}). The {@code CreateItems.java.template} renders the handler the entity's
+     * create controllers hand their save to.
+     */
+    private static List<Map<String, Object>> buildCreateItems(IntentModel model, Map<String, EntityIntent> byName,
+            Map<String, String> compositionParents, IntentSettings settings, IntentGenerationContext context) {
+        List<Map<String, Object>> out =
+                buildGenerates(CreateItemsSupport.declared(model), model, byName, compositionParents, settings, context);
+        for (Map<String, Object> entry : out) {
+            EntityIntent entity = byName.get(String.valueOf(entry.get("toEntity")));
+            requireSourceCollection(entity, entry, model, context);
+            entry.put("viaProperty", IntentNaming.pascalCase(entity.getCreateItems()
+                                                                   .getVia()));
+        }
+        return out;
+    }
+
+    /**
+     * A cross-model source's line entity is known only to its owner's {@code .model}: refused here, by
+     * name, when it does not hold the foreign key to the source document or a mapped property - a local
+     * one the parser already checked.
+     */
+    private static void requireSourceCollection(EntityIntent entity, Map<String, Object> entry, IntentModel model,
+            IntentGenerationContext context) {
+        RelationIntent via = CreateItemsSupport.viaRelation(entity);
+        if (!via.isCrossModel()) {
+            return;
+        }
+        CreateItemsIntent declared = entity.getCreateItems();
+        CrossModelSupport.TargetInfo lines = CrossModelSupport.resolve(context, findUses(model, via.getModel()), declared.getFrom());
+        if (lines == null || lines.propertyNames() == null) {
+            return;
+        }
+        String subject = "entity [" + entity.getName() + "] createItems";
+        String masterKey = String.valueOf(entry.get("srcFkProperty"));
+        List<String> issues = new ArrayList<>();
+        if (!lines.propertyNames()
+                  .contains(masterKey)) {
+            issues.add(subject + " from [" + declared.getFrom() + "] of model [" + via.getModel() + "] is not a collection of ["
+                    + via.getTo() + "] - it declares no [" + masterKey + "] relation to it");
+        }
+        for (String source : declared.getMap()
+                                     .values()) {
+            if (!lines.propertyNames()
+                      .contains(IntentNaming.pascalCase(source))) {
+                issues.add(subject + " map source [" + source + "] is not a property of [" + declared.getFrom() + "] of model ["
+                        + via.getModel() + "]");
+            }
+        }
+        if (!issues.isEmpty()) {
+            throw new org.eclipse.dirigible.components.intent.parser.IntentValidationException(issues);
+        }
+    }
+
+    private static List<Map<String, Object>> buildGenerates(List<GeneratesIntent> declared, IntentModel model,
+            Map<String, EntityIntent> byName, Map<String, String> compositionParents, IntentSettings settings,
+            IntentGenerationContext context) {
         List<Map<String, Object>> out = new ArrayList<>();
         PermissionSupport.Gates gates = PermissionSupport.gates(model, settings);
         // The same project name the EDM generator prefixes the entities' convention roles with.
         String contextProject = context == null ? null : context.getProjectName();
         String projectName = contextProject != null && !contextProject.isBlank() ? contextProject : model.getName();
-        for (GeneratesIntent g : model.getGenerates()) {
+        for (GeneratesIntent g : declared) {
             if (g.getName() == null || g.getName()
                                         .isBlank()) {
                 continue;
@@ -3498,6 +3568,12 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         }
         String perspective = ownerInfo != null ? ownerInfo.perspectiveName() : entity;
         return owner.resolveProject() + "." + perspective + "." + entity + "FullAccess";
+    }
+
+    /** Test hook: build the {@code createItems} glue collection (issue #9194). */
+    static List<Map<String, Object>> buildCreateItemsForTest(IntentModel model, IntentGenerationContext context) {
+        return buildCreateItems(model, IntentEntities.byName(model), IntentEntities.compositionParents(model), IntentSettings.parse("{}"),
+                context);
     }
 
     /**

@@ -1,4 +1,8 @@
 package gen.${javaGenFolderName}.api.${javaPerspectiveName};
+## A create naming a source document copies its lines in the same unit of work (intent `createItems:`,
+## #9194): the save is handed to the generated handler, which saves the header and then the lines.
+#set($createSave = "repository.save(entity)")
+#if($createItemsHandler)#set($createSave = "gen.events.${javaGenFolderName}.${createItemsHandler}.create(entity, repository::save)")#end
 ## The refusals resolve their sentence and the names they quote from the model's catalog (#8775); a
 ## context rendered without one refuses in the default language, naming the entities by their names.
 #set($catalogJava = "null")
@@ -307,12 +311,12 @@ public class ${name}MyController {
 #end
 #if($hasDuplicateKeys)
         try {
-            return scrub(repository.save(entity));
+            return scrub(${createSave});
         } catch (RuntimeException e) {
             throw repository.duplicateKeyOr(e);
         }
 #else
-        return scrub(repository.save(entity));
+        return scrub(${createSave});
 #end
     }
 
