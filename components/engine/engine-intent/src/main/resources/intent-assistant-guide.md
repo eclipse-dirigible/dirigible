@@ -2827,6 +2827,39 @@ paths / relations.
   time): list `actions: [approve, reject]` only when the `userTask` is immediately followed by a
   `decision` that branches on the chosen `action` (e.g. `if: "action == 'approve'"`). For a task that
   just continues linearly, use a **single action** (e.g. `actions: [issue]`) and no decision.
+- **An action may be written as an object** - `{ name, label, help, when, primary }` - where it is
+  otherwise a bare name; the two forms mix in one list, and `name` is what the process branches on
+  either way. Use it when the form must say more than the humanized name, or offer an action only in
+  some cases:
+  - `label:` - the button's caption (default: the name humanized). `help:` - one line shown above the
+    buttons with the caption, saying what the action does. Both are seeded into the form's catalog
+    (`i18n/en-US/<Form>.form.json`: `t.<caption without spaces>` and `t.<...>_help`), so another
+    language is a catalog entry, never a second action.
+  - `when:` - the condition under which the button (and its help line) is shown: a string or a list
+    (ANDed) in the `forbidWhen` grammar over the form's record - `<field or to-one> ==|!= <literal>`, a
+    to-one compared with a seed name or id, `!= null` / `== null` for "is set", or a one-hop
+    `relation.field` that the form lists in its `fields:`. It is re-evaluated as the user edits an
+    `editable` field, so a method picked on the form changes the buttons at once.
+    **It is what the form shows, not what the task accepts**: the task still takes every action the
+    form declares, so the `decision` after it must route each action for every value of the field - and
+    a rule that must hold is a `checks:` entry.
+  - `primary: true` - this action is the filled primary button, and the other completing actions of
+    the form step back to the outline look (`approve`/`reject` keep theirs). `primary: false` makes one
+    action step back on its own.
+
+  ```yaml
+  forms:
+    - name: SendInvoice
+      forEntity: Invoice
+      fields: [number, Customer, Customer.email, SentMethod]
+      editable: [SentMethod]
+      actions:
+        - { name: send, label: Send by e-mail, when: "SentMethod == EMAIL", primary: true }
+        - { name: markAsSent, label: Mark as sent, help: "The invoice was handed over another way; no e-mail goes out." }
+  ```
+  Refused: a key the object form does not take, a `when` term that is not a field / to-one of
+  `forEntity` (or a hop the form does not list), a `when` on `close` or on a form without `forEntity`,
+  and one action written twice.
 
 ### actions - on-demand action buttons
 

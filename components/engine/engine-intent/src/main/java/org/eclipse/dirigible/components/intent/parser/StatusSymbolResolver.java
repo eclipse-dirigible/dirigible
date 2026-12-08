@@ -112,6 +112,7 @@ final class StatusSymbolResolver {
         resolver.rewriteEntities(root);
         resolver.rewriteTransitions(root);
         resolver.rewriteActions(root);
+        resolver.rewriteFormActions(root);
         resolver.rewriteProcesses(root);
         resolver.rewritePostings(root);
         resolver.rewriteGenerates(root);
@@ -338,6 +339,26 @@ final class StatusSymbolResolver {
             if (action != null) {
                 putResolvedList(action, "fromStatus", statusOf(text(action, "forEntity")),
                         "action [" + text(action, "name") + "] fromStatus");
+            }
+        }
+    }
+
+    /**
+     * The condition a task form's action is offered under (#9196), read off the form's record: its own
+     * property or one hop away, so it takes the forbidWhen resolver, as a share expiry rule does.
+     */
+    private void rewriteFormActions(Map<?, ?> root) {
+        for (Object node : asList(root.get("forms"))) {
+            Map<?, ?> form = asMap(node);
+            String entityName = form == null ? null : text(form, "forEntity");
+            if (entityName == null) {
+                continue;
+            }
+            for (Object optionNode : asList(form.get("actionOptions"))) {
+                Map<?, ?> option = asMap(optionNode);
+                if (option != null && option.get("when") != null) {
+                    rewriteForbidWhen(entityName, option, "form [" + text(form, "name") + "] action [" + text(option, "name") + "] when");
+                }
             }
         }
     }

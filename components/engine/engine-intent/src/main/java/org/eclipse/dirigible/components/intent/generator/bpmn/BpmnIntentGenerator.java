@@ -240,6 +240,12 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
                                                    .filter(group -> !extraRoles.contains(group))
                                                    .toList();
         Map<String, List<String>> completingActionsByForm = completingActionsByForm(model);
+        Map<String, FormIntent> formsByName = new HashMap<>();
+        for (FormIntent form : model.getForms()) {
+            if (form.getName() != null) {
+                formsByName.putIfAbsent(form.getName(), form);
+            }
+        }
         Set<String> seenFiles = new HashSet<>();
         for (ProcessIntent process : model.getProcesses()) {
             if (process.getName() == null || process.getName()
@@ -292,7 +298,7 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
             Map<String, String> writerByTask = stripProcessPrefix(writerByProcessTask, taskPrefix);
             Map<String, String> setterByTask = stripProcessPrefix(setterByProcessTask, taskPrefix);
             TaskAccess access = new TaskAccess(candidateGroupsExtra, extraRoles, userTaskNames(process), documentLabel(process),
-                    documentLabelKey(process, model, context));
+                    documentLabelKey(process, model, context), formsByName);
             reportUnclaimableTasks(context, process, rolesByLowerName, access);
             context.writeModelFile(fileName,
                     render(process, rolesByLowerName, context.getProjectName(), IntentNaming.eventsPackage(context), processResolvers,
@@ -1499,12 +1505,18 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
                 sb.append("        <flowable:property name=\"taskActionLabelKeys\" value=\"")
                   .append(escapeXmlAttribute(String.join(",", actions.stream()
                                                                      .map(action -> FormIntentGenerator.actionButtonLabelKey(projectName,
-                                                                             form, action))
+                                                                             access.forms()
+                                                                                   .get(form),
+                                                                             action))
                                                                      .toList())))
                   .append("\"></flowable:property>\n");
                 sb.append("        <flowable:property name=\"taskActionLabels\" value=\"")
                   .append(escapeXmlAttribute(String.join(",", actions.stream()
-                                                                     .map(FormIntentGenerator::actionButtonLabel)
+                                                                     // The list is comma-separated, so a caption gives up its own.
+                                                                     .map(action -> FormIntentGenerator.actionButtonLabel(access.forms()
+                                                                                                                                .get(form),
+                                                                             action)
+                                                                                                       .replace(",", ""))
                                                                      .toList())))
                   .append("\"></flowable:property>\n");
             }
@@ -1553,9 +1565,11 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
      *        {@code extraRoles: true}
      * @param userTasks the process's user tasks, by name
      * @param document what the refusal calls the trigger record ({@code expense claim})
+     * @param documentKey the catalog key of that name, or {@code null}
+     * @param forms the forms the actions' captions are read from, by name - the first of a name wins
      */
     record TaskAccess(List<String> candidateGroupsExtra, List<String> extraRoles, List<String> userTasks, String document,
-            String documentKey) {
+            String documentKey, Map<String, FormIntent> forms) {
 
         /** The groups appended to the step's own candidate group. */
         List<String> candidateGroupsExtra(StepIntent step) {
