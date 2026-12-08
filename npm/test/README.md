@@ -53,7 +53,9 @@ default, `strict`, `off` - the accessibility flow).
 - **list** — the shell breadcrumb naming the list by its plural label, the declared columns, and
   (when `expectSeedData`) a row. An entity whose manifest carries `list` renders exactly those
   columns, in order, and a field left off it must have no header at all; without `list` the columns
-  are the fields whose `major` is not `false`.
+  are the fields whose `major` is not `false`. A header is matched by its whole text, so a field
+  left off the list whose label is part of a listed column's ("Reason" beside "Correction Reason")
+  reads as absent, and a listed one is not satisfied by a longer header that contains its label.
 - **crud** — UI create → filter → row appears; edit via the row menu → save (a `document` saves in
   place, so the walk leaves through Cancel); delete via the row menu → confirm → gone. A walk
   that fails halfway still removes its test row over REST. An entity without a `route` (a composition

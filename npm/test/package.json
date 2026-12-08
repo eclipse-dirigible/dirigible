@@ -9,6 +9,9 @@
     ".": "./src/index.js",
     "./fixtures": "./src/fixtures.js"
   },
+  "scripts": {
+    "test": "node --test"
+  },
   "files": [
     "src"
   ],
