@@ -181,7 +181,42 @@ document.addEventListener('alpine:init', () => {
         if (v === null || v === undefined || v === '') return null;
         parts.push(encodeURIComponent(c.property) + '=' + encodeURIComponent(String(v)));
       }
+      // A windowed report's tile counts its parameters' defaults (#9080), so the link names them as
+      // the list's date range; a bound left at all time names nothing.
+      const w = drill.window;
+      if (w && w.property) {
+        const from = this.kpiWindowDay(w.fromInitial), to = this.kpiWindowDay(w.toInitial);
+        if (from) parts.push(encodeURIComponent(w.property + '.from') + '=' + encodeURIComponent(from));
+        if (to) parts.push(encodeURIComponent(w.property + '.to') + '=' + encodeURIComponent(to));
+      }
       return drill.route + '?' + parts.join('&');
+    },
+    // A window bound's default as a local day: a literal day as written, else a relative moment (#8506)
+    // as it reads today - CURRENT_DATE or START_OF_YEAR / _QUARTER / _MONTH, then signed periods applied
+    // left to right, each by its years, then months (clamped to the month's last day), then days. The
+    // report page resolves the same grammar the same way.
+    kpiWindowDay(initial) {
+      const text = String(initial || '');
+      if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+      const m = text.match(/^(CURRENT_DATE|START_OF_YEAR|START_OF_QUARTER|START_OF_MONTH)(.*)/);
+      if (!m) return '';
+      const now = new Date();
+      let y = now.getFullYear(), mo = now.getMonth(), d = now.getDate();
+      if (m[1] === 'START_OF_YEAR') { mo = 0; d = 1; }
+      else if (m[1] === 'START_OF_QUARTER') { mo = Math.floor(mo / 3) * 3; d = 1; }
+      else if (m[1] === 'START_OF_MONTH') { d = 1; }
+      const offset = /([+-])P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?/g;
+      let o;
+      while ((o = offset.exec(m[2])) !== null) {
+        const sign = o[1] === '-' ? -1 : 1;
+        const total = y * 12 + mo + sign * (Number(o[2] || 0) * 12 + Number(o[3] || 0));
+        y = Math.floor(total / 12);
+        mo = total - y * 12;
+        d = Math.min(d, new Date(y, mo + 1, 0).getDate());
+        const t = new Date(y, mo, d + sign * (Number(o[4] || 0) * 7 + Number(o[5] || 0)));
+        y = t.getFullYear(); mo = t.getMonth(); d = t.getDate();
+      }
+      return y + '-' + String(mo + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
     },
 
     // Decimals from the column pattern, separators from the instance Number setting (shell format.js).

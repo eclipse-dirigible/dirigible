@@ -4217,8 +4217,8 @@ per-entity record-count tiles. Prefer a handful of business-meaningful widgets: 
 when a section holds more than 8 number tiles or more than 6 large ones.
 
 **A report row opens the records it counts.** Nothing to declare: when a report is a plain count or
-sum over an entity - no `kind:`, no `aging:`, no `filter:`, no `parameters:`, no lifecycle scope in
-force - and every dimension is a column of the entity's list that is a to-one relation (matched by
+sum over an entity - no `kind:`, no `aging:`, no `filter:`, no lifecycle scope in force, and no
+`parameters:` other than a date window (below) - and every dimension is a column of the entity's list that is a to-one relation (matched by
 its label) or an integer, decimal or boolean field, each row of the report page and of its `list`
 widget tile links to the entity's list, filtered to exactly those records:
 
@@ -4233,6 +4233,28 @@ reports:
 
 A date bucket (`month(x)`), a `relation.field` path, a string or date dimension, or a filter the list
 cannot repeat leaves the rows as plain text - never a link to more records than the row counts.
+
+**A windowed report keeps its links, and they carry the window.** A `period:` - or `ge` / `le`
+parameters you declare yourself - over ONE `date` / `timestamp` field of the source that is a column
+of its list still links its rows; the link adds the window to the row's dimensions, so the list opens
+on the records of that period only (its date-range filter, shown as a chip the user can remove):
+
+```yaml
+entities:
+  - name: Ticket
+    list: [subject, priority, status, openedOn]   # openedOn is listed, so the window can be repeated
+reports:
+  - name: TicketsByStatus
+    source: Ticket
+    dimensions: [status]
+    measures: ["count(*)"]
+    period: { target: openedOn }     # "REOPENED | 3" opens the 3 REOPENED tickets of the last 30 days
+```
+
+The report page links with the dates it was read with; a dashboard tile with the window's defaults.
+Any other parameter (an `eq` selector, a `like` search, a numeric bound), a window over a
+`relation.field` path, or over a date that is not in the entity's `list:` leaves the rows as plain
+text: put the date in `list:` to keep the links.
 
 ### widgets - custom dashboard widgets
 

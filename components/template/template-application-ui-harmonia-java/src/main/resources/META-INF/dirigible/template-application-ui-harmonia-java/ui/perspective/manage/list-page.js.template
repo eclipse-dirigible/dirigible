@@ -788,7 +788,9 @@ document.addEventListener('alpine:init', () => {
     // Read once, in init(), before the first load; the URL is not rewritten afterwards. A parameter
     // naming a filter column applies by the column's type: a relation is matched exactly against the
     // loaded lookup texts (one key filters EQ, several IN, none leaves the chip with no rows), a number
-    // takes Number(value), a boolean true/false. Any other type and an unknown name are ignored.
+    // takes Number(value), a boolean true/false. A date column takes the window a report counted in
+    // (#9080) as <Property>.from / <Property>.to, each a YYYY-MM-DD day, either alone for an open
+    // range. Any other type and an unknown name are ignored.
     urlFilterTexts: {},   // relation column -> the label a link named, for a chip holding several keys or none
     urlLookupsLoaded: false,
     async applyUrlFilters() {
@@ -807,7 +809,11 @@ document.addEventListener('alpine:init', () => {
         } catch (e) { /* a malformed escape names nothing */ }
       });
       const wanted = this.filterColumns.filter(c => Object.prototype.hasOwnProperty.call(params, c.name) && (c.type === 'fk' || c.type === 'number' || c.type === 'boolean'));
-      if (!wanted.length) return false;
+      const day = (name) => (Object.prototype.hasOwnProperty.call(params, name) && /^\d{4}-\d{2}-\d{2}$/.test(params[name]) ? params[name] : '');
+      const ranges = this.filterColumns.filter(c => c.type === 'date')
+        .map(c => ({ name: c.name, from: day(c.name + '.from'), to: day(c.name + '.to') }))
+        .filter(r => r.from || r.to);
+      if (!wanted.length && !ranges.length) return false;
       if (wanted.some(c => c.type === 'fk')) {
         await this.loadLookups();
         this.urlLookupsLoaded = true;
@@ -832,6 +838,7 @@ document.addEventListener('alpine:init', () => {
           next[col.name] = raw === 'true';
         }
       }
+      for (const r of ranges) next[r.name] = { from: r.from, to: r.to };
       this.columnFilters = next;
       this.urlFilterTexts = texts;
       return this.hasActiveColumnFilters;

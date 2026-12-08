@@ -743,9 +743,12 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * columns: [{ alias, property, by }] }}, from which a row links to the source's list, filtered by
      * the row's dimension values. Only where that list can repeat exactly what the row counts:
      * <ul>
-     * <li>a plain aggregation - no {@code kind:}, no {@code aging:} - with no {@code filter:}, no
-     * {@code parameters:} and no lifecycle scope in force, since the list cannot repeat a narrowing it
-     * does not know, and a link must never show more rows than the row counts;</li>
+     * <li>a plain aggregation - no {@code kind:}, no {@code aging:} - with no {@code filter:} and no
+     * lifecycle scope in force, since the list cannot repeat a narrowing it does not know, and a link
+     * must never show more rows than the row counts;</li>
+     * <li>whose {@code parameters:} - a {@code period:} is two of them - are nothing but one date
+     * window the list can repeat (#9080, see {@link #drillWindow}); the block then carries it as
+     * {@code window}, and the link names the window's dates beside the row's dimensions;</li>
      * <li>over a same-model source with a browse route of its own (not a composition child, not an
      * extension);</li>
      * <li>with at least one dimension, every one a column of the source's list and either a bare
@@ -762,10 +765,14 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                                                            .isBlank())
                 && !report.isAging() && report.isAggregated();
         boolean narrowed = scoped || report.getNotExists() != null || (report.getFilter() != null && !report.getFilter()
-                                                                                                            .isBlank())
-                || (report.getParameters() != null && !report.getParameters()
-                                                             .isEmpty());
+                                                                                                            .isBlank());
         if (!plain || narrowed || source == null || dimensions.isEmpty() || context == null) {
+            return null;
+        }
+        boolean parameterized = report.getParameters() != null && !report.getParameters()
+                                                                         .isEmpty();
+        Map<String, Object> window = parameterized ? drillWindow(source, report.getParameters()) : null;
+        if (parameterized && window == null) {
             return null;
         }
         String route = EdmIntentGenerator.browseRoute(model, source);
@@ -790,7 +797,76 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         drill.put("app", IntentNaming.appShellUrl(context));
         drill.put("route", route);
         drill.put("columns", columns);
+        if (window != null) {
+            drill.put("window", window);
+        }
         return drill;
+    }
+
+    /** A parameter name a generated page can carry as written - what the query's named marker takes. */
+    private static final Pattern DRILL_PARAMETER_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*+");
+
+    /** A literal day, the one fixed {@code initial} a drill link can repeat. */
+    private static final Pattern ISO_DAY = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
+
+    /**
+     * The date window a drilling report's parameters narrow it to (#9080): {@code { property, from, to,
+     * fromInitial, toInitial }} - the list's date column, the names of the lower ({@code ge}) and upper
+     * ({@code le}) bound parameters, and the {@code initial} each binds when its input is empty (a
+     * relative moment or a literal day; absent for the neutral all-time bound). The source's list
+     * repeats exactly that window with its date-range filter, whose bounds are whole days as the
+     * parameters' are.
+     *
+     * <p>
+     * Only when EVERY parameter is such a bound over one {@code date}/{@code timestamp} field of the
+     * source that is a column of its list, at most one per side. Any other parameter - an {@code eq} or
+     * {@code like}, a {@code relation.field} target, a date the list does not show - is a narrowing the
+     * list cannot repeat.
+     *
+     * @return the window, or {@code null} when the parameters are not one repeatable window
+     */
+    private static Map<String, Object> drillWindow(EntityIntent source, List<ReportParameterIntent> parameters) {
+        String target = null;
+        Map<String, Object> bounds = new LinkedHashMap<>();
+        for (ReportParameterIntent parameter : parameters) {
+            String operation = parameter.getNormalizedOp();
+            String name = parameter.getName() == null ? ""
+                    : parameter.getName()
+                               .trim();
+            String side = "ge".equals(operation) ? "from" : ("le".equals(operation) ? "to" : null);
+            if (side == null || bounds.containsKey(side) || parameter.getNormalizedTarget() == null || !DRILL_PARAMETER_NAME.matcher(name)
+                                                                                                                            .matches()) {
+                return null;
+            }
+            if (target != null && !target.equals(parameter.getNormalizedTarget())) {
+                return null;
+            }
+            target = parameter.getNormalizedTarget();
+            bounds.put(side, name);
+            String initial = parameter.getInitial() == null ? ""
+                    : parameter.getInitial()
+                               .trim();
+            if (ReportMoments.isMoment(initial)) {
+                bounds.put(side + "Initial", ReportMoments.canonical(initial));
+            } else if (ISO_DAY.matcher(initial)
+                              .matches()) {
+                bounds.put(side + "Initial", initial);
+            } else if (!initial.isEmpty()) {
+                return null;
+            }
+        }
+        FieldIntent field = target == null ? null : fieldByName(source, target);
+        String type = field == null || field.getType() == null ? ""
+                : field.getType()
+                       .trim()
+                       .toLowerCase(Locale.ROOT);
+        if (!("date".equals(type) || "timestamp".equals(type)) || !EdmIntentGenerator.isListColumn(source, target)) {
+            return null;
+        }
+        Map<String, Object> window = new LinkedHashMap<>();
+        window.put("property", IntentNaming.pascalCase(target));
+        window.putAll(bounds);
+        return window;
     }
 
     /**
