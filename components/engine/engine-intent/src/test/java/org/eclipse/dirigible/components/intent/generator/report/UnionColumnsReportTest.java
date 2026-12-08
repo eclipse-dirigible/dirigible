@@ -158,7 +158,7 @@ class UnionColumnsReportTest {
         assertAmount("120.00", report.get("Acme EUR"), "Not Yet Due");
         assertAmount("120.00", report.get("Acme EUR"), "Open Amount");
         // The USD invoice less its credit note, 15 days overdue - never added to the EUR figure.
-        assertAmount("40.00", report.get("Acme USD"), "Overdue 0-30");
+        assertAmount("40.00", report.get("Acme USD"), "Overdue 1-30");
         assertAmount("40.00", report.get("Acme USD"), "Open Amount");
     }
 

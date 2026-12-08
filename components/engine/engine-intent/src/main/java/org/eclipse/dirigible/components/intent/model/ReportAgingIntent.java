@@ -22,13 +22,14 @@ import java.util.List;
  * aging:
  *   due: due
  *   amount: "total - paid"
- *   buckets: [30, 60, 90]     # -> Not Yet Due, Overdue 0-30, Overdue 31-60, Overdue 61-90, Overdue 90+
+ *   buckets: [30, 60, 90]     # -> Not Yet Due, Overdue 1-30, Overdue 31-60, Overdue 61-90, Overdue 90+
  * </pre>
  *
  * <p>
  * The buckets add up to the emitted {@code Open Amount} column for every row, so a counterparty's
- * buckets always reconcile with its open balance. A document not yet due on the as-of date has its
- * OWN bucket - it is never counted as {@code 0-30} - and so does a document with no due date, which
+ * buckets always reconcile with its open balance. A document not yet past its due date on the as-of
+ * date has its OWN bucket - and the day it falls due it is not past it either, so the first overdue
+ * bucket starts the day after (dirigible #9108) - and so does a document with no due date, which
  * cannot be past one.
  */
 public class ReportAgingIntent {

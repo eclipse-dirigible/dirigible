@@ -1137,10 +1137,11 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * the {@code :asOf} date, then the {@code Open Amount} they add up to. Every document lands in
      * exactly one bucket, so the buckets of each row reconcile with its open amount:
      * <ul>
-     * <li>{@code Not Yet Due} - due AFTER the as-of date, or with no due date at all (it cannot be past
-     * one). A document due tomorrow is never {@code 0-30} (base-sales-invoices#27).</li>
-     * <li>{@code Overdue a-b} - {@code a} to {@code b} days past due, inclusive; due ON the as-of date
-     * is zero days past due.</li>
+     * <li>{@code Not Yet Due} - due ON or after the as-of date, or with no due date at all (it cannot
+     * be past one). The day a document falls due it is not late yet (dirigible #9108), as in a
+     * {@code due < CURRENT_DATE} overdue list.</li>
+     * <li>{@code Overdue a-b} - {@code a} to {@code b} days past due, inclusive; the first bucket
+     * starts at ONE day, the day after the due date ({@code Overdue 1-30}).</li>
      * <li>{@code Overdue n+} - more than the last threshold.</li>
      * </ul>
      * The day arithmetic is expressed as DATE BOUNDARIES ({@code due >= asOf - INTERVAL 'n' DAY}), like
@@ -1181,9 +1182,9 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         String asOf = "CAST(:" + asOfName + " AS DATE)";
         String dueDate = "TIMESTAMP".equals(due.reportType) ? "CAST(" + due.qualified() + " AS DATE)" : due.qualified();
 
-        addAgingColumn(columns, amountColumn, AGING_NOT_YET_DUE, dueDate + " IS NULL OR " + dueDate + " > " + asOf, open);
-        int previous = -1;
-        String newerBound = dueDate + " <= " + asOf;
+        addAgingColumn(columns, amountColumn, AGING_NOT_YET_DUE, dueDate + " IS NULL OR " + dueDate + " >= " + asOf, open);
+        int previous = 0;
+        String newerBound = dueDate + " < " + asOf;
         for (Integer threshold : aging.getThresholds()) {
             String olderBound = dueDate + " >= " + asOf + " - INTERVAL '" + threshold + "' DAY";
             addAgingColumn(columns, amountColumn, AGING_OVERDUE + " " + (previous + 1) + "-" + threshold, newerBound + " AND " + olderBound,
