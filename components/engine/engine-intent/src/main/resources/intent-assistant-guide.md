@@ -1565,8 +1565,9 @@ entity's own `related:` registers (by `entity`, plus `via` when several), never 
 subject row is the matched related row, else the record: `{field}` placeholders name its own fields (a
 date prints in the instance format; a relation or an unknown name is refused), and `action:` must be an
 action, transition or generates whose `forEntity` is the subject's entity - shown as an outline button
-only while the subject's status guard and roles offer it. Banners render in preview only, in declared
-order, and refresh after every action. UI-only, like `visibleWhen`: a banner decides what the page says,
+only while the subject's status guard and roles offer it. Banners render in declared order and refresh
+after every action: in preview only on a form page, and on the page of a `function: Document` entity
+on the saved document in preview and in edit, where a document offers its actions. UI-only, like `visibleWhen`: a banner decides what the page says,
 never what the server allows.
 
 **Personal surfaces (`identity` / `personal` / `sensitive`):** an entity representing the person
