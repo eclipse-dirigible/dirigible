@@ -588,7 +588,7 @@ class IntentCheckMessageI18nIT extends IntegrationTest {
                                                       .body("warnings[0].messageParams.match", equalTo("Acme"));
         warned(CUSTOMERS, "{\"Name\":\"Acme\"}", "en").body("warnings[0].message", equalTo("A customer named Acme already exists"));
 
-        // An explicit id names the key; {count} lands where the translation put it.
+        // An explicit id names the key and the code (#9126); {count} lands where the translation put it.
         int invoice = create(INVOICES, "{\"Note\":\"October\"}", null, "en");
         create(ITEMS, "{\"Invoice\":" + invoice + ",\"Price\":0}", null, "en");
         create(ITEMS, "{\"Invoice\":" + invoice + ",\"Price\":0}", null, "en");
@@ -600,7 +600,7 @@ class IntentCheckMessageI18nIT extends IntegrationTest {
                                                                           .statusCode(428)),
                 TIMEOUT_SECONDS);
         response.get()
-                .body("warnings[0].code", equalTo("Invoice.itemsCompare.0"))
+                .body("warnings[0].code", equalTo("Invoice_zeroLines"))
                 .body("warnings[0].message", equalTo("Редове с нулева цена: 2"))
                 .body("warnings[0].messageKey", equalTo(CATALOG + "Invoice_zeroLines"))
                 .body("warnings[0].messageParams.count", equalTo(2));

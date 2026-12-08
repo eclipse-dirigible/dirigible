@@ -1029,7 +1029,11 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   controller answers `428 Precondition Required` listing the warnings, the generated UI shows ONE
   confirm dialog with all of them, and the save goes through when the user confirms (a REST client
   repeats the request with the listed codes in the `X-Confirm-Warnings` header). Process steps and
-  jobs are never stopped by a warning. Three shapes:
+  jobs are never stopped by a warning. **A warning's code is `<Entity>_<id>` when its check declares
+  an `id:`** (`Customer_highDiscount`), else its position in the entity's `checks:` list
+  (`<Entity>.<kind>.<index>`, `Customer.compare.1`), which moves when a check is added, removed or
+  reordered - so give a warning an `id:` whenever an API client, a test or an integration confirms
+  it by code. Three shapes:
   - `severity: warn` on an UNGATED row-level check - `compare`, `requiredWhen`, `forbidWhen`,
     `exactlyOne`, `agree`: `{ kind: compare, field: discount, op: le, value: 50, severity: warn,
     message: "A discount above 50%" }`. Refused with a `status:` gate (a transition has nobody to
@@ -1091,7 +1095,7 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   sources of truth. The key is `<Entity>_<kind>_<position>` (`Invoice_itemsCompare_0`), or
   `<Entity>_<id>` when the check declares an `id:` - **give a check an `id:` once its message is
   translated**, so reordering the entity's checks does not orphan the translation: `- { id:
-  zeroLines, kind: itemsCompare, ... }`. A picker rule's message is `<Entity>_<relation>_pickable`,
+  zeroLines, kind: itemsCompare, ... }` (the same `id:` is the code its warning is confirmed by). A picker rule's message is `<Entity>_<relation>_pickable`,
   a `unique:` key's `<Entity>_unique_<constraint>`. The generated code resolves the request
   language's catalog, else the default text; placeholders (`{count}`, `{match}`) are filled in AFTER
   translation, so a translation may move them. A refusal's 400 body and each warning of a 428 carry

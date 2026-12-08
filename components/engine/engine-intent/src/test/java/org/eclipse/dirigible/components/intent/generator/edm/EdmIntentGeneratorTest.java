@@ -2410,6 +2410,103 @@ class EdmIntentGeneratorTest {
     }
 
     /**
+     * #9126: a warning is confirmed by the check's authored {@code id} - {@code <Entity>_<id>}, the
+     * last segment of its catalog key - so adding, removing or reordering the entity's checks leaves
+     * the code a client confirms with untouched. A check without an id keeps its positional code, and
+     * so does one whose id an optional-uses strip pinned to its position.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aWarningWithAnIdIsConfirmedByItsIdWhereverItStands() {
+        String checks = """
+                      - { id: sameName, kind: duplicate, fields: [name], message: "Same name: {match}" }
+                      - { id: highDiscount, kind: compare, field: discount, op: le, value: 50, severity: warn, message: "High" }
+                      - { id: noDiscount, kind: requiredWhen, field: discount, when: "name == 'x'", severity: warn, message: "None" }
+                      - { id: oddName, kind: forbidWhen, when: "name == 'y'", severity: warn, message: "Odd" }
+                      - { id: runningMonth, kind: compare, field: periodEnd, op: lt, value: CURRENT_DATE, status: INVOICED,
+                          severity: warn, message: "Not ended" }
+                      - { id: zeroLines, kind: itemsCompare, field: price, op: gt, value: 0, message: "{count} zero" }
+                      - { kind: compare, field: discount, op: ge, value: 0, severity: warn, message: "Negative" }
+                      - { id: compare_7, kind: compare, field: discount, op: ne, value: 13, severity: warn, message: "Unlucky" }
+                """;
+        Map<String, String> codes = warningCodes(checks);
+        assertEquals("Month_sameName", codes.get("Same name: {match}"));
+        assertEquals("Month_highDiscount", codes.get("High"));
+        assertEquals("Month_noDiscount", codes.get("None"));
+        assertEquals("Month_oddName", codes.get("Odd"));
+        assertEquals("Month_runningMonth", codes.get("Not ended"));
+        assertEquals("Month_zeroLines", codes.get("{count} zero"));
+        assertEquals("Month.compare.6", codes.get("Negative"), "a check without an id keeps its positional code");
+        assertEquals("Month.compare.7", codes.get("Unlucky"), "an id spelling the positional key keeps the positional code");
+
+        List<String> lines = new java.util.ArrayList<>(checks.lines()
+                                                             .toList());
+        // The two-line check moves as one; everything else is reversed around it.
+        String gatedTail = lines.remove(5);
+        List<String> reordered = new java.util.ArrayList<>(lines);
+        java.util.Collections.reverse(reordered);
+        reordered.add(reordered.indexOf(lines.get(4)) + 1, gatedTail);
+        Map<String, String> moved = warningCodes(String.join("\n", reordered) + "\n");
+        for (String id : List.of("Same name: {match}", "High", "None", "Odd", "Not ended", "{count} zero", "Unlucky")) {
+            assertEquals(codes.get(id), moved.get(id), "reordering the checks must not change the code of [" + id + "]");
+        }
+        assertEquals("Month.compare.1", moved.get("Negative"), "only the check without an id answers its new position");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, String> warningCodes(String checks) {
+        String yaml = """
+                name: billing
+                entities:
+                  - name: MonthStatus
+                    function: Setting
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string }
+                  - name: Month
+                    checks:
+                """ + checks + """
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string, length: 100 }
+                      - { name: discount, type: decimal }
+                      - { name: periodEnd, type: date }
+                    relations:
+                      - { name: Status, kind: manyToOne, to: MonthStatus, function: EntityStatus, init: 1 }
+                  - name: MonthItem
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: price, type: decimal }
+                    relations:
+                      - { name: Month, kind: manyToOne, to: Month, composition: true, required: true }
+                  - name: Invoice
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                    relations:
+                      - { name: Month, kind: manyToOne, to: Month }
+                generates:
+                  - name: generate-invoice
+                    from: Month
+                    to: Invoice
+                    label: Generate Invoice
+                    map: { Month: id }
+                    sourceStatus: INVOICED
+                seeds:
+                  - name: month-statuses
+                    entity: MonthStatus
+                    rows:
+                      - { id: 1, name: OPEN }
+                      - { id: 2, name: INVOICED }
+                """;
+        Map<String, Object> model = EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml), "billing");
+        Map<String, String> codes = new java.util.LinkedHashMap<>();
+        for (Map<String, Object> check : (List<Map<String, Object>>) entityByName(entities(model), "Month").get("checks")) {
+            codes.put((String) check.get("message"), (String) check.get("code"));
+        }
+        return codes;
+    }
+
+    /**
      * #7611: every check names its message's translation key - the authored {@code id}, else its kind
      * and position - next to the default-language {@code message}; nothing else, the translations live
      * in the catalogs. A picker rule names its own.
