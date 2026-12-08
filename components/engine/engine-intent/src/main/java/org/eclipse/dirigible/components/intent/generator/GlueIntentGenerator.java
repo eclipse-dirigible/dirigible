@@ -3971,9 +3971,11 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * its {@code init:} status, the divergence logged once someone has acted on it.
      *
      * <p>
-     * It only ever FOLLOWS: with no post for the source it writes nothing. The first post is the create
-     * handler's; a create and an edit committed together (a create-from, a script) deliver both topics
-     * at once, and two handlers each seeing "nothing posted yet" would post twice.
+     * It also posts a source that has no live post (#9071): one that derived no item when it was
+     * created - every row excluded by its {@code when:} - has no document for an edit to rewrite, and
+     * no second create to post it. A create and an edit committed together (a create-from, a script)
+     * deliver both topics at once, so the two handlers take turns on the source's row and the second
+     * compares with what the first wrote instead of posting twice.
      *
      * @param posting the create handler's descriptor
      * @return the follower's descriptor
