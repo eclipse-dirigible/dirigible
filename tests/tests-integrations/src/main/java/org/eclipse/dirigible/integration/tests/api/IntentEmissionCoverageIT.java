@@ -7019,8 +7019,9 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .body("[7].Amount", equalTo(1080.0F)));
 
         // aging, end to end (#7888): Vault holds 100 debit (2026-01-10) against 40 credit (2026-01-11).
-        // As of today both are long past 90 days; as of 2026-01-10 the debit is due that very day (0
-        // days past due) and the credit is not yet due - and either way the buckets add up to 60.
+        // As of today both are long past 90 days; as of 2026-01-10 the debit is due that very day - not
+        // late yet (#9108) - and the credit is not yet due; as of 2026-01-11 the debit is one day past due,
+        // the first day of Overdue 1-30, and the credit falls due. Either way the buckets add up to 60.
         restAssuredExecutor.execute(() -> given().when()
                                                  .get("/services/java/" + PROJECT + "/gen/entryaging/api/reports/EntryAgingController")
                                                  .then()
@@ -7033,9 +7034,17 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .get("/services/java/" + PROJECT + "/gen/entryaging/api/reports/EntryAgingController")
                                                  .then()
                                                  .statusCode(200)
-                                                 .body("find { it.'Account Name' == 'Vault' }.'Overdue 0-30'", equalTo(100.0F))
-                                                 .body("find { it.'Account Name' == 'Vault' }.'Not Yet Due'", equalTo(-40.0F))
+                                                 .body("find { it.'Account Name' == 'Vault' }.'Overdue 1-30'", numberOf("0"))
+                                                 .body("find { it.'Account Name' == 'Vault' }.'Not Yet Due'", equalTo(60.0F))
                                                  .body("find { it.'Account Name' == 'Vault' }.'Overdue 90+'", numberOf("0"))
+                                                 .body("find { it.'Account Name' == 'Vault' }.'Open Amount'", equalTo(60.0F)));
+        restAssuredExecutor.execute(() -> given().queryParam("asOf", "2026-01-11")
+                                                 .when()
+                                                 .get("/services/java/" + PROJECT + "/gen/entryaging/api/reports/EntryAgingController")
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("find { it.'Account Name' == 'Vault' }.'Overdue 1-30'", equalTo(100.0F))
+                                                 .body("find { it.'Account Name' == 'Vault' }.'Not Yet Due'", equalTo(-40.0F))
                                                  .body("find { it.'Account Name' == 'Vault' }.'Open Amount'", equalTo(60.0F)));
 
         // union, end to end (#7946): the debit and the negated credit, read as two members of one
@@ -7052,9 +7061,17 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .get(entryAgingUnion)
                                                  .then()
                                                  .statusCode(200)
-                                                 .body("find { it.'Counterparty' == 'Vault' }.'Overdue 0-30'", equalTo(100.0F))
-                                                 .body("find { it.'Counterparty' == 'Vault' }.'Not Yet Due'", numberOf("0"))
+                                                 .body("find { it.'Counterparty' == 'Vault' }.'Overdue 1-30'", numberOf("0"))
+                                                 .body("find { it.'Counterparty' == 'Vault' }.'Not Yet Due'", equalTo(100.0F))
                                                  .body("find { it.'Counterparty' == 'Vault' }.'Open Amount'", equalTo(100.0F)));
+        restAssuredExecutor.execute(() -> given().queryParam("asOf", "2026-01-11")
+                                                 .when()
+                                                 .get(entryAgingUnion)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("find { it.'Counterparty' == 'Vault' }.'Overdue 1-30'", equalTo(100.0F))
+                                                 .body("find { it.'Counterparty' == 'Vault' }.'Not Yet Due'", equalTo(-40.0F))
+                                                 .body("find { it.'Counterparty' == 'Vault' }.'Open Amount'", equalTo(60.0F)));
 
         // orderBy + relative moments, end to end (#8435). The debit turnover per account is 1050 (5030),
         // 400 (5010), 200 (2040) and 120 (4010): the report answers it largest first. The per-column
