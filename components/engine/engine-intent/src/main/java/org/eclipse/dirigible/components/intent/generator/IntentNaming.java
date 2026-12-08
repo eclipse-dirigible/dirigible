@@ -104,6 +104,20 @@ public final class IntentNaming {
     }
 
     /**
+     * The i18n catalog prefix of a custom action's dialog texts (dirigible #9197):
+     * {@code <project>:<model>-model.actionTexts.<name>} - the sibling of the action's label key, under
+     * which the catalog carries {@code description}, {@code submit} and {@code help.<Property>}.
+     *
+     * @param project the project name
+     * @param context the generation context (for the model base name)
+     * @param name the action name
+     * @return the catalog prefix, without a trailing dot
+     */
+    public static String customActionTextsKey(String project, IntentGenerationContext context, String name) {
+        return project + ":" + baseName(context) + "-model.actionTexts." + name;
+    }
+
+    /**
      * The i18n catalog key of an entity's label: {@code <project>:<model>-model.t.
      *
     <TABLE>

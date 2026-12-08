@@ -76,6 +76,7 @@ import org.eclipse.dirigible.components.intent.model.ImportIntent;
 import org.eclipse.dirigible.components.intent.model.NumberIntent;
 import org.eclipse.dirigible.components.intent.model.OrderByIntent;
 import org.eclipse.dirigible.components.intent.model.ProcessIntent;
+import org.eclipse.dirigible.components.intent.model.PromptFieldIntent;
 import org.eclipse.dirigible.components.intent.model.StepIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
 import org.eclipse.dirigible.components.intent.model.NotificationIntent;
@@ -1060,6 +1061,13 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         if (!customActionLabels.isEmpty()) {
             body.put("customActionLabels", customActionLabels);
         }
+        // A create-from dialog's own texts (#9197) - its description, its run button's caption and its
+        // inputs' help lines - by action name: the translate action folds them into the en catalog's
+        // actionTexts section, beside the labels, so the dialog is translated like its button.
+        Map<String, Object> customActionTexts = buildCustomActionTexts(model);
+        if (!customActionTexts.isEmpty()) {
+            body.put("customActionTexts", customActionTexts);
+        }
         // A create-from's authored `items: refuse:` sentences (#8646), by their key under the catalog's
         // checks: the translate action folds them into the en catalog, so the refusal a run answers is
         // translated like a check's.
@@ -1141,6 +1149,43 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             }
         }
         return labels;
+    }
+
+    /**
+     * The texts of the create-froms' dialogs (#9197), by action name: {@code description},
+     * {@code submit} and, per prompted property (PascalCase, as the descriptor names the input), its
+     * {@code help} line - the paths the descriptor's {@code texts} key is read with. Only what is
+     * declared, and only for a create-from that has a button.
+     */
+    private static Map<String, Object> buildCustomActionTexts(IntentModel model) {
+        Map<String, Object> texts = new LinkedHashMap<>();
+        for (GeneratesIntent generates : model.getGenerates()) {
+            if (generates.getName() == null || generates.getName()
+                                                        .isBlank()
+                    || !generates.hasButton() || !generates.hasDialogTexts()) {
+                continue;
+            }
+            Map<String, Object> own = new LinkedHashMap<>();
+            if (generates.hasDescription()) {
+                own.put("description", generates.getDescription());
+            }
+            if (generates.hasSubmit()) {
+                own.put("submit", generates.getSubmit());
+            }
+            Map<String, Object> help = new LinkedHashMap<>();
+            if (generates.hasPrompt()) {
+                for (PromptFieldIntent input : generates.getPrompt()) {
+                    if (input.hasHelp() && input.getField() != null) {
+                        help.put(IntentNaming.pascalCase(input.getField()), input.getHelp());
+                    }
+                }
+            }
+            if (!help.isEmpty()) {
+                own.put("help", help);
+            }
+            texts.put(generates.getName(), own);
+        }
+        return texts;
     }
 
     /**
@@ -6224,11 +6269,11 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     /**
      * Emit the DOCUMENT-level metadata as attributes of the {@code <model>} element: the identity
      * scalars ({@code title}, {@code description}, {@code icon}) verbatim, and the structured values
-     * ({@code languages}, {@code widgets}, {@code customActionLabels}, {@code processTaskLabels},
-     * {@code reports}) as JSON strings - the same flat-attribute mechanism the entity/property level
-     * uses, for the same reason: a flat attribute survives both the mxGraph cell round-trip of a live
-     * editor save and the {@code .edm}-to-{@code .model} regeneration, which a nested element would
-     * not.
+     * ({@code languages}, {@code widgets}, {@code customActionLabels}, {@code customActionTexts},
+     * {@code processTaskLabels}, {@code reports}) as JSON strings - the same flat-attribute mechanism
+     * the entity/property level uses, for the same reason: a flat attribute survives both the mxGraph
+     * cell round-trip of a live editor save and the {@code .edm}-to-{@code .model} regeneration, which
+     * a nested element would not.
      *
      * <p>
      * Without this the {@code <model>} element carried NO attributes at all, so everything the
@@ -6644,8 +6689,8 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     // authored before that keeps round-tripping as an object rather than a JSON string.
     private static final Set<String> STRUCTURED_ATTRIBUTES = Set.of("rollupGuards", "rollupGuard", "checks", "labelParts", "aggregateKeys",
             "groupingKeys", "relatedEntities", "scopedCalendars", "agreeGuards", "lifecycleStatusNameList", "duplicateReset",
-            "duplicateDefaults", "lookupColumns", "languages", "widgets", "customActionLabels", "generateRefusals", "processTaskLabels",
-            "mailTexts", "singleFlags", "reports", "collectionColumns", "roundToLoads", "resolveCopies", "share");
+            "duplicateDefaults", "lookupColumns", "languages", "widgets", "customActionLabels", "customActionTexts", "generateRefusals",
+            "processTaskLabels", "mailTexts", "singleFlags", "reports", "collectionColumns", "roundToLoads", "resolveCopies", "share");
 
     /**
      * Compact, non-HTML-escaping JSON for the structured {@code .edm} attributes. Compact so the value

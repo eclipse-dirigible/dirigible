@@ -245,6 +245,47 @@ class EdmIntentGeneratorTest {
     }
 
     /**
+     * A create-from dialog's texts (#9197) reach the {@code .model} root by action name, as the
+     * catalog's {@code actionTexts} section nests them; a model that declares none carries no key.
+     */
+    @SuppressWarnings("unchecked")
+    @Test
+    void aCreateFromsDialogTextsReachTheModelForTheCatalog() {
+        String yaml = """
+                name: support
+                entities:
+                  - name: Ticket
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: number, type: string }
+                  - name: Callback
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: outcome, type: string }
+                    relations:
+                      - { name: Ticket, kind: manyToOne, to: Ticket }
+                generates:
+                  - name: record-callback
+                    from: Ticket
+                    to: Callback
+                    map: { Ticket: id }
+                """;
+        String texts = """
+                    description: "Records the call about ticket {number}."
+                    submit: Record
+                    prompt:
+                      - { field: outcome, help: "In a sentence." }
+                """;
+        Map<String, Object> body = (Map<String, Object>) EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml + texts), "proj")
+                                                                           .get("model");
+        assertEquals(Map.of("record-callback", Map.of("description", "Records the call about ticket {number}.", "submit", "Record", "help",
+                Map.of("Outcome", "In a sentence."))), body.get("customActionTexts"));
+        Map<String, Object> plain = (Map<String, Object>) EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml), "proj")
+                                                                            .get("model");
+        assertNull(plain.get("customActionTexts"));
+    }
+
+    /**
      * Every notify block's texts reach the catalog's mail section (#8787), nested by call site, with
      * the authored placeholders kept as the parameters a translation may move.
      */

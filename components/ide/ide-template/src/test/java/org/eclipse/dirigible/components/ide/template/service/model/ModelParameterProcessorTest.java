@@ -2901,6 +2901,28 @@ class ModelParameterProcessorTest {
     }
 
     /**
+     * A create-from dialog's texts the intent writes onto the model land in the catalog's
+     * {@code actionTexts} section as they are nested (#9197), beside the action labels, so a language
+     * catalog translates the dialog under the key its descriptor names; a model without them gets no
+     * section.
+     */
+    @Test
+    void theCustomActionTextsSeedTheCatalogsActionTextsSection() {
+        Map<String, Object> texts = Map.of("record-callback", Map.of("description", "Records the call about ticket {number}.", "submit",
+                "Record", "help", Map.of("Outcome", "In a sentence.")));
+        Map<String, Object> model = model(entity("Ticket", "Tickets", property("Id", "INTEGER")));
+        model.put("customActionTexts", texts);
+        Map<String, Object> catalog = new LinkedHashMap<>();
+
+        ModelTranslations.fillEntityCatalog(model, catalog);
+
+        assertEquals(texts, catalog.get("actionTexts"));
+        Map<String, Object> plain = new LinkedHashMap<>();
+        ModelTranslations.fillEntityCatalog(model(entity("Ticket", "Tickets", property("Id", "INTEGER"))), plain);
+        assertFalse(plain.containsKey("actionTexts"));
+    }
+
+    /**
      * The notify blocks' texts the intent writes onto the model land in the catalog's {@code mail}
      * section as they are nested (#8787), so a language catalog translates a mail under the key its
      * generated sender resolves; a model without them gets no section.

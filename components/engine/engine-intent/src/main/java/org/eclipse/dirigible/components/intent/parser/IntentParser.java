@@ -13139,6 +13139,7 @@ public final class IntentParser {
             validateGeneratesWhen(g, name, byName, crossModelSource, issues);
             validateGeneratesItemLines(g, name, source, byName, model.getEntities(), crossModel, issues);
             validateGeneratesPrompt(g, name, byName, crossModel, crossModelSource, issues);
+            validateGeneratesDialogTexts(g, name, byName, crossModelSource, issues);
             validateGeneratesLink(g, name, byName, crossModel, crossModelSource, issues);
             validateGeneratesReopen(g, name, source, crossModelSource, byName, crossModel, model, issues);
             ReportItemsSupport.validate(g, source, byName, model, crossModel, issues);
@@ -13686,6 +13687,42 @@ public final class IntentParser {
             }
             if (p.hasDefault() && source != null) {
                 validatePromptDefault(subject, p, targetField, targetRelation, source, issues);
+            }
+        }
+    }
+
+    /**
+     * The texts of a create-from's dialog (issue #9197): {@code description:}, {@code submit:} and a
+     * prompt input's {@code help:} belong to the button's dialog, so a create-from without a button has
+     * nowhere to show them. A {@code {property}} of the description is read off the record the button
+     * is on - a field, a to-one relation, the {@code Name} its {@code label:} generates or a listed
+     * collection path of {@code forEntity} - which only a per-record action of a local entity has.
+     */
+    private static void validateGeneratesDialogTexts(GeneratesIntent g, String name, Map<String, EntityIntent> byName,
+            boolean crossModelSource, List<String> issues) {
+        if (!g.hasDialogTexts()) {
+            return;
+        }
+        String subject = "generates [" + name + "]";
+        if (!g.hasButton()) {
+            issues.add(subject + " declares description:, submit: or a prompt help: with button: false - they are the texts of the"
+                    + " button's dialog, and an event-driven create-from without a button opens none");
+            return;
+        }
+        EntityIntent entity = crossModelSource || g.getForEntity() == null ? null : byName.get(g.getForEntity());
+        for (String placeholder : ActionPlaceholders.in(g.getDescription())) {
+            String named = subject + " description names [{" + placeholder + "}]";
+            if (!"entity".equals(g.getScope())) {
+                issues.add(named + " but the action has scope [" + g.getScope()
+                        + "] - only a per-record (scope: entity) action has a record to read it from");
+            } else if (crossModelSource) {
+                issues.add(named + ", but the source [" + g.getFrom() + "] belongs to model [" + g.getFromUses()
+                        + "] - a description reads a local record");
+            } else if (entity != null && ActionPlaceholders.namesCollection(entity, placeholder)
+                    && ActionPlaceholders.listedCollection(entity, placeholder) == null) {
+                issues.add(named + ", a collection path [" + entity.getName() + "] does not list - add it to `list:`");
+            } else if (entity != null && ActionPlaceholders.property(entity, placeholder) == null) {
+                issues.add(named + ", which is not a field or to-one relation of [" + entity.getName() + "]");
             }
         }
     }
@@ -14645,6 +14682,9 @@ public final class IntentParser {
             String prefix = subject + " prompt field [" + field + "]";
             if (!seen.add(field)) {
                 issues.add(subject + " prompt names [" + field + "] more than once");
+            }
+            if (p.hasHelp()) {
+                issues.add(prefix + " declares help: - a help line is a generates prompt's; a transition's input has none");
             }
             if (p.hasDefault()) {
                 issues.add(prefix + " declares default: - a transition's input has no source to default from;"

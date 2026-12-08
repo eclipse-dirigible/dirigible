@@ -100,7 +100,8 @@ public final class PromptColumns {
 
     /**
      * The descriptor's {@code prompt} entries (issue #6685): per input its PascalCase property name,
-     * whether it is required and the source property it defaults to, when it declares one (#7748).
+     * whether it is required, the source property it defaults to, when it declares one (#7748), and its
+     * help line, when it declares one (#9197).
      *
      * @param prompt the declared inputs
      * @return the entries, in the shape the shell's prompt dialog reads
@@ -119,6 +120,11 @@ public final class PromptColumns {
                 // The SOURCE property the input defaults to (issue #7748): the dialog pre-fills it from the
                 // record it is opened on; the controller applies it to an input left empty.
                 entry.put("default", IntentNaming.pascalCase(p.getDefaultFrom()));
+            }
+            if (p.hasHelp()) {
+                // One line under the control (issue #9197), in the default language: the store reads its
+                // translation under the action's `texts` key.
+                entry.put("help", p.getHelp());
             }
             entries.add(entry);
         }

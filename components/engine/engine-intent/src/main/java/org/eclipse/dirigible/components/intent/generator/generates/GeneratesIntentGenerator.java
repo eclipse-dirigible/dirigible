@@ -21,9 +21,11 @@ import org.eclipse.dirigible.components.intent.generator.IntentGenerationContext
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
 import org.eclipse.dirigible.components.intent.generator.ReportItemsSupport;
 import org.eclipse.dirigible.components.intent.generator.IntentTargetGenerator;
+import org.eclipse.dirigible.components.intent.generator.action.ActionPlaceholders;
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.GeneratesIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
+import org.eclipse.dirigible.components.intent.model.RelationIntent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.annotation.Order;
@@ -37,6 +39,12 @@ import org.springframework.stereotype.Component;
  * the descriptor carries an {@code endpoint} (not a {@code page}): the shared {@code customActions}
  * store POSTs the selected record's id to that endpoint and toasts the result rather than opening a
  * dialog.
+ *
+ * <p>
+ * The dialog's own texts are carried when declared (issue #9197): {@code description}, the run
+ * button's {@code submit} caption and each prompt entry's {@code help}, with the catalog key they
+ * are translated under ({@code texts}) and the {@code recordFields} the description's
+ * {@code {property}} placeholders read off the record.
  *
  * <p>
  * The endpoint is the REST {@code @Controller} generated (server half) from the {@code .glue}
@@ -108,7 +116,8 @@ public class GeneratesIntentGenerator implements IntentTargetGenerator {
                             IntentNaming.customActionTranslationKey(project, context, name),
                             GeneratesGuardSupport.of(g, GeneratesGuardSupport.statusProperty(g, model, context)),
                             GeneratesGuardSupport.whenDescriptor(g, g.isCrossModelSource() ? null : byName.get(g.getFrom()), byName),
-                            PromptColumns.of(g, model, context)));
+                            PromptColumns.of(g, model, context), IntentNaming.customActionTextsKey(project, context, name),
+                            recordFields(g, byName.get(g.getForEntity()), model, context)));
             if (g.hasUndo() && g.readsReport()) {
                 // The undo of what a run generated (#8329): a second button on the same record, served by
                 // the same controller.
@@ -133,6 +142,27 @@ public class GeneratesIntentGenerator implements IntentTargetGenerator {
         return JsonHelper.toJson(view);
     }
 
+    /**
+     * What the description's {@code {property}} placeholders read off the record the button is on
+     * (issue #9197), keyed by placeholder, in the shape a {@code call:} action's descriptor carries:
+     * the record's property and, for a to-one relation, the lookup its display text is read through.
+     * Empty when the description names none.
+     */
+    private static Map<String, Object> recordFields(GeneratesIntent g, EntityIntent entity, IntentModel model,
+            IntentGenerationContext context) {
+        Map<String, Object> fields = new LinkedHashMap<>();
+        for (String placeholder : ActionPlaceholders.in(g.getDescription())) {
+            Map<String, Object> field = new LinkedHashMap<>();
+            field.put("property", ActionPlaceholders.property(entity, placeholder));
+            RelationIntent relation = ActionPlaceholders.relation(entity, placeholder);
+            if (relation != null) {
+                field.put("lookup", PromptColumns.toOneLookup(relation, model, context));
+            }
+            fields.put(placeholder, field);
+        }
+        return fields;
+    }
+
     /** The project owning a {@code uses:} alias (its {@code project:}, defaulting to the alias). */
     private static String resolveProject(IntentModel model, String alias) {
         for (org.eclipse.dirigible.components.intent.model.UsesIntent uses : model.getUses()) {
@@ -153,7 +183,8 @@ public class GeneratesIntentGenerator implements IntentTargetGenerator {
     }
 
     private static String buildDescriptorModule(String project, String javaModule, GeneratesIntent g, String translationKey,
-            GeneratesGuardSupport.Guard guard, List<Map<String, Object>> whenGuard, List<Map<String, Object>> promptColumns) {
+            GeneratesGuardSupport.Guard guard, List<Map<String, Object>> whenGuard, List<Map<String, Object>> promptColumns,
+            String textsKey, Map<String, Object> recordFields) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("id", project + "-" + g.getForEntity() + "-" + g.getName());
         String label = IntentNaming.customActionLabel(g.getName(), g.getLabel());
@@ -191,6 +222,23 @@ public class GeneratesIntentGenerator implements IntentTargetGenerator {
             // terms are compared as text off the record the page already holds; the generated
             // controller's 409 stays the contract for every other caller.
             view.put("when", whenGuard);
+        }
+        if (g.hasDescription()) {
+            // What the action does (issue #9197), under the title of its prompt or confirm dialog, in the
+            // default language. Emitted only when declared, as every key below: a descriptor without them
+            // is byte-identical to before.
+            view.put("description", g.getDescription());
+        }
+        if (g.hasSubmit()) {
+            view.put("submit", g.getSubmit());
+        }
+        if (g.hasDialogTexts()) {
+            // Where the catalog carries the dialog's texts: `description`, `submit` and
+            // `help.<Property>` under this key, beside the label's.
+            view.put("texts", Map.of("key", textsKey));
+        }
+        if (!recordFields.isEmpty()) {
+            view.put("recordFields", recordFields);
         }
         if (g.hasPrompt()) {
             // Declared input form (issue #6685): the customActions store opens a dialog instead of the
