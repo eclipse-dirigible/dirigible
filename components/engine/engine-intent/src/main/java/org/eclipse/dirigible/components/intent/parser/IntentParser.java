@@ -80,6 +80,7 @@ import org.eclipse.dirigible.components.intent.model.FieldIntent;
 import org.eclipse.dirigible.components.intent.model.FormIntent;
 import org.eclipse.dirigible.components.intent.model.FormItemsIntent;
 import org.eclipse.dirigible.components.intent.model.GeneratesIntent;
+import org.eclipse.dirigible.components.intent.model.CreateItemsIntent;
 import org.eclipse.dirigible.components.intent.model.GeneratesItemsIntent;
 import org.eclipse.dirigible.components.intent.model.GeneratesLinkIntent;
 import org.eclipse.dirigible.components.intent.model.PromptFieldIntent;
@@ -623,6 +624,7 @@ public final class IntentParser {
         // create-froms are validated, so its expansion meets every rule an authored one does.
         ReversalExpander.expand(model, issues);
         validateGenerates(model, entityNames, usesAliases, issues);
+        validateCreateItems(model, issues);
         validateTransitions(model, entityNames, issues);
         validateLifecycles(model, issues);
         validateStatusStamps(model, issues);
@@ -13055,6 +13057,104 @@ public final class IntentParser {
             validateGeneratesReopen(g, name, source, crossModelSource, byName, crossModel, model, issues);
             ReportItemsSupport.validate(g, source, byName, model, crossModel, issues);
         }
+    }
+
+    /**
+     * Validate every entity's {@code createItems:} block (issue #9194): the lines of the document a
+     * to-one relation names, copied on a plain create. It is a create-from's {@code items:} mirror, so
+     * its maps are held to the same rules; what is checked additionally is what a create-from states
+     * and this block implies - that {@code via} is a to-one of the entity, that {@code from} is a
+     * collection of the document it points at, and that {@code to} is the entity's own line collection.
+     * A cross-model source's lines live in the owner model and are checked at generation.
+     */
+    private static void validateCreateItems(IntentModel model, List<String> issues) {
+        Map<String, EntityIntent> byName = new HashMap<>();
+        for (EntityIntent entity : model.getEntities()) {
+            if (entity.getName() != null) {
+                byName.put(entity.getName(), entity);
+            }
+        }
+        for (EntityIntent entity : model.getEntities()) {
+            CreateItemsIntent declared = entity.getCreateItems();
+            if (declared == null || entity.getName() == null) {
+                continue;
+            }
+            String subject = "entity [" + entity.getName() + "] createItems";
+            RelationIntent via = null;
+            if (isBlank(declared.getVia())) {
+                issues.add(subject + " has no via relation - the to-one of [" + entity.getName() + "] naming the source document");
+            } else {
+                via = toOneRelationByName(entity, declared.getVia());
+                if (via == null) {
+                    issues.add(subject + " via [" + declared.getVia() + "] is not a manyToOne/oneToOne relation of [" + entity.getName()
+                            + "]");
+                } else if (via.isComposition()) {
+                    issues.add(subject + " via [" + declared.getVia() + "] is the composition to the master of [" + entity.getName()
+                            + "] - name the relation to the source document whose lines are copied");
+                    via = null;
+                }
+            }
+            EntityIntent lineSource = null;
+            if (isBlank(declared.getFrom())) {
+                issues.add(subject + " has no from entity");
+            } else if (via != null && !via.isCrossModel()) {
+                lineSource = byName.get(declared.getFrom());
+                if (lineSource == null) {
+                    issues.add(subject + " from references unknown entity [" + declared.getFrom() + "]");
+                } else if (toOneRelationTo(lineSource, via.getTo(), false) == null) {
+                    issues.add(subject + " from [" + declared.getFrom() + "] is not a collection of [" + via.getTo()
+                            + "] - it declares no to-one relation [" + via.getTo() + "] to it");
+                    lineSource = null;
+                }
+            }
+            EntityIntent line = null;
+            if (isBlank(declared.getTo())) {
+                issues.add(subject + " has no to entity");
+            } else {
+                line = byName.get(declared.getTo());
+                if (line == null) {
+                    issues.add(subject + " to references unknown entity [" + declared.getTo() + "]");
+                } else if (toOneRelationTo(line, entity.getName(), true) == null) {
+                    issues.add(subject + " to [" + declared.getTo() + "] is not a line collection of [" + entity.getName()
+                            + "] - it declares no composition relation [" + entity.getName() + "] to it");
+                    line = null;
+                }
+            }
+            if (declared.getMap()
+                        .isEmpty()) {
+                issues.add(subject + " has no map - name the line properties the copy carries over");
+            }
+            if (line != null && declared.getMap()
+                                        .keySet()
+                                        .stream()
+                                        .anyMatch(entity.getName()::equalsIgnoreCase)) {
+                issues.add(subject + " map writes [" + entity.getName() + "] - the line's reference to its [" + entity.getName()
+                        + "] is set by the copy");
+            }
+            validateMapSource(lineSource, byName, declared.getMap(), subject, "map", false, issues);
+            validateMapTarget(line, declared.getMap(), subject, "map", issues);
+            validateMapTarget(line, declared.getDefaults(), subject, "defaults", issues);
+        }
+    }
+
+    /**
+     * The to-one relation of {@code entity} named after {@code target} and pointing at it - the foreign
+     * key a create-from reads a line's document through. With {@code composition}, only the composition
+     * that makes the entity a line of that document.
+     */
+    private static RelationIntent toOneRelationTo(EntityIntent entity, String target, boolean composition) {
+        if (entity.getRelations() == null) {
+            return null;
+        }
+        for (RelationIntent relation : entity.getRelations()) {
+            boolean toOne = "manyToOne".equals(relation.getKind()) || "oneToOne".equals(relation.getKind());
+            if (toOne && relation.getName() != null && IntentNaming.pascalCase(relation.getName())
+                                                                   .equals(IntentNaming.pascalCase(target))
+                    && target.equals(relation.getTo()) && !relation.isCrossModel() && (!composition || relation.isComposition())) {
+                return relation;
+            }
+        }
+        return null;
     }
 
     /**

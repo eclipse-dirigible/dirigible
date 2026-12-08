@@ -1408,6 +1408,36 @@ that holds the source locked (`POST .../{id}/duplicate`, #8752), so two users du
 record at the same moment get two different names (at most 50 tries; past them the create decides).
 `focus:` names a field with an input.
 
+**Copy a picked document's lines on a plain create (`createItems:`):** a `generates:` create-from
+copies the source's lines (`items:`) only through its button on the SOURCE. When the same document is
+also created on its own - the New form, or a `POST` - with the source picked in a to-one relation,
+declare on the entity which lines that create copies:
+
+```yaml
+- name: VatProtocol
+  relations:
+    - { name: PurchaseInvoice, kind: manyToOne, to: PurchaseInvoice }   # add `model:` when another model owns it
+  createItems:
+    via: PurchaseInvoice          # the to-one of THIS entity naming the source document
+    from: PurchaseInvoiceItem     # the source document's line entity
+    to: VatProtocolItem           # this entity's own line entity (its composition child)
+    map: { name: name, quantity: quantity, price: price }   # line property <- source line property
+    defaults: { note: copied }    # optional: `now` or a literal
+```
+
+`from` / `to` / `map` / `defaults` are the vocabulary of `generates: items:`, with the same naming
+convention: `from` holds a to-one named after the source document, `to` a composition named after this
+entity (never listed in `map` - the copy sets it). A cross-model `via` (`model:`) reads the lines from
+the owner model, as `fromUses:` does. The server copies inside the create: the header and its lines are
+one transaction (a line the target refuses takes the header back, and the 400 names the source line),
+each line is written through its own repository (checks, events, the header's totals), and the lines
+stay ordinary editable lines. A create naming no source copies nothing; a later update copies nothing.
+Only a create through the entity's controllers copies - a `generates:` run, an import or a Duplicate
+brings its own lines and is not copied into, so keep the create-from's `items:` beside this block. A
+line the caller posts after the create is one more line beside the copied ones. Not supported here:
+`where`, `refuse`, `backLink`, `fromReport` (they belong to the `generates:` button), and a
+`relation.field` map source.
+
 **Control order (`order:`):** by default the generated UI controls (form inputs, list columns, detail
 rows) follow the declaration order - all fields first, then the to-one relations, so relations end up
 last. Give an entity an `order:` list of property names to sequence them explicitly, interleaving

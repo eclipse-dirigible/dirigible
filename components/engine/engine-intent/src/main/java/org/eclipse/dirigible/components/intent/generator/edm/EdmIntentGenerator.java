@@ -32,6 +32,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import org.eclipse.dirigible.components.base.helpers.JsonHelper;
 import org.eclipse.dirigible.components.intent.LoggedValue;
+import org.eclipse.dirigible.components.intent.generator.CreateItemsSupport;
 import org.eclipse.dirigible.components.intent.generator.ExportSupport;
 import org.eclipse.dirigible.components.intent.generator.GlueIntentGenerator;
 import org.eclipse.dirigible.components.intent.generator.CaptureSupport;
@@ -852,6 +853,11 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             // Default row order (intent `orderBy:`, #7727): the sequence rides the entity as a single
             // scalar the generation pipeline turns into the list endpoint's ORDER BY.
             applyOrderBy(entityMap, entity.getOrderBy());
+            if (CreateItemsSupport.isGenerated(entity, model, context)) {
+                // The create copies the lines of the document it names (intent `createItems:`, #9194): the
+                // controllers hand their save to this handler, generated beside the model's glue.
+                entityMap.put("createItemsHandler", CreateItemsSupport.handlerName(entity));
+            }
             if (entity.isSystemWritten()) {
                 // Written by the application only (intent `systemWritten: true`, #8503): the controllers
                 // refuse every REST write and the pages offer none; the repository is untouched.

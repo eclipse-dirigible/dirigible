@@ -50,12 +50,13 @@ class GlueGenerator {
     private static final String REPORT_PERSPECTIVE = "Reports";
 
     /** The names of the collections this generator handles. */
-    private static final List<String> COLLECTIONS = List.of("triggers", "resolvers", "fieldLoaders", "assignees", "timerLoaders", "waits",
-            "aborts", "deleteAborts", "setters", "claimListeners", "writers", "notifications", "schedules", "integrations", "inbound",
-            "inboundMessages", "inboundFiles", "imports", "captures", "outbound", "exports", "stepEvents", "rollups", "expansions",
-            "expansionCleanups", "settlements", "settlementListeners", "settlementCleanups", "generates", "generateEvents",
-            "generateReopens", "generateLineReleases", "transitions", "personalTransitions", "sends", "posts", "aggregates", "postings",
-            "postingReopens", "postReopens", "periodReopenNotices", "printFeeders", "snapshots", "numbering", "resolves", "members");
+    private static final List<String> COLLECTIONS =
+            List.of("triggers", "resolvers", "fieldLoaders", "assignees", "timerLoaders", "waits", "aborts", "deleteAborts", "setters",
+                    "claimListeners", "writers", "notifications", "schedules", "integrations", "inbound", "inboundMessages", "inboundFiles",
+                    "imports", "captures", "outbound", "exports", "stepEvents", "rollups", "expansions", "expansionCleanups", "settlements",
+                    "settlementListeners", "settlementCleanups", "generates", "generateEvents", "generateReopens", "generateLineReleases",
+                    "createItems", "transitions", "personalTransitions", "sends", "posts", "aggregates", "postings", "postingReopens",
+                    "postReopens", "periodReopenNotices", "printFeeders", "snapshots", "numbering", "resolves", "members");
 
     /** The renderer. */
     private final ModelTemplateRenderer renderer;
@@ -128,6 +129,11 @@ class GlueGenerator {
             // the create-from they surround cannot be rendered from divergent data.
             case "generates", "generateEvents", "generateReopens", "generateLineReleases" -> each(collection, source, content, model,
                     parameters, GlueGenerator::bindGenerate);
+            // A create-from descriptor too (#9194), plus the header's foreign key naming the source.
+            case "createItems" -> each(collection, source, content, model, parameters, (item, context, generation) -> {
+                bindGenerate(item, context, generation);
+                context.put("viaProperty", str(item, "viaProperty"));
+            });
             case "transitions" -> each(collection, source, content, model, parameters, GlueGenerator::bindTransition);
             // The owner's run from the personal surface (issue #8406): the same descriptor and the same
             // template as the power run, bound with the personal scope on top.

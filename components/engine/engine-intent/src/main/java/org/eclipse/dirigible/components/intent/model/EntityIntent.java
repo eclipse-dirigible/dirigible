@@ -114,6 +114,11 @@ public class EntityIntent {
      */
     private DuplicateIntent duplicable;
     /**
+     * Copies the lines of a picked source document on a plain create (issue #9194) - see
+     * {@link CreateItemsIntent}. Absent (the default): a create writes the header alone.
+     */
+    private CreateItemsIntent createItems;
+    /**
      * Optional explicit ordering of the generated UI controls (form inputs, list columns, detail rows)
      * by property name - fields and to-one relations interleaved, in the given order. Names match the
      * authored field / relation names (case-insensitive). Any property not listed keeps its default
@@ -823,6 +828,14 @@ public class EntityIntent {
 
     public void setDuplicable(DuplicateIntent duplicable) {
         this.duplicable = duplicable;
+    }
+
+    public CreateItemsIntent getCreateItems() {
+        return createItems;
+    }
+
+    public void setCreateItems(CreateItemsIntent createItems) {
+        this.createItems = createItems;
     }
 
     public String getIdentity() {
