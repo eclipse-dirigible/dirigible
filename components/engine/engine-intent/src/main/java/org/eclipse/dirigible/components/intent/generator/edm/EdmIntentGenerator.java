@@ -48,6 +48,7 @@ import org.eclipse.dirigible.components.intent.generator.SetFieldSupport;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
 import org.eclipse.dirigible.components.intent.generator.NotificationSupport;
 import org.eclipse.dirigible.components.intent.generator.NotifySupport;
+import org.eclipse.dirigible.components.intent.generator.FollowsSupport;
 import org.eclipse.dirigible.components.intent.generator.ResolvePathSupport;
 import org.eclipse.dirigible.components.intent.generator.ScheduleSupport;
 import org.eclipse.dirigible.components.intent.model.GeneratesIntent;
@@ -983,6 +984,8 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             }
             // Money fields rounded to the minor units of the currency they are stated in (#8307 / #8327).
             buildRoundTo(entity, entityMap, properties, byName, compositionParents, crossModelLookup(context, usesByAlias));
+            // Dates that follow another date plus a number of days until the user edits them (#9210).
+            buildFollows(entity, entityMap, properties, byName, compositionParents, crossModelLookup(context, usesByAlias));
             entityMap.put("properties", properties);
             entityList.add(entityMap);
             builtByName.put(name, entityMap);
@@ -4225,6 +4228,51 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         if (walker != null && !walker.hops()
                                      .isEmpty()) {
             entityMap.put("roundToLoads", pathLoadsOf(walker));
+        }
+    }
+
+    /**
+     * The dates that follow another date plus a number of days ({@code follows: addDays(Date,
+     * Customer.DueDays)}, #9210). Each such property carries the expression in generated names
+     * ({@code follows}), the date it follows ({@code followsDate}), the null-guarded Java read of the
+     * days ({@code followsDaysExpression}) and, for the form, where the days are - the property holding
+     * them ({@code followsDaysProperty}) and the to-one they are read through
+     * ({@code followsDaysRelation}, absent for a field of the record itself). The entity carries the
+     * records to load for the days ({@code followsLoads}), resolved by one walker, so two dates reading
+     * the same customer load it once. A model without the key emits nothing.
+     */
+    private static void buildFollows(EntityIntent entity, Map<String, Object> entityMap, List<Map<String, Object>> properties,
+            Map<String, EntityIntent> byName, Map<String, String> compositionParents, NotificationSupport.CrossModelLookup crossModel) {
+        ResolvePathSupport.Walker walker = null;
+        for (FieldIntent field : entity.getFields()) {
+            FollowsSupport.Follows follows = FollowsSupport.parse(field.getFollows());
+            if (follows == null) {
+                continue; // absent, or the parser already reported it
+            }
+            if (walker == null) {
+                walker = ResolvePathSupport.walker(entity, byName, compositionParents, crossModel);
+            }
+            ResolvePathSupport.Path days = walker.resolve(follows.days());
+            if (!days.resolved()) {
+                continue; // the parser already reported it
+            }
+            String propertyName = IntentNaming.pascalCase(field.getName());
+            String date = IntentNaming.pascalCase(follows.date());
+            for (Map<String, Object> property : properties) {
+                if (propertyName.equals(property.get("name"))) {
+                    property.put("follows", FollowsSupport.ADD_DAYS + "(" + date + ", " + days.label() + ")");
+                    property.put("followsDate", date);
+                    property.put("followsDaysExpression", days.expression());
+                    property.put("followsDaysProperty", days.property());
+                    if (follows.daysRelation() != null) {
+                        property.put("followsDaysRelation", IntentNaming.pascalCase(follows.daysRelation()));
+                    }
+                }
+            }
+        }
+        if (walker != null && !walker.hops()
+                                     .isEmpty()) {
+            entityMap.put("followsLoads", pathLoadsOf(walker));
         }
     }
 

@@ -626,6 +626,15 @@ straight to those digits) and document totals alike, never to more than the colu
     calculatedOnCreate: "Quantity * Price", calculatedOnUpdate: "Quantity * Price" }
 ```
 
+A date follows another date plus a number of days with `follows:` (#9210) - a due date that is the
+document date plus the customer's payment days. The form recomputes it when the date or the customer
+changes, until the user types a date of their own; the server fills it only where it arrives empty and
+never replaces a value sent. The days are an integer field of the record or of a to-one's target:
+
+```yaml
+- { name: due, type: date, follows: "addDays(date, Customer.dueDays)" }
+```
+
 ## view - calendar, range, slots
 
 ```yaml
