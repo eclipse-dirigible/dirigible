@@ -226,7 +226,10 @@ they persist. An unconfirmed warning is answered **`428 Precondition Required`**
 ```
 
 The caller repeats the same request with `X-Confirm-Warnings: Customer.duplicate.0` (comma-separated
-for several) and the write goes through. Confirmation is per code, so a warning that appears only on
+for several) and the write goes through. The code of a check without an `id:` is its position in the
+entity's `checks:` list (`<Entity>.<kind>.<index>`), which moves when a check is added, removed or
+reordered; a check declaring `id:` answers `<Entity>_<id>` (`Customer_sameName`) wherever it stands,
+and is confirmed by that code only - give a warning an `id:` when a client confirms it by code. Confirmation is per code, so a warning that appears only on
 the repeat is asked about again. The generated UI does this for every form and line dialog through the
 shared API service: one confirm dialog listing all the warnings, then the repeat. A write with no HTTP
 caller (a process step, a job) is never stopped, and each confirmation is logged with the user who

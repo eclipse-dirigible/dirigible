@@ -3407,6 +3407,30 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
+     * The code a caller confirms a warning by (#9126): {@code <Entity>_<id>} for a check that declares
+     * an {@code id:} - the last segment of its catalog key, so adding, removing or reordering the
+     * entity's checks leaves it alone - and the positional {@code <Entity>.<kind>.<index>} for one that
+     * does not. An id spelling the positional key ({@code <kind>_<n>}) is the one an optional-uses
+     * strip pins on a check without an id, to keep its catalog key when a check before it is dropped:
+     * it answers {@code <Entity>.<kind>.<n>}, the code the check has where nothing is dropped.
+     */
+    private static String warningCode(EntityIntent entity, org.eclipse.dirigible.components.intent.model.CheckIntent check, int index) {
+        String id = check.getId() == null ? ""
+                : check.getId()
+                       .trim();
+        if (id.isEmpty()) {
+            return entity.getName() + "." + check.getKind() + "." + index;
+        }
+        String positionalPrefix = check.getKind() + "_";
+        if (id.startsWith(positionalPrefix) && id.length() > positionalPrefix.length() && id.substring(positionalPrefix.length())
+                                                                                            .chars()
+                                                                                            .allMatch(Character::isDigit)) {
+            return entity.getName() + "." + check.getKind() + "." + id.substring(positionalPrefix.length());
+        }
+        return entity.getName() + "_" + id;
+    }
+
+    /**
      * The entity's {@code checks} as template-ready maps: {@code exactlyOne} carries the PascalCased
      * own fields; the document-level kinds additionally carry the resolved items entity, the items'
      * back-reference FK property, and the EntityStatus gate property - everything the DAO/REST
@@ -3440,10 +3464,9 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             }
             if (check.isWarning()) {
                 // The soft tier (#7466): the check is asked of the person writing instead of refusing
-                // the write. The code is what a caller echoes back to confirm it - stable across saves
-                // of the same model, since it is the check's own position in its entity's list.
+                // the write. The code is what a caller echoes back to confirm it.
                 checkMap.put("severity", "warn");
-                checkMap.put("code", entity.getName() + "." + check.getKind() + "." + index);
+                checkMap.put("code", warningCode(entity, check, index));
             }
             if ("duplicate".equals(check.getKind())) {
                 // Another record already carrying the same values (#7466) - a warning, never a
