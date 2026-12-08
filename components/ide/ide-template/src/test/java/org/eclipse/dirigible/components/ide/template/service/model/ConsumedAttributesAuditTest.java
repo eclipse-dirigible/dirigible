@@ -111,6 +111,26 @@ class ConsumedAttributesAuditTest {
     }
 
     @Test
+    void claimsAnAttributeTheTemplatesReadOnlyThroughWhatAStageDerivesFromIt() {
+        // The authored pattern message and a boolean's own words reach the generated code under a
+        // catalog key, and the rounding expression as an index into the entity's reads: the templates
+        // name only the derived parameters (patternMessageTkey, booleanTrueKey, roundToIndex), never
+        // the attribute itself (#9123).
+        String model = """
+                {"model":{"entities":[{"name":"Store","properties":[
+                  {"name":"Phone","widgetPattern":"^[0-9]+$","widgetPatternMessage":"The {label} is digits only"},
+                  {"name":"Active","widgetLabelTrue":"Active","widgetLabelFalse":"Inactive"},
+                  {"name":"Total","roundTo":"Currency","roundToExpression":"entity.getCurrency()"}]}]}}
+                """;
+        Set<String> templateTokens = Set.of("name", "widgetPattern", "patternMessageTkey", "widgetPatternMessageJs", "booleanTrueKey",
+                "booleanFalseKey", "roundTo", "roundToIndex");
+
+        List<String> warnings = ConsumedAttributesAudit.unconsumed("stores.model", model, "template-x/template.js", templateTokens);
+
+        assertEquals(List.of(), warnings);
+    }
+
+    @Test
     void reportsAnAttributeOncePerName() {
         // An unread attribute is one defect however many properties carry it - the report names the
         // first place and counts the rest, so it stays readable on a thirty-entity model.

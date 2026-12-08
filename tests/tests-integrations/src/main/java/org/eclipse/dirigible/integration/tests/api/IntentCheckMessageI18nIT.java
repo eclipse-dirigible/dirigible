@@ -10,9 +10,12 @@
 package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -721,6 +724,9 @@ class IntentCheckMessageI18nIT extends IntegrationTest {
                                                                   + PROJECT + "&path=app.intent")
                                                           .then()
                                                           .statusCode(200)
+                                                          // Every attribute the model sets is read by a template or claimed by a stage
+                                                          // (#9123).
+                                                          .body("warnings", not(hasItem(containsString("no generation stage claims it"))))
                                                           .extract()
                                                           .jsonPath()
                                                           .getList("codeGenerations")));
