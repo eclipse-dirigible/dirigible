@@ -2427,6 +2427,13 @@ class EdmIntentGeneratorTest {
         assertEquals(List.of("Name"), duplicate.get("normalizedFields"));
         assertEquals("Name", duplicate.get("matchProperty"));
         assertEquals("Another Customer with the same Name already exists", duplicate.get("message"));
+        assertNull(duplicate.get("except"), "nothing is left out unless the check says so");
+        // #9195: the excepted values reach the model as the text they are, trimmed.
+        Map<String, Object> excepting = EdmIntentGenerator.buildModelJsonForTest(
+                IntentParser.parse(yaml.replace("fields: [name] }", "fields: [name], except: [' Unknown ', 'n/a'] }")), "billing");
+        assertEquals(List.of("Unknown", "n/a"),
+                ((List<Map<String, Object>>) entityByName(entities(excepting), "Customer").get("checks")).get(0)
+                                                                                                         .get("except"));
 
         List<Map<String, Object>> invoiceChecks = (List<Map<String, Object>>) entityByName(entities(model), "SalesInvoice").get("checks");
         // A refusing check stays exactly what it was - no severity, no code.

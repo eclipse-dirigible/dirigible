@@ -1401,6 +1401,64 @@ class IntentParserTest {
     }
 
     /**
+     * #9195: {@code except:} lists the values of a {@code duplicate}'s one text field that repeat
+     * nothing - a placeholder many records share. It is quoted text on a single-field check, on the
+     * warning and on the gated twin alike; {@code when:} is not a key of a duplicate and is refused by
+     * name rather than read by nothing, and no other kind takes {@code except}.
+     */
+    @Test
+    void aDuplicateLeavesOutItsExceptedValues() {
+        String yaml = """
+                name: partners
+                entities:
+                  - name: CustomerStatus
+                    kind: setting
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string }
+                  - name: Customer
+                    checks:
+                      - { kind: duplicate, fields: [vatNumber], except: ['999999999999999', 'n/a'], message: "Already there: {match}" }
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string }
+                      - { name: vatNumber, type: string }
+                      - { name: discount, type: decimal }
+                    relations:
+                      - { name: Status, kind: manyToOne, to: CustomerStatus, function: EntityStatus, init: 1 }
+                seeds:
+                  - name: customer-statuses
+                    entity: CustomerStatus
+                    rows:
+                      - { id: 1, name: DRAFT }
+                      - { id: 2, name: ACTIVE }
+                """;
+        CheckIntent check = IntentParser.parse(yaml)
+                                        .getEntities()
+                                        .get(1)
+                                        .getChecks()
+                                        .get(0);
+        assertEquals(List.of("999999999999999", "n/a"), check.getExcept());
+        assertTrue(check.isWarning());
+
+        // The gated twin leaves the same values out.
+        IntentParser.parse(
+                yaml.replace("except: ['999999999999999', 'n/a']", "except: ['999999999999999'], status: ACTIVE, among: [ACTIVE]"));
+
+        assertCompareIssue(yaml.replace("except: ['999999999999999', 'n/a']", "when: \"vatNumber != '999999999999999'\""),
+                "carries `when` - a duplicate check takes no condition");
+        assertCompareIssue(yaml.replace("fields: [vatNumber]", "fields: [vatNumber, name]"), "carries `except` over 2 fields");
+        assertCompareIssue(yaml.replace("fields: [vatNumber]", "fields: [discount]"), "carries `except` on [discount], a [decimal]");
+        assertCompareIssue(yaml.replace("fields: [vatNumber]", "fields: [Status]"), "carries `except` on the relation [Status]");
+        assertCompareIssue(yaml.replace("except: ['999999999999999', 'n/a']", "except: []"), "has an empty `except`");
+        assertCompareIssue(yaml.replace("except: ['999999999999999', 'n/a']", "except: [999999999999999]"), "is not text - quote it");
+        assertCompareIssue(yaml.replace("except: ['999999999999999', 'n/a']", "except: ['  ']"), "has a blank entry in `except`");
+        assertCompareIssue(
+                yaml.replace("{ kind: duplicate, fields: [vatNumber], except", "{ kind: exactlyOne, fields: [vatNumber, name], except"),
+                "only a duplicate check leaves values out of its comparison");
+    }
+
+    /**
      * #7750: a {@code duplicate} with a {@code status} gate is the refusing twin of the warning - the
      * move into the gate is refused while another row with the same values holds one of {@code among}.
      * The statuses resolve by name, {@code among} is required with the gate and refused without it, and

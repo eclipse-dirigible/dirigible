@@ -48,7 +48,8 @@ import java.util.List;
  * is persisted carrying the {@link #status} gate seed id, i.e. at the workflow transition;</li>
  * <li>{@code itemsMin} (document-level): the document has at least {@link #count} items - same
  * gate.</li>
- * <li>{@code duplicate} and {@code itemsCompare}: the soft tier only - see {@link #severity}.</li>
+ * <li>{@code duplicate} and {@code itemsCompare}: the soft tier only - see {@link #severity};
+ * {@link #except} leaves a shared placeholder value out of a {@code duplicate}.</li>
  * <li>{@code exists}: the write is refused unless a row of ANOTHER {@link #entity} - owned by this
  * model or, with {@link #model}, by one it {@code uses:} - carries the values {@link #match} reads
  * off the record (a billable expense line needs the employee's assignment to the project). Same
@@ -179,6 +180,14 @@ public class CheckIntent {
      * status left out (a cancelled bill) never refuses anything.
      */
     private List<Integer> among;
+    /**
+     * {@code duplicate} over ONE text field only (issue #9195): the values left out of the comparison -
+     * a placeholder many records legitimately share (the stand-in VAT number of the individuals who
+     * have none). A record carrying one of them repeats nothing, like one with the field unset, so it
+     * is neither asked about nor refused at a gate. Each entry is quoted text, compared as the check
+     * compares the field: ignoring case and surrounding spaces.
+     */
+    private List<Object> except;
     /**
      * The user-facing message when the check fails, in the module's default language. Other languages
      * translate it in the module's catalogs ({@code i18n/<locale>/<model>.model.json}) under
@@ -319,6 +328,14 @@ public class CheckIntent {
 
     public void setAmong(List<Integer> among) {
         this.among = among;
+    }
+
+    public List<Object> getExcept() {
+        return except;
+    }
+
+    public void setExcept(List<Object> except) {
+        this.except = except;
     }
 
     public String getOutcome() {

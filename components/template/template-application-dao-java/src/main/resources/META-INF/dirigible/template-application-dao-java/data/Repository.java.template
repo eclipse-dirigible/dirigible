@@ -2278,6 +2278,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         return false;
     }
 
+## The values a duplicate leaves out of its comparison (intent `except:`, #9195): a record carrying
+## one of them repeats nothing, like one with the field unset. Compared as the lookup compares the
+## field - ignoring case and surrounding spaces. The parser allows it on a check over one text field.
+#macro(duplicateNotExcepted $check)#if($check.exceptJavaLiterals)#foreach($excepted in $check.exceptJavaLiterals) && !entity.${check.fields.get(0)}.trim().equalsIgnoreCase("${excepted}")#end#end#end
 ## The values a gated duplicate compares (#7750), as a fresh Criteria per call - the builder is mutable.
 #macro(duplicateCriteria $check)org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()#foreach($field in $check.fields)#if($check.normalizedFields && $check.normalizedFields.contains($field)).eqNormalized("${field}", entity.${field})#else.eq("${field}", entity.${field})#end#end#end
     /**
@@ -2338,7 +2342,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
             // holds one of the `among` statuses - two draft bills with one supplier invoice number may
             // coexist, the second may not be approved. The values compare as the warning compares them
             // (#7524), and an unset value repeats nothing.
-            if (#foreach($field in $check.fields)entity.${field} != null#if($foreach.hasNext) && #end#end) {
+            if (#foreach($field in $check.fields)entity.${field} != null#if($foreach.hasNext) && #end#end#duplicateNotExcepted($check)) {
                 if (store().isInUnitOfWork()) {
                     // Two such moves at once would both count before either committed. The rows carrying
                     // these values take turns on ONE lock - the oldest of them, this row included - held
@@ -3048,7 +3052,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // value repeats whatever differs from it only in case or surrounding spaces. A create is always
         // asked; an update only when it changes one of the fields, compared as the lookup compares them,
         // so a duplicate confirmed once is not asked again on every later save of the record (#8568).
-        if (#foreach($field in $check.fields)entity.${field} != null && #end(duplicateStored == null#foreach($field in $check.fields)
+        if (#foreach($field in $check.fields)entity.${field} != null#duplicateNotExcepted($check) && #end(duplicateStored == null#foreach($field in $check.fields)
 #if($check.normalizedFields && $check.normalizedFields.contains($field))
                 || duplicateStored.${field} == null || !entity.${field}.trim().equalsIgnoreCase(duplicateStored.${field}.trim())#else
                 || !java.util.Objects.equals(entity.${field}, duplicateStored.${field})#end#end)) {
