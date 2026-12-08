@@ -8115,12 +8115,18 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .delete(API + "/ledgerbooking/LedgerBookingController/" + ledgerBooking.get())
                                                  .then()
                                                  .statusCode(409));
+        // The refusal is the catalog's sentence in the request's language, never an English literal
+        // (#9072): asked in Bulgarian, it answers in Bulgarian under the same key.
         restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .header("Accept-Language", "bg")
                                                  .body("{\"BookedOn\":\"2026-03-20\",\"Amount\":7}")
                                                  .when()
                                                  .post(API + "/ledgerbooking/LedgerBookingController")
                                                  .then()
-                                                 .statusCode(409));
+                                                 .statusCode(409)
+                                                 .body("message", containsString(
+                                                         "който обхваща тази дата, е приключен - осчетоводете корекцията в отворен период"))
+                                                 .body("messageKey", endsWith(".checks.recordPeriodClosed")));
         // Moving a record INTO the closed period is refused as well - otherwise the guard would only
         // protect what was already there.
         restAssuredExecutor.execute(() -> given().contentType("application/json")
@@ -8809,6 +8815,20 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .body("message", containsString("The Pledge capacity is exceeded"))
                                                  .body("messageKey", endsWith(".checks.capacityExceeded"))
                                                  .body("field", equalTo("Amount")));
+        // ...in the request's language (#9072): the same refusal asked in Bulgarian is the catalog's
+        // Bulgarian sentence with the same key and figures, never the English one.
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .header("Accept-Language", "bg")
+                                                 .body("{\"Pledge\":" + secondPledge.get() + ",\"Fund\":" + fundId.get()
+                                                         + ",\"Amount\":1500}")
+                                                 .when()
+                                                 .post(API + "/pledge/PledgePaymentController")
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("message", containsString("е надхвърлен: капацитет"))
+                                                 .body("message", containsString("заявени 1500"))
+                                                 .body("messageKey", endsWith(".checks.capacityExceeded"))
+                                                 .body("field", equalTo("Amount")));
         // ...and so does the SECOND: 1000 more is inside the other pledge's total but overdraws the fund,
         // which has 500 left. This is the request that used to return 200.
         restAssuredExecutor.execute(() -> given().contentType("application/json")
@@ -8824,6 +8844,19 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .body(containsString("this allocation asks 1000"))
                                                  .body("messageKey", endsWith(".checks.PledgePayment_rollupGuard_Fund_Budget"))
                                                  .body("field", equalTo("Amount")));
+        // The authored message is a catalog entry of the model too: a Bulgarian request is answered
+        // under the same key with the figures as parameters, so a bg catalog of the model translates it.
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .header("Accept-Language", "bg")
+                                                 .body("{\"Pledge\":" + secondPledge.get() + ",\"Fund\":" + fundId.get()
+                                                         + ",\"Amount\":1000}")
+                                                 .when()
+                                                 .post(API + "/pledge/PledgePaymentController")
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("messageKey", endsWith(".checks.PledgePayment_rollupGuard_Fund_Budget"))
+                                                 .body("messageParams.requested", notNullValue())
+                                                 .body("messageParams.remaining", notNullValue()));
         // What fits under both is still accepted, and the fund's own roll-up follows it.
         restAssuredExecutor.execute(() -> given().contentType("application/json")
                                                  .body("{\"Pledge\":" + secondPledge.get() + ",\"Fund\":" + fundId.get()
