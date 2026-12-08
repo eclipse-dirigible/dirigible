@@ -1210,8 +1210,13 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   raises its posting's moment only once, at the insert, so the posting also listens to the source's
   edit and re-derives the post through the same comparison: an edited payment rewrites its DRAFT
   entry in place, and once the entry has left its `init:` status the divergence is logged, as for an
-  amended re-issue. The edit never writes a FIRST post - a source the create skipped (no rule row,
-  a false `when`) stays on the unposted worklist. Nothing to declare.
+  amended re-issue. A source with no live post is posted by its next edit, once the edit makes it
+  due (the event `when` holds, the rule row is there, an item row qualifies). Nothing to declare.
+  **A source that derives no item is not posted (#9071).** When every `items:` row carries a `when:`
+  and none holds - a depreciation of 0.00, an invoice with no taxable amount - no document is
+  created at all: no empty draft, no number drawn, no task. Guard the rows; do not add an event
+  `when` for it. An existing live post whose source is edited down to no item keeps its header and
+  loses its lines while it is still in its `init:` status - reject it or edit the source again.
   **A rejected or reversed entry is history (#7959).** The post a source carries is its LIVE entry:
   one whose status seed row is classified `stage: cancelled` or `stage: void` (the accountant rejected
   it), a `reversals:` twin, and an entry whose `backLink` names a twin standing in the reversal's
