@@ -4834,6 +4834,18 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertEquals("posts [[{\"propertyName\":\"WithinAllowance\",\"operator\":\"EQ\",\"value\":true}]] lists 0 | Yes",
                 pageUrlFilters(bookingListPage, "BookingManageListPage", "#/Booking?WithinAllowance=true", statusRows),
                 "a boolean must filter EQ by its real true/false");
+        // #9080: a windowed report's row also names its window, as the date column's range - each
+        // bound a whole day, either alone; anything that is no day is ignored.
+        assertEquals(
+                "posts [[{\"propertyName\":\"Date\",\"operator\":\"GTE\",\"value\":\"2025-10-01\"},"
+                        + "{\"propertyName\":\"Date\",\"operator\":\"LT\",\"value\":\"2025-11-01\"}]] lists 0 | 2025-10-01 - 2025-10-31",
+                pageUrlFilters(entrySortPage, "EntryManageListPage", "#/Entry?Date.from=2025-10-01&Date.to=2025-10-31", statusRows),
+                "a date window must filter the whole days from its first to its last, and show as one chip");
+        assertEquals("posts [[{\"propertyName\":\"Date\",\"operator\":\"GTE\",\"value\":\"2025-10-01\"}]] lists 0 | From 2025-10-01",
+                pageUrlFilters(entrySortPage, "EntryManageListPage", "#/Entry?Date.from=2025-10-01&Date.to=soon", statusRows),
+                "a bound that is no day must be ignored, the other kept");
+        assertEquals("posts [] lists 1 | ", pageUrlFilters(entrySortPage, "EntryManageListPage", "#/Entry?Date=2025-10-01", statusRows),
+                "a date column without a bound must be ignored");
         assertFalse(campaignListView.contains("detailPanel("), "the record sheet shows the master's fields only, not its collections");
         assertTrue(contentOf("gen/emission/views/Campaign/Campaign-form.html").contains("detailPanel({...d"),
                 "a master's detail collections must render on the form its Preview / Edit open");
@@ -10168,7 +10180,9 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                     "var pages = {}; var window = this; var localStorage = { getItem: () => null };"
                             + " var document = { addEventListener: (event, callback) => callback() };"
                             + " var Alpine = { data: (name, factory) => { pages[name] = factory; }, directive: () => {} };"
-                            + " window.location = { hash: '" + hash + "', pathname: '/' };");
+                            + " window.location = { hash: '" + hash + "', pathname: '/' };"
+                            // a date chip prints its days through the shell's formatter
+                            + " window.HarmoniaFormat = { value: (v) => String(v) };");
             // the shared runtime a generated index.html loads first: T() and App
             context.eval("js", classpathResource("/META-INF/dirigible/application-core/shell/js/app.js"));
             context.eval("js", "var __posts = []; var __lists = 0;" + " App.services.api = {"
