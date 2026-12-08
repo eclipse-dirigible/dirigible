@@ -10,7 +10,6 @@
 package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
-import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -31,6 +30,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.annotation.DirtiesContext;
+
+import io.restassured.http.ContentType;
 
 /**
  * A {@code checks:} refusal is answered to the person who pressed the button - as the 400 their
@@ -187,7 +188,10 @@ class IntentCheckGateRefusalIT extends IntegrationTest {
                                                  .post(TASKS + "/" + task)
                                                  .then()
                                                  .statusCode(400)
-                                                 .body(containsString(REFUSAL)));
+                                                 // The refusal body every client reads its one sentence from: as plain
+                                                 // text the task form showed only its own generic failure (issue #9111).
+                                                 .contentType(ContentType.JSON)
+                                                 .body("message", equalTo(REFUSAL)));
         restAssuredExecutor.execute(() -> given().when()
                                                  .get(INVOICES + "/" + invoice)
                                                  .then()
