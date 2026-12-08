@@ -2802,6 +2802,9 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                           .post(GENERATE_URL)
                                                           .then()
                                                           .statusCode(200)
+                                                          // Every attribute the model sets is read by a template or claimed by a stage
+                                                          // (#9123).
+                                                          .body("warnings", not(hasItem(containsString("no generation stage claims it"))))
                                                           .extract()
                                                           .jsonPath()
                                                           .getList("codeGenerations")));
