@@ -20,9 +20,9 @@ import org.eclipse.dirigible.components.api.http.HttpSessionFacade;
 import org.eclipse.dirigible.components.base.context.ContextException;
 import org.eclipse.dirigible.components.base.context.OriginatingUser;
 import org.eclipse.dirigible.components.base.context.ThreadLanguage;
-import org.eclipse.dirigible.components.base.i18n.RequestLanguage;
 import org.eclipse.dirigible.components.base.context.ThreadContextFacade;
 import org.eclipse.dirigible.components.base.http.roles.Roles;
+import org.eclipse.dirigible.components.base.i18n.EffectiveLanguage;
 import org.eclipse.dirigible.components.base.util.AuthoritiesUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -58,8 +58,6 @@ public class UserFacade {
     /** The Constant INVOCATION_COUNT. */
     private static final String INVOCATION_COUNT = "invocation.count";
 
-    /** The Constant LANGUAGE_HEADER. */
-    private static final String LANGUAGE_HEADER = "accept-language";
 
     /** The Constant ANY_LANGUAGE. */
     private static final String ANY_LANGUAGE = "*";
@@ -391,47 +389,37 @@ public class UserFacade {
     }
 
     /**
-     * The accept-language attribute returns multiple values. Eg. en-GB,en-US;q=0.9,en;q=0.8 Substring
-     * until the semicolon to get the IETF (BCP 47) format.
+     * The language of the current thread ({@link EffectiveLanguage#find()}): the bound one, else the
+     * first range of the request's {@code Accept-Language}, normalized ({@code bg_BG} is
+     * {@code bg-BG}).
      *
-     * @return the language
+     * @return the language; {@code *} in a request that names none, {@code null} outside a request
      */
     public static String getLanguage() {
-        Optional<String> override = ThreadLanguage.get();
-        if (override.isPresent()) {
-            return override.get();
+        Optional<String> language = EffectiveLanguage.find();
+        if (language.isPresent()) {
+            return language.get();
         }
         if (HttpRequestFacade.isValid()) {
-            String language = HttpRequestFacade.getHeader(LANGUAGE_HEADER);
-            if (language == null || language.isEmpty()) {
-                return ANY_LANGUAGE;
-            }
-            // A malformed value degrades to "no language preference", never to a failed request.
-            return RequestLanguage.firstRange(language)
-                                  .orElse("");
-        } else {
-            if (logger.isErrorEnabled()) {
-                logger.error(NO_VALID_REQUEST);
-            }
+            return ANY_LANGUAGE;
+        }
+        if (logger.isErrorEnabled()) {
+            logger.error(NO_VALID_REQUEST);
         }
         return null;
     }
 
     /**
-     * The language of the current thread when one is known, without logging anything when none is: the
-     * thread-bound language ({@link ThreadLanguage} - a render's override, or the language of the user
-     * whose write raised the event being handled), else the request's {@code Accept-Language}. A
-     * request that names no language ({@code *}) or a malformed one answers empty.
+     * The language of the current thread when one is known ({@link EffectiveLanguage#find()}, #9162),
+     * without logging anything when none is: the thread-bound language ({@link ThreadLanguage} - a
+     * render's override, or the language of the user whose write raised the event being handled), else
+     * the request's {@code Accept-Language}. A request that names no language ({@code *}) or a
+     * malformed one answers empty.
      *
      * @return the language, or empty outside a request and without a bound language
      */
     public static Optional<String> findLanguage() {
-        Optional<String> override = ThreadLanguage.get();
-        if (override.isPresent() || !HttpRequestFacade.isValid()) {
-            return override;
-        }
-        String language = getLanguage();
-        return language == null || language.isBlank() || ANY_LANGUAGE.equals(language) ? Optional.empty() : Optional.of(language);
+        return EffectiveLanguage.find();
     }
 
     /**

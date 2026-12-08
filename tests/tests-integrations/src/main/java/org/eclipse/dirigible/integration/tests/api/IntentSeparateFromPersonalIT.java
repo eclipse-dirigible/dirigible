@@ -10,11 +10,12 @@
 package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
-import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -67,6 +68,13 @@ class IntentSeparateFromPersonalIT extends IntegrationTest {
     private static final String CASED_OWNER = "leave-cased-owner";
     /** Files requests on the employees' behalf, approves none. */
     private static final String CLERK = "leave-clerk";
+    /**
+     * A manager working in Bulgarian, filing their own leave - a user of their own, as the users of the
+     * other test stay in the tenant.
+     */
+    private static final String BG_OWNER = "leave-bg-owner";
+    /** The clerk who registers that manager as an employee. */
+    private static final String BG_CLERK = "leave-bg-clerk";
 
     private static final String INTENT_YAML = """
             name: leaveowner
@@ -90,14 +98,28 @@ class IntentSeparateFromPersonalIT extends IntegrationTest {
                 trigger: { onCreate: LeaveRequest }
                 steps:
                   - { name: approve, kind: userTask, args: { assignee: manager, form: ApproveLeave, separateFrom: personal } }
-                  - { name: acknowledge, kind: userTask, args: { assignee: personal } }
+                  - { name: decide, kind: decision, args: { if: "action == 'approve'", then: acknowledge, else: done } }
+                  - { name: acknowledge, kind: userTask, args: { assignee: personal, next: done } }
+                  - { name: done, kind: end }
 
             forms:
-              - { name: ApproveLeave, forEntity: LeaveRequest, fields: [days], actions: [approve] }
+              - { name: ApproveLeave, forEntity: LeaveRequest, fields: [days], actions: [approve, reject] }
 
             permissions:
               - { role: Clerk,    can: [Employee:write, LeaveRequest:write] }
               - { role: Manager,  can: [LeaveRequest:write] }
+            """;
+
+    /**
+     * What a developer adds to translate the module into Bulgarian: the request's label in the model's
+     * catalog and the approval form's button captions in the form's - the keys the generated en-US
+     * catalogs carry, which the separation refusal names (dirigible #8734).
+     */
+    private static final String BG_CATALOG = """
+            {
+              "leaveowner-model": { "t": { "LEAVEOWNER_LEAVE_REQUEST": "Заявление за отпуск" } },
+              "ApproveLeave-form": { "t": { "Approve": "Одобри", "Reject": "Откажи" } }
+            }
             """;
 
     @Autowired
@@ -166,6 +188,50 @@ class IntentSeparateFromPersonalIT extends IntegrationTest {
                 "localhost", CASED_OWNER, PASSWORD);
     }
 
+    /**
+     * A refusal names what the owner tried and the document, in the owner's language, as a 409 every
+     * client quotes (dirigible #8734): the user has the role, the rule keeps them off this record.
+     */
+    @Test
+    void the_refusal_names_what_the_owner_tried_and_the_document_in_the_owners_language() {
+        generate();
+        // The keys the task names are the ones the generated en-US catalogs carry.
+        assertTrue(catalog("en-US/leaveowner.model.json").contains("\"LEAVEOWNER_LEAVE_REQUEST\": \"Leave Request\""),
+                catalog("en-US/leaveowner.model.json"));
+        assertTrue(catalog("en-US/ApproveLeave.form.json").contains("\"Reject\": \"Reject\""), catalog("en-US/ApproveLeave.form.json"));
+        write(PROJECT_PATH + "/i18n/bg-BG/leaveowner-bg.json", BG_CATALOG);
+        publish();
+        securityUtil.createUserInDefaultTenant(BG_OWNER, PASSWORD, "Manager");
+        securityUtil.createUserInDefaultTenant(BG_CLERK, PASSWORD, "Clerk");
+        String approve = taskFor(createLeave(BG_OWNER, create(BG_CLERK, EMPLOYEES, "{\"Email\":\"" + BG_OWNER + "\"}")));
+
+        assertRefusedInBulgarian(approve, "{\"action\":\"CLAIM\"}", "application-core:refusals.bpm.separation.claim",
+                "Не можете да поемете тази задача: записът „Заявление за отпуск“, за който се отнася, е ваш.");
+        assertRefusedInBulgarian(approve, completion(), "application-core:refusals.bpm.separation.action",
+                "Не можете да изберете „Одобри“ за ваш собствен запис „Заявление за отпуск“.");
+        assertRefusedInBulgarian(approve, "{\"action\":\"COMPLETE\",\"data\":{\"action\":\"reject\"}}",
+                "application-core:refusals.bpm.separation.action",
+                "Не можете да изберете „Откажи“ за ваш собствен запис „Заявление за отпуск“.");
+    }
+
+    private void assertRefusedInBulgarian(String task, String body, String key, String message) {
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", "bg-BG")
+                                                 .contentType("application/json")
+                                                 .body(body)
+                                                 .post(TASKS + "/" + task)
+                                                 .then()
+                                                 .statusCode(409)
+                                                 .body("messageKey", equalTo(key))
+                                                 .body("message", equalTo(message)),
+                "localhost", BG_OWNER, PASSWORD);
+    }
+
+    private String catalog(String path) {
+        return new String(repository.getResource(PROJECT_PATH + "/i18n/" + path)
+                                    .getContent(),
+                StandardCharsets.UTF_8);
+    }
+
     /** The owner's open Acknowledge task of this request's instance, as their own Inbox lists it. */
     private String acknowledgeFor(int leave) {
         String match = "find { it.processInstanceBusinessKey == '" + leave + "' && it.name == 'Acknowledge' }";
@@ -188,13 +254,13 @@ class IntentSeparateFromPersonalIT extends IntegrationTest {
     private void assertOwnerKeptOffAndAnotherManagerApproves(String approve, String owner) {
         // Each refusal is attempted ONCE: a retried 200 would have claimed or completed the task.
         restAssuredExecutor.execute(() -> act(approve, "{\"action\":\"CLAIM\"}").then()
-                                                                                .statusCode(403)
-                                                                                .body(containsString(
-                                                                                        "You cannot approve your own leave request")),
+                                                                                .statusCode(409)
+                                                                                .body("message", equalTo(
+                                                                                        "You cannot take this task: it is about your own leave request.")),
                 "localhost", owner, PASSWORD);
         restAssuredExecutor.execute(() -> act(approve, completion()).then()
-                                                                    .statusCode(403)
-                                                                    .body(containsString("You cannot approve your own leave request")),
+                                                                    .statusCode(409)
+                                                                    .body("message", equalTo("You cannot approve your own leave request.")),
                 "localhost", owner, PASSWORD);
         restAssuredExecutor.execute(() -> act(approve, completion()).then()
                                                                     .statusCode(200),
@@ -254,7 +320,12 @@ class IntentSeparateFromPersonalIT extends IntegrationTest {
     }
 
     private void generateAndPublish() {
-        writeIntent();
+        generate();
+        publish();
+    }
+
+    private void generate() {
+        write(PROJECT_PATH + "/app.intent", INTENT_YAML);
         AtomicReference<List<Map<String, Object>>> plan = new AtomicReference<>();
         restAssuredExecutor.execute(() -> plan.set(given().when()
                                                           .post("/services/ide/intent/generate?workspace=" + WORKSPACE + "&project="
@@ -268,6 +339,9 @@ class IntentSeparateFromPersonalIT extends IntegrationTest {
             assertEquals(Boolean.TRUE, codeGeneration.get("generated"),
                     "generating code from " + codeGeneration.get("path") + " failed: " + codeGeneration.get("error"));
         }
+    }
+
+    private void publish() {
         restAssuredExecutor.execute(() -> given().when()
                                                  .post("/services/ide/publisher/" + WORKSPACE + "/" + PROJECT + "/")
                                                  .then()
@@ -275,13 +349,12 @@ class IntentSeparateFromPersonalIT extends IntegrationTest {
         synchronizationProcessor.forceProcessSynchronizers();
     }
 
-    private void writeIntent() {
-        String path = PROJECT_PATH + "/app.intent";
+    private void write(String path, String content) {
         IResource existing = repository.getResource(path);
         if (existing.exists()) {
-            existing.setContent(INTENT_YAML.getBytes(StandardCharsets.UTF_8));
+            existing.setContent(content.getBytes(StandardCharsets.UTF_8));
         } else {
-            repository.createResource(path, INTENT_YAML.getBytes(StandardCharsets.UTF_8));
+            repository.createResource(path, content.getBytes(StandardCharsets.UTF_8));
         }
     }
 

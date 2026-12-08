@@ -32,6 +32,13 @@
             "collection": "claimListeners"
         },
         {
+            "location": "/template-application-events-java/events/Members.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{className}}.java",
+            "engine": "velocity",
+            "collection": "members"
+        },
+        {
             "location": "/template-application-events-java/events/FieldLoader.java.template",
             "action": "generate",
             "rename": "gen/events/{{javaGenFolderName}}/{{handler}}.java",
@@ -261,6 +268,13 @@
             "rename": "gen/events/{{javaGenFolderName}}/{{className}}GenerateLineRelease.java",
             "engine": "velocity",
             "collection": "generateLineReleases"
+        },
+        {
+            "location": "/template-application-events-java/events/CreateItems.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{className}}.java",
+            "engine": "velocity",
+            "collection": "createItems"
         },
         {
             "location": "/template-application-events-java/events/Transition.java.template",

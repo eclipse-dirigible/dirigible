@@ -115,13 +115,14 @@ class ProcessTriggerRestartEndpointTest {
         assertEquals("Conflict", body.get("error"));
     }
 
+    /** An operator's endpoint (Monitoring): the reason is what they troubleshoot from (#9125). */
     @Test
-    void aFailedStartIsAServerErrorWithoutItsText() {
+    void aFailedStartIsAServerErrorWithItsMessage() {
         ProcessTriggerRestartEndpoint endpoint = endpoint(new RecordingTrigger("TimesheetApproval"));
 
         ResponseStatusException failed = assertThrows(ResponseStatusException.class, () -> endpoint.restart("TimesheetApproval", "broken"));
         assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, failed.getStatusCode());
-        assertNull(failed.getReason());
+        assertEquals("Starting the TimesheetApproval process for Timesheet [broken] failed - see the log", failed.getReason());
     }
 
     @Test

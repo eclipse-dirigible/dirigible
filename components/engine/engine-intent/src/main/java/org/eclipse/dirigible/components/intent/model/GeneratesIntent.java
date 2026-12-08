@@ -108,6 +108,15 @@ public class GeneratesIntent {
     /** Button label; defaults to a humanized {@link #name} when blank. */
     private String label;
 
+    /**
+     * One paragraph under the title of the button's dialog, prompt or confirm (issue #9197): what the
+     * action does. It may name the properties of the record the button is on as {@code {property}}.
+     */
+    private String description;
+
+    /** The caption of the dialog's run button (issue #9197); the shell's "Run" when absent. */
+    private String submit;
+
     /** Optional Lucide icon name carried onto the contribution descriptor. */
     private String icon;
 
@@ -411,6 +420,51 @@ public class GeneratesIntent {
 
     public void setLabel(String label) {
         this.label = label;
+    }
+
+    public String getDescription() {
+        return description;
+    }
+
+    public void setDescription(String description) {
+        this.description = description;
+    }
+
+    /**
+     * Whether the dialog carries a description.
+     *
+     * @return true when {@code description:} is not blank
+     */
+    public boolean hasDescription() {
+        return description != null && !description.isBlank();
+    }
+
+    public String getSubmit() {
+        return submit;
+    }
+
+    public void setSubmit(String submit) {
+        this.submit = submit;
+    }
+
+    /**
+     * Whether the dialog's run button carries its own caption.
+     *
+     * @return true when {@code submit:} is not blank
+     */
+    public boolean hasSubmit() {
+        return submit != null && !submit.isBlank();
+    }
+
+    /**
+     * Whether the dialog carries any authored text of its own (issue #9197): a description, a run
+     * button caption or a prompt input's help line.
+     *
+     * @return true when at least one is declared
+     */
+    public boolean hasDialogTexts() {
+        return hasDescription() || hasSubmit() || (prompt != null && prompt.stream()
+                                                                           .anyMatch(PromptFieldIntent::hasHelp));
     }
 
     public String getIcon() {

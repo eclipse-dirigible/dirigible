@@ -87,7 +87,8 @@ public class ProcessTriggerRestartEndpoint extends BaseEndpoint {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, null, ex);
         } catch (IllegalStateException ex) {
             LOGGER.error("Restart of process [{}] for {} [{}] failed", loggedProcess, trigger.entity(), loggedId, ex);
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, null, ex);
+            // an operator's endpoint (Monitoring): the reason is what they troubleshoot from (#9125)
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, ex.getMessage(), ex);
         }
     }
 

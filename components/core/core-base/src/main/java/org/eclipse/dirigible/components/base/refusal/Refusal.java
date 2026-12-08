@@ -86,6 +86,33 @@ public final class Refusal extends RuntimeException {
     }
 
     /**
+     * A placeholder value that is itself a label from a catalog - a document's or an action's name in
+     * the module that generated it - translated into the language the sentence is answered in.
+     *
+     * @param key the label's fully qualified catalog key, or {@code null} when it has none
+     * @param text the label in the default language
+     * @return the value to pass as a placeholder
+     */
+    public static Label label(String key, String text) {
+        return new Label(key, text);
+    }
+
+    /**
+     * A placeholder value translated with its sentence: the label's catalog key and its default text.
+     *
+     * @param key the label's fully qualified catalog key, or {@code null} when it has none
+     * @param text the label in the default language
+     */
+    public record Label(String key, String text) {
+
+        /** The default text - what the English sentence and the log read. */
+        @Override
+        public String toString() {
+            return text;
+        }
+    }
+
+    /**
      * This refusal about one input, so a form marks it whatever language the sentence is in.
      *
      * @param inputName the input's name, as the request named it

@@ -16,7 +16,10 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
+import org.eclipse.dirigible.commons.config.DirigibleConfig;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.base.tenant.DefaultTenant;
+import org.eclipse.dirigible.components.base.tenant.TenantMemberEvent;
 import org.eclipse.dirigible.components.base.tenant.TenantUserForgetParticipant;
 import org.eclipse.dirigible.components.tenants.domain.Tenant;
 import org.eclipse.dirigible.components.tenants.domain.TenantProperties;
@@ -27,6 +30,7 @@ import org.eclipse.dirigible.components.tenants.service.UserService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -55,6 +59,12 @@ import org.springframework.web.server.ResponseStatusException;
  *
  * Every user is applied in a transaction of its own: a failure on one leaves the others applied,
  * and the provisioning system's next push or resync repairs the rest.
+ *
+ * <p>
+ * Each applied user, once committed, is announced to the applications as a
+ * {@link TenantMemberEvent} (#9180) - {@code SNAPSHOT} for a live one, {@code REMOVED} for a
+ * tombstone, rule 4's included - where tenant users management is switched on. An ignored snapshot
+ * announces nothing.
  */
 @Service
 class TenantUserReplicaService {
@@ -85,6 +95,9 @@ class TenantUserReplicaService {
     /** A read-only transaction for the views, which read the lazy roles. */
     private final TransactionTemplate reads;
 
+    /** Where an applied user is announced to the applications. */
+    private final ApplicationEventPublisher events;
+
     /**
      * Instantiates the service.
      *
@@ -95,11 +108,13 @@ class TenantUserReplicaService {
      * @param forgetParticipants what other modules keep about a person
      * @param defaultTenant the default tenant
      * @param transactionManager the SystemDB transaction manager
+     * @param events where an applied user is announced to the applications
      */
     TenantUserReplicaService(TenantUserRepository users, TenantService tenants, TenantPropertiesService properties,
             UserService platformUsers, List<TenantUserForgetParticipant> forgetParticipants,
             @DefaultTenant org.eclipse.dirigible.components.base.tenant.Tenant defaultTenant,
-            @Qualifier("transactionManager") PlatformTransactionManager transactionManager) {
+            @Qualifier("transactionManager") PlatformTransactionManager transactionManager, ApplicationEventPublisher events) {
+        this.events = events;
         this.users = users;
         this.tenants = tenants;
         this.properties = properties;
@@ -131,6 +146,10 @@ class TenantUserReplicaService {
         for (TenantUserSync.Snapshot snapshot : body.users()) {
             if (applyWithRetry(tenantId, snapshot)) {
                 applied++;
+                announce(TenantUserStatus.REMOVED.name()
+                                                 .equals(snapshot.status()) ? TenantMemberEvent.Kind.REMOVED
+                                                         : TenantMemberEvent.Kind.SNAPSHOT,
+                        tenantId, TenantUserRules.normalize(snapshot.email()));
             } else {
                 ignored++;
             }
@@ -149,7 +168,8 @@ class TenantUserReplicaService {
      * case, and lets every {@link TenantUserForgetParticipant} remove what its module keeps about the
      * person. No tombstone is left, so nothing guards this person's ordering any more: no later
      * snapshot is expected to name them. Finding nothing is success, and the tenant's revision is
-     * untouched.
+     * untouched. Its log line names the tenant and the counts, never the email: the person asked to be
+     * erased, and a log line that kept the address would undo that (#9190).
      *
      * @param tenantId the tenant id
      * @param email the email
@@ -167,8 +187,8 @@ class TenantUserReplicaService {
             long replicaRows = users.deleteByTenantIdAndEmail(tenantId, normalized);
             int platformRows = platformUsers.deleteUsersByTenantIdAndUsernameIgnoreCase(tenantId, normalized);
             forgetParticipants.forEach(participant -> participant.forget(tenantId, normalized));
-            logger.info("Tenant [{}] forgot [{}]: deleted [{}] replica user(s) and [{}] platform user(s)", LogSanitizer.sanitize(tenantId),
-                    LogSanitizer.sanitize(normalized), replicaRows, platformRows);
+            logger.info("Tenant [{}] forgot a person: deleted [{}] replica user(s) and [{}] platform user(s)",
+                    LogSanitizer.sanitize(tenantId), replicaRows, platformRows);
         });
     }
 
@@ -252,6 +272,24 @@ class TenantUserReplicaService {
             logger.debug("Tenant users snapshot for tenant [{}]: [{}] was inserted concurrently - applying again",
                     LogSanitizer.sanitize(tenantId), LogSanitizer.sanitize(snapshot.email()));
             return Boolean.TRUE.equals(writes.execute(status -> applyOne(tenantId, snapshot)));
+        }
+    }
+
+    /**
+     * Announces a committed change of one user to the applications, where tenant users management is
+     * switched on. A listener's failure never undoes or fails the apply.
+     */
+    private void announce(TenantMemberEvent.Kind kind, String tenantId, String email) {
+        if (!DirigibleConfig.TENANT_USERS_ENABLED.getBooleanValue()) {
+            return;
+        }
+        try {
+            events.publishEvent(new TenantMemberEvent(kind, tenantId, email, null));
+        } catch (RuntimeException e) {
+            // The failure's class only: its message may carry the person's address.
+            logger.warn("Tenant users snapshot for tenant [{}]: announcing a [{}] failed with [{}]", LogSanitizer.sanitize(tenantId), kind,
+                    e.getClass()
+                     .getName());
         }
     }
 
@@ -349,6 +387,7 @@ class TenantUserReplicaService {
                                                          .orElse(Boolean.FALSE));
             if (Boolean.TRUE.equals(done)) {
                 removed++;
+                announce(TenantMemberEvent.Kind.REMOVED, tenantId, email);
             }
         }
         return removed;
@@ -370,8 +409,10 @@ class TenantUserReplicaService {
         }
         if (TenantStatus.DEPROVISIONING == tenant.get()
                                                  .getStatus()) {
-            // its replica is being deleted; a snapshot written now would leave orphan rows behind
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Tenant [" + tenantId + "] is being deprovisioned");
+            // its replica is being deleted; a snapshot written now would leave orphan rows behind - and an
+            // Owner's list asked meanwhile reads why (#9056)
+            throw Refusal.conflict("application-core:refusals.tenantUsers.tenantDeprovisioning",
+                    "This tenant is being removed. Its users can no longer be changed.");
         }
     }
 }

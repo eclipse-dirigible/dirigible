@@ -278,6 +278,29 @@ document.addEventListener('alpine:init', () => {
       return numeric ? this.displayNumber(v, '0') : v;
     },
     widgetAlignClass(c) { return c.align === 'right' ? 'text-right' : ''; },
+    // A list tile is a quick look and its figures are what the reader came for (#9184): a text column
+    // gives way before the tile scrolls. Its cells are cut with an ellipsis (the whole value is the
+    // cell's title) and add nothing to the column's width, so the column is as wide as its header at
+    // the least and takes the room the numbers and dates leave - shared between several text columns
+    // by the length of what each holds. A number or a date is never cut. Only the tile does this; the
+    // report page (View all) prints the whole text. The rows are passed in: the generated shell's
+    // dashboard keeps its tiles' rows itself.
+    widgetTextColumn(c) {
+      return !c.pattern && c.align !== 'right' && /CHAR|TEXT|CLOB|STRING/i.test(String(c.type || ''));
+    },
+    widgetCellClass(c) { return this.widgetTextColumn(c) ? 'truncate' : this.widgetAlignClass(c); },
+    widgetCellStyle(c) { return this.widgetTextColumn(c) ? 'max-width: 0' : null; },
+    widgetCellTitle(row, c) {
+      const v = row[c.alias];
+      return this.widgetTextColumn(c) && v !== null && v !== undefined && v !== '' ? String(v) : null;
+    },
+    widgetHeadStyle(it, c, rows) {
+      if (!this.widgetTextColumn(c)) return null;
+      const weight = (col) => (rows || []).reduce((max, row) => Math.max(max, String(row[col.alias] ?? '').length),
+        String(this.widgetColumnLabel(it, col) ?? '').length) || 1;
+      const total = this.widgetColumns(it).filter(col => this.widgetTextColumn(col)).reduce((sum, col) => sum + weight(col), 0);
+      return 'width: ' + Math.max(1, Math.round(100 * weight(c) / total)) + '%';
+    },
 
     // Decimals from the column pattern, separators from the instance Number setting (services/format.js);
     // empty cells stay blank ('') rather than showing a dash.

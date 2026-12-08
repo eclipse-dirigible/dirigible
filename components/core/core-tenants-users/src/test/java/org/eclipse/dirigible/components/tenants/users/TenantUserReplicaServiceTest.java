@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.tenants.users;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -27,6 +28,10 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
+import org.eclipse.dirigible.commons.config.Configuration;
+import org.eclipse.dirigible.commons.config.DirigibleConfig;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
+import org.eclipse.dirigible.components.base.tenant.TenantMemberEvent;
 import org.eclipse.dirigible.components.base.tenant.TenantUserForgetParticipant;
 import org.eclipse.dirigible.components.tenants.domain.Tenant;
 import org.eclipse.dirigible.components.tenants.domain.TenantProperties;
@@ -34,13 +39,21 @@ import org.eclipse.dirigible.components.tenants.domain.TenantStatus;
 import org.eclipse.dirigible.components.tenants.service.TenantPropertiesService;
 import org.eclipse.dirigible.components.tenants.service.TenantService;
 import org.eclipse.dirigible.components.tenants.service.UserService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.web.server.ResponseStatusException;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 class TenantUserReplicaServiceTest {
 
@@ -54,10 +67,18 @@ class TenantUserReplicaServiceTest {
     private TenantPropertiesService properties;
     private UserService platformUsers;
     private TenantUserForgetParticipant forgetParticipant;
+    private ApplicationEventPublisher events;
     private TenantUserReplicaService service;
+
+    @AfterEach
+    void switchTenantUsersOff() {
+        Configuration.remove(DirigibleConfig.TENANT_USERS_ENABLED.getKey());
+    }
 
     @BeforeEach
     void setUp() {
+        Configuration.set(DirigibleConfig.TENANT_USERS_ENABLED.getKey(), "true");
+        events = mock(ApplicationEventPublisher.class);
         users = mock(TenantUserRepository.class);
         tenants = mock(TenantService.class);
         when(tenants.findById(TENANT)).thenReturn(Optional.of(mock(Tenant.class)));
@@ -72,7 +93,64 @@ class TenantUserReplicaServiceTest {
         // A mock manager runs every TransactionTemplate callback inline.
         forgetParticipant = mock(TenantUserForgetParticipant.class);
         service = new TenantUserReplicaService(users, tenants, properties, platformUsers, List.of(forgetParticipant), defaultTenant,
-                mock(PlatformTransactionManager.class));
+                mock(PlatformTransactionManager.class), events);
+    }
+
+    @Test
+    void anAppliedLiveUserIsAnnouncedAsASnapshotMember() {
+        service.apply(TENANT, changed(user(" Ann@Example.com ", 6, "INVITED")));
+
+        verify(events).publishEvent(new TenantMemberEvent(TenantMemberEvent.Kind.SNAPSHOT, TENANT, "ann@example.com", null));
+    }
+
+    @Test
+    void anAppliedRemovedUserIsAnnouncedAsRemoved() {
+        stored("ann@example.com", 5, TenantUserStatus.ASSIGNED);
+
+        service.apply(TENANT, changed(user("ann@example.com", 6, "REMOVED")));
+
+        verify(events).publishEvent(new TenantMemberEvent(TenantMemberEvent.Kind.REMOVED, TENANT, "ann@example.com", null));
+    }
+
+    @Test
+    void anIgnoredSnapshotIsNotAnnounced() {
+        stored("ann@example.com", 5, TenantUserStatus.ASSIGNED);
+
+        service.apply(TENANT, changed(user("ann@example.com", 4, "INVITED")));
+
+        verify(events, never()).publishEvent(any(Object.class));
+    }
+
+    @Test
+    void aResyncAnnouncesTheRowsItTombstones() {
+        TenantUser below = stored("below@example.com", 3, TenantUserStatus.ASSIGNED);
+        when(users.findByTenantIdAndStatusNotOrderByEmail(TENANT, TenantUserStatus.REMOVED)).thenReturn(List.of(below));
+
+        service.apply(TENANT, new TenantUserSync(true, 10L, List.of(), null));
+
+        verify(events).publishEvent(new TenantMemberEvent(TenantMemberEvent.Kind.REMOVED, TENANT, "below@example.com", null));
+    }
+
+    @Test
+    void nothingIsAnnouncedWhereTenantUsersManagementIsOff() {
+        Configuration.remove(DirigibleConfig.TENANT_USERS_ENABLED.getKey());
+
+        TenantUserSync.Result result = service.apply(TENANT, changed(user("ann@example.com", 6, "ASSIGNED")));
+
+        assertEquals(1, result.applied());
+        verifyNoInteractions(events);
+    }
+
+    @Test
+    void aFailingAnnouncementNeverFailsTheApply() {
+        org.mockito.Mockito.doThrow(new IllegalStateException("a listener failed"))
+                           .when(events)
+                           .publishEvent(any(Object.class));
+
+        TenantUserSync.Result result =
+                service.apply(TENANT, changed(user("ann@example.com", 6, "ASSIGNED"), user("bob@example.com", 6, "ASSIGNED")));
+
+        assertEquals(2, result.applied());
     }
 
     @Test
@@ -309,10 +387,10 @@ class TenantUserReplicaServiceTest {
         when(deprovisioning.getStatus()).thenReturn(TenantStatus.DEPROVISIONING);
         when(tenants.findById(TENANT)).thenReturn(Optional.of(deprovisioning));
 
-        ResponseStatusException refused =
-                assertThrows(ResponseStatusException.class, () -> service.apply(TENANT, changed(user("ann@example.com", 1, "INVITED"))));
+        Refusal refused = assertThrows(Refusal.class, () -> service.apply(TENANT, changed(user("ann@example.com", 1, "INVITED"))));
 
-        assertEquals(HttpStatus.CONFLICT, refused.getStatusCode());
+        assertEquals(HttpStatus.CONFLICT, refused.getStatus());
+        assertEquals("application-core:refusals.tenantUsers.tenantDeprovisioning", refused.getMessageKey());
         verify(users, never()).findForUpdateByTenantIdAndEmail(any(), any());
     }
 
@@ -342,6 +420,32 @@ class TenantUserReplicaServiceTest {
         // the role rows go through the entity's cascade, which TenantUserSnapshotApiIT asserts on the table
         verify(users).deleteByTenantIdAndEmail(TENANT, "ann@example.com");
         verify(platformUsers).deleteUsersByTenantIdAndUsernameIgnoreCase(TENANT, "ann@example.com");
+    }
+
+    @Test
+    void forgetLogsTheTenantAndTheCountsButNeverTheEmail() {
+        when(users.deleteByTenantIdAndEmail(TENANT, "ann@example.com")).thenReturn(1L);
+        Logger logger = (Logger) LoggerFactory.getLogger(TenantUserReplicaService.class);
+        ListAppender<ILoggingEvent> log = new ListAppender<>();
+        log.start();
+        Level level = logger.getLevel();
+        logger.setLevel(Level.INFO);
+        logger.addAppender(log);
+        try {
+            service.forget(TENANT, " Ann@Example.com ");
+        } finally {
+            logger.detachAppender(log);
+            logger.setLevel(level);
+        }
+
+        List<String> lines = log.list.stream()
+                                     .map(ILoggingEvent::getFormattedMessage)
+                                     .toList();
+        assertEquals(List.of("Tenant [acme] forgot a person: deleted [1] replica user(s) and [0] platform user(s)"), lines);
+        assertFalse(lines.stream()
+                         .anyMatch(line -> line.toLowerCase()
+                                               .contains("ann@example.com")),
+                "a log line of the erasure holds the address");
     }
 
     @Test
@@ -388,9 +492,10 @@ class TenantUserReplicaServiceTest {
         when(deprovisioning.getStatus()).thenReturn(TenantStatus.DEPROVISIONING);
         when(tenants.findById(TENANT)).thenReturn(Optional.of(deprovisioning));
 
-        ResponseStatusException refused = assertThrows(ResponseStatusException.class, () -> service.forget(TENANT, "ann@example.com"));
+        Refusal refused = assertThrows(Refusal.class, () -> service.forget(TENANT, "ann@example.com"));
 
-        assertEquals(HttpStatus.CONFLICT, refused.getStatusCode());
+        assertEquals(HttpStatus.CONFLICT, refused.getStatus());
+        assertEquals("application-core:refusals.tenantUsers.tenantDeprovisioning", refused.getMessageKey());
         verifyNoInteractions(users, platformUsers);
     }
 

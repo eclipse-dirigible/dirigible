@@ -281,6 +281,23 @@ class TenantUsersIT extends IntegrationTest {
                                                              + "}"))
            .andExpect(status().isConflict())
            .andExpect(jsonPath("$.reason").value("LAST_OWNER"));
+
+        // The server translates the refusal (#9056): asked in Bulgarian, the sentence, its key and the
+        // reason beside it - the page keeps no dictionary of its own.
+        mvc.perform(delete(USERS + "/" + me.get("id")
+                                           .asLong()).session(owner)
+                                                     .with(authentication(person(OWNER, "Owner")))
+                                                     .header("Accept-Language", "bg")
+                                                     .contentType(MediaType.APPLICATION_JSON)
+                                                     .content("{\"expectedRevision\":" + me.get("revision")
+                                                                                           .asLong()
+                                                             + "}"))
+           .andExpect(status().isConflict())
+           .andExpect(jsonPath("$.error").value("Conflict"))
+           .andExpect(
+                   jsonPath("$.message").value("Този човек е единственият собственик на наемателя. Първо направете някой друг собственик."))
+           .andExpect(jsonPath("$.messageKey").value("application-core:refusals.tenantUsers.lastOwner"))
+           .andExpect(jsonPath("$.reason").value("LAST_OWNER"));
     }
 
     @Test
@@ -429,7 +446,9 @@ class TenantUsersIT extends IntegrationTest {
                                    .content("{\"email\":\"clerk2@example.com\",\"roles\":[\"" + role + "\"]}"))
                .andExpect(status().isBadRequest())
                .andExpect(jsonPath("$.reason").value("INVALID_ROLE"))
-               .andExpect(jsonPath("$.message").value(containsString("[Owner, User, Accountant]")));
+               .andExpect(jsonPath("$.messageKey").value("application-core:refusals.tenantUsers.invalidRole"))
+               .andExpect(jsonPath("$.field").value("roles"))
+               .andExpect(jsonPath("$.message").value(containsString("Owner, User, Accountant")));
         }
 
         mvc.perform(get("/services/tenant-provisioning/user-roles").with(authentication(TenantUsersTestSupport.provisioner())))

@@ -588,10 +588,15 @@ document.addEventListener('alpine:init', () => {
     },
 
     lookups: {},   // relationship property name -> { fkValue: label }
+    // relationship property name -> [{ value, text }]: the Filter menu's options, in the order the
+    // form's picker of the same relation lists them (#9183). Kept beside the map because the map
+    // cannot carry an order - an object lists its integer keys ascending, whatever order they arrived in.
+    lookupOptions: {},
     // Fetch the referenced rows for each relationship (DROPDOWN) and MULTISELECT property once,
     // mapping key -> label.
     async loadLookups() {
       const all = {};
+      const options = {};
 #foreach($property in $properties)
 #if($property.widgetType == "DROPDOWN" || $property.widgetType == "DOCUMENT_STATUS" || $property.widgetType == "MULTISELECT")
       try {
@@ -599,12 +604,16 @@ document.addEventListener('alpine:init', () => {
         const map${property.name} = {};
         (opt${property.name} || []).forEach(e => { map${property.name}[e.${property.widgetDropDownKey}] = #labelOf($property "e"); });
         all['${property.name}'] = map${property.name};
+#if($property.widgetType != "MULTISELECT")
+        options['${property.name}'] = this.sortOptions((opt${property.name} || []).map(e => ({ value: String(e.${property.widgetDropDownKey}), text: #labelOf($property "e") })), '$!{property.widgetOptionsOrdered}');
+#end
       } catch (e) {
         console.error('[${name}ManageListPage] failed to load lookup for ${property.name}', e);
       }
 #end
 #end
       this.lookups = all;
+      this.lookupOptions = options;
       this.refreshIcons();
     },
     // A relationship FK shows its referenced label; otherwise fall back to the formatted value.
@@ -779,7 +788,9 @@ document.addEventListener('alpine:init', () => {
     // Read once, in init(), before the first load; the URL is not rewritten afterwards. A parameter
     // naming a filter column applies by the column's type: a relation is matched exactly against the
     // loaded lookup texts (one key filters EQ, several IN, none leaves the chip with no rows), a number
-    // takes Number(value), a boolean true/false. Any other type and an unknown name are ignored.
+    // takes Number(value), a boolean true/false. A date column takes the window a report counted in
+    // (#9080) as <Property>.from / <Property>.to, each a YYYY-MM-DD day, either alone for an open
+    // range. Any other type and an unknown name are ignored.
     urlFilterTexts: {},   // relation column -> the label a link named, for a chip holding several keys or none
     urlLookupsLoaded: false,
     async applyUrlFilters() {
@@ -798,7 +809,11 @@ document.addEventListener('alpine:init', () => {
         } catch (e) { /* a malformed escape names nothing */ }
       });
       const wanted = this.filterColumns.filter(c => Object.prototype.hasOwnProperty.call(params, c.name) && (c.type === 'fk' || c.type === 'number' || c.type === 'boolean'));
-      if (!wanted.length) return false;
+      const day = (name) => (Object.prototype.hasOwnProperty.call(params, name) && /^\d{4}-\d{2}-\d{2}$/.test(params[name]) ? params[name] : '');
+      const ranges = this.filterColumns.filter(c => c.type === 'date')
+        .map(c => ({ name: c.name, from: day(c.name + '.from'), to: day(c.name + '.to') }))
+        .filter(r => r.from || r.to);
+      if (!wanted.length && !ranges.length) return false;
       if (wanted.some(c => c.type === 'fk')) {
         await this.loadLookups();
         this.urlLookupsLoaded = true;
@@ -823,6 +838,7 @@ document.addEventListener('alpine:init', () => {
           next[col.name] = raw === 'true';
         }
       }
+      for (const r of ranges) next[r.name] = { from: r.from, to: r.to };
       this.columnFilters = next;
       this.urlFilterTexts = texts;
       return this.hasActiveColumnFilters;
@@ -904,10 +920,10 @@ document.addEventListener('alpine:init', () => {
       this.applyServerFilter();
     },
 
-    // FK filter dropdown options ({value,text}) from the already-loaded lookup map.
+    // FK filter dropdown options ({value,text}) from the already-loaded lookups, ordered as the form's
+    // picker orders them: the target's own `orderBy:`, else the displayed text (basePage.sortOptions).
     optionsForFilter(name) {
-      const m = this.lookups[name] || {};
-      return Object.keys(m).map(k => ({ value: k, text: m[k] }));
+      return this.lookupOptions[name] || [];
     },
 
     get filteredItems() {

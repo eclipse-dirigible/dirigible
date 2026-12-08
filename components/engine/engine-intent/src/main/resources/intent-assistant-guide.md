@@ -482,6 +482,18 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   (an identification status beside the overall one), model it as a PLAIN to-one relation without
   `function:`.
 - `precision` / `scale` - override the DECIMAL default (16, 2): `{ name: rate, type: decimal, precision: 18, scale: 6 }`.
+- `follows` (on a `date` field, #9210) - the date follows another date plus a number of days until
+  the user sets one of their own: `follows: "addDays(<date field>, <days>)"`, the days an integer
+  field of the entity (`addDays(sentOn, graceDays)`) or of the record one of its to-one relations
+  points at (`addDays(date, Customer.dueDays)` - a payment term, a delivery lead time). The entity
+  form and the document header recompute it when the date or the relation changes, before save, while
+  the field is empty or still holds the date the form computed; a date the user typed stays. The
+  server fills it only where it arrives empty (a REST create, a `generates:` create-from): a value
+  sent is never replaced, an update that leaves it out keeps the stored date, and a missing input (no
+  customer, no days) leaves it empty. Names are written as declared. Use it instead of
+  `calculatedActionOnCreate` (fills once, never follows a later change of the date) and of
+  `calculatedOnUpdate` (follows, but makes the field read-only); not beside `readOnly`, a `calculated*`
+  key, `dependsOn`, `defaultValue`, `stampOn`, `aggregate` or `fixedAfterCreate`.
 - `roundTo` (on a `decimal` field, #8307 / #8327) - round a money amount to the minor units of the
   currency the record is stated in: a path of to-one relations ending in the currency's integer
   digits column, e.g. `roundTo: Currency.rounding` on a document header, `roundTo:
@@ -599,8 +611,9 @@ a `required` text field is refused when it is blank after that trim - spaces alo
 - `aging:` (on a report) - **aged receivables / payables**: one row per dimension (the counterparty), one
   COLUMN per bucket of days past due, summing each open document's open amount as of a report date:
   `aging: { due: due, amount: "total - paid", buckets: [30, 60, 90], date: issuedOn }` yields `Not Yet Due` /
-  `Overdue 0-30` / `Overdue 31-60` / `Overdue 61-90` / `Overdue 90+` and the `Open Amount` they add up to. A document
-  due after the as-of date (or with no due date) is `Not Yet Due`, never `0-30`; one due ON it is 0 days past due.
+  `Overdue 1-30` / `Overdue 31-60` / `Overdue 61-90` / `Overdue 90+` and the `Open Amount` they add up to. A document
+  due ON or after the as-of date (or with no due date) is `Not Yet Due` - the day it falls due it is not late yet;
+  `Overdue 1-30` starts the day after, and a document 31 days past due is `Overdue 31-60`.
   `amount` is a numeric field or numeric fields joined by `+`/`-` (a missing value reads as 0); fully settled documents
   drop out. The report declares the date parameter `asOf` itself (rename it with `asOf: <name>`), defaulting to the day
   the report is run - do not declare it under `parameters:`. The optional `date` (the document date) leaves out
@@ -1029,7 +1042,11 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   controller answers `428 Precondition Required` listing the warnings, the generated UI shows ONE
   confirm dialog with all of them, and the save goes through when the user confirms (a REST client
   repeats the request with the listed codes in the `X-Confirm-Warnings` header). Process steps and
-  jobs are never stopped by a warning. Three shapes:
+  jobs are never stopped by a warning. **A warning's code is `<Entity>_<id>` when its check declares
+  an `id:`** (`Customer_highDiscount`), else its position in the entity's `checks:` list
+  (`<Entity>.<kind>.<index>`, `Customer.compare.1`), which moves when a check is added, removed or
+  reordered - so give a warning an `id:` whenever an API client, a test or an integration confirms
+  it by code. Three shapes:
   - `severity: warn` on an UNGATED row-level check - `compare`, `requiredWhen`, `forbidWhen`,
     `exactlyOne`, `agree`: `{ kind: compare, field: discount, op: le, value: 50, severity: warn,
     message: "A discount above 50%" }`. Refused with a `status:` gate (a transition has nobody to
@@ -1059,6 +1076,13 @@ a `required` text field is refused when it is blank after that trim - spaces alo
     (statuses by name), `severity: warn` is refused with it (nobody to confirm at a transition), and
     `severity: error` is optional. Declare the ungated warning beside it to ask at drafting time too.
     Two such moves at once take turns on a row lock, so only one passes.
+    **`except:` leaves a shared placeholder out (#9195)** - `{ kind: duplicate, fields: [vatNumber],
+    except: ['999999999999999'], message: "A customer with this VAT number already exists: {match}" }`:
+    a record carrying a listed value repeats nothing, like one with the field unset, so the many
+    records that legitimately share a stand-in are neither asked about nor refused at a gate, while
+    every other value still is. Only on a check over ONE string/text field; each entry is QUOTED text
+    (a bare number is refused), compared ignoring case and surrounding spaces. A `duplicate` takes no
+    `when:` - it is refused; use `except:`.
   - `{ kind: itemsCompare, field: price, op: gt, value: 0, message: "{count} line(s) at price zero" }`
     on the DOCUMENT (the master): every line's `field` compared with the `value` literal, asked ONCE
     when the document is saved for all the lines that break it - not once per line. `{count}` in the
@@ -1091,7 +1115,7 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   sources of truth. The key is `<Entity>_<kind>_<position>` (`Invoice_itemsCompare_0`), or
   `<Entity>_<id>` when the check declares an `id:` - **give a check an `id:` once its message is
   translated**, so reordering the entity's checks does not orphan the translation: `- { id:
-  zeroLines, kind: itemsCompare, ... }`. A picker rule's message is `<Entity>_<relation>_pickable`,
+  zeroLines, kind: itemsCompare, ... }` (the same `id:` is the code its warning is confirmed by). A picker rule's message is `<Entity>_<relation>_pickable`,
   a `unique:` key's `<Entity>_unique_<constraint>`. The generated code resolves the request
   language's catalog, else the default text; placeholders (`{count}`, `{match}`) are filled in AFTER
   translation, so a translation may move them. A refusal's 400 body and each warning of a 428 carry
@@ -1210,8 +1234,13 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   raises its posting's moment only once, at the insert, so the posting also listens to the source's
   edit and re-derives the post through the same comparison: an edited payment rewrites its DRAFT
   entry in place, and once the entry has left its `init:` status the divergence is logged, as for an
-  amended re-issue. The edit never writes a FIRST post - a source the create skipped (no rule row,
-  a false `when`) stays on the unposted worklist. Nothing to declare.
+  amended re-issue. A source with no live post is posted by its next edit, once the edit makes it
+  due (the event `when` holds, the rule row is there, an item row qualifies). Nothing to declare.
+  **A source that derives no item is not posted (#9071).** When every `items:` row carries a `when:`
+  and none holds - a depreciation of 0.00, an invoice with no taxable amount - no document is
+  created at all: no empty draft, no number drawn, no task. Guard the rows; do not add an event
+  `when` for it. An existing live post whose source is edited down to no item keeps its header and
+  loses its lines while it is still in its `init:` status - reject it or edit the source again.
   **A rejected or reversed entry is history (#7959).** The post a source carries is its LIVE entry:
   one whose status seed row is classified `stage: cancelled` or `stage: void` (the accountant rejected
   it), a `reversals:` twin, and an entry whose `backLink` names a twin standing in the reversal's
@@ -1408,6 +1437,36 @@ that holds the source locked (`POST .../{id}/duplicate`, #8752), so two users du
 record at the same moment get two different names (at most 50 tries; past them the create decides).
 `focus:` names a field with an input.
 
+**Copy a picked document's lines on a plain create (`createItems:`):** a `generates:` create-from
+copies the source's lines (`items:`) only through its button on the SOURCE. When the same document is
+also created on its own - the New form, or a `POST` - with the source picked in a to-one relation,
+declare on the entity which lines that create copies:
+
+```yaml
+- name: VatProtocol
+  relations:
+    - { name: PurchaseInvoice, kind: manyToOne, to: PurchaseInvoice }   # add `model:` when another model owns it
+  createItems:
+    via: PurchaseInvoice          # the to-one of THIS entity naming the source document
+    from: PurchaseInvoiceItem     # the source document's line entity
+    to: VatProtocolItem           # this entity's own line entity (its composition child)
+    map: { name: name, quantity: quantity, price: price }   # line property <- source line property
+    defaults: { note: copied }    # optional: `now` or a literal
+```
+
+`from` / `to` / `map` / `defaults` are the vocabulary of `generates: items:`, with the same naming
+convention: `from` holds a to-one named after the source document, `to` a composition named after this
+entity (never listed in `map` - the copy sets it). A cross-model `via` (`model:`) reads the lines from
+the owner model, as `fromUses:` does. The server copies inside the create: the header and its lines are
+one transaction (a line the target refuses takes the header back, and the 400 names the source line),
+each line is written through its own repository (checks, events, the header's totals), and the lines
+stay ordinary editable lines. A create naming no source copies nothing; a later update copies nothing.
+Only a create through the entity's controllers copies - a `generates:` run, an import or a Duplicate
+brings its own lines and is not copied into, so keep the create-from's `items:` beside this block. A
+line the caller posts after the create is one more line beside the copied ones. Not supported here:
+`where`, `refuse`, `backLink`, `fromReport` (they belong to the `generates:` button), and a
+`relation.field` map source.
+
 **Control order (`order:`):** by default the generated UI controls (form inputs, list columns, detail
 rows) follow the declaration order - all fields first, then the to-one relations, so relations end up
 last. Give an entity an `order:` list of property names to sequence them explicitly, interleaving
@@ -1506,8 +1565,9 @@ entity's own `related:` registers (by `entity`, plus `via` when several), never 
 subject row is the matched related row, else the record: `{field}` placeholders name its own fields (a
 date prints in the instance format; a relation or an unknown name is refused), and `action:` must be an
 action, transition or generates whose `forEntity` is the subject's entity - shown as an outline button
-only while the subject's status guard and roles offer it. Banners render in preview only, in declared
-order, and refresh after every action. UI-only, like `visibleWhen`: a banner decides what the page says,
+only while the subject's status guard and roles offer it. Banners render in declared order and refresh
+after every action: in preview only on a form page, and on the page of a `function: Document` entity
+on the saved document in preview and in edit, where a document offers its actions. UI-only, like `visibleWhen`: a banner decides what the page says,
 never what the server allows.
 
 **Personal surfaces (`identity` / `personal` / `sensitive`):** an entity representing the person
@@ -1538,6 +1598,37 @@ same-named sensitive item field, are treated as sensitive whenever their entity 
 surface (own `personal:` relation, or scope inherited through a composition parent chain) - the
 total of a hidden value never travels the personal wire, without the author having to remember to
 mark it.
+
+**One record per member of the tenant (`members:`):** where the tenant's users come from the
+platform's provisioning API, the identity entity may declare that its record is made for every member,
+so nobody has to type an Employee (a Contact, a Customer user) before the person's personal pages work:
+
+```yaml
+- name: Employee
+  identity: username                     # the key: the member's e-mail, lower-cased
+  fields:
+    - { name: username, type: string, required: true, unique: true }   # unique is required here
+    - { name: name,     type: string, required: true }
+    - { name: email,    type: string }
+    - { name: active,   type: boolean, defaultValue: "true" }
+  members:
+    create: [signIn, snapshot]           # the member's sign-in, and/or the users snapshot reporting them
+    set: { email: "{email}", name: "{name|email}" }   # the name claim of the sign-in, else the e-mail
+    removed: { set: { active: false } }  # a member the snapshot reports removed - never a delete
+    forget:                              # the erasure of the person: blank them, keep the row
+      set: { username: "{erased}", name: "{erased}", email: null }
+```
+
+`create:` lists `signIn` and/or `snapshot`; the identity field gets the member's lower-cased e-mail and
+must be `unique: true`. Exactly one record per member: a repeated sign-in or snapshot, and two first
+sign-ins at once, make no second one, and a record that already carries that identity (typed by hand,
+in any case) is adopted and never overwritten. `set:` values are literals of the field's type, `null`,
+or a member fact on a text field - `{email}`, `{name}` (the identity token's name claim, sign-in only),
+`{name|email}` (the first that has a value); a relation is not set here (it takes its `init:`), and the
+entity's defaults and checks apply as on any create. `removed:` and `forget:` write only the fields they
+name (literals or `null`; `forget:` also `{erased}`, a text placeholder unique to the record) and never
+delete; `forget:` must name the identity field, whose value is the person's address. Without the
+provisioning API nothing calls the generated handler, so an instance with plain logins is unchanged.
 
 **Partner surfaces (`partner: true`):** the exact mirror of `personal:` for EXTERNAL parties
 (customers, suppliers) on the Partner shell (`/services/web/partner/`). A record-owning to-one
@@ -2265,7 +2356,8 @@ what stops an unresolvable path from minting a task nobody can see.
 
 **Nobody approves their own work.** A user task whose form offers `approve` cannot be claimed or
 completed by whoever completed another user task of the same process instance - the submitter gets a
-403 "You cannot approve your own <record>". Name the steps yourself with `separateFrom: submit` (or a
+409 naming what they tried and the record, in their language ("You cannot approve your own <record>.",
+"You cannot take this task: it is about your own <record>."). Name the steps yourself with `separateFrom: submit` (or a
 list; `separateFrom: []` turns the default off). When the record is submitted by being created - a
 leave request, an expense claim, a timesheet with no submit task - add `separateFrom: personal` (alone
 or in the list, e.g. `[personal, review]`): it keeps the record's owner (the trigger entity's
@@ -2743,6 +2835,39 @@ paths / relations.
   time): list `actions: [approve, reject]` only when the `userTask` is immediately followed by a
   `decision` that branches on the chosen `action` (e.g. `if: "action == 'approve'"`). For a task that
   just continues linearly, use a **single action** (e.g. `actions: [issue]`) and no decision.
+- **An action may be written as an object** - `{ name, label, help, when, primary }` - where it is
+  otherwise a bare name; the two forms mix in one list, and `name` is what the process branches on
+  either way. Use it when the form must say more than the humanized name, or offer an action only in
+  some cases:
+  - `label:` - the button's caption (default: the name humanized). `help:` - one line shown above the
+    buttons with the caption, saying what the action does. Both are seeded into the form's catalog
+    (`i18n/en-US/<Form>.form.json`: `t.<caption without spaces>` and `t.<...>_help`), so another
+    language is a catalog entry, never a second action.
+  - `when:` - the condition under which the button (and its help line) is shown: a string or a list
+    (ANDed) in the `forbidWhen` grammar over the form's record - `<field or to-one> ==|!= <literal>`, a
+    to-one compared with a seed name or id, `!= null` / `== null` for "is set", or a one-hop
+    `relation.field` that the form lists in its `fields:`. It is re-evaluated as the user edits an
+    `editable` field, so a method picked on the form changes the buttons at once.
+    **It is what the form shows, not what the task accepts**: the task still takes every action the
+    form declares, so the `decision` after it must route each action for every value of the field - and
+    a rule that must hold is a `checks:` entry.
+  - `primary: true` - this action is the filled primary button, and the other completing actions of
+    the form step back to the outline look (`approve`/`reject` keep theirs). `primary: false` makes one
+    action step back on its own.
+
+  ```yaml
+  forms:
+    - name: SendInvoice
+      forEntity: Invoice
+      fields: [number, Customer, Customer.email, SentMethod]
+      editable: [SentMethod]
+      actions:
+        - { name: send, label: Send by e-mail, when: "SentMethod == EMAIL", primary: true }
+        - { name: markAsSent, label: Mark as sent, help: "The invoice was handed over another way; no e-mail goes out." }
+  ```
+  Refused: a key the object form does not take, a `when` term that is not a field / to-one of
+  `forEntity` (or a hop the form does not list), a `when` on `close` or on a form without `forEntity`,
+  and one action written twice.
 
 ### actions - on-demand action buttons
 
@@ -3580,6 +3705,39 @@ generates:
   and `prompt:` cannot be combined with `event:` - an event-driven create-from runs with nobody there
   to answer the form.
 
+**Say what the button does (`description:`, `submit:`, prompt `help:`, #9197).** A create-from's
+dialog shows the action's label and its inputs, which does not tell the person pressing it what
+happens next - whether anything is sent, what is created. Declare it, with the same keys a `call:`
+action's dialog has:
+
+```yaml
+generates:
+  - name: record-callback
+    from: Ticket
+    to: Callback
+    label: Record Callback
+    description: "Records that {Customer} was called back about ticket {number}. No e-mail is sent."
+    submit: Record                         # the run button; default "Run"
+    map: { Ticket: id }
+    prompt:
+      - { field: outcome, required: true, help: "What the customer said, in a sentence." }
+```
+
+- `description:` is one paragraph under the dialog's title - in the prompt, and in the plain confirm
+  of a create-from WITHOUT a `prompt:`. It may name properties of the record the button is on as
+  `{property}`: a field, a to-one relation (its display text), the `Name` a `label:` generates or a
+  collection path the entity's `list:` shows. An unknown property is refused at parse; so is any
+  placeholder on `scope: page` (no record) or over a cross-model source (`fromUses:`) - a text
+  without placeholders is fine on both.
+- `submit:` is the caption of the dialog's run button, in the prompt and the confirm.
+- `help:` on a `prompt` entry is one line under that input's control. It takes no placeholders.
+- All three are translated like the action's label: the generated catalog carries them under
+  `<model>-model.actionTexts.<name>` (`description`, `submit`, `help.<Property>`), so a translator's
+  `i18n/<locale>/<model>.model.json` translates the dialog; a placeholder stays `{property}` in the
+  translation and may move within the sentence.
+- They are the BUTTON's dialog: refused together with `button: false`. A transition's `prompt:`
+  entry takes no `help:`.
+
 **Record it FROM the document it settles (`link:`, #7748).** When the target is recorded from a
 document and must be linked back to it - a payment recorded from the invoice it pays - `link:` writes
 one row of a composition child of the SOURCE (the allocation) in the SAME unit of work as the target:
@@ -4179,8 +4337,8 @@ per-entity record-count tiles. Prefer a handful of business-meaningful widgets: 
 when a section holds more than 8 number tiles or more than 6 large ones.
 
 **A report row opens the records it counts.** Nothing to declare: when a report is a plain count or
-sum over an entity - no `kind:`, no `aging:`, no `filter:`, no `parameters:`, no lifecycle scope in
-force - and every dimension is a column of the entity's list that is a to-one relation (matched by
+sum over an entity - no `kind:`, no `aging:`, no `filter:`, no lifecycle scope in force, and no
+`parameters:` other than a date window (below) - and every dimension is a column of the entity's list that is a to-one relation (matched by
 its label) or an integer, decimal or boolean field, each row of the report page and of its `list`
 widget tile links to the entity's list, filtered to exactly those records:
 
@@ -4195,6 +4353,28 @@ reports:
 
 A date bucket (`month(x)`), a `relation.field` path, a string or date dimension, or a filter the list
 cannot repeat leaves the rows as plain text - never a link to more records than the row counts.
+
+**A windowed report keeps its links, and they carry the window.** A `period:` - or `ge` / `le`
+parameters you declare yourself - over ONE `date` / `timestamp` field of the source that is a column
+of its list still links its rows; the link adds the window to the row's dimensions, so the list opens
+on the records of that period only (its date-range filter, shown as a chip the user can remove):
+
+```yaml
+entities:
+  - name: Ticket
+    list: [subject, priority, status, openedOn]   # openedOn is listed, so the window can be repeated
+reports:
+  - name: TicketsByStatus
+    source: Ticket
+    dimensions: [status]
+    measures: ["count(*)"]
+    period: { target: openedOn }     # "REOPENED | 3" opens the 3 REOPENED tickets of the last 30 days
+```
+
+The report page links with the dates it was read with; a dashboard tile with the window's defaults.
+Any other parameter (an `eq` selector, a `like` search, a numeric bound), a window over a
+`relation.field` path, or over a date that is not in the entity's `list:` leaves the rows as plain
+text: put the date in `list:` to keep the links.
 
 ### widgets - custom dashboard widgets
 
@@ -6323,10 +6503,12 @@ or a seeded name.
 | relation `whenMasterDeleted` | `cascade` (default - a delete of the master deletes the children it owns), `refuse` (the master's delete is rejected while children exist); composition relations only |
 | relation `fixedAfterCreate` | `true` - a plain `manyToOne`/`oneToOne` (not an `EntityStatus`, not with `calculatedActionOnUpdate`): editable on create, read-only on edit, a changed value in an update answered 409. A `composition: true` relation is fixed this way by default (#8306) |
 | field `fixedAfterCreate` | `true` - a caller-written field (not the key, `generated`, `uuid`, `number:`, `stampOn:`, `readOnly`, derived, `aggregate`, `dependsOn`, a `timestamp`, nor a translatable string of a `multilingual` entity): editable on create, read-only on edit, a changed value in an update answered 409 |
+| field `follows` | `addDays(<date field>, <days>)` on a `date` field the user may set (not `readOnly`, calculated, `dependsOn`, defaulted, stamped, an aggregate or `fixedAfterCreate`): `<date field>` a date field of the same entity, `<days>` an integer field of the entity or `<to-one relation>.<integer field>`. Previewed in the form until the user edits the field; the server fills it only when it arrives empty |
 | field `roundTo` | a path of to-one relations off the record ending in an integer field (`Currency.rounding`, `SalesInvoice.Currency.rounding`; a cross-model relation only as the last hop), on a `decimal` field that is not the key: the value is rounded half up to that many decimals, at most the column's `scale`, the `scale` when the path reaches nothing |
 | field `fixedWhenReferenced` | `true` - a caller-written field (the same refusals as field `fixedAfterCreate`, and not beside it): editable while no record references the row, a changed value in an update answered 409 once one does |
 | relation `fixedWhenReferenced` | `true` - a plain `manyToOne`/`oneToOne` (the same refusals as relation `fixedAfterCreate`, and not beside it): re-pickable while no record references the row, a changed FK in an update answered 409 once one does |
 | relation `readOnly` | `true` - a plain `manyToOne`/`oneToOne` only the system sets (not an `EntityStatus`, a composition parent, the `personal`/`partner`/`owner` relation, nor beside a calculated action, `fixedAfterCreate` or `fixedWhenReferenced`): no picker on New or Edit, a set value shown in the read-only details, a user create carrying it stored without it, a user update keeps the stored value; repository writers (create-from, postings, delegates, workflow steps) set it |
+| entity `members` | on an entity declaring `identity` (a `unique: true` field when it creates): `{ create: [signIn, snapshot], set: { <field>: <literal> \| null \| "{email}" \| "{name}" \| "{name\|email}" }, removed: { set: { <field>: <literal> \| null } }, forget: { set: { <identity field>: null \| "{erased}", <field>: <literal> \| null \| "{erased}" } } }` - one record per tenant member, adopted when it exists, never deleted |
 | relation `owner` | `true` - a `manyToOne`/`oneToOne` to an entity that declares `identity` (at most one per entity): the entity's own list offers All / Mine, and `?mine=true` narrows its list, count and search to the caller's rows (none when no identity record maps the caller) |
 | relation `whenTargetDeleted` | `restrict` (default - the target's delete is answered 409 while this relation still references it), `nullify` (the target is deleted and this relation cleared; not on a required relation), `cascade` (this record is deleted with the target), `keep` (the target is deleted and this relation still names it; cross-model only); plain to-one relations, same-model or cross-model |
 | process `whenDeleted` | `abort` (default - deleting the trigger row cancels the in-flight instance), `refuse` (the REST delete answers 409 while the instance runs); needs an entity trigger |

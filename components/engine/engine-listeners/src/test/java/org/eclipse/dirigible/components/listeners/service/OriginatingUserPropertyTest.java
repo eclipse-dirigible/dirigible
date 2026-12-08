@@ -66,8 +66,8 @@ class OriginatingUserPropertyTest {
     void withoutABoundLanguageTheRequestsIsStamped() throws Exception {
         inRequest("bg-BG,en;q=0.8");
         OriginatingUserProperty.stamp(message);
-        // The first range, as the outbox records it (a language range is lower case).
-        verify(message).setStringProperty(OriginatingUserProperty.LANGUAGE_PROPERTY_NAME, "bg-bg");
+        // The first range, normalized as every layer reads it (#9162).
+        verify(message).setStringProperty(OriginatingUserProperty.LANGUAGE_PROPERTY_NAME, "bg-BG");
     }
 
     @Test

@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.commons.config;
 
 import java.util.List;
+import java.util.Optional;
 
 /**
  * The application language set ({@code DIRIGIBLE_APPLICATION_LANGUAGES}): the languages the Region
@@ -24,12 +25,20 @@ public final class ApplicationLanguages {
     private ApplicationLanguages() {}
 
     /**
-     * The configured language codes as written, trimmed and without blank entries.
+     * The configured languages, each in its normalized form ({@link AppLanguage#locale()}:
+     * {@code bg_BG} is read as {@code bg-BG}, {@code BG} as {@code bg}, #9162), without blank,
+     * unreadable or repeated entries.
      *
-     * @return the codes, the default one first; {@code en} alone when none is configured
+     * @return the languages, the default one first; {@code en} alone when none is configured
      */
     public static List<String> get() {
-        List<String> languages = DirigibleConfig.APPLICATION_LANGUAGES.getListValue();
+        List<String> languages = DirigibleConfig.APPLICATION_LANGUAGES.getListValue()
+                                                                      .stream()
+                                                                      .map(AppLanguage::of)
+                                                                      .flatMap(Optional::stream)
+                                                                      .map(AppLanguage::locale)
+                                                                      .distinct()
+                                                                      .toList();
         return languages.isEmpty() ? List.of(DEFAULT_LANGUAGE) : languages;
     }
 

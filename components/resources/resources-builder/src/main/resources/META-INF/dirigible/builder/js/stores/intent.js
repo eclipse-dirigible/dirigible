@@ -34,12 +34,12 @@ document.addEventListener('alpine:init', () => {
       const m = this.model;
       if (!m) return [];
       return [
-        { key: 'entities', label: 'Entities', value: (m.entities || []).length },
-        { key: 'processes', label: 'Processes', value: (m.processes || []).length },
-        { key: 'forms', label: 'Forms', value: (m.forms || []).length },
-        { key: 'reports', label: 'Reports', value: (m.reports || []).length },
-        { key: 'roles', label: 'Roles', value: (m.permissions || []).length },
-        { key: 'seeds', label: 'Seed data', value: (m.seeds || []).length },
+        { key: 'entities', label: T('builder:builder.counters.entities', 'Entities'), value: (m.entities || []).length },
+        { key: 'processes', label: T('builder:builder.counters.processes', 'Processes'), value: (m.processes || []).length },
+        { key: 'forms', label: T('builder:builder.counters.forms', 'Forms'), value: (m.forms || []).length },
+        { key: 'reports', label: T('builder:builder.counters.reports', 'Reports'), value: (m.reports || []).length },
+        { key: 'roles', label: T('builder:builder.counters.roles', 'Roles'), value: (m.permissions || []).length },
+        { key: 'seeds', label: T('builder:builder.counters.seeds', 'Seed data'), value: (m.seeds || []).length },
       ].filter(c => c.value > 0);
     },
 
@@ -89,7 +89,7 @@ document.addEventListener('alpine:init', () => {
         return true;
       } catch (e) {
         console.error('builder: could not save the intent', e);
-        this.saveError = 'The app could not be saved to the workspace.';
+        this.saveError = T('builder:builder.workspace.saveFailed', 'The app could not be saved to the workspace.');
         return false;
       }
     },

@@ -214,8 +214,8 @@
                   <template x-for="collector in state.metrics.gc" :key="collector.name">
                     <tr x-h-table-row>
                       <td x-h-table-cell x-text="collector.name"></td>
-                      <td x-h-table-cell x-text="collector.collectionCount.toLocaleString()"></td>
-                      <td x-h-table-cell x-text="collector.collectionTimeMillis.toLocaleString() + ' ms'"></td>
+                      <td x-h-table-cell x-text="HarmoniaFormat.number(collector.collectionCount, '#,##0')"></td>
+                      <td x-h-table-cell x-text="HarmoniaFormat.number(collector.collectionTimeMillis, '#,##0') + ' ms'"></td>
                     </tr>
                   </template>
                 </tbody>

@@ -159,6 +159,8 @@ repository calls it just before persisting, as `Beans.get(X.class).calculate(ent
 copy of the record when the controller's checks judge what the write would store - so it may run more
 than once per write, or for a write that is then refused. It computes a value from the record and
 writes nothing: no save, no message, no number drawn from a series (that is the model's `number:`).
+A value the request sent for the field is still judged by the model's checks before the action
+replaces it, so an action does not have to refuse a wrong value itself - the check on the field does.
 
 ```java
 package custom;

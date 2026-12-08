@@ -383,45 +383,18 @@ document.addEventListener('alpine:init', () => {
         .map((email) => ({ email: email, roles: this.sent[email].roles }));
     },
 
-    /** Why the latest change was not applied - shown while nothing is in flight; null otherwise. */
+    /**
+     * Why the latest change was not applied - shown while nothing is in flight; null otherwise. The
+     * server translates a reason it knows and keeps the provisioning system's own message otherwise.
+     */
     outcome(user) {
       if (!user.lastError || this.isPending(user)) return null;
-      const code = user.lastError.code;
-      if (code === 'FAILED') {
-        return {
-          failed: true,
-          text: this.t('shell.tenantUsers.outcome.failed', 'Failed:'),
-          detail: user.lastError.message || this.t('shell.tenantUsers.reason.FAILED', 'The change could not be carried out.'),
-        };
-      }
+      const failed = user.lastError.code === 'FAILED';
       return {
-        failed: false,
-        text: this.t('shell.tenantUsers.outcome.refused', 'Not applied:'),
-        detail: this.reasonText(code, user.lastError.message),
+        failed: failed,
+        text: failed ? this.t('shell.tenantUsers.outcome.failed', 'Failed:') : this.t('shell.tenantUsers.outcome.refused', 'Not applied:'),
+        detail: user.lastError.message || user.lastError.code || '',
       };
-    },
-
-    /** The words for a reason the provisioning system refused a change with; its own message when the code is unknown. */
-    reasonText(code, message) {
-      const known = {
-        REVISION_CONFLICT: 'The user changed in the meantime. Reload and try again.',
-        ALREADY_MEMBER: 'The person is already a member of this tenant.',
-        NOT_A_MEMBER: 'The person is not a member of this tenant.',
-        LAST_OWNER: 'The tenant would be left without an owner.',
-        INVALID_ROLE: 'One of the roles is not a role of this application.',
-        NO_ROLES: 'No role was chosen.',
-        TENANT_NOT_ACTIVE: 'The tenant is not active.',
-        WORKSPACE_NOT_PROVISIONED: 'The application is not provisioned for this tenant yet.',
-        ACCOUNT_MISSING: 'The person has no account.',
-        SEAT_LIMIT: 'Every seat of the tenant was taken.',
-        IDENTITY_MISSING: 'The person has no sign-in.',
-        ORGANIZATION_NOT_ACTIVE: 'The organization is not active.',
-        ACCOUNT_NOT_PROVISIONED: 'The application is not provisioned for this tenant yet.',
-        ACCOUNT_SUSPENDED: 'This tenant is suspended. Users cannot be changed until it is resumed.',
-        WRONG_APPLICATION: "The request came from another application than the tenant's, so it was not applied.",
-      };
-      if (known[code]) return this.t('shell.tenantUsers.reason.' + code, known[code]);
-      return message || code || '';
     },
 
     statusVariant(user) {
@@ -531,28 +504,25 @@ document.addEventListener('alpine:init', () => {
       }
     },
 
-    /** The words for a refusal - from the endpoint's reason, never its raw text. */
+    /**
+     * The words for a failed request: a refusal (400 / 409) is the server's sentence, already in the
+     * user's language; any other status is this page's own sentence for it, never the server's text.
+     */
     messageFor(status, refusal) {
-      const reason = refusal && refusal.reason;
-      const known = {
-        INVALID_EMAIL: 'Enter a valid email address.',
-        INVALID_ROLE: 'Choose one of the offered roles.',
-        NO_ROLES: 'Choose at least one role.',
-        DEFAULT_TENANT: 'Select a tenant to manage its users.',
-        NOT_A_TENANT_OWNER: 'Only an owner of this tenant can manage its users.',
-        PUBLISH_FAILED: 'The change could not be sent. Try again in a moment.',
-        ALREADY_MEMBER: 'This person is already a member - change their roles instead.',
-        REQUEST_PENDING: 'A change for this person is still in progress. Wait for it to finish.',
-        NOT_A_MEMBER: 'This person is not a member whose roles can be changed.',
-        STALE_REVISION: 'This person changed since the list was loaded. Reload and try again.',
-        NO_CHANGE: 'This person already has exactly these roles.',
-        LAST_OWNER: 'This person is the only owner of the tenant. Make someone else an owner first.',
-        SEAT_LIMIT: 'Every seat of this tenant is taken. Remove someone to free a seat, or ask your administrator for more seats.',
-        USER_NOT_FOUND: 'This person is no longer in the list. Reload it.',
-      };
-      if (reason && known[reason]) return this.t('shell.tenantUsers.error.' + reason, known[reason]);
-      if (status === 401) return this.t('shell.tenantUsers.error.SESSION', 'Your session has expired. Reload the page to sign in again.');
-      return this.t('shell.tenantUsers.error.FAILED', 'Something went wrong. Please try again.');
+      const quoted = status === 400 || status === 409 ? App.services.apiErrors.messageOf(refusal) : '';
+      if (quoted) return quoted;
+      switch (status) {
+        case 401:
+          return this.t('shell.tenantUsers.error.SESSION', 'Your session has expired. Reload the page to sign in again.');
+        case 403:
+          return this.t('shell.tenantUsers.error.NOT_A_TENANT_OWNER', 'Only an owner of this tenant can manage its users.');
+        case 404:
+          return this.t('shell.tenantUsers.error.USER_NOT_FOUND', 'This person is no longer in the list. Reload it.');
+        case 503:
+          return this.t('shell.tenantUsers.error.PUBLISH_FAILED', 'The change could not be sent. Try again in a moment.');
+        default:
+          return this.t('shell.tenantUsers.error.FAILED', 'Something went wrong. Please try again.');
+      }
     },
 
     announce(message) {

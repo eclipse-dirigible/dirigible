@@ -65,6 +65,9 @@ class LocalesAggregatorTest {
                  .thenReturn(root);
         lenient().when(root.getCollectionsNames())
                  .thenReturn(List.of("resources-locale", "orders", "untranslated"));
+        localeFolders("resources-locale", List.of("en-US"));
+        localeFolders("orders", List.of("en-US"));
+        localeFolders("untranslated", null);
         catalogs("resources-locale", "en-US", List.of("common.json"));
         catalogs("orders", "en-US", List.of("a.json", "b.json"));
         catalogs("untranslated", "en-US", null);
@@ -165,6 +168,47 @@ class LocalesAggregatorTest {
         assertEquals(List.of("bg-BG", "en-US"), Modules.values(locales(result), "id"));
         assertEquals(List.of("Bulgarian", "English (US)"), Modules.values(locales(result), "label"));
         assertEquals(Map.of("bg-BG", Map.of("common", Map.of("save", "Запази"))), result.get("translations"));
+    }
+
+    /**
+     * #9162: each module's folder is chosen by the one rule - a module shipping {@code bg} and one
+     * shipping {@code bg-BG} both load under the locale {@code bg-BG}, however the request spells it.
+     */
+    @Test
+    void every_module_serves_the_locale_from_the_folder_the_rule_picks() {
+        Configuration.set(LANGUAGES, "en-US,bg_BG");
+        stub(reader, POINT, json(EN_US));
+        localeFolders("orders", List.of("bg", "en-US"));
+        localeFolders("untranslated", List.of("bg-BG"));
+        catalogs("orders", "bg", List.of("a.json"));
+        catalogs("untranslated", "bg-BG", List.of("u.json"));
+        catalog("/orders/i18n/bg/a.json", "{\"title\": \"Поръчки\"}");
+        catalog("/untranslated/i18n/bg-BG/u.json", "{\"title\": \"Без превод\"}");
+        Map<String, Object> expected = Map.of("bg-BG",
+                Map.of("common", Map.of(), "orders", Map.of("title", "Поръчки"), "untranslated", Map.of("title", "Без превод")));
+
+        for (String requested : List.of("bg-BG", "bg_BG", "BG", "bg")) {
+            Map<String, Object> result = new LocalesAggregator(reader, repository).aggregate(List.of(POINT), List.of(requested), null);
+
+            assertEquals(expected, result.get("translations"), requested);
+            assertEquals(List.of("en-US", "bg-BG"), Modules.values(locales(result), "id"), requested);
+        }
+    }
+
+    @Test
+    void a_module_shipping_both_spellings_serves_the_exact_one() {
+        Configuration.set(LANGUAGES, "en,bg-BG");
+        stub(reader, POINT, json(EN_US));
+        localeFolders("orders", List.of("bg", "bg-BG", "en-US"));
+        catalogs("orders", "bg", List.of("a.json"));
+        catalogs("orders", "bg-BG", List.of("b.json"));
+        catalog("/orders/i18n/bg/a.json", "{\"title\": \"код\"}");
+        catalog("/orders/i18n/bg-BG/b.json", "{\"title\": \"локал\"}");
+
+        Map<String, Object> result =
+                new LocalesAggregator(reader, repository).aggregate(List.of(POINT), List.of("bg-BG"), List.of("orders"));
+
+        assertEquals(Map.of("bg-BG", Map.of("common", Map.of(), "orders", Map.of("title", "локал"))), result.get("translations"));
     }
 
     @SuppressWarnings("unchecked")

@@ -19,6 +19,7 @@ import java.util.stream.Collectors;
 
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.base.http.roles.ApplicationRoles;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -79,10 +80,11 @@ class TenantUserCommands {
         replica.find(tenantId, email)
                .ifPresent(user -> {
                    if (isMember(user)) {
-                       throw conflict("ALREADY_MEMBER", "[" + email + "] is already a member of this tenant - change their roles instead");
+                       throw conflict("ALREADY_MEMBER", "application-core:refusals.tenantUsers.alreadyMember",
+                               "This person is already a member - change their roles instead.");
                    }
                    if (inProgress(user)) {
-                       throw conflict("REQUEST_PENDING", "A change for [" + email + "] is still in progress");
+                       throw requestPending();
                    }
                });
         requireFreeSeat(tenantId, email);
@@ -102,14 +104,15 @@ class TenantUserCommands {
         long expectedRevision = requireRevision(body == null ? null : body.expectedRevision());
         TenantUserView user = requireUser(tenantId, id);
         if (inProgress(user)) {
-            throw conflict("REQUEST_PENDING", "A change for [" + user.email() + "] is still in progress");
+            throw requestPending();
         }
         if (!isMember(user)) {
-            throw conflict("NOT_A_MEMBER", "[" + user.email() + "] is not a member whose roles can be changed");
+            throw conflict("NOT_A_MEMBER", "application-core:refusals.tenantUsers.notAMember",
+                    "This person is not a member whose roles can be changed.");
         }
         requireRevisionMatches(user, expectedRevision);
         if (granted(user).equals(Set.copyOf(roles))) {
-            throw conflict("NO_CHANGE", "[" + user.email() + "] already holds exactly these roles");
+            throw conflict("NO_CHANGE", "application-core:refusals.tenantUsers.noChange", "This person already has exactly these roles.");
         }
         if (!roles.contains(ApplicationRoles.OWNER)) {
             requireAnotherOwner(tenantId, user);
@@ -132,7 +135,7 @@ class TenantUserCommands {
         if (!TenantUserStatus.FAILED.name()
                                     .equals(user.status())) {
             if (inProgress(user)) {
-                throw conflict("REQUEST_PENDING", "A change for [" + user.email() + "] is still in progress");
+                throw requestPending();
             }
             requireRevisionMatches(user, expectedRevision);
             requireAnotherOwner(tenantId, user);
@@ -154,8 +157,9 @@ class TenantUserCommands {
     private static String requireEmail(String raw) {
         String email = raw == null ? "" : TenantUserRules.normalize(raw);
         if (!TenantUserRules.isEmail(email)) {
-            throw new TenantUsersException(HttpStatus.BAD_REQUEST, "INVALID_EMAIL",
-                    email.isEmpty() ? "The request names no email address" : "[" + email + "] is not an email address");
+            throw TenantUsersException.refused("INVALID_EMAIL",
+                    Refusal.badRequest("application-core:refusals.tenantUsers.invalidEmail", "Enter a valid email address.")
+                           .about("email"));
         }
         return email;
     }
@@ -170,21 +174,27 @@ class TenantUserCommands {
         for (String role : raw == null ? List.<String>of() : raw) {
             String trimmed = role == null ? "" : role.trim();
             if (!offered.contains(trimmed)) {
-                throw new TenantUsersException(HttpStatus.BAD_REQUEST, "INVALID_ROLE",
-                        "[" + trimmed + "] is not a role of this application - one of " + offered);
+                throw TenantUsersException.refused("INVALID_ROLE",
+                        Refusal.badRequest("application-core:refusals.tenantUsers.invalidRole",
+                                "Choose one of the offered roles: {offered}.", "offered", String.join(", ", offered))
+                               .about("roles"));
             }
             desired.add(trimmed);
         }
         if (desired.isEmpty()) {
-            throw new TenantUsersException(HttpStatus.BAD_REQUEST, "NO_ROLES", "Name at least one role - one of " + offered);
+            throw TenantUsersException.refused("NO_ROLES",
+                    Refusal.badRequest("application-core:refusals.tenantUsers.noRoles", "Choose at least one role.")
+                           .about("roles"));
         }
         return List.copyOf(desired);
     }
 
     private static long requireRevision(Long expectedRevision) {
         if (expectedRevision == null) {
-            throw new TenantUsersException(HttpStatus.BAD_REQUEST, "BAD_REQUEST",
-                    "The request names no expectedRevision - the revision of the user as the screen showed it");
+            throw TenantUsersException.refused("BAD_REQUEST",
+                    Refusal.badRequest("application-core:refusals.tenantUsers.revisionRequired",
+                            "The request names no revision of this person. Reload the list and try again.")
+                           .about("expectedRevision"));
         }
         return expectedRevision;
     }
@@ -199,7 +209,8 @@ class TenantUserCommands {
 
     private static void requireRevisionMatches(TenantUserView user, long expectedRevision) {
         if (user.revision() != expectedRevision) {
-            throw conflict("STALE_REVISION", "[" + user.email() + "] changed since the screen was loaded - reload and try again");
+            throw conflict("STALE_REVISION", "application-core:refusals.tenantUsers.staleRevision",
+                    "This person changed since the list was loaded. Reload and try again.");
         }
     }
 
@@ -213,7 +224,8 @@ class TenantUserCommands {
                                  .anyMatch(other -> !Objects.equals(other.id(), user.id())
                                          && granted(other).contains(ApplicationRoles.OWNER));
         if (!another) {
-            throw conflict("LAST_OWNER", "[" + user.email() + "] is the only owner of this tenant - make someone else an owner first");
+            throw conflict("LAST_OWNER", "application-core:refusals.tenantUsers.lastOwner",
+                    "This person is the only owner of the tenant. Make someone else an owner first.");
         }
     }
 
@@ -234,7 +246,7 @@ class TenantUserCommands {
                             .filter(TenantUserCommands::takesSeat)
                             .count();
         if (taken >= seatLimit) {
-            throw conflict("SEAT_LIMIT",
+            throw conflict("SEAT_LIMIT", "application-core:refusals.tenantUsers.seatLimit",
                     "Every seat of this tenant is taken. Remove someone to free a seat, or ask your administrator for more seats.");
         }
     }
@@ -272,8 +284,13 @@ class TenantUserCommands {
                    .collect(Collectors.toSet());
     }
 
-    private static TenantUsersException conflict(String reason, String message) {
-        return new TenantUsersException(HttpStatus.CONFLICT, reason, message);
+    private static TenantUsersException requestPending() {
+        return conflict("REQUEST_PENDING", "application-core:refusals.tenantUsers.requestPending",
+                "A change for this person is still in progress. Wait for it to finish.");
+    }
+
+    private static TenantUsersException conflict(String reason, String messageKey, String text) {
+        return TenantUsersException.refused(reason, Refusal.conflict(messageKey, text));
     }
 
     /**

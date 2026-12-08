@@ -42,6 +42,9 @@ import io.restassured.http.ContentType;
  * action that fixes it. An order whose latest shipment failed shows the negative banner with the
  * failure and Retry; Retry runs, the banner leaves without a reload and the register shows the
  * shipment PENDING; an order whose latest shipment was delivered shows none.
+ * <p>
+ * #9205: the page of a {@code function: Document} entity shows its banners too - on the saved
+ * document in edit and in preview, as it offers the document's actions in both.
  */
 class RecordBannerHarmoniaIT extends UserInterfaceIntegrationTest {
 
@@ -71,6 +74,11 @@ class RecordBannerHarmoniaIT extends UserInterfaceIntegrationTest {
                   - { id: 1, name: PENDING }
                   - { id: 2, name: DELIVERED }
                   - { id: 3, name: FAILED }
+              - name: invoice-statuses
+                entity: InvoiceStatus
+                rows:
+                  - { id: 1, name: DRAFT }
+                  - { id: 2, name: ISSUED }
             entities:
               - name: OrderStatus
                 kind: setting
@@ -82,6 +90,41 @@ class RecordBannerHarmoniaIT extends UserInterfaceIntegrationTest {
                 fields:
                   - { name: id,   type: integer, primaryKey: true, generated: true }
                   - { name: name, type: string, length: 50 }
+              - name: InvoiceStatus
+                kind: setting
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, length: 50 }
+              - name: Invoice
+                function: Document
+                related:
+                  - { entity: Dispatch }
+                banners:
+                  - text: "Invoice {number} is a draft: issue it to send it."
+                    when: "status == DRAFT"
+                    action: IssueInvoice
+                  - text: "A dispatch failed: {failure}"
+                    variant: negative
+                    related: { entity: Dispatch, row: any, when: "status == FAILED" }
+                fields:
+                  - { name: id,     type: integer, primaryKey: true, generated: true }
+                  - { name: number, type: string, length: 20 }
+                relations:
+                  - { name: status, kind: manyToOne, to: InvoiceStatus, function: EntityStatus }
+              - name: InvoiceItem
+                function: DocumentItem
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: note, type: string, length: 100 }
+                relations:
+                  - { name: invoice, kind: manyToOne, to: Invoice, composition: true, required: true }
+              - name: Dispatch
+                fields:
+                  - { name: id,      type: integer, primaryKey: true, generated: true }
+                  - { name: failure, type: string, length: 500, readOnly: true }
+                relations:
+                  - { name: invoice, kind: manyToOne, to: Invoice }
+                  - { name: status,  kind: manyToOne, to: ShipmentStatus, function: EntityStatus }
               - name: Order
                 label: "{number}"
                 related:
@@ -109,6 +152,7 @@ class RecordBannerHarmoniaIT extends UserInterfaceIntegrationTest {
                   - { name: status, kind: manyToOne, to: ShipmentStatus, function: EntityStatus }
             transitions:
               - { name: RetryShipment, forEntity: Shipment, from: [3], setStatus: 1, label: Retry }
+              - { name: IssueInvoice, forEntity: Invoice, from: [1], setStatus: 2, label: Issue }
             """;
 
     /**
@@ -120,6 +164,22 @@ class RecordBannerHarmoniaIT extends UserInterfaceIntegrationTest {
             if (!root || !window.Alpine || !Alpine.$data(root).loadedRecord) return 'pending';
             var panel = root.querySelector('[x-data^="relatedPanel"]');
             if (!panel || Alpine.$data(panel).state === 'loading') return 'pending';
+            var shown = function (e) { return e && e.offsetParent !== null; };
+            var alerts = Array.from(root.querySelectorAll('[data-record-banners] [x-h-alert]')).filter(shown);
+            return alerts.map(function (a) {
+                var button = a.querySelector('[x-h-alert-actions] button');
+                return a.getAttribute('data-variant') + ':' + a.querySelector('[x-h-alert-description]').textContent.trim() + ':'
+                    + (shown(button) ? button.textContent.trim() : '');
+            }).join('|') || 'none';
+            """;
+
+    /**
+     * The banners on the document page, as {@link #BANNERS} reports them, or {@code pending} until the
+     * document's header has loaded.
+     */
+    private static final String DOCUMENT_BANNERS = """
+            var root = document.querySelector('[x-data="InvoiceDocumentPage"]');
+            if (!root || !window.Alpine || !Alpine.$data(root).recordLoaded) return 'pending';
             var shown = function (e) { return e && e.offsetParent !== null; };
             var alerts = Array.from(root.querySelectorAll('[data-record-banners] [x-h-alert]')).filter(shown);
             return alerts.map(function (a) {
@@ -173,6 +233,48 @@ class RecordBannerHarmoniaIT extends UserInterfaceIntegrationTest {
         browser.openPath(APP + "/Order/" + delivered + "/preview");
         assertEquals("none", pollUntil(BANNERS, v -> !"pending".equals(v)),
                 "an order whose latest shipment was delivered shows no banner - an older failure is not the news");
+    }
+
+    @Test
+    void a_document_shows_its_banners_in_edit_and_in_preview_until_the_action_has_run() {
+        generateAndPublish();
+        int draft = create("/invoice/InvoiceController", Map.of("Number", "INV-001"));
+        update("UPDATE \"RECORDBANNER_INVOICE\" SET \"INVOICE_STATUS\" = 1 WHERE \"INVOICE_ID\" = ?", draft);
+        int issued = create("/invoice/InvoiceController", Map.of("Number", "INV-002"));
+        update("UPDATE \"RECORDBANNER_INVOICE\" SET \"INVOICE_STATUS\" = 2 WHERE \"INVOICE_ID\" = ?", issued);
+        int dispatch = create("/dispatch/DispatchController", Map.of("Invoice", issued));
+        update("UPDATE \"RECORDBANNER_DISPATCH\" SET \"DISPATCH_STATUS\" = 3, \"DISPATCH_FAILURE\" = 'Truck broke down' WHERE \"DISPATCH_ID\" = ?",
+                dispatch);
+        ide.openHomePage();
+
+        String draftBanner = "information:Invoice INV-001 is a draft: issue it to send it.:Issue";
+        browser.openPath(APP + "/Invoice/" + draft + "/preview");
+        assertEquals(draftBanner, pollUntil(DOCUMENT_BANNERS, draftBanner::equals),
+                "a draft document shows its own-field banner with the action in preview");
+        browser.openPath(APP + "/Invoice/" + draft + "/edit");
+        assertEquals(draftBanner, pollUntil(DOCUMENT_BANNERS, draftBanner::equals),
+                "the document opened for editing shows the banner too, as it offers the action there");
+
+        Selenide.$("[data-record-banners] [x-h-alert-actions] button")
+                .click();
+        Selenide.executeJavaScript("return Alpine.store('customActions').confirmRun();");
+        assertEquals("none", pollUntil(DOCUMENT_BANNERS, "none"::equals), "once issued, the banner leaves without a reload");
+
+        String failed = "negative:A dispatch failed: Truck broke down:";
+        browser.openPath(APP + "/Invoice/" + issued + "/preview");
+        assertEquals(failed, pollUntil(DOCUMENT_BANNERS, failed::equals),
+                "an issued document with a failed dispatch shows the related banner alone, filled from the dispatch");
+    }
+
+    private void update(String sql, int id) {
+        try (Connection connection = dataSourcesManager.getDefaultDataSource()
+                                                       .getConnection();
+                PreparedStatement update = connection.prepareStatement(sql)) {
+            update.setInt(1, id);
+            assertEquals(1, update.executeUpdate(), "the row must exist");
+        } catch (SQLException ex) {
+            throw new IllegalStateException("Failed to run " + sql, ex);
+        }
     }
 
     private int create(String controller, Map<String, Object> body) {

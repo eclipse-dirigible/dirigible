@@ -463,8 +463,11 @@ class PrintTemplateCatalogTest {
         catalog.write(ENTITY, LANG, "acme-blue", V2, null);
 
         assertEquals(V2, read("acme-blue"));
-        assertEquals(Reason.INVALID, assertThrows(PrintTemplateException.class,
-                () -> catalog.write(ENTITY, LANG, "acme-blue", "<document><page>", null)).getReason());
+        PrintTemplateException unparsable =
+                assertThrows(PrintTemplateException.class, () -> catalog.write(ENTITY, LANG, "acme-blue", "<document><page>", null));
+        assertEquals(Reason.INVALID, unparsable.getReason());
+        assertEquals("application-core:refusals.print.doesNotParse", unparsable.getRefusal()
+                                                                               .getMessageKey());
         assertEquals(Reason.INVALID,
                 assertThrows(PrintTemplateException.class, () -> catalog.write(ENTITY, LANG, "../escape", V2, null)).getReason());
     }
@@ -495,8 +498,11 @@ class PrintTemplateCatalogTest {
         configuration.put(ENTITY + "/" + LANG, "acme");
         staleRequestConfiguration = true;
 
-        assertEquals(Reason.CONFLICT,
-                assertThrows(PrintTemplateException.class, () -> catalog.delete(ENTITY, LANG, "acme", null)).getReason());
+        PrintTemplateException refused = assertThrows(PrintTemplateException.class, () -> catalog.delete(ENTITY, LANG, "acme", null));
+        assertEquals(Reason.CONFLICT, refused.getReason());
+        assertEquals("application-core:refusals.print.activeNotDeleted", refused.getRefusal()
+                                                                                .getMessageKey());
+        assertEquals("The print template acme is the active one: select another template before deleting it.", refused.getMessage());
         catalog.delete(ENTITY, LANG, "draft", null);
 
         assertEquals(Set.of("acme.print", "standard@1.28.0.print"), cms.names(FOLDER));

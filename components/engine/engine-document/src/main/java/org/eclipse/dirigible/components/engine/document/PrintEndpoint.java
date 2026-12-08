@@ -141,7 +141,12 @@ class PrintEndpoint extends BaseEndpoint {
         String templateSource = resolve(entity, language, template);
         Map<String, Object> data = GSON.fromJson(body, new TypeToken<Map<String, Object>>() {}.getType());
 
-        byte[] pdf = PrintRenderer.renderPdf(templateSource, language, data, imageResolver);
+        byte[] pdf;
+        try {
+            pdf = PrintRenderer.renderPdf(templateSource, language, data, imageResolver);
+        } catch (RuntimeException e) {
+            throw serverError("Failed to render the print template for entity [" + entity + "] and language [" + language + "]", e);
+        }
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_PDF);
@@ -283,19 +288,21 @@ class PrintEndpoint extends BaseEndpoint {
         }
     }
 
-    private static ResponseStatusException refused(PrintTemplateException e) {
-        HttpStatus status = switch (e.getReason()) {
-            case NOT_FOUND -> HttpStatus.NOT_FOUND;
-            case CONFLICT -> HttpStatus.CONFLICT;
-            case INVALID -> HttpStatus.BAD_REQUEST;
-            case FORBIDDEN -> HttpStatus.FORBIDDEN;
+    /**
+     * A refused operation's answer: a catalog sentence for a refusal a person reads, a bare status for
+     * a template that is not there or a CMS grant that does not allow it - their text names CMS paths.
+     */
+    private static RuntimeException refused(PrintTemplateException e) {
+        return switch (e.getReason()) {
+            case NOT_FOUND -> new ResponseStatusException(HttpStatus.NOT_FOUND, null, e);
+            case FORBIDDEN -> new ResponseStatusException(HttpStatus.FORBIDDEN, null, e);
+            case CONFLICT, INVALID -> e.getRefusal();
         };
-        return new ResponseStatusException(status, e.getMessage(), e);
     }
 
     private static ResponseStatusException serverError(String message, Exception e) {
         logger.error("{}", LoggedPath.of(message), e);
-        return new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, message, e);
+        return new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
     }
 
     /**

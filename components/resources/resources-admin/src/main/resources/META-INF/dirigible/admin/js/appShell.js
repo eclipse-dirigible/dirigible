@@ -32,7 +32,7 @@ document.addEventListener('alpine:init', () => {
     // A route template is being fetched - drives the toolbar's indefinite progress bar.
     routeLoading: false,
 
-    currentPath: '/dashboard',
+    currentPath: '/inbox',
     loading: true,
     groups: [],
     // Projections: named lenses over the deployed module set (the `application-projections`
@@ -52,7 +52,10 @@ document.addEventListener('alpine:init', () => {
     settingsItems: [],
     settingsMode: false,
     settingsSelected: '',
+    // The iframe address of the selected setting entity (empty for a built-in section, which renders locally),
+    // and the inner route of that app (without its leading slash) as last mirrored from it or sent to it.
     settingsUrl: '',
+    settingsInner: '',
     // Region & Language: the platform-wide language flag (the shared locale store), offered here
     // because the shell's Settings is where users look for it. The offered codes are the PLATFORM's
     // supported set (DIRIGIBLE_APPLICATION_LANGUAGES via the locale store) - modules never define
@@ -303,44 +306,52 @@ document.addEventListener('alpine:init', () => {
         // would be stale here - but history.pushState has already updated the hash by then.
         const h = window.location.hash || '';
         let p = (h.charAt(0) === '#' ? h.slice(1) : h) || '/';
-        if (p === '/') p = '/dashboard';
+        // The shell's home is the Inbox: the bare address renders it.
+        if (p === '/') p = '/inbox';
         this.currentPath = p;
-        // Landing on the dashboard: re-pull the KPI widget values so freshly entered records show
-        // without a full browser refresh (the reports store memoizes, so force a reload).
-        if (p === '/dashboard') {
-          const reports = Alpine.store('reports');
-          if (reports) reports.loadWidgets(true);
-        }
         if (p === '/settings' || p.indexOf('/settings/') === 0) {
-          // Settings master-detail: /settings (list only) or /settings/<perspective-id> (one selected).
+          // Settings master-detail: /settings (list only) or /settings/<perspective-id>[/<inner-route>] (one
+          // selected; the inner route is the embedded app's own, like /app/<id>/<inner-route>).
           this.settingsMode = true;
           Alpine.store('languageCoverage').scan();
           this.hostedId = '';
           this.hostedUrl = '';
-          const rest = p.indexOf('/settings/') === 0 ? p.slice('/settings/'.length) : '';
-          if (rest) {
-            const item = this.findSettingItem(decodeURIComponent(rest));
-            if (item) {
-              this.settingsSelected = item.id;
-              this.settingsUrl = item.path || '';
-              if (item.id === 'tenant-configuration') this.loadTenantConfig();
-              if (item.id === 'print-templates') this.loadPrintTemplates();
-            }
+          const settings = p.match(/^\/settings(?:\/([^/]+)(?:\/(.*))?)?$/);
+          const id = settings && settings[1] ? decodeURIComponent(settings[1]) : '';
+          const inner = (settings && settings[2]) || '';
+          const item = id ? this.findSettingItem(id) : null;
+          if (!item) {
+            // The list alone (a bare /settings, or Back to it): nothing is selected, whatever was before.
+            this.clearSettingSelection();
+          } else if (this.settingsSelected !== id) {
+            // Another setting (a typed address, or Back): its iframe is pointed in place, never reloaded by src.
+            this.showSetting(item, inner);
+          } else if (item.path && inner !== this.settingsInner) {
+            // The same setting at another page of its app: routed in place through the app's own router.
+            this.routeEmbedded(true, inner);
           }
         } else {
           this.settingsMode = false;
+          this.clearSettingSelection();
           const match = p.match(/^\/app\/([^/]+)(?:\/(.*))?$/);
           if (match) {
             const id = decodeURIComponent(match[1]);
             const inner = match[2] || '';
             // Only (re)point the iframe when the app changes - while the same app is hosted, resetting
-            // its src would reload it and lose its state. An address naming another page of that app
-            // (typed, pasted, or the browser's Back) routes it in place instead (#8638).
+            // its document would reload it and lose its state. An address naming another page of that app
+            // (typed, pasted, or the browser's Back) routes it in place instead (#8638). A frame that is
+            // already loaded is pointed with location.replace, never by src: a src change adds an entry to
+            // the tab's one joint session history, so a single click would take two Back presses to undo.
             if (this.hostedId !== id) {
               const item = this.findItem(id);
-              if (item) { this.hostedId = id; this.hostedInner = inner; this.hostedUrl = this.appUrl(item, inner); }
+              if (item) {
+                this.hostedId = id;
+                this.hostedInner = inner;
+                this.hostedUrl = this.appUrl(item, inner);
+                this.pointFrame(this.$refs.hostedFrame, this.hostedUrl);
+              }
             } else if (inner !== this.hostedInner) {
-              this.routeHostedApp(inner);
+              this.routeEmbedded(false, inner);
             }
           } else {
             this.hostedId = '';
@@ -396,18 +407,25 @@ document.addEventListener('alpine:init', () => {
       store.selected = name ? (store.items || []).find(r => r.name === name) || null : null;
     },
 
-    /** Host a domain app (a perspective) in the iframe. Swap the iframe synchronously on click (do not
-     *  wait for the router's pinecone:end - for a template-less route it can fire before the context is
-     *  ready, leaving the pane stale), then update the URL. applyRoute then no-ops (hostedId already set). */
+    /** Host a domain app (a perspective) in the iframe, once the router has taken the URL. Pinecone's
+     *  navigate is asynchronous and fires pinecone:end while the old address is still current; a frame
+     *  pointed before that would be pointed back by applyRoute at the app the old address names. Whichever
+     *  of applyRoute and this method sees the new address first points the frame; the other finds it done.
+     *  The click is one history entry - the shell's - so the frame is pointed with replace (pointFrame). */
     openApp(item) {
       // Re-clicking the already-hosted app is a no-op: leave its inner route (and the URL) untouched.
       if (this.hostedId !== item.id || this.settingsMode) {
-        this.settingsMode = false;
-        this.hostedId = item.id;
-        this.hostedInner = '';
-        this.hostedUrl = this.appUrl(item, '');
-        this.currentPath = '/app/' + encodeURIComponent(item.id);
-        window.PineconeRouter.navigate('/app/' + encodeURIComponent(item.id));
+        const route = '/app/' + encodeURIComponent(item.id);
+        Promise.resolve(window.PineconeRouter.navigate(route)).then(() => {
+          this.settingsMode = false;
+          this.currentPath = route;
+          if (this.hostedId !== item.id) {
+            this.hostedId = item.id;
+            this.hostedInner = '';
+            this.hostedUrl = this.appUrl(item, '');
+            this.pointFrame(this.$refs.hostedFrame, this.hostedUrl);
+          }
+        });
       } else {
         // The app is already on screen: its page re-reads instead (#8130).
         this.reenterHostedApp();
@@ -420,21 +438,22 @@ document.addEventListener('alpine:init', () => {
       if (this.hostedId && this.$refs.hostedFrame) App.pageReentered(this.$refs.hostedFrame.contentWindow);
     },
 
-    /** Route the hosted app to the inner route its address names (#8638), in place, through its own router:
-     *  a dirty form's unsaved-changes guard then applies as for any navigation inside the app, and a
-     *  refused one leaves the form, whose router end mirrors its own address back. An app without that
-     *  router (or on another origin) has its src pointed at the route instead. */
-    routeHostedApp(inner) {
-      const item = this.findItem(this.hostedId);
+    /** Route an embedded app - the hosted one, or with `settings` the selected setting's - to the inner route
+     *  its address names (#8638), in place, through its own router: a dirty form's unsaved-changes guard then
+     *  applies as for any navigation inside the app, and a refused one leaves the form, whose router end
+     *  mirrors its own address back. An app without that router (or on another origin) has its frame pointed
+     *  at the route instead. */
+    routeEmbedded(settings, inner) {
+      const item = settings ? this.findSettingItem(this.settingsSelected) : this.findItem(this.hostedId);
       if (!item) return;
-      this.hostedInner = inner;
-      const win = this.$refs.hostedFrame && this.$refs.hostedFrame.contentWindow;
+      const frame = settings ? this.settingsFrame() : this.$refs.hostedFrame;
+      if (settings) this.settingsInner = inner; else this.hostedInner = inner;
       let router = null;
-      try { router = win && win.PineconeRouter; } catch (e) { router = null; } // cross-origin guard
+      try { router = frame && frame.contentWindow && frame.contentWindow.PineconeRouter; } catch (e) { router = null; } // cross-origin guard
       const url = this.appUrl(item, inner);
       const hashAt = url.indexOf('#');
       if (router) router.navigate(hashAt === -1 ? '/' : url.slice(hashAt + 1));
-      else this.hostedUrl = url;
+      else this.pointFrame(frame, url);
     },
 
     /** Build the iframe src for a perspective, overriding its hash with `inner` (e.g. /SalesInvoice/42/edit). */
@@ -449,11 +468,29 @@ document.addEventListener('alpine:init', () => {
       return hash ? base + '#/' + hash : base;
     },
 
-    /** Wire the hosted iframe so its inner navigation is mirrored into the shell's address bar. */
-    onIframeLoad(e) {
+    /** Point an iframe at `url` without adding a history entry. Setting `src` on a loaded frame pushes an
+     *  entry onto the tab's one joint session history, which `location.replace` does not. A frame that is
+     *  not on screen yet needs nothing: its `x-init` takes the current address as its first `src`. */
+    pointFrame(frame, url) {
+      if (!frame || !url) return;
+      try {
+        frame.contentWindow.location.replace(url);
+      } catch (e) { frame.src = url; } // no usable window (cross-origin or detached)
+    },
+
+    /** The selected setting's iframe, while the Settings page is rendered. Looked up in the document, not
+     *  through $refs: the frame lives in the routed _settings.html fragment, and a $refs read from the
+     *  fragment's own handlers (the list's click) does not reach it. */
+    settingsFrame() {
+      return document.querySelector('iframe[data-settings-frame]');
+    },
+
+    /** Wire an embedded iframe - the hosted app's, or with `settings` the selected setting's - so its inner
+     *  navigation is mirrored into the shell's address bar. */
+    onIframeLoad(e, settings) {
       const win = e.target && e.target.contentWindow;
       if (!win) return;
-      const mirror = () => this.mirrorInner(win);
+      const mirror = () => this.mirrorInner(win, !!settings);
       // The embedded app routes with Pinecone (history.pushState, no hashchange) and signals every
       // navigation with a `pinecone:end` event on its own document; popstate covers in-app back/forward.
       try {
@@ -464,14 +501,20 @@ document.addEventListener('alpine:init', () => {
       mirror();
     },
 
-    /** Reflect the embedded app's current hash route into the top URL as /app/<id>/<inner-route>. */
-    mirrorInner(win) {
-      if (!this.hostedId) return;
+    /** Reflect the embedded app's current hash route into the top URL as /app/<id>/<inner-route> (or
+     *  /settings/<id>/<inner-route>). The app's own navigation made its own history entry, so the shell
+     *  only replaces its address - one user action, one entry. */
+    mirrorInner(win, settings) {
+      const id = settings ? this.settingsSelected : this.hostedId;
+      if (!id || (settings && (!this.settingsMode || !this.settingsUrl))) return; // a built-in section shows no app: its hidden frame says nothing
       let hash;
-      try { hash = win.location.hash || ''; } catch (e) { return; } // cross-origin guard
+      try {
+        if (win.location.href === 'about:blank') return; // the frame's initial document, before its address loads
+        hash = win.location.hash || '';
+      } catch (e) { return; } // cross-origin guard
       const inner = hash.replace(/^#\/?/, '');
-      this.hostedInner = inner;
-      const top = '/app/' + encodeURIComponent(this.hostedId) + (inner ? '/' + inner : '');
+      if (settings) this.settingsInner = inner; else this.hostedInner = inner;
+      const top = (settings ? '/settings/' : '/app/') + encodeURIComponent(id) + (inner ? '/' + inner : '');
       const newHash = '#' + top;
       if (window.location.hash !== newHash) {
         // replaceState updates the address bar without re-triggering the shell router (no reload loop).
@@ -496,21 +539,46 @@ document.addEventListener('alpine:init', () => {
       this.closeSideNav();
     },
 
-    /** Select a setting entity: host its app at that entity's route in the settings detail iframe.
-     *  Update the URL with replaceState (no Pinecone re-render) so the master-detail split keeps the
-     *  layout it computed when first shown; the detail iframe just swaps its src. */
+    /** Select a setting entity: host its app at that entity's route in the settings detail iframe. The pick
+     *  is one real shell entry (#/settings/<id>) and the iframe is pointed with replace (pointFrame). The
+     *  route /settings/:id?/:inner* is one pattern for the list and every selection, so Pinecone does not
+     *  swap the template on this navigation - the split keeps the layout it computed when first shown.
+     *  The selection follows the router's navigation, never precedes it: Pinecone's navigate is asynchronous
+     *  and fires pinecone:end while the old address is still current, and applyRoute, finding a selection
+     *  that address does not name, would point the frame back at the setting it does name. */
     selectSetting(item) {
       if (this.settingsSelected !== item.id) {
-        this.settingsSelected = item.id;
-        this.settingsUrl = item.path || '';
-        this.currentPath = '/settings/' + encodeURIComponent(item.id);
-        const url = '#/settings/' + encodeURIComponent(item.id);
-        if (window.location.hash !== url && window.history && window.history.replaceState) {
-          window.history.replaceState(window.history.state, '', url);
-        }
-        if (item.id === 'tenant-configuration') this.loadTenantConfig();
-        if (item.id === 'print-templates') this.loadPrintTemplates();
+        const route = '/settings/' + encodeURIComponent(item.id);
+        Promise.resolve(window.PineconeRouter.navigate(route)).then(() => {
+          this.currentPath = route;
+          if (this.settingsSelected !== item.id) this.showSetting(item, '');
+        });
       }
+    },
+
+    /** Make `item` the selected setting at the app's `inner` route and read the section it shows. */
+    showSetting(item, inner) {
+      this.settingsSelected = item.id;
+      this.settingsInner = inner;
+      this.settingsUrl = item.path ? this.appUrl(item, inner) : '';
+      this.pointFrame(this.settingsFrame(), this.settingsUrl);
+      if (item.id === 'tenant-configuration') this.loadTenantConfig();
+      if (item.id === 'print-templates') this.loadPrintTemplates();
+    },
+
+    /** Nothing selected: the list alone (the frame, if any, keeps its last document out of sight until
+     *  the next pick points it again). */
+    clearSettingSelection() {
+      this.settingsSelected = '';
+      this.settingsUrl = '';
+      this.settingsInner = '';
+    },
+
+    /** Compact screens: back from the detail to the list. */
+    settingsBack() {
+      this.clearSettingSelection();
+      this.currentPath = '/settings';
+      window.PineconeRouter.navigate('/settings');
     },
 
     isSettingActive(item) { return this.settingsMode && this.settingsSelected === item.id; },
@@ -587,7 +655,7 @@ document.addEventListener('alpine:init', () => {
       this.projectionId = p.id;
       try { localStorage.setItem(PROJECTION_KEY, p.id); } catch (e) { /* no storage */ }
       if (this.hostedId && !this.visibleGroups().some(g => (g.items || []).some(i => i.id === this.hostedId))) {
-        this.navigate('/dashboard');
+        this.navigate('/inbox');
       } else {
         // The hosted app stays on screen under the new projection: its page re-reads (#8130).
         this.reenterHostedApp();
@@ -657,6 +725,110 @@ document.addEventListener('alpine:init', () => {
       const itemIds = proj.items || [];
       return this.settingsItems.filter(it => groupIds.includes(it.groupId) || itemIds.includes(it.id) || this.inProjection(it.path));
     },
+
+    /** The shell's home page, the Inbox, is showing (the bare address renders it too). */
+    get isHome() { return this.currentPath === '/' || this.currentPath === '/inbox'; },
+
+    /** The crumbs after the Home icon, derived from the route as the application shell derives its own: a
+     *  built-in page (with the selected setting), or a hosted app as its navigation group, the app, and the
+     *  page the app shows. The hosted app runs embedded, which hides its own breadcrumb, so this trail is the
+     *  only one on screen. The last crumb is the current page; a crumb with `open` links back. */
+    get breadcrumbTrail() {
+      if (this.isHome) return [{ label: T('application-core:shell.nav.inbox', 'Inbox') }];
+      if (this.currentPath.indexOf('/app/') === 0) return this.hostedAppTrail();
+      const [top, rest, ...inner] = this.currentPath.split('/').filter(Boolean);
+      if (top === 'settings') return this.settingsTrail(rest ? decodeURIComponent(rest) : '', inner.join('/'));
+      const BUILTIN = { issues: 'Issues', documents: 'Documents' };
+      return BUILTIN[top] ? [{ label: T('application-core:shell.nav.' + top, BUILTIN[top]) }] : [];
+    },
+
+    /** The label of a built-in settings section (one rendered by the shell itself), or '' for any other id. */
+    builtinSettingLabel(id) {
+      const BUILTIN = {
+        'region-language': ['regionLanguage', 'Region & Language'],
+        'tenant-configuration': ['tenantConfig', 'Tenant Configuration'],
+        'print-templates': ['printTemplates', 'Print Templates'],
+      };
+      return BUILTIN[id] ? T('application-core:shell.settings.' + BUILTIN[id][0], BUILTIN[id][1]) : '';
+    },
+
+    /** The name of the selected setting, built-in or an app's entity ('' with none selected). */
+    get settingsSelectedLabel() {
+      const id = this.settingsSelected;
+      const item = id && !this.builtinSettingLabel(id) && this.settingsItems.find(i => i.id === id);
+      return this.builtinSettingLabel(id) || (item ? this.itemLabel(item) : '');
+    },
+
+    /** Settings > the selected setting [> the page its app shows]. Settings itself does not link: its list
+     *  stays beside the detail. The entity links back to its list in place, like a hosted app's landing. */
+    settingsTrail(id, inner) {
+      const crumbs = [{ label: T('application-core:shell.nav.settings', 'Settings') }];
+      const builtin = this.builtinSettingLabel(id);
+      const item = !builtin && this.settingsItems.find(i => i.id === id);
+      if (builtin) {
+        crumbs.push({ label: builtin });
+      } else if (item) {
+        const page = this.hostedPageLabel(item, inner || '');
+        if (!page) crumbs.push({ label: this.itemLabel(item) });
+        else crumbs.push({ label: this.itemLabel(item), open: () => this.showHostedLanding(item, this.settingsFrame()) }, { label: page });
+      }
+      return crumbs;
+    },
+
+    /** Group > App [> page], where the page is the embedded app's route beyond its landing one. */
+    hostedAppTrail() {
+      const match = this.currentPath.match(/^\/app\/([^/]+)(?:\/(.*))?$/);
+      const id = decodeURIComponent(match[1]);
+      const group = this.groups.find(g => g.items.some(i => i.id === id));
+      if (!group) return [];
+      const item = group.items.find(i => i.id === id);
+      const crumbs = [{ label: this.itemLabel(group) }];
+      const page = this.hostedPageLabel(item, match[2] || '');
+      if (!page) {
+        crumbs.push({ label: this.itemLabel(item) });
+        return crumbs;
+      }
+      crumbs.push({ label: this.itemLabel(item), open: () => this.showHostedLanding(item) }, { label: page });
+      return crumbs;
+    },
+
+    /** The page an embedded app shows beyond its landing list, or '' for the list itself. A record
+     *  selected on the list (/<Entity>/:id) opens in a sheet over it, so it is still the list; only
+     *  /create, /:id/edit, /:id/preview and the like are pages of their own. A route outside the landing
+     *  one names nothing. */
+    hostedPageLabel(item, inner) {
+      const landing = this.landingRoute(item).split('/').filter(Boolean);
+      const segments = inner.split('/').filter(Boolean);
+      if (landing.some((s, i) => segments[i] !== s)) return '';
+      const rest = segments.slice(landing.length);
+      if (rest.length === 0 || (rest.length === 1 && rest[0] !== 'create')) return '';
+      const last = rest[rest.length - 1];
+      if (last === 'create') return T('application-core:shell.nav.create', 'Create');
+      if (last === 'edit') return T('application-core:shell.nav.edit', 'Edit');
+      if (last === 'preview') return T('application-core:shell.nav.preview', 'Preview');
+      return last.charAt(0).toUpperCase() + last.slice(1);
+    },
+
+    /** The route a perspective opens its app at: the hash of its path (e.g. /admin/Customer). */
+    landingRoute(item) {
+      const path = item.path || '';
+      const hashAt = path.indexOf('#');
+      return hashAt === -1 ? '/' : '/' + path.slice(hashAt + 1).replace(/^\/+/, '');
+    },
+
+    /** Route an embedded app (the hosted one's frame unless `frame` is given) back to its landing page in
+     *  place - reloading the iframe would lose its state. The app's own router hears it, and mirrorInner then
+     *  updates the address bar and the trail. */
+    showHostedLanding(item, frame) {
+      const target = frame || this.$refs.hostedFrame;
+      const win = target && target.contentWindow;
+      if (!win) return;
+      const route = this.landingRoute(item);
+      if (win.PineconeRouter) win.PineconeRouter.navigate(route);
+      else win.location.hash = '#' + route;
+    },
+
+    itemLabel(it) { return it.tkey ? T(it.tkey, it.label) : it.label; },
 
     isBuiltinActive(route) { return !this.hostedUrl && this.currentPath === route; },
     isAppActive(item) { return this.hostedId === item.id; },

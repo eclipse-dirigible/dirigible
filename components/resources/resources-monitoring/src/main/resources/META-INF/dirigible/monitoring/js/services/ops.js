@@ -168,6 +168,22 @@ window.MonitoringOps = (() => {
     logFile: (file) => App.services.api.get('/services/ide/logs/' + encodeURIComponent(file), { ...ABSOLUTE, accept: 'text/plain' }),
 
     /**
+     * The sentence to show for a failed action. A refusal (400/409) is the server's own sentence. A
+     * fault (5xx) is the page's line with the failure's message beside it when the server sent one:
+     * this is a staff shell, whose reader troubleshoots a job, a process or an issue from it (#9125).
+     * Anything else - a fault without a message, a proxy's page - is the page's line alone.
+     *
+     * @param {*} e the failure
+     * @param {string} fallback the page's translated line for a fault
+     */
+    failureMessage(e, fallback) {
+      if (e && e.httpStatus >= 500 && e.bodyMessage) {
+        return T('monitoring:shell.failedBecause', '{{failure}} Reason: {{reason}}', { failure: fallback, reason: e.bodyMessage });
+      }
+      return App.services.apiErrors.refusalMessageFor(e, fallback);
+    },
+
+    /**
      * Run a read that must not take the page down with it. A monitoring screen exists to show what is
      * broken, so one unavailable source (an engine that is not enabled, a 403, a restart mid-poll)
      * degrades to a marked-unavailable tile instead of an empty screen.

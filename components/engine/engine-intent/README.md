@@ -212,6 +212,10 @@ zero. Those are **warnings** (#7466):
   about when "Acme Ltd " exists; `{match}` in the message is the existing record's label (its `name`,
   else its id). Ungated it is always a warning; the hard version is `unique:`. With a `status:` gate
   and `among:` it refuses the move into that status instead (#7750) - see below.
+  `except: ['999999999999999']` (#9195) lists the values of the check's one `string`/`text` field
+  that repeat nothing - a placeholder many records share: a record carrying one is skipped like one
+  with the field unset, by the warning and by the gated refusal alike. Quoted text only, compared
+  ignoring case and surrounding spaces; a `duplicate` takes no `when:`.
 - `itemsCompare` - on the document: every item's `field` compared with `op` to the `value` literal.
   `{count}` in the message is the number of lines that break it. Always a warning; the hard version is
   a `compare` on the items entity.
@@ -226,7 +230,10 @@ they persist. An unconfirmed warning is answered **`428 Precondition Required`**
 ```
 
 The caller repeats the same request with `X-Confirm-Warnings: Customer.duplicate.0` (comma-separated
-for several) and the write goes through. Confirmation is per code, so a warning that appears only on
+for several) and the write goes through. The code of a check without an `id:` is its position in the
+entity's `checks:` list (`<Entity>.<kind>.<index>`), which moves when a check is added, removed or
+reordered; a check declaring `id:` answers `<Entity>_<id>` (`Customer_sameName`) wherever it stands,
+and is confirmed by that code only - give a warning an `id:` when a client confirms it by code. Confirmation is per code, so a warning that appears only on
 the repeat is asked about again. The generated UI does this for every form and line dialog through the
 shared API service: one confirm dialog listing all the warnings, then the repeat. A write with no HTTP
 caller (a process step, a job) is never stopped, and each confirmation is logged with the user who
@@ -568,6 +575,26 @@ controller is unaffected. One `personal` relation per entity; the target must de
 `identity` (a string field, conventionally the unique e-mail/username). No identity row mapped
 to the user = an empty personal surface, never an error.
 
+## members - one identity record per tenant member
+
+```yaml
+- name: Employee
+  identity: username                     # unique: true on the field - the record is keyed on it
+  members:
+    create: [signIn, snapshot]           # which platform signals make the record
+    set: { email: "{email}", name: "{name|email}" }
+    removed: { set: { active: false } }  # a member the users snapshot reports removed - never a delete
+    forget: { set: { username: "{erased}", name: "{erased}", email: null } }   # the erasure
+```
+
+Where the tenant's users come from the provisioning API, the generated `<Entity>Members` handler
+makes the record of a member who signs in (`signIn`) or whom the users snapshot reports present
+(`snapshot`), with the member's lower-cased e-mail in the identity field and the `set:` values
+(literals, `null`, or the member facts `{email}`, `{name}`, `{name|email}`). Exactly one record per
+member: an existing one is adopted and never overwritten, and an insert that loses to a concurrent
+first sign-in adopts the winner. `removed:` and `forget:` write only the fields they name; nothing
+is deleted. Without the provisioning API the handler is never called.
+
 ## multilingual - translated master data
 
 ```yaml
@@ -601,6 +628,15 @@ straight to those digits) and document totals alike, never to more than the colu
 ```yaml
 - { name: net, type: decimal, scale: 4, roundTo: SalesInvoice.Currency.rounding,   # JPY 3 x 333.33 -> 1000
     calculatedOnCreate: "Quantity * Price", calculatedOnUpdate: "Quantity * Price" }
+```
+
+A date follows another date plus a number of days with `follows:` (#9210) - a due date that is the
+document date plus the customer's payment days. The form recomputes it when the date or the customer
+changes, until the user types a date of their own; the server fills it only where it arrives empty and
+never replaces a value sent. The days are an integer field of the record or of a to-one's target:
+
+```yaml
+- { name: due, type: date, follows: "addDays(date, Customer.dueDays)" }
 ```
 
 ## view - calendar, range, slots

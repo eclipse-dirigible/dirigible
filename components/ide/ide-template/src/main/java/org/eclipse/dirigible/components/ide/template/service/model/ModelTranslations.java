@@ -35,6 +35,9 @@ final class ModelTranslations {
     /** The suffix of an input control's error-message key ({@code t.<id>_error}). */
     static final String ERROR_SUFFIX = "_error";
 
+    /** The suffix of the key of the line explaining an element ({@code t.<label id>_help}, #9196). */
+    static final String HELP_SUFFIX = "_help";
+
     /**
      * Not instantiable.
      */
@@ -542,6 +545,16 @@ final class ModelTranslations {
                 collectFormTranslations(value, translations);
             }
         }
+        // The line explaining an element (a task-form action's `help`, #9196) is keyed beside the label
+        // it explains, so the two are translated together; an element without a label has no key to
+        // sit beside and keeps its text.
+        Object help = map.get("help");
+        Object label = map.get("label");
+        if (help instanceof String text && !text.isEmpty() && label != null && !"".equals(label)) {
+            String id = (controlKey == null ? translationId(label.toString()) : controlKey) + HELP_SUFFIX;
+            translations.put(id, text);
+            map.put("helpTranslation", id);
+        }
     }
 
     /**
@@ -642,6 +655,12 @@ final class ModelTranslations {
         Map<String, Object> customActionLabels = asMap(model.get("customActionLabels"));
         if (customActionLabels != null) {
             catalog.put("actions", new LinkedHashMap<>(customActionLabels));
+        }
+        // A create-from dialog's own texts (#9197), nested by action name exactly as its descriptor's
+        // `texts` key reads them: description, submit and help.<Property>.
+        Map<String, Object> customActionTexts = asMap(model.get("customActionTexts"));
+        if (customActionTexts != null) {
+            catalog.put("actionTexts", new LinkedHashMap<>(customActionTexts));
         }
         Map<String, Object> processTaskLabels = asMap(model.get("processTaskLabels"));
         if (processTaskLabels != null) {

@@ -93,7 +93,9 @@
           <div :class="p.span" x-data="{ get r() { return p.tile.item } }">
 
             <!-- Top-N list: a table edge to edge (x-h-card-content.flush is a directive modifier, not a
-                 class). Column alignment and number formatting come from the .report's own column metadata. -->
+                 class). Column alignment and number formatting come from the .report's own column metadata. A
+                 text column is cut with an ellipsis before the tile scrolls, the whole value in the cell's
+                 title; numbers and dates are never cut (#9184, the reports store's widget* helpers). -->
             <template x-if="p.tile.type === 'list'">
               <div x-h-card class="h-full overflow-hidden">
                 <div x-h-card-header class="border-b">
@@ -121,7 +123,7 @@
                       <thead x-h-table-header>
                         <tr x-h-table-row>
                           <template x-for="c in $store.reports.widgetColumns(r)" :key="c.alias">
-                            <th x-h-table-head scope="col" :class="$store.reports.widgetAlignClass(c)" x-text="$store.reports.widgetColumnLabel(r, c)"></th>
+                            <th x-h-table-head scope="col" :class="$store.reports.widgetAlignClass(c)" :style="$store.reports.widgetHeadStyle(r, c, $store.reports.widgetRows(r))" x-text="$store.reports.widgetColumnLabel(r, c)"></th>
                           </template>
                         </tr>
                       </thead>
@@ -129,7 +131,7 @@
                         <template x-for="(row, i) in $store.reports.widgetRows(r)" :key="i">
                           <tr x-h-table-row data-hoverable="true">
                             <template x-for="c in $store.reports.widgetColumns(r)" :key="c.alias">
-                              <td x-h-table-cell :class="$store.reports.widgetAlignClass(c)" x-text="$store.reports.widgetCellText(r, row, c)"></td>
+                              <td x-h-table-cell :class="$store.reports.widgetCellClass(c)" :style="$store.reports.widgetCellStyle(c)" :title="$store.reports.widgetCellTitle(row, c)" x-text="$store.reports.widgetCellText(r, row, c)"></td>
                             </template>
                           </tr>
                         </template>

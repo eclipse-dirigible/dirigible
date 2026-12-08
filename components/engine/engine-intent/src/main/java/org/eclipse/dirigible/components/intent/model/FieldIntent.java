@@ -294,6 +294,16 @@ public class FieldIntent {
     private DependsOnIntent dependsOn;
 
     /**
+     * A date that follows another date plus a number of days until the user edits it
+     * ({@code follows: addDays(Date, Customer.DueDays)}, dirigible #9210): the first operand is a date
+     * field of the same entity, the second the days - an integer field of the entity, or of the record
+     * one of its to-one relations points at. The generated form recomputes the field when an input
+     * changes, while it is empty or still holds the value the form computed; the generated repository
+     * fills it only when it arrives empty, and a missing input leaves it as it is.
+     */
+    private String follows;
+
+    /**
      * Optional first-class document numbering: the platform maintains a per-series counter and stamps
      * the formatted number onto this string field (at create or at a modeled issue step). Replaces the
      * hand-written placeholder action + {@code generateNumber} service-task delegate. See
@@ -706,6 +716,14 @@ public class FieldIntent {
 
     public void setSize(Integer size) {
         this.size = size;
+    }
+
+    public String getFollows() {
+        return follows;
+    }
+
+    public void setFollows(String follows) {
+        this.follows = follows;
     }
 
     public DependsOnIntent getDependsOn() {

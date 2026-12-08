@@ -1540,6 +1540,25 @@ class ModelParameterProcessorTest {
                                    .size());
     }
 
+    /** #9195: a duplicate's excepted values become Java string literal bodies, escaped. */
+    @Test
+    void aDuplicatesExceptedValuesAreEscapedForJava() {
+        Map<String, Object> warning = new LinkedHashMap<>();
+        warning.put("kind", "duplicate");
+        warning.put("severity", "warn");
+        warning.put("code", "Customer.duplicate.0");
+        warning.put("fields", List.of("VatNumber"));
+        warning.put("except", List.of("999999999999999", "n\\a \"none\""));
+        Map<String, Object> entity = entity("Customer", "Customers", property("VatNumber", "VARCHAR"));
+        entity.put("checks", List.of(warning));
+
+        ModelParameterProcessor.process(model(entity), parameters());
+
+        assertEquals(List.of("999999999999999", "n\\\\a \\\"none\\\""), ModelValues.asMaps(entity.get("warningChecks"))
+                                                                                   .get(0)
+                                                                                   .get("exceptJavaLiterals"));
+    }
+
     @Test
     void resolvesTheHopsAConditionalRequirementReadsItsValueThrough() {
         Map<String, Object> hop = new LinkedHashMap<>();
@@ -2898,6 +2917,28 @@ class ModelParameterProcessorTest {
         assertEquals("No limit", texts.get("MEMBER_MAX_LOANS_empty"));
         assertTrue(texts.containsKey("MEMBER_NICKNAME"));
         assertFalse(texts.containsKey("MEMBER_NICKNAME_empty"), "no _empty entry for a property without emptyText");
+    }
+
+    /**
+     * A create-from dialog's texts the intent writes onto the model land in the catalog's
+     * {@code actionTexts} section as they are nested (#9197), beside the action labels, so a language
+     * catalog translates the dialog under the key its descriptor names; a model without them gets no
+     * section.
+     */
+    @Test
+    void theCustomActionTextsSeedTheCatalogsActionTextsSection() {
+        Map<String, Object> texts = Map.of("record-callback", Map.of("description", "Records the call about ticket {number}.", "submit",
+                "Record", "help", Map.of("Outcome", "In a sentence.")));
+        Map<String, Object> model = model(entity("Ticket", "Tickets", property("Id", "INTEGER")));
+        model.put("customActionTexts", texts);
+        Map<String, Object> catalog = new LinkedHashMap<>();
+
+        ModelTranslations.fillEntityCatalog(model, catalog);
+
+        assertEquals(texts, catalog.get("actionTexts"));
+        Map<String, Object> plain = new LinkedHashMap<>();
+        ModelTranslations.fillEntityCatalog(model(entity("Ticket", "Tickets", property("Id", "INTEGER"))), plain);
+        assertFalse(plain.containsKey("actionTexts"));
     }
 
     /**

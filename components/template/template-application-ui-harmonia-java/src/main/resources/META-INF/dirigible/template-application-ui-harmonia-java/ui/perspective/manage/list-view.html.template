@@ -57,7 +57,7 @@
                 <div class="vbox gap-1">
                   <span class="text-xs text-muted-foreground" x-text="T('application-core:shell.list.dateFrom', 'From')"></span>
                   <div x-h-date-picker>
-                    <input type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-label="T('application-core:shell.list.dateFrom', 'From')" />
+                    <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-label="T('application-core:shell.list.dateFrom', 'From')" />
                     <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
                     <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="filterDraft.from"></div>
                   </div>
@@ -65,7 +65,7 @@
                 <div class="vbox gap-1">
                   <span class="text-xs text-muted-foreground" x-text="T('application-core:shell.list.dateTo', 'To')"></span>
                   <div x-h-date-picker>
-                    <input type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-label="T('application-core:shell.list.dateTo', 'To')" />
+                    <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-label="T('application-core:shell.list.dateTo', 'To')" />
                     <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
                     <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="filterDraft.to"></div>
                   </div>
@@ -73,7 +73,7 @@
               </div>
             </template>
             <template x-if="editedFilterColumn &amp;&amp; editedFilterColumn.type !== 'fk' &amp;&amp; editedFilterColumn.type !== 'date' &amp;&amp; editedFilterColumn.type !== 'boolean'">
-              <input x-h-input type="text" class="w-full" x-model="filterDraft" @keydown.enter="${dismiss}applyFilterDraft()"
+              <input autocomplete="off" x-h-input type="text" class="w-full" x-model="filterDraft" @keydown.enter="${dismiss}applyFilterDraft()"
                      :placeholder="T('$projectName:${tprefix}.defaults.filter', 'Filter')" />
             </template>
 #end
@@ -85,7 +85,7 @@
        The page carries no title of its own either; the shell's breadcrumb names it. -->
   <div class="hbox flex-wrap items-center gap-2">
     <div x-h-input-group class="max-w-sm">
-      <input x-h-input.group type="text" :placeholder="T('$projectName:${tprefix}.messages.inputSearch', 'Search ${menuLabel}...', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') })"
+      <input autocomplete="off" x-h-input.group type="text" :placeholder="T('$projectName:${tprefix}.messages.inputSearch', 'Search ${menuLabel}...', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') })"
              x-model="searchTerm" @input="onSearchChange()" />
       <div x-h-input-group-addon data-align="inline-start">
         <svg x-h-icon data-icon="search" class="size-4" role="presentation" aria-hidden="true"></svg>

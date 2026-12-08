@@ -19,11 +19,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.IntFunction;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.api.cms.AttachmentsFacade.StoredAttachment;
 import org.eclipse.dirigible.components.base.logging.RequestLogBuffer;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.issues.IssueCaller.Caller;
 import org.eclipse.dirigible.components.engine.issues.IssueViews.Attachment;
 import org.eclipse.dirigible.components.engine.issues.IssueViews.Detail;
@@ -104,9 +107,9 @@ class IssueService {
      */
     @Transactional
     Issue file(Caller caller, IssueDraft draft) {
-        String subject = required(draft.subject(), "subject", Issue.SUBJECT_LENGTH);
-        String description = optional(draft.description(), "description", TEXT_LENGTH);
-        String category = optional(draft.category(), "category", Issue.CATEGORY_LENGTH);
+        String subject = required(draft.subject(), Input.SUBJECT, Issue.SUBJECT_LENGTH);
+        String description = optional(draft.description(), Input.DESCRIPTION, TEXT_LENGTH);
+        String category = optional(draft.category(), Input.CATEGORY, Issue.CATEGORY_LENGTH);
         IssueSeverity severity = draft.severity() == null ? IssueSeverity.MEDIUM : draft.severity();
 
         Map<String, Object> context = new LinkedHashMap<>();
@@ -333,7 +336,7 @@ class IssueService {
     Summary assign(Long id, String assignee) {
         Issue issue = find(id);
         refuseClosed(issue);
-        String engineer = optional(assignee, "assignee", 320);
+        String engineer = optional(assignee, Input.ASSIGNEE, 320);
         lifecycle.assign(issue, engineer);
         issue.assignTo(engineer, Instant.now());
         return Summary.of(issue);
@@ -352,17 +355,19 @@ class IssueService {
     @Transactional
     Summary decide(String operator, Long id, IssueDecision decision, String message) {
         if (decision == null) {
-            throw badRequest("A decision is required: one of CONFIRM, REJECT, RESOLVE, REQUEST");
+            throw Refusal.badRequest("application-core:refusals.issues.decisionRequired",
+                    "Choose a decision: confirm, reject, resolve or ask the reporter.")
+                         .about("decision");
         }
         Issue issue = find(id);
         String task = decision.taskFor(issue.getStatus());
         if (task == null) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "Issue [" + id + "] is " + issue.getStatus() + " and cannot be decided " + decision + " now");
+            throw undecidable(issue);
         }
-        String text = optional(message, "message", TEXT_LENGTH);
+        String text = optional(message, Input.MESSAGE, TEXT_LENGTH);
         if (decision == IssueDecision.REQUEST && text == null) {
-            throw badRequest("Asking the reporter for something needs a message saying what");
+            throw Refusal.badRequest("application-core:refusals.issues.requestNeedsMessage", "Write what you need from the reporter.")
+                         .about("message");
         }
         if (text != null) {
             append(issue, IssueAuthorKind.ENGINEER, operator, text, false);
@@ -438,7 +443,7 @@ class IssueService {
     }
 
     private IssueMessage append(Issue issue, IssueAuthorKind authorKind, String author, String body, boolean internal) {
-        String text = required(body, "body", TEXT_LENGTH);
+        String text = required(body, Input.BODY, TEXT_LENGTH);
         Instant now = Instant.now();
         IssueMessage message = messages.save(
                 new IssueMessage(issue.getId(), messages.lastSequence(issue.getId()) + 1, authorKind, author, text, internal, now));
@@ -448,14 +453,16 @@ class IssueService {
 
     private Attachment store(Issue issue, Long messageId, String fileName, String mimeType, byte[] content, String uploadedBy) {
         if (content.length == 0) {
-            throw badRequest("The attachment is empty");
+            throw Refusal.badRequest("application-core:refusals.issues.attachmentEmpty", "The file is empty.")
+                         .about("file");
         }
         int limit = DirigibleConfig.ISSUES_ATTACHMENT_MAX_BYTES.getIntValue();
         if (content.length > limit) {
-            throw new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE,
-                    "The attachment is " + content.length + " bytes; an issue attachment may be at most " + limit);
+            throw Refusal.badRequest("application-core:refusals.issues.attachmentTooLarge",
+                    "The file is too large: an issue attachment may be at most {max} bytes.", "max", limit)
+                         .about("file");
         }
-        String name = required(fileName, "file name", 255);
+        String name = required(fileName, Input.FILE_NAME, 255);
         StoredAttachment stored;
         try {
             stored = attachmentStore.store(name, mimeType, content);
@@ -494,8 +501,26 @@ class IssueService {
     private static void refuseClosed(Issue issue) {
         if (issue.getStatus()
                  .isClosed()) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Issue [" + issue.getId() + "] is " + issue.getStatus());
+            throw closed(issue);
         }
+    }
+
+    private static Refusal closed(Issue issue) {
+        return Refusal.conflict("application-core:refusals.issues.closed", "Issue #{id} is closed and can no longer be changed.", "id",
+                issue.getId());
+    }
+
+    /** Why no decision of the kind asked for can be taken in the issue's status. */
+    private static Refusal undecidable(Issue issue) {
+        return switch (issue.getStatus()) {
+            case NEW -> Refusal.conflict("application-core:refusals.issues.notTriaged", "Issue #{id} is new: confirm or reject it first.",
+                    "id", issue.getId());
+            case OPEN -> Refusal.conflict("application-core:refusals.issues.alreadyConfirmed", "Issue #{id} is already confirmed.", "id",
+                    issue.getId());
+            case WAITING_FOR_REPORTER -> Refusal.conflict("application-core:refusals.issues.waitingForReporter",
+                    "Issue #{id} is waiting for the reporter's answer.", "id", issue.getId());
+            case RESOLVED, REJECTED, CANCELLED -> closed(issue);
+        };
     }
 
     private static List<String> requestIdsOf(Map<String, Object> context) {
@@ -518,7 +543,8 @@ class IssueService {
         try {
             return JSON.writeValueAsString(context);
         } catch (JacksonException e) {
-            throw badRequest("The context of the report cannot be stored as JSON: " + e.getOriginalMessage());
+            LOGGER.error("The context of a report could not be written as JSON", e);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
         }
     }
 
@@ -539,21 +565,23 @@ class IssueService {
         }
     }
 
-    private static String required(String value, String name, int maxLength) {
-        String text = optional(value, name, maxLength);
+    private static String required(String value, Input input, int maxLength) {
+        String text = optional(value, input, maxLength);
         if (text == null) {
-            throw badRequest("The " + name + " is required");
+            throw input.missing.get()
+                               .about(input.field);
         }
         return text;
     }
 
-    private static String optional(String value, String name, int maxLength) {
+    private static String optional(String value, Input input, int maxLength) {
         if (value == null || value.isBlank()) {
             return null;
         }
         String text = value.strip();
         if (text.length() > maxLength) {
-            throw badRequest("The " + name + " is " + text.length() + " characters; at most " + maxLength + " are allowed");
+            throw input.tooLong.apply(maxLength)
+                               .about(input.field);
         }
         return text;
     }
@@ -562,11 +590,50 @@ class IssueService {
         return value == null || value.isBlank() ? null : value.strip();
     }
 
-    private static ResponseStatusException badRequest(String reason) {
-        return new ResponseStatusException(HttpStatus.BAD_REQUEST, reason);
-    }
-
     private static ResponseStatusException notFound(String what, Long id) {
         return new ResponseStatusException(HttpStatus.NOT_FOUND, "No " + what + " [" + id + "]");
+    }
+
+    /** A text input of an issue, a message or an attachment, with the refusals about it. */
+    private enum Input {
+
+        SUBJECT("subject", () -> Refusal.badRequest("application-core:refusals.issues.subjectRequired", "Enter a subject."),
+                max -> Refusal.badRequest("application-core:refusals.issues.subjectTooLong",
+                        "The subject is too long: enter at most {max} characters.", "max", max)),
+
+        DESCRIPTION("description", null, max -> Refusal.badRequest("application-core:refusals.issues.descriptionTooLong",
+                "The description is too long: enter at most {max} characters.", "max", max)),
+
+        CATEGORY("category", null, max -> Refusal.badRequest("application-core:refusals.issues.categoryTooLong",
+                "The category is too long: enter at most {max} characters.", "max", max)),
+
+        ASSIGNEE("assignee", null, max -> Refusal.badRequest("application-core:refusals.issues.assigneeTooLong",
+                "The assignee's name is too long: enter at most {max} characters.", "max", max)),
+
+        MESSAGE("message", null, max -> Refusal.badRequest("application-core:refusals.issues.messageTooLong",
+                "The message is too long: enter at most {max} characters.", "max", max)),
+
+        BODY("body", () -> Refusal.badRequest("application-core:refusals.issues.messageRequired", "Enter a message."),
+                max -> Refusal.badRequest("application-core:refusals.issues.messageTooLong",
+                        "The message is too long: enter at most {max} characters.", "max", max)),
+
+        FILE_NAME("file", () -> Refusal.badRequest("application-core:refusals.issues.fileNameRequired", "The file has no name."),
+                max -> Refusal.badRequest("application-core:refusals.issues.fileNameTooLong",
+                        "The file name is too long: it may be at most {max} characters.", "max", max));
+
+        /** The request's name of the input. */
+        private final String field;
+
+        /** The refusal of a missing value; {@code null} for an optional input. */
+        private final Supplier<Refusal> missing;
+
+        /** The refusal of a value longer than the given maximum. */
+        private final IntFunction<Refusal> tooLong;
+
+        Input(String field, Supplier<Refusal> missing, IntFunction<Refusal> tooLong) {
+            this.field = field;
+            this.missing = missing;
+            this.tooLong = tooLong;
+        }
     }
 }

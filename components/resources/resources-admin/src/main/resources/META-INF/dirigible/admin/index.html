@@ -163,7 +163,28 @@
             <button x-show="isSmallScreen" x-h-button data-variant="transparent" :aria-label="T('application-core:shell.nav.navigation', 'Navigation')" @click="openSideNav()" data-size="icon">
               <svg role="presentation" x-h-lucide data-lucide="menu"></svg>
             </button>
-            <span x-h-toolbar-title x-text="T('application-core:shell.nav.administration', 'Administration')"></span>
+            <!-- The route-derived breadcrumb (`breadcrumbTrail`), in the application shell's markup. A hosted
+                 app runs embedded, which hides its own breadcrumb, so the trail names its group, the app and
+                 the page it shows. Home is the Inbox, the shell's landing page. -->
+            <nav x-h-breadcrumb data-overflow="scroll" :data-variant="isSmallScreen ? 'outline' : 'default'" data-size="md">
+              <ol x-h-breadcrumb-list>
+                <li x-h-breadcrumb-item>
+                  <span x-show="isHome" x-h-breadcrumb-page :aria-label="T('application-core:shell.nav.home', 'Home')">
+                    <svg x-h-icon data-icon="home" class="size-4" role="img" :aria-label="T('application-core:shell.nav.home', 'Home')"></svg>
+                  </span>
+                  <button x-show="!isHome" x-h-breadcrumb-link @click="navigate('/inbox')" :aria-label="T('application-core:shell.nav.home', 'Home')">
+                    <svg x-h-icon data-icon="home" class="size-4" role="img" :aria-label="T('application-core:shell.nav.home', 'Home')"></svg>
+                  </button>
+                </li>
+                <template x-for="(crumb, i) in breadcrumbTrail" :key="i">
+                  <li x-h-breadcrumb-item>
+                    <button x-show="crumb.open && i < breadcrumbTrail.length - 1" x-h-breadcrumb-link @click="crumb.open()" x-text="crumb.label"></button>
+                    <span x-show="i === breadcrumbTrail.length - 1" x-h-breadcrumb-page x-text="crumb.label"></span>
+                    <span x-show="!crumb.open && i < breadcrumbTrail.length - 1" x-text="crumb.label"></span>
+                  </li>
+                </template>
+              </ol>
+            </nav>
             <div x-h-toolbar-spacer></div>
             <!-- Theme: light / dark / auto through the shared `theme` store. Harmonia applies the saved
                  colour scheme (or the OS scheme in auto mode) itself and keeps every same-origin frame
@@ -238,7 +259,7 @@
                 <li x-h-menu-item @click="$store.shells.open(shell)">
                   <!-- svg placeholder: rendered in place, so the bound :data-lucide stays live (a replaced placeholder reads it once). -->
                   <svg x-h-lucide role="presentation" :data-lucide="$store.shells.iconFor(shell)"></svg>
-                  <span x-text="shell.label"></span>
+                  <span x-text="$store.shells.labelFor(shell)"></span>
                 </li>
               </template>
               <div x-h-menu-separator></div>
@@ -266,7 +287,7 @@
             <!-- Pinecone Router renders the matched built-in view fragment here. -->
           </div>
           <div x-show="hostedUrl" class="flex-1 size-full" style="position: relative">
-            <iframe x-ref="hostedFrame" :src="hostedUrl" :title="T('application-core:shell.nav.application', 'Application')" @load="onIframeLoad($event)" style="position: absolute; inset: 0; width: 100%; height: 100%; border: 0"></iframe>
+            <iframe x-ref="hostedFrame" x-init="if (hostedUrl) $el.src = hostedUrl" :title="T('application-core:shell.nav.application', 'Application')" @load="onIframeLoad($event, false)" style="position: absolute; inset: 0; width: 100%; height: 100%; border: 0"></iframe>
           </div>
         </main>
       </div>
@@ -452,16 +473,19 @@
       </template>
     </section>
 
-    <!-- Built-in routes. Dashboard is local (generic landing); the rest reuse the shared runtime. -->
+    <!-- Built-in routes, from the shared runtime. The shell has no dashboard: its landing page is the Inbox. -->
     <template x-route="/" x-template.target.app="/services/web/application-core/shell/views/_inbox.html"></template>
-    <template x-route="/dashboard" x-template.target.app="./views/_dashboard.html"></template>
     <template x-route="/inbox" x-template.target.app="/services/web/application-core/shell/views/_inbox.html"></template>
     <template x-route="/issues" x-template.target.app="/services/web/application-core/shell/views/_issues.html"></template>
     <template x-route="/documents" x-template.target.app="/services/web/application-core/shell/views/_documents.html"></template>
-    <!-- Settings: list (/settings) or a selected entity (/settings/<perspective-id>). The master-detail
-         fragment renders into #app (visible) so its split lays out correctly. -->
-    <template x-route="/settings" x-template.target.app="./views/_settings.html"></template>
-    <template x-route="/settings/:id" x-template.target.app="./views/_settings.html"></template>
+    <!-- Settings: the list (/settings), a selected entity (/settings/<perspective-id>) and the page its app
+         shows (/settings/<perspective-id>/<inner-route>, mirrored from the iframe like /app/...). ONE pattern
+         for all three: Pinecone swaps a route's template only when the matched route changes, and
+         data-keep-rendered exempts it from the guard's re-render on new params (app.js renderAnew, #8638), so
+         picking a setting never re-renders the split or destroys the setting's iframe - Back could not step
+         through the history entries of a destroyed frame. applyRoute follows the params instead. The fragment
+         renders into #app (visible) so its split lays out correctly. -->
+    <template x-route="/settings/:id?/:inner*" x-template.target.app="./views/_settings.html" data-keep-rendered></template>
     <!-- Hosted domain apps: /app/<perspective-id>[/<inner-route>]. No template - the iframe renders them;
          the optional inner segment mirrors the embedded app's own hash route (deep-linkable). -->
     <template x-route="/app/:id/:inner*"></template>

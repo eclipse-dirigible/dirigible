@@ -37,6 +37,7 @@ import org.eclipse.dirigible.components.intent.generator.ExportSupport;
 import org.eclipse.dirigible.components.intent.generator.IntentEntities;
 import org.eclipse.dirigible.components.intent.generator.action.ActionPlaceholders;
 import org.eclipse.dirigible.components.intent.generator.FileNameSupport;
+import org.eclipse.dirigible.components.intent.generator.FollowsSupport;
 import org.eclipse.dirigible.components.intent.generator.NotificationSupport;
 import org.eclipse.dirigible.components.intent.generator.NotifySupport;
 import org.eclipse.dirigible.components.intent.generator.PayloadSupport;
@@ -77,9 +78,11 @@ import org.eclipse.dirigible.components.intent.model.PostingIntent;
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.EscalateIntent;
 import org.eclipse.dirigible.components.intent.model.FieldIntent;
+import org.eclipse.dirigible.components.intent.model.FormActionIntent;
 import org.eclipse.dirigible.components.intent.model.FormIntent;
 import org.eclipse.dirigible.components.intent.model.FormItemsIntent;
 import org.eclipse.dirigible.components.intent.model.GeneratesIntent;
+import org.eclipse.dirigible.components.intent.model.CreateItemsIntent;
 import org.eclipse.dirigible.components.intent.model.GeneratesItemsIntent;
 import org.eclipse.dirigible.components.intent.model.GeneratesLinkIntent;
 import org.eclipse.dirigible.components.intent.model.PromptFieldIntent;
@@ -427,6 +430,7 @@ public final class IntentParser {
         normalizeOrderBy(tree);
         normalizeMeasures(tree);
         normalizeActionPrompts(tree);
+        normalizeFormActions(tree);
         // A key the typed model does not declare is dropped by the Gson mapping without a sound, so it
         // is collected here - on the raw tree, while the author's spelling still exists - and reported
         // together with the structural issues below.
@@ -455,6 +459,7 @@ public final class IntentParser {
             model = new IntentModel();
         }
         restoreSetMaps(tree, model);
+        MembersValidator.restore(tree, model);
         restoreRelationInitFlags(initFlags, model);
         validate(model, issues);
         return model;
@@ -622,6 +627,7 @@ public final class IntentParser {
         // create-froms are validated, so its expansion meets every rule an authored one does.
         ReversalExpander.expand(model, issues);
         validateGenerates(model, entityNames, usesAliases, issues);
+        validateCreateItems(model, issues);
         validateTransitions(model, entityNames, issues);
         validateLifecycles(model, issues);
         validateStatusStamps(model, issues);
@@ -5444,6 +5450,85 @@ public final class IntentParser {
 
     /** The declared entity with that exact name, or {@code null}. */
     /**
+     * A date that follows another date plus a number of days ({@code follows: addDays(Date,
+     * Customer.DueDays)}, #9210): a date field the user may still set, following a date field of the
+     * same entity, the days an integer field of the entity or of one of its to-one relations' targets.
+     * A days field on a cross-model target is not known here and is trusted, as for every other path.
+     */
+    private static void validateFollows(EntityIntent entity, FieldIntent field, java.util.Map<String, EntityIntent> byName, String subject,
+            List<String> issues) {
+        if (!"date".equalsIgnoreCase(field.getType())) {
+            issues.add(subject + " follows applies to a date field - got type [" + field.getType() + "]");
+            return;
+        }
+        String owned = followsOwner(field);
+        if (owned != null) {
+            issues.add(subject + " declares follows but " + owned + " - a following field is one the user may still set");
+            return;
+        }
+        FollowsSupport.Follows follows = FollowsSupport.parse(field.getFollows());
+        if (follows == null) {
+            issues.add(subject + " follows [" + field.getFollows() + "] must be `addDays(<date field>, <days>)` - the days an integer"
+                    + " field of the entity or of one of its to-one relations' targets (e.g. `addDays(Date, Customer.DueDays)`)");
+            return;
+        }
+        FieldIntent date = null;
+        for (FieldIntent candidate : entity.getFields()) {
+            if (follows.date()
+                       .equals(candidate.getName())) {
+                date = candidate;
+            }
+        }
+        if (date == null) {
+            issues.add(subject + " follows date [" + follows.date() + "] is not a field of [" + entity.getName() + "]");
+        } else if (date == field) {
+            issues.add(subject + " follows cannot add days to itself");
+        } else if (!"date".equalsIgnoreCase(date.getType())) {
+            issues.add(subject + " follows date [" + follows.date() + "] must be a date field - got type [" + date.getType() + "]");
+        }
+        ResolvePathSupport.Path days = ResolvePathSupport.walker(entity, byName, java.util.Map.of(), null)
+                                                         .resolve(follows.days());
+        if (!days.resolved()) {
+            issues.add(subject + " follows days " + days.failure());
+        } else if (days.terminalType() != null && !Set.of("integer", "int", "long")
+                                                      .contains(days.terminalType()
+                                                                    .toLowerCase(java.util.Locale.ROOT))) {
+            issues.add(subject + " follows days [" + follows.days() + "] must be an integer field - got "
+                    + (ResolvePathSupport.RELATION_TERMINAL.equals(days.terminalType()) ? "a to-one relation"
+                            : "type [" + days.terminalType() + "]"));
+        }
+    }
+
+    /**
+     * Why the platform, not the user, owns a field's value - or {@code null} when the user may set it.
+     */
+    private static String followsOwner(FieldIntent field) {
+        if (field.isPrimaryKey() || field.isGenerated()) {
+            return "the platform assigns a primary key or a generated field";
+        }
+        if (field.isReadOnly()) {
+            return "a readOnly field is never written by a caller";
+        }
+        if (field.isAggregate()) {
+            return "an aggregate is a derived total";
+        }
+        if (!isBlank(field.getCalculatedOnCreate()) || !isBlank(field.getCalculatedOnUpdate())
+                || !isBlank(field.getCalculatedActionOnCreate()) || !isBlank(field.getCalculatedActionOnUpdate())) {
+            return "a calculated field is computed by its expression or action";
+        }
+        if (field.getDependsOn() != null) {
+            return "a dependsOn field is copied from its relation's record";
+        }
+        if (field.getStampOn() != null) {
+            return "a stampOn: field is stamped on a status move";
+        }
+        if (!isBlank(field.getDefaultValue())) {
+            return "its defaultValue fills it first, so it would never follow";
+        }
+        return null;
+    }
+
+    /**
      * A money field rounded to its currency's minor units ({@code roundTo: Invoice.Currency.rounding},
      * #8307 / #8327): a decimal, not the key, and the path a walk of to-one relations off the record to
      * an integer field. A terminal on a cross-model target is not known here and is trusted, as for
@@ -5668,6 +5753,9 @@ public final class IntentParser {
                 if (field.getRoundTo() != null) {
                     validateRoundTo(entity, field, byName, "entity [" + name + "] field [" + field.getName() + "]", issues);
                 }
+                if (field.getFollows() != null) {
+                    validateFollows(entity, field, byName, "entity [" + name + "] field [" + field.getName() + "]", issues);
+                }
                 if (field.isFixedWhenReferenced()) {
                     validateFixedField(entity, field, "fixedWhenReferenced", issues);
                     if (field.isFixedAfterCreate()) {
@@ -5861,6 +5949,7 @@ public final class IntentParser {
                                                        .isBlank()) {
                 validateIdentity(entity, issues);
             }
+            MembersValidator.validate(entity, issues);
             if (entity.getLabel() != null && !entity.getLabel()
                                                     .isBlank()) {
                 validateLabel(entity, byName, issues);
@@ -7194,6 +7283,9 @@ public final class IntentParser {
         if (field.getDependsOn() != null) {
             issues.add(subject + "a dependsOn field is rewritten by the form whenever its relation is re-picked");
         }
+        if (field.getFollows() != null) {
+            issues.add(subject + "a follows field is rewritten by the form whenever one of its inputs changes");
+        }
         if ("timestamp".equals(type)) {
             issues.add(subject + "a timestamp does not survive the form round trip (the input holds a local time to the minute),"
                     + " so an unchanged edit would be refused - a key is not a moment; use a string, a date or a number");
@@ -7862,6 +7954,9 @@ public final class IntentParser {
         if (check.getAmong() != null) {
             issues.add(subject + " carries `among` - only a duplicate check with a `status` gate counts the statuses of other rows");
         }
+        if (check.getExcept() != null) {
+            issues.add(subject + " carries `except` - only a duplicate check leaves values out of its comparison");
+        }
         if ("itemsCompare".equals(kind)) {
             validateItemsCompareCheck(entity, check, entities, subject, issues);
             return;
@@ -8156,6 +8251,61 @@ public final class IntentParser {
         for (String field : check.getFields()) {
             if (field == null || !hasPropertyIgnoreCase(entity, field)) {
                 issues.add(subject + " field [" + field + "] is not a field or to-one relation of [" + entity.getName() + "]");
+            }
+        }
+        if (check.getWhen() != null) {
+            issues.add(subject + " carries `when` - a duplicate check takes no condition; the values it must not ask about are"
+                    + " listed in `except` (except: ['<value>'])");
+        }
+        validateDuplicateExcept(entity, check, subject, issues);
+    }
+
+    /**
+     * {@code except:} on a {@code duplicate} (#9195): the values of its ONE text field that repeat
+     * nothing - a placeholder many records share. Refused on a check over several fields (the list
+     * would not say whose values it holds), on a field that is not text (the values are compared as
+     * text, ignoring case and surrounding spaces), when empty, and for an entry that is not quoted
+     * text: YAML reads a bare {@code 999999999999999} as a number, which no longer is the text typed.
+     */
+    private static void validateDuplicateExcept(EntityIntent entity, CheckIntent check, String subject, List<String> issues) {
+        List<Object> except = check.getExcept();
+        if (except == null) {
+            return;
+        }
+        if (check.getFields()
+                 .size() != 1) {
+            issues.add(subject + " carries `except` over " + check.getFields()
+                                                                  .size()
+                    + " fields - `except` lists the values of the one field a duplicate compares");
+            return;
+        }
+        String name = check.getFields()
+                           .get(0);
+        FieldIntent field = name == null || entity.getFields() == null ? null
+                : entity.getFields()
+                        .stream()
+                        .filter(candidate -> name.equalsIgnoreCase(candidate.getName()))
+                        .findFirst()
+                        .orElse(null);
+        String type = field == null || field.getType() == null ? null
+                : field.getType()
+                       .trim()
+                       .toLowerCase(java.util.Locale.ROOT);
+        if (field != null && !"string".equals(type) && !"text".equals(type)) {
+            issues.add(subject + " carries `except` on [" + name + "], a [" + field.getType()
+                    + "] - `except` lists text values, compared ignoring case and surrounding spaces");
+        } else if (field == null && name != null && hasPropertyIgnoreCase(entity, name)) {
+            issues.add(subject + " carries `except` on the relation [" + name + "] - `except` lists the values of a text field");
+        }
+        if (except.isEmpty()) {
+            issues.add(subject + " has an empty `except` - list the values that repeat nothing, or drop the key");
+        }
+        for (Object value : except) {
+            if (!(value instanceof String text)) {
+                issues.add(subject + " `except` entry [" + value + "] is not text - quote it (except: ['999']), a bare number is"
+                        + " not the text a person types");
+            } else if (text.isBlank()) {
+                issues.add(subject + " has a blank entry in `except` - an unset value already repeats nothing");
             }
         }
     }
@@ -9030,6 +9180,87 @@ public final class IntentParser {
                 }
             }
         }
+    }
+
+    /** The keys the object form of a {@code forms[].actions} entry takes (#9196). */
+    private static final Set<String> FORM_ACTION_KEYS = Set.of("name", "label", "help", "when", "primary");
+
+    /**
+     * A form's action may be written as an object - {@code { name, label, help, when, primary }}
+     * (#9196) - where it was a bare name. The object form is reduced to its name on the raw tree, for
+     * the reason {@link #normalizeMeasures} reduces a captioned measure: {@code actions} stays the list
+     * of names every validator and generator reads, and what the object said about the button moves to
+     * the form's {@code actionOptions}. A key the object form does not take and a value of the wrong
+     * shape are refused here, where the typed mapping would drop the one and fail on the other.
+     *
+     * @param tree the SnakeYAML-loaded raw tree
+     */
+    @SuppressWarnings("unchecked")
+    private static void normalizeFormActions(Object tree) {
+        if (!(tree instanceof Map<?, ?> root) || !(root.get("forms") instanceof List<?> forms)) {
+            return;
+        }
+        List<String> issues = new ArrayList<>();
+        for (Object formNode : forms) {
+            if (!(formNode instanceof Map<?, ?> form)) {
+                continue;
+            }
+            String prefix = "form [" + form.get("name") + "] ";
+            if (form.containsKey("actionOptions")) {
+                issues.add(prefix + "declares actionOptions, which is not authored - write an action as"
+                        + " `{ name, label, help, when, primary }` under actions:");
+                continue;
+            }
+            if (!(form.get("actions") instanceof List<?> actions)) {
+                continue;
+            }
+            List<Object> names = new ArrayList<>(actions.size());
+            List<Object> options = new ArrayList<>();
+            for (Object action : actions) {
+                if (!(action instanceof Map<?, ?> declared)) {
+                    names.add(action);
+                    continue;
+                }
+                if (!(declared.get("name") instanceof String name) || name.isBlank()) {
+                    issues.add(prefix + "action " + declared + " needs name: - the action the button completes the task with");
+                    continue;
+                }
+                String subject = prefix + "action [" + name + "]";
+                for (Map.Entry<?, ?> entry : declared.entrySet()) {
+                    String key = String.valueOf(entry.getKey());
+                    Object value = entry.getValue();
+                    if (!FORM_ACTION_KEYS.contains(key)) {
+                        issues.add(subject + " has unknown key [" + key + "]" + UnknownKeyValidator.suggestion(key, FORM_ACTION_KEYS)
+                                + " - the object form takes name:, label:, help:, when: and primary:");
+                    } else if (("label".equals(key) || "help".equals(key)) && (!(value instanceof String text) || text.isBlank())) {
+                        issues.add(subject + " " + key + " must be a non-blank text");
+                    } else if ("primary".equals(key) && !(value instanceof Boolean)) {
+                        issues.add(subject + " primary must be true or false");
+                    } else if ("when".equals(key) && !isConditionShape(value)) {
+                        issues.add(subject + " when must be a condition string or a list of them, e.g. `when: \"Method == 1\"`");
+                    }
+                }
+                names.add(name);
+                options.add(declared);
+            }
+            Map<Object, Object> writable = (Map<Object, Object>) form;
+            writable.put("actions", names);
+            if (!options.isEmpty()) {
+                writable.put("actionOptions", options);
+            }
+        }
+        if (!issues.isEmpty()) {
+            throw new IntentValidationException(issues);
+        }
+    }
+
+    /** Whether a raw {@code when} is a string or a non-empty list of strings. */
+    private static boolean isConditionShape(Object when) {
+        if (when instanceof String) {
+            return true;
+        }
+        return when instanceof List<?> terms && !terms.isEmpty() && terms.stream()
+                                                                         .allMatch(String.class::isInstance);
     }
 
     /**
@@ -11945,6 +12176,57 @@ public final class IntentParser {
             validateFormRelationFields(form, bound, byName, issues);
             validateFormEditable(form, bound, taskFormTriggers, issues);
             validateFormItems(form, bound, byName, taskFormTriggers, issues);
+            validateFormActionOptions(form, bound, byName, issues);
+        }
+    }
+
+    /**
+     * What the object form of a form's action declares (#9196). An action written twice would be two
+     * buttons completing the task with one value, so the name the process branches on stays one button.
+     * A {@code when} is held to the {@code forbidWhen} grammar over the form's record - its own field
+     * or to-one relation, or a one-hop {@code relation.field} - because the form evaluates it against
+     * the values it holds: a term it could not read would hide the button for good, or never. A one-hop
+     * term is therefore one of the form's own {@code fields:}, the only hops the form is handed.
+     */
+    private static void validateFormActionOptions(FormIntent form, EntityIntent bound, Map<String, EntityIntent> byName,
+            List<String> issues) {
+        if (form.getActionOptions()
+                .isEmpty()) {
+            return;
+        }
+        String prefix = "form [" + form.getName() + "] action [";
+        Set<String> seen = new HashSet<>();
+        for (String action : form.getActions()) {
+            if (action != null && !seen.add(action)) {
+                issues.add(prefix + action + "] is declared twice - one action is one button");
+            }
+        }
+        for (FormActionIntent option : form.getActionOptions()) {
+            if (option.getWhen() == null) {
+                continue;
+            }
+            String subject = prefix + option.getName() + "]";
+            if ("close".equalsIgnoreCase(option.getName())) {
+                issues.add(subject + " carries a `when` - close only leaves the form, and a form is always left");
+                continue;
+            }
+            if (bound == null) {
+                issues.add(subject + " carries a `when`, which reads the form's record - declare the form's forEntity");
+                continue;
+            }
+            for (String term : CheckSupport.terms(option.getWhen())) {
+                int before = issues.size();
+                validateForbidWhenTerm(bound, byName, term, subject, issues);
+                CheckSupport.Comparison comparison = CheckSupport.parse(term);
+                if (issues.size() == before && comparison != null && comparison.property()
+                                                                               .indexOf('.') > 0
+                        && form.getFields()
+                               .stream()
+                               .noneMatch(comparison.property()::equalsIgnoreCase)) {
+                    issues.add(subject + " when [" + term + "] reads [" + comparison.property()
+                            + "], which the form does not hold - list it in the form's fields:");
+                }
+            }
         }
     }
 
@@ -13049,10 +13331,109 @@ public final class IntentParser {
             validateGeneratesWhen(g, name, byName, crossModelSource, issues);
             validateGeneratesItemLines(g, name, source, byName, model.getEntities(), crossModel, issues);
             validateGeneratesPrompt(g, name, byName, crossModel, crossModelSource, issues);
+            validateGeneratesDialogTexts(g, name, byName, crossModelSource, issues);
             validateGeneratesLink(g, name, byName, crossModel, crossModelSource, issues);
             validateGeneratesReopen(g, name, source, crossModelSource, byName, crossModel, model, issues);
             ReportItemsSupport.validate(g, source, byName, model, crossModel, issues);
         }
+    }
+
+    /**
+     * Validate every entity's {@code createItems:} block (issue #9194): the lines of the document a
+     * to-one relation names, copied on a plain create. It is a create-from's {@code items:} mirror, so
+     * its maps are held to the same rules; what is checked additionally is what a create-from states
+     * and this block implies - that {@code via} is a to-one of the entity, that {@code from} is a
+     * collection of the document it points at, and that {@code to} is the entity's own line collection.
+     * A cross-model source's lines live in the owner model and are checked at generation.
+     */
+    private static void validateCreateItems(IntentModel model, List<String> issues) {
+        Map<String, EntityIntent> byName = new HashMap<>();
+        for (EntityIntent entity : model.getEntities()) {
+            if (entity.getName() != null) {
+                byName.put(entity.getName(), entity);
+            }
+        }
+        for (EntityIntent entity : model.getEntities()) {
+            CreateItemsIntent declared = entity.getCreateItems();
+            if (declared == null || entity.getName() == null) {
+                continue;
+            }
+            String subject = "entity [" + entity.getName() + "] createItems";
+            RelationIntent via = null;
+            if (isBlank(declared.getVia())) {
+                issues.add(subject + " has no via relation - the to-one of [" + entity.getName() + "] naming the source document");
+            } else {
+                via = toOneRelationByName(entity, declared.getVia());
+                if (via == null) {
+                    issues.add(subject + " via [" + declared.getVia() + "] is not a manyToOne/oneToOne relation of [" + entity.getName()
+                            + "]");
+                } else if (via.isComposition()) {
+                    issues.add(subject + " via [" + declared.getVia() + "] is the composition to the master of [" + entity.getName()
+                            + "] - name the relation to the source document whose lines are copied");
+                    via = null;
+                }
+            }
+            EntityIntent lineSource = null;
+            if (isBlank(declared.getFrom())) {
+                issues.add(subject + " has no from entity");
+            } else if (via != null && !via.isCrossModel()) {
+                lineSource = byName.get(declared.getFrom());
+                if (lineSource == null) {
+                    issues.add(subject + " from references unknown entity [" + declared.getFrom() + "]");
+                } else if (toOneRelationTo(lineSource, via.getTo(), false) == null) {
+                    issues.add(subject + " from [" + declared.getFrom() + "] is not a collection of [" + via.getTo()
+                            + "] - it declares no to-one relation [" + via.getTo() + "] to it");
+                    lineSource = null;
+                }
+            }
+            EntityIntent line = null;
+            if (isBlank(declared.getTo())) {
+                issues.add(subject + " has no to entity");
+            } else {
+                line = byName.get(declared.getTo());
+                if (line == null) {
+                    issues.add(subject + " to references unknown entity [" + declared.getTo() + "]");
+                } else if (toOneRelationTo(line, entity.getName(), true) == null) {
+                    issues.add(subject + " to [" + declared.getTo() + "] is not a line collection of [" + entity.getName()
+                            + "] - it declares no composition relation [" + entity.getName() + "] to it");
+                    line = null;
+                }
+            }
+            if (declared.getMap()
+                        .isEmpty()) {
+                issues.add(subject + " has no map - name the line properties the copy carries over");
+            }
+            if (line != null && declared.getMap()
+                                        .keySet()
+                                        .stream()
+                                        .anyMatch(entity.getName()::equalsIgnoreCase)) {
+                issues.add(subject + " map writes [" + entity.getName() + "] - the line's reference to its [" + entity.getName()
+                        + "] is set by the copy");
+            }
+            validateMapSource(lineSource, byName, declared.getMap(), subject, "map", false, issues);
+            validateMapTarget(line, declared.getMap(), subject, "map", issues);
+            validateMapTarget(line, declared.getDefaults(), subject, "defaults", issues);
+        }
+    }
+
+    /**
+     * The to-one relation of {@code entity} named after {@code target} and pointing at it - the foreign
+     * key a create-from reads a line's document through. With {@code composition}, only the composition
+     * that makes the entity a line of that document.
+     */
+    private static RelationIntent toOneRelationTo(EntityIntent entity, String target, boolean composition) {
+        if (entity.getRelations() == null) {
+            return null;
+        }
+        for (RelationIntent relation : entity.getRelations()) {
+            boolean toOne = "manyToOne".equals(relation.getKind()) || "oneToOne".equals(relation.getKind());
+            if (toOne && relation.getName() != null && IntentNaming.pascalCase(relation.getName())
+                                                                   .equals(IntentNaming.pascalCase(target))
+                    && target.equals(relation.getTo()) && !relation.isCrossModel() && (!composition || relation.isComposition())) {
+                return relation;
+            }
+        }
+        return null;
     }
 
     /**
@@ -13498,6 +13879,42 @@ public final class IntentParser {
             }
             if (p.hasDefault() && source != null) {
                 validatePromptDefault(subject, p, targetField, targetRelation, source, issues);
+            }
+        }
+    }
+
+    /**
+     * The texts of a create-from's dialog (issue #9197): {@code description:}, {@code submit:} and a
+     * prompt input's {@code help:} belong to the button's dialog, so a create-from without a button has
+     * nowhere to show them. A {@code {property}} of the description is read off the record the button
+     * is on - a field, a to-one relation, the {@code Name} its {@code label:} generates or a listed
+     * collection path of {@code forEntity} - which only a per-record action of a local entity has.
+     */
+    private static void validateGeneratesDialogTexts(GeneratesIntent g, String name, Map<String, EntityIntent> byName,
+            boolean crossModelSource, List<String> issues) {
+        if (!g.hasDialogTexts()) {
+            return;
+        }
+        String subject = "generates [" + name + "]";
+        if (!g.hasButton()) {
+            issues.add(subject + " declares description:, submit: or a prompt help: with button: false - they are the texts of the"
+                    + " button's dialog, and an event-driven create-from without a button opens none");
+            return;
+        }
+        EntityIntent entity = crossModelSource || g.getForEntity() == null ? null : byName.get(g.getForEntity());
+        for (String placeholder : ActionPlaceholders.in(g.getDescription())) {
+            String named = subject + " description names [{" + placeholder + "}]";
+            if (!"entity".equals(g.getScope())) {
+                issues.add(named + " but the action has scope [" + g.getScope()
+                        + "] - only a per-record (scope: entity) action has a record to read it from");
+            } else if (crossModelSource) {
+                issues.add(named + ", but the source [" + g.getFrom() + "] belongs to model [" + g.getFromUses()
+                        + "] - a description reads a local record");
+            } else if (entity != null && ActionPlaceholders.namesCollection(entity, placeholder)
+                    && ActionPlaceholders.listedCollection(entity, placeholder) == null) {
+                issues.add(named + ", a collection path [" + entity.getName() + "] does not list - add it to `list:`");
+            } else if (entity != null && ActionPlaceholders.property(entity, placeholder) == null) {
+                issues.add(named + ", which is not a field or to-one relation of [" + entity.getName() + "]");
             }
         }
     }
@@ -14457,6 +14874,9 @@ public final class IntentParser {
             String prefix = subject + " prompt field [" + field + "]";
             if (!seen.add(field)) {
                 issues.add(subject + " prompt names [" + field + "] more than once");
+            }
+            if (p.hasHelp()) {
+                issues.add(prefix + " declares help: - a help line is a generates prompt's; a transition's input has none");
             }
             if (p.hasDefault()) {
                 issues.add(prefix + " declares default: - a transition's input has no source to default from;"
@@ -15674,12 +16094,22 @@ public final class IntentParser {
             validateReportParameterInitial(parameter, subject, kind, issues);
             boolean neutral =
                     "like".equals(op) || (("date".equals(kind) || "timestamp".equals(kind)) && ("ge".equals(op) || "le".equals(op)));
-            if (!neutral && op != null && (parameter.getInitial() == null || parameter.getInitial()
-                                                                                      .isBlank())) {
+            // A target in another model is typed at generation, from its owner's .model, and whether
+            // its bound has a neutral default is decided there (#9076).
+            if (!neutral && op != null && !crossesModel(source, parameter.getNormalizedTarget())
+                    && (parameter.getInitial() == null || parameter.getInitial()
+                                                                   .isBlank())) {
                 issues.add(subject + " needs an initial value - it is bound on every call and [" + op
                         + "] has no neutral default, so declare what the report shows before the user sets it");
             }
         }
+    }
+
+    /** Whether a report path reaches its field through a cross-model to-one relation of the source. */
+    private static boolean crossesModel(EntityIntent source, String path) {
+        int dot = path == null ? -1 : path.indexOf('.');
+        RelationIntent hop = source == null || dot <= 0 ? null : toOneRelationByName(source, path.substring(0, dot));
+        return hop != null && hop.isCrossModel();
     }
 
     /**
