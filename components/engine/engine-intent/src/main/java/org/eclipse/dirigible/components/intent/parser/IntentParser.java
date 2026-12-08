@@ -15676,12 +15676,22 @@ public final class IntentParser {
             validateReportParameterInitial(parameter, subject, kind, issues);
             boolean neutral =
                     "like".equals(op) || (("date".equals(kind) || "timestamp".equals(kind)) && ("ge".equals(op) || "le".equals(op)));
-            if (!neutral && op != null && (parameter.getInitial() == null || parameter.getInitial()
-                                                                                      .isBlank())) {
+            // A target in another model is typed at generation, from its owner's .model, and whether
+            // its bound has a neutral default is decided there (#9076).
+            if (!neutral && op != null && !crossesModel(source, parameter.getNormalizedTarget())
+                    && (parameter.getInitial() == null || parameter.getInitial()
+                                                                   .isBlank())) {
                 issues.add(subject + " needs an initial value - it is bound on every call and [" + op
                         + "] has no neutral default, so declare what the report shows before the user sets it");
             }
         }
+    }
+
+    /** Whether a report path reaches its field through a cross-model to-one relation of the source. */
+    private static boolean crossesModel(EntityIntent source, String path) {
+        int dot = path == null ? -1 : path.indexOf('.');
+        RelationIntent hop = source == null || dot <= 0 ? null : toOneRelationByName(source, path.substring(0, dot));
+        return hop != null && hop.isCrossModel();
     }
 
     /**
