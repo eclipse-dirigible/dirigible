@@ -21,6 +21,7 @@ import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.FieldIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
 import org.eclipse.dirigible.components.intent.model.RelationIntent;
+import org.eclipse.dirigible.components.intent.model.SeedIntent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -392,6 +393,79 @@ public final class IntentEntities {
         for (RelationIntent relation : entity.getRelations()) {
             if (relation.isEntityStatus()) {
                 return relation;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The seed ids of an entity's rows by their {@code name} - the base rows only, never a translation
+     * seed's - in seed order: how a status NAME a condition compares against becomes the id the foreign
+     * key holds, where the parser's symbol rewrite does not reach (a notify text keeps the name as
+     * authored, for its translators).
+     *
+     * @param seeds the model's seeds
+     * @param entity the seeded entity, may be {@code null}
+     * @return the ids by name, empty when the entity is not seeded here
+     */
+    public static Map<String, Integer> seededIds(Collection<SeedIntent> seeds, EntityIntent entity) {
+        Map<String, Integer> ids = new LinkedHashMap<>();
+        if (entity == null || seeds == null) {
+            return ids;
+        }
+        FieldIntent key = primaryKeyOf(entity);
+        String keyName = key == null ? "id" : key.getName();
+        for (SeedIntent seed : seeds) {
+            if (seed.getLanguage() != null || !entity.getName()
+                                                     .equals(seed.getEntity())
+                    || seed.getRows() == null) {
+                continue;
+            }
+            for (Map<String, Object> row : seed.getRows()) {
+                Integer id = seedId(row.get(keyName));
+                if (row.get("name") != null && id != null) {
+                    ids.putIfAbsent(row.get("name")
+                                       .toString(),
+                            id);
+                }
+            }
+        }
+        return ids;
+    }
+
+    private static Integer seedId(Object value) {
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(value.toString()
+                                        .trim());
+        } catch (NumberFormatException notAnId) {
+            // A key that is not an int (a name, or beyond int range) is no seeded id a name can stand for.
+            return null;
+        }
+    }
+
+    /**
+     * The seed id a NAME stands for among {@link #seededIds}: the exact name, else the first one
+     * matching it ignoring case - the lookup the parser's status symbols take.
+     *
+     * @param ids the seed ids by name
+     * @param name the authored name
+     * @return the id, or {@code null} when no row carries the name
+     */
+    public static Integer seededId(Map<String, Integer> ids, String name) {
+        Integer id = ids.get(name);
+        if (id != null) {
+            return id;
+        }
+        for (Map.Entry<String, Integer> entry : ids.entrySet()) {
+            if (entry.getKey()
+                     .equalsIgnoreCase(name)) {
+                return entry.getValue();
             }
         }
         return null;

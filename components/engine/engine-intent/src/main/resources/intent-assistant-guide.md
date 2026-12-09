@@ -4600,6 +4600,30 @@ notify:
 value is HTML-escaped. Placeholders follow exactly the `body` rules (the same paths, the `record.`
 scope inside a `forEach`, the deep links). Works on every notify block.
 
+### a sentence that depends on the record - `{#if}` blocks in any notify text
+
+**Use when:** a line of the mail applies only sometimes - the reason of a decline, a note that may be
+empty, a sentence per status. Do NOT add a field to carry a pre-built sentence, and do not write Java
+for it.
+
+```yaml
+notify:
+  to: requestedBy
+  subject: "Request {number}{#if urgent} (urgent){/if}"
+  body: |
+    Your request {number} was declined.
+    {#if declineReason}Reason: {declineReason}{/if}
+    {#if Status == APPROVED}It is on its way.{/if}
+```
+
+**Rules:** `{#if <condition>}...{/if}` works in `subject`, `body` and `html`. The condition is a path
+a placeholder could read (a field, a to-one, `relation.field`, `record.<field>` in a `forEach`,
+`escalation.<field>`), which holds when the value is set - not empty, and `true` for a boolean - or
+one `<Property> ==|!= <literal>` comparison over the record's OWN property, exactly as an
+`event.when` takes it (a status by its seeded name). Blocks do not nest and there is no `else`: write
+`{#if Status == X}` and `{#if Status != X}`. A block alone on its line takes the line with it when it
+is left out. An empty value prints as nothing, never `null`.
+
 ### one look for every mail - `mailLayouts:` + `layout:` / `mailLayout:`
 
 **Use when:** the application's e-mails share a header, a footer, a card or a fallback link. Declare
@@ -4743,7 +4767,8 @@ default-language texts: Generate writes them into the model's en-US catalog unde
 `mail.steps.<process>.<step>`, a translator adds the other languages to the module's catalogs, and
 the generated sender resolves them in the language the mail is delivered in - the attachment's, so a
 Bulgarian customer gets a Bulgarian subject with the Bulgarian PDF. A language without the key sends
-the authored text. `{field}` placeholders are named parameters, so a translation may reorder them.
+the authored text. `{field}` placeholders are named parameters, so a translation may reorder them;
+a `{#if <condition>}` block may move too, but its condition must be copied exactly as authored.
 A notice WITHOUT an attachment takes `language:` / `languageFrom:` too, for its texts alone
 (`languageFrom: Customer.locale` on a plain "your invoice was voided" notice); without either it goes
 out in the application language, never in the language of the user whose click sent it.

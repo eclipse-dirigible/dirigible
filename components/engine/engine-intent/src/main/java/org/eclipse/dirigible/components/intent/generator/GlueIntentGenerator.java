@@ -758,7 +758,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 continue;
             }
             NotificationSupport.Plan plan = NotificationSupport.plan(notification, byName.get(entity), null, byName, compositionParents,
-                    lookup, mailTextsKey(model, context, NotifySupport.MAIL_NOTIFICATIONS, notification.getName()));
+                    lookup, mailTextsKey(model, context, NotifySupport.MAIL_NOTIFICATIONS, notification.getName()), model.getSeeds());
             if (plan == null) {
                 reportDroppedGlue(context,
                         "Notification [" + notification.getName() + "] recipient [" + notification.getTo() + "]"
@@ -2709,7 +2709,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         boolean dropped = fanOutRequested && fanOut == null;
         NotificationSupport.Plan plan = notify == null || dropped ? null
                 : NotificationSupport.plan(notify.getTo(), notify.getCc(), notify.getBcc(), notify.getSubject(), notify.getBody(),
-                        notify.getHtml(), null, about, anchor, byName, compositionParents, crossModelLookup(model, context), messageKey);
+                        notify.getHtml(), null, about, anchor, byName, compositionParents, crossModelLookup(model, context), messageKey,
+                        model.getSeeds());
         if (notify != null && plan == null && !dropped) {
             reportDroppedGlue(context,
                     subject + " recipient [" + notify.getTo() + "]" + copyRecipients(notify)
@@ -6079,7 +6080,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 EntityIntent ladderEntity = escalate == null ? null : byName.get(escalate.getLadder());
                 NotificationSupport.Plan plan = NotificationSupport.plan(schedule.getNotify(), rowEntity, ladderEntity, byName,
                         compositionParents, crossModelLookup(model, context),
-                        mailTextsKey(model, context, NotifySupport.MAIL_SCHEDULES, schedule.getName()));
+                        mailTextsKey(model, context, NotifySupport.MAIL_SCHEDULES, schedule.getName()), model.getSeeds());
                 if (plan == null) {
                     reportDroppedGlue(context, "Schedule [" + schedule.getName() + "] notify recipient [" + schedule.getNotify()
                                                                                                                     .getTo()

@@ -30,8 +30,6 @@ import org.junit.jupiter.api.Test;
  */
 class GlueNotifyMailLayoutTest {
 
-    private static final String ESCAPE = "org.eclipse.dirigible.sdk.mail.Html.escape(";
-
     private static final String LAYOUT_HTML = "<div class=\"header\">Acme</div>{content}<div class=\"footer\">Invoice {number}</div>";
     private static final String LAYOUT_BODY = "{content}\n\n-- Acme";
 
@@ -127,8 +125,8 @@ class GlueNotifyMailLayoutTest {
         Map<String, Object> n = GlueIntentGenerator.buildNotificationsForTest(IntentParser.parse(YAML))
                                                    .get(0);
         assertEquals(
-                GlueRendering.message("billing:billing-model.mail.notifications.invoiceCreated.html",
-                        LAYOUT_HTML.replace("{content}", "<p>Invoice created.</p>"), "number", ESCAPE + "entity.Number)"),
+                GlueRendering.html("billing:billing-model.mail.notifications.invoiceCreated.html",
+                        LAYOUT_HTML.replace("{content}", "<p>Invoice created.</p>"), "number", "entity.Number"),
                 n.get("htmlExpression"), "the footer's {number} is a value of the record, escaped like any in the markup");
     }
 

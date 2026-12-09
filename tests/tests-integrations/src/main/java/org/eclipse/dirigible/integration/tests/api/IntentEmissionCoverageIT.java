@@ -5341,8 +5341,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         String stepNotification = contentOf("gen/events/emission/RfqReviewPendingNotification.java");
         assertTrue(
                 stepNotification.contains("htmlPart.put(\"contentType\", \"text/html\");")
-                        && stepNotification.contains("\"<p>RFQ <b>{title}</b> awaits a reviewer.</p>\", \"title\","
-                                + " org.eclipse.dirigible.sdk.mail.Html.escape(entity.Title)"),
+                        && stepNotification.contains("org.eclipse.dirigible.sdk.mail.MailTexts.html(language, ")
+                        && stepNotification.contains("\"<p>RFQ <b>{title}</b> awaits a reviewer.</p>\", \"title\", entity.Title"),
                 "a notification's html alternative must be emitted as an escaped text/html part (#7488): " + stepNotification);
         assertTrue(stepNotification.contains("-step-RfqFlow-review-reached"),
                 "a step-bound notification must bind to the topic its emitter publishes to");
@@ -5695,7 +5695,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertTrue(dunning.contains("return \"0 0 5 1 * ?\";"), "the Quartz form of the declared cron (#8235): " + dunning);
         assertTrue(
                 dunning.contains("htmlPart.put(\"contentType\", \"text/html\");")
-                        && dunning.contains("org.eclipse.dirigible.sdk.mail.Html.escape((Person == null ? null : Person.Name))"),
+                        && dunning.contains("org.eclipse.dirigible.sdk.mail.MailTexts.html(language, ")
+                        && dunning.contains("(Person == null ? null : Person.Name)"),
                 "a schedule's html alternative must be emitted with its relation value escaped (#7488): " + dunning);
         int dunningTry = dunning.indexOf("try {", dunning.indexOf("for (BillEntity entity : rows) {"));
         int dunningLoad = dunning.indexOf("PersonRepository().findById(entity.Person)");
@@ -6196,7 +6197,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // deep link included - while the authored markup stays literal.
         assertTrue(
                 sendBill.contains("htmlPart.put(\"contentType\", \"text/html\");")
-                        && sendBill.contains("\"recordUrl\", org.eclipse.dirigible.sdk.mail.Html.escape(recordUrl)"),
+                        && sendBill.contains("org.eclipse.dirigible.sdk.mail.MailTexts.html(language, ")
+                        && sendBill.contains("\"recordUrl\", recordUrl"),
                 "a transition's html alternative must be emitted as an escaped text/html part: " + sendBill);
         assertTrue(sendBill.contains("\"type\", \"attachment\"") && sendBill.contains("application/pdf"),
                 "attach: print must emit a PDF attachment part");
@@ -6273,9 +6275,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // and no custom/ stub may be scaffolded for it.
         String billSend = contentOf("gen/events/emission/BillFlowMailBillSend.java");
         assertTrue(billSend.contains("implements JavaDelegate"), "a sending step must emit a JavaDelegate");
-        assertTrue(
-                billSend.contains("htmlPart.put(\"contentType\", \"text/html\");")
-                        && billSend.contains("org.eclipse.dirigible.sdk.mail.Html.escape(entity.Amount)"),
+        assertTrue(billSend.contains("htmlPart.put(\"contentType\", \"text/html\");")
+                && billSend.contains("org.eclipse.dirigible.sdk.mail.MailTexts.html(language, ") && billSend.contains("entity.Amount"),
                 "a sending step's html alternative must be emitted as an escaped text/html part (#7488): " + billSend);
         assertTrue(billSend.contains("new BillRepository().findById("),
                 "the sender must re-load the trigger record through its generated repository");
@@ -6327,7 +6328,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // recipient list, so the recipient still resolves against the ROW while the attachment is the
         // ANCHOR record's, rendered ONCE outside the loop and handed to every message.
         String shareBill = contentOf("gen/events/emission/BillFlowShareBillSend.java");
-        assertTrue(shareBill.contains("org.eclipse.dirigible.sdk.mail.Html.escape(source.Note)"),
+        assertTrue(shareBill.contains("org.eclipse.dirigible.sdk.mail.MailTexts.html(language, ") && shareBill.contains("source.Note"),
                 "a fan-out's html alternative must read the anchor through the record scope, escaped (#7488): " + shareBill);
         assertTrue(shareBill.contains("Map document = rows.isEmpty() ? null : renderDocument(source, language);"),
                 "a recordPrint fan-out must render the document once, before the loop - and not at all with no recipients");
@@ -6348,9 +6349,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // #8787: every row's subject is the catalog's, resolved in the document's language, with the
         // anchor's field passed as the parameter its {record.<field>} placeholder names.
         assertTrue(
-                shareBill.contains(
-                        "CheckMessages.messageIn(language, \"emission-test:emission-model.mail.steps.BillFlow.shareBill.subject\","
-                                + " \"Bill {record.note}\", \"record.note\", source.Note)"),
+                shareBill.contains("MailTexts.text(language, \"emission-test:emission-model.mail.steps.BillFlow.shareBill.subject\","
+                        + " \"Bill {record.note}\", \"record.note\", source.Note)"),
                 "a {record.<field>} placeholder must read the anchor record, not the row: " + shareBill);
         // The deep link follows the SAME scoping rule as every other bare path: it links the ROW the
         // message is about, not the anchor whose document rides along.

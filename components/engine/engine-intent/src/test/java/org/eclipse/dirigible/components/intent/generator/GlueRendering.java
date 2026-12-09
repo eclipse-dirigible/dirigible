@@ -170,23 +170,44 @@ final class GlueRendering {
     }
 
     /**
-     * The Java a notify block's translated text renders to (#8787): the catalog message under
-     * {@code key}, resolved in the delivery language with the authored text as its default.
+     * The Java a notify block's translated subject or body renders to (#8787, #9252): the catalog
+     * message under {@code key}, resolved in the delivery language with the authored text as its
+     * default, its blocks decided and its placeholders interpolated.
      *
      * @param key the fully qualified catalog key
      * @param text the authored text
-     * @param params the placeholders and the Java each reads, as alternating name and expression
+     * @param params the placeholders and conditions and the Java each reads, as alternating name and
+     *        expression
      * @return the expression
      */
     static String message(String key, String text, String... params) {
-        StringBuilder call = new StringBuilder("org.eclipse.dirigible.sdk.db.CheckMessages.messageIn(language, \"").append(key)
-                                                                                                                   .append("\", \"")
-                                                                                                                   .append(JavaLiterals.escape(
-                                                                                                                           text))
-                                                                                                                   .append("\"");
+        return mailText("text", key, text, params);
+    }
+
+    /**
+     * The Java a notify block's translated marked-up alternative renders to: {@link #message}, with the
+     * values escaped by the renderer.
+     *
+     * @param key the fully qualified catalog key
+     * @param text the authored markup
+     * @param params the placeholders and conditions and the Java each reads, as alternating name and
+     *        expression
+     * @return the expression
+     */
+    static String html(String key, String text, String... params) {
+        return mailText("html", key, text, params);
+    }
+
+    private static String mailText(String part, String key, String text, String... params) {
+        StringBuilder call = new StringBuilder("org.eclipse.dirigible.sdk.mail.MailTexts.").append(part)
+                                                                                           .append("(language, \"")
+                                                                                           .append(key)
+                                                                                           .append("\", \"")
+                                                                                           .append(JavaLiterals.escape(text))
+                                                                                           .append("\"");
         for (int i = 0; i + 1 < params.length; i += 2) {
             call.append(", \"")
-                .append(params[i])
+                .append(JavaLiterals.escape(params[i]))
                 .append("\", ")
                 .append(params[i + 1]);
         }
