@@ -32,6 +32,13 @@
             "collection": "claimListeners"
         },
         {
+            "location": "/template-application-events-java/events/StampListener.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{className}}.java",
+            "engine": "velocity",
+            "collection": "stampListeners"
+        },
+        {
             "location": "/template-application-events-java/events/Members.java.template",
             "action": "generate",
             "rename": "gen/events/{{javaGenFolderName}}/{{className}}.java",
@@ -65,6 +72,13 @@
             "rename": "gen/events/{{javaGenFolderName}}/{{className}}Wait.java",
             "engine": "velocity",
             "collection": "waits"
+        },
+        {
+            "location": "/template-application-events-java/events/TaskEnd.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{className}}End.java",
+            "engine": "velocity",
+            "collection": "taskEnds"
         },
         {
             "location": "/template-application-events-java/events/Abort.java.template",

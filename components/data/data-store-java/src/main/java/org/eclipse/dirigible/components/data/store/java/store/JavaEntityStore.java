@@ -1255,8 +1255,13 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         }
         PersistenceContext context = session.unwrap(SharedSessionContractImplementor.class)
                                             .getPersistenceContextInternal();
-        for (Map.Entry<EntityKey, EntityHolder> held : new ArrayList<>(context.getEntityHoldersByKey()
-                                                                              .entrySet())) {
+        // Hibernate creates the map with the session's first managed entity, so a unit whose first act
+        // is this targeted write (a task listener stamping its record, #9248) holds none: nothing to evict.
+        Map<EntityKey, EntityHolder> holders = context.getEntityHoldersByKey();
+        if (holders == null) {
+            return;
+        }
+        for (Map.Entry<EntityKey, EntityHolder> held : new ArrayList<>(holders.entrySet())) {
             if (!meta.entityName()
                      .equals(held.getKey()
                                  .getEntityName())

@@ -117,11 +117,13 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         List<Map<String, Object>> assignees = buildAssignees(model, settings, context);
         List<Map<String, Object>> timerLoaders = buildTimerLoaders(model, settings);
         List<Map<String, Object>> waits = buildWaits(model, settings);
+        List<Map<String, Object>> taskEnds = buildTaskEnds(model, settings);
         List<Map<String, Object>> aborts = buildAborts(model, settings);
         List<Map<String, Object>> deleteAborts = buildDeleteAborts(model, settings);
         List<Map<String, Object>> writers = buildWriters(model, settings);
         List<Map<String, Object>> setters = buildSetters(model, settings);
         List<Map<String, Object>> claimListeners = buildClaimListeners(model, settings);
+        List<Map<String, Object>> stampListeners = buildStampListeners(model, byName, compositionParents, settings, context);
         List<Map<String, Object>> members = MembersSupport.build(model, settings);
         List<Map<String, Object>> notifications = buildNotifications(model, byName, compositionParents, settings, context);
         List<Map<String, Object>> schedules = buildSchedules(model, byName, compositionParents, settings, context);
@@ -176,6 +178,11 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         glue.put("assignees", assignees);
         glue.put("timerLoaders", timerLoaders);
         glue.put("waits", waits);
+        // A user task's endOn (#9247). Emitted only when used, so every other intent's descriptor stays
+        // byte-identical.
+        if (!taskEnds.isEmpty()) {
+            glue.put("taskEnds", taskEnds);
+        }
         glue.put("aborts", aborts);
         glue.put("deleteAborts", deleteAborts);
         glue.put("writers", writers);
@@ -184,6 +191,10 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         // descriptor stays byte-identical.
         if (!claimListeners.isEmpty()) {
             glue.put("claimListeners", claimListeners);
+        }
+        // A user task's stamp (#9248). Emitted only when used, like the claim listeners.
+        if (!stampListeners.isEmpty()) {
+            glue.put("stampListeners", stampListeners);
         }
         if (!members.isEmpty()) {
             glue.put(MembersSupport.COLLECTION, members);
@@ -648,26 +659,40 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 continue;
             }
             entry.put("personalFkProperty", IntentNaming.pascalCase(relation.getName()));
-            entry.put("personalTargetEntity", relation.getTo());
-            boolean crossModel = relation.getModel() != null && !relation.getModel()
-                                                                         .isBlank();
-            entry.put("personalCrossModel", crossModel);
-            if (crossModel) {
-                UsesIntent uses = findUses(model, relation.getModel());
-                CrossModelSupport.TargetInfo target = uses == null ? null : CrossModelSupport.resolve(context, uses, relation.getTo());
-                entry.put("personalTargetModel", relation.getModel());
-                entry.put("personalIdentityProperty",
-                        target != null && target.identityProperty() != null ? target.identityProperty() : "Email");
-                entry.put("personalTargetPerspective", target != null ? target.perspectiveName() : relation.getTo());
-            } else {
-                EntityIntent target = byName.get(relation.getTo());
-                entry.put("personalTargetModel", "");
-                entry.put("personalIdentityProperty",
-                        target != null && target.getIdentity() != null ? IntentNaming.pascalCase(target.getIdentity()) : "Email");
-                entry.put("personalTargetPerspective", IntentEntities.resolvePerspective(relation.getTo(), compositionParents, model));
-            }
+            putIdentityTarget(entry, "personal", relation, model, byName, compositionParents, context);
             return;
         }
+    }
+
+    /**
+     * The coordinates of the identity entity a to-one relation points at, under the given key prefix:
+     * {@code <prefix>TargetEntity}, {@code <prefix>CrossModel}, {@code <prefix>TargetModel},
+     * {@code <prefix>IdentityProperty} and {@code <prefix>TargetPerspective}. A cross-model target is
+     * resolved against its owner's {@code .model}.
+     *
+     * @return the target's primary-key property (PascalCase)
+     */
+    private static String putIdentityTarget(Map<String, Object> entry, String prefix, RelationIntent relation, IntentModel model,
+            Map<String, EntityIntent> byName, Map<String, String> compositionParents, IntentGenerationContext context) {
+        entry.put(prefix + "TargetEntity", relation.getTo());
+        boolean crossModel = relation.getModel() != null && !relation.getModel()
+                                                                     .isBlank();
+        entry.put(prefix + "CrossModel", crossModel);
+        if (crossModel) {
+            UsesIntent uses = findUses(model, relation.getModel());
+            CrossModelSupport.TargetInfo target = uses == null ? null : CrossModelSupport.resolve(context, uses, relation.getTo());
+            entry.put(prefix + "TargetModel", relation.getModel());
+            entry.put(prefix + "IdentityProperty",
+                    target != null && target.identityProperty() != null ? target.identityProperty() : "Email");
+            entry.put(prefix + "TargetPerspective", target != null ? target.perspectiveName() : relation.getTo());
+            return target != null && target.keyField() != null ? target.keyField() : "Id";
+        }
+        EntityIntent target = byName.get(relation.getTo());
+        entry.put(prefix + "TargetModel", "");
+        entry.put(prefix + "IdentityProperty",
+                target != null && target.getIdentity() != null ? IntentNaming.pascalCase(target.getIdentity()) : "Email");
+        entry.put(prefix + "TargetPerspective", IntentEntities.resolvePerspective(relation.getTo(), compositionParents, model));
+        return target == null ? "Id" : IntentEntities.keyFieldName(target);
     }
 
     /** The to-one target's label property: its {@code name} field (PascalCased), else {@code Name}. */
@@ -2844,6 +2869,11 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 new IntentGenerationContext(model, "/" + model.getName(), model.getName(), "workspace", model.getName(), null);
         return buildSettlementCleanups(buildSettlements(model, IntentEntities.byName(model), IntentEntities.compositionParents(model),
                 IntentSettings.parse("{}"), context));
+    }
+
+    /** Test hook: build the {@code taskEnds} glue collection without a repository. */
+    static List<Map<String, Object>> buildTaskEndsForTest(IntentModel model) {
+        return buildTaskEnds(model, IntentSettings.parse("{}"));
     }
 
     /** Test hook: build the {@code waits} glue collection without a repository. */
@@ -6985,6 +7015,39 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
+     * One task-ending listener per {@code endOn} entry of a user task (#9247): a {@code MessageHandler}
+     * on the event entity's topic that resolves the process-carrying record as a wait listener does and
+     * correlates the message of the task's interrupting boundary event - only while the task waits (see
+     * {@link UserTaskEndSupport}). The keys are the wait listener's, so both bind alike.
+     */
+    private static List<Map<String, Object>> buildTaskEnds(IntentModel model, IntentSettings settings) {
+        List<Map<String, Object>> ends = new ArrayList<>();
+        for (UserTaskEndSupport.TaskEnd end : UserTaskEndSupport.taskEnds(model)) {
+            if (!settings.shouldGenerate("taskEnds", end.className())) {
+                LOGGER.info("Settings opt-out: keeping existing handler for task end [{}] (not generated)",
+                        LoggedValue.of(end.className()));
+                continue;
+            }
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("process", end.process());
+            entry.put("task", end.task());
+            entry.put("className", end.className());
+            entry.put("messageName", end.messageName());
+            entry.put("eventEntity", end.eventEntity());
+            entry.put("eventPerspective", end.eventPerspective());
+            entry.put("eventKeyProperty", end.eventKeyProperty());
+            entry.put("topicSuffix", EventBinding.topicSuffix(end.eventKind()));
+            // The trigger's guard reading: a scalar or a list of terms, ANDed.
+            entry.put("guardTerms", NotificationSupport.guardTerms(end.when()));
+            entry.put("viaFkProperty", end.viaFkProperty() == null ? "" : end.viaFkProperty());
+            entry.put("parentEntity", end.parentEntity());
+            entry.put("parentPerspective", end.parentPerspective());
+            ends.add(entry);
+        }
+        return ends;
+    }
+
+    /**
      * One wait listener per {@code wait} step: a {@code MessageHandler} on the event entity's topic
      * that resolves the process-carrying record (through the {@code via:} back-reference, or the event
      * record itself), reads its stamped {@code ProcessId} and correlates the parked catch event's
@@ -7173,6 +7236,35 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             entry.put("field", claim.field());
             entry.put("claimValue", claim.claimValue());
             entry.put("unclaimValue", claim.unclaimValue());
+            listeners.add(entry);
+        }
+        return listeners;
+    }
+
+    private static List<Map<String, Object>> buildStampListeners(IntentModel model, Map<String, EntityIntent> byName,
+            Map<String, String> compositionParents, IntentSettings settings, IntentGenerationContext context) {
+        List<Map<String, Object>> listeners = new ArrayList<>();
+        for (StampSupport.Stamp stamp : StampSupport.stamps(model)) {
+            if (!settings.shouldGenerate("stampListeners", stamp.className())) {
+                LOGGER.info("Settings opt-out: keeping existing handler for stamp listener [{}] (not generated)",
+                        LoggedValue.of(stamp.className()));
+                continue;
+            }
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("process", stamp.process());
+            entry.put("userTask", stamp.step());
+            entry.put("className", stamp.className());
+            entry.put("entity", stamp.entity());
+            entry.put("perspective", stamp.perspective());
+            entry.put("keyProperty", stamp.keyProperty());
+            entry.put("keyAccessor", stamp.keyAccessor());
+            entry.put("byField", stamp.byField() == null ? "" : stamp.byField());
+            entry.put("atField", stamp.atField() == null ? "" : stamp.atField());
+            RelationIntent byRelation = stamp.byRelation();
+            if (byRelation != null) {
+                entry.put("byFkProperty", IntentNaming.pascalCase(byRelation.getName()));
+                entry.put("byTargetKey", putIdentityTarget(entry, "by", byRelation, model, byName, compositionParents, context));
+            }
             listeners.add(entry);
         }
         return listeners;

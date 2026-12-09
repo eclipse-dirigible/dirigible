@@ -54,8 +54,10 @@ import org.eclipse.dirigible.components.intent.generator.CronSupport;
 import org.eclipse.dirigible.components.intent.generator.ReportItemsSupport;
 import org.eclipse.dirigible.components.intent.generator.ResolvePathSupport;
 import org.eclipse.dirigible.components.intent.generator.ProcessWaitSupport;
+import org.eclipse.dirigible.components.intent.generator.UserTaskEndSupport;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
 import org.eclipse.dirigible.components.intent.generator.ScheduleSupport;
+import org.eclipse.dirigible.components.intent.generator.StampSupport;
 import org.eclipse.dirigible.components.intent.generator.StatementSupport;
 import org.eclipse.dirigible.components.intent.generator.StepEventSupport;
 import org.eclipse.dirigible.components.intent.generator.ToOneWalk;
@@ -202,7 +204,7 @@ public final class IntentParser {
      */
     private static final Map<String, Set<String>> STEP_ARGS_BY_KIND = Map.of("userTask",
             Set.of("assignee", "form", "timeout", "expire", "setRelationField", "set", "value", "next", "separateFrom", "extraRoles",
-                    "onClaim", "onUnclaim"),
+                    "onClaim", "onUnclaim", "stamp", UserTaskEndSupport.ARG),
             "serviceTask",
             Set.of("setField", "clearField", "setRelationField", "set", "value", "call", "delegate", "fields", "javaHandler", "notify",
                     "next", "retry", "onError", "produces", "uses"),
@@ -223,7 +225,7 @@ public final class IntentParser {
      * than adding a second, blunter line.
      */
     private static final Set<String> STEP_ARGS_CHECKED_BY_KIND_ELSEWHERE =
-            Set.of("setField", "clearField", "setRelationField", "set", "delegate", "notify", "timeout", "expire");
+            Set.of("setField", "clearField", "setRelationField", "set", "delegate", "notify", "timeout", "expire", UserTaskEndSupport.ARG);
     /**
      * Entity events a declarative-glue item (notification, integration, departure, process trigger) can
      * bind to. {@code onTransition} is the STATUS axis - a workflow setter, a {@code transitions:}
@@ -446,6 +448,9 @@ public final class IntentParser {
         // is collected here - on the raw tree, while the author's spelling still exists - and reported
         // together with the structural issues below.
         List<String> issues = new ArrayList<>();
+        // A mail layout is applied to the texts of the notify blocks that name it, so everything below
+        // sees one ordinary message per block (#9251).
+        MailLayouts.expand(tree, issues);
         UnknownKeyValidator.collect(tree, issues);
         collectEmptyArrivalValues(tree, issues);
         collectBooleanLabelWords(tree, issues);
@@ -10691,6 +10696,7 @@ public final class IntentParser {
             validateSetFieldSteps(process, triggerEntity, byName, model, issues);
             validateWaitSteps(process, triggerEntity, byName, issues);
             validateUserTaskTimers(process, triggerEntity, byName, issues);
+            validateUserTaskEnds(process, triggerEntity, byName, issues);
             validateStepResilience(process, issues);
             validateProcessVars(process, issues);
             validateAbortOn(process, triggerEntity, byName, issues);
@@ -10698,8 +10704,10 @@ public final class IntentParser {
             validateParallelSteps(process, issues);
             validateTaskFormActions(process, model, issues);
             validateTaskAssigneePaths(process, triggerEntity, byName, model, issues);
+            validateTaskCandidateGroupLists(process, issues);
             validateTaskSeparation(process, model, issues);
             validateTaskClaim(process, triggerEntity, byName, issues);
+            validateTaskStamp(process, triggerEntity, byName, issues);
         }
     }
 
@@ -10837,6 +10845,84 @@ public final class IntentParser {
     }
 
     /**
+     * A user task's {@code stamp: { by, at }} (issue #9248) writes who completed the task, and when,
+     * into the trigger record: {@code by} a string field of it (the completer's login) or a to-one
+     * relation to an entity declaring {@code identity:} (the completer's record), {@code at} a
+     * timestamp field. Either may stand alone, and at least one is named. A same-model relation
+     * target's identity is checked here, a cross-model one at generation (as for {@code owner:} and
+     * {@code personal:}).
+     */
+    private static void validateTaskStamp(ProcessIntent process, String triggerEntity, Map<String, EntityIntent> byName,
+            List<String> issues) {
+        EntityIntent trigger = triggerEntity == null ? null : byName.get(triggerEntity);
+        for (StepIntent step : process.getSteps()) {
+            if (step.getArgs() == null || (step.getKind() != null && !"userTask".equals(step.getKind()))) {
+                continue;
+            }
+            Object stamp = step.getArgs()
+                               .get(StampSupport.STAMP);
+            if (stamp == null) {
+                continue;
+            }
+            String subject = "process [" + process.getName() + "] step [" + step.getName() + "]";
+            if (!(stamp instanceof Map<?, ?> map)) {
+                issues.add(subject + " stamp must be a map { by: <field or relation>, at: <timestamp field> }");
+                continue;
+            }
+            String by = map.get(StampSupport.BY) == null ? null
+                    : String.valueOf(map.get(StampSupport.BY))
+                            .trim();
+            String at = map.get(StampSupport.AT) == null ? null
+                    : String.valueOf(map.get(StampSupport.AT))
+                            .trim();
+            if (isBlank(by) && isBlank(at)) {
+                issues.add(subject + " stamp must name the field it writes the completer into (by), the moment (at), or both");
+                continue;
+            }
+            if (trigger == null) {
+                issues.add(subject + " declares stamp but the process has no trigger entity to write it on");
+                continue;
+            }
+            if (!isBlank(by)) {
+                validateStampBy(subject, by, trigger, byName, issues);
+            }
+            if (!isBlank(at) && StampSupport.timestampField(trigger, at) == null) {
+                issues.add(subject + " stamp at [" + at + "] must be a timestamp field of [" + trigger.getName() + "]");
+            }
+        }
+    }
+
+    /**
+     * The {@code by} half of a stamp: a text field of the trigger record, or a to-one to an identity
+     * entity.
+     */
+    private static void validateStampBy(String subject, String by, EntityIntent trigger, Map<String, EntityIntent> byName,
+            List<String> issues) {
+        if (StampSupport.textField(trigger, by) != null) {
+            return;
+        }
+        FieldIntent field = StampSupport.field(trigger, by);
+        if (field != null) {
+            issues.add(subject + " stamp by [" + by + "] is of type [" + field.getType()
+                    + "] - the completer's login is written into a string field");
+            return;
+        }
+        RelationIntent relation = StampSupport.toOneRelation(trigger, by);
+        if (relation == null) {
+            issues.add(subject + " stamp by [" + by + "] is neither a string field nor a manyToOne/oneToOne relation of ["
+                    + trigger.getName() + "]");
+            return;
+        }
+        if (!relation.isCrossModel()) {
+            EntityIntent target = byName.get(relation.getTo());
+            if (target != null && isBlank(target.getIdentity())) {
+                issues.add(subject + " stamp by [" + by + "] targets [" + relation.getTo()
+                        + "], which declares no identity - there is no record to map the completer's login to");
+            }
+        }
+    }
+
+    /**
      * A step's {@code args:} is a map, so - unlike every typed node - its keys cannot be reflected off
      * a model class: they are AUTHORED per kind in {@link #STEP_ARGS_BY_KIND}, and anything else is an
      * error rather than a silent drop. Both shapes are caught: a key no kind knows ({@code assigne})
@@ -10909,6 +10995,7 @@ public final class IntentParser {
             case "retry" -> Set.of("count", "every");
             case "notify" -> NotificationIntent.BLOCK_KEYS;
             case "onClaim", "onUnclaim" -> Set.of("setRelationField", "value");
+            case "stamp" -> Set.of(StampSupport.BY, StampSupport.AT);
             default -> null;
         };
         if (vocabulary == null) {
@@ -11120,7 +11207,8 @@ public final class IntentParser {
             if (!unknown.isEmpty()) {
                 issues.add(subject + "declares unknown assignee key(s) " + unknown + " (supported: path, fallback)");
             }
-            if (declared.fallback() == null) {
+            if (declared.fallback()
+                        .isEmpty()) {
                 issues.add(subject + "declares an assignee path but no fallback candidate group - an unresolvable"
                         + " path would leave a task nobody can claim");
             }
@@ -11133,6 +11221,47 @@ public final class IntentParser {
                     ProcessAssigneeSupport.walk(declared.path(), owner, byName, compositionParents, settingEntities, null);
             if (!walk.resolved()) {
                 issues.add(subject + walk.failure());
+            }
+        }
+    }
+
+    /**
+     * A user task's role {@code assignee} - and a walk's {@code fallback} - may name several candidate
+     * groups as a list, each a candidate group of the task (#9250). Every entry must be a role name:
+     * {@code personal} and a walk each route the task to one person, so neither is one of several
+     * groups, and an empty assignee list would leave the task to nobody.
+     */
+    private static void validateTaskCandidateGroupLists(ProcessIntent process, List<String> issues) {
+        for (StepIntent step : process.getSteps()) {
+            if (!"userTask".equals(step.getKind()) || step.getArgs() == null) {
+                continue;
+            }
+            String subject = "process [" + process.getName() + "] step [" + step.getName() + "] ";
+            Object assignee = step.getArgs()
+                                  .get("assignee");
+            if (assignee instanceof Map<?, ?> walk) {
+                validateCandidateGroupList(walk.get("fallback"), subject + "assignee fallback list", issues);
+            } else if (assignee instanceof List<?> names) {
+                if (names.isEmpty()) {
+                    issues.add(subject + "declares an assignee list with no candidate group - nobody could claim the task");
+                }
+                validateCandidateGroupList(names, subject + "assignee list", issues);
+            }
+        }
+    }
+
+    private static void validateCandidateGroupList(Object value, String subject, List<String> issues) {
+        if (!(value instanceof List<?> entries)) {
+            return;
+        }
+        for (Object entry : entries) {
+            if (entry == null || entry instanceof Map<?, ?> || entry instanceof List<?> || entry.toString()
+                                                                                                .isBlank()) {
+                issues.add(subject + " entry [" + entry + "] is not a role name");
+            } else if ("personal".equals(entry.toString()
+                                              .trim())) {
+                issues.add(subject + " names [personal] - the record's owner is one person, not a candidate group;"
+                        + " route the task to them with `assignee: personal`");
             }
         }
     }
@@ -11848,6 +11977,150 @@ public final class IntentParser {
                     }
                 }
             }
+        }
+    }
+
+    /** The keys an {@code endOn} entry reads: one event kind, its qualifiers and the next step. */
+    private static final Set<String> END_ON_KEYS;
+
+    static {
+        Set<String> keys = new java.util.LinkedHashSet<>(ProcessWaitSupport.EVENT_KINDS);
+        keys.addAll(List.of("via", "when", UserTaskEndSupport.NEXT));
+        END_ON_KEYS = java.util.Collections.unmodifiableSet(keys);
+    }
+
+    /**
+     * The events that end a waiting user task (#9247): {@code endOn: [ { onUpdate: <Entity>, when:
+     * <guard>, next: <step> } ]}. Each entry names exactly one of {@code onCreate} / {@code onUpdate} /
+     * {@code onTransition} on a declared entity - the wait's vocabulary, with its {@code via:} rule
+     * (the event entity's same-model to-one to the trigger entity, required when the two differ,
+     * refused when they are one) - an optional {@code when} read off the event record as a trigger's
+     * is, and a {@code next} that is a declared step or {@code end}. An {@code onUpdate} entry must
+     * carry a {@code when}: without one, any save of the record - the approver's own edit included -
+     * would withdraw the task. The process needs a trigger entity: its stamp names the instance whose
+     * task is ended.
+     */
+    private static void validateUserTaskEnds(ProcessIntent process, String triggerEntity, Map<String, EntityIntent> byName,
+            List<String> issues) {
+        Set<String> stepNames = new HashSet<>();
+        for (StepIntent step : process.getSteps()) {
+            if (step.getName() != null) {
+                stepNames.add(step.getName());
+            }
+        }
+        for (StepIntent step : process.getSteps()) {
+            Object raw = step.getArgs() == null ? null
+                    : step.getArgs()
+                          .get(UserTaskEndSupport.ARG);
+            if (step.getName() == null || raw == null) {
+                continue;
+            }
+            String subject = "process [" + process.getName() + "] step [" + step.getName() + "] endOn";
+            if (!"userTask".equals(step.getKind())) {
+                issues.add(subject + " is declared on a " + step.getKind()
+                        + " - only a user task waits for a person, so only a user task can be ended by an entity event");
+                continue;
+            }
+            if (!(raw instanceof List<?> list) || list.isEmpty()) {
+                issues.add(subject + " must be a non-empty list of events (e.g. `endOn: [ { onUpdate: <Entity>, when: \"Status =="
+                        + " WITHDRAWN\", next: <step> } ]`)");
+                continue;
+            }
+            if (triggerEntity == null) {
+                issues.add(subject + " needs a process trigger entity - its stamp identifies the instance whose task is ended");
+                continue;
+            }
+            for (int i = 0; i < list.size(); i++) {
+                String entrySubject = subject + " #" + (i + 1);
+                if (!(list.get(i) instanceof Map<?, ?> entry)) {
+                    issues.add(
+                            entrySubject + " must be a map (e.g. `{ onUpdate: <Entity>, when: \"Status == WITHDRAWN\", next: <step> }`)");
+                    continue;
+                }
+                validateUserTaskEnd(entrySubject, entry, triggerEntity, byName, stepNames, issues);
+            }
+        }
+    }
+
+    private static void validateUserTaskEnd(String subject, Map<?, ?> entry, String triggerEntity, Map<String, EntityIntent> byName,
+            Set<String> stepNames, List<String> issues) {
+        for (Object key : entry.keySet()) {
+            String name = String.valueOf(key);
+            if ("onDelete".equals(name)) {
+                issues.add(subject + " cannot bind onDelete - a deleted record already cancels the process running for it"
+                        + " (whenDeleted); use onCreate/onUpdate/onTransition");
+            } else if (!END_ON_KEYS.contains(name)) {
+                issues.add(subject + " declares unknown key [" + name + "]" + UnknownKeyValidator.suggestion(name, END_ON_KEYS));
+            }
+        }
+        Object next = entry.get(UserTaskEndSupport.NEXT);
+        if (next == null || next.toString()
+                                .isBlank()) {
+            issues.add(subject + " must declare `next` - the step the flow continues at once the task has been ended, or `end`");
+        } else if (!isRoutingLiteral(next.toString()
+                                         .trim())
+                && !stepNames.contains(next.toString()
+                                           .trim())) {
+            issues.add(subject + " `next` references unknown step [" + next + "]");
+        }
+        int events = 0;
+        for (String kind : ProcessWaitSupport.EVENT_KINDS) {
+            if (entry.get(kind) != null) {
+                events++;
+            }
+        }
+        String eventKind = UserTaskEndSupport.eventKind(entry);
+        if (events != 1 || eventKind == null) {
+            issues.add(subject + " must declare exactly one of onCreate/onUpdate/onTransition naming the entity event that ends the task");
+            return;
+        }
+        String eventEntity = entry.get(eventKind)
+                                  .toString()
+                                  .trim();
+        EntityIntent event = byName.get(eventEntity);
+        if (event == null) {
+            issues.add(subject + " references unknown entity [" + eventEntity + "]");
+            return;
+        }
+        Object when = entry.get("when");
+        if (when == null) {
+            if ("onUpdate".equals(eventKind)) {
+                issues.add(subject + " on onUpdate must declare `when` - without it any save of [" + eventEntity
+                        + "], the approver's own edit included, would end the task");
+            }
+        } else {
+            List<String> terms = CheckSupport.terms(when);
+            if (terms.isEmpty()) {
+                issues.add(subject + " when must not be empty");
+            }
+            for (String term : terms) {
+                validateGuardTerm(event, byName, term, subject, issues);
+            }
+        }
+        Object via = entry.get("via");
+        String viaName = via == null || via.toString()
+                                           .isBlank() ? null
+                                                   : via.toString()
+                                                        .trim();
+        if (eventEntity.equals(triggerEntity)) {
+            if (viaName != null) {
+                issues.add(subject + " must not declare via - the event entity [" + eventEntity + "] is the trigger entity itself");
+            }
+            return;
+        }
+        if (viaName == null) {
+            issues.add(subject + " must declare via - the to-one relation of [" + eventEntity + "] that walks to the trigger entity ["
+                    + triggerEntity + "]");
+            return;
+        }
+        RelationIntent relation = toOneRelationByName(event, viaName);
+        if (relation == null) {
+            issues.add(subject + " via [" + viaName + "] is not a manyToOne/oneToOne relation of [" + eventEntity + "]");
+        } else if (relation.isCrossModel()) {
+            issues.add(subject + " via [" + viaName + "] must be a same-model relation");
+        } else if (!triggerEntity.equals(relation.getTo())) {
+            issues.add(subject + " via [" + viaName + "] targets [" + relation.getTo() + "] but must target the trigger entity ["
+                    + triggerEntity + "]");
         }
     }
 

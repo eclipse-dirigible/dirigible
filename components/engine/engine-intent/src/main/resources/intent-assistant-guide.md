@@ -2288,7 +2288,8 @@ branch is done; it emits a BPMN parallel-gateway fork/join.
 ```
 
 A branch is a **chain**, not a single step: it starts at the branch step and continues through that
-step's own routing (`next`, a decision's `then`/`else`, a boundary `timeout`/`expire`), and it may
+step's own routing (`next`, a decision's `then`/`else`, a boundary `timeout`/`expire`, an `endOn`
+`next`), and it may
 itself be a nested `parallel`. Everything reachable that way belongs to the branch and runs
 concurrently with the sibling branches.
 
@@ -2333,6 +2334,13 @@ Use the literal **`assignee: personal`** to route the task to the **record owner
 the task lands with whoever owns the triggering record. This requires the trigger entity to declare a
 `personal:` relation (see *Personal surfaces*), which is how the owner is resolved; the parser rejects
 `assignee: personal` when there is no personal relation to resolve the owner from.
+
+When **more than one role** may decide the task - "an approver decides, and so may an administrator of
+the module" - give `assignee` a **list** of role names: `assignee: [approver, moduleAdmin]`. Each name is
+a candidate group of the task, so a person holding either role finds it in their Inbox and may claim it;
+do not invent a third role for both groups' people, and do not split the decision into two parallel
+tasks. Every entry is a role name: `personal` and a relation walk route the task to one person and are
+refused inside a list. A walk's `fallback` takes the same list form.
 
 **Assignee by relation walk.** When the reviewer is a person the RECORD names - the requester's
 manager, the customer's account manager, the department's approver - give `assignee` a **path** off
@@ -2390,6 +2398,20 @@ both moves (DRAFT -> SUBMITTED and SUBMITTED -> DRAFT). Such a task completes on
 completion of the unclaimed task answers 409 - and a task created already assigned (`assignee:
 personal`, a relation walk) counts as claimed from the start. The decision step after the task then
 moves the record on from SUBMITTED, so give the lifecycle that edge too.
+
+**Who decided, and when: `stamp`.** To show "approved by, approved at" on the record (its page, a
+list, a report, a notify body such as `Approved by {decidedBy}`), stamp the user task - never write a
+delegate for it:
+
+```yaml
+- { name: review, kind: userTask, args: { assignee: approver, form: ReviewRequest,
+    stamp: { by: decidedBy, at: decidedAt } } }
+```
+
+`by` names a string field of the trigger record (the completer's login) or a to-one relation to the
+entity that declares `identity:` (the completer's record, e.g. `by: ApprovedBy` to an `Employee`);
+`at` names a timestamp field; either may stand alone. Both are written when the task completes, by the
+platform, so declare the fields `readOnly: true` - nobody edits them through a form.
 
 **Approve/Reject on a user task = branch on the chosen `action`.** A task form's button (e.g. Approve,
 Reject) completes the task with an `action` variable; put a `decision` immediately after the task that
@@ -2701,6 +2723,43 @@ steps:
   day (the field names the last valid day); a `null` date never expires.
 - Use `timeout` for "remind/escalate if not handled in N days" and `expire` for "this offer/request
   is only valid until a date on the record".
+
+**A user task the outside world can overtake: `endOn:`.** An approval is often not the only way a
+matter gets decided: the requester withdraws the request, or it is decided in another system and the
+record is updated from there. `endOn:` lists the entity events that END the waiting task, each with
+the step the flow continues at - the task leaves every Inbox, nobody completes it:
+
+```yaml
+steps:
+  - name: review
+    kind: userTask
+    args:
+      assignee: approver
+      form: ReviewRequest
+      endOn:
+        - { onTransition: PurchaseRequest, when: "Status == WITHDRAWN", next: closeRequest }
+        - { onCreate: RequestNote, via: request, when: "Kind == DECISION", next: end }
+      next: approved
+  - { name: closeRequest, kind: serviceTask, args: { setRelationField: Status, value: CLOSED, next: end } }
+  - { name: approved,     kind: serviceTask, args: { setRelationField: Status, value: APPROVED, next: end } }
+```
+
+- Each entry names exactly one of `onCreate` / `onUpdate` / `onTransition` - the `wait` step's
+  vocabulary, with its `via:` rule: the event entity's to-one to the trigger entity, required when
+  they differ, not allowed when the event entity IS the trigger entity. `onDelete` is not an
+  `endOn` event - a deleted record already cancels its process (`whenDeleted`).
+- A status written by a `transitions:` button or a workflow step is announced on `onTransition`,
+  not `onUpdate` - bind the channel that actually carries the change you mean.
+- `when` takes what a trigger's `when` takes (one comparison or a list, a status name resolving to
+  its seed). An `onUpdate` entry MUST carry a `when`: without one any save of the record, the
+  approver's own edit included, would end the task.
+- `next` is a declared step or `end`, routed like a decision branch - route the main flow around
+  the branch steps with `next`. The process needs a trigger entity.
+- Only a WAITING task is ended: an event from before the task was entered, or after it was
+  completed, does nothing. When the record may already be in the ending state as the task is
+  reached, put a `decision` on that state before the task.
+- Use `endOn` for "this approval can be overtaken by an event on the record"; use `abortOn` when
+  the whole flow must stop, and `expire` when a date on the record ends the task.
 
 **Aborting the flow when the document is voided/cancelled: `abortOn`.** A process-level attribute:
 when the trigger entity transitions into one of the listed statuses, the whole in-flight instance is
@@ -4564,6 +4623,42 @@ one `<Property> ==|!= <literal>` comparison over the record's OWN property, exac
 `event.when` takes it (a status by its seeded name). Blocks do not nest and there is no `else`: write
 `{#if Status == X}` and `{#if Status != X}`. A block alone on its line takes the line with it when it
 is left out. An empty value prints as nothing, never `null`.
+
+### one look for every mail - `mailLayouts:` + `layout:` / `mailLayout:`
+
+**Use when:** the application's e-mails share a header, a footer, a card or a fallback link. Declare
+the shared markup ONCE instead of repeating it in every notify block.
+
+```yaml
+mailLayout: standard            # the default every notify block takes
+mailLayouts:
+  - name: standard
+    html: |
+      <table><tr><td class="header">Acme</td></tr>
+      <tr><td>{content}</td></tr>
+      <tr><td class="footer">You get this e-mail because ...</td></tr></table>
+    body: |
+      {content}
+
+      -- Acme
+
+notifications:
+  - name: requestDecided
+    event: { onUpdate: PurchaseRequest }
+    to: requester.email
+    subject: "Your request was decided"
+    body: "Request {number} was decided."
+    html: "<p>Request <strong>{number}</strong> was decided.</p>"
+```
+
+**Rules:** a layout has a `name` and an `html` and/or a `body`, each carrying `{content}` exactly once.
+The block's own `html` goes in the layout's `html` slot and its `body` in the layout's `body` slot; a part
+the block does not write stays absent (a layout never adds an `html` alternative), a part the layout does
+not carry is sent as the block wrote it, and `subject` is never wrapped. Placeholders in the layout resolve
+exactly as the block's do (against the record the message is about, escaped in `html`). A block picks a
+layout with `layout: <name>`, takes the `mailLayout:` default otherwise, and `layout: none` keeps it out
+of the default. Works on every notify block. The layout is part of each message's text, so its words are
+translated per message in the `mail` catalog section, like the rest of the message.
 
 ### send a document by e-mail - `attach: print` on any notify block
 
@@ -6550,6 +6645,7 @@ or a seeded name.
 | notify `cc` / `bcc` | the `to` forms, on every notify block; a message is then sent when any of `to`/`cc`/`bcc` is non-blank |
 | notify `@var:<name>` | any recipient key of a `serviceTask` `args.notify`; `<name>` declared in the process `vars:` and listed in the step's `uses:` |
 | notify block sites | `notifications[]`, `schedules[].notify`, `transitions[].notify`, `serviceTask` `args.notify` |
+| notify `layout` | a `mailLayouts[]` name, or `none` to opt out of the model's `mailLayout:` default; the layout's `{content}` takes the block's `html` / `body` |
 | notify `outcome` | a `string` field (length >= 64) of the record the message is about - a fan-out's ROW - stamped `sent` / `failed: <reason>`; a failure publishes `<Entity>-notifyFailed` |
 | schedule `where` `op` | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `like` |
 | integration `method` | `GET`, `POST`, `PUT`, `PATCH`, `DELETE` |
@@ -6609,6 +6705,7 @@ or a seeded name.
 - "who can do what" -> **permissions**
 - "preload these values" -> **seeds**
 - "email someone when X is created/updated/deleted" -> **notifications**
+- "all our e-mails have the same header / footer / look" -> **`mailLayouts:`** with a `mailLayout:` default (a block may name another with `layout:`)
 - "send the invoice / payslip / document itself to its customer or employee by e-mail" -> a **notify block with `attach: print`** (on a `serviceTask` step, a `transitions[]`, or a `schedules[]`)
 - "mail each customer their statement / activity list for the period" -> a **notify block with `attach: { report, bind }`** over a report whose `parameters:` scope it to the recipient (a `schedules[]` for the periodic run, a `transitions[]` for on demand)
 - "every day/hour, check X and notify" -> **schedules** (`notify`)

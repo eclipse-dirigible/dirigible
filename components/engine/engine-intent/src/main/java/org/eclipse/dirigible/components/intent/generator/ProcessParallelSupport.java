@@ -166,14 +166,15 @@ public final class ProcessParallelSupport {
     /**
      * The steps a step routes on to: a decision's {@code then} and {@code else}, any other step's
      * {@code next}, the {@code then} of a user task's {@code timeout} / {@code expire} boundary timer,
-     * plus a delegate service task's {@code onError} error route. A {@code parallel} step's branches
-     * are deliberately NOT routing targets - they belong to the fork's own branches, not to the chain
-     * the fork sits on.
+     * the {@code next} of each of its {@code endOn} events, plus a delegate service task's
+     * {@code onError} error route. A {@code parallel} step's branches are deliberately NOT routing
+     * targets - they belong to the fork's own branches, not to the chain the fork sits on.
      */
     public static List<String> routingTargets(StepIntent step) {
         List<String> targets = new ArrayList<>(continuationTargets(step));
         addIfPresent(targets, timerTarget(step, "timeout"));
         addIfPresent(targets, timerTarget(step, "expire"));
+        targets.addAll(UserTaskEndSupport.targets(step));
         addIfPresent(targets, stringArg(step, "onError"));
         return targets;
     }
@@ -181,8 +182,9 @@ public final class ProcessParallelSupport {
     /**
      * The steps a step routes on to when the flow simply continues - a decision's {@code then} and
      * {@code else}, any other step's {@code next}. Deliberately NOT the {@code then} of a boundary
-     * {@code timeout} / {@code expire} timer, nor a delegate's {@code onError} route: those are taken
-     * when a wait expires or a step fails, which is nobody's completing action.
+     * {@code timeout} / {@code expire} timer, an {@code endOn} event's {@code next}, nor a delegate's
+     * {@code onError} route: those are taken when a wait expires, the task is overtaken or a step
+     * fails, which is nobody's completing action.
      *
      * @param step the authored step
      * @return the steps the flow continues into, in declaration order
