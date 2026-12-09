@@ -12,8 +12,11 @@ package org.eclipse.dirigible.components.intent.generator;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import java.util.Map;
 
+import org.eclipse.dirigible.components.intent.model.EntityIntent;
+import org.eclipse.dirigible.components.intent.model.SeedIntent;
 import org.eclipse.dirigible.components.intent.parser.IntentParser;
 import org.eclipse.dirigible.components.intent.parser.IntentValidationException;
 import org.junit.jupiter.api.Test;
@@ -91,6 +94,30 @@ class GlueNotifyConditionsTest {
     void aSubjectComparesATypedFieldAsAWhenGuardDoes() {
         assertEquals(GlueRendering.message(KEY + "subject", "Request {number}{#if urgent == true} (urgent){/if}", "number", "entity.Number",
                 "#if urgent == true", "java.util.Objects.equals(entity.Urgent, true)"), notification().get("subjectExpression"));
+    }
+
+    @Test
+    void aConditionWrittenWithExtraSpacesIsPassedTrimmed() {
+        String spaced = "Request {number}{#if   urgent == true  } (urgent){/if}";
+        Map<String, Object> notification = GlueIntentGenerator.buildNotificationsForTest(
+                IntentParser.parse(YAML.replace("Request {number}{#if urgent == true} (urgent){/if}", spaced)))
+                                                              .get(0);
+        assertEquals(
+                GlueRendering.message(KEY + "subject", spaced, "number", "entity.Number", "#if urgent == true",
+                        "java.util.Objects.equals(entity.Urgent, true)"),
+                notification.get("subjectExpression"),
+                "the renderer looks the condition up trimmed, so the generated code passes it trimmed");
+    }
+
+    @Test
+    void aSeedKeyThatIsNoIntIsNoSeededId() {
+        EntityIntent status = new EntityIntent();
+        status.setName("RequestStatus");
+        SeedIntent seed = new SeedIntent();
+        seed.setEntity("RequestStatus");
+        seed.setRows(List.of(Map.of("id", "99999999999", "name", "Huge"), Map.of("id", "x", "name", "Named"),
+                Map.of("id", " 2 ", "name", "Approved")));
+        assertEquals(Map.of("Approved", 2), IntentEntities.seededIds(List.of(seed), status));
     }
 
     @Test

@@ -437,12 +437,16 @@ public final class IntentEntities {
         if (value instanceof Number number) {
             return number.intValue();
         }
-        return value != null && value.toString()
-                                     .trim()
-                                     .matches("-?\\d+") ? Integer.valueOf(
-                                             value.toString()
-                                                  .trim())
-                                             : null;
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(value.toString()
+                                        .trim());
+        } catch (NumberFormatException notAnId) {
+            // A key that is not an int (a name, or beyond int range) is no seeded id a name can stand for.
+            return null;
+        }
     }
 
     /**

@@ -46,8 +46,8 @@ public final class MailTexts {
      * One block, with the indentation before it and the line end after it, so a block alone on its line
      * can take the line with it.
      */
-    private static final Pattern BLOCK = Pattern.compile("(^[ \\t]*)?\\{#if\\s+([^{}]*?)\\s*\\}(.*?)\\{/if\\}([ \\t]*(?:\\r?\\n|\\z))?",
-            Pattern.DOTALL | Pattern.MULTILINE);
+    private static final Pattern BLOCK =
+            Pattern.compile("(^[ \\t]*)?\\{#if\\s([^{}]*)\\}(.*?)\\{/if\\}([ \\t]*(?:\\r?\\n|\\z))?", Pattern.DOTALL | Pattern.MULTILINE);
 
     private static final Pattern LEADING_LINE_END = Pattern.compile("^[ \\t]*\\r?\\n");
 
@@ -129,7 +129,9 @@ public final class MailTexts {
             boolean alone = indentation != null && lineEnd != null;
             String inner = matcher.group(3);
             String replacement;
-            if (holds(matcher.group(2), values, catalogKey)) {
+            if (holds(matcher.group(2)
+                             .trim(),
+                    values, catalogKey)) {
                 if (alone) {
                     // A block written over several lines keeps only its content's lines.
                     inner = TRAILING_LINE_END.matcher(LEADING_LINE_END.matcher(inner)

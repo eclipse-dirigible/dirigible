@@ -11,9 +11,11 @@ package org.eclipse.dirigible.sdk.mail;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 
 import org.junit.jupiter.api.Test;
 
@@ -72,6 +74,18 @@ class MailTextsTest {
     void aValueCannotOpenOrCloseABlock() {
         assertEquals("Reason: x{/if}{#if y}z",
                 MailTexts.text(null, null, "{#if reason}Reason: {reason}{/if}", "reason", "x{/if}{#if y}z", "#if reason", true));
+    }
+
+    @Test
+    void aConditionIsLookedUpTrimmed() {
+        assertEquals("Request R-1 (urgent)",
+                MailTexts.text(null, null, "Request {Number}{#if   urgent  } (urgent){/if}", "Number", "R-1", "#if urgent", true));
+    }
+
+    @Test
+    void anUnclosedTagFollowedByALongRunOfSpacesIsReadInLinearTime() {
+        String text = "{#if" + " ".repeat(50_000);
+        assertEquals(text, assertTimeoutPreemptively(Duration.ofSeconds(10), () -> MailTexts.text(null, null, text)));
     }
 
     @Test

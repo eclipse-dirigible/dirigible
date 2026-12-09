@@ -64,7 +64,12 @@ public final class NotificationSupport {
      * condition as {@code MailTexts} reads it at send time, so the name of the outcome the generated
      * code passes is the one the renderer looks up.
      */
-    private static final Pattern CONDITION = Pattern.compile("\\{#if\\s+([^{}]*?)\\s*\\}");
+    /**
+     * A block's opening tag; its condition is group 1, trimmed - the key MailTexts looks it up by. One
+     * whitespace then anything but a brace, so the regex cannot share a run of spaces between its
+     * parts.
+     */
+    private static final Pattern CONDITION = Pattern.compile("\\{#if\\s([^{}]*)\\}");
     private static final Pattern SIMPLE_COMPARISON = Pattern.compile("\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*(==|!=)\\s*(.+?)\\s*");
 
     /**
@@ -798,11 +803,13 @@ public final class NotificationSupport {
             }
             Matcher conditions = CONDITION.matcher(raw);
             while (conditions.find()) {
-                String name = CONDITION_PARAMETER_PREFIX + conditions.group(1);
+                String authored = conditions.group(1)
+                                            .trim();
+                String name = CONDITION_PARAMETER_PREFIX + authored;
                 if (params.containsKey(name)) {
                     continue;
                 }
-                String condition = condition(conditions.group(1));
+                String condition = condition(authored);
                 if (condition != null) {
                     params.put(name, condition);
                 }
