@@ -49,6 +49,9 @@
 #macro(emptyPlaceholder $p)#if($p.widgetEmptyText) :placeholder="T(#emptyTextArgs($p))"#end#end
 #macro(valueDisplay $property)#if($property.widgetEmptyText)orEmptyText(record.${property.name}, fieldDisplay(record.${property.name}, #displayArgs($property)), #emptyTextArgs($property))#{else}fieldDisplay(record.${property.name}, #displayArgs($property))#end#end
 #macro(valueGate $property)#if($property.widgetEmptyText)#if($property.roleRead || $property.visibleWhenJs)x-show="#if($property.roleRead)canSee('${property.name}')#if($property.visibleWhenJs) && #end#end$!{property.visibleWhenJs}"#end#{else}x-show="#if($property.roleRead)canSee('${property.name}') && #end#if($property.visibleWhenJs)${property.visibleWhenJs} && #{end}fieldDisplay(form.${property.name}, #displayArgs($property)) !== ''"#end#end
+## A URL field (intent `format: url`, #9249): its value as a link that opens in a new tab - beside the
+## text the value prints as, shown instead when the stored value is no http(s) address.
+#macro(urlAnchor $v)<a x-show="linkHref($v)" :href="linkHref($v)" target="_blank" rel="noopener noreferrer" class="underline" x-text="linkHref($v)"></a>#end
 <div x-data="${name}MyFormPage" class="vbox w-full"
      @keydown.window.ctrl.s.prevent="saveShortcut()" @keydown.window.meta.s.prevent="saveShortcut()"
      @keydown.escape.window="escapeDismiss()">
@@ -192,7 +195,11 @@
         <template x-if="isPreview">
           <div class="vbox gap-1">
             <span x-h-text.muted class="text-xs" x-text="T('$projectName:${tprefix}.t.${property.dataName}', '#if($property.widgetLabel)${property.widgetLabelJs}#else${property.name}#end')"></span>
+#if($property.widgetType == "URL")
+            <div class="text-sm wrap-anywhere">#urlAnchor("record.${property.name}")<span x-show="!linkHref(record.${property.name})" x-text="(#valueDisplay($property)) || '\u2014'"></span></div>
+#else
             <div class="text-sm wrap-anywhere" x-text="(#valueDisplay($property)) || '\u2014'"></div>
+#end
           </div>
         </template>
         <template x-if="!isPreview">
@@ -341,9 +348,9 @@
                   </thead>
                   <tbody x-h-table-body>
                     <template x-for="row in child.rows" :key="row.Id">
-                      <tr x-h-table-row data-hoverable="true" class="cursor-pointer" @click="openChild(child, row.Id)">
+                      <tr x-h-table-row data-hoverable="true" class="cursor-pointer" @click="childRowClicked($event, child, row)">
                         <template x-for="(col, ci) in child.columns" :key="col.name">
-                          <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''" x-text="displayChild(child, row, col)"></td>
+                          <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''"><a x-show="col.link &amp;&amp; linkHref(row[col.name])" :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" data-row-control x-text="linkHref(row[col.name])"></a><span x-show="!(col.link &amp;&amp; linkHref(row[col.name]))" x-text="displayChild(child, row, col)"></span></td>
                         </template>
                       </tr>
                     </template>
@@ -376,7 +383,11 @@
 #if($property.isReadOnlyProperty == "true" && !$property.sensitiveProperty && $property.name != "ProcessId" && !$property.isHiddenProperty && (!$property.auditType || $property.auditType == "NONE"))
         <div class="vbox min-w-0 wrap-anywhere" #valueGate($property)>
           <span class="text-xs text-muted-foreground" x-text="T('$projectName:${tprefix}.t.${property.dataName}', '#if($property.widgetLabel)${property.widgetLabelJs}#else${property.name}#end')"></span>
+#if($property.widgetType == "URL")
+          <span class="text-sm">#urlAnchor("record.${property.name}")<span x-show="!linkHref(record.${property.name})" x-text="#valueDisplay($property)"></span></span>
+#else
           <span class="text-sm" x-text="#valueDisplay($property)"></span>
+#end
         </div>
 #end
 #end

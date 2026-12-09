@@ -564,7 +564,11 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   hand-writing an email regex. `iban` validates the IBAN's shape AND its ISO 7064 mod-97 check digits (400 naming the
   field), which no regex can: `- { name: iban, type: string, length: 34, format: iban, normalize: [strip: " ", upper] }`.
   Always use it for an IBAN, never a `pattern`. The value is checked as stored (no spaces, upper case), hence the
-  `normalize`. Do NOT declare `format` and `pattern` on the same field.
+  `normalize`. `url` accepts an absolute `http(s)` address only (400 naming the field) and shows the value as a link
+  that opens in a new tab on the forms, record pages, lists and read-only task forms:
+  `- { name: requestUrl, type: string, length: 2000, format: url }` - use it for any field that points outside the
+  application (a pull request, a ticket, a document in another system). Do NOT declare `format` and `pattern` on the
+  same field.
 - `pattern` (on a `string`/`text` field) - **an input-format regex**: durable format validation for a VAT number,
   postcode, phone (an IBAN is `format: iban`, an e-mail `format: email`).
   `- { name: vatNumber, type: string, length: 14, pattern: '^[A-Z]{2}[0-9A-Z]{2,12}$' }`

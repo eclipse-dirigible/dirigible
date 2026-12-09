@@ -42,6 +42,9 @@
 #macro(emptyTextArgs $p)'$projectName:${tprefix}.t.${p.dataName}_empty', '${p.widgetEmptyTextJs}'#end
 #macro(emptyPlaceholder $p)#if($p.widgetEmptyText) :placeholder="T(#emptyTextArgs($p))"#end#end
 #macro(valueDisplay $property)#if($property.widgetEmptyText)orEmptyText(record.${property.name}, fieldDisplay(record.${property.name}, #displayArgs($property)), #emptyTextArgs($property))#{else}fieldDisplay(record.${property.name}, #displayArgs($property))#end#end
+## A URL field (intent `format: url`, #9249): its value as a link that opens in a new tab - beside the
+## text the value prints as, shown instead when the stored value is no http(s) address.
+#macro(urlAnchor $v)<a x-show="linkHref($v)" :href="linkHref($v)" target="_blank" rel="noopener noreferrer" class="underline" x-text="linkHref($v)"></a>#end
 <div x-data="${name}MyDocumentPage" class="vbox w-full"
      @keydown.window.ctrl.s.prevent="saveShortcut()" @keydown.window.meta.s.prevent="saveShortcut()"
      @keydown.escape.window="escapeDismiss()">
@@ -185,7 +188,11 @@
         <template x-if="isPreview">
           <div class="vbox gap-1">
             <span x-h-text.muted class="text-xs" x-text="T('$projectName:${tprefix}.t.${property.dataName}', '#if($property.widgetLabel)${property.widgetLabelJs}#else${property.name}#end')"></span>
+#if($property.widgetType == "URL")
+            <div class="text-sm wrap-anywhere">#urlAnchor("record.${property.name}")<span x-show="!linkHref(record.${property.name})" x-text="(#valueDisplay($property)) || '\u2014'"></span></div>
+#else
             <div class="text-sm wrap-anywhere#if($property.widgetType == "TEXTAREA") whitespace-pre-wrap#end" x-text="(#valueDisplay($property)) || '\u2014'"></div>
+#end
           </div>
         </template>
         <template x-if="!isPreview">
@@ -409,7 +416,7 @@
             <template x-for="row in items" :key="row[itemsDef.primaryKey]">
               <tr x-h-table-row data-hoverable="true" class="cursor-pointer" @click="itemRowClicked($event, row)">
                 <template x-for="(col, ci) in tableColumns()" :key="col.name">
-                  <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''" x-text="displayItem(row, col)"></td>
+                  <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''"><a x-show="col.widget === 'URL' &amp;&amp; linkHref(row[col.name])" :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" data-row-control x-text="linkHref(row[col.name])"></a><span x-show="!(col.widget === 'URL' &amp;&amp; linkHref(row[col.name]))" x-text="displayItem(row, col)"></span></td>
                 </template>
 #if(!$documentItemsReadOnly)
                 <td x-h-table-cell class="text-right" x-show="!isPreview">
@@ -502,7 +509,7 @@
                     <template x-for="row in child.rows" :key="row.Id">
                       <tr x-h-table-row data-hoverable="true" class="cursor-pointer" @click="openChild(child, row.Id)">
                         <template x-for="(col, ci) in child.columns" :key="col.name">
-                          <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''" x-text="displayChild(child, row, col)"></td>
+                          <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''"><a x-show="col.link &amp;&amp; linkHref(row[col.name])" :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" data-row-control x-text="linkHref(row[col.name])"></a><span x-show="!(col.link &amp;&amp; linkHref(row[col.name]))" x-text="displayChild(child, row, col)"></span></td>
                         </template>
                       </tr>
                     </template>

@@ -540,7 +540,7 @@ document.addEventListener('alpine:init', () => {
         apiPath: '${child.apiPath}', rows: [], state: 'loading',
         calendar: #if($child.calendar){ start: '${child.calendar.start}', end: #if($child.calendar.end)'${child.calendar.end}'#{else}null#end, title: #if($child.calendar.title)'${child.calendar.title}'#{else}null#end, titleLookup: #if($child.calendar.titleLookup){ url: '${child.calendar.titleLookup.url}', key: '${child.calendar.titleLookup.key}', value: '${child.calendar.titleLookup.value}' }#{else}null#end, view: '${child.calendar.view}' }#{else}null#end,
         calCfg: { view: '#if($child.calendar)${child.calendar.view}#{else}month#end', events: [] },
-        columns: [#foreach($col in $child.columns){ name: '${col.name}', label: '${col.label}', tkey: '$projectName:${tprefix}.t.${col.dataName}'#if($col.number), number: true#end#if($col.date), date: true#end }#if($foreach.hasNext), #end#end],
+        columns: [#foreach($col in $child.columns){ name: '${col.name}', label: '${col.label}', tkey: '$projectName:${tprefix}.t.${col.dataName}'#if($col.number), number: true#end#if($col.date), date: true#end#if($col.link), link: true#end }#if($foreach.hasNext), #end#end],
         // Role-scoped columns (intent `visibleTo:`): asked from the child's own scoped controller
         // on first load, so the panel drops what this caller is not served.
         restrictedFields: #if($child.restrictedFields)true#{else}false#end,
@@ -641,6 +641,12 @@ document.addEventListener('alpine:init', () => {
     },
     openChild(child, id) {
       this.guardExit(() => this.navigate('/my/' + child.name + '/' + id + '/preview?returnTo=' + encodeURIComponent(this.returnHere())));
+    },
+    // A click on a child row opens it - except one on a link in a cell (a URL field, #9249), which
+    // opens its own address.
+    childRowClicked(event, child, row) {
+      if (event.target.closest('[data-row-control]')) return;
+      this.openChild(child, row.Id);
     },
     onChildEventClick(child, e) {
       const id = e && e.detail && e.detail.event ? e.detail.event.id : null;

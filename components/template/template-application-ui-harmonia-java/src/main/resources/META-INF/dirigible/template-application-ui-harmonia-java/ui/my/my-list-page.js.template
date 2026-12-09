@@ -169,7 +169,7 @@ document.addEventListener('alpine:init', () => {
     columns: [
 #foreach($property in $listProperties)
 #if(!$property.dataAutoIncrement && !$property.collectionColumn && !$property.sensitiveProperty && $property.name != "$!{personalProperty}" && $property.name != "ProcessId" && !$property.isHiddenProperty && (!$property.auditType || $property.auditType == "NONE") && $property.widgetIsMajor != "false")
-      { name: '${property.name}', label: '#if($property.widgetLabel)${property.widgetLabelJs}#else${property.name}#end', tkey: '$projectName:${tprefix}.t.${property.dataName}'#if($property.widgetType == "DOCUMENT_STATUS"), status: true#elseif($property.widgetType == "MULTISELECT"), multi: true#elseif($property.widgetType == "DROPDOWN"), fk: true#elseif($property.isNumberType), number: true#end#if($property.isDateType), date: true#end#if($property.numberStampOnIssue), documentNumber: true#end#if($property.booleanTrueKey), bool: #booleanWords($property)#end#if($property.widgetEmptyText), emptyText: '${property.widgetEmptyTextJs}', emptyTkey: '$projectName:${tprefix}.t.${property.dataName}_empty'#end },
+      { name: '${property.name}', label: '#if($property.widgetLabel)${property.widgetLabelJs}#else${property.name}#end', tkey: '$projectName:${tprefix}.t.${property.dataName}'#if($property.widgetType == "DOCUMENT_STATUS"), status: true#elseif($property.widgetType == "MULTISELECT"), multi: true#elseif($property.widgetType == "DROPDOWN"), fk: true#elseif($property.isNumberType), number: true#end#if($property.isDateType), date: true#end#if($property.numberStampOnIssue), documentNumber: true#end#if($property.widgetType == "URL"), link: true#end#if($property.booleanTrueKey), bool: #booleanWords($property)#end#if($property.widgetEmptyText), emptyText: '${property.widgetEmptyTextJs}', emptyTkey: '$projectName:${tprefix}.t.${property.dataName}_empty'#end },
 #end
 #end
     ],
@@ -197,11 +197,11 @@ document.addEventListener('alpine:init', () => {
 #end
     newEntity() { this.navigate('/my/${name}/create'); },
     openEntity(row) { this.navigate('/my/${name}/' + row.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end + '/preview'); },
-    // A click on a row opens it - except one that started in the row's own "..." menu, which acts on
-    // its own. Not @click.stop on the menu: that would keep the click from the document, where
-    // Harmonia closes an open menu (#8259).
+    // A click on a row opens it - except one that started in the row's own "..." menu or on a link in
+    // a cell (a URL field, #9249), which act on their own. Not @click.stop on them: that would keep the
+    // click from the document, where Harmonia closes an open menu (#8259).
     rowClicked(event, row) {
-      if (event.target.closest('[data-row-actions]')) return;
+      if (event.target.closest('[data-row-actions], [data-row-control]')) return;
       this.openEntity(row);
     },
 

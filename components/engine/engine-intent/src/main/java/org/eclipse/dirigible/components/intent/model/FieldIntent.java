@@ -236,11 +236,14 @@ public class FieldIntent {
     private String emptyText;
 
     /**
-     * Optional named input format for a {@code string} field - a preset over {@link #pattern}. Today
-     * the only value is {@code email}, which selects the EMAIL widget in the generated UI (so the input
-     * is a {@code type="email"} control) and supplies the canonical address regex, giving the same
-     * server-side 400 and client-side feedback an authored {@code pattern} would. Mutually exclusive
-     * with {@code pattern}: declaring both would leave which one wins ambiguous.
+     * Optional named input format for a {@code string} field - a preset over {@link #pattern}.
+     * {@code email} selects the EMAIL widget in the generated UI (so the input is a
+     * {@code type="email"} control) and supplies the canonical address regex, giving the same
+     * server-side 400 and client-side feedback an authored {@code pattern} would. {@code iban} (#8302)
+     * also checks the check digits. {@code url} (#9249) accepts an absolute {@code http(s)} address
+     * only and selects the URL widget: a {@code type="url"} input, and a link that opens in a new tab
+     * wherever the value is shown (forms in preview, record pages, lists, task forms). Mutually
+     * exclusive with {@code pattern}: declaring both would leave which one wins ambiguous.
      */
     private String format;
 

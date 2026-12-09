@@ -4769,6 +4769,42 @@ class EdmIntentGeneratorTest {
     }
 
     /**
+     * `format: url` (#9249) selects the URL widget - the generated pages show the value as a link - and
+     * supplies the address shape through widgetPattern with a refusal that says what is expected, so a
+     * value that is no absolute http(s) address is refused on write without quoting the regex.
+     */
+    @Test
+    void fieldFormatUrlEmitsTheUrlWidgetTheShapeAndItsMessage() {
+        String yaml = """
+                name: review
+                entities:
+                  - name: Request
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: requestUrl, type: string, length: 2000, format: url }
+                      - { name: note, type: string }
+                    """;
+        Map<String, Object> request =
+                entityByName(entities(EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml), "review")), "Request");
+        Map<String, Object> url = propertyByName(request, "RequestUrl");
+        assertEquals("URL", url.get("widgetType"));
+        assertEquals("Enter a web address that starts with http:// or https://", url.get("widgetPatternMessage"));
+        java.util.regex.Pattern shape = java.util.regex.Pattern.compile((String) url.get("widgetPattern"));
+        for (String accepted : List.of("https://github.com/eclipse-dirigible/dirigible/pull/1", "http://intranet:8080/a?b=c#d")) {
+            assertTrue(shape.matcher(accepted)
+                            .matches(),
+                    "must accept [" + accepted + "]: " + shape);
+        }
+        for (String refused : List.of("github.com/x", "https://", "ftp://host/file", "javascript:alert(1)", "https://a b")) {
+            assertFalse(shape.matcher(refused)
+                             .matches(),
+                    "must refuse [" + refused + "]: " + shape);
+        }
+        assertEquals("TEXTBOX", propertyByName(request, "Note").get("widgetType"));
+        assertNull(propertyByName(request, "Note").get("widgetPatternMessage"));
+    }
+
+    /**
      * A child collection that does not freeze with its master carries the marker the detail
      * registration reads; every other entity keeps byte-identical output (the attribute is emitted only
      * when declared false).

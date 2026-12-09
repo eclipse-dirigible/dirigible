@@ -2689,6 +2689,51 @@ class ModelParameterProcessorTest {
     }
 
     /**
+     * A URL field (intent {@code format: url}, #9249) shown in a related register or a scoped child
+     * panel is flagged {@code link}, so the cell renders the address as a link; a plain text column is
+     * not.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aUrlColumnOfARegisterAndOfAScopedChildPanelIsALink() {
+        Map<String, Object> url = property("RequestUrl", "VARCHAR");
+        url.put("widgetType", "URL");
+        Map<String, Object> note = property("Note", "VARCHAR");
+        note.put("widgetType", "TEXTBOX");
+        Map<String, Object> campaign = entity("Campaign", "Campaigns", property("Id", "INTEGER"));
+        campaign.put("relatedEntities", List.of(register("CampaignCost", "Costs", url, note)));
+
+        ModelParameterProcessor.process(model(campaign), javaParameters());
+
+        List<Map<String, Object>> columns = (List<Map<String, Object>>) ((List<Map<String, Object>>) campaign.get("relatedEntities")).get(0)
+                                                                                                                                     .get("columns");
+        assertEquals(Boolean.TRUE, columns.get(0)
+                                          .get("link"));
+        assertNull(columns.get(1)
+                          .get("link"));
+
+        Map<String, Object> owner = property("Employee", "INTEGER");
+        owner.put("widgetType", "DROPDOWN");
+        owner.put("relationshipEntityName", "Employee");
+        owner.put("relationshipEntityPerspectiveName", "hr");
+        owner.put("relationshipPersonal", "true");
+        owner.put("relationshipIdentityProperty", "Email");
+        Map<String, Object> request = entity("VacationRequest", "hr", property("Id", "INTEGER"), owner);
+        Map<String, Object> evidence = property("Evidence", "VARCHAR");
+        evidence.put("widgetType", "URL");
+        Map<String, Object> day = entity("VacationDay", "hr", property("Id", "INTEGER"), evidence, compositionTo("VacationRequest", "hr"));
+
+        ModelParameterProcessor.process(model(request, day), javaParameters());
+
+        Map<String, Object> panel = (Map<String, Object>) ((List<Object>) request.get("myChildren")).get(0);
+        Map<String, Object> column = ((List<Map<String, Object>>) panel.get("columns")).stream()
+                                                                                       .filter(c -> "Evidence".equals(c.get("name")))
+                                                                                       .findFirst()
+                                                                                       .orElseThrow();
+        assertEquals(Boolean.TRUE, column.get("link"));
+    }
+
+    /**
      * The inherited-lock metadata of a child entity.
      *
      * @param entity the child entity

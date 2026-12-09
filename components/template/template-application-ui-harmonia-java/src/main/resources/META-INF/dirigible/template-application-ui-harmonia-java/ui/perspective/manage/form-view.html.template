@@ -43,6 +43,9 @@
 ## roleRead - but only the row: the response still carries the value. Only generator-owned properties
 ## carry it, and those declare no emptyText, so the emptyText branch needs no such gate.
 #macro(valueGate $property)#if($property.widgetEmptyText)#if($property.roleRead || $property.visibleWhenJs)x-show="#if($property.roleRead)canSee('${property.name}')#if($property.visibleWhenJs) && #end#end$!{property.visibleWhenJs}"#end#{else}x-show="#if($property.roleRead)canSee('${property.name}') && #end#if($property.roleDisplay)canSee('${property.name}') && #end#if($property.visibleWhenJs)${property.visibleWhenJs} && #{end}fieldDisplay(form.${property.name}, #displayArgs($property)) !== ''"#end#end
+## A URL field (intent `format: url`, #9249): its value as a link that opens in a new tab - beside the
+## text the value prints as, shown instead when the stored value is no http(s) address.
+#macro(urlAnchor $v)<a x-show="linkHref($v)" :href="linkHref($v)" target="_blank" rel="noopener noreferrer" class="underline" x-text="linkHref($v)"></a>#end
 ## The EntityStatus relation (widget DOCUMENT_STATUS) renders as a read-only coloured badge in the
 ## title bar (same treatment as the document layout), never as an editable input.
 #set($statusProp = "")
@@ -377,7 +380,11 @@
         <template x-if="isPreview">
           <div class="vbox gap-1">
             <span x-h-text.muted class="text-xs" x-text="T('$projectName:${tprefix}.t.${property.dataName}', '${label}')"></span>
+#if($property.widgetType == "URL")
+            <div class="text-sm wrap-anywhere">#urlAnchor("loadedRecord?.${property.name}")<span x-show="!linkHref(loadedRecord?.${property.name})" x-text="#valueDisplay($property)"></span></div>
+#else
             <div class="text-sm wrap-anywhere" x-text="#if($property.widgetType == "CHECKBOX")checkboxText(loadedRecord?.${property.name}, ['$projectName:${tprefix}.${property.booleanTrueKey}', '${property.booleanTrueTextJs}', '$projectName:${tprefix}.${property.booleanFalseKey}', '${property.booleanFalseTextJs}'])#{else}#valueDisplay($property)#end"></div>
+#end
           </div>
         </template>
         <template x-if="!isPreview">
@@ -550,7 +557,11 @@
       <template x-if="isEdit || isPreview">
         <div class="vbox gap-1 md:col-span-${span}" data-placement="main"#visibleGate($property)>
           <span x-h-text.muted class="text-xs" x-text="T('$projectName:${tprefix}.t.${property.dataName}', '${label}')"></span>
+#if($property.widgetType == "URL")
+          <div class="text-sm wrap-anywhere">#urlAnchor("loadedRecord?.${property.name}")<span x-show="!linkHref(loadedRecord?.${property.name})" x-text="#valueDisplay($property)"></span></div>
+#else
           <div class="text-sm whitespace-pre-wrap wrap-anywhere" x-text="#valueDisplay($property)"></div>
+#end
         </div>
       </template>
 #end
@@ -663,7 +674,7 @@
 #end
                           <template x-if="col.number"><span x-text="cellValue(col, row)"></span></template>
                           <template x-if="!col.number#if($rendersCollectionColumns) &amp;&amp; !col.list#end">
-                            <div style="white-space: normal; overflow-wrap: break-word; max-width: 28rem;" x-text="cellValue(col, row)"></div>
+                            <div style="white-space: normal; overflow-wrap: break-word; max-width: 28rem;"><a x-show="col.link &amp;&amp; linkHref(row[col.name])" :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" x-text="linkHref(row[col.name])"></a><span x-show="!(col.link &amp;&amp; linkHref(row[col.name]))" x-text="cellValue(col, row)"></span></div>
                           </template>
                         </td>
                       </template>
@@ -769,7 +780,7 @@
 #end
                           <template x-if="col.number"><span x-text="cellValue(col, row)"></span></template>
                           <template x-if="!col.number#if($rendersCollectionColumns) &amp;&amp; !col.list#end">
-                            <div style="white-space: normal; overflow-wrap: break-word; max-width: 28rem;" x-text="cellValue(col, row)"></div>
+                            <div style="white-space: normal; overflow-wrap: break-word; max-width: 28rem;"><a x-show="col.link &amp;&amp; linkHref(row[col.name])" :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" x-text="linkHref(row[col.name])"></a><span x-show="!(col.link &amp;&amp; linkHref(row[col.name]))" x-text="cellValue(col, row)"></span></div>
                           </template>
                         </td>
                       </template>
@@ -855,7 +866,11 @@
 ## The stored value through the page's one formatter (#8367): option labels, a checkbox's translated
 ## state, the draft marker of an unstamped number (#7722), the instance date pattern with the seconds the
 ## server holds, an integer without decimals.
+#if($property.widgetType == "URL")
+              <span class="text-sm wrap-anywhere">#urlAnchor("loadedRecord?.${property.name}")<span x-show="!linkHref(loadedRecord?.${property.name})" x-text="#valueDisplay($property)"></span></span>
+#else
               <span class="text-sm wrap-anywhere" x-text="#valueDisplay($property)"></span>
+#end
             </div>
 #end
 #end
