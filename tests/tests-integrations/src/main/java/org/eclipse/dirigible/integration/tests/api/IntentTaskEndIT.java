@@ -35,9 +35,12 @@ import org.springframework.test.annotation.DirtiesContext;
 
 /**
  * A user task the outside world can overtake (#9247): {@code endOn:} ends the waiting task when its
- * record is saved in a matching state, or when a related record arrives, and the flow continues on
- * the path declared for that event. Generated, published and driven over HTTP, so the listener that
- * ends the task is the generated one, on the real topics.
+ * record is transitioned or saved in a matching state, or when a related record arrives, and the
+ * flow continues on the path declared for that event. Generated, published and driven over HTTP, so
+ * the listener that ends the task is the generated one, on the real topics. The status is the
+ * flow's own (closeRequest writes it), so a direct edit of it is refused; a request is withdrawn
+ * the way the model offers - a {@code transitions:} button, which publishes {@code -transitioned},
+ * the channel an {@code onTransition} entry binds.
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class IntentTaskEndIT extends IntegrationTest {
@@ -48,6 +51,8 @@ class IntentTaskEndIT extends IntegrationTest {
     private static final String API = "/services/java/" + PROJECT + "/gen/" + PROJECT + "/api";
     private static final String REQUESTS = API + "/purchaserequest/PurchaseRequestController";
     private static final String NOTES = API + "/purchaserequest/RequestNoteController";
+    private static final String WITHDRAW =
+            "/services/java/" + PROJECT + "/gen/events/" + PROJECT + "/WithdrawPurchaseRequestTransition/run";
     private static final String TASKS = "/services/inbox/tasks";
     private static final int SUBMITTED = 1;
     private static final int WITHDRAWN = 2;
@@ -89,11 +94,15 @@ class IntentTaskEndIT extends IntegrationTest {
                     args:
                       assignee: approver
                       endOn:
-                        - { onUpdate: PurchaseRequest, when: "Status == WITHDRAWN", next: closeRequest }
+                        - { onTransition: PurchaseRequest, when: "Status == WITHDRAWN", next: closeRequest }
                         - { onCreate: RequestNote, via: request, next: end }
+                        - { onUpdate: PurchaseRequest, when: "subject == CANCELLED", next: end }
                       next: done
                   - { name: closeRequest, kind: serviceTask, args: { setRelationField: Status, value: CLOSED, next: done } }
                   - { name: done, kind: end }
+
+            transitions:
+              - { name: WithdrawPurchaseRequest, forEntity: PurchaseRequest, from: [1], setStatus: 2, label: Withdraw }
 
             permissions:
               - { role: Approver, description: Approver, can: [PurchaseRequest:read] }
@@ -130,9 +139,23 @@ class IntentTaskEndIT extends IntegrationTest {
         assertStatus(withdrawn, SUBMITTED);
 
         // The request is withdrawn: the task leaves the Inbox, and the flow runs closeRequest.
-        update(withdrawn, "Status", WITHDRAWN);
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .body("{\"id\":" + withdrawn + "}")
+                                                 .when()
+                                                 .post(WITHDRAW)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("Status", equalTo(WITHDRAWN)),
+                TIMEOUT_SECONDS);
         assertStatus(withdrawn, CLOSED);
         assertNoTaskFor(withdrawn);
+
+        // A save that meets an onUpdate entry's condition ends the task; that entry's path is `end`.
+        int cancelled = create(REQUESTS, "{\"Subject\":\"Desks\"}");
+        awaitTaskFor(cancelled);
+        update(cancelled, "Subject", "CANCELLED");
+        assertNoTaskFor(cancelled);
+        assertStatus(cancelled, SUBMITTED);
 
         // A note on another request ends its task through the via: back-reference, and that entry's
         // path is `end` - nothing else runs, so its status stays where it was.
