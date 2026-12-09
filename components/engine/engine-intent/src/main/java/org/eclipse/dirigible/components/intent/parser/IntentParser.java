@@ -10736,7 +10736,7 @@ public final class IntentParser {
      */
     private static void validateStampBy(String subject, String by, EntityIntent trigger, Map<String, EntityIntent> byName,
             List<String> issues) {
-        if (StampSupport.loginField(trigger, by) != null) {
+        if (StampSupport.textField(trigger, by) != null) {
             return;
         }
         FieldIntent field = StampSupport.field(trigger, by);

@@ -88,7 +88,7 @@ public final class StampSupport {
                 }
                 String by = text(stamp, BY);
                 String at = text(stamp, AT);
-                FieldIntent byField = by == null ? null : loginField(owner, by);
+                FieldIntent byField = by == null ? null : textField(owner, by);
                 RelationIntent byRelation = by == null || byField != null ? null : toOneRelation(owner, by);
                 FieldIntent atField = at == null ? null : timestampField(owner, at);
                 if ((by != null && byField == null && byRelation == null) || (at != null && atField == null)
@@ -134,7 +134,7 @@ public final class StampSupport {
      * @param name the authored field name
      * @return the field, or null when the entity has no such text field
      */
-    public static FieldIntent loginField(EntityIntent entity, String name) {
+    public static FieldIntent textField(EntityIntent entity, String name) {
         FieldIntent field = field(entity, name);
         return field != null && isText(field) ? field : null;
     }
