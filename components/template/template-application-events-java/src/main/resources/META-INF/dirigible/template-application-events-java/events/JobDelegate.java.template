@@ -1,0 +1,83 @@
+package gen.events.${javaGenFolderName};
+
+#if($hasEntity)
+import java.util.List;
+
+import org.eclipse.dirigible.components.data.store.java.repository.Criteria;
+#end
+import org.eclipse.dirigible.sdk.component.Component;
+import org.eclipse.dirigible.sdk.job.JobHandler;
+import org.eclipse.dirigible.sdk.log.Logger;
+import org.eclipse.dirigible.sdk.log.Logging;
+#if($hasEntity)
+
+import gen.${sourceGenFolder}.data.${javaPerspective}.${entity}Entity;
+import gen.${sourceGenFolder}.data.${javaPerspective}.${entity}Repository;
+#end
+
+/**
+#if($hasEntity)
+ * Runs the ${name} schedule: on each cron tick, query ${entity} and hand every matching row to the
+ * hand-written ${delegateClass} (a Consumer of the row).
+#else
+ * Runs the ${name} schedule: on each cron tick, call the hand-written ${delegateClass} (a Runnable)
+ * once.
+#end
+ *
+ * Generated from the intent schedules block - do not edit; it is re-generated with the application. The
+ * clock and the row selection live in the model; the work is the delegate's, and so is any transaction
+ * it needs (UnitOfWork.call) for writes that must commit together.
+ */
+@Component("${javaGenFolderName}_${className}Job")
+public class ${className}Job implements JobHandler {
+
+    /** Application logger - nested under the platform's `app.` root, like every other app logger. */
+    private static final Logger LOG = Logging.getLogger("gen.events.${javaGenFolderName}.${className}Job");
+
+    private final ${delegateClass} delegate;
+
+    public ${className}Job(${delegateClass} delegate) {
+        this.delegate = delegate;
+    }
+
+    @Override
+    public String cron() {
+#if($cronFromConfig)
+        // The cron is the deployment's (intent `cron: "@config:${cronConfigKey}"`), read when the job is
+        // registered - so a changed value takes effect when the application is next published or the
+        // instance restarts. It is handed to the scheduler as it is, so it is written in Quartz form.
+        String cron = org.eclipse.dirigible.sdk.core.Configurations.get("${cronConfigKeyJavaLiteral}");
+        if (cron == null || cron.isBlank()) {
+            LOG.error("Schedule ${name}: the configuration key [{}] its cron is read from is not set - the job is not scheduled",
+                    "${cronConfigKeyJavaLiteral}");
+        }
+        return cron;
+#else
+        return "${cronJavaLiteral}";
+#end
+    }
+
+    @Override
+    public void run() {
+#if($hasEntity)
+        List<${entity}Entity> rows = new ${entity}Repository().findAll(${criteriaExpression});
+        int handled = 0;
+        int failed = 0;
+        for (${entity}Entity entity : rows) {
+            // ONE TRY PER ROW: a tick is a batch, and one row the delegate cannot handle must not leave
+            // every row after it untouched until the next tick. Each failure is logged with its row's key.
+            try {
+                delegate.accept(entity);
+                handled++;
+            } catch (RuntimeException ex) {
+                failed++;
+                LOG.error("Schedule ${name}: ${delegateClass} failed for ${entity} [{}]", entity.${rowKeyProperty}, ex);
+            }
+        }
+        LOG.info("Schedule ${name}: ${delegateClass} handled [{}] of [{}] matching ${entity} row(s), failed [{}]", handled, rows.size(),
+                failed);
+#else
+        delegate.run();
+#end
+    }
+}

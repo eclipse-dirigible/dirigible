@@ -43,6 +43,26 @@ public final class CronSupport {
     private CronSupport() {}
 
     /**
+     * The configuration key a cron names instead of an expression ({@code cron: "@config:KEY"}, issue
+     * #9253) - the same authoring sugar a notify recipient takes
+     * ({@link NotificationSupport#CONFIG_PREFIX}). How often a sweep runs differs per environment, so
+     * the model may name the key and the generated job reads the expression when it is registered.
+     *
+     * @param cron the declared cron
+     * @return the trimmed key (empty when the author left it blank), or {@code null} when the cron is
+     *         an expression
+     */
+    public static String configKey(String cron) {
+        if (cron == null) {
+            return null;
+        }
+        String trimmed = cron.trim();
+        return trimmed.startsWith(NotificationSupport.CONFIG_PREFIX) ? trimmed.substring(NotificationSupport.CONFIG_PREFIX.length())
+                                                                              .trim()
+                : null;
+    }
+
+    /**
      * The declared cron in Quartz form: a day-of-month / day-of-week pair where one side is {@code *}
      * and the other carries the constraint has the {@code *} side rewritten to {@code ?}; both at
      * {@code *} has day-of-week rewritten to {@code ?}. Everything else - the other fields, an

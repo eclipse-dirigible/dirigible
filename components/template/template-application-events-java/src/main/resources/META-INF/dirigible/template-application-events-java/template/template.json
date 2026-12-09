@@ -116,6 +116,13 @@
             "collection": "schedules"
         },
         {
+            "location": "/template-application-events-java/events/JobDelegate.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{className}}Job.java",
+            "engine": "velocity",
+            "collection": "scheduleDelegates"
+        },
+        {
             "location": "/template-application-events-java/events/Integration.java.template",
             "action": "generate",
             "rename": "gen/events/{{javaGenFolderName}}/{{className}}Integration.java",
