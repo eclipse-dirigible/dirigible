@@ -10544,6 +10544,7 @@ public final class IntentParser {
             validateParallelSteps(process, issues);
             validateTaskFormActions(process, model, issues);
             validateTaskAssigneePaths(process, triggerEntity, byName, model, issues);
+            validateTaskCandidateGroupLists(process, issues);
             validateTaskSeparation(process, model, issues);
             validateTaskClaim(process, triggerEntity, byName, issues);
             validateTaskStamp(process, triggerEntity, byName, issues);
@@ -11046,7 +11047,8 @@ public final class IntentParser {
             if (!unknown.isEmpty()) {
                 issues.add(subject + "declares unknown assignee key(s) " + unknown + " (supported: path, fallback)");
             }
-            if (declared.fallback() == null) {
+            if (declared.fallback()
+                        .isEmpty()) {
                 issues.add(subject + "declares an assignee path but no fallback candidate group - an unresolvable"
                         + " path would leave a task nobody can claim");
             }
@@ -11059,6 +11061,47 @@ public final class IntentParser {
                     ProcessAssigneeSupport.walk(declared.path(), owner, byName, compositionParents, settingEntities, null);
             if (!walk.resolved()) {
                 issues.add(subject + walk.failure());
+            }
+        }
+    }
+
+    /**
+     * A user task's role {@code assignee} - and a walk's {@code fallback} - may name several candidate
+     * groups as a list, each a candidate group of the task (#9250). Every entry must be a role name:
+     * {@code personal} and a walk each route the task to one person, so neither is one of several
+     * groups, and an empty assignee list would leave the task to nobody.
+     */
+    private static void validateTaskCandidateGroupLists(ProcessIntent process, List<String> issues) {
+        for (StepIntent step : process.getSteps()) {
+            if (!"userTask".equals(step.getKind()) || step.getArgs() == null) {
+                continue;
+            }
+            String subject = "process [" + process.getName() + "] step [" + step.getName() + "] ";
+            Object assignee = step.getArgs()
+                                  .get("assignee");
+            if (assignee instanceof Map<?, ?> walk) {
+                validateCandidateGroupList(walk.get("fallback"), subject + "assignee fallback list", issues);
+            } else if (assignee instanceof List<?> names) {
+                if (names.isEmpty()) {
+                    issues.add(subject + "declares an assignee list with no candidate group - nobody could claim the task");
+                }
+                validateCandidateGroupList(names, subject + "assignee list", issues);
+            }
+        }
+    }
+
+    private static void validateCandidateGroupList(Object value, String subject, List<String> issues) {
+        if (!(value instanceof List<?> entries)) {
+            return;
+        }
+        for (Object entry : entries) {
+            if (entry == null || entry instanceof Map<?, ?> || entry instanceof List<?> || entry.toString()
+                                                                                                .isBlank()) {
+                issues.add(subject + " entry [" + entry + "] is not a role name");
+            } else if ("personal".equals(entry.toString()
+                                              .trim())) {
+                issues.add(subject + " names [personal] - the record's owner is one person, not a candidate group;"
+                        + " route the task to them with `assignee: personal`");
             }
         }
     }
