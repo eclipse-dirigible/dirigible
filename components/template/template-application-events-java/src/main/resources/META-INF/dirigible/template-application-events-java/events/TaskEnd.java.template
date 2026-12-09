@@ -1,0 +1,105 @@
+package gen.events.${javaGenFolderName};
+
+import org.eclipse.dirigible.sdk.bpm.Process;
+import org.eclipse.dirigible.sdk.bpm.ProcessStamps;
+import org.eclipse.dirigible.sdk.component.Component;
+import org.eclipse.dirigible.sdk.log.Logger;
+import org.eclipse.dirigible.sdk.log.Logging;
+import org.eclipse.dirigible.sdk.messaging.ListenerKind;
+import org.eclipse.dirigible.sdk.messaging.MessageHandler;
+import org.eclipse.dirigible.sdk.utils.Json;
+
+import gen.${javaGenFolderName}.data.${javaEventPerspective}.${eventEntity}Entity;
+#if(${viaFkProperty} != "")
+import gen.${javaGenFolderName}.data.${javaParentPerspective}.${parentEntity}Entity;
+import gen.${javaGenFolderName}.data.${javaParentPerspective}.${parentEntity}Repository;
+#else
+import gen.${javaGenFolderName}.data.${javaEventPerspective}.${eventEntity}Repository;
+#end
+
+/**
+ * Ends the ${process} process's waiting "${task}" task when a ${eventEntity} lifecycle event
+ * overtakes it.
+ *
+ * Generated from the intent endOn of the user task - do not edit; it is re-generated with the
+ * application. The listener resolves the record carrying the instance#if(${viaFkProperty} != "") (through the
+ * ${viaFkProperty} back-reference to the ${parentEntity})#end and correlates "${messageName}" on THIS
+ * process's instance, read from the record's ProcessIds stamps. The message is caught by an
+ * interrupting boundary event on the task: the task leaves every Inbox and the flow continues on the
+ * path the intent declared for this event.
+ * Only a task that is waiting can be ended: an event from before the task was entered, or after it
+ * was completed, is not about it, so nothing is kept for later. That miss - no stamp, an instance that
+ * has ended or is not on the task - is a no-op, never an error. A delivery that fails for any other
+ * reason is logged with its cause, because the task then keeps waiting for a decision that was already
+ * taken elsewhere.
+ *
+ * Self-describing MessageHandler (strong-interface style): the destination/kind come from the
+ * interface, not an annotation; @Component makes it a managed bean.
+ */
+@Component("${javaGenFolderName}_${className}End")
+public class ${className}End implements MessageHandler {
+
+    private static final Logger LOG = Logging.getLogger("gen.events.${javaGenFolderName}.${className}End");
+
+    @Override
+    public String destination() {
+        return "${projectName}-${eventPerspective}-${eventEntity}${topicSuffix}";
+    }
+
+    @Override
+    public ListenerKind kind() {
+        return ListenerKind.TOPIC;
+    }
+
+    @Override
+    public void onMessage(String message) {
+        ${eventEntity}Entity entity = Json.parse(message, ${eventEntity}Entity.class);
+        if (entity == null) {
+            return;
+        }
+#if(${guardExpression} != "true")
+        if (!(${guardExpression})) {
+            return;
+        }
+#end
+#if(${viaFkProperty} != "")
+        if (entity.${viaFkProperty} == null) {
+            return;
+        }
+        ${parentEntity}Entity carrier = new ${parentEntity}Repository().findById(entity.${viaFkProperty});
+#else
+        // The event entity is the trigger entity itself - re-load it so the freshest ProcessIds are
+        // read (the payload snapshot may predate the trigger listener's write-back).
+        ${eventEntity}Entity carrier = new ${eventEntity}Repository().findById(entity.${eventKeyProperty});
+#end
+        if (carrier == null) {
+            return;
+        }
+        // This process's own instance. The ProcessId fallback covers records stamped before ProcessIds
+        // existed, where the single column is all there is.
+        String instance = ProcessStamps.idFor(carrier.ProcessIds, "${process}");
+        if (instance == null && (carrier.ProcessIds == null || carrier.ProcessIds.isBlank())) {
+            instance = carrier.ProcessId;
+        }
+        if (instance == null || instance.isBlank()) {
+            return;
+        }
+        try {
+            Process.correlateMessageEvent(instance, "${messageName}", java.util.Map.of());
+            LOG.info("${process} instance [{}]: \"${task}\" was ended by a ${eventEntity} event", instance);
+        } catch (IllegalArgumentException notWaiting) {
+            // The one expected miss: the instance has ended or is not on the task, which the platform
+            // reports with exactly this type. A no-op by the fail-soft glue convention.
+            LOG.debug("${process} instance [{}] is not waiting on \"${task}\" - \"${messageName}\" is not for it", instance, notWaiting);
+        } catch (RuntimeException failed) {
+            // Anything else - the task was not ended, so it keeps waiting in the Inbox for a decision
+            // that was taken elsewhere. Fail-soft, but never silent.
+            LOG.warn("Could not end \"${task}\" of ${process} instance [{}] - the task is still waiting", instance, failed);
+        }
+    }
+
+    @Override
+    public void onError(String error) {
+        LOG.error("Task end ${className}: the listener on [{}] failed - [{}]", destination(), error);
+    }
+}

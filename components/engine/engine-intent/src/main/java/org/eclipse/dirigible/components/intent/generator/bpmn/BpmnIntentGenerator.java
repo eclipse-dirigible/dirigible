@@ -44,6 +44,7 @@ import org.eclipse.dirigible.components.intent.generator.ProcessResilienceSuppor
 import org.eclipse.dirigible.components.intent.generator.ProcessTimerSupport;
 import org.eclipse.dirigible.components.intent.generator.ProcessTimerSupport.TimerLoad;
 import org.eclipse.dirigible.components.intent.generator.ProcessWaitSupport;
+import org.eclipse.dirigible.components.intent.generator.UserTaskEndSupport;
 import org.eclipse.dirigible.components.intent.generator.WriterSupport;
 import org.eclipse.dirigible.components.intent.generator.WriterSupport.Writer;
 import org.eclipse.dirigible.components.intent.generator.NotifySupport;
@@ -859,6 +860,14 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
             flows.add(new SequenceFlow("flow_" + timer.id() + "_then", timer.id(),
                     targets.resolve(timer.thenTarget(), regions.joinOf(timer.attachedTo())), null));
         }
+        // Message boundary events on user tasks (endOn:, #9247) - interrupting: an entity event the glue
+        // correlates ends the waiting task, and the flow continues at the entry's `next`, routed like a
+        // decision branch.
+        List<BoundaryMessage> boundaryMessages = collectBoundaryMessages(process.getName(), steps);
+        for (BoundaryMessage message : boundaryMessages) {
+            flows.add(new SequenceFlow("flow_" + message.id() + "_next", message.id(),
+                    targets.resolve(message.nextTarget(), regions.joinOf(message.attachedTo())), null));
+        }
         // Error boundary events on delegate service tasks (onError:) - the exhausted (or non-retried)
         // failure is converted to the INTENT_STEP_FAILED BPMN error by the engine-bpm-flowable runtime
         // and routed here, like a decision branch.
@@ -897,6 +906,15 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
                   .append(escapeXmlAttribute(message))
                   .append("\"></message>\n");
             }
+        }
+        // The messages the endOn boundary events subscribe to - one per entry, correlated by its own
+        // glue listener while the task waits.
+        for (BoundaryMessage message : boundaryMessages) {
+            sb.append("  <message id=\"")
+              .append(escapeXmlAttribute(message.messageName()))
+              .append("\" name=\"")
+              .append(escapeXmlAttribute(message.messageName()))
+              .append("\"></message>\n");
         }
         // The abort message the event subprocess (and the correlating glue listener) subscribes to.
         if (hasAbort) {
@@ -946,6 +964,9 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         for (BoundaryTimer timer : boundaryTimers) {
             appendBoundaryTimer(sb, timer);
         }
+        for (BoundaryMessage message : boundaryMessages) {
+            appendBoundaryMessage(sb, message);
+        }
         for (BoundaryError error : boundaryErrors) {
             appendBoundaryError(sb, error);
         }
@@ -957,7 +978,8 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         }
         writeSequenceFlows(sb, flows);
         sb.append("  </process>\n");
-        appendBpmnDiagram(sb, processId, effectiveSteps, flows, steps, boundaryTimers, boundaryErrors, hasAbort, abortThenStep, targets);
+        appendBpmnDiagram(sb, processId, effectiveSteps, flows, steps, boundaryTimers, boundaryMessages, boundaryErrors, hasAbort,
+                abortThenStep, targets);
         sb.append("</definitions>\n");
         return sb.toString();
     }
@@ -1011,6 +1033,51 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
           .append(timer.timerType())
           .append(">\n");
         sb.append("      </timerEventDefinition>\n");
+        sb.append("    </boundaryEvent>\n");
+    }
+
+    /**
+     * A message boundary event on a user task ({@code endOn:}, #9247): always interrupting - the task
+     * is withdrawn when the entity event the glue correlates arrives, and the flow continues at the
+     * entry's {@code next}.
+     */
+    private record BoundaryMessage(String id, String attachedTo, String messageName, String nextTarget) {
+    }
+
+    /**
+     * The {@code endOn} boundary events declared across the (augmented) step list, in declaration
+     * order.
+     */
+    private static List<BoundaryMessage> collectBoundaryMessages(String processName, List<StepIntent> steps) {
+        List<BoundaryMessage> messages = new ArrayList<>();
+        for (StepIntent step : steps) {
+            if (!"userTask".equals(step.getKind()) || step.getName() == null) {
+                continue;
+            }
+            List<Map<?, ?>> entries = UserTaskEndSupport.entries(step);
+            for (int i = 0; i < entries.size(); i++) {
+                Object next = entries.get(i)
+                                     .get(UserTaskEndSupport.NEXT);
+                if (next != null && !next.toString()
+                                         .isBlank()) {
+                    messages.add(new BoundaryMessage(UserTaskEndSupport.boundaryId(step.getName(), i), step.getName(),
+                            UserTaskEndSupport.messageName(processName, step.getName(), i), next.toString()
+                                                                                                .trim()));
+                }
+            }
+        }
+        return messages;
+    }
+
+    private static void appendBoundaryMessage(StringBuilder sb, BoundaryMessage message) {
+        sb.append("    <boundaryEvent id=\"")
+          .append(escapeXmlAttribute(message.id()))
+          .append("\" attachedToRef=\"")
+          .append(escapeXmlAttribute(message.attachedTo()))
+          .append("\" cancelActivity=\"true\">\n");
+        sb.append("      <messageEventDefinition messageRef=\"")
+          .append(escapeXmlAttribute(message.messageName()))
+          .append("\"></messageEventDefinition>\n");
         sb.append("    </boundaryEvent>\n");
     }
 
@@ -2209,8 +2276,8 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
      * graph, so re-generation stays byte-stable; the modeler re-routes on first manual edit.
      */
     private static void appendBpmnDiagram(StringBuilder sb, String processId, List<String> effectiveIds, List<SequenceFlow> flows,
-            List<StepIntent> steps, List<BoundaryTimer> boundaryTimers, List<BoundaryError> boundaryErrors, boolean hasAbort,
-            StepIntent abortCleanup, TargetResolver targets) {
+            List<StepIntent> steps, List<BoundaryTimer> boundaryTimers, List<BoundaryMessage> boundaryMessages,
+            List<BoundaryError> boundaryErrors, boolean hasAbort, StepIntent abortCleanup, TargetResolver targets) {
         // A boundary event has no column of its own - it rides its host task's border. For the layered
         // layout its outgoing branch still needs a rank, so each boundary flow contributes a pseudo-flow
         // from the HOST task to the branch target (the real boundary flow is invisible to the layout:
@@ -2221,6 +2288,12 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
             layoutFlows.add(new SequenceFlow(
                     "layout_" + timer.id(), timer.attachedTo(), targets.resolve(timer.thenTarget(), targets.regions()
                                                                                                            .joinOf(timer.attachedTo())),
+                    null));
+        }
+        for (BoundaryMessage message : boundaryMessages) {
+            layoutFlows.add(new SequenceFlow("layout_" + message.id(), message.attachedTo(),
+                    targets.resolve(message.nextTarget(), targets.regions()
+                                                                 .joinOf(message.attachedTo())),
                     null));
         }
         for (BoundaryError error : boundaryErrors) {
@@ -2235,6 +2308,9 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         Map<String, Integer> boundariesOnHost = new HashMap<>();
         for (BoundaryTimer timer : boundaryTimers) {
             placeBoundaryShape(bounds, boundariesOnHost, timer.id(), timer.attachedTo());
+        }
+        for (BoundaryMessage message : boundaryMessages) {
+            placeBoundaryShape(bounds, boundariesOnHost, message.id(), message.attachedTo());
         }
         for (BoundaryError error : boundaryErrors) {
             placeBoundaryShape(bounds, boundariesOnHost, error.id(), error.attachedTo());
