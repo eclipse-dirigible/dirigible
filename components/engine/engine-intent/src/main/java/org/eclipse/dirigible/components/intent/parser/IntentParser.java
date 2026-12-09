@@ -312,6 +312,12 @@ public final class IntentParser {
     private static final Set<String> FILE_NAME_DATE_TYPES = Set.of("date", "timestamp");
     /** Comparison operators a schedule's {@code where} condition may use. */
     private static final Set<String> SCHEDULE_OPERATORS = Set.of("eq", "ne", "gt", "ge", "lt", "le", "like");
+    /**
+     * A fully qualified Java class name - what a schedule's {@code delegate:} names (issue #9253). A
+     * simple name would not resolve from the generated job's own package.
+     */
+    private static final java.util.regex.Pattern QUALIFIED_CLASS_NAME =
+            java.util.regex.Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)+");
     /** HTTP methods an outbound integration may use. */
     private static final Set<String> HTTP_METHODS = Set.of("GET", "POST", "PUT", "PATCH", "DELETE");
     /** Field types an effective-dated lookup may use as a period bound or as the covered date. */
@@ -1770,8 +1776,10 @@ public final class IntentParser {
     }
 
     /**
-     * Each schedule must have a unique name, a cron expression, an entity to query, supported
-     * {@code where} operators, and a notify action with a valid recipient.
+     * Each schedule must have a unique name, a cron expression (or the {@code @config:} key it is read
+     * from), supported {@code where} operators, and an action: a notify with a valid recipient and/or a
+     * generate over a queried entity, or a delegate - per queried row, or once per firing when the
+     * schedule names no entity.
      */
     private static void validateSchedules(IntentModel model, Set<String> entityNames, Set<String> usesAliases, List<String> issues) {
         Map<String, EntityIntent> byName = new HashMap<>();
@@ -1787,12 +1795,23 @@ public final class IntentParser {
                 issues.add("schedule has no name");
                 continue;
             }
+            boolean hasDelegate = !isBlank(schedule.getDelegate());
             if (!names.add(name)) {
                 issues.add("duplicate schedule [" + name + "]");
             }
             if (schedule.getCron() == null || schedule.getCron()
                                                       .isBlank()) {
                 issues.add("schedule [" + name + "] has no cron expression");
+            } else if (CronSupport.configKey(schedule.getCron()) != null) {
+                // How often a job runs differs per environment, so the cron may name the configuration
+                // key it is read from (#9253), as a notify recipient may. An empty key would leave the job
+                // unscheduled on every environment.
+                if (CronSupport.configKey(schedule.getCron())
+                               .isEmpty()) {
+                    issues.add("schedule [" + name + "] cron [" + schedule.getCron()
+                                                                          .trim()
+                            + "] has an empty @config: key - name the configuration key the cron expression is read from");
+                }
             } else {
                 // Checked with the scheduler's own parser (#8235): a cron Quartz cannot run used to
                 // generate and publish clean and be listed as an enabled job that never fired.
@@ -1817,6 +1836,14 @@ public final class IntentParser {
                                                             .isBlank()) {
                     issues.add("schedule [" + name + "] queries unknown entity [" + schedule.getEntity() + "]");
                 }
+            } else if (hasDelegate && isBlank(schedule.getEntity())) {
+                // A delegate without an entity is called once per firing (#9253): there are no rows, so
+                // a row filter would select nothing and silently never apply.
+                if (!schedule.getWhere()
+                             .isEmpty()) {
+                    issues.add("schedule [" + name + "] declares where: but no entity: - a delegate without an entity is called once"
+                            + " per firing, with no rows to select; name the entity the conditions filter");
+                }
             } else if (schedule.getEntity() == null || !entityNames.contains(schedule.getEntity())) {
                 issues.add("schedule [" + name + "] queries unknown entity [" + schedule.getEntity() + "]");
             } else {
@@ -1839,8 +1866,10 @@ public final class IntentParser {
             // needs to be a record of the automated sends and not only of manual clicks.
             boolean hasNotify = schedule.getNotify() != null;
             boolean hasGenerate = schedule.getGenerate() != null;
-            if (!hasNotify && !hasGenerate) {
-                issues.add("schedule [" + name + "] has no action (add a notify or a generate)");
+            if (hasDelegate) {
+                validateScheduleDelegate(schedule, issues);
+            } else if (!hasNotify && !hasGenerate) {
+                issues.add("schedule [" + name + "] has no action (add a notify, a generate or a delegate)");
             }
             if (hasNotify) {
                 if (crossModelSource) {
@@ -1870,6 +1899,29 @@ public final class IntentParser {
             }
             validateScheduleEscalate(schedule, source, byName, crossModelSource, issues);
             validateEscalationPlaceholders(schedule, byName, issues);
+        }
+    }
+
+    /**
+     * A schedule's {@code delegate:} (issue #9253): the hand-written class the generated job injects
+     * and calls, per matching row or once per firing. The job names it by its type, so it must be a
+     * qualified class name; and it is the schedule's whole action - a tick that also mailed or
+     * generated would leave the reader to guess which ran first and what a failure of one means for the
+     * other, so a second action gets a schedule of its own.
+     */
+    private static void validateScheduleDelegate(ScheduleIntent schedule, List<String> issues) {
+        String subject = "schedule [" + schedule.getName() + "] delegate [" + schedule.getDelegate()
+                                                                                      .trim()
+                + "]";
+        if (!QUALIFIED_CLASS_NAME.matcher(schedule.getDelegate()
+                                                  .trim())
+                                 .matches()) {
+            issues.add(subject + " is not a fully qualified Java class name (e.g. custom.requests.ReviewStateSweep) - the generated"
+                    + " job injects the class by its type");
+        }
+        if (schedule.getNotify() != null || schedule.getGenerate() != null || schedule.getEscalate() != null) {
+            issues.add(subject + " cannot be combined with notify/generate/escalate - the delegate is the schedule's whole action;"
+                    + " give the other action a schedule of its own");
         }
     }
 

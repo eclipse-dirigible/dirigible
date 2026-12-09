@@ -5021,10 +5021,11 @@ Rules to follow when proposing it:
             next: end
   ```
 
-### schedules - run on a cron and notify or generate records
+### schedules - run on a cron and notify, generate records or call a delegate
 
 **Use when:** something must run **on a schedule** (cron), find records matching conditions, and, per
-matching row, perform a per-row action: `notify` (email), `generate` (create a record), or **both** -
+matching row, perform a per-row action: `notify` (email), `generate` (create a record), `delegate`
+(hand the row to hand-written code - or, without an entity, call it once per firing), or **both** of the first two -
 one tick that mails AND records what it sent (dunning). An `escalate:` ladder additionally picks
 WHICH level the row is at from how overdue it is.
 
@@ -5405,11 +5406,42 @@ schedules:
   install/publish its prebuilt module). A missing owner or a mistyped field drops that schedule with a
   warning in the generate response - it never emits a job that cannot compile.
 
+**delegate** - hand-written code on the model's clock (a sweep that reads another system and writes
+what it found, a poll). The schedule still selects the rows; the class does the work the DSL does not
+express:
+
+```yaml
+schedules:
+  - name: reviewStateSweep
+    cron: "@config:REVIEW_SWEEP_CRON"    # the deployment's Quartz cron, read when the job is registered
+    entity: PurchaseRequest
+    where:
+      - { field: status, op: eq, value: WAITING }
+    delegate: custom.requests.ReviewStateSweep   # called once per matching row
+  - name: exchangeRatePoll
+    cron: "0 0 6 * * ?"
+    delegate: custom.rates.ExchangeRatePoll      # no entity: called once per firing
+```
+
+- The class is a client-Java `@Component`: a `java.util.function.Consumer` of the row (narrow
+  `Consumer<Object>` to the generated `<Entity>Entity`) when the schedule names an `entity`, a
+  `Runnable` when it does not. Generate scaffolds a `custom/` stub once when the class is under
+  `custom.` and missing; it is never overwritten. Name it fully qualified.
+- A row the delegate throws on is logged with its key and the tick goes on with the next row. There is
+  no implicit transaction: writes that must commit together go in one `UnitOfWork.call`, and the
+  entity is written through its generated repository.
+- `delegate` is the schedule's **whole** action - it combines with no `notify` / `generate` /
+  `escalate` (give those their own schedule), and `where:` needs an `entity:`.
+- Prefer `notify` / `generate` whenever they say it: a `delegate` is for the work they cannot express,
+  and it is a **boundary** to report, with the class as its `suggestedClass`.
+
 **Rules:** unique name, a `cron` the Quartz scheduler can run (seconds first, six fields; a `*` in the
 day field that carries no schedule - `"0 0 1 1 * *"`, `"0 0 8 * * MON"` - is accepted and emitted as `?`,
-but both day fields constrained or a five-field Unix cron is a parse error), a declared `entity` (local, or a cross-model source via `model:`),
-`where` operators from the allowed list, and **exactly one** of `notify` (valid recipient) /
-`generate` (a declared/cross-model `to`, a `map` over the row's fields/to-one relations,
+but both day fields constrained or a five-field Unix cron is a parse error) or `"@config:KEY"` naming the
+configuration key that holds one (in Quartz form, as it reaches the scheduler unchanged; unset, the job is
+not scheduled and the log says which key), a declared `entity` (local, or a cross-model source via `model:`;
+optional for a `delegate`), `where` operators from the allowed list, and either a `delegate` alone or
+`notify` (valid recipient) and/or `generate` (a declared/cross-model `to`, a `map` over the row's fields/to-one relations,
 a `unique:` natural key - target properties and/or the run's period, optional `children`). Composition-item cloning via `items:` is **not** available on a schedule (it needs
 a selected document) - use an on-demand `generates` action for document-to-document cloning, or
 `generate.children` for the fan-out shape above.

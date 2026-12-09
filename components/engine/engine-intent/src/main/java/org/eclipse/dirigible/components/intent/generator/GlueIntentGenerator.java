@@ -91,6 +91,15 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(GlueIntentGenerator.class);
 
+    /** The glue collection of the delegate schedules (#9253), rendered by their own job template. */
+    static final String SCHEDULE_DELEGATES = "scheduleDelegates";
+
+    /** The key of a schedule entry naming the hand-written class its job hands the work to (#9253). */
+    static final String SCHEDULE_DELEGATE_CLASS = "delegateClass";
+
+    /** The key of a schedule entry naming the configuration key its cron is read from (#9253). */
+    static final String SCHEDULE_CRON_CONFIG_KEY = "cronConfigKey";
+
     /** A {@code {path}} placeholder of a notify subject / body - a field or a relation path. */
     private static final java.util.regex.Pattern NOTIFY_PLACEHOLDER =
             java.util.regex.Pattern.compile("\\{([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)\\}");
@@ -126,7 +135,14 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         List<Map<String, Object>> stampListeners = buildStampListeners(model, byName, compositionParents, settings, context);
         List<Map<String, Object>> members = MembersSupport.build(model, settings);
         List<Map<String, Object>> notifications = buildNotifications(model, byName, compositionParents, settings, context);
-        List<Map<String, Object>> schedules = buildSchedules(model, byName, compositionParents, settings, context);
+        List<Map<String, Object>> scheduled = buildSchedules(model, byName, compositionParents, settings, context);
+        // A delegate schedule (#9253) renders its own job template - it may query no entity at all, which
+        // the notify/generate job always does - so it travels in a collection of its own.
+        List<Map<String, Object>> schedules = new ArrayList<>();
+        List<Map<String, Object>> scheduleDelegates = new ArrayList<>();
+        for (Map<String, Object> entry : scheduled) {
+            (entry.containsKey(SCHEDULE_DELEGATE_CLASS) ? scheduleDelegates : schedules).add(entry);
+        }
         List<Map<String, Object>> integrations = buildIntegrations(model, byName, compositionParents, settings, context);
         List<Map<String, Object>> inbound = buildInbound(model, byName, compositionParents, settings, context);
         List<Map<String, Object>> inboundMessages = buildInboundMessages(model, byName, compositionParents, settings, context);
@@ -161,7 +177,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
 
         if (triggers.isEmpty() && resolvers.isEmpty() && fieldLoaders.isEmpty() && assignees.isEmpty() && timerLoaders.isEmpty()
                 && waits.isEmpty() && aborts.isEmpty() && deleteAborts.isEmpty() && writers.isEmpty() && setters.isEmpty()
-                && notifications.isEmpty() && schedules.isEmpty() && integrations.isEmpty() && inbound.isEmpty()
+                && notifications.isEmpty() && scheduled.isEmpty() && integrations.isEmpty() && inbound.isEmpty()
                 && inboundMessages.isEmpty() && inboundFiles.isEmpty() && imports.isEmpty() && captures.isEmpty() && outbound.isEmpty()
                 && exports.isEmpty() && stepEvents.isEmpty() && rollups.isEmpty() && expansions.isEmpty() && settlements.isEmpty()
                 && generates.isEmpty() && transitions.isEmpty() && printFeeders.isEmpty() && postings.isEmpty() && snapshots.isEmpty()
@@ -201,6 +217,10 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         }
         glue.put("notifications", notifications);
         glue.put("schedules", schedules);
+        // Emitted only when used, so every other intent's descriptor stays byte-identical.
+        if (!scheduleDelegates.isEmpty()) {
+            glue.put(SCHEDULE_DELEGATES, scheduleDelegates);
+        }
         glue.put("integrations", integrations);
         glue.put("inbound", inbound);
         glue.put("inboundMessages", inboundMessages);
@@ -5824,6 +5844,9 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 continue;
             }
             String entity = schedule.getEntity();
+            boolean hasEntity = entity != null && !entity.isBlank();
+            boolean delegates = schedule.getDelegate() != null && !schedule.getDelegate()
+                                                                           .isBlank();
             // The source entity may live in another model (model: <uses alias>). It is resolved against
             // the owner's .model through CrossModelSupport (workspace first, registry fallback) - the
             // same two-tier, order-independent resolution relations / dependsOn / leafOnly use. A null
@@ -5844,13 +5867,13 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                             + schedule.getModel() + "] cannot be resolved: " + ex.getMessage() + " - the schedule was NOT generated");
                     continue;
                 }
-            } else if (entity == null || !byName.containsKey(entity)) {
+            } else if (hasEntity ? !byName.containsKey(entity) : !delegates) {
                 continue;
             }
             boolean generates = schedule.getGenerate() != null;
             boolean notifies = schedule.getNotify() != null;
-            if (!generates && !notifies) {
-                continue; // parser already reported "no notify/generate action"
+            if (!generates && !notifies && !delegates) {
+                continue; // parser already reported "no notify/generate/delegate action"
             }
             if (!settings.shouldGenerate("schedules", schedule.getName())) {
                 LOGGER.info("Settings opt-out: keeping existing job for schedule [{}] (not generated)", LoggedValue.of(schedule.getName()));
@@ -5895,9 +5918,11 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             entry.put("name", schedule.getName());
             // pascalIdentifier (not pascalCase) so a hyphenated schedule name yields a valid Java class.
             entry.put("className", IntentNaming.pascalIdentifier(schedule.getName()));
-            // In Quartz form (#8235): the generated cron() is handed to the scheduler unchanged, and
-            // the Spring-style "0 0 4 1 * *" it would reject is emitted as "0 0 4 1 * ?".
-            entry.put("cron", CronSupport.toQuartz(schedule.getCron()));
+            putCron(entry, schedule.getCron());
+            if (delegates) {
+                schedules.add(delegateSchedule(entry, schedule, hasEntity, sourceTarget, model, compositionParents, byName));
+                continue;
+            }
             entry.put("entity", entity);
             // A cross-model source's generated job imports the OWNER's gen classes (the leafOnly
             // precedent); sourceModel drives the sanitized gen folder in the template, and the
@@ -6137,6 +6162,60 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
+     * A schedule's cron as the job template reads it. An expression is emitted in Quartz form (#8235):
+     * the generated {@code cron()} is handed to the scheduler unchanged, and the Spring-style
+     * {@code "0 0 4 1 * *"} it would reject is emitted as {@code "0 0 4 1 * ?"}. A {@code @config:KEY}
+     * cron (#9253) is emitted as its key, read by the job when it is registered - the value is the
+     * deployment's, so it can be neither translated nor checked here. The key is present only when
+     * authored, so every other job renders byte-identically.
+     */
+    private static void putCron(Map<String, Object> entry, String cron) {
+        String configKey = CronSupport.configKey(cron);
+        if (configKey == null) {
+            entry.put("cron", CronSupport.toQuartz(cron));
+        } else {
+            entry.put("cron", "");
+            entry.put(SCHEDULE_CRON_CONFIG_KEY, configKey);
+        }
+    }
+
+    /**
+     * The glue entry of a delegate schedule (#9253): the hand-written class its job injects and, when
+     * the schedule queries an entity, the row query and the key its log lines name a row by. Without an
+     * entity the class is called once per firing and the entry carries no query at all. A cross-model
+     * source has already been resolved and its {@code where} checked by the caller, the same as for the
+     * other actions.
+     *
+     * @param entry the entry carrying the schedule's name, class name and cron
+     * @param schedule the schedule
+     * @param hasEntity whether the schedule queries an entity
+     * @param sourceTarget the owner's facts of a cross-model source, {@code null} for a local one
+     * @param model the intent model
+     * @param compositionParents the composition parents, for the source's perspective
+     * @param byName the entities by name
+     * @return the entry
+     */
+    private static Map<String, Object> delegateSchedule(Map<String, Object> entry, ScheduleIntent schedule, boolean hasEntity,
+            CrossModelSupport.TargetInfo sourceTarget, IntentModel model, Map<String, String> compositionParents,
+            Map<String, EntityIntent> byName) {
+        entry.put(SCHEDULE_DELEGATE_CLASS, schedule.getDelegate()
+                                                   .trim());
+        entry.put("hasEntity", hasEntity);
+        if (hasEntity) {
+            String entity = schedule.getEntity();
+            boolean sourceCrossModel = sourceTarget != null;
+            entry.put("entity", entity);
+            entry.put("sourceCrossModel", sourceCrossModel);
+            entry.put("sourceModel", sourceCrossModel ? schedule.getModel() : "");
+            entry.put("perspective", sourceCrossModel ? sourceTarget.perspectiveName()
+                    : IntentEntities.resolvePerspective(entity, compositionParents, model));
+            entry.put("rowKeyProperty", sourceCrossModel ? sourceTarget.keyField() : IntentEntities.keyFieldName(byName.get(entity)));
+            entry.put("criteria", ScheduleSupport.criteria(schedule));
+        }
+        return entry;
+    }
+
+    /**
      * The cross-model source row of a schedule's {@code notify}, projected from the owner's
      * {@code .model} facts into the {@link EntityIntent} shape the notify machinery resolves paths
      * against (dirigible #7030). It carries the owner's property names and its primary key - enough for
@@ -6228,7 +6307,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                         return "generate map source [" + mapping.getValue() + "]";
                     }
                 }
-            } else {
+            } else if (schedule.getNotify() != null) {
                 String notifyRef = firstUnresolvableNotifyRef(schedule.getNotify(), sourceProps);
                 if (notifyRef != null) {
                     return notifyRef;

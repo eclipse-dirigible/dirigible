@@ -51,7 +51,19 @@ public class ${className}Job implements JobHandler {
 
     @Override
     public String cron() {
+#if($cronFromConfig)
+        // The cron is the deployment's (intent `cron: "@config:${cronConfigKey}"`, #9253), read when the
+        // job is registered - so a changed value takes effect when the application is next published or
+        // the instance restarts. It is handed to the scheduler as it is, so it is written in Quartz form.
+        String cron = org.eclipse.dirigible.sdk.core.Configurations.get("${cronConfigKeyJavaLiteral}");
+        if (cron == null || cron.isBlank()) {
+            LOG.error("Schedule ${name}: the configuration key [{}] its cron is read from is not set - the job is not scheduled",
+                    "${cronConfigKeyJavaLiteral}");
+        }
+        return cron;
+#else
         return "${cronJavaLiteral}";
+#end
     }
 
     @Override

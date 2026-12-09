@@ -52,10 +52,10 @@ class GlueGenerator {
     /** The names of the collections this generator handles. */
     private static final List<String> COLLECTIONS = List.of("triggers", "resolvers", "fieldLoaders", "assignees", "timerLoaders", "waits",
             "taskEnds", "aborts", "deleteAborts", "setters", "claimListeners", "stampListeners", "writers", "notifications", "schedules",
-            "integrations", "inbound", "inboundMessages", "inboundFiles", "imports", "captures", "outbound", "exports", "stepEvents",
-            "rollups", "expansions", "expansionCleanups", "settlements", "settlementListeners", "settlementCleanups", "generates",
-            "generateEvents", "generateReopens", "generateLineReleases", "createItems", "transitions", "personalTransitions", "sends",
-            "posts", "aggregates", "postings", "postingReopens", "postReopens", "periodReopenNotices", "printFeeders", "snapshots",
+            "scheduleDelegates", "integrations", "inbound", "inboundMessages", "inboundFiles", "imports", "captures", "outbound", "exports",
+            "stepEvents", "rollups", "expansions", "expansionCleanups", "settlements", "settlementListeners", "settlementCleanups",
+            "generates", "generateEvents", "generateReopens", "generateLineReleases", "createItems", "transitions", "personalTransitions",
+            "sends", "posts", "aggregates", "postings", "postingReopens", "postReopens", "periodReopenNotices", "printFeeders", "snapshots",
             "numbering", "resolves", "members");
 
     /** The renderer. */
@@ -109,6 +109,7 @@ class GlueGenerator {
             case "writers" -> each(collection, source, content, model, parameters, GlueGenerator::bindWriter);
             case "notifications" -> each(collection, source, content, model, parameters, GlueGenerator::bindNotification);
             case "schedules" -> each(collection, source, content, model, parameters, GlueGenerator::bindSchedule);
+            case "scheduleDelegates" -> each(collection, source, content, model, parameters, GlueGenerator::bindScheduleDelegate);
             case "integrations" -> each(collection, source, content, model, parameters, GlueGenerator::bindIntegration);
             case "inbound" -> each(collection, source, content, model, parameters, GlueGenerator::bindInbound);
             case "inboundMessages" -> each(collection, source, content, model, parameters, GlueGenerator::bindInboundMessage);
@@ -674,7 +675,7 @@ class GlueGenerator {
         } else {
             context.remove("genFieldAssignments");
         }
-        copyJavaLiterals(context, item, "cron");
+        bindCron(item, context);
         context.put("generates", generates);
         context.put("notifies", notifies);
         context.put("javaPerspective", sanitize(item, "perspective"));
@@ -699,6 +700,41 @@ class GlueGenerator {
                 generates ? (truthy(item, "genCrossModel") ? sanitize(item, "genToModel") : str(parameters, "javaGenFolderName")) : "");
         context.put("genToJavaPerspective", generates ? sanitize(item, "genToPerspective") : "");
         context.put("genChildren", scheduleChildren(item.get("genChildren"), parameters));
+    }
+
+    /**
+     * Binds a delegate schedule (issue #9253) - the job that hands every row its query matches, or once
+     * per firing the bare tick, to the hand-written class the schedule names.
+     *
+     * @param item the descriptor
+     * @param context the template context
+     * @param parameters the generation parameters
+     */
+    private static void bindScheduleDelegate(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
+        copy(context, item, "name", "className", "delegateClass", "entity", "rowKeyProperty");
+        bindCron(item, context);
+        boolean hasEntity = truthy(item, "hasEntity");
+        context.put("hasEntity", hasEntity);
+        if (hasEntity) {
+            bindCriteria(context, item);
+            context.put("javaPerspective", sanitize(item, "perspective"));
+            context.put("sourceGenFolder",
+                    truthy(item, "sourceCrossModel") ? sanitize(item, "sourceModel") : str(parameters, "javaGenFolderName"));
+        }
+    }
+
+    /**
+     * Binds a schedule's cron: the expression as a Java literal, or - for a {@code cron: "@config:KEY"}
+     * (issue #9253) - the key the job reads it from when it is registered. A descriptor written before
+     * the key existed carries none, so its job renders as it always did.
+     *
+     * @param item the descriptor
+     * @param context the template context
+     */
+    private static void bindCron(Map<String, Object> item, Map<String, Object> context) {
+        copyJavaLiterals(context, item, "cron", "cronConfigKey");
+        String configKey = str(item, "cronConfigKey");
+        context.put("cronFromConfig", configKey != null && !configKey.isBlank());
     }
 
     /**

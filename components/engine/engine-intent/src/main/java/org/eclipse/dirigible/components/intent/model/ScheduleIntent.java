@@ -28,13 +28,18 @@ import java.util.List;
  * onto a fresh target entity and save through the target's generated repository, so its create-time
  * logic (document numbering, status init, calculated fields) fires. The row is the source, so the
  * reused {@link GeneratesIntent#getFrom()} is the schedule's {@link #entity}; item cloning is out
- * of scope here (use an on-demand {@code generates} action for document-to-document cloning).</li>
+ * of scope here (use an on-demand {@code generates} action for document-to-document cloning);
+ * or</li>
+ * <li>{@link #delegate} - hand the row to hand-written code (issue #9253), or, without an
+ * {@link #entity}, call that code once per firing. The clock of the application stays in the model
+ * even for the work the DSL does not express.</li>
  * </ul>
- * At least one of {@code notify} / {@code generate} must be set, and they may be declared
- * <b>together</b> (issue #7276): one tick then both creates the record and mails about it, with the
- * {@code generate}'s {@code unique:} natural key gating the send as well - so the history is a
- * record of what was actually sent, and the same (document, level) is never mailed twice. A
- * combined block without that key is refused: it would re-mail every matched row on every tick.
+ * A schedule declares either a {@code delegate} alone or at least one of {@code notify} /
+ * {@code generate}; those two may be declared <b>together</b> (issue #7276): one tick then both
+ * creates the record and mails about it, with the {@code generate}'s {@code unique:} natural key
+ * gating the send as well - so the history is a record of what was actually sent, and the same
+ * (document, level) is never mailed twice. A combined block without that key is refused: it would
+ * re-mail every matched row on every tick.
  *
  * <p>
  * {@link #getEscalate()} adds the other half of real dunning - the days-past-due ladder that picks
@@ -63,6 +68,15 @@ public class ScheduleIntent {
      * record, keyed on the chosen level, is what makes a level go out once.
      */
     private EscalateIntent escalate;
+
+    /**
+     * The fully qualified client-Java class this schedule hands its work to (issue #9253): a
+     * {@code @Component} implementing {@code java.util.function.Consumer} of the queried entity, called
+     * once per matching row, or - when the schedule names no {@link #entity} - a {@code Runnable},
+     * called once per firing. It is the schedule's only action: it combines with neither
+     * {@link #notify}, {@link #generate} nor {@link #escalate}.
+     */
+    private String delegate;
 
     public String getName() {
         return name;
@@ -126,5 +140,13 @@ public class ScheduleIntent {
 
     public void setEscalate(EscalateIntent escalate) {
         this.escalate = escalate;
+    }
+
+    public String getDelegate() {
+        return delegate;
+    }
+
+    public void setDelegate(String delegate) {
+        this.delegate = delegate;
     }
 }
