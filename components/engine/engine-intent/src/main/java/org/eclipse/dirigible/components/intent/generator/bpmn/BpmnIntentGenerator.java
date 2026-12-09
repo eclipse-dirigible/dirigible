@@ -29,6 +29,7 @@ import org.eclipse.dirigible.components.intent.generator.CheckSupport;
 import org.eclipse.dirigible.components.intent.generator.IntentEntities;
 import org.eclipse.dirigible.components.intent.generator.IntentGenerationContext;
 import org.eclipse.dirigible.components.intent.generator.ClaimSupport;
+import org.eclipse.dirigible.components.intent.generator.StampSupport;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
 import org.eclipse.dirigible.components.intent.generator.form.FormIntentGenerator;
 import org.eclipse.dirigible.components.intent.generator.IntentTargetGenerator;
@@ -1611,6 +1612,14 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
             sb.append("        <flowable:property name=\"taskClaimRequired\" value=\"true\"></flowable:property>\n");
             sb.append("        <flowable:taskListener event=\"assignment\" class=\"")
               .append(escapeXmlAttribute(eventsPackage + "." + ClaimSupport.className(processName, step.getName())))
+              .append("\"></flowable:taskListener>\n");
+        }
+        if (StampSupport.declaresStamp(step)) {
+            // stamp (#9248): who completed the task, and when, written on the record inside the
+            // completion - so a stamp that cannot be written fails the completion rather than going
+            // missing. Flowable fires "complete" after it has applied the completion's variables.
+            sb.append("        <flowable:taskListener event=\"complete\" class=\"")
+              .append(escapeXmlAttribute(eventsPackage + "." + StampSupport.className(processName, step.getName())))
               .append("\"></flowable:taskListener>\n");
         }
         appendClearVariableListeners(sb, clears);

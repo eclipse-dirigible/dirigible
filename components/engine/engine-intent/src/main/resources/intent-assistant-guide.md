@@ -564,7 +564,11 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   hand-writing an email regex. `iban` validates the IBAN's shape AND its ISO 7064 mod-97 check digits (400 naming the
   field), which no regex can: `- { name: iban, type: string, length: 34, format: iban, normalize: [strip: " ", upper] }`.
   Always use it for an IBAN, never a `pattern`. The value is checked as stored (no spaces, upper case), hence the
-  `normalize`. Do NOT declare `format` and `pattern` on the same field.
+  `normalize`. `url` accepts an absolute `http(s)` address only (400 naming the field) and shows the value as a link
+  that opens in a new tab on the forms, record pages, lists and read-only task forms:
+  `- { name: requestUrl, type: string, length: 2000, format: url }` - use it for any field that points outside the
+  application (a pull request, a ticket, a document in another system). Do NOT declare `format` and `pattern` on the
+  same field.
 - `pattern` (on a `string`/`text` field) - **an input-format regex**: durable format validation for a VAT number,
   postcode, phone (an IBAN is `format: iban`, an e-mail `format: email`).
   `- { name: vatNumber, type: string, length: 14, pattern: '^[A-Z]{2}[0-9A-Z]{2,12}$' }`
@@ -2387,6 +2391,20 @@ both moves (DRAFT -> SUBMITTED and SUBMITTED -> DRAFT). Such a task completes on
 completion of the unclaimed task answers 409 - and a task created already assigned (`assignee:
 personal`, a relation walk) counts as claimed from the start. The decision step after the task then
 moves the record on from SUBMITTED, so give the lifecycle that edge too.
+
+**Who decided, and when: `stamp`.** To show "approved by, approved at" on the record (its page, a
+list, a report, a notify body such as `Approved by {decidedBy}`), stamp the user task - never write a
+delegate for it:
+
+```yaml
+- { name: review, kind: userTask, args: { assignee: approver, form: ReviewRequest,
+    stamp: { by: decidedBy, at: decidedAt } } }
+```
+
+`by` names a string field of the trigger record (the completer's login) or a to-one relation to the
+entity that declares `identity:` (the completer's record, e.g. `by: ApprovedBy` to an `Employee`);
+`at` names a timestamp field; either may stand alone. Both are written when the task completes, by the
+platform, so declare the fields `readOnly: true` - nobody edits them through a form.
 
 **Approve/Reject on a user task = branch on the chosen `action`.** A task form's button (e.g. Approve,
 Reject) completes the task with an `action` variable; put a `decision` immediately after the task that

@@ -326,6 +326,16 @@ document.addEventListener('alpine:init', () => {
       return (value === null || value === undefined || value === '') ? '—' : value;
     },
 
+    // The address a read-only URL field links to (intent `format: url`, #9249): the value when it is an
+    // absolute http(s) address, else null - the field then shows it as text, so a stored value of any
+    // other shape (a `javascript:` one above all) never becomes a link. The shell's basePage.linkHref.
+    linkHref(property) {
+      const value = this.model[property];
+      if (value === null || value === undefined) return null;
+      const text = String(value).trim();
+      return /^https?:\/\/[^\s/?#]+\S*$/i.test(text) ? text : null;
+    },
+
     // Resolve each foreign key to its display name: the trigger seeded __<Fk>EntityUrl + __<Fk>EntityLabel
     // for every to-one relation, so fetch the related record and keep its label in __<Fk>Name, which the
     // read-only field shows. The FK itself keeps the id (#8912): the step indicator matches the status

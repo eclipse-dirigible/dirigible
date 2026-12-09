@@ -55,6 +55,10 @@
 #elseif($el.documentNumber)
           <!-- A number: { stampOn: issue } field: its pre-issue UUID placeholder shows as the draft marker. -->
           <span x-h-text class="text-sm wrap-break-word" x-text="HarmoniaFormat.documentNumber(model.$el.model) || '—'"></span>
+#elseif($el.controlId == "input-textfield" && "$!el.type.toLowerCase()" == "url")
+          <!-- A URL field (intent format: url, #9249): the thing to review is one click away, in a new tab. -->
+          <a x-show="linkHref('$el.model')" :href="linkHref('$el.model')" target="_blank" rel="noopener noreferrer" class="text-sm wrap-break-word underline" x-text="linkHref('$el.model')"></a>
+          <span x-show="!linkHref('$el.model')" x-h-text class="text-sm wrap-break-word" x-text="fieldText('$el.model')"></span>
 #else
           <span x-h-text class="text-sm wrap-break-word" x-text="fieldText('$el.model')"></span>
 #end

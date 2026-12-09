@@ -3846,6 +3846,23 @@ class IntentParserTest {
                 "expected a type restriction issue, got: " + ex.getIssues());
     }
 
+    /** `format: url` (#9249) is a named format of a string field, under the same rules as email. */
+    @Test
+    void fieldFormatUrlParses() {
+        IntentModel model = IntentParser.parse(FIELD_FORMAT.replace("format: email", "format: url"));
+        assertEquals("url", model.getEntities()
+                                 .get(0)
+                                 .getFields()
+                                 .get(1)
+                                 .getFormat());
+        IntentValidationException ex = assertThrows(IntentValidationException.class, () -> IntentParser.parse(
+                FIELD_FORMAT.replace("- { name: age, type: integer }", "- { name: age, type: integer, format: url }")));
+        assertTrue(ex.getIssues()
+                     .stream()
+                     .anyMatch(i -> i.contains("`format` applies to a string field")),
+                "expected a type restriction issue, got: " + ex.getIssues());
+    }
+
     @Test
     void fieldFormatIsRejectedOnANonStringField() {
         String yaml = FIELD_FORMAT.replace("- { name: age, type: integer }", "- { name: age, type: integer, format: email }");
