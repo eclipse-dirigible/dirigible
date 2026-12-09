@@ -56,6 +56,7 @@ import org.eclipse.dirigible.components.intent.generator.ResolvePathSupport;
 import org.eclipse.dirigible.components.intent.generator.ProcessWaitSupport;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
 import org.eclipse.dirigible.components.intent.generator.ScheduleSupport;
+import org.eclipse.dirigible.components.intent.generator.StampSupport;
 import org.eclipse.dirigible.components.intent.generator.StatementSupport;
 import org.eclipse.dirigible.components.intent.generator.StepEventSupport;
 import org.eclipse.dirigible.components.intent.generator.ToOneWalk;
@@ -202,7 +203,7 @@ public final class IntentParser {
      */
     private static final Map<String, Set<String>> STEP_ARGS_BY_KIND = Map.of("userTask",
             Set.of("assignee", "form", "timeout", "expire", "setRelationField", "set", "value", "next", "separateFrom", "extraRoles",
-                    "onClaim", "onUnclaim"),
+                    "onClaim", "onUnclaim", "stamp"),
             "serviceTask",
             Set.of("setField", "clearField", "setRelationField", "set", "value", "call", "delegate", "fields", "javaHandler", "notify",
                     "next", "retry", "onError", "produces", "uses"),
@@ -10544,6 +10545,7 @@ public final class IntentParser {
             validateTaskAssigneePaths(process, triggerEntity, byName, model, issues);
             validateTaskSeparation(process, model, issues);
             validateTaskClaim(process, triggerEntity, byName, issues);
+            validateTaskStamp(process, triggerEntity, byName, issues);
         }
     }
 
@@ -10681,6 +10683,84 @@ public final class IntentParser {
     }
 
     /**
+     * A user task's {@code stamp: { by, at }} (issue #9248) writes who completed the task, and when,
+     * into the trigger record: {@code by} a string field of it (the completer's login) or a to-one
+     * relation to an entity declaring {@code identity:} (the completer's record), {@code at} a
+     * timestamp field. Either may stand alone, and at least one is named. A same-model relation
+     * target's identity is checked here, a cross-model one at generation (as for {@code owner:} and
+     * {@code personal:}).
+     */
+    private static void validateTaskStamp(ProcessIntent process, String triggerEntity, Map<String, EntityIntent> byName,
+            List<String> issues) {
+        EntityIntent trigger = triggerEntity == null ? null : byName.get(triggerEntity);
+        for (StepIntent step : process.getSteps()) {
+            if (step.getArgs() == null || (step.getKind() != null && !"userTask".equals(step.getKind()))) {
+                continue;
+            }
+            Object stamp = step.getArgs()
+                               .get(StampSupport.STAMP);
+            if (stamp == null) {
+                continue;
+            }
+            String subject = "process [" + process.getName() + "] step [" + step.getName() + "]";
+            if (!(stamp instanceof Map<?, ?> map)) {
+                issues.add(subject + " stamp must be a map { by: <field or relation>, at: <timestamp field> }");
+                continue;
+            }
+            String by = map.get(StampSupport.BY) == null ? null
+                    : String.valueOf(map.get(StampSupport.BY))
+                            .trim();
+            String at = map.get(StampSupport.AT) == null ? null
+                    : String.valueOf(map.get(StampSupport.AT))
+                            .trim();
+            if (isBlank(by) && isBlank(at)) {
+                issues.add(subject + " stamp must name the field it writes the completer into (by), the moment (at), or both");
+                continue;
+            }
+            if (trigger == null) {
+                issues.add(subject + " declares stamp but the process has no trigger entity to write it on");
+                continue;
+            }
+            if (!isBlank(by)) {
+                validateStampBy(subject, by, trigger, byName, issues);
+            }
+            if (!isBlank(at) && StampSupport.timestampField(trigger, at) == null) {
+                issues.add(subject + " stamp at [" + at + "] must be a timestamp field of [" + trigger.getName() + "]");
+            }
+        }
+    }
+
+    /**
+     * The {@code by} half of a stamp: a text field of the trigger record, or a to-one to an identity
+     * entity.
+     */
+    private static void validateStampBy(String subject, String by, EntityIntent trigger, Map<String, EntityIntent> byName,
+            List<String> issues) {
+        if (StampSupport.loginField(trigger, by) != null) {
+            return;
+        }
+        FieldIntent field = StampSupport.field(trigger, by);
+        if (field != null) {
+            issues.add(subject + " stamp by [" + by + "] is of type [" + field.getType()
+                    + "] - the completer's login is written into a string field");
+            return;
+        }
+        RelationIntent relation = StampSupport.toOneRelation(trigger, by);
+        if (relation == null) {
+            issues.add(subject + " stamp by [" + by + "] is neither a string field nor a manyToOne/oneToOne relation of ["
+                    + trigger.getName() + "]");
+            return;
+        }
+        if (!relation.isCrossModel()) {
+            EntityIntent target = byName.get(relation.getTo());
+            if (target != null && isBlank(target.getIdentity())) {
+                issues.add(subject + " stamp by [" + by + "] targets [" + relation.getTo()
+                        + "], which declares no identity - there is no record to map the completer's login to");
+            }
+        }
+    }
+
+    /**
      * A step's {@code args:} is a map, so - unlike every typed node - its keys cannot be reflected off
      * a model class: they are AUTHORED per kind in {@link #STEP_ARGS_BY_KIND}, and anything else is an
      * error rather than a silent drop. Both shapes are caught: a key no kind knows ({@code assigne})
@@ -10753,6 +10833,7 @@ public final class IntentParser {
             case "retry" -> Set.of("count", "every");
             case "notify" -> NotificationIntent.BLOCK_KEYS;
             case "onClaim", "onUnclaim" -> Set.of("setRelationField", "value");
+            case "stamp" -> Set.of(StampSupport.BY, StampSupport.AT);
             default -> null;
         };
         if (vocabulary == null) {

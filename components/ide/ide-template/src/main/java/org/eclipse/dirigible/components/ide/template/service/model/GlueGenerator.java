@@ -50,13 +50,13 @@ class GlueGenerator {
     private static final String REPORT_PERSPECTIVE = "Reports";
 
     /** The names of the collections this generator handles. */
-    private static final List<String> COLLECTIONS =
-            List.of("triggers", "resolvers", "fieldLoaders", "assignees", "timerLoaders", "waits", "aborts", "deleteAborts", "setters",
-                    "claimListeners", "writers", "notifications", "schedules", "integrations", "inbound", "inboundMessages", "inboundFiles",
-                    "imports", "captures", "outbound", "exports", "stepEvents", "rollups", "expansions", "expansionCleanups", "settlements",
-                    "settlementListeners", "settlementCleanups", "generates", "generateEvents", "generateReopens", "generateLineReleases",
-                    "createItems", "transitions", "personalTransitions", "sends", "posts", "aggregates", "postings", "postingReopens",
-                    "postReopens", "periodReopenNotices", "printFeeders", "snapshots", "numbering", "resolves", "members");
+    private static final List<String> COLLECTIONS = List.of("triggers", "resolvers", "fieldLoaders", "assignees", "timerLoaders", "waits",
+            "aborts", "deleteAborts", "setters", "claimListeners", "stampListeners", "writers", "notifications", "schedules",
+            "integrations", "inbound", "inboundMessages", "inboundFiles", "imports", "captures", "outbound", "exports", "stepEvents",
+            "rollups", "expansions", "expansionCleanups", "settlements", "settlementListeners", "settlementCleanups", "generates",
+            "generateEvents", "generateReopens", "generateLineReleases", "createItems", "transitions", "personalTransitions", "sends",
+            "posts", "aggregates", "postings", "postingReopens", "postReopens", "periodReopenNotices", "printFeeders", "snapshots",
+            "numbering", "resolves", "members");
 
     /** The renderer. */
     private final ModelTemplateRenderer renderer;
@@ -104,6 +104,7 @@ class GlueGenerator {
             case "deleteAborts" -> each(collection, source, content, model, parameters, GlueGenerator::bindDeleteAbort);
             case "setters" -> each(collection, source, content, model, parameters, GlueGenerator::bindSetter);
             case "claimListeners" -> each(collection, source, content, model, parameters, GlueGenerator::bindClaimListener);
+            case "stampListeners" -> each(collection, source, content, model, parameters, GlueGenerator::bindStampListener);
             case "writers" -> each(collection, source, content, model, parameters, GlueGenerator::bindWriter);
             case "notifications" -> each(collection, source, content, model, parameters, GlueGenerator::bindNotification);
             case "schedules" -> each(collection, source, content, model, parameters, GlueGenerator::bindSchedule);
@@ -257,9 +258,23 @@ class GlueGenerator {
      * @return the fully qualified repository class
      */
     private static String personalIdentityRepositoryClass(Map<String, Object> item, Map<String, Object> parameters) {
+        return identityRepositoryClass(item, "personal", parameters);
+    }
+
+    /**
+     * The repository of the identity entity whose coordinates an entry carries under the given key
+     * prefix ({@code <prefix>TargetEntity}, {@code <prefix>TargetPerspective}, ...). A cross-model
+     * target resolves against the owner model's generation folder.
+     *
+     * @param item the descriptor
+     * @param prefix the prefix of the target coordinates
+     * @param parameters the generation parameters
+     * @return the fully qualified repository class
+     */
+    private static String identityRepositoryClass(Map<String, Object> item, String prefix, Map<String, Object> parameters) {
         String genFolder =
-                truthy(item, "personalCrossModel") ? sanitize(item, "personalTargetModel") : str(parameters, "javaGenFolderName");
-        return "gen." + genFolder + ".data." + sanitize(item, "personalTargetPerspective") + "." + str(item, "personalTargetEntity")
+                truthy(item, prefix + "CrossModel") ? sanitize(item, prefix + "TargetModel") : str(parameters, "javaGenFolderName");
+        return "gen." + genFolder + ".data." + sanitize(item, prefix + "TargetPerspective") + "." + str(item, prefix + "TargetEntity")
                 + "Repository";
     }
 
@@ -451,6 +466,30 @@ class GlueGenerator {
         copy(context, item, "process", "userTask", "className", "entity", "perspective", "keyProperty", "keyAccessor", "field",
                 "claimValue", "unclaimValue");
         context.put("javaPerspective", sanitize(item, "perspective"));
+    }
+
+    /**
+     * Binds a stamp listener (#9248) - the task listener that writes who completed its user task, and
+     * when, on the record. A completer written as a record resolves through the identity entity's
+     * repository, in the owner model's generation folder when that entity is another model's.
+     *
+     * @param item the descriptor
+     * @param context the template context
+     * @param parameters the generation parameters
+     */
+    private static void bindStampListener(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
+        copy(context, item, "process", "userTask", "className", "entity", "perspective", "keyProperty", "keyAccessor", "byField", "atField",
+                "byFkProperty", "byTargetEntity", "byIdentityProperty", "byTargetKey");
+        context.put("javaPerspective", sanitize(item, "perspective"));
+        context.put("byLogin", !strOr(item, "byField", "").isEmpty());
+        context.put("stampsAt", !strOr(item, "atField", "").isEmpty());
+        boolean byRecord = truthy(item, "byFkProperty");
+        context.put("byRecord", byRecord);
+        if (byRecord) {
+            context.put("byIdentityRepositoryClass", identityRepositoryClass(item, "by", parameters));
+        } else {
+            context.remove("byIdentityRepositoryClass");
+        }
     }
 
     /**
