@@ -4600,6 +4600,42 @@ notify:
 value is HTML-escaped. Placeholders follow exactly the `body` rules (the same paths, the `record.`
 scope inside a `forEach`, the deep links). Works on every notify block.
 
+### one look for every mail - `mailLayouts:` + `layout:` / `mailLayout:`
+
+**Use when:** the application's e-mails share a header, a footer, a card or a fallback link. Declare
+the shared markup ONCE instead of repeating it in every notify block.
+
+```yaml
+mailLayout: standard            # the default every notify block takes
+mailLayouts:
+  - name: standard
+    html: |
+      <table><tr><td class="header">Acme</td></tr>
+      <tr><td>{content}</td></tr>
+      <tr><td class="footer">You get this e-mail because ...</td></tr></table>
+    body: |
+      {content}
+
+      -- Acme
+
+notifications:
+  - name: requestDecided
+    event: { onUpdate: PurchaseRequest }
+    to: requester.email
+    subject: "Your request was decided"
+    body: "Request {number} was decided."
+    html: "<p>Request <strong>{number}</strong> was decided.</p>"
+```
+
+**Rules:** a layout has a `name` and an `html` and/or a `body`, each carrying `{content}` exactly once.
+The block's own `html` goes in the layout's `html` slot and its `body` in the layout's `body` slot; a part
+the block does not write stays absent (a layout never adds an `html` alternative), a part the layout does
+not carry is sent as the block wrote it, and `subject` is never wrapped. Placeholders in the layout resolve
+exactly as the block's do (against the record the message is about, escaped in `html`). A block picks a
+layout with `layout: <name>`, takes the `mailLayout:` default otherwise, and `layout: none` keeps it out
+of the default. Works on every notify block. The layout is part of each message's text, so its words are
+translated per message in the `mail` catalog section, like the rest of the message.
+
 ### send a document by e-mail - `attach: print` on any notify block
 
 **Use when:** the mail must carry the **document itself**, not just a notice about it - the invoice to
@@ -6584,6 +6620,7 @@ or a seeded name.
 | notify `cc` / `bcc` | the `to` forms, on every notify block; a message is then sent when any of `to`/`cc`/`bcc` is non-blank |
 | notify `@var:<name>` | any recipient key of a `serviceTask` `args.notify`; `<name>` declared in the process `vars:` and listed in the step's `uses:` |
 | notify block sites | `notifications[]`, `schedules[].notify`, `transitions[].notify`, `serviceTask` `args.notify` |
+| notify `layout` | a `mailLayouts[]` name, or `none` to opt out of the model's `mailLayout:` default; the layout's `{content}` takes the block's `html` / `body` |
 | notify `outcome` | a `string` field (length >= 64) of the record the message is about - a fan-out's ROW - stamped `sent` / `failed: <reason>`; a failure publishes `<Entity>-notifyFailed` |
 | schedule `where` `op` | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `like` |
 | integration `method` | `GET`, `POST`, `PUT`, `PATCH`, `DELETE` |
@@ -6643,6 +6680,7 @@ or a seeded name.
 - "who can do what" -> **permissions**
 - "preload these values" -> **seeds**
 - "email someone when X is created/updated/deleted" -> **notifications**
+- "all our e-mails have the same header / footer / look" -> **`mailLayouts:`** with a `mailLayout:` default (a block may name another with `layout:`)
 - "send the invoice / payslip / document itself to its customer or employee by e-mail" -> a **notify block with `attach: print`** (on a `serviceTask` step, a `transitions[]`, or a `schedules[]`)
 - "mail each customer their statement / activity list for the period" -> a **notify block with `attach: { report, bind }`** over a report whose `parameters:` scope it to the recipient (a `schedules[]` for the periodic run, a `transitions[]` for on demand)
 - "every day/hour, check X and notify" -> **schedules** (`notify`)
