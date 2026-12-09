@@ -525,6 +525,26 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
+     * A user task's {@code flowable:candidateGroups}: each authored name as its candidate group, in
+     * declaration order (#9250), then the extra groups - or nothing when no name is authored.
+     */
+    private static void appendCandidateGroups(StringBuilder sb, List<String> names, Map<String, String> rolesByLowerName,
+            String candidateGroupsExtra) {
+        if (names.isEmpty()) {
+            return;
+        }
+        String candidateGroups = String.join(",", names.stream()
+                                                       .map(name -> resolveCandidateGroup(name, rolesByLowerName))
+                                                       .toList());
+        if (candidateGroupsExtra != null && !candidateGroupsExtra.isBlank()) {
+            candidateGroups = candidateGroups + "," + candidateGroupsExtra;
+        }
+        sb.append(" flowable:candidateGroups=\"")
+          .append(escapeXmlAttribute(candidateGroups))
+          .append("\"");
+    }
+
+    /**
      * The served URL of a form's generated page, used as the user task's {@code flowable:formKey}. The
      * form-builder template renders {@code <form>.form} to {@code gen/<form>/forms/<form>/index.html},
      * served under {@code /services/web/<project>/}.
@@ -1439,7 +1459,9 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
     private static void appendUserTask(StringBuilder sb, StepIntent step, Map<String, String> rolesByLowerName, String projectName,
             String processName, String eventsPackage, TaskAccess access, List<String> clears,
             Map<String, List<String>> completingActionsByForm, List<String> writes, boolean discardEarlyEvents) {
-        String assignee = stringArg(step, "assignee");
+        Object assignee = step.getArgs() == null ? null
+                : step.getArgs()
+                      .get("assignee");
         String form = stringArg(step, "form");
         String candidateGroupsExtra = String.join(",", access.candidateGroupsExtra(step));
         sb.append("    <userTask id=\"")
@@ -1455,27 +1477,13 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
             sb.append(" flowable:assignee=\"${")
               .append(escapeXmlAttribute(ProcessAssigneeSupport.variable(step.getName())))
               .append("}\"");
-            if (pathAssignee.fallback() != null) {
-                String candidateGroups = resolveCandidateGroup(pathAssignee.fallback(), rolesByLowerName);
-                if (candidateGroupsExtra != null && !candidateGroupsExtra.isBlank()) {
-                    candidateGroups = candidateGroups + "," + candidateGroupsExtra;
-                }
-                sb.append(" flowable:candidateGroups=\"")
-                  .append(escapeXmlAttribute(candidateGroups))
-                  .append("\"");
-            }
+            appendCandidateGroups(sb, pathAssignee.fallback(), rolesByLowerName, candidateGroupsExtra);
         } else if ("personal".equals(assignee)) {
             // The record's owner, resolved at start time by the trigger listener (identity mapping)
             // into the __personalUser variable - a per-user assignment, not a claimable group.
             sb.append(" flowable:assignee=\"${__personalUser}\"");
-        } else if (assignee != null && !assignee.isBlank()) {
-            String candidateGroups = resolveCandidateGroup(assignee, rolesByLowerName);
-            if (candidateGroupsExtra != null && !candidateGroupsExtra.isBlank()) {
-                candidateGroups = candidateGroups + "," + candidateGroupsExtra;
-            }
-            sb.append(" flowable:candidateGroups=\"")
-              .append(escapeXmlAttribute(candidateGroups))
-              .append("\"");
+        } else {
+            appendCandidateGroups(sb, ProcessAssigneeSupport.candidateGroups(assignee), rolesByLowerName, candidateGroupsExtra);
         }
         if (form != null && !form.isBlank()) {
             sb.append(" flowable:formKey=\"")
@@ -1659,14 +1667,18 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
             Object assignee = step.getArgs() == null ? null
                     : step.getArgs()
                           .get("assignee");
-            if (!isUserTask(step) || !(assignee instanceof String role) || "personal".equals(role) || optsIntoExtraRoles(step)
-                    || rolesByLowerName.containsKey(role.toLowerCase(Locale.ROOT))) {
+            if (!isUserTask(step) || assignee instanceof Map<?, ?> || "personal".equals(assignee) || optsIntoExtraRoles(step)) {
                 continue;
             }
-            context.addAdvisory("process [" + process.getName() + "] step [" + step.getName() + "] assignee [" + role
-                    + "] names no declared role, and the deployment's access.extraRoles " + access.extraRoles()
-                    + " are not candidates of a user task - assign the record's owner with `assignee: personal`, a person the record"
-                    + " names with `assignee: { path: ..., fallback: ... }`, or let every tenant member take it with `extraRoles: true`");
+            for (String role : ProcessAssigneeSupport.candidateGroups(assignee)) {
+                if (rolesByLowerName.containsKey(role.toLowerCase(Locale.ROOT))) {
+                    continue;
+                }
+                context.addAdvisory("process [" + process.getName() + "] step [" + step.getName() + "] assignee [" + role
+                        + "] names no declared role, and the deployment's access.extraRoles " + access.extraRoles()
+                        + " are not candidates of a user task - assign the record's owner with `assignee: personal`, a person the record"
+                        + " names with `assignee: { path: ..., fallback: ... }`, or let every tenant member take it with `extraRoles: true`");
+            }
         }
     }
 

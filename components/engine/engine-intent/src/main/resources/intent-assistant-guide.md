@@ -2330,6 +2330,13 @@ the task lands with whoever owns the triggering record. This requires the trigge
 `personal:` relation (see *Personal surfaces*), which is how the owner is resolved; the parser rejects
 `assignee: personal` when there is no personal relation to resolve the owner from.
 
+When **more than one role** may decide the task - "an approver decides, and so may an administrator of
+the module" - give `assignee` a **list** of role names: `assignee: [approver, moduleAdmin]`. Each name is
+a candidate group of the task, so a person holding either role finds it in their Inbox and may claim it;
+do not invent a third role for both groups' people, and do not split the decision into two parallel
+tasks. Every entry is a role name: `personal` and a relation walk route the task to one person and are
+refused inside a list. A walk's `fallback` takes the same list form.
+
 **Assignee by relation walk.** When the reviewer is a person the RECORD names - the requester's
 manager, the customer's account manager, the department's approver - give `assignee` a **path** off
 the trigger entity instead of a name:

@@ -128,6 +128,33 @@ class TaskSeparationBpmnTest {
                 "a declared role and an opted-in step are claimable: " + context[0].getAdvisories());
     }
 
+    /**
+     * Each name of an assignee list is a candidate group of the task, before the extra groups (#9250).
+     */
+    @Test
+    void everyRoleOfAnAssigneeListIsACandidateGroup() {
+        String bpmn = bpmn(YAML.replace("assignee: approver,", "assignee: [approver, moduleAdmin],"), SETTINGS, null);
+
+        assertTrue(userTask(bpmn, "approve").contains("flowable:candidateGroups=\"Approver,ModuleAdmin,ADMINISTRATOR\""),
+                userTask(bpmn, "approve"));
+    }
+
+    @Test
+    void anUndeclaredRoleOfAnAssigneeListIsReported() {
+        IntentGenerationContext[] context = new IntentGenerationContext[1];
+        bpmn(YAML.replace("assignee: approver,", "assignee: [approver, moduleAdmin],"), SETTINGS, context);
+
+        assertTrue(context[0].getAdvisories()
+                             .stream()
+                             .anyMatch(advisory -> advisory.contains("step [approve] assignee [moduleAdmin] names no declared role")),
+                context[0].getAdvisories()
+                          .toString());
+        assertFalse(context[0].getAdvisories()
+                              .stream()
+                              .anyMatch(advisory -> advisory.contains("assignee [approver]")),
+                "a declared role of the list is claimable: " + context[0].getAdvisories());
+    }
+
     @Test
     void anApprovalIsSeparatedFromEveryOtherUserTaskOfItsProcess() {
         String approve = userTask(bpmn(YAML, SETTINGS, null), "approve");
