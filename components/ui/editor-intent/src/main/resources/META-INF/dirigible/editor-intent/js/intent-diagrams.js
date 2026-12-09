@@ -209,6 +209,9 @@ window.IntentDiagrams = (() => {
                     const t = args[timer];
                     if (t && typeof t === 'object' && t.then) targets.push(t.then);
                 }
+                if (Array.isArray(args['endOn'])) {
+                    for (const e of args['endOn']) if (e && typeof e === 'object' && e.next) targets.push(e.next);
+                }
                 if (args['onError']) targets.push(args['onError']);
                 return targets.filter(t => t !== undefined && t !== null && String(t) !== '');
             };
@@ -305,6 +308,19 @@ window.IntentDiagrams = (() => {
                 const expire = step.args['expire'];
                 if (expire && typeof expire === 'object' && expire.then) {
                     graph.insertEdge(parent, null, 'expires ' + String(expire.until || ''), byName[step.name], vertexFor(expire.then, joinOf[step.name]), edgeStyle(true));
+                }
+            }
+
+            // endOn events on a user task (the task is withdrawn when the record event arrives) draw as
+            // dashed labelled edges to their `next` - mirrors the interrupting message boundary events
+            // BpmnIntentGenerator emits.
+            for (const step of steps) {
+                if (step.kind !== 'userTask' || !step.args || !Array.isArray(step.args['endOn']) || !byName[step.name]) continue;
+                for (const e of step.args['endOn']) {
+                    if (!e || typeof e !== 'object' || !e.next) continue;
+                    const event = ['onCreate', 'onUpdate', 'onTransition'].find(k => e[k]);
+                    const label = 'ended by ' + (event ? event + ' ' + String(e[event]) : 'event') + (e.when ? ' [' + String(e.when) + ']' : '');
+                    graph.insertEdge(parent, null, label, byName[step.name], vertexFor(e.next, joinOf[step.name]), edgeStyle(true));
                 }
             }
 

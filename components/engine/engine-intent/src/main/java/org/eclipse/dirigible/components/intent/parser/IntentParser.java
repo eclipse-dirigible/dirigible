@@ -54,6 +54,7 @@ import org.eclipse.dirigible.components.intent.generator.CronSupport;
 import org.eclipse.dirigible.components.intent.generator.ReportItemsSupport;
 import org.eclipse.dirigible.components.intent.generator.ResolvePathSupport;
 import org.eclipse.dirigible.components.intent.generator.ProcessWaitSupport;
+import org.eclipse.dirigible.components.intent.generator.UserTaskEndSupport;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
 import org.eclipse.dirigible.components.intent.generator.ScheduleSupport;
 import org.eclipse.dirigible.components.intent.generator.StatementSupport;
@@ -200,9 +201,8 @@ public final class IntentParser {
      * the service task's actions - {@code ServiceTaskHandlerGenerator} scaffolds both from the same
      * keys.
      */
-    private static final Map<String, Set<String>> STEP_ARGS_BY_KIND = Map.of("userTask",
-            Set.of("assignee", "form", "timeout", "expire", "setRelationField", "set", "value", "next", "separateFrom", "extraRoles",
-                    "onClaim", "onUnclaim"),
+    private static final Map<String, Set<String>> STEP_ARGS_BY_KIND = Map.of("userTask", Set.of("assignee", "form", "timeout", "expire",
+            "setRelationField", "set", "value", "next", "separateFrom", "extraRoles", "onClaim", "onUnclaim", UserTaskEndSupport.ARG),
             "serviceTask",
             Set.of("setField", "clearField", "setRelationField", "set", "value", "call", "delegate", "fields", "javaHandler", "notify",
                     "next", "retry", "onError", "produces", "uses"),
@@ -223,7 +223,7 @@ public final class IntentParser {
      * than adding a second, blunter line.
      */
     private static final Set<String> STEP_ARGS_CHECKED_BY_KIND_ELSEWHERE =
-            Set.of("setField", "clearField", "setRelationField", "set", "delegate", "notify", "timeout", "expire");
+            Set.of("setField", "clearField", "setRelationField", "set", "delegate", "notify", "timeout", "expire", UserTaskEndSupport.ARG);
     /**
      * Entity events a declarative-glue item (notification, integration, departure, process trigger) can
      * bind to. {@code onTransition} is the STATUS axis - a workflow setter, a {@code transitions:}
@@ -10535,6 +10535,7 @@ public final class IntentParser {
             validateSetFieldSteps(process, triggerEntity, byName, model, issues);
             validateWaitSteps(process, triggerEntity, byName, issues);
             validateUserTaskTimers(process, triggerEntity, byName, issues);
+            validateUserTaskEnds(process, triggerEntity, byName, issues);
             validateStepResilience(process, issues);
             validateProcessVars(process, issues);
             validateAbortOn(process, triggerEntity, byName, issues);
@@ -11692,6 +11693,150 @@ public final class IntentParser {
                     }
                 }
             }
+        }
+    }
+
+    /** The keys an {@code endOn} entry reads: one event kind, its qualifiers and the next step. */
+    private static final Set<String> END_ON_KEYS;
+
+    static {
+        Set<String> keys = new java.util.LinkedHashSet<>(ProcessWaitSupport.EVENT_KINDS);
+        keys.addAll(List.of("via", "when", UserTaskEndSupport.NEXT));
+        END_ON_KEYS = java.util.Collections.unmodifiableSet(keys);
+    }
+
+    /**
+     * The events that end a waiting user task (#9247): {@code endOn: [ { onUpdate: <Entity>, when:
+     * <guard>, next: <step> } ]}. Each entry names exactly one of {@code onCreate} / {@code onUpdate} /
+     * {@code onTransition} on a declared entity - the wait's vocabulary, with its {@code via:} rule
+     * (the event entity's same-model to-one to the trigger entity, required when the two differ,
+     * refused when they are one) - an optional {@code when} read off the event record as a trigger's
+     * is, and a {@code next} that is a declared step or {@code end}. An {@code onUpdate} entry must
+     * carry a {@code when}: without one, any save of the record - the approver's own edit included -
+     * would withdraw the task. The process needs a trigger entity: its stamp names the instance whose
+     * task is ended.
+     */
+    private static void validateUserTaskEnds(ProcessIntent process, String triggerEntity, Map<String, EntityIntent> byName,
+            List<String> issues) {
+        Set<String> stepNames = new HashSet<>();
+        for (StepIntent step : process.getSteps()) {
+            if (step.getName() != null) {
+                stepNames.add(step.getName());
+            }
+        }
+        for (StepIntent step : process.getSteps()) {
+            Object raw = step.getArgs() == null ? null
+                    : step.getArgs()
+                          .get(UserTaskEndSupport.ARG);
+            if (step.getName() == null || raw == null) {
+                continue;
+            }
+            String subject = "process [" + process.getName() + "] step [" + step.getName() + "] endOn";
+            if (!"userTask".equals(step.getKind())) {
+                issues.add(subject + " is declared on a " + step.getKind()
+                        + " - only a user task waits for a person, so only a user task can be ended by an entity event");
+                continue;
+            }
+            if (!(raw instanceof List<?> list) || list.isEmpty()) {
+                issues.add(subject + " must be a non-empty list of events (e.g. `endOn: [ { onUpdate: <Entity>, when: \"Status =="
+                        + " WITHDRAWN\", next: <step> } ]`)");
+                continue;
+            }
+            if (triggerEntity == null) {
+                issues.add(subject + " needs a process trigger entity - its stamp identifies the instance whose task is ended");
+                continue;
+            }
+            for (int i = 0; i < list.size(); i++) {
+                String entrySubject = subject + " #" + (i + 1);
+                if (!(list.get(i) instanceof Map<?, ?> entry)) {
+                    issues.add(
+                            entrySubject + " must be a map (e.g. `{ onUpdate: <Entity>, when: \"Status == WITHDRAWN\", next: <step> }`)");
+                    continue;
+                }
+                validateUserTaskEnd(entrySubject, entry, triggerEntity, byName, stepNames, issues);
+            }
+        }
+    }
+
+    private static void validateUserTaskEnd(String subject, Map<?, ?> entry, String triggerEntity, Map<String, EntityIntent> byName,
+            Set<String> stepNames, List<String> issues) {
+        for (Object key : entry.keySet()) {
+            String name = String.valueOf(key);
+            if ("onDelete".equals(name)) {
+                issues.add(subject + " cannot bind onDelete - a deleted record already cancels the process running for it"
+                        + " (whenDeleted); use onCreate/onUpdate/onTransition");
+            } else if (!END_ON_KEYS.contains(name)) {
+                issues.add(subject + " declares unknown key [" + name + "]" + UnknownKeyValidator.suggestion(name, END_ON_KEYS));
+            }
+        }
+        Object next = entry.get(UserTaskEndSupport.NEXT);
+        if (next == null || next.toString()
+                                .isBlank()) {
+            issues.add(subject + " must declare `next` - the step the flow continues at once the task has been ended, or `end`");
+        } else if (!isRoutingLiteral(next.toString()
+                                         .trim())
+                && !stepNames.contains(next.toString()
+                                           .trim())) {
+            issues.add(subject + " `next` references unknown step [" + next + "]");
+        }
+        int events = 0;
+        for (String kind : ProcessWaitSupport.EVENT_KINDS) {
+            if (entry.get(kind) != null) {
+                events++;
+            }
+        }
+        String eventKind = UserTaskEndSupport.eventKind(entry);
+        if (events != 1 || eventKind == null) {
+            issues.add(subject + " must declare exactly one of onCreate/onUpdate/onTransition naming the entity event that ends the task");
+            return;
+        }
+        String eventEntity = entry.get(eventKind)
+                                  .toString()
+                                  .trim();
+        EntityIntent event = byName.get(eventEntity);
+        if (event == null) {
+            issues.add(subject + " references unknown entity [" + eventEntity + "]");
+            return;
+        }
+        Object when = entry.get("when");
+        if (when == null) {
+            if ("onUpdate".equals(eventKind)) {
+                issues.add(subject + " on onUpdate must declare `when` - without it any save of [" + eventEntity
+                        + "], the approver's own edit included, would end the task");
+            }
+        } else {
+            List<String> terms = CheckSupport.terms(when);
+            if (terms.isEmpty()) {
+                issues.add(subject + " when must not be empty");
+            }
+            for (String term : terms) {
+                validateGuardTerm(event, byName, term, subject, issues);
+            }
+        }
+        Object via = entry.get("via");
+        String viaName = via == null || via.toString()
+                                           .isBlank() ? null
+                                                   : via.toString()
+                                                        .trim();
+        if (eventEntity.equals(triggerEntity)) {
+            if (viaName != null) {
+                issues.add(subject + " must not declare via - the event entity [" + eventEntity + "] is the trigger entity itself");
+            }
+            return;
+        }
+        if (viaName == null) {
+            issues.add(subject + " must declare via - the to-one relation of [" + eventEntity + "] that walks to the trigger entity ["
+                    + triggerEntity + "]");
+            return;
+        }
+        RelationIntent relation = toOneRelationByName(event, viaName);
+        if (relation == null) {
+            issues.add(subject + " via [" + viaName + "] is not a manyToOne/oneToOne relation of [" + eventEntity + "]");
+        } else if (relation.isCrossModel()) {
+            issues.add(subject + " via [" + viaName + "] must be a same-model relation");
+        } else if (!triggerEntity.equals(relation.getTo())) {
+            issues.add(subject + " via [" + viaName + "] targets [" + relation.getTo() + "] but must target the trigger entity ["
+                    + triggerEntity + "]");
         }
     }
 

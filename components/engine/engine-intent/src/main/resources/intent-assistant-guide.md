@@ -2284,7 +2284,8 @@ branch is done; it emits a BPMN parallel-gateway fork/join.
 ```
 
 A branch is a **chain**, not a single step: it starts at the branch step and continues through that
-step's own routing (`next`, a decision's `then`/`else`, a boundary `timeout`/`expire`), and it may
+step's own routing (`next`, a decision's `then`/`else`, a boundary `timeout`/`expire`, an `endOn`
+`next`), and it may
 itself be a nested `parallel`. Everything reachable that way belongs to the branch and runs
 concurrently with the sibling branches.
 
@@ -2697,6 +2698,43 @@ steps:
   day (the field names the last valid day); a `null` date never expires.
 - Use `timeout` for "remind/escalate if not handled in N days" and `expire` for "this offer/request
   is only valid until a date on the record".
+
+**A user task the outside world can overtake: `endOn:`.** An approval is often not the only way a
+matter gets decided: the requester withdraws the request, or it is decided in another system and the
+record is updated from there. `endOn:` lists the entity events that END the waiting task, each with
+the step the flow continues at - the task leaves every Inbox, nobody completes it:
+
+```yaml
+steps:
+  - name: review
+    kind: userTask
+    args:
+      assignee: approver
+      form: ReviewRequest
+      endOn:
+        - { onTransition: PurchaseRequest, when: "Status == WITHDRAWN", next: closeRequest }
+        - { onCreate: RequestNote, via: request, when: "Kind == DECISION", next: end }
+      next: approved
+  - { name: closeRequest, kind: serviceTask, args: { setRelationField: Status, value: CLOSED, next: end } }
+  - { name: approved,     kind: serviceTask, args: { setRelationField: Status, value: APPROVED, next: end } }
+```
+
+- Each entry names exactly one of `onCreate` / `onUpdate` / `onTransition` - the `wait` step's
+  vocabulary, with its `via:` rule: the event entity's to-one to the trigger entity, required when
+  they differ, not allowed when the event entity IS the trigger entity. `onDelete` is not an
+  `endOn` event - a deleted record already cancels its process (`whenDeleted`).
+- A status written by a `transitions:` button or a workflow step is announced on `onTransition`,
+  not `onUpdate` - bind the channel that actually carries the change you mean.
+- `when` takes what a trigger's `when` takes (one comparison or a list, a status name resolving to
+  its seed). An `onUpdate` entry MUST carry a `when`: without one any save of the record, the
+  approver's own edit included, would end the task.
+- `next` is a declared step or `end`, routed like a decision branch - route the main flow around
+  the branch steps with `next`. The process needs a trigger entity.
+- Only a WAITING task is ended: an event from before the task was entered, or after it was
+  completed, does nothing. When the record may already be in the ending state as the task is
+  reached, put a `decision` on that state before the task.
+- Use `endOn` for "this approval can be overtaken by an event on the record"; use `abortOn` when
+  the whole flow must stop, and `expire` when a date on the record ends the task.
 
 **Aborting the flow when the document is voided/cancelled: `abortOn`.** A process-level attribute:
 when the trigger entity transitions into one of the listed statuses, the whole in-flight instance is

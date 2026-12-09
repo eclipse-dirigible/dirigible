@@ -50,13 +50,13 @@ class GlueGenerator {
     private static final String REPORT_PERSPECTIVE = "Reports";
 
     /** The names of the collections this generator handles. */
-    private static final List<String> COLLECTIONS =
-            List.of("triggers", "resolvers", "fieldLoaders", "assignees", "timerLoaders", "waits", "aborts", "deleteAborts", "setters",
-                    "claimListeners", "writers", "notifications", "schedules", "integrations", "inbound", "inboundMessages", "inboundFiles",
-                    "imports", "captures", "outbound", "exports", "stepEvents", "rollups", "expansions", "expansionCleanups", "settlements",
-                    "settlementListeners", "settlementCleanups", "generates", "generateEvents", "generateReopens", "generateLineReleases",
-                    "createItems", "transitions", "personalTransitions", "sends", "posts", "aggregates", "postings", "postingReopens",
-                    "postReopens", "periodReopenNotices", "printFeeders", "snapshots", "numbering", "resolves", "members");
+    private static final List<String> COLLECTIONS = List.of("triggers", "resolvers", "fieldLoaders", "assignees", "timerLoaders", "waits",
+            "taskEnds", "aborts", "deleteAborts", "setters", "claimListeners", "writers", "notifications", "schedules", "integrations",
+            "inbound", "inboundMessages", "inboundFiles", "imports", "captures", "outbound", "exports", "stepEvents", "rollups",
+            "expansions", "expansionCleanups", "settlements", "settlementListeners", "settlementCleanups", "generates", "generateEvents",
+            "generateReopens", "generateLineReleases", "createItems", "transitions", "personalTransitions", "sends", "posts", "aggregates",
+            "postings", "postingReopens", "postReopens", "periodReopenNotices", "printFeeders", "snapshots", "numbering", "resolves",
+            "members");
 
     /** The renderer. */
     private final ModelTemplateRenderer renderer;
@@ -100,6 +100,7 @@ class GlueGenerator {
             case "assignees" -> each(collection, source, content, model, parameters, GlueGenerator::bindAssignee);
             case "timerLoaders" -> each(collection, source, content, model, parameters, GlueGenerator::bindTimerLoader);
             case "waits" -> each(collection, source, content, model, parameters, GlueGenerator::bindWait);
+            case "taskEnds" -> each(collection, source, content, model, parameters, GlueGenerator::bindTaskEnd);
             case "aborts" -> each(collection, source, content, model, parameters, GlueGenerator::bindAbort);
             case "deleteAborts" -> each(collection, source, content, model, parameters, GlueGenerator::bindDeleteAbort);
             case "setters" -> each(collection, source, content, model, parameters, GlueGenerator::bindSetter);
@@ -385,6 +386,20 @@ class GlueGenerator {
         bindEventGuard(context, item);
         context.put("javaEventPerspective", sanitize(item, "eventPerspective"));
         context.put("javaParentPerspective", sanitize(item, "parentPerspective"));
+    }
+
+    /**
+     * Binds a task-ending listener (#9247) - the handler that ends a waiting user task when an entity
+     * event overtakes it. It resolves the process-carrying record exactly as a wait listener does, so
+     * it carries the wait's keys plus the task it ends.
+     *
+     * @param item the descriptor
+     * @param context the template context
+     * @param parameters the generation parameters
+     */
+    private static void bindTaskEnd(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
+        bindWait(item, context, parameters);
+        copy(context, item, "task");
     }
 
     /**

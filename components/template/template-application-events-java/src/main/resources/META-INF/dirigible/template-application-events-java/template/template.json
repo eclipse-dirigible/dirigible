@@ -67,6 +67,13 @@
             "collection": "waits"
         },
         {
+            "location": "/template-application-events-java/events/TaskEnd.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{className}}End.java",
+            "engine": "velocity",
+            "collection": "taskEnds"
+        },
+        {
             "location": "/template-application-events-java/events/Abort.java.template",
             "action": "generate",
             "rename": "gen/events/{{javaGenFolderName}}/{{process}}Abort.java",

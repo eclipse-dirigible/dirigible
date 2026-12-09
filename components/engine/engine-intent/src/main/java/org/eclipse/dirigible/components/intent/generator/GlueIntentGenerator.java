@@ -117,6 +117,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         List<Map<String, Object>> assignees = buildAssignees(model, settings, context);
         List<Map<String, Object>> timerLoaders = buildTimerLoaders(model, settings);
         List<Map<String, Object>> waits = buildWaits(model, settings);
+        List<Map<String, Object>> taskEnds = buildTaskEnds(model, settings);
         List<Map<String, Object>> aborts = buildAborts(model, settings);
         List<Map<String, Object>> deleteAborts = buildDeleteAborts(model, settings);
         List<Map<String, Object>> writers = buildWriters(model, settings);
@@ -176,6 +177,11 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         glue.put("assignees", assignees);
         glue.put("timerLoaders", timerLoaders);
         glue.put("waits", waits);
+        // A user task's endOn (#9247). Emitted only when used, so every other intent's descriptor stays
+        // byte-identical.
+        if (!taskEnds.isEmpty()) {
+            glue.put("taskEnds", taskEnds);
+        }
         glue.put("aborts", aborts);
         glue.put("deleteAborts", deleteAborts);
         glue.put("writers", writers);
@@ -2843,6 +2849,11 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 new IntentGenerationContext(model, "/" + model.getName(), model.getName(), "workspace", model.getName(), null);
         return buildSettlementCleanups(buildSettlements(model, IntentEntities.byName(model), IntentEntities.compositionParents(model),
                 IntentSettings.parse("{}"), context));
+    }
+
+    /** Test hook: build the {@code taskEnds} glue collection without a repository. */
+    static List<Map<String, Object>> buildTaskEndsForTest(IntentModel model) {
+        return buildTaskEnds(model, IntentSettings.parse("{}"));
     }
 
     /** Test hook: build the {@code waits} glue collection without a repository. */
@@ -6981,6 +6992,39 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             loaders.add(entry);
         }
         return loaders;
+    }
+
+    /**
+     * One task-ending listener per {@code endOn} entry of a user task (#9247): a {@code MessageHandler}
+     * on the event entity's topic that resolves the process-carrying record as a wait listener does and
+     * correlates the message of the task's interrupting boundary event - only while the task waits (see
+     * {@link UserTaskEndSupport}). The keys are the wait listener's, so both bind alike.
+     */
+    private static List<Map<String, Object>> buildTaskEnds(IntentModel model, IntentSettings settings) {
+        List<Map<String, Object>> ends = new ArrayList<>();
+        for (UserTaskEndSupport.TaskEnd end : UserTaskEndSupport.taskEnds(model)) {
+            if (!settings.shouldGenerate("taskEnds", end.className())) {
+                LOGGER.info("Settings opt-out: keeping existing handler for task end [{}] (not generated)",
+                        LoggedValue.of(end.className()));
+                continue;
+            }
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("process", end.process());
+            entry.put("task", end.task());
+            entry.put("className", end.className());
+            entry.put("messageName", end.messageName());
+            entry.put("eventEntity", end.eventEntity());
+            entry.put("eventPerspective", end.eventPerspective());
+            entry.put("eventKeyProperty", end.eventKeyProperty());
+            entry.put("topicSuffix", EventBinding.topicSuffix(end.eventKind()));
+            // The trigger's guard reading: a scalar or a list of terms, ANDed.
+            entry.put("guardTerms", NotificationSupport.guardTerms(end.when()));
+            entry.put("viaFkProperty", end.viaFkProperty() == null ? "" : end.viaFkProperty());
+            entry.put("parentEntity", end.parentEntity());
+            entry.put("parentPerspective", end.parentPerspective());
+            ends.add(entry);
+        }
+        return ends;
     }
 
     /**
