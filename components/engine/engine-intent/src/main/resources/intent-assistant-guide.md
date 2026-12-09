@@ -2391,6 +2391,20 @@ completion of the unclaimed task answers 409 - and a task created already assign
 personal`, a relation walk) counts as claimed from the start. The decision step after the task then
 moves the record on from SUBMITTED, so give the lifecycle that edge too.
 
+**Who decided, and when: `stamp`.** To show "approved by, approved at" on the record (its page, a
+list, a report, a notify body such as `Approved by {decidedBy}`), stamp the user task - never write a
+delegate for it:
+
+```yaml
+- { name: review, kind: userTask, args: { assignee: approver, form: ReviewRequest,
+    stamp: { by: decidedBy, at: decidedAt } } }
+```
+
+`by` names a string field of the trigger record (the completer's login) or a to-one relation to the
+entity that declares `identity:` (the completer's record, e.g. `by: ApprovedBy` to an `Employee`);
+`at` names a timestamp field; either may stand alone. Both are written when the task completes, by the
+platform, so declare the fields `readOnly: true` - nobody edits them through a form.
+
 **Approve/Reject on a user task = branch on the chosen `action`.** A task form's button (e.g. Approve,
 Reject) completes the task with an `action` variable; put a `decision` immediately after the task that
 tests it. Continue on approve, branch to a cancel-and-end on reject - or loop the reject branch back to

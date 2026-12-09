@@ -32,6 +32,13 @@
             "collection": "claimListeners"
         },
         {
+            "location": "/template-application-events-java/events/StampListener.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{className}}.java",
+            "engine": "velocity",
+            "collection": "stampListeners"
+        },
+        {
             "location": "/template-application-events-java/events/Members.java.template",
             "action": "generate",
             "rename": "gen/events/{{javaGenFolderName}}/{{className}}.java",
