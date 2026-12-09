@@ -2475,6 +2475,10 @@ final class ModelParameterProcessor {
             column.put("dataName", property.get("dataName"));
             column.put("number", Boolean.TRUE.equals(property.get("isNumberType")));
             column.put("date", Boolean.TRUE.equals(property.get("isDateType")));
+            if ("URL".equals(str(property, "widgetType"))) {
+                // A URL field (intent format: url, #9249): the panel shows the address as a link.
+                column.put("link", Boolean.TRUE);
+            }
             columns.add(column);
         }
         return columns;
@@ -2820,6 +2824,9 @@ final class ModelParameterProcessor {
                 column.put("multi", Boolean.TRUE);
                 column.put("lookup", lookup);
             }
+        } else if ("URL".equals(widgetType)) {
+            // A URL field (intent format: url, #9249): the register shows the address as a link.
+            column.put("link", Boolean.TRUE);
         } else if ("Date".equals(dataType.typescript())) {
             column.put("date", Boolean.TRUE);
         } else if ("number".equals(dataType.typescript())) {

@@ -615,6 +615,18 @@ function basePage() {
     },
 
     /**
+     * The address a URL field's value links to (intent `format: url`, dirigible #9249): the value when
+     * it is an absolute http(s) address, else null - and the page then prints it as text. The server
+     * refuses anything else on write, but a row imported or written before the format was declared
+     * may hold any text, and a `javascript:` value must never become a link.
+     */
+    linkHref(value) {
+      if (value === null || value === undefined) return null;
+      const text = String(value).trim();
+      return /^https?:\/\/[^\s/?#]+\S*$/i.test(text) ? text : null;
+    },
+
+    /**
      * The word a boolean value reads as (dirigible #8564) - a list cell, a record sheet, a filter chip,
      * an export. `words` is the property's generated [trueKey, trueText, falseKey, falseText]: its own
      * intent `labels:` or, without them, the module's shared defaults.yes / defaults.no - translated,

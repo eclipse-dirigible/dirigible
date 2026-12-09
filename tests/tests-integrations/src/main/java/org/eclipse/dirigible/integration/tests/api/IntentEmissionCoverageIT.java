@@ -624,6 +624,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                   # normalized value's check digits, not only its shape.
                   - { name: phone, type: string, length: 20, normalize: [strip: " -()"], pattern: '^\\+[1-9][0-9]{6,14}$' }
                   - { name: iban, type: string, length: 34, normalize: [upper, strip: " ", trim], format: iban }
+                  # #9249 format: url - an absolute http(s) address, refused otherwise, shown as a link.
+                  - { name: website, type: string, length: 500, format: url }
 
               # period is a month field: YYYY-MM string storage, month-picker widget on EVERY
               # writable surface (power + my), a |format label token rendering "2026 July", and
@@ -677,6 +679,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                   - { name: billable, type: boolean, defaultValue: true }
                   # #8302: the personal controller checks an IBAN's check digits as the power one does.
                   - { name: payoutIban, type: string, length: 34, format: iban }
+                  # #9249: the personal pages show a URL field as a link too.
+                  - { name: receiptUrl, type: string, length: 500, format: url }
                 relations:
                   - { name: Person, kind: manyToOne, to: Person, required: true, personal: true }
                   # a plain dropdown relation: the personal LIST must resolve it to a label (the
@@ -950,6 +954,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                   - { name: priority, type: integer, defaultValue: 3 }
                   # #8302: the partner controller checks an IBAN's check digits too.
                   - { name: refundIban, type: string, length: 34, format: iban }
+                  # #9249: the partner pages show a URL field as a link too.
+                  - { name: trackingUrl, type: string, length: 500, format: url }
                 relations:
                   - { name: Person, kind: manyToOne, to: Person, required: true, partner: true }
                   # #7496: the partner form builds its options apart from the others, so it carries a rule too.
@@ -3989,6 +3995,15 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 "a field pattern must emit the server-side regex check in the REST controller");
         String personForm = contentOf("gen/emission/views/Person/Person-form.html");
         assertTrue(personForm.contains("pattern=\""), "a field pattern must reach the form input as an HTML pattern attribute");
+        // #9249 format: url - a type="url" input while editing, and in preview a link that opens in a
+        // new tab, built only from a value that is an http(s) address.
+        assertTrue(personForm.contains("type=\"url\" id=\"f_Website\""), "a URL field must be edited in a type=\"url\" input");
+        assertTrue(personForm.contains(":href=\"linkHref(loadedRecord?.Website)\" target=\"_blank\" rel=\"noopener noreferrer\""),
+                "a URL field must show as a link that opens in a new tab in preview");
+        String personListView = contentOf("gen/emission/views/Person/Person-manage-list.html");
+        assertTrue(personListView.contains(":href=\"linkHref(row.Website)\" target=\"_blank\" rel=\"noopener noreferrer\""),
+                "a URL column must show as a link in the list");
+        assertTrue(personListView.contains(":href=\"linkHref(selected?.Website)\""), "a URL field must show as a link in the record sheet");
         // On a document item the dialog is metadata-driven, so the regex travels as a JS literal in
         // the detail register (backslash-safe) rather than as markup.
         // #7726 normalize: the repository brings the value to its stored form on every write, the
@@ -5470,6 +5485,12 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // sensitive/owner columns are already absent from its column set, so they never export.
         assertTrue(myList.contains("exportRowsCsv(this.items"), "the personal list must export the own rows as CSV");
         String myListView = contentOf("gen/emission/views/my/Claim-list.html");
+        // #9249: the personal list and record page show a URL field as a link.
+        assertTrue(myList.contains("name: 'ReceiptUrl'") && myList.contains("link: true"), "a personal URL column must be flagged a link");
+        assertTrue(myListView.contains("col.link &amp;&amp; linkHref(row[col.name])"),
+                "the personal list must render a link column as a link");
+        assertTrue(contentOf("gen/emission/views/my/Claim-form.html").contains(":href=\"linkHref(record.ReceiptUrl)\""),
+                "the personal record page must show a URL field as a link");
         assertTrue(myListView.contains("defaults.export") && myListView.contains("printList()"),
                 "the personal list toolbar must carry the Export and Print actions");
         String myForm = contentOf("gen/emission/views/my/Claim-form.html");
@@ -5558,6 +5579,13 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertTrue(spaIndex.contains("/partner/PartnerTicket"), "the SPA must route the partner pages");
         assertTrue(partnerList.contains("exportRowsCsv(this.items"), "the partner list must export the own rows as CSV");
         String partnerListView = contentOf("gen/emission/views/partner/PartnerTicket-list.html");
+        // #9249: the partner list and record page show a URL field as a link.
+        assertTrue(partnerList.contains("name: 'TrackingUrl'") && partnerList.contains("link: true"),
+                "a partner URL column must be flagged a link");
+        assertTrue(partnerListView.contains("col.link &amp;&amp; linkHref(row[col.name])"),
+                "the partner list must render a link column as a link");
+        assertTrue(contentOf("gen/emission/views/partner/PartnerTicket-form.html").contains(":href=\"linkHref(record.TrackingUrl)\""),
+                "the partner record page must show a URL field as a link");
         assertTrue(partnerListView.contains("defaults.export") && partnerListView.contains("printList()"),
                 "the partner list must carry the Export and Print actions");
         // #7390: the partner list takes the personal list's shape - one action row led by the page's
@@ -7489,6 +7517,26 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .then()
                                                  .statusCode(200)
                                                  .body("Iban", equalTo("BG80BNBG96611020345678")));
+        // #9249 format: url - a value that is no absolute http(s) address is refused on write, naming
+        // the field, with the sentence that says what is expected; an address is stored as sent.
+        for (String notAnAddress : List.of("github.com/eclipse-dirigible", "javascript:alert(1)")) {
+            restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                     .body("{\"Name\":\"Linked\",\"Email\":\"p6@example.com\",\"Website\":\"" + notAnAddress
+                                                             + "\"}")
+                                                     .when()
+                                                     .post(API + "/person/PersonController")
+                                                     .then()
+                                                     .statusCode(400)
+                                                     .body("field", equalTo("Website"))
+                                                     .body("message", equalTo("Enter a web address that starts with http:// or https://")));
+        }
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .body("{\"Name\":\"Linked\",\"Email\":\"p6@example.com\",\"Website\":\"https://github.com/eclipse-dirigible/dirigible/issues/9249\"}")
+                                                 .when()
+                                                 .post(API + "/person/PersonController")
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("Website", equalTo("https://github.com/eclipse-dirigible/dirigible/issues/9249")));
 
         // leafOnly: Account 1 has a child, so referencing it must be rejected server-side.
         restAssuredExecutor.execute(() -> given().contentType("application/json")

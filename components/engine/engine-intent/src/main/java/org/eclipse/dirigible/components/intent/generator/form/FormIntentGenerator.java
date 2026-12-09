@@ -53,7 +53,8 @@ import org.springframework.stereotype.Component;
  * When the form has a {@code forEntity}, every entry in the intent's {@code fields} list is looked
  * up against the bound entity to pick a typed control:
  * <ul>
- * <li>{@code string} / {@code uuid} -> {@code input-textfield}</li>
+ * <li>{@code string} / {@code uuid} -> {@code input-textfield} (of type {@code url} for a
+ * {@code format: url} string, #9249)</li>
  * <li>{@code text} -> {@code input-textarea}</li>
  * <li>{@code integer} / {@code long} / {@code decimal} / {@code double} ->
  * {@code input-number}</li>
@@ -979,8 +980,10 @@ public class FormIntentGenerator implements IntentTargetGenerator {
                 return new Control("input-month", "month");
             case "week":
                 return new Control("input-week", "week");
-            case "uuid":
             case "string":
+                // format: url (#9249): the task form shows a read-only one as a link to open.
+                return new Control("input-textfield", "url".equalsIgnoreCase(field.getFormat()) ? "url" : "text");
+            case "uuid":
             default:
                 return new Control("input-textfield", "text");
         }

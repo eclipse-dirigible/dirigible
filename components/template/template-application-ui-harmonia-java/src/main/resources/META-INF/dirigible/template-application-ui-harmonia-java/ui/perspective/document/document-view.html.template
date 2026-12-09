@@ -47,6 +47,9 @@
 ## roleRead - but only the row: the response still carries the value. Only generator-owned properties
 ## carry it, and those declare no emptyText, so the emptyText branch needs no such gate.
 #macro(valueGate $property)#if($property.widgetEmptyText)#if($property.roleRead || $property.visibleWhenJs)x-show="#if($property.roleRead)canSee('${property.name}')#if($property.visibleWhenJs) && #end#end$!{property.visibleWhenJs}"#end#{else}x-show="#if($property.roleRead)canSee('${property.name}') && #end#if($property.roleDisplay)canSee('${property.name}') && #end#if($property.visibleWhenJs)${property.visibleWhenJs} && #{end}fieldDisplay(form.${property.name}, #displayArgs($property)) !== ''"#end#end
+## A URL field (intent `format: url`, #9249): its value as a link that opens in a new tab - beside the
+## text the value prints as, shown instead when the stored value is no http(s) address.
+#macro(urlAnchor $v)<a x-show="linkHref($v)" :href="linkHref($v)" target="_blank" rel="noopener noreferrer" class="underline" x-text="linkHref($v)"></a>#end
 <div x-data="${name}DocumentPage" class="vbox w-full">
 ## Document roles: the DOCUMENT_NUMBER field shows in the title (e.g. "SALES INVOICE 00001231"); the
 ## DOCUMENT_STATUS FK shows as a read-only coloured pill (statusText/statusVariant resolve + colour it).
@@ -335,7 +338,11 @@
         <template x-if="isPreview">
           <div class="vbox gap-1">
             <span x-h-text.muted class="text-xs" x-text="T('$projectName:${tprefix}.t.${property.dataName}', '${label}')"></span>
+#if($property.widgetType == "URL")
+            <div class="text-sm wrap-anywhere">#urlAnchor("record.${property.name}")<span x-show="!linkHref(record.${property.name})" x-text="#valueDisplay($property) || '\u2014'"></span></div>
+#else
             <div class="text-sm wrap-anywhere#if($property.widgetType == "TEXTAREA") whitespace-pre-wrap#end" x-text="#valueDisplay($property) || '\u2014'"></div>
+#end
           </div>
         </template>
         <template x-if="!isPreview">
@@ -470,7 +477,11 @@
       <template x-if="isEdit || isPreview">
         <div class="vbox gap-1 sm:col-span-${span}" data-placement="main"#visibleGate($property)>
           <span x-h-text.muted class="text-xs" x-text="T('$projectName:${tprefix}.t.${property.dataName}', '${label}')"></span>
+#if($property.widgetType == "URL")
+          <div class="text-sm wrap-anywhere">#urlAnchor("record.${property.name}")<span x-show="!linkHref(record.${property.name})" x-text="#valueDisplay($property) || '\u2014'"></span></div>
+#else
           <div class="text-sm whitespace-pre-wrap wrap-anywhere" x-text="#valueDisplay($property) || '\u2014'"></div>
+#end
         </div>
       </template>
 #end
@@ -587,7 +598,7 @@
                 <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''">
                   <template x-if="col.number"><span x-text="cellDisplay(col, row)"></span></template>
                   <template x-if="!col.number">
-                    <div style="white-space: normal; overflow-wrap: break-word; max-width: 28rem;" x-text="cellDisplay(col, row)"></div>
+                    <div style="white-space: normal; overflow-wrap: break-word; max-width: 28rem;"><a x-show="col.widget === 'URL' &amp;&amp; linkHref(row[col.name])" :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" data-row-control x-text="linkHref(row[col.name])"></a><span x-show="!(col.widget === 'URL' &amp;&amp; linkHref(row[col.name]))" x-text="cellDisplay(col, row)"></span></div>
                   </template>
                 </td>
               </template>
@@ -730,7 +741,7 @@
 #end
                         <template x-if="col.number"><span x-text="cellValue(col, row)"></span></template>
                         <template x-if="!col.number#if($rendersCollectionColumns) &amp;&amp; !col.list#end">
-                          <div style="white-space: normal; overflow-wrap: break-word; max-width: 28rem;" x-text="cellValue(col, row)"></div>
+                          <div style="white-space: normal; overflow-wrap: break-word; max-width: 28rem;"><a x-show="col.link &amp;&amp; linkHref(row[col.name])" :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" x-text="linkHref(row[col.name])"></a><span x-show="!(col.link &amp;&amp; linkHref(row[col.name]))" x-text="cellValue(col, row)"></span></div>
                         </template>
                       </td>
                     </template>
@@ -804,7 +815,7 @@
 #end
                         <template x-if="col.number"><span x-text="cellValue(col, row)"></span></template>
                         <template x-if="!col.number#if($rendersCollectionColumns) &amp;&amp; !col.list#end">
-                          <div style="white-space: normal; overflow-wrap: break-word; max-width: 28rem;" x-text="cellValue(col, row)"></div>
+                          <div style="white-space: normal; overflow-wrap: break-word; max-width: 28rem;"><a x-show="col.link &amp;&amp; linkHref(row[col.name])" :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" x-text="linkHref(row[col.name])"></a><span x-show="!(col.link &amp;&amp; linkHref(row[col.name]))" x-text="cellValue(col, row)"></span></div>
                         </template>
                       </td>
                     </template>
@@ -865,7 +876,11 @@
 #if($property.widgetLabel)#set($rolabel = $property.widgetLabelJs)#else#set($rolabel = $property.name)#end
             <div class="vbox" #valueGate($property)>
               <span class="text-xs text-muted-foreground" x-text="T('$projectName:${tprefix}.t.${property.dataName}', '${rolabel}')"></span>
+#if($property.widgetType == "URL")
+              <span class="text-sm wrap-anywhere">#urlAnchor("record.${property.name}")<span x-show="!linkHref(record.${property.name})" x-text="#valueDisplay($property)"></span></span>
+#else
               <span class="text-sm wrap-anywhere" x-text="#valueDisplay($property)"></span>
+#end
             </div>
 #end
 #end

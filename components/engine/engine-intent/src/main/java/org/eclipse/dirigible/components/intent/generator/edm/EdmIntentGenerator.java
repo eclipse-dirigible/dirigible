@@ -2302,6 +2302,11 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             // which a regex cannot, and refuse with the IBAN sentence instead of one quoting the regex.
             p.put("widgetPattern", IBAN_PATTERN);
             p.put("inputFormat", "IBAN");
+        } else if ("url".equalsIgnoreCase(field.getFormat())) {
+            // format: url (#9249): the address shape rides the same pattern machinery, refused with a
+            // sentence that says what is expected instead of one quoting the regex.
+            p.put("widgetPattern", URL_PATTERN);
+            p.put("widgetPatternMessage", URL_PATTERN_MESSAGE);
         }
         // Input normalization (#7726): applied by the generated repository and controllers before the
         // pattern and the checks, and by the form on blur. Scalars rather than the authored list,
@@ -5982,10 +5987,26 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
      */
     private static final String IBAN_PATTERN = "^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$";
 
+    /**
+     * The shape behind {@code format: url} (#9249): an absolute {@code http} or {@code https} address
+     * with a host and no whitespace. Valid as a Java regex and as an HTML {@code pattern}, which the
+     * browser compiles with the {@code v} flag - so the slash inside the class is escaped.
+     */
+    private static final String URL_PATTERN = "^https?://[^\\s\\/?#]+\\S*$";
+
+    /**
+     * What a value off {@link #URL_PATTERN} is refused with, seeded into the catalog like an authored
+     * one.
+     */
+    private static final String URL_PATTERN_MESSAGE = "Enter a web address that starts with http:// or https://";
+
     private static String widgetForField(FieldIntent field, String dataType) {
         // A named format selects the widget (an EMAIL field renders as a type="email" control).
         if ("email".equalsIgnoreCase(field.getFormat())) {
             return "EMAIL";
+        }
+        if ("url".equalsIgnoreCase(field.getFormat())) {
+            return "URL";
         }
         String type = field.getType() == null ? ""
                 : field.getType()
