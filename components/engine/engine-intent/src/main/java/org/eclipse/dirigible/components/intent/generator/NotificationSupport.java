@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.intent.generator;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,6 +25,7 @@ import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.FieldIntent;
 import org.eclipse.dirigible.components.intent.model.NotificationIntent;
 import org.eclipse.dirigible.components.intent.model.RelationIntent;
+import org.eclipse.dirigible.components.intent.model.SeedIntent;
 
 /**
  * Translates a {@link NotificationIntent}'s author-facing fields into the Java the generated
@@ -57,6 +59,12 @@ public final class NotificationSupport {
 
     private static final Pattern PATH = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*");
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)\\}");
+    /**
+     * The opening of a conditional block of a message text (#9252), {@code {#if <condition>}} - the
+     * condition as {@code MailTexts} reads it at send time, so the name of the outcome the generated
+     * code passes is the one the renderer looks up.
+     */
+    private static final Pattern CONDITION = Pattern.compile("\\{#if\\s+([^{}]*?)\\s*\\}");
     private static final Pattern SIMPLE_COMPARISON = Pattern.compile("\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*(==|!=)\\s*(.+?)\\s*");
 
     /**
@@ -76,7 +84,7 @@ public final class NotificationSupport {
      * and then to {@code DIRIGIBLE_HOST} (#7843) - an instance that sets only its host still mails
      * absolute links.
      */
-    static final String APP_URL_TOKEN = "appUrl";
+    public static final String APP_URL_TOKEN = "appUrl";
 
     /** The Java expression {@link #APP_URL_TOKEN} resolves to. */
     private static final String APP_URL_EXPRESSION = "org.eclipse.dirigible.sdk.core.Configurations.appBaseUrl()";
@@ -103,7 +111,7 @@ public final class NotificationSupport {
      * Inbox, the other half of "a notification cannot carry a link to the record or task". Declared by
      * the events template exactly like {@link #RECORD_URL_TOKEN}, and needing no model facts at all.
      */
-    static final String INBOX_URL_TOKEN = "inboxUrl";
+    public static final String INBOX_URL_TOKEN = "inboxUrl";
 
     /**
      * The reserved {@code {shareUrl}} placeholder name (#8616) - a share link to the issued copy of the
@@ -160,11 +168,26 @@ public final class NotificationSupport {
     private static final String HTML_ESCAPE_EXPRESSION = "org.eclipse.dirigible.sdk.mail.Html.escape(";
 
     /**
-     * The call a translated text is rendered as (#8787), less its arguments: the catalog text of the
-     * delivery language, else the authored one, with the placeholders interpolated after translation so
-     * a translation may move them.
+     * The call a translated subject or body is rendered as (#8787, #9252), less its arguments: the
+     * catalog text of the delivery language, else the authored one, its conditional blocks decided and
+     * its placeholders interpolated after translation, so a translation may move both.
      */
-    private static final String MESSAGE_EXPRESSION = "org.eclipse.dirigible.sdk.db.CheckMessages.messageIn(";
+    private static final String TEXT_EXPRESSION = "org.eclipse.dirigible.sdk.mail.MailTexts.text(";
+
+    /**
+     * The call a translated marked-up alternative is rendered as: {@link #TEXT_EXPRESSION}, with every
+     * interpolated value HTML-escaped at send time.
+     */
+    private static final String HTML_EXPRESSION = "org.eclipse.dirigible.sdk.mail.MailTexts.html(";
+
+    /** The call a {@code {#if <path>}} condition tests its value with, less the argument. */
+    private static final String PRESENT_EXPRESSION = "org.eclipse.dirigible.sdk.mail.MailTexts.present(";
+
+    /**
+     * The prefix of the parameter a condition's outcome is passed under -
+     * {@code MailTexts.CONDITION_PREFIX}.
+     */
+    private static final String CONDITION_PARAMETER_PREFIX = "#if ";
 
     /**
      * The local a translated text reads its delivery language from - declared by the events template,
@@ -347,7 +370,7 @@ public final class NotificationSupport {
      */
     public static Plan plan(NotificationIntent notification, EntityIntent eventEntity, EntityIntent escalation,
             Map<String, EntityIntent> byName, Map<String, String> compositionParents, CrossModelLookup crossModel) {
-        return plan(notification, eventEntity, escalation, byName, compositionParents, crossModel, null);
+        return plan(notification, eventEntity, escalation, byName, compositionParents, crossModel, null, List.of());
     }
 
     /**
@@ -364,13 +387,16 @@ public final class NotificationSupport {
      * @param crossModel resolver for a cross-model relation's owner facts, or {@code null}
      * @param messageKey the fully qualified catalog key of the block's texts, or {@code null} to
      *        concatenate them as authored
+     * @param seeds the model's seeds, the ids a {@code {#if Status == NAME}} block's status name stands
+     *        for
      * @return the plan, or {@code null} if the {@code to} recipient cannot be resolved
      */
     public static Plan plan(NotificationIntent notification, EntityIntent eventEntity, EntityIntent escalation,
-            Map<String, EntityIntent> byName, Map<String, String> compositionParents, CrossModelLookup crossModel, String messageKey) {
+            Map<String, EntityIntent> byName, Map<String, String> compositionParents, CrossModelLookup crossModel, String messageKey,
+            Collection<SeedIntent> seeds) {
         Object when = notification.getEvent()
                                   .get("when");
-        Resolver resolver = new Resolver(eventEntity, null, escalation, byName, compositionParents, crossModel, true, messageKey);
+        Resolver resolver = new Resolver(eventEntity, null, escalation, byName, compositionParents, crossModel, true, messageKey, seeds);
         String recipient = resolver.value(notification.getTo());
         String ccExpression = isBlank(notification.getCc()) ? null : resolver.value(notification.getCc());
         String bccExpression = isBlank(notification.getBcc()) ? null : resolver.value(notification.getBcc());
@@ -478,13 +504,13 @@ public final class NotificationSupport {
      */
     public static Plan plan(String to, String cc, String bcc, String subject, String body, String html, Object when, EntityIntent entity,
             EntityIntent anchor, Map<String, EntityIntent> byName, Map<String, String> compositionParents, CrossModelLookup crossModel) {
-        return plan(to, cc, bcc, subject, body, html, when, entity, anchor, byName, compositionParents, crossModel, null);
+        return plan(to, cc, bcc, subject, body, html, when, entity, anchor, byName, compositionParents, crossModel, null, List.of());
     }
 
     /**
      * The fan-out translation plan of a notify block with its texts resolved through the model catalog
      * (#8787) under {@code messageKey}, as
-     * {@link #plan(NotificationIntent, EntityIntent, EntityIntent, Map, Map, CrossModelLookup, String)}
+     * {@link #plan(NotificationIntent, EntityIntent, EntityIntent, Map, Map, CrossModelLookup, String, Collection)}
      * does for a notification.
      *
      * @param to the recipient, may be blank when a copy recipient is authored
@@ -501,12 +527,14 @@ public final class NotificationSupport {
      * @param crossModel resolver for a cross-model relation's owner facts, or {@code null}
      * @param messageKey the fully qualified catalog key of the block's texts, or {@code null} to
      *        concatenate them as authored
+     * @param seeds the model's seeds, the ids a {@code {#if Status == NAME}} block's status name stands
+     *        for
      * @return the plan, or {@code null} if a recipient cannot be resolved
      */
     public static Plan plan(String to, String cc, String bcc, String subject, String body, String html, Object when, EntityIntent entity,
             EntityIntent anchor, Map<String, EntityIntent> byName, Map<String, String> compositionParents, CrossModelLookup crossModel,
-            String messageKey) {
-        Resolver resolver = new Resolver(entity, anchor, null, byName, compositionParents, crossModel, true, messageKey);
+            String messageKey, Collection<SeedIntent> seeds) {
+        Resolver resolver = new Resolver(entity, anchor, null, byName, compositionParents, crossModel, true, messageKey, seeds);
         String recipient = resolver.value(to);
         String ccExpression = isBlank(cc) ? null : resolver.value(cc);
         String bccExpression = isBlank(bcc) ? null : resolver.value(bcc);
@@ -614,7 +642,7 @@ public final class NotificationSupport {
      */
     static Resolver resolver(EntityIntent entity, Map<String, EntityIntent> byName, Map<String, String> compositionParents,
             CrossModelLookup crossModel) {
-        return new Resolver(entity, null, null, byName, compositionParents, crossModel, false, null);
+        return new Resolver(entity, null, null, byName, compositionParents, crossModel, false, null, List.of());
     }
 
     /** Resolves values/text against the event entity, accumulating the relation loads they require. */
@@ -630,6 +658,8 @@ public final class NotificationSupport {
         private final boolean walksChains;
         /** The catalog key a block's texts are resolved under, or {@code null} to concatenate them. */
         private final String messageKey;
+        /** The model's seeds, which a block condition's status name is looked up in. */
+        private final Collection<SeedIntent> seeds;
         private final Map<String, RelationLoad> loads = new LinkedHashMap<>();
         /** The relation prefix each registered local loads, to refuse a second prefix landing on it. */
         private final Map<String, String> prefixByLocal = new LinkedHashMap<>();
@@ -639,7 +669,8 @@ public final class NotificationSupport {
         private boolean usesShareUrl;
 
         Resolver(EntityIntent entity, EntityIntent anchor, EntityIntent escalation, Map<String, EntityIntent> byName,
-                Map<String, String> compositionParents, CrossModelLookup crossModel, boolean walksChains, String messageKey) {
+                Map<String, String> compositionParents, CrossModelLookup crossModel, boolean walksChains, String messageKey,
+                Collection<SeedIntent> seeds) {
             this.entity = entity;
             this.anchor = anchor;
             this.escalation = escalation;
@@ -649,6 +680,7 @@ public final class NotificationSupport {
             this.crossModel = crossModel;
             this.walksChains = walksChains;
             this.messageKey = messageKey;
+            this.seeds = seeds;
         }
 
         List<RelationLoad> loads() {
@@ -738,7 +770,15 @@ public final class NotificationSupport {
          * A text resolved through the catalog in the delivery language: the authored text is the default,
          * and every resolvable placeholder becomes a named parameter - once, however often it appears -
          * interpolated after translation, so a translation may reorder them. An unresolvable placeholder is
-         * passed no parameter and stays the literal text it always degraded to.
+         * passed no parameter and stays the literal text it always degraded to. The renderer escapes the
+         * values of a marked-up alternative itself, after it decided the blocks on the raw ones.
+         *
+         * <p>
+         * Every {@code {#if <condition>}} block's condition becomes a boolean parameter named
+         * {@link #CONDITION_PARAMETER_PREFIX} plus the condition as written (#9252), computed here once per
+         * condition: the text keeps the condition readable for its translators, and the type rules a
+         * {@code when} guard is held to stay at generation. A condition that does not compile is passed no
+         * parameter, and the renderer leaves its block out.
          */
         private String translated(String raw, String key, boolean html) {
             if (raw == null || raw.isEmpty()) {
@@ -753,20 +793,70 @@ public final class NotificationSupport {
                 }
                 String access = access(name, true);
                 if (access != null) {
-                    params.put(name, html ? HTML_ESCAPE_EXPRESSION + access + ")" : access);
+                    params.put(name, access);
                 }
             }
-            StringBuilder call = new StringBuilder(MESSAGE_EXPRESSION).append(LANGUAGE_LOCAL)
-                                                                      .append(", ")
-                                                                      .append(quote(key))
-                                                                      .append(", ")
-                                                                      .append(quote(raw));
+            Matcher conditions = CONDITION.matcher(raw);
+            while (conditions.find()) {
+                String name = CONDITION_PARAMETER_PREFIX + conditions.group(1);
+                if (params.containsKey(name)) {
+                    continue;
+                }
+                String condition = condition(conditions.group(1));
+                if (condition != null) {
+                    params.put(name, condition);
+                }
+            }
+            StringBuilder call = new StringBuilder(html ? HTML_EXPRESSION : TEXT_EXPRESSION).append(LANGUAGE_LOCAL)
+                                                                                            .append(", ")
+                                                                                            .append(quote(key))
+                                                                                            .append(", ")
+                                                                                            .append(quote(raw));
             params.forEach((name, value) -> call.append(", ")
                                                 .append(quote(name))
                                                 .append(", ")
                                                 .append(value));
             return call.append(")")
                        .toString();
+        }
+
+        /**
+         * The Java boolean a block's condition compiles to (#9252), or {@code null} when it does not
+         * compile - the parser has reported it. Either the comparison a {@code when} guard takes, over a
+         * property of the record itself and typed by it, a status NAME standing for its seed id; or a path
+         * a placeholder may read, which holds when its value is set.
+         */
+        private String condition(String raw) {
+            CheckSupport.Comparison comparison = CheckSupport.parse(raw);
+            if (comparison != null) {
+                String term = seededTerm(comparison);
+                List<Map<String, Object>> terms = term == null ? null : CheckSupport.conditionTerms(entity, byName, term);
+                return terms == null ? null : JavaLiterals.conditionExpression(terms);
+            }
+            if (!PATH.matcher(raw)
+                     .matches()) {
+                return null;
+            }
+            String access = access(raw, true);
+            return access == null ? null : PRESENT_EXPRESSION + access + ")";
+        }
+
+        /**
+         * The comparison with a seeded relation's row NAME read as its seed id, the way the parser's symbol
+         * rewrite reads a {@code when} guard's - a notify text is not rewritten, so its translators keep
+         * reading the name. Any other comparison is returned as written; {@code null} for a name no seed
+         * row carries.
+         */
+        private String seededTerm(CheckSupport.Comparison comparison) {
+            String literal = comparison.literal();
+            String written = comparison.property() + (comparison.equal() ? " == " : " != ") + literal;
+            RelationIntent relation =
+                    CheckSupport.field(entity, comparison.property()) == null ? CheckSupport.toOne(entity, comparison.property()) : null;
+            if (relation == null || CheckSupport.isNullTest(comparison) || !Character.isLetter(literal.charAt(0))) {
+                return written;
+            }
+            Integer id = IntentEntities.seededId(IntentEntities.seededIds(seeds, byName.get(relation.getTo())), literal);
+            return id == null ? null : comparison.property() + (comparison.equal() ? " == " : " != ") + id;
         }
 
         private String text(String raw, boolean html) {

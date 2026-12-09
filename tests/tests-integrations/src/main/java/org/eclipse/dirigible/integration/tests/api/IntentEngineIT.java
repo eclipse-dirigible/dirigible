@@ -884,7 +884,7 @@ class IntentEngineIT extends IntegrationTest {
                 "the subject should interpolate the relation.field against the loaded related entity: " + notification);
         // #8787: the subject is the catalog's, resolved in the delivery language - the application's here,
         // the block declaring none.
-        assertTrue(notification.contains("CheckMessages.messageIn(language, \"intent-test:orders-model.mail.notifications."),
+        assertTrue(notification.contains("MailTexts.text(language, \"intent-test:orders-model.mail.notifications."),
                 "the subject should be resolved through the model catalog: " + notification);
         assertTrue(notification.contains("String language = org.eclipse.dirigible.sdk.print.Print.defaultLanguage();"),
                 "a notice declaring no language is delivered in the application's: " + notification);

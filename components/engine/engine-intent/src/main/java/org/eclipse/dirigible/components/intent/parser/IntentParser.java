@@ -285,14 +285,25 @@ public final class IntentParser {
     /** One {@code action == '<value>'} term of a decision condition, optionally parenthesized. */
     private static final java.util.regex.Pattern ACTION_TERM =
             java.util.regex.Pattern.compile("^\\(?\\s*action\\s*==\\s*(['\"])([^'\"]+)\\1\\s*\\)?$");
-    private static final java.util.regex.Pattern RECORD_PLACEHOLDER =
-            java.util.regex.Pattern.compile("\\{(" + RECORD_SCOPE + "\\.[A-Za-z0-9_.]*)\\}");
-    /** The {@code {escalation.<field>}} placeholders of a subject / body (issue #7276). */
+    private static final java.util.regex.Pattern RECORD_PLACEHOLDER = placeholderOrCondition(RECORD_SCOPE + "\\.[A-Za-z0-9_.]*");
+    /**
+     * The {@code {escalation.<field>}} placeholders of a subject / body (issue #7276), and the
+     * {@code {#if escalation.<field>}} blocks.
+     */
     private static final java.util.regex.Pattern ESCALATION_PLACEHOLDER =
-            java.util.regex.Pattern.compile("\\{(" + NotificationSupport.ESCALATION_LOCAL + "\\.[A-Za-z0-9_.]*)\\}");
-    /** A {@code {path}} placeholder of a notify subject / body - a field or a relation path. */
+            placeholderOrCondition(NotificationSupport.ESCALATION_LOCAL + "\\.[A-Za-z0-9_.]*");
+    /**
+     * A {@code {path}} placeholder of a notify subject / body - a field or a relation path - or the
+     * same path tested by a {@code {#if <path>}} block (#9252), which must resolve exactly as the
+     * placeholder does.
+     */
     private static final java.util.regex.Pattern NOTIFY_PLACEHOLDER =
-            java.util.regex.Pattern.compile("\\{([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)\\}");
+            placeholderOrCondition("[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*");
+    /**
+     * Any {@code {#...}} or {@code {/...}} tag of a notify text: a block's opening or its close
+     * (#9252).
+     */
+    private static final java.util.regex.Pattern NOTIFY_BLOCK_TAG = java.util.regex.Pattern.compile("\\{([#/])([^{}]*)\\}");
     /** A notify path (a field, a relation path ending at a field, or a reserved link token). */
     private static final java.util.regex.Pattern NOTIFY_PATH =
             java.util.regex.Pattern.compile("[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*");
@@ -1917,7 +1928,7 @@ public final class IntentParser {
         }
         java.util.regex.Matcher matcher = ESCALATION_PLACEHOLDER.matcher(text);
         while (matcher.find()) {
-            paths.add(matcher.group(1));
+            paths.add(placeholderPath(matcher));
         }
     }
 
@@ -2142,7 +2153,7 @@ public final class IntentParser {
         }
         java.util.regex.Matcher matcher = NOTIFY_PLACEHOLDER.matcher(text);
         while (matcher.find()) {
-            paths.put("placeholder [{" + matcher.group(1) + "}]", matcher.group(1));
+            paths.put("placeholder [{" + placeholderPath(matcher) + "}]", placeholderPath(matcher));
         }
     }
 
@@ -4197,6 +4208,7 @@ public final class IntentParser {
         }
         validateRecordScope(notify, subject, fansOut, anchorEntity, model, issues);
         validateNotifyPaths(notify, subject, aboutEntity, model, issues);
+        validateNotifyConditions(notify, subject, aboutEntity, model, issues);
         validateShareUrl(notify, subject, fansOut, aboutEntity, model, issues);
         // The delivery outcome is stamped on the record the message is ABOUT - the ROW inside a
         // fan-out, which is the record that carries the recipient and therefore the one whose delivery
@@ -4380,7 +4392,7 @@ public final class IntentParser {
             if (text != null) {
                 java.util.regex.Matcher matcher = NOTIFY_PLACEHOLDER.matcher(text);
                 while (matcher.find()) {
-                    paths.put(subject + " placeholder [{" + matcher.group(1) + "}]", matcher.group(1));
+                    paths.put(subject + " placeholder [{" + placeholderPath(matcher) + "}]", placeholderPath(matcher));
                 }
             }
         }
@@ -4433,6 +4445,149 @@ public final class IntentParser {
                             + local + "] - rename one of the relations");
                 }
             }
+        }
+    }
+
+    /**
+     * A placeholder of the given path shape, or the same path tested by a {@code {#if <path>}} block
+     * (#9252) - read back through {@link #placeholderPath}.
+     */
+    private static java.util.regex.Pattern placeholderOrCondition(String path) {
+        return java.util.regex.Pattern.compile("\\{(?:#if\\s+(" + path + ")\\s*|(" + path + "))\\}");
+    }
+
+    /** The path a {@link #placeholderOrCondition} pattern matched, whichever of its two forms. */
+    private static String placeholderPath(java.util.regex.Matcher matcher) {
+        return matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
+    }
+
+    /**
+     * The conditional blocks of a notify block's subject, body and html (#9252): {@code {#if
+     * <condition>}...{/if}}, kept or left out by the generated sender on a condition it computes. A
+     * block is not nested and is always closed, and {@code #if} is its only directive - a text the
+     * renderer cannot read as blocks would mail its tags as they are.
+     *
+     * <p>
+     * The condition is either a PATH, which holds when its value is set - a field, a to-one relation, a
+     * relation path, or a {@code record.} / {@code escalation.} field, read exactly as the placeholder
+     * of that path is and checked with the placeholders (a walk, a scope) - or the comparison a
+     * {@code when} guard takes: {@code <Property> ==|!= <literal>} over the record's own property,
+     * typed by it, a seeded relation's row NAME standing for its id. A condition the generator cannot
+     * compile would leave its block out on every message, so each is refused here.
+     *
+     * @param notify the block
+     * @param subject the message prefix identifying the call site
+     * @param aboutEntity the entity the block is about (the row inside a fan-out), or {@code null} when
+     *        it is unknown - the block grammar is still held to, the properties cannot be
+     * @param model the parsed model
+     * @param issues the collected issues
+     */
+    private static void validateNotifyConditions(NotificationIntent notify, String subject, String aboutEntity, IntentModel model,
+            List<String> issues) {
+        EntityIntent about = aboutEntity == null ? null : entityByName(model, aboutEntity);
+        Map<String, EntityIntent> byName = IntentEntities.byName(model);
+        String[][] texts = {{"subject", notify.getSubject()}, {"body", notify.getBody()}, {"html", notify.getHtml()}};
+        for (String[] text : texts) {
+            if (text[1] == null) {
+                continue;
+            }
+            String where = subject + " " + text[0];
+            boolean open = false;
+            java.util.regex.Matcher tag = NOTIFY_BLOCK_TAG.matcher(text[1]);
+            while (tag.find()) {
+                String content = tag.group(2);
+                if ("/".equals(tag.group(1))) {
+                    if (!"if".equals(content)) {
+                        issues.add(where + " closes a block with [" + tag.group() + "] - a block is closed by {/if}");
+                    } else if (!open) {
+                        issues.add(where + " has a {/if} that closes no block");
+                    }
+                    open = false;
+                    continue;
+                }
+                if (!content.startsWith("if") || content.length() < 3 || !Character.isWhitespace(content.charAt(2)) || content.substring(3)
+                                                                                                                              .isBlank()) {
+                    issues.add(where + " has the tag [" + tag.group() + "] - a block is {#if <condition>}...{/if}, its only directive");
+                    continue;
+                }
+                if (open) {
+                    issues.add(where + " opens [" + tag.group() + "] inside another block - blocks do not nest; test the conditions"
+                            + " in separate blocks");
+                }
+                open = true;
+                validateNotifyCondition(content.substring(3)
+                                               .trim(),
+                        where + " block [" + tag.group() + "]", about, byName, model, issues);
+            }
+            if (open) {
+                issues.add(where + " opens a block that is never closed - end it with {/if}");
+            }
+        }
+    }
+
+    /**
+     * One block condition: a set-test path or a {@code when}-guard comparison (see
+     * {@link #validateNotifyConditions}). A path in the {@code record.} or {@code escalation.} scope,
+     * and one that walks more than one relation, is checked with the placeholders that read it.
+     */
+    private static void validateNotifyCondition(String condition, String where, EntityIntent about, Map<String, EntityIntent> byName,
+            IntentModel model, List<String> issues) {
+        CheckSupport.Comparison comparison = CheckSupport.parse(condition);
+        if (comparison != null) {
+            if (about == null) {
+                return;
+            }
+            RelationIntent relation =
+                    CheckSupport.field(about, comparison.property()) == null ? CheckSupport.toOne(about, comparison.property()) : null;
+            String literal = comparison.literal();
+            String term = condition;
+            if (relation != null && !CheckSupport.isNullTest(comparison) && Character.isLetter(literal.charAt(0))) {
+                Map<String, Integer> ids = IntentEntities.seededIds(model.getSeeds(), byName.get(relation.getTo()));
+                Integer id = IntentEntities.seededId(ids, literal);
+                if (id == null) {
+                    issues.add(where + " compares [" + comparison.property() + "] with [" + literal + "], which is not a row of ["
+                            + relation.getTo() + "] seeded in this model" + (ids.isEmpty() ? "" : " - known: " + ids.keySet()));
+                    return;
+                }
+                term = comparison.property() + (comparison.equal() ? " == " : " != ") + id;
+            }
+            validateGuardTerm(about, byName, term, where, issues);
+            return;
+        }
+        if (!NOTIFY_PATH.matcher(condition)
+                        .matches()) {
+            issues.add(where + " tests [" + condition + "] - a condition is a field or relation path, set or not, or"
+                    + " `<Property> ==|!= <literal>`");
+            return;
+        }
+        if (Set.of(NotificationSupport.APP_URL_TOKEN, NotificationSupport.RECORD_URL_TOKEN, NotificationSupport.INBOX_URL_TOKEN,
+                NotificationSupport.SHARE_URL_TOKEN)
+               .contains(condition)) {
+            issues.add(where + " tests the link [" + condition + "], which is always there - a condition tests a value of the record");
+            return;
+        }
+        String[] segments = condition.split("\\.");
+        if (about == null || segments.length > 2 || RECORD_SCOPE.equals(segments[0])
+                || NotificationSupport.ESCALATION_LOCAL.equals(segments[0])) {
+            return;
+        }
+        if (segments.length == 1) {
+            if (CheckSupport.field(about, condition) == null && CheckSupport.toOne(about, condition) == null) {
+                issues.add(where + ": [" + condition + "] is not a field or to-one relation of [" + about.getName() + "]");
+            }
+            return;
+        }
+        ToOneWalk.Result walk = ToOneWalk.walk(about, List.of(segments[0]), byName);
+        if (!walk.resolved()) {
+            issues.add(where + ": [" + segments[0] + "] is not a to-one relation of [" + about.getName() + "]");
+            return;
+        }
+        ToOneWalk.Link link = walk.links()
+                                  .get(0);
+        if (!link.crossModel() && fieldByName(link.target(), segments[1]) == null) {
+            issues.add(where + ": [" + segments[1] + "] is not a field of [" + link.target()
+                                                                                   .getName()
+                    + "]");
         }
     }
 
@@ -4784,7 +4939,7 @@ public final class IntentParser {
         }
         java.util.regex.Matcher matcher = RECORD_PLACEHOLDER.matcher(text);
         while (matcher.find()) {
-            paths.add(matcher.group(1));
+            paths.add(placeholderPath(matcher));
         }
     }
 
