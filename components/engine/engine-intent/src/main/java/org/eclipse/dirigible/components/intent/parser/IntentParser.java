@@ -435,6 +435,9 @@ public final class IntentParser {
         // is collected here - on the raw tree, while the author's spelling still exists - and reported
         // together with the structural issues below.
         List<String> issues = new ArrayList<>();
+        // A mail layout is applied to the texts of the notify blocks that name it, so everything below
+        // sees one ordinary message per block (#9251).
+        MailLayouts.expand(tree, issues);
         UnknownKeyValidator.collect(tree, issues);
         collectEmptyArrivalValues(tree, issues);
         collectBooleanLabelWords(tree, issues);
