@@ -140,6 +140,7 @@
       "remove": "Remove",
       "apply": "Apply",
       "clearSearch": "Clear search",
+      "search": "Search",
       "moreActions": "More actions",
       "general": "General",
       "showing": "{{from}}-{{to}} of {{total}} {{name}}",

@@ -102,7 +102,7 @@
           <div x-h-select>
             <input x-h-select-input id="$el.id" x-model="model.$el.model" />
             <div x-h-select-content>
-              <div x-h-select-search data-filter="contains"></div>
+              <div x-h-select-search :aria-label="T('$projectName:${tprefix}.defaults.search', 'Search')" data-filter="contains"></div>
               <div x-h-select-list>
                 <template x-for="opt in (relationOptions['$el.model'] || [])" :key="opt.value">
                   <div x-h-select-option="opt.label" :data-value="String(opt.value)"></div>

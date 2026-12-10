@@ -266,7 +266,7 @@
   <!-- Load failure (edit) -->
   <div x-show="state === 'load-failure'" x-h-info-page class="p-4">
     <div x-h-info-page-header>
-      <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-error" role="img" aria-label="error"></svg></div>
+      <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-error" role="presentation" aria-hidden="true"></svg></div>
       <div x-h-info-page-title x-text="T('$projectName:${tprefix}.messages.error.loading', 'Could not load')"></div>
       <div x-h-info-page-description x-text="loadFailureMessage"></div>
     </div>
@@ -296,7 +296,7 @@
          header - the separate summary card of #7501 is gone. -->
     <form @submit.prevent="save()" @focusout="validateOnBlur($event)" x-effect="dropStaleServerErrors()" class="vbox gap-4 w-full">
       <div x-show="saveFailureMessage || errors.__summary" x-h-alert data-variant="negative" role="alert">
-        <svg x-h-icon data-icon="circle-error" role="img" aria-label="error"></svg>
+        <svg x-h-icon data-icon="circle-error" role="presentation" aria-hidden="true"></svg>
         <div x-h-alert-title x-text="T('$projectName:${tprefix}.messages.error.saving', 'Could not save')"></div>
         <div x-h-alert-description>
           <span x-show="saveFailureMessage" x-text="saveFailureMessage"></span>
@@ -376,7 +376,7 @@
           <div x-h-select class="flex-1 min-w-0"#if($property.isRequiredProperty != "true") data-clearable="true"#end>
             <input x-h-select-input id="f_${property.name}" x-model="form.${property.name}" :aria-invalid="!!errors.${property.name}" :disabled="isPreview#if($fixed) || isEdit#end" :placeholder="T('$projectName:${tprefix}.messages.inputSelect', 'Select ${label}...', { name: T('$projectName:${tprefix}.t.${property.dataName}', '${label}') })" />
             <div x-h-select-content>
-              <div x-h-select-search data-filter="contains"#if(!($property.widgetLeafOnly && $property.widgetHierarchyProperty)) @input.debounce.300ms="searchPicker('${property.name}', $event.target.value)"#end></div>
+              <div x-h-select-search :aria-label="T('$projectName:${tprefix}.defaults.search', 'Search')" data-filter="contains"#if(!($property.widgetLeafOnly && $property.widgetHierarchyProperty)) @input.debounce.300ms="searchPicker('${property.name}', $event.target.value)"#end></div>
               <div x-h-select-list>
                 <template x-for="opt in #if($property.widgetPickable)visibleOptions(options${property.name}, form.${property.name})#{else}options${property.name}#end" :key="opt.value">
                   <div x-h-select-option="opt.text" :data-value="String(opt.value)"#if($property.widgetPickable) :aria-disabled="opt.disabled ? 'true' : null" :data-description="opt.description || null"#end></div>
@@ -391,7 +391,7 @@
         <div x-h-select#if($property.isRequiredProperty != "true") data-clearable="true"#end>
           <input x-h-select-input id="f_${property.name}" x-model="form.${property.name}" :aria-invalid="!!errors.${property.name}"#if($readonly) disabled#else :disabled="isPreview#if($fixed) || isEdit#end"#end :placeholder="T('$projectName:${tprefix}.messages.inputSelect', 'Select ${label}...', { name: T('$projectName:${tprefix}.t.${property.dataName}', '${label}') })" />
           <div x-h-select-content>
-            <div x-h-select-search data-filter="contains"#if(!($property.widgetLeafOnly && $property.widgetHierarchyProperty)) @input.debounce.300ms="searchPicker('${property.name}', $event.target.value)"#end></div>
+            <div x-h-select-search :aria-label="T('$projectName:${tprefix}.defaults.search', 'Search')" data-filter="contains"#if(!($property.widgetLeafOnly && $property.widgetHierarchyProperty)) @input.debounce.300ms="searchPicker('${property.name}', $event.target.value)"#end></div>
             <div x-h-select-list>
               <template x-for="opt in #if($property.widgetPickable)visibleOptions(options${property.name}, form.${property.name})#{else}options${property.name}#end" :key="opt.value">
                 <div x-h-select-option="opt.text" :data-value="String(opt.value)"#if($property.widgetPickable) :aria-disabled="opt.disabled ? 'true' : null" :data-description="opt.description || null"#end></div>
@@ -410,7 +410,7 @@
           <div x-h-select class="flex-1 min-w-0">
             <input x-h-select-input id="f_${property.name}" x-model="form.${property.name}" :aria-invalid="!!errors.${property.name}" :disabled="isPreview" :placeholder="T('$projectName:${tprefix}.messages.inputSelect', 'Select ${label}...', { name: T('$projectName:${tprefix}.t.${property.dataName}', '${label}') })" />
             <div x-h-select-content>
-              <div x-h-select-search data-filter="contains"#if(!($property.widgetLeafOnly && $property.widgetHierarchyProperty)) @input.debounce.300ms="searchPicker('${property.name}', $event.target.value)"#end></div>
+              <div x-h-select-search :aria-label="T('$projectName:${tprefix}.defaults.search', 'Search')" data-filter="contains"#if(!($property.widgetLeafOnly && $property.widgetHierarchyProperty)) @input.debounce.300ms="searchPicker('${property.name}', $event.target.value)"#end></div>
               <div x-h-select-list>
                 <template x-for="opt in options${property.name}" :key="opt.value">
                   <div x-h-select-option="opt.text" :data-value="String(opt.value)"></div>
@@ -1053,7 +1053,7 @@
                   <div x-h-select :data-clearable="col.required ? null : 'true'">
                     <input x-h-select-input x-model="draft[col.name]" :aria-invalid="draftFieldError === col.name" :placeholder="T('$projectName:${tprefix}.messages.inputSelectAny', 'Select...')" />
                     <div x-h-select-content>
-                      <div x-h-select-search data-filter="contains"></div>
+                      <div x-h-select-search :aria-label="T('$projectName:${tprefix}.defaults.search', 'Search')" data-filter="contains"></div>
                       <div x-h-select-list>
                         <!-- dialogOptionsFor: the Depends-On-filtered set when active, else the full set. -->
                         <template x-for="opt in dialogOptionsFor(col.name)" :key="opt.value">
@@ -1076,7 +1076,7 @@
                 <div x-h-select>
                   <input x-h-select-input x-model="draft[col.name]" :aria-invalid="draftFieldError === col.name" :placeholder="T('$projectName:${tprefix}.messages.inputSelectAny', 'Select...')" />
                   <div x-h-select-content>
-                    <div x-h-select-search data-filter="contains"></div>
+                    <div x-h-select-search :aria-label="T('$projectName:${tprefix}.defaults.search', 'Search')" data-filter="contains"></div>
                     <div x-h-select-list>
                       <template x-for="opt in dialogOptionsFor(col.name)" :key="opt.value">
                         <div x-h-select-option="opt.text" :data-value="String(opt.value)"></div>
