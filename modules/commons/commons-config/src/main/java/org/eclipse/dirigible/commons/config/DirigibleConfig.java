@@ -278,6 +278,14 @@ public enum DirigibleConfig {
     TENANT_RESOLUTION_STRATEGY("DIRIGIBLE_TENANT_RESOLUTION_STRATEGY", "SUBDOMAIN", meta().type(ConfigType.ENUM)),
 
     /**
+     * Whether an anonymous request on a public prefix ({@code /public/pages/}, {@code /public/java/},
+     * {@code /public/web/}) whose host names a subdomain of no provisioned tenant is answered with 404
+     * instead of running in the default tenant. A host that does not match
+     * {@link #TENANT_SUBDOMAIN_REGEX} is the instance's own and keeps serving the default tenant.
+     */
+    TENANT_PUBLIC_HOST_REQUIRED("DIRIGIBLE_TENANT_PUBLIC_HOST_REQUIRED", Boolean.FALSE.toString()),
+
+    /**
      * The id of the application this deployment runs, as it appears in the identity provider group
      * names {@code <tenantId>.<appId>.<role>}. Groups of other applications are ignored. Mandatory when
      * {@link #TENANT_RESOLUTION_STRATEGY} is {@code TOKEN_GROUPS}, and it must not contain a dot.

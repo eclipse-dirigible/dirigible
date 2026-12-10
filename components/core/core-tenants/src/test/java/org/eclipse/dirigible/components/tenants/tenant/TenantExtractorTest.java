@@ -29,6 +29,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
@@ -57,6 +58,7 @@ class TenantExtractorTest {
     void clearConfiguration() {
         Configuration.remove(DirigibleConfig.TENANT_RESOLUTION_STRATEGY.getKey());
         Configuration.remove(DirigibleConfig.MULTI_TENANT_MODE_ENABLED.getKey());
+        Configuration.remove(DirigibleConfig.TENANT_PUBLIC_HOST_REQUIRED.getKey());
         TenantExtractor.TENANT_CACHE.invalidateAll();
         TenantExtractor.TENANT_ID_CACHE.invalidateAll();
     }
@@ -184,6 +186,183 @@ class TenantExtractorTest {
         verify(tenantService, times(2)).findById(TENANT_ID);
     }
 
+    @Test
+    void tokenGroupsStrategyServesAnAnonymousPublicRequestInTheTenantItsHostNames() {
+        useStrategy("TOKEN_GROUPS");
+        stubTenant(TenantStatus.PROVISIONED);
+
+        Optional<Tenant> tenant = newExtractor().determineTenant(anonymousPublicRequest("acme.dirigible.test"));
+
+        assertEquals(TENANT_ID, tenant.orElseThrow()
+                                      .getId());
+    }
+
+    @Test
+    void theForwardedHostNamesTheTenantOfAnAnonymousPublicRequest() {
+        useStrategy("TOKEN_GROUPS");
+        stubTenant(TenantStatus.PROVISIONED);
+        when(tenantService.findBySubdomain("internal")).thenReturn(Optional.empty());
+        HttpServletRequest request = anonymousPublicRequest("internal.dirigible.test");
+        when(request.getHeader("x-forwarded-host")).thenReturn("acme.dirigible.test");
+
+        Optional<Tenant> tenant = newExtractor().determineTenant(request);
+
+        assertEquals(TENANT_ID, tenant.orElseThrow()
+                                      .getId());
+    }
+
+    @Test
+    void everyPublicPrefixTakesItsTenantFromTheHost() {
+        useStrategy("TOKEN_GROUPS");
+        stubTenant(TenantStatus.PROVISIONED);
+        TenantExtractor extractor = newExtractor();
+
+        for (String path : new String[] {"/public/pages/shop/", "/public/java/shop/Api.java", "/public/web/shop/site.css"}) {
+            HttpServletRequest request = anonymousPublicRequest("acme.dirigible.test");
+            when(request.getServletPath()).thenReturn(path);
+
+            assertEquals(TENANT_ID, extractor.determineTenant(request)
+                                             .orElseThrow()
+                                             .getId(),
+                    path);
+        }
+    }
+
+    @Test
+    void anAnonymousRequestOutsideThePublicSitesStaysInTheDefaultTenant() {
+        useStrategy("TOKEN_GROUPS");
+        stubTenant(TenantStatus.PROVISIONED);
+        HttpServletRequest request = anonymousPublicRequest("acme.dirigible.test");
+        when(request.getServletPath()).thenReturn("/services/web/shop/index.html");
+
+        Optional<Tenant> tenant = newExtractor().determineTenant(request);
+
+        assertTrue(tenant.orElseThrow()
+                         .isDefault());
+        verify(tenantService, never()).findBySubdomain(anyString());
+    }
+
+    @Test
+    void aSignedInRequestOnAPublicSiteKeepsTheTenantItSelected() {
+        useStrategy("TOKEN_GROUPS");
+        DirigibleConfig.TENANT_PUBLIC_HOST_REQUIRED.setBooleanValue(true);
+        when(tenantService.findById("beta")).thenReturn(Optional.of(tenant("beta", "beta", TenantStatus.PROVISIONED)));
+        HttpServletRequest request = requestWithSelectedTenant("beta");
+        when(request.getHeader("host")).thenReturn("acme.dirigible.test");
+        when(request.getServletPath()).thenReturn("/public/pages/shop/");
+
+        Optional<Tenant> tenant = newExtractor().determineTenant(request);
+
+        assertEquals("beta", tenant.orElseThrow()
+                                   .getId());
+        verify(tenantService, never()).findBySubdomain(anyString());
+    }
+
+    @Test
+    void aSignedInRequestWithoutASelectionOnAPublicSiteStaysInTheDefaultTenant() {
+        useStrategy("TOKEN_GROUPS");
+        DirigibleConfig.TENANT_PUBLIC_HOST_REQUIRED.setBooleanValue(true);
+        HttpServletRequest request = anonymousPublicRequest("acme.dirigible.test");
+        HttpSession session = mock(HttpSession.class);
+        when(session.getAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY)).thenReturn(new Object());
+        when(request.getSession(false)).thenReturn(session);
+
+        Optional<Tenant> tenant = newExtractor().determineTenant(request);
+
+        assertTrue(tenant.orElseThrow()
+                         .isDefault());
+        verify(tenantService, never()).findBySubdomain(anyString());
+    }
+
+    @Test
+    void aBearerRequestOnAPublicSiteIsNotJudgedByItsHost() {
+        useStrategy("TOKEN_GROUPS");
+        DirigibleConfig.TENANT_PUBLIC_HOST_REQUIRED.setBooleanValue(true);
+        HttpServletRequest request = anonymousPublicRequest("acme.dirigible.test");
+        when(request.getHeader("Authorization")).thenReturn("Bearer some-token");
+
+        Optional<Tenant> tenant = newExtractor().determineTenant(request);
+
+        assertTrue(tenant.orElseThrow()
+                         .isDefault());
+        verify(tenantService, never()).findBySubdomain(anyString());
+    }
+
+    @Test
+    void anUnknownHostFallsBackToTheDefaultTenantUnlessAHostIsRequired() {
+        useStrategy("TOKEN_GROUPS");
+        when(tenantService.findBySubdomain(anyString())).thenReturn(Optional.empty());
+
+        assertTrue(newExtractor().determineTenant(anonymousPublicRequest("acmee.dirigible.test"))
+                                 .orElseThrow()
+                                 .isDefault());
+
+        DirigibleConfig.TENANT_PUBLIC_HOST_REQUIRED.setBooleanValue(true);
+        assertTrue(newExtractor().determineTenant(anonymousPublicRequest("acmee.dirigible.test"))
+                                 .isEmpty(),
+                "a mistyped or stale host must never show the default tenant's site");
+    }
+
+    @Test
+    void aHostOfATenantThatIsNotProvisionedIsRefusedWhenAHostIsRequired() {
+        useStrategy("TOKEN_GROUPS");
+        DirigibleConfig.TENANT_PUBLIC_HOST_REQUIRED.setBooleanValue(true);
+        stubTenant(TenantStatus.SUSPENDED);
+
+        Optional<Tenant> tenant = newExtractor().determineTenant(anonymousPublicRequest("acme.dirigible.test"));
+
+        assertTrue(tenant.isEmpty());
+    }
+
+    @Test
+    void theInstancesOwnHostServesTheDefaultTenantsPublicSite() {
+        useStrategy("TOKEN_GROUPS");
+        DirigibleConfig.TENANT_PUBLIC_HOST_REQUIRED.setBooleanValue(true);
+
+        Optional<Tenant> tenant = newExtractor().determineTenant(anonymousPublicRequest("localhost:8080"));
+
+        assertTrue(tenant.orElseThrow()
+                         .isDefault(),
+                "a host the subdomain pattern does not match is the instance's own");
+        verify(tenantService, never()).findBySubdomain(anyString());
+    }
+
+    @Test
+    void subdomainStrategyServesAPublicRequestOfATenantThatIsNotProvisionedAsBefore() {
+        useStrategy("SUBDOMAIN");
+        stubTenant(TenantStatus.SUSPENDED);
+
+        Optional<Tenant> tenant = newExtractor().determineTenant(anonymousPublicRequest("acme.dirigible.test"));
+
+        assertEquals(TENANT_ID, tenant.orElseThrow()
+                                      .getId());
+        verify(tenantService, never()).findById(anyString());
+    }
+
+    @Test
+    void subdomainStrategyRefusesAPublicRequestOfATenantThatIsNotProvisionedWhenAHostIsRequired() {
+        useStrategy("SUBDOMAIN");
+        DirigibleConfig.TENANT_PUBLIC_HOST_REQUIRED.setBooleanValue(true);
+        stubTenant(TenantStatus.SUSPENDED);
+
+        Optional<Tenant> tenant = newExtractor().determineTenant(anonymousPublicRequest("acme.dirigible.test"));
+
+        assertTrue(tenant.isEmpty());
+    }
+
+    private void stubTenant(TenantStatus status) {
+        org.eclipse.dirigible.components.tenants.domain.Tenant tenant = tenant(TENANT_ID, TENANT_SUBDOMAIN, status);
+        when(tenantService.findBySubdomain(TENANT_SUBDOMAIN)).thenReturn(Optional.of(tenant));
+        when(tenantService.findById(TENANT_ID)).thenReturn(Optional.of(tenant));
+    }
+
+    private static HttpServletRequest anonymousPublicRequest(String host) {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getHeader("host")).thenReturn(host);
+        when(request.getServletPath()).thenReturn("/public/pages/shop/");
+        return request;
+    }
+
     private TenantExtractor newExtractor() {
         return new TenantExtractor(tenantService);
     }
@@ -193,9 +372,13 @@ class TenantExtractorTest {
     }
 
     private static org.eclipse.dirigible.components.tenants.domain.Tenant provisionedTenant() {
-        org.eclipse.dirigible.components.tenants.domain.Tenant tenant = new org.eclipse.dirigible.components.tenants.domain.Tenant("-",
-                "Acme", "The Acme tenant", TENANT_SUBDOMAIN, TenantStatus.PROVISIONED);
-        tenant.setId(TENANT_ID);
+        return tenant(TENANT_ID, TENANT_SUBDOMAIN, TenantStatus.PROVISIONED);
+    }
+
+    private static org.eclipse.dirigible.components.tenants.domain.Tenant tenant(String id, String subdomain, TenantStatus status) {
+        org.eclipse.dirigible.components.tenants.domain.Tenant tenant =
+                new org.eclipse.dirigible.components.tenants.domain.Tenant("-", "Acme", "The Acme tenant", subdomain, status);
+        tenant.setId(id);
         return tenant;
     }
 
