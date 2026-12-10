@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.List;
 
+import org.eclipse.dirigible.sdk.db.RefusedArgumentException;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -89,7 +90,11 @@ class ExportFileTest {
 
         IllegalArgumentException refused =
                 assertThrows(IllegalArgumentException.class, () -> file.record("line", LINE, "BG123456789", null, 1));
-        assertEquals("record 2 [line], field [VatNumber]: [BG123456789] is 11 characters, wider than its 10", refused.getMessage());
+        assertEquals("Record 2 [line]: Field [VatNumber]: [BG123456789] is 11 characters, wider than its 10.", refused.getMessage());
+        // A catalog sentence framing the field's own, both resolved in the reader's language (#9276).
+        assertEquals("application-core:generated.checks.exportRecordRefused", ((RefusedArgumentException) refused).getMessageKey());
+        assertEquals(2, ((RefusedArgumentException) refused).getMessageParams()
+                                                            .get("record"));
     }
 
     @Test
@@ -262,8 +267,8 @@ class ExportFileTest {
         ExportFile file = ExportFile.delimited("UTF-8", "\n", ";", "\"", false);
         IllegalArgumentException refused =
                 assertThrows(IllegalArgumentException.class, () -> file.record("line", new ExportField[] {CYRILLIC_NAME}, "Acme 5"));
-        assertEquals("record 1 [line], field [Name]: [Acme 5] would be written as [5], which changes more than case, punctuation and"
-                + " whitespace", refused.getMessage());
+        assertEquals("Record 1 [line]: Field [Name]: [Acme 5] would be written as [5], which changes more than case, punctuation and"
+                + " whitespace.", refused.getMessage());
     }
 
     @Test
@@ -273,7 +278,7 @@ class ExportFileTest {
         ExportFile file = ExportFile.delimited("UTF-8", "\n", ";", "\"", false);
         IllegalArgumentException refused =
                 assertThrows(IllegalArgumentException.class, () -> file.record("line", new ExportField[] {digits}, "12-34"));
-        assertEquals("record 1 [line], field [Code]: [12-34] carries [-], which the field does not allow", refused.getMessage());
+        assertEquals("Record 1 [line]: Field [Code]: [12-34] carries [-], which the field does not allow.", refused.getMessage());
 
         ExportFile spaced = ExportFile.delimited("UTF-8", "\n", ";", "\"", false);
         spaced.record("line", new ExportField[] {digits.spaceDisallowed()}, "12-34");

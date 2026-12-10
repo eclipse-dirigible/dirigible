@@ -17,6 +17,7 @@ import org.eclipse.dirigible.sdk.db.CheckMessages;
 #end
 import org.eclipse.dirigible.sdk.db.EventMessages;
 import org.eclipse.dirigible.sdk.db.RecordRefusals;
+import org.eclipse.dirigible.sdk.db.RefusedArgumentException;
 import org.eclipse.dirigible.sdk.db.ValidationException;
 import org.eclipse.dirigible.sdk.http.Controller;
 import org.eclipse.dirigible.sdk.http.Post;
@@ -139,9 +140,15 @@ public class ${className}Import {
 #end
         } catch (ValidationException e) {
             return refused(ImportResult.rejected(NAME, fileName, checksum, EventMessages.importRefused(e)));
+        } catch (RefusedArgumentException e) {
+            // A file the format's reader refuses as a whole, in the reader's words (#9276); what the
+            // reader knows beyond them - an XML parser's position - is the log's.
+            LOG.warn("Import {}: [{}] refused by its reader", NAME, fileName, e);
+            return refused(ImportResult.rejected(NAME, fileName, checksum, EventMessages.importRefused(e.toRefusal())));
         } catch (IllegalArgumentException e) {
-            // A file the format's reader refuses as a whole - its reason is the reader's own (#9239).
-            return refused(ImportResult.rejected(NAME, fileName, checksum, EventMessages.importRefused(e.getMessage())));
+            // Anything else a reader refuses has no sentence for a person - the log has its own text.
+            LOG.error("Import {}: [{}] could not be read", NAME, fileName, e);
+            return refused(ImportResult.rejected(NAME, fileName, checksum, EventMessages.importRefused(EventMessages.captureFileUnreadable())));
         }
 #if($hasDuplicateKey)
         if (duplicate != null) {
@@ -223,7 +230,7 @@ public class ${className}Import {
 #foreach($field in $mapFields)
                 row.${field.property} = VALUES.${field.conversion}(${field.rawExpression});
 #end
-            } catch (IllegalArgumentException e) {
+            } catch (RefusedArgumentException e) {
                 ValidationException refusal = EventMessages.importRecordRefused(index + 1, e.getMessage());
                 refusal.initCause(e);
                 throw refusal;

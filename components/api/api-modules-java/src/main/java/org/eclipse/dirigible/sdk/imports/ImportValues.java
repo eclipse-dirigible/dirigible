@@ -121,14 +121,15 @@ public final class ImportValues {
             } else if (Character.isSpaceChar(c) && !decimalSeen) {
                 continue; // a space or a no-break space grouping digits
             } else {
-                throw new IllegalArgumentException("[" + raw + "] is not a number with decimal separator [" + decimalSeparator + "]"
-                        + (groupingSeparator == NO_GROUPING ? " and no grouping separator" : " and grouping [" + groupingSeparator + "]"));
+                throw groupingSeparator == NO_GROUPING ? ImportMessages.notDecimal(raw, decimalSeparator)
+                        : ImportMessages.notDecimalGrouped(raw, decimalSeparator, groupingSeparator);
             }
         }
         try {
             return new BigDecimal(normalized.toString());
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("[" + raw + "] is not a number", e);
+            throw ImportMessages.notNumber(raw)
+                                .causedBy(e);
         }
     }
 
@@ -144,7 +145,8 @@ public final class ImportValues {
         try {
             return value == null ? null : value.intValueExact();
         } catch (ArithmeticException e) {
-            throw new IllegalArgumentException("[" + raw + "] is not a whole number in the integer range", e);
+            throw ImportMessages.notInteger(raw)
+                                .causedBy(e);
         }
     }
 
@@ -160,7 +162,8 @@ public final class ImportValues {
         try {
             return value == null ? null : value.longValueExact();
         } catch (ArithmeticException e) {
-            throw new IllegalArgumentException("[" + raw + "] is not a whole number in the long range", e);
+            throw ImportMessages.notLong(raw)
+                                .causedBy(e);
         }
     }
 
@@ -180,7 +183,7 @@ public final class ImportValues {
                           .toLowerCase(Locale.ROOT)) {
             case "true", "yes", "y", "1" -> Boolean.TRUE;
             case "false", "no", "n", "0" -> Boolean.FALSE;
-            default -> throw new IllegalArgumentException("[" + raw + "] is not a yes/no value");
+            default -> throw ImportMessages.notYesNo(raw);
         };
     }
 
@@ -198,7 +201,8 @@ public final class ImportValues {
         try {
             return LocalDate.parse(raw.strip(), dateFormat);
         } catch (DateTimeParseException e) {
-            throw new IllegalArgumentException("[" + raw + "] is not a date in the format [" + datePattern + "]", e);
+            throw ImportMessages.notDate(raw, datePattern)
+                                .causedBy(e);
         }
     }
 
@@ -216,7 +220,7 @@ public final class ImportValues {
         if (timestampFormat == null) {
             Instant instant = LenientJavaTime.parseInstant(raw.strip());
             if (instant == null) {
-                throw new IllegalArgumentException("[" + raw + "] is not an ISO timestamp");
+                throw ImportMessages.notIsoTimestamp(raw);
             }
             return instant;
         }
@@ -224,7 +228,8 @@ public final class ImportValues {
             return LocalDateTime.parse(raw.strip(), timestampFormat)
                                 .toInstant(ZoneOffset.UTC);
         } catch (DateTimeParseException e) {
-            throw new IllegalArgumentException("[" + raw + "] is not a timestamp in the format [" + timestampPattern + "]", e);
+            throw ImportMessages.notTimestamp(raw, timestampPattern)
+                                .causedBy(e);
         }
     }
 

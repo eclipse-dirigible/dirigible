@@ -271,7 +271,8 @@ class I18nKeyCoverageIT {
         Map<String, String> sdk = new TreeMap<>();
         for (Class<?> refusals : List.of(org.eclipse.dirigible.sdk.db.FieldRefusals.class,
                 org.eclipse.dirigible.sdk.db.DeleteRefusals.class, org.eclipse.dirigible.sdk.db.GenerateRefusals.class,
-                org.eclipse.dirigible.sdk.db.RecordRefusals.class, org.eclipse.dirigible.sdk.db.EventMessages.class)) {
+                org.eclipse.dirigible.sdk.db.RecordRefusals.class, org.eclipse.dirigible.sdk.db.EventMessages.class,
+                org.eclipse.dirigible.sdk.imports.ImportMessages.class, org.eclipse.dirigible.sdk.export.ExportMessages.class)) {
             for (java.lang.reflect.Field key : refusals.getFields()) {
                 String name = key.getName();
                 if (name.endsWith("_KEY")) {
