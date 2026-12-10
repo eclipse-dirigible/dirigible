@@ -87,6 +87,12 @@ public final class EventMessages {
     /** The default text of the reason a transition mailed nobody: the record names no recipient. */
     public static final String NOTIFY_NO_RECIPIENT_TEXT = "no recipient on the record";
 
+    /** The key of the sentence every refused import opens with, before its reason. */
+    public static final String IMPORT_REFUSED_KEY = "importRefused";
+
+    /** The default text of the sentence every refused import opens with, before its reason. */
+    public static final String IMPORT_REFUSED_TEXT = "The file was not imported - nothing was saved. {reason}";
+
     /** The key of the refusal of an imported file without a record. */
     public static final String IMPORT_NO_RECORD_KEY = "importNoRecord";
 
@@ -239,6 +245,29 @@ public final class EventMessages {
      */
     public static String notifyNoRecipient() {
         return CheckMessages.message(key(NOTIFY_NO_RECIPIENT_KEY), NOTIFY_NO_RECIPIENT_TEXT);
+    }
+
+    /**
+     * A refused import as its person reads it: that nothing of the file was saved, then why, so they
+     * can fix the file and upload it again. The reason's own key rides along as {@code reasonKey}.
+     *
+     * @param reason why the file was refused - its message, translation key and parameters
+     * @return the refusal - HTTP 400 or 409 with the key, as the import answers it
+     */
+    public static ValidationException importRefused(ValidationException reason) {
+        return reason.getMessageKey() == null ? importRefused(reason.getMessage())
+                : CheckMessages.refusal(key(IMPORT_REFUSED_KEY), IMPORT_REFUSED_TEXT, "reason", reason.getMessage(), "reasonKey",
+                        reason.getMessageKey());
+    }
+
+    /**
+     * A refused import whose reason is no catalog sentence of its own.
+     *
+     * @param reason why the file was refused, in the reader's language
+     * @return the refusal - HTTP 400 or 409 with the key, as the import answers it
+     */
+    public static ValidationException importRefused(String reason) {
+        return CheckMessages.refusal(key(IMPORT_REFUSED_KEY), IMPORT_REFUSED_TEXT, "reason", reason);
     }
 
     /**

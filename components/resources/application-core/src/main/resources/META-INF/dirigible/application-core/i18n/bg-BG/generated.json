@@ -247,6 +247,7 @@
       "capturePrintedDiffers": "В документа пише {printed}, а в записа е {held}.",
       "notifyNotRendered": "документът не можа да бъде генериран",
       "notifyNoRecipient": "в записа няма получател",
+      "importRefused": "Файлът не беше импортиран - нищо не е запазено. {reason}",
       "importNoRecord": "Файлът не съдържа нито един запис.",
       "importRecordRefused": "Запис {record}: {reason}",
       "importKeyMissing": "Запис {record} няма стойност за „{label}“, част от ключа за дублиране.",

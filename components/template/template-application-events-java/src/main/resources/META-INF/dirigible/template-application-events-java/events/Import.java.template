@@ -51,7 +51,9 @@ import gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository;
  * as a duplicate (409)#end. Every attempt is recorded in the ${table}_IMPORTS ledger. After the rows are
  * committed, every Hook bean is called with them - the place for matching rules; a failing hook is
  * logged and reported as a warning, and does not undo the import. Every refusal and warning is a
- * catalog sentence in the reader's language, carrying its key; a failure's own text goes to the log.
+ * catalog sentence in the reader's language, carrying its key; a failure's own text goes to the log. A
+ * refusal says that nothing was saved, then why - the record, the column, the value - so the person can
+ * fix the file and upload it again.
 #if($hasWhere)
  *
  * Only the records matching the import's where filter are imported; the others are skipped, and the
@@ -136,14 +138,14 @@ public class ${className}Import {
             duplicate = duplicateOf(rows);
 #end
         } catch (ValidationException e) {
-            return refused(ImportResult.rejected(NAME, fileName, checksum, e));
+            return refused(ImportResult.rejected(NAME, fileName, checksum, EventMessages.importRefused(e)));
         } catch (IllegalArgumentException e) {
             // A file the format's reader refuses as a whole - its reason is the reader's own (#9239).
-            return refused(ImportResult.rejected(NAME, fileName, checksum, e.getMessage()));
+            return refused(ImportResult.rejected(NAME, fileName, checksum, EventMessages.importRefused(e.getMessage())));
         }
 #if($hasDuplicateKey)
         if (duplicate != null) {
-            return refused(ImportResult.duplicate(NAME, fileName, checksum, duplicate));
+            return refused(ImportResult.duplicate(NAME, fileName, checksum, EventMessages.importRefused(duplicate)));
         }
 #end
         List<${entity}Entity> saved;
@@ -165,16 +167,16 @@ public class ${className}Import {
             ValidationException concurrent = duplicateOf(rows);
             if (concurrent != null) {
                 LOG.warn("Import {}: [{}] lost a concurrent import on the duplicate key - {}", NAME, fileName, concurrent.getMessage());
-                return refused(ImportResult.duplicate(NAME, fileName, checksum, concurrent));
+                return refused(ImportResult.duplicate(NAME, fileName, checksum, EventMessages.importRefused(concurrent)));
             }
 #end
             if (e instanceof ValidationException refusal) {
                 // A record the repository refuses - a required value left empty - is the file's to fix,
                 // and the refusal is already a catalog sentence.
-                return refused(ImportResult.rejected(NAME, fileName, checksum, refusal));
+                return refused(ImportResult.rejected(NAME, fileName, checksum, EventMessages.importRefused(refusal)));
             }
             LOG.error("Import {}: saving the records of [{}] failed - nothing was saved", NAME, fileName, e);
-            return refused(ImportResult.rejected(NAME, fileName, checksum, EventMessages.importNotSaved()));
+            return refused(ImportResult.rejected(NAME, fileName, checksum, EventMessages.importRefused(EventMessages.importNotSaved())));
         }
         ImportResult result = ImportResult.imported(NAME, fileName, checksum, saved.size(), skipped);
         ImportLedger.record(TABLE, result);

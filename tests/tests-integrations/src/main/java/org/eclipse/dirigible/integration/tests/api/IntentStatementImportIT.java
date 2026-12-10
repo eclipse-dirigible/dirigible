@@ -237,7 +237,8 @@ class IntentStatementImportIT extends IntegrationTest {
                                                  .statusCode(409)
                                                  .body("message", containsString("Statement Id [STMT-2026-03], Line Number [1]")));
 
-        // A refusal is a catalog sentence in the reader's language, carrying its key (#9239).
+        // A refusal is a catalog sentence in the reader's language, carrying its key (#9239): that nothing
+        // was saved, then why, so the person can fix the file and upload it again.
         restAssuredExecutor.execute(() -> given().header("Accept-Language", "bg")
                                                  .body(mt940)
                                                  .contentType("application/octet-stream")
@@ -246,9 +247,11 @@ class IntentStatementImportIT extends IntegrationTest {
                                                  .then()
                                                  .statusCode(409)
                                                  .body("status", equalTo("DUPLICATE"))
-                                                 .body("messageKey", equalTo("application-core:generated.checks.importAlreadyImported"))
-                                                 .body("messageParams.record", equalTo(1))
-                                                 .body("message", startsWith("Запис 1 вече е импортиран: ")));
+                                                 .body("messageKey", equalTo("application-core:generated.checks.importRefused"))
+                                                 .body("messageParams.reasonKey",
+                                                         equalTo("application-core:generated.checks.importAlreadyImported"))
+                                                 .body("message", startsWith(
+                                                         "Файлът не беше импортиран - нищо не е запазено. Запис 1 вече е импортиран: ")));
         restAssuredExecutor.execute(() -> given().header("Accept-Language", "bg")
                                                  .multiPart("note", "no file here")
                                                  .when()

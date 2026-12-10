@@ -247,6 +247,7 @@
       "capturePrintedDiffers": "The document prints {printed}; the record holds {held}.",
       "notifyNotRendered": "the document could not be rendered",
       "notifyNoRecipient": "no recipient on the record",
+      "importRefused": "The file was not imported - nothing was saved. {reason}",
       "importNoRecord": "The file holds no record.",
       "importRecordRefused": "Record {record}: {reason}",
       "importKeyMissing": "Record {record} has no '{label}', part of the duplicate key.",
