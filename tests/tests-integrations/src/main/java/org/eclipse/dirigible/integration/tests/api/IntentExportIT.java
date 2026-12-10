@@ -11,6 +11,7 @@ package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -290,6 +291,26 @@ class IntentExportIT extends IntegrationTest {
         // A required parameter left out is refused before anything runs, and records nothing.
         int recorded = ledgerRuns().size();
         download(EXPORTS + "/VatPurchaseLedgerExport/download", 400);
+        // Both parameter refusals are catalog sentences in the reader's language, carrying their key
+        // (#9239).
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", "bg")
+                                                 .when()
+                                                 .get(EXPORTS + "/VatPurchaseLedgerExport/download")
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("messageKey", equalTo("application-core:generated.checks.exportParameterRequired"))
+                                                 .body("messageParams.parameter", equalTo("fromDate"))
+                                                 .body("message", equalTo("Параметърът [fromDate] е задължителен.")),
+                90);
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", "bg")
+                                                 .when()
+                                                 .get(EXPORTS + "/VatPurchaseLedgerExport/download?fromDate=abc")
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("messageKey", equalTo("application-core:generated.checks.exportParameterInvalid"))
+                                                 .body("message",
+                                                         equalTo("Стойността [abc] на параметъра [fromDate] не може да бъде прочетена.")),
+                90);
         assertEquals(recorded, ledgerRuns().size(), "a refused parameter must not record a run");
 
         // A value wider than its positional field fails the run, which is recorded with the reason.

@@ -13,6 +13,7 @@ import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -234,7 +235,28 @@ class IntentStatementImportIT extends IntegrationTest {
                                                  .post(MT940_UPLOAD + "?fileName=statement-again.mt940")
                                                  .then()
                                                  .statusCode(409)
-                                                 .body("message", containsString("statementId [STMT-2026-03], lineNumber [1]")));
+                                                 .body("message", containsString("Statement Id [STMT-2026-03], Line Number [1]")));
+
+        // A refusal is a catalog sentence in the reader's language, carrying its key (#9239).
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", "bg")
+                                                 .body(mt940)
+                                                 .contentType("application/octet-stream")
+                                                 .when()
+                                                 .post(MT940_UPLOAD + "?fileName=statement-bg.mt940")
+                                                 .then()
+                                                 .statusCode(409)
+                                                 .body("status", equalTo("DUPLICATE"))
+                                                 .body("messageKey", equalTo("application-core:generated.checks.importAlreadyImported"))
+                                                 .body("messageParams.record", equalTo(1))
+                                                 .body("message", startsWith("Запис 1 вече е импортиран: ")));
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", "bg")
+                                                 .multiPart("note", "no file here")
+                                                 .when()
+                                                 .post(MT940_UPLOAD)
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("messageKey", equalTo("application-core:generated.checks.captureNoFile"))
+                                                 .body("message", equalTo("Заявката не съдържа файл.")));
 
         restAssuredExecutor.execute(() -> given().body("not a statement".getBytes(StandardCharsets.UTF_8))
                                                  .contentType("application/octet-stream")
@@ -244,10 +266,9 @@ class IntentStatementImportIT extends IntegrationTest {
                                                  .statusCode(400)
                                                  .body("status", equalTo("REJECTED")));
 
-        assertEquals(
-                List.of("bankCsv IMPORTED 3 bank-statement-bg.csv", "bankCsv DUPLICATE 0 bank-statement-bg.csv",
-                        "swift IMPORTED 3 statement.mt940", "swift DUPLICATE 0 statement-again.mt940", "swift REJECTED 0 junk.txt"),
-                ledger());
+        assertEquals(List.of("bankCsv IMPORTED 3 bank-statement-bg.csv", "bankCsv DUPLICATE 0 bank-statement-bg.csv",
+                "swift IMPORTED 3 statement.mt940", "swift DUPLICATE 0 statement-again.mt940", "swift DUPLICATE 0 statement-bg.mt940",
+                "swift REJECTED 0 junk.txt"), ledger());
     }
 
     /**
@@ -330,7 +351,7 @@ class IntentStatementImportIT extends IntegrationTest {
                                                  .post(CAMT_UPLOAD)
                                                  .then()
                                                  .statusCode(409)
-                                                 .body("message", containsString("transactionNo [1]")));
+                                                 .body("message", containsString("Transaction No [1]")));
     }
 
     /** Releases {@code attempts} uploads of the same file together and collects their status codes. */

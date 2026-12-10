@@ -246,7 +246,16 @@
       "captureCodeDiffers": "Кодът на документа казва {code}; запазена е стойността от кода.",
       "capturePrintedDiffers": "В документа пише {printed}, а в записа е {held}.",
       "notifyNotRendered": "документът не можа да бъде генериран",
-      "notifyNoRecipient": "в записа няма получател"
+      "notifyNoRecipient": "в записа няма получател",
+      "importNoRecord": "Файлът не съдържа нито един запис.",
+      "importRecordRefused": "Запис {record}: {reason}",
+      "importKeyMissing": "Запис {record} няма стойност за „{label}“, част от ключа за дублиране.",
+      "importRecordRepeated": "Запис {record} повтаря {key} на предходен запис от файла.",
+      "importAlreadyImported": "Запис {record} вече е импортиран: {key}.",
+      "importNotSaved": "Записите не можаха да бъдат запазени - нищо не е импортирано.",
+      "importHookFailed": "Стъпка след импорта не успя - импортираните записи остават запазени.",
+      "exportParameterRequired": "Параметърът [{parameter}] е задължителен.",
+      "exportParameterInvalid": "Стойността [{value}] на параметъра [{parameter}] не може да бъде прочетена."
     }
   }
 }

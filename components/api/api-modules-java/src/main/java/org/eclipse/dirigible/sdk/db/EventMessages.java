@@ -11,10 +11,11 @@ package org.eclipse.dirigible.sdk.db;
 
 /**
  * The sentences a generated event handler answers a person with (dirigible #9146) - a document
- * capture's refusals and the notes on its flags, a transition's delivery outcome - each an entry of
- * the platform catalog under {@code generated.checks.<key>}, resolved in the reader's language. A
- * third party's text (a mail server's reason) is never one of them, and an exception's text never
- * reaches them: it goes to the log.
+ * capture's refusals and the notes on its flags, a transition's delivery outcome, a file import's
+ * and an export's refusals (#9239) - each an entry of the platform catalog under
+ * {@code generated.checks.<key>}, resolved in the reader's language. A third party's text (a mail
+ * server's reason) is never one of them, and an exception's text never reaches them: it goes to the
+ * log.
  */
 public final class EventMessages {
 
@@ -85,6 +86,65 @@ public final class EventMessages {
 
     /** The default text of the reason a transition mailed nobody: the record names no recipient. */
     public static final String NOTIFY_NO_RECIPIENT_TEXT = "no recipient on the record";
+
+    /** The key of the refusal of an imported file without a record. */
+    public static final String IMPORT_NO_RECORD_KEY = "importNoRecord";
+
+    /** The default text of the refusal of an imported file without a record. */
+    public static final String IMPORT_NO_RECORD_TEXT = "The file holds no record.";
+
+    /** The key of the refusal of an imported file one of whose records cannot be read. */
+    public static final String IMPORT_RECORD_REFUSED_KEY = "importRecordRefused";
+
+    /** The default text of the refusal of an imported file one of whose records cannot be read. */
+    public static final String IMPORT_RECORD_REFUSED_TEXT = "Record {record}: {reason}";
+
+    /** The key of the refusal of an imported record without a value of the duplicate key. */
+    public static final String IMPORT_KEY_MISSING_KEY = "importKeyMissing";
+
+    /** The default text of the refusal of an imported record without a value of the duplicate key. */
+    public static final String IMPORT_KEY_MISSING_TEXT = "Record {record} has no '{label}', part of the duplicate key.";
+
+    /**
+     * The key of the refusal of an imported record repeating the key of an earlier record of its file.
+     */
+    public static final String IMPORT_RECORD_REPEATED_KEY = "importRecordRepeated";
+
+    /**
+     * The default text of the refusal of an imported record repeating the key of an earlier record of
+     * its file.
+     */
+    public static final String IMPORT_RECORD_REPEATED_TEXT = "Record {record} repeats {key} of an earlier record of the file.";
+
+    /** The key of the refusal of an imported record whose key was already imported. */
+    public static final String IMPORT_ALREADY_IMPORTED_KEY = "importAlreadyImported";
+
+    /** The default text of the refusal of an imported record whose key was already imported. */
+    public static final String IMPORT_ALREADY_IMPORTED_TEXT = "Record {record} was already imported: {key}.";
+
+    /** The key of the refusal of an imported file whose records could not be saved. */
+    public static final String IMPORT_NOT_SAVED_KEY = "importNotSaved";
+
+    /** The default text of the refusal of an imported file whose records could not be saved. */
+    public static final String IMPORT_NOT_SAVED_TEXT = "The records could not be saved - nothing was imported.";
+
+    /** The key of the warning on an import whose post-import step failed. */
+    public static final String IMPORT_HOOK_FAILED_KEY = "importHookFailed";
+
+    /** The default text of the warning on an import whose post-import step failed. */
+    public static final String IMPORT_HOOK_FAILED_TEXT = "A step after the import failed - the imported records stay saved.";
+
+    /** The key of the refusal of an export run without one of its required parameters. */
+    public static final String EXPORT_PARAMETER_REQUIRED_KEY = "exportParameterRequired";
+
+    /** The default text of the refusal of an export run without one of its required parameters. */
+    public static final String EXPORT_PARAMETER_REQUIRED_TEXT = "The parameter [{parameter}] is required.";
+
+    /** The key of the refusal of an export run with a parameter value that cannot be read. */
+    public static final String EXPORT_PARAMETER_INVALID_KEY = "exportParameterInvalid";
+
+    /** The default text of the refusal of an export run with a parameter value that cannot be read. */
+    public static final String EXPORT_PARAMETER_INVALID_TEXT = "The value [{value}] of the parameter [{parameter}] cannot be read.";
 
     private EventMessages() {}
 
@@ -179,6 +239,100 @@ public final class EventMessages {
      */
     public static String notifyNoRecipient() {
         return CheckMessages.message(key(NOTIFY_NO_RECIPIENT_KEY), NOTIFY_NO_RECIPIENT_TEXT);
+    }
+
+    /**
+     * The refusal of an imported file without a record.
+     *
+     * @return the refusal - HTTP 400 with the key
+     */
+    public static ValidationException importNoRecord() {
+        return CheckMessages.refusal(key(IMPORT_NO_RECORD_KEY), IMPORT_NO_RECORD_TEXT);
+    }
+
+    /**
+     * The refusal of an imported file one of whose records cannot be read.
+     *
+     * @param record the record's 1-based position in the file
+     * @param reason why the record cannot be read
+     * @return the refusal - HTTP 400 with the key
+     */
+    public static ValidationException importRecordRefused(int record, String reason) {
+        return CheckMessages.refusal(key(IMPORT_RECORD_REFUSED_KEY), IMPORT_RECORD_REFUSED_TEXT, "record", record, "reason", reason);
+    }
+
+    /**
+     * The refusal of an imported record without a value of the duplicate key.
+     *
+     * @param record the record's 1-based position in the file
+     * @param label the label of the key's field, in the reader's language
+     * @return the refusal - HTTP 400 with the key
+     */
+    public static ValidationException importKeyMissing(int record, String label) {
+        return CheckMessages.refusal(key(IMPORT_KEY_MISSING_KEY), IMPORT_KEY_MISSING_TEXT, "record", record, "label", label);
+    }
+
+    /**
+     * The refusal of an imported record repeating the key of an earlier record of its file.
+     *
+     * @param record the record's 1-based position in the file
+     * @param duplicateKey the key's fields and values, named by their labels in the reader's language
+     * @return the refusal - answered 409 by the import
+     */
+    public static ValidationException importRecordRepeated(int record, String duplicateKey) {
+        return CheckMessages.refusal(key(IMPORT_RECORD_REPEATED_KEY), IMPORT_RECORD_REPEATED_TEXT, "record", record, "key", duplicateKey);
+    }
+
+    /**
+     * The refusal of an imported record whose key was already imported.
+     *
+     * @param record the record's 1-based position in the file
+     * @param duplicateKey the key's fields and values, named by their labels in the reader's language
+     * @return the refusal - answered 409 by the import
+     */
+    public static ValidationException importAlreadyImported(int record, String duplicateKey) {
+        return CheckMessages.refusal(key(IMPORT_ALREADY_IMPORTED_KEY), IMPORT_ALREADY_IMPORTED_TEXT, "record", record, "key", duplicateKey);
+    }
+
+    /**
+     * The refusal of an imported file whose records could not be saved - the failure itself goes to the
+     * log.
+     *
+     * @return the refusal - HTTP 400 with the key
+     */
+    public static ValidationException importNotSaved() {
+        return CheckMessages.refusal(key(IMPORT_NOT_SAVED_KEY), IMPORT_NOT_SAVED_TEXT);
+    }
+
+    /**
+     * The warning on an import whose post-import step failed - the failure itself goes to the log.
+     *
+     * @return the warning in the reader's language
+     */
+    public static String importHookFailed() {
+        return CheckMessages.message(key(IMPORT_HOOK_FAILED_KEY), IMPORT_HOOK_FAILED_TEXT);
+    }
+
+    /**
+     * The refusal of an export run without one of its required parameters.
+     *
+     * @param parameter the parameter's name, as the caller passes it
+     * @return the refusal - HTTP 400 with the key
+     */
+    public static ValidationException exportParameterRequired(String parameter) {
+        return CheckMessages.refusal(key(EXPORT_PARAMETER_REQUIRED_KEY), EXPORT_PARAMETER_REQUIRED_TEXT, "parameter", parameter);
+    }
+
+    /**
+     * The refusal of an export run with a parameter value that cannot be read.
+     *
+     * @param parameter the parameter's name, as the caller passes it
+     * @param value the value as the caller passed it
+     * @return the refusal - HTTP 400 with the key
+     */
+    public static ValidationException exportParameterInvalid(String parameter, Object value) {
+        return CheckMessages.refusal(key(EXPORT_PARAMETER_INVALID_KEY), EXPORT_PARAMETER_INVALID_TEXT, "parameter", parameter, "value",
+                value);
     }
 
     private static String key(String name) {
