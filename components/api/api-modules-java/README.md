@@ -65,6 +65,7 @@ log.info("file size: {}", Files.size("/users/admin/workspace/proj/foo.txt"));
 | `mongodb/client`                     | `sdk.mongodb.Client`                                           | Returns the raw `com.mongodb.client.MongoClient`. |
 | `net/websockets`                     | `sdk.net.Websockets`                                           | The handler is a Java `sdk.net.WebsocketClientHandler` or the registry path of a handler script. |
 | `net/soap`                           | `sdk.net.Soap`                                                 | Implemented directly against `jakarta.xml.soap`. |
+| _(none)_                             | `sdk.pages.PageHandler` + `PageRequest` / `PageResult` / `SitemapContributor` | Java-only: a page rendered on the server with its data and served without a user at `/public/pages/<project><path>`, so a search engine can index it. See "Handler styles" below. |
 | `pdf/pdf`                            | `sdk.pdf.Pdf`                                                  |       |
 | `platform/command`                   | `sdk.platform.Command`                                         |       |
 | `platform/engines`                   | `sdk.platform.Engine`                                          |       |
@@ -155,6 +156,7 @@ This is like implementing `org.quartz.Job` / `jakarta.jms.MessageListener` / `Te
 | Interface | Binding method(s) | Callback(s) |
 |---|---|---|
 | `org.eclipse.dirigible.sdk.job.JobHandler` | `String cron()` | `void run()` |
+| `org.eclipse.dirigible.sdk.pages.PageHandler` | `String path()` | `PageResult render(PageRequest)` |
 | `org.eclipse.dirigible.sdk.messaging.MessageHandler` | `String destination()`, `default ListenerKind kind()` | `void onMessage(String)`, `default void onError(String)` |
 | `org.eclipse.dirigible.sdk.net.WebsocketHandler` | `String endpoint()` | 4 lifecycle methods, all `default` no-op |
 
@@ -182,6 +184,31 @@ public class Orders {
 
 The `dirigiblelabs/sample-java-{job,listener,websocket}-decorator` samples each demonstrate both
 styles end-to-end.
+
+A server-rendered page has the interface style only. A `PageHandler` names the route of a page of its
+project's site and answers each request with a `PageResult` - a `*.ssr.html` page file and the data it
+is filled with on the server, or a 404, a 410 or a redirect - and the page is served without a user at
+`/public/pages/<project><path>`, complete, so a search engine can index it:
+
+```java
+@Component
+public class ProductPage implements PageHandler {
+    private final Catalog catalog;
+    public ProductPage(Catalog catalog) { this.catalog = catalog; }
+
+    public String path() { return "/product/{slug}"; }
+
+    public PageResult render(PageRequest request) {
+        return catalog.findBySlug(request.pathParam("slug"))
+                      .map(product -> PageResult.view("pages/product.ssr.html").with("product", product))
+                      .orElseGet(PageResult::notFound);
+    }
+}
+```
+
+A handler that also implements `SitemapContributor` decides its own entries of the site's
+`sitemap.xml`. The page files, their tags and helpers, and the configuration of a site's public address
+are described in `.claude/docs/pages-engine.md`.
 
 ## Extension points
 

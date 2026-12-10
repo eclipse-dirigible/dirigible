@@ -231,6 +231,10 @@ instantiate client classes.
   (`engine-websockets`) calls `JavaWebsocketRegistry.dispatch(...)` reflectively (keeps that module free
   of an `engine-java` dependency).
 - `HandlerClassConsumer` — `JavaHandler` (see below).
+- `PageClassConsumer` (`engine-pages`, `@Order(350)`) — `PageHandler` → the routes of the project's server-rendered site. It is
+  a class consumer because only `LoadedClass` names the project a handler belongs to, and its `endGeneration()` drops the
+  compiled page files and the expression context, which hold on to the classes of the generation they were built against.
+  See `.claude/docs/pages-engine.md`.
 
 **A `.job` artefact can run a client-Java bean method, and the method receives the parameters the
 artefact declares (#8017).** `"engine": "java"` with `"handler": "<fqn>#<method>"` names a method of a
@@ -370,7 +374,8 @@ Inject, Repository, Beans}`, `http.{Controller, Get, Post, Put, Patch, Delete, B
 QueryParam, Context}`, `db.{Entity, Table, Id, GeneratedValue, GenerationType, Column, Lob, Transient,
 CreatedAt/UpdatedAt/CreatedBy/UpdatedBy}`, `job.{Scheduled, JobHandler}`, `messaging.{Listener,
 ListenerKind, MessageHandler}`, `net.{Websocket, WebsocketHandler, OnOpen, OnMessage, OnError, OnClose}`,
-`extensions.Extensions`, `security.{Roles, User}`, `platform.Documentation`. `engine-java` has
+`extensions.Extensions`, `security.{Roles, User}`, `platform.Documentation`,
+`pages.{PageHandler, PageRequest, PageResult, SitemapContributor, SitemapEntry}`. `engine-java` has
 `api-modules-java` on the compile classpath so client `.java` resolves them. The mirror of the TS
 `@aerokit/sdk` surface is documented in `api-modules-java/README.md`.
 

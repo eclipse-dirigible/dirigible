@@ -97,6 +97,23 @@ class HealthCheckFilterTest {
     }
 
     /**
+     * A page of a server-rendered site is read by search engines: a crawler follows the redirect to the
+     * busy page and would keep it under the site's address, so it is told to come back instead.
+     */
+    @Test
+    void aPageOfAServerRenderedSiteIsNeverRedirectedDuringBoot() throws Exception {
+        givenServletPath("/public/pages/shop/product/blue-shirt");
+        when(request.getHeader("Accept")).thenReturn("text/html,application/xhtml+xml");
+
+        filter.doFilter(request, response, chain);
+
+        verify(chain, never()).doFilter(request, response);
+        verify(response, never()).sendRedirect(anyString());
+        verify(response).setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+        verify(response).setHeader("Retry-After", "5");
+    }
+
+    /**
      * The IDE, authentication, the actuator and the platform's own status surfaces have to answer while
      * the instance boots - that is how an operator finds out what it is waiting for.
      */
