@@ -9,12 +9,11 @@
  */
 package org.eclipse.dirigible.components.engine.web.exposure;
 
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.TreeSet;
+import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.ConcurrentSkipListSet;
 
 import org.eclipse.dirigible.repository.api.IRepository;
 
@@ -23,14 +22,19 @@ import org.eclipse.dirigible.repository.api.IRepository;
  */
 public class ExposeManager {
 
-    /** The Constant EXPOSABLE_PROJECTS. */
-    private static final Map<String, String[]> EXPOSABLE_PROJECTS = Collections.synchronizedMap(new HashMap<String, String[]>());
+    /**
+     * The restricted projects and their exposed paths. Keyed regardless of case: on a case-insensitive
+     * repository folder (Windows, macOS) {@code P1/data/x.csv} reads the file of project {@code p1}, so
+     * it must meet {@code p1}'s restriction too. On a case-sensitive one, two projects differing only
+     * in case share the restriction - the narrower outcome.
+     */
+    private static final Map<String, String[]> EXPOSABLE_PROJECTS = new ConcurrentSkipListMap<>(String.CASE_INSENSITIVE_ORDER);
 
     /**
      * The projects whose {@code web.json} cannot be read. What such a file meant to expose is unknown,
-     * so nothing of the project is.
+     * so nothing of the project is. Regardless of case, as {@link #EXPOSABLE_PROJECTS}.
      */
-    private static final Set<String> UNREADABLE_PROJECTS = ConcurrentHashMap.newKeySet();
+    private static final Set<String> UNREADABLE_PROJECTS = new ConcurrentSkipListSet<>(String.CASE_INSENSITIVE_ORDER);
 
     /**
      * Whether the project name is known.
@@ -149,10 +153,10 @@ public class ExposeManager {
      * @return all the registered projects
      */
     public static Set<String> listRegisteredProjects() {
-        Set<String> registered = new HashSet<String>(UNREADABLE_PROJECTS);
-        synchronized (EXPOSABLE_PROJECTS) {
-            registered.addAll(EXPOSABLE_PROJECTS.keySet());
-        }
+        // regardless of case, as the registrations: removing "p1" from it must remove "P1" too
+        Set<String> registered = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        registered.addAll(UNREADABLE_PROJECTS);
+        registered.addAll(EXPOSABLE_PROJECTS.keySet());
         return registered;
     }
 

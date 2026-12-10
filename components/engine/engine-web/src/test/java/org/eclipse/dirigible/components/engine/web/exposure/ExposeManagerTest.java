@@ -12,6 +12,9 @@ package org.eclipse.dirigible.components.engine.web.exposure;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Locale;
+import java.util.Set;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -60,6 +63,36 @@ class ExposeManagerTest {
         assertFalse(ExposeManager.isPathExposed(PROJECT + "/uix/secret.csv"), "A folder starting with its name is not");
         assertTrue(ExposeManager.isPathExposed(PROJECT + "/docs/readme.md"), "The exposed file is exposed");
         assertFalse(ExposeManager.isPathExposed(PROJECT + "/docs/readme.md.bak"), "A file starting with its name is not");
+    }
+
+    /**
+     * On a case-insensitive repository folder another spelling of the project's name reads the same
+     * files, so it meets the same restriction, and the same refusal.
+     */
+    @Test
+    void anotherSpellingOfTheProjectNameMeetsTheSameRestriction() {
+        ExposeManager.registerExposableProject(PROJECT, new String[] {"ui"});
+
+        String otherSpelling = PROJECT.toUpperCase(Locale.ROOT);
+        assertFalse(ExposeManager.isPathExposed(otherSpelling + "/data/customers.csv"), "A hidden file is hidden in any spelling");
+        assertTrue(ExposeManager.isPathExposed(otherSpelling + "/ui/index.html"), "An exposed file is exposed in any spelling");
+
+        ExposeManager.registerUnreadableProject(PROJECT);
+        assertTrue(ExposeManager.isProjectUnreadable(otherSpelling + "/ui/index.html"), "The refusal holds in any spelling");
+        assertFalse(ExposeManager.isPathExposed(otherSpelling + "/ui/index.html"), "... and nothing of the project is exposed");
+    }
+
+    /**
+     * The registered projects are listed regardless of case, so a caller that removes the projects it
+     * still restricts does not leave another spelling of one of them behind to be unregistered.
+     */
+    @Test
+    void theRegisteredProjectsAreListedRegardlessOfCase() {
+        ExposeManager.registerExposableProject(PROJECT, new String[] {"ui"});
+
+        Set<String> registered = ExposeManager.listRegisteredProjects();
+        assertTrue(registered.remove(PROJECT.toUpperCase(Locale.ROOT)), "Another spelling removes the project");
+        assertTrue(registered.isEmpty(), "... and leaves nothing behind");
     }
 
     /**
