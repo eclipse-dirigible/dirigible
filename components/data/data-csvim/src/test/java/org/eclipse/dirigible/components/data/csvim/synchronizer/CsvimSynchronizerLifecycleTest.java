@@ -14,6 +14,7 @@ import org.eclipse.dirigible.components.base.artefact.ArtefactPhase;
 import org.eclipse.dirigible.components.base.artefact.topology.TopologyWrapper;
 import org.eclipse.dirigible.components.base.synchronizer.SynchronizerCallback;
 import org.eclipse.dirigible.components.data.csvim.domain.Csvim;
+import org.eclipse.dirigible.components.data.csvim.pack.SeedPackImportService;
 import org.eclipse.dirigible.components.data.csvim.processor.CsvimProcessor;
 import org.eclipse.dirigible.components.data.csvim.service.CsvFileService;
 import org.eclipse.dirigible.components.data.csvim.service.CsvimService;
@@ -46,7 +47,7 @@ class CsvimSynchronizerLifecycleTest {
     @BeforeEach
     void setUp() {
         synchronizer = new CsvimSynchronizer(mock(CsvimService.class), mock(DataSourcesManager.class), mock(CsvimProcessor.class),
-                "SystemDB", mock(CsvFileService.class));
+                "SystemDB", mock(CsvFileService.class), mock(SeedPackImportService.class));
         SynchronizerCallback callback = mock(SynchronizerCallback.class);
         doAnswer(invocation -> {
             TopologyWrapper<?> wrapper = invocation.getArgument(1);

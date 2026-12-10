@@ -139,6 +139,10 @@
       "running": "An export of this tenant is still running. Wait for it to finish.",
       "limitReached": "This tenant already keeps as many exports as it may. Delete one to start another.",
       "failed": "This export failed and has no archive. Start a new one."
+    },
+    "seedPacks": {
+      "running": "This pack is being imported. Wait for it to finish.",
+      "imported": "This pack is already imported. Rows a later release adds to it arrive with that release."
     }
   }
 }

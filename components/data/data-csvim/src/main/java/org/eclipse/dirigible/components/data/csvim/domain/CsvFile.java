@@ -129,6 +129,28 @@ public class CsvFile extends Artefact {
     @Expose
     private Boolean upsert = false;
     /**
+     * Whether the file is an optional seed pack (#9275): it is not imported on synchronization unless
+     * the tenant's Owner chose its {@link #pack} - from then on every synchronization imports it for
+     * that tenant like any other seed. Absent from the .csvim this is FALSE: the file is a seed of
+     * every tenant, as before.
+     */
+    @Column(name = "CSV_FILE_OPTIONAL", columnDefinition = "BOOLEAN")
+    @Expose
+    private Boolean optional;
+    /**
+     * The optional seed pack the file belongs to - the unit a tenant chooses. Several files (a table
+     * and its translations) form one pack by naming the same id.
+     */
+    @Column(name = "CSV_FILE_PACK", columnDefinition = "VARCHAR", length = 255)
+    @Expose
+    private String pack;
+    /**
+     * How the pack reads to a tenant's Owner; the pack's id when absent.
+     */
+    @Column(name = "CSV_FILE_LABEL", columnDefinition = "VARCHAR", length = 255)
+    @Expose
+    private String label;
+    /**
      * The csvim.
      */
     @ManyToOne(fetch = FetchType.EAGER, optional = false)
@@ -440,6 +462,60 @@ public class CsvFile extends Artefact {
      */
     public void setUpsert(Boolean upsert) {
         this.upsert = upsert;
+    }
+
+    /**
+     * Whether the file belongs to an optional seed pack.
+     *
+     * @return true for a file of an optional seed pack
+     */
+    public boolean isOptional() {
+        return Boolean.TRUE.equals(optional);
+    }
+
+    /**
+     * Sets whether the file belongs to an optional seed pack.
+     *
+     * @param optional whether it does
+     */
+    public void setOptional(Boolean optional) {
+        this.optional = optional;
+    }
+
+    /**
+     * Gets the optional seed pack the file belongs to.
+     *
+     * @return the pack id, or null
+     */
+    public String getPack() {
+        return pack;
+    }
+
+    /**
+     * Sets the optional seed pack the file belongs to.
+     *
+     * @param pack the pack id
+     */
+    public void setPack(String pack) {
+        this.pack = pack;
+    }
+
+    /**
+     * Gets how the pack reads to a tenant's Owner.
+     *
+     * @return the label, or null
+     */
+    public String getLabel() {
+        return label;
+    }
+
+    /**
+     * Sets how the pack reads to a tenant's Owner.
+     *
+     * @param label the label
+     */
+    public void setLabel(String label) {
+        this.label = label;
     }
 
     @Override

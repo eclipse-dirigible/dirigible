@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.apache.commons.io.FilenameUtils;
@@ -31,6 +32,7 @@ import org.eclipse.dirigible.components.base.synchronizer.SynchronizerCallback;
 import org.eclipse.dirigible.components.base.synchronizer.SynchronizersOrder;
 import org.eclipse.dirigible.components.data.csvim.domain.CsvFile;
 import org.eclipse.dirigible.components.data.csvim.domain.Csvim;
+import org.eclipse.dirigible.components.data.csvim.pack.SeedPackImportService;
 import org.eclipse.dirigible.components.data.csvim.processor.CsvRecordsRefusedException;
 import org.eclipse.dirigible.components.data.csvim.processor.CsvimProcessor;
 import org.eclipse.dirigible.components.data.csvim.service.CsvFileService;
@@ -55,6 +57,9 @@ public class CsvimSynchronizer extends MultitenantBaseSynchronizer<Csvim, Long> 
      * The Constant FILE_EXTENSION_CSVIM.
      */
     public static final String FILE_EXTENSION_CSVIM = ".csvim";
+    /** What an optional seed pack's id may be. */
+    private static final Pattern SEED_PACK_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,99}");
+
     /**
      * The Constant logger.
      */
@@ -74,6 +79,9 @@ public class CsvimSynchronizer extends MultitenantBaseSynchronizer<Csvim, Long> 
     /** The system data source name. */
     private final String systemDataSourceName;
 
+    /** The tenants' choices of optional seed packs. */
+    private final SeedPackImportService seedPacks;
+
     /** The callback. */
     private SynchronizerCallback callback;
 
@@ -84,10 +92,13 @@ public class CsvimSynchronizer extends MultitenantBaseSynchronizer<Csvim, Long> 
      * @param datasourcesManager the datasources manager
      * @param csvimProcessor the csvim processor
      * @param systemDataSourceName the system data source name
+     * @param csvFileService the csv file service
+     * @param seedPacks the tenants' choices of optional seed packs
      */
     @Autowired
     public CsvimSynchronizer(CsvimService csvimService, DataSourcesManager datasourcesManager, CsvimProcessor csvimProcessor,
-            @SystemDataSourceName String systemDataSourceName, CsvFileService csvFileService) {
+            @SystemDataSourceName String systemDataSourceName, CsvFileService csvFileService, SeedPackImportService seedPacks) {
+        this.seedPacks = seedPacks;
         this.csvimService = csvimService;
         this.csvFileService = csvFileService;
         this.datasourcesManager = datasourcesManager;
@@ -196,6 +207,25 @@ public class CsvimSynchronizer extends MultitenantBaseSynchronizer<Csvim, Long> 
             if (csvFile.hasConfiguredLocale() && !csvFile.hasValidLocaleConfigured()) {
                 throw new ParseException("CSV file " + csvFile + " in CSVIM " + csvim + " has invalid locale: " + csvFile.getLocale(), 0);
             }
+            validateSeedPack(csvim, csvFile);
+        }
+    }
+
+    /**
+     * An optional file names the pack a tenant chooses it by, and only an optional file names one: a
+     * pack on a file that is imported anyway would read as a choice that changes nothing.
+     */
+    private static void validateSeedPack(Csvim csvim, CsvFile csvFile) throws ParseException {
+        String pack = csvFile.getPack();
+        if (csvFile.isOptional() && (pack == null || !SEED_PACK_ID.matcher(pack)
+                                                                  .matches())) {
+            throw new ParseException("CSV file " + csvFile.getFile() + " in CSVIM " + csvim.getLocation()
+                    + " is optional and must name its pack: letters, digits, '.', '_' or '-', up to 100 characters - it names [" + pack
+                    + "]", 0);
+        }
+        if (!csvFile.isOptional() && (pack != null || csvFile.getLabel() != null)) {
+            throw new ParseException("CSV file " + csvFile.getFile() + " in CSVIM " + csvim.getLocation()
+                    + " names a pack or a label but is not optional - add \"optional\": true, or remove them", 0);
         }
     }
 
@@ -306,6 +336,12 @@ public class CsvimSynchronizer extends MultitenantBaseSynchronizer<Csvim, Long> 
         }
         List<Exception> errors = new ArrayList<>();
         for (CsvFile csvFile : csvFiles) {
+            if (csvFile.isOptional() && !seedPacks.isChosenByCurrentTenant(csvFile.getPack())) {
+                // an optional seed pack reaches only the tenants that chose it (#9275)
+                logger.debug("Skipping [{}] of [{}]: the tenant has not chosen seed pack [{}]", csvFile.getFile(), csvim.getKey(),
+                        csvFile.getPack());
+                continue;
+            }
             try {
                 IResource resource = CsvimProcessor.getCsvResource(csvFile);
                 if (!resource.exists()) {
