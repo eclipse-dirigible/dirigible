@@ -22,9 +22,10 @@ import org.junit.jupiter.api.Test;
 
 class SitemapWriterTest {
 
-    private static final SiteAddress SHOP = new SiteAddress("shop", "https://shop.example.com", "", true);
+    private static final SiteAddress SHOP = new SiteAddress("shop", "https://shop.example.com", "", true, PageAccess.PUBLIC);
 
-    private static final SiteAddress UNCONFIGURED = new SiteAddress("shop", "http://localhost:8080", "/public/pages/shop", false);
+    private static final SiteAddress UNCONFIGURED =
+            new SiteAddress("shop", "http://localhost:8080", "/public/pages/shop", false, PageAccess.PUBLIC);
 
     @Test
     void aSitemapListsTheAbsoluteAddressOfEachPage() {

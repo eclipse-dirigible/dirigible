@@ -132,7 +132,14 @@ class PageDispatcherTest {
     private PageResponse get(String path, MockHttpServletRequest request) {
         request.setServerName("localhost");
         request.setServerPort(8080);
-        return dispatcher.dispatch(PROJECT, PathContainer.parsePath(path), request);
+        return dispatcher.dispatch(PROJECT, PathContainer.parsePath(path), request, PageAccess.PUBLIC);
+    }
+
+    private PageResponse getSecured(String path) {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/services/pages/" + PROJECT + path);
+        request.setServerName("localhost");
+        request.setServerPort(8080);
+        return dispatcher.dispatch(PROJECT, PathContainer.parsePath(path), request, PageAccess.SECURED);
     }
 
     private void configureAddress() {
@@ -282,7 +289,8 @@ class PageDispatcherTest {
 
     @Test
     void aProjectWithoutPagesIsNotFound() {
-        PageResponse response = dispatcher.dispatch("unknown", PathContainer.parsePath("/"), new MockHttpServletRequest("GET", "/"));
+        PageResponse response =
+                dispatcher.dispatch("unknown", PathContainer.parsePath("/"), new MockHttpServletRequest("GET", "/"), PageAccess.PUBLIC);
 
         assertEquals(404, response.status());
         assertTrue(response.noIndex());
@@ -381,8 +389,9 @@ class PageDispatcherTest {
         assertEquals(503, missing.status());
         assertEquals(5, missing.retryAfterSeconds());
         assertEquals(PageResponse.NEVER_STORED, missing.cacheControl());
-        assertEquals(503, dispatcher.dispatch("unknown", PathContainer.parsePath("/"), new MockHttpServletRequest("GET", "/"))
-                                    .status());
+        assertEquals(503,
+                dispatcher.dispatch("unknown", PathContainer.parsePath("/"), new MockHttpServletRequest("GET", "/"), PageAccess.PUBLIC)
+                          .status());
 
         routes.installing(false);
         assertEquals(404, get("/products").status());
@@ -427,5 +436,55 @@ class PageDispatcherTest {
                       .map(line -> line.substring(line.indexOf("<loc>") + 5, line.indexOf("</loc>")))
                       .sorted()
                       .toList();
+    }
+
+    @Test
+    void aSecuredPageIsRenderedTheSameWayWithLinksAndAssetsThatStaySecured() {
+        configureAddress();
+        files.put("pages/account.ssr.html", "{{ page.canonical }} {{ url('/orders') }} {{ asset('assets/site.css') }}");
+        page("AccountPage", "/account", request -> PageResult.view("pages/account.ssr.html"));
+
+        PageResponse response = getSecured("/account");
+
+        assertEquals(200, response.status());
+        assertEquals("http://localhost:8080/services/pages/shop/account /services/pages/shop/orders /services/web/shop/assets/site.css",
+                response.body(), "the public address of the site does not apply to its secured pages");
+        assertTrue(response.noIndex());
+        assertEquals(PageAccess.PRIVATE_REVALIDATE, response.cacheControl());
+    }
+
+    @Test
+    void aSecuredPageIsNeverKeptByASharedCacheWhateverItsHandlerAsks() {
+        files.put("pages/list.ssr.html", "orders");
+        page("OrdersPage", "/orders", request -> PageResult.view("pages/list.ssr.html")
+                                                           .cacheControl("public, max-age=60"));
+
+        PageResponse response = getSecured("/orders");
+
+        assertEquals("private, max-age=60", response.cacheControl());
+        assertTrue(response.noIndex());
+    }
+
+    @Test
+    void aSecuredRedirectAndNotFoundStayPrivateAndUnderTheSecuredPrefix() {
+        page("MovedPage", "/old", request -> PageResult.permanentRedirect("/new"));
+
+        PageResponse moved = getSecured("/old");
+        assertEquals(301, moved.status());
+        assertEquals("/services/pages/shop/new", moved.location());
+
+        PageResponse missing = getSecured("/nowhere");
+        assertEquals(404, missing.status());
+        assertTrue(missing.noIndex());
+        assertEquals(PageAccess.PRIVATE_REVALIDATE, missing.cacheControl());
+    }
+
+    @Test
+    void aSecuredSiteHasNoSitemapAndNoRobotsFile() {
+        configureAddress();
+        page("HomePage", "/", request -> PageResult.notFound());
+
+        assertEquals(404, getSecured("/sitemap.xml").status());
+        assertEquals(404, getSecured("/robots.txt").status());
     }
 }
