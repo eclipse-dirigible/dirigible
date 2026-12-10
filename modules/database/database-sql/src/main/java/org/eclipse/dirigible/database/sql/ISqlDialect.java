@@ -206,6 +206,20 @@ public interface ISqlDialect<SELECT extends SelectBuilder, INSERT extends Insert
     String dropNotNull(String table, String column);
 
     /**
+     * The statement that changes a column's data type in place, keeping its values, nullability,
+     * default and identity (with its counter). The table alter path issues it only to widen a column -
+     * a longer integer, a longer {@code VARCHAR}, a {@code DECIMAL} with more digits - never to narrow
+     * one.
+     *
+     * @param table the (unquoted) table name
+     * @param column the (unquoted) column name
+     * @param type the new type as this dialect renders it, with its length or precision and scale
+     * @return the statement, or {@code null} when this database cannot change the type without
+     *         restating the column's whole definition
+     */
+    String alterColumnType(String table, String column, String type);
+
+    /**
      * Check existence of a user (or role - the two are the same object on most databases).
      *
      * @param connection the current connection

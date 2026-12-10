@@ -14,7 +14,7 @@ import static org.junit.Assert.assertEquals;
 import org.junit.Test;
 
 /**
- * The column statements of the table alter path (#7635) in their SQL standard form.
+ * The column statements of the table alter path (#7635, #9274) in their SQL standard form.
  */
 public class ColumnChangeStatementTest {
 
@@ -29,6 +29,11 @@ public class ColumnChangeStatementTest {
     @Test
     public void dropNotNull() {
         assertEquals("ALTER TABLE \"T_INVOICE\" ALTER COLUMN \"NOTE\" DROP NOT NULL", dialect.dropNotNull("T_INVOICE", "NOTE"));
+    }
+
+    @Test
+    public void alterColumnTypeChangesTheTypeAlone() {
+        assertEquals("ALTER TABLE \"T_CITY\" ALTER COLUMN \"ID\" SET DATA TYPE BIGINT", dialect.alterColumnType("T_CITY", "ID", "BIGINT"));
     }
 
     @Test

@@ -228,4 +228,17 @@ public class MongoDBSqlDialect extends
     public String dropNotNull(String table, String column) {
         return null;
     }
+
+    /**
+     * A collection has no column types.
+     *
+     * @param table the table
+     * @param column the column
+     * @param type the new type
+     * @return {@code null}
+     */
+    @Override
+    public String alterColumnType(String table, String column, String type) {
+        return null;
+    }
 }
