@@ -81,6 +81,7 @@ public class SecurityFilter implements Filter {
         SECURED_PREFIXES.add("/services/java");
         SECURED_PREFIXES.add("/services/public");
         SECURED_PREFIXES.add("/services/web");
+        SECURED_PREFIXES.add("/services/pages");
         SECURED_PREFIXES.add("/services/wiki");
         SECURED_PREFIXES.add("/services/command");
         SECURED_PREFIXES.add("/public/java");

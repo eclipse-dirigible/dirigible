@@ -1,0 +1,12 @@
+{
+    "constraints": [
+        {
+            "path": "/secured-pages-it/admin/**",
+            "method": "GET",
+            "scope": "HTTP",
+            "roles": [
+                "SecuredPagesItAuditor"
+            ]
+        }
+    ]
+}

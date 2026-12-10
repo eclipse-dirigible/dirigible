@@ -43,7 +43,7 @@ class SiteAddressesTest {
     void aSiteAtTheRootOfItsDomainWritesItsLinksFromTheRoot() {
         Configuration.set(DirigibleConfig.PAGES_SITES.getKey(), "shop=https://shop.example.com/");
 
-        SiteAddress address = addresses.of("shop", request("http", "internal", 8080));
+        SiteAddress address = addresses.of("shop", request("http", "internal", 8080), PageAccess.PUBLIC);
 
         assertTrue(address.configured());
         assertEquals("/", address.page("/"));
@@ -56,7 +56,7 @@ class SiteAddressesTest {
     void aSiteUnderAPathOfItsDomainWritesItsLinksUnderThatPath() {
         Configuration.set(DirigibleConfig.PAGES_SITES.getKey(), "shop=https://example.com:8443/store//");
 
-        SiteAddress address = addresses.of("shop", request("http", "internal", 8080));
+        SiteAddress address = addresses.of("shop", request("http", "internal", 8080), PageAccess.PUBLIC);
 
         assertEquals("/store/", address.page("/"));
         assertEquals("/store/products", address.page("/products"));
@@ -67,36 +67,36 @@ class SiteAddressesTest {
     void eachProjectHasItsOwnAddress() {
         Configuration.set(DirigibleConfig.PAGES_SITES.getKey(), "shop=https://shop.example.com, blog = https://blog.example.com");
 
-        assertEquals("https://shop.example.com", addresses.of("shop", request("http", "internal", 80))
+        assertEquals("https://shop.example.com", addresses.of("shop", request("http", "internal", 80), PageAccess.PUBLIC)
                                                           .origin());
-        assertEquals("https://blog.example.com", addresses.of("blog", request("http", "internal", 80))
+        assertEquals("https://blog.example.com", addresses.of("blog", request("http", "internal", 80), PageAccess.PUBLIC)
                                                           .origin());
-        assertFalse(addresses.of("docs", request("http", "internal", 80))
+        assertFalse(addresses.of("docs", request("http", "internal", 80), PageAccess.PUBLIC)
                              .configured());
     }
 
     @Test
     void aSiteWithoutAnAddressIsServedUnderThePlatformPrefixAtTheOriginOfTheRequest() {
-        SiteAddress address = addresses.of("shop", request("http", "localhost", 8080));
+        SiteAddress address = addresses.of("shop", request("http", "localhost", 8080), PageAccess.PUBLIC);
 
         assertFalse(address.configured());
         assertEquals("/public/pages/shop/", address.page("/"));
         assertEquals("/public/pages/shop/products", address.page("/products"));
         assertEquals("http://localhost:8080/public/pages/shop/products", address.address("/products"));
-        assertEquals("https://shop.example.com", addresses.of("shop", request("https", "shop.example.com", 443))
+        assertEquals("https://shop.example.com", addresses.of("shop", request("https", "shop.example.com", 443), PageAccess.PUBLIC)
                                                           .origin());
-        assertEquals("http://shop.example.com", addresses.of("shop", request("http", "shop.example.com", 80))
+        assertEquals("http://shop.example.com", addresses.of("shop", request("http", "shop.example.com", 80), PageAccess.PUBLIC)
                                                          .origin());
     }
 
     @Test
     void aSiteWithoutAnAddressPrefersTheConfiguredOriginOfTheApplication() {
         Configuration.set(DirigibleConfig.HOST.getKey(), "https://host.example.com");
-        assertEquals("https://host.example.com", addresses.of("shop", request("http", "localhost", 8080))
+        assertEquals("https://host.example.com", addresses.of("shop", request("http", "localhost", 8080), PageAccess.PUBLIC)
                                                           .origin());
 
         Configuration.set(DirigibleConfig.APP_BASE_URL.getKey(), "https://app.example.com/");
-        assertEquals("https://app.example.com", addresses.of("shop", request("http", "localhost", 8080))
+        assertEquals("https://app.example.com", addresses.of("shop", request("http", "localhost", 8080), PageAccess.PUBLIC)
                                                          .origin());
     }
 
@@ -104,17 +104,17 @@ class SiteAddressesTest {
     void anAddressThatIsNoHttpAddressLeavesTheSiteWithoutOne() {
         Configuration.set(DirigibleConfig.PAGES_SITES.getKey(), "shop=shop.example.com,blog=ftp://blog.example.com,docs=http://bad host/");
 
-        assertFalse(addresses.of("shop", request("http", "localhost", 8080))
+        assertFalse(addresses.of("shop", request("http", "localhost", 8080), PageAccess.PUBLIC)
                              .configured());
-        assertFalse(addresses.of("blog", request("http", "localhost", 8080))
+        assertFalse(addresses.of("blog", request("http", "localhost", 8080), PageAccess.PUBLIC)
                              .configured());
-        assertFalse(addresses.of("docs", request("http", "localhost", 8080))
+        assertFalse(addresses.of("docs", request("http", "localhost", 8080), PageAccess.PUBLIC)
                              .configured());
     }
 
     @Test
     void theStaticFilesOfAProjectAreLinkedWhereTheWebEngineServesThem() {
-        SiteAddress address = addresses.of("shop", request("http", "localhost", 8080));
+        SiteAddress address = addresses.of("shop", request("http", "localhost", 8080), PageAccess.PUBLIC);
 
         assertEquals("/public/web/shop/assets/css/site.css", address.asset("assets/css/site.css"));
         assertEquals("/public/web/shop/assets/css/site.css", address.asset("/assets/css/site.css"));
@@ -123,10 +123,22 @@ class SiteAddressesTest {
     @Test
     void aLinkIsMadeAbsoluteWithTheOriginOfTheSite() {
         Configuration.set(DirigibleConfig.PAGES_SITES.getKey(), "shop=https://shop.example.com");
-        SiteAddress address = addresses.of("shop", request("http", "internal", 8080));
+        SiteAddress address = addresses.of("shop", request("http", "internal", 8080), PageAccess.PUBLIC);
 
         assertEquals("https://shop.example.com/public/web/shop/assets/og.png", address.absolute("/public/web/shop/assets/og.png"));
         assertEquals("https://cdn.example.com/og.png", address.absolute("https://cdn.example.com/og.png"));
         assertThrows(IllegalArgumentException.class, () -> address.absolute("assets/og.png"));
+    }
+
+    @Test
+    void aSecuredSiteIsAlwaysReachedUnderTheSecuredPrefix() {
+        Configuration.set(DirigibleConfig.PAGES_SITES.getKey(), "shop=https://shop.example.com/");
+
+        SiteAddress address = addresses.of("shop", request("http", "localhost", 8080), PageAccess.SECURED);
+
+        assertFalse(address.configured());
+        assertEquals("/services/pages/shop/account", address.page("/account"));
+        assertEquals("/services/web/shop/assets/site.css", address.asset("assets/site.css"));
+        assertEquals("http://localhost:8080/services/pages/shop/account", address.address("/account"));
     }
 }

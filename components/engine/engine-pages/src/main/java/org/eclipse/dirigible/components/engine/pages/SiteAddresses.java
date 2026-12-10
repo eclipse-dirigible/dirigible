@@ -37,14 +37,15 @@ import jakarta.servlet.http.HttpServletRequest;
  * indexed, so the address of a development or staging instance never reaches a search result.
  *
  * <p>
+ * A site reached under the secured prefix has no public address: it is always served there, with
+ * links and assets that stay under that prefix.
+ *
+ * <p>
  * The forwarding headers of a proxy are not read here. The servlet container honours them when the
  * operator configures it to, and the configured address makes them unnecessary.
  */
 @Component
 class SiteAddresses {
-
-    /** What stands before the path of a page of a site without an address of its own. */
-    static final String PAGES_PREFIX = "/public/pages/";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SiteAddresses.class);
 
@@ -56,9 +57,13 @@ class SiteAddresses {
      *
      * @param project the project
      * @param request the request being served, the last resort for the site's origin
+     * @param access who the request is served to
      * @return the address
      */
-    SiteAddress of(String project, HttpServletRequest request) {
+    SiteAddress of(String project, HttpServletRequest request, PageAccess access) {
+        if (access == PageAccess.SECURED) {
+            return new SiteAddress(project, originOf(request), PageAccess.SECURED.pagesPrefix() + project, false, PageAccess.SECURED);
+        }
         for (String entry : DirigibleConfig.PAGES_SITES.getListValue()) {
             int separator = entry.indexOf('=');
             if (separator > 0 && project.equals(entry.substring(0, separator)
@@ -70,7 +75,7 @@ class SiteAddresses {
                 }
             }
         }
-        return new SiteAddress(project, originOf(request), PAGES_PREFIX + project, false);
+        return new SiteAddress(project, originOf(request), PageAccess.PUBLIC.pagesPrefix() + project, false, PageAccess.PUBLIC);
     }
 
     private Optional<SiteAddress> parse(String project, String value) {
@@ -81,7 +86,7 @@ class SiteAddresses {
                          .toLowerCase(Locale.ROOT);
             if (uri.getRawAuthority() != null && ("http".equals(scheme) || "https".equals(scheme))) {
                 return Optional.of(new SiteAddress(project, scheme + "://" + uri.getRawAuthority(),
-                        withoutTrailingSlashes(uri.getRawPath() == null ? "" : uri.getRawPath()), true));
+                        withoutTrailingSlashes(uri.getRawPath() == null ? "" : uri.getRawPath()), true, PageAccess.PUBLIC));
             }
         } catch (URISyntaxException e) {
             LOGGER.debug("The address configured for the site of [{}] cannot be read", LogSanitizer.sanitize(project), e);

@@ -50,12 +50,12 @@ class PagesEndpointTest {
     }
 
     private void answer(PageResponse response) {
-        when(dispatcher.dispatch(eq("shop"), any(PathContainer.class), any())).thenReturn(response);
+        when(dispatcher.dispatch(eq("shop"), any(PathContainer.class), any(), eq(PageAccess.PUBLIC))).thenReturn(response);
     }
 
     private String dispatchedPath() {
         ArgumentCaptor<PathContainer> path = ArgumentCaptor.forClass(PathContainer.class);
-        verify(dispatcher).dispatch(eq("shop"), path.capture(), any());
+        verify(dispatcher).dispatch(eq("shop"), path.capture(), any(), eq(PageAccess.PUBLIC));
         return path.getValue()
                    .value();
     }
@@ -228,7 +228,7 @@ class PagesEndpointTest {
         mvc.perform(get(URI.create("/public/pages/shop/product/50%25%20off")));
 
         ArgumentCaptor<PathContainer> path = ArgumentCaptor.forClass(PathContainer.class);
-        verify(dispatcher).dispatch(eq("shop"), path.capture(), any());
+        verify(dispatcher).dispatch(eq("shop"), path.capture(), any(), eq(PageAccess.PUBLIC));
         assertEquals("/product/50%25%20off", path.getValue()
                                                  .value());
         assertEquals("50% off", ((PathContainer.PathSegment) path.getValue()
@@ -240,5 +240,21 @@ class PagesEndpointTest {
     void onlyReadingIsAnswered() throws Exception {
         mvc.perform(post("/public/pages/shop/products"))
            .andExpect(status().isMethodNotAllowed());
+    }
+
+    @Test
+    void aSecuredPageIsDispatchedAsSecuredWithItsSitePath() throws Exception {
+        when(dispatcher.dispatch(eq("shop"), any(PathContainer.class), any(), eq(PageAccess.SECURED))).thenReturn(
+                PageResponse.page(200, PAGE, "bg-BG", "private, no-cache", true));
+
+        mvc.perform(get("/services/pages/shop/account/orders"))
+           .andExpect(status().isOk())
+           .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "private, no-cache"))
+           .andExpect(header().string("X-Robots-Tag", "noindex"));
+
+        ArgumentCaptor<PathContainer> path = ArgumentCaptor.forClass(PathContainer.class);
+        verify(dispatcher).dispatch(eq("shop"), path.capture(), any(), eq(PageAccess.SECURED));
+        assertEquals("/account/orders", path.getValue()
+                                            .value());
     }
 }
