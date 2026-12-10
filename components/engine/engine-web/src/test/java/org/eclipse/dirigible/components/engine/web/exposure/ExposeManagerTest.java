@@ -91,8 +91,10 @@ class ExposeManagerTest {
         ExposeManager.registerExposableProject(PROJECT, new String[] {"ui"});
 
         Set<String> registered = ExposeManager.listRegisteredProjects();
+        // other test classes of the same JVM may leave their own projects registered: look at the probe
+        // only
         assertTrue(registered.remove(PROJECT.toUpperCase(Locale.ROOT)), "Another spelling removes the project");
-        assertTrue(registered.isEmpty(), "... and leaves nothing behind");
+        assertFalse(registered.contains(PROJECT), "... and leaves no spelling of it behind");
     }
 
     /**
