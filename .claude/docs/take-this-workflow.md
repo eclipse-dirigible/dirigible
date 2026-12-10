@@ -14,6 +14,8 @@ Then say what blocks, what you did instead, and where the branch is.
 
 ```
 1. read the issue          gh issue view NNNN --repo eclipse-dirigible/dirigible
+1a. name inherited limits  tell the user, before building, every limit the issue or the code it extends
+                           imposes, each with the issue/PR that set it (see "Inherited scope is named")
 2. worktree off origin     git fetch origin && git worktree add ../wt-NNNN -b issue-NNNN-<slug> origin/master
 3. isolate .m2 (if shared) see "Maven repository isolation"
 4. implement + test        module unit suite green, the relevant ITs green (see "Verification bar")
@@ -23,9 +25,20 @@ Then say what blocks, what you did instead, and where the branch is.
 8. PR                      gh pr create --fill-first --body "... Fixes #NNNN ..."
 8a. docs (DSL change)      a change to the intent DSL also opens the spec PROPOSAL PR, the site PR and the
                            dirigible.io PR (see "A DSL change carries its three doc PRs"); the platform PR body links them
-9. report                  the PR URL, the doc PR URLs, what was verified, what was not
+9. report                  the PR URL, the doc PR URLs, what was verified, what was not, the inherited limits
 10. clean up               after the PR merges: git worktree remove, delete the .m2 clone
 ```
+
+### Inherited scope is named, never assumed in silence
+
+A limit set by an earlier issue or PR is not a design decision of the session that builds on it. When
+the work extends a feature whose scope someone else fixed (served only under `/public/...`, one tenant,
+one database, one resolution strategy), say so to the user before building on it: what the limit is,
+which issue or PR set it, and what it rules out. Ask when it shapes the result. Repeat it in the report
+and in the PR body as a "Scope inherited from #NNNN" line. Never describe such a limit as "on purpose"
+or "by design" without naming whose decision it was. #9265 built public-host tenant resolution on the
+pages engine's public-only scope from #9261 without saying so, which hid that signed-in pages were not
+served at all (fixed by #9270).
 
 ### Worktree, not branch switch
 
