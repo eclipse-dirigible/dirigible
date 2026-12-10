@@ -1,0 +1,124 @@
+/*
+ * Copyright (c) 2010-2026 Eclipse Dirigible contributors
+ *
+ * All rights reserved. This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v2.0 which accompanies this distribution, and is available at
+ * http://www.eclipse.org/legal/epl-v20.html
+ *
+ * SPDX-FileCopyrightText: Eclipse Dirigible contributors SPDX-License-Identifier: EPL-2.0
+ */
+package org.eclipse.dirigible.components.data.structures.synchronizer.table;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+
+import org.eclipse.dirigible.components.base.readiness.PlatformReadiness;
+import org.eclipse.dirigible.components.data.structures.domain.Table;
+import org.eclipse.dirigible.components.data.structures.domain.TableColumn;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+/**
+ * The floor of an identity column's generated values (dirigible #9275), against a real H2 instance:
+ * a create starts the identity there, and an alter brings a live table's identity to the floor its
+ * definition declares.
+ */
+class IdentityFloorsTest {
+
+    private static final long FLOOR = 1_000_000_000_000L;
+
+    @AfterEach
+    void resetState() {
+        PlatformReadiness.getInstance()
+                         .reset();
+    }
+
+    @Test
+    void aCreatedTableGeneratesItsFirstKeyAtTheFloor() throws SQLException {
+        try (Connection connection = connect("floor_create")) {
+            TableCreateProcessor.execute(connection, cities(FLOOR));
+
+            assertEquals(FLOOR, IdentityFloors.liveStart(connection, null, "T_CITY", "ID"));
+            assertEquals(FLOOR, insert(connection, "Sofia"));
+            assertEquals(FLOOR + 1, insert(connection, "Plovdiv"));
+        }
+    }
+
+    @Test
+    void aTableWithoutAFloorStartsAtOne() throws SQLException {
+        try (Connection connection = connect("floor_none")) {
+            TableCreateProcessor.execute(connection, cities(null));
+
+            assertEquals(1L, IdentityFloors.liveStart(connection, null, "T_CITY", "ID"));
+            assertEquals(1L, insert(connection, "Sofia"));
+        }
+    }
+
+    @Test
+    void aFloorOnAColumnThatIsNoIdentityIsRefused() {
+        Table table = new Table("T_CITY");
+        table.setSchema(null);
+        TableColumn code = new TableColumn("CODE", "BIGINT", null, false, true, null, "0", "0", false, false, table);
+        code.setIdentityStart(FLOOR);
+
+        assertThrows(IllegalArgumentException.class, () -> {
+            try (Connection connection = connect("floor_refused")) {
+                TableCreateProcessor.execute(connection, table);
+            }
+        });
+    }
+
+    /**
+     * A floor added to a table that already exists and holds seeded rows: the alter moves the start and
+     * the counter, so the next create gets the floor - and a second alter, with nothing to change,
+     * leaves the counter where the rows put it.
+     */
+    @Test
+    void anAlterBringsAnExistingIdentityToTheFloor() throws SQLException {
+        try (Connection connection = connect("floor_alter")) {
+            TableCreateProcessor.execute(connection, cities(null));
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("INSERT INTO \"T_CITY\" (\"ID\", \"NAME\") VALUES (68134, 'Sofia'), (56784, 'Plovdiv')");
+            }
+
+            TableAlterProcessor.execute(connection, cities(FLOOR));
+
+            assertEquals(FLOOR, IdentityFloors.liveStart(connection, null, "T_CITY", "ID"));
+            assertEquals(FLOOR, insert(connection, "Varna"));
+
+            TableAlterProcessor.execute(connection, cities(FLOOR));
+
+            assertEquals(FLOOR + 1, insert(connection, "Burgas"));
+        }
+    }
+
+    private static Table cities(Long floor) {
+        Table table = new Table("T_CITY");
+        table.setSchema(null);
+        TableColumn id = new TableColumn("ID", "BIGINT", null, false, true, null, "0", "0", false, true, table);
+        id.setIdentityStart(floor);
+        new TableColumn("NAME", "VARCHAR", "40", true, false, null, "0", "0", false, table);
+        return table;
+    }
+
+    private static long insert(Connection connection, String name) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("INSERT INTO \"T_CITY\" (\"NAME\") VALUES ('" + name + "')", Statement.RETURN_GENERATED_KEYS);
+            try (ResultSet keys = statement.getGeneratedKeys()) {
+                assertTrue(keys.next(), "no generated key");
+                return keys.getLong(1);
+            }
+        }
+    }
+
+    private static Connection connect(String database) throws SQLException {
+        return DriverManager.getConnection("jdbc:h2:mem:" + database, "sa", "");
+    }
+}

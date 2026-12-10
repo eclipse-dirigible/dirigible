@@ -461,6 +461,7 @@ public final class IntentParser {
         collectEmptyArrivalValues(tree, issues);
         collectBooleanLabelWords(tree, issues);
         List<RelationInitFlag> initFlags = liftRelationInitFlags(tree, issues);
+        List<GeneratedFloor> generatedFloors = liftGeneratedFloors(tree, issues);
         // Statuses may be referenced by their seeded NAME; resolve them to ids on the raw tree so the
         // typed mapping, every validator and every generator keep seeing the integers they always saw.
         StatusSymbolResolver.resolve(tree);
@@ -483,6 +484,7 @@ public final class IntentParser {
         restoreSetMaps(tree, model);
         MembersValidator.restore(tree, model);
         restoreRelationInitFlags(initFlags, model);
+        restoreGeneratedFloors(generatedFloors, model);
         validate(model, issues);
         return model;
     }
@@ -527,6 +529,65 @@ public final class IntentParser {
             }
         }
         return flags;
+    }
+
+    /** A primary key's {@code generated: { from: N }} (#9275), by its position in the raw tree. */
+    private record GeneratedFloor(int entity, int field, long from) {
+    }
+
+    /**
+     * A field's {@code generated:} is {@code true}, or - its object form (#9275) - the floor the
+     * generated values start from: {@code generated: { from: 1000000000000 }}. The typed
+     * {@code generated} is a boolean, so the mapping is replaced by {@code true} on the raw tree before
+     * the typed mapping and its floor restored onto the typed field afterwards by
+     * {@link #restoreGeneratedFloors}. The unknown-key walk has already held the mapping to its one
+     * key; where the floor may be declared (a generated integer primary key) is the validator's.
+     *
+     * @param tree the SnakeYAML-loaded raw tree
+     * @param issues the collecting issue list
+     * @return the lifted floors, by entity and field position
+     */
+    @SuppressWarnings("unchecked")
+    private static List<GeneratedFloor> liftGeneratedFloors(Object tree, List<String> issues) {
+        List<GeneratedFloor> floors = new ArrayList<>();
+        if (!(tree instanceof Map<?, ?> root) || !(root.get("entities") instanceof List<?> entities)) {
+            return floors;
+        }
+        for (int e = 0; e < entities.size(); e++) {
+            if (!(entities.get(e) instanceof Map<?, ?> entity) || !(entity.get("fields") instanceof List<?> fields)) {
+                continue;
+            }
+            for (int f = 0; f < fields.size(); f++) {
+                if (!(fields.get(f) instanceof Map<?, ?> field) || !(field.get("generated") instanceof Map<?, ?> generated)) {
+                    continue;
+                }
+                ((Map<Object, Object>) field).put("generated", Boolean.TRUE);
+                Object from = generated.get("from");
+                if ((from instanceof Integer || from instanceof Long) && ((Number) from).longValue() > 0) {
+                    floors.add(new GeneratedFloor(e, f, ((Number) from).longValue()));
+                } else {
+                    issues.add("entity [" + entity.get("name") + "] field [" + field.get("name") + "] generated from [" + from
+                            + "] must be a positive whole number - write generated: { from: 1000000000000 }");
+                }
+            }
+        }
+        return floors;
+    }
+
+    /** Puts each lifted {@code generated: { from }} onto the typed field it was written on. */
+    private static void restoreGeneratedFloors(List<GeneratedFloor> floors, IntentModel model) {
+        for (GeneratedFloor floor : floors) {
+            if (floor.entity() < model.getEntities()
+                                      .size()) {
+                List<FieldIntent> fields = model.getEntities()
+                                                .get(floor.entity())
+                                                .getFields();
+                if (floor.field() < fields.size()) {
+                    fields.get(floor.field())
+                          .setGeneratedFrom(floor.from());
+                }
+            }
+        }
     }
 
     /** Puts each lifted {@code init: { flag }} onto the typed relation it was written on. */
@@ -5741,6 +5802,25 @@ public final class IntentParser {
     }
 
     /**
+     * A generated key's floor ({@code generated: { from: N }}, #9275) is the start of the database's
+     * identity counter, so it is declared only where the platform has one: on the primary key, and
+     * within the range of its column - an {@code integer} key is a 32-bit column.
+     */
+    private static void validateGeneratedFrom(String subject, FieldIntent field, List<String> issues) {
+        if (!field.isPrimaryKey()) {
+            issues.add(subject + " generated from applies to the primary key - the floor is where its identity counter starts");
+            return;
+        }
+        String type = field.getType() == null ? ""
+                : field.getType()
+                       .toLowerCase(Locale.ROOT);
+        if (("integer".equals(type) || "int".equals(type)) && field.getGeneratedFrom() > Integer.MAX_VALUE) {
+            issues.add(subject + " generated from [" + field.getGeneratedFrom() + "] does not fit an integer key (at most "
+                    + Integer.MAX_VALUE + ") - declare the key type: long");
+        }
+    }
+
+    /**
      * A money field rounded to its currency's minor units ({@code roundTo: Invoice.Currency.rounding},
      * #8307 / #8327): a decimal, not the key, and the path a walk of to-one relations off the record to
      * an integer field. A terminal on a cross-model target is not known here and is trusted, as for
@@ -5896,6 +5976,9 @@ public final class IntentParser {
                                 + "] must be an integer type (integer/int/long) - identifiers are integer by convention"
                                 + (type == null ? "" : ", got [" + field.getType() + "]"));
                     }
+                }
+                if (field.getGeneratedFrom() != null) {
+                    validateGeneratedFrom("entity [" + name + "] field [" + field.getName() + "]", field, issues);
                 }
                 if (field.getSize() != null && (field.getSize() < 1 || field.getSize() > 12)) {
                     issues.add("entity [" + name + "] field [" + field.getName() + "] size [" + field.getSize()

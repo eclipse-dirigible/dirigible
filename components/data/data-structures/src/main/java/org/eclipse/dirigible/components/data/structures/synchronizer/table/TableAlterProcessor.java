@@ -198,6 +198,7 @@ public class TableAlterProcessor {
         }
 
         reconcileUndeclaredColumns(connection, tableName, tableModel, modelColumnNames, liveNames, notNullColumns);
+        IdentityFloors.reconcile(connection, tableName, tableModel);
         boolean declaredConstraintsHold = reconcileUniqueConstraints(connection, tableName, tableModel);
         declaredConstraintsHold &= reconcileCheckConstraints(connection, tableName, tableModel);
         rememberWhetherDeclaredConstraintsHold(connection, tableName, declaredConstraintsHold);

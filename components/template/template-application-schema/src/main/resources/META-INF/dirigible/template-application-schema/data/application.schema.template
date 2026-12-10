@@ -315,6 +315,11 @@
 #end
 #if($property.dataAutoIncrement)
                         "identity": true,
+## The floor of the generated keys (#9275): the identity starts there, and a seed import never
+## moves it lower.
+#if($property.dataIdentityStart)
+                        "identityStart": ${property.dataIdentityStart},
+#end
 #end
 #if($property.dataPrecision)
                         "precision": "${property.dataPrecision}",

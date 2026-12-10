@@ -59,4 +59,20 @@ public class CreateTableTest {
                 sql);
     }
 
+    /**
+     * An autoincrement key whose generated values start at a floor (dirigible #9275).
+     */
+    @Test
+    public void createTableWithAutoincrementStart() {
+        String sql = SqlFactory.getNative(new H2SqlDialect())
+                               .create()
+                               .table("CITIES")
+                               .column("ID", DataType.BIGINT, true, false, false, true, 1000000000000L, false, false)
+                               .column("NAME", DataType.VARCHAR, false, true, false, "(40)")
+                               .build();
+
+        assertEquals("CREATE TABLE \"CITIES\" ( \"ID\" BIGINT NOT NULL AUTO_INCREMENT(1000000000000) PRIMARY KEY , \"NAME\" VARCHAR (40) )",
+                sql);
+    }
+
 }

@@ -22,6 +22,7 @@ import org.eclipse.dirigible.components.data.csvim.synchronizer.CsvimProcessingE
 import org.eclipse.dirigible.components.data.csvim.utils.CsvimUtils;
 import org.eclipse.dirigible.components.data.sources.config.DefaultDataSourceName;
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
+import org.eclipse.dirigible.components.data.structures.synchronizer.table.IdentityFloors;
 import org.eclipse.dirigible.components.database.DatabaseSystem;
 import org.eclipse.dirigible.components.database.DirigibleDataSource;
 import org.eclipse.dirigible.components.database.domain.ColumnMetadata;
@@ -271,9 +272,11 @@ public class CsvimProcessor {
 
     /**
      * Walks JDBC metadata for the freshly-loaded table, finds every {@code IS_AUTOINCREMENT == YES}
-     * column, and advances its internal counter to {@code MAX(col) + 1}. Most engines (H2, PostgreSQL,
-     * MSSQL, MySQL) do not auto-advance an identity counter when the INSERT supplies an explicit value,
-     * which leaves the next "generate-me-one" INSERT colliding with the seeded rows on PK = 1.
+     * column, and advances its internal counter to {@code MAX(col) + 1} - or to the identity's floor,
+     * its start value, when that is higher (#9275), so a create never lands in a seeded key range. Most
+     * engines (H2, PostgreSQL, MSSQL, MySQL) do not auto-advance an identity counter when the INSERT
+     * supplies an explicit value, which leaves the next "generate-me-one" INSERT colliding with the
+     * seeded rows on PK = 1.
      *
      * <p>
      * Failures here are logged and swallowed — the CSV data is already persisted, and not every dialect
@@ -289,7 +292,9 @@ public class CsvimProcessor {
                 }
                 String column = cols.getString("COLUMN_NAME");
                 try {
-                    long next = computeNextValue(connection, schema, tableName, column);
+                    // never below the identity's floor (#9275): seeded keys stay in their own range
+                    Long floor = IdentityFloors.liveStart(connection, schema, tableName, column);
+                    long next = Math.max(computeNextValue(connection, schema, tableName, column), floor != null ? floor : 1L);
                     executeIdentityRestart(dataSource, connection, schema, tableName, column, next);
                     logger.info("Advanced IDENTITY counter on [{}.{}.{}] to [{}]", sanitize(schema), sanitize(tableName), sanitize(column),
                             next);
