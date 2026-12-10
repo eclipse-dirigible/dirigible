@@ -24,12 +24,12 @@ import org.eclipse.dirigible.commons.config.ConfigGroup;
 import org.eclipse.dirigible.commons.config.ConfigGroups;
 import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.commons.config.SensitiveConfigs;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.configurations.service.ConfigurationsService;
 import org.eclipse.dirigible.components.configurations.service.SensitiveConfigurations;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.server.ResponseStatusException;
 
 /**
  * The Class ConfigurationsEndpointTest.
@@ -130,9 +130,11 @@ public class ConfigurationsEndpointTest {
 
     @Test
     public void anUnknownGroupIsABadRequest() {
-        ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> endpoint.findAll(List.of("nope")));
-        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
-        assertThrows(ResponseStatusException.class, () -> endpoint.findDescriptors(List.of("nope"), null, false));
+        Refusal ex = assertThrows(Refusal.class, () -> endpoint.findAll(List.of("nope")));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatus());
+        assertEquals("application-core:refusals.tenantConfig.unknownGroup", ex.getMessageKey());
+        assertEquals("group", ex.getField());
+        assertThrows(Refusal.class, () -> endpoint.findDescriptors(List.of("nope"), null, false));
     }
 
     @Test
