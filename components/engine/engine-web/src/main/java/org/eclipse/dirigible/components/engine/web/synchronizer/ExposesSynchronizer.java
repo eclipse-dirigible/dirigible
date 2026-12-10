@@ -10,6 +10,8 @@
 package org.eclipse.dirigible.components.engine.web.synchronizer;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.text.ParseException;
 import java.util.List;
 import java.util.Set;
@@ -106,6 +108,10 @@ public class ExposesSynchronizer extends BaseSynchronizer<Expose, Long> {
     private void registerStoredExposes() {
         Set<String> unrestricted = ExposeManager.listRegisteredProjects();
         for (Expose expose : exposeService.getAll()) {
+            if (!isProjectWebJson(expose.getLocation())) {
+                // stored by an earlier version, which took a file of that name anywhere in the project
+                continue;
+            }
             if (expose.getParseError() != null && !ExposeManager.isProjectUnreadable(expose.getName())) {
                 // The parse logged it once, in the process and the pass that read the file. This is the
                 // line of a process that learns it from the stored artefact: a restarted one, or another
@@ -174,6 +180,32 @@ public class ExposesSynchronizer extends BaseSynchronizer<Expose, Long> {
     }
 
     /**
+     * Whether the location is a project's {@code web.json}: the file of that name directly in the
+     * project's folder. A file of the same name deeper in the project - a library's, a translation's -
+     * says nothing about what the project exposes, and one project can have only one answer.
+     *
+     * @param location the registry-relative location
+     * @return true for {@code /<project>/web.json}
+     */
+    private static boolean isProjectWebJson(String location) {
+        String[] segments = new RepositoryPath(location).getSegments();
+        return segments.length == 2 && FILE_NAME.equals(segments[1]);
+    }
+
+    /**
+     * Collects the files named exactly {@code web.json}, not every file whose name ends with it.
+     *
+     * @param file the file
+     * @param attrs the file's attributes
+     * @return true, if is accepted
+     */
+    @Override
+    public boolean isAccepted(Path file, BasicFileAttributes attrs) {
+        Path fileName = file.getFileName();
+        return fileName != null && FILE_NAME.equals(fileName.toString());
+    }
+
+    /**
      * Checks if is accepted.
      *
      * @param type the artefact
@@ -198,6 +230,10 @@ public class ExposesSynchronizer extends BaseSynchronizer<Expose, Long> {
         RepositoryPath repositoryPath = new RepositoryPath(location);
         if (repositoryPath.getSegments().length <= 1) {
             throw new ParseException("Invalid location provided for web.json artefact: " + location, 0);
+        }
+        if (!isProjectWebJson(location)) {
+            logger.debug("[{}] is not in the folder of a project, so it is not the project's web.json", location);
+            return List.of();
         }
         String project = repositoryPath.getSegments()[0];
         Expose expose = read(location, content);

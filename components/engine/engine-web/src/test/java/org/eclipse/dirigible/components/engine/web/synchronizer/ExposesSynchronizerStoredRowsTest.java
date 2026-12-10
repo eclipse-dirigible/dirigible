@@ -204,6 +204,26 @@ class ExposesSynchronizerStoredRowsTest {
     }
 
     /**
+     * Only the {@code web.json} directly in the project's folder is the project's. A file of that name
+     * deeper in the project - a library's, a translation's - stored by an earlier version neither lifts
+     * the restriction nor refuses the project, whatever order the artefacts are read in.
+     */
+    @Test
+    void aStoredArtefactOfAWebJsonDeeperInTheProjectIsIgnored() {
+        Expose nestedWithoutExposes = expose(PROJECT, ArtefactLifecycle.CREATED, false, (String[]) null);
+        nestedWithoutExposes.setLocation("/" + PROJECT + "/ui/vendor/web.json");
+        Expose nestedUnreadable = unreadable(PROJECT);
+        nestedUnreadable.setLocation("/" + PROJECT + "/data/web.json");
+        store(expose(PROJECT, ArtefactLifecycle.CREATED, false, "ui"), nestedWithoutExposes, nestedUnreadable);
+
+        new ExposesSynchronizer(exposeService);
+
+        assertTrue(ExposeManager.isPathExposed(EXPOSED_FILE), "The exposed folder is served");
+        assertFalse(ExposeManager.isPathExposed(HIDDEN_FILE), "A file outside the exposed folder is refused");
+        assertFalse(ExposeManager.isProjectUnreadable(HIDDEN_FILE), "That refusal is the ordinary one");
+    }
+
+    /**
      * A stored artefact whose {@code web.json} could not be read.
      *
      * @param project the project

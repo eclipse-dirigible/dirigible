@@ -19,9 +19,12 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.text.ParseException;
 import java.util.HashMap;
 import java.util.List;
@@ -51,8 +54,11 @@ class ExposesSynchronizerUnreadableTest {
     /** The project whose {@code web.json} the tests parse. */
     private static final String PROJECT = "unreadable-probe";
 
+    /** The name of the file. */
+    private static final String FILE = "web.json";
+
     /** The location of the project's {@code web.json}. */
-    private static final String LOCATION = "/" + PROJECT + "/web.json";
+    private static final String LOCATION = "/" + PROJECT + "/" + FILE;
 
     /** A file under the folder the readable {@code web.json} exposes. */
     private static final String EXPOSED_FILE = PROJECT + "/ui/index.html";
@@ -118,6 +124,27 @@ class ExposesSynchronizerUnreadableTest {
         assertNull(expose.getExposes(), "Nothing is read out of such a file");
         assertEquals(PROJECT, expose.getName(), "The artefact is the project's");
         assertEquals(LOCATION, expose.getLocation(), "The artefact stays at the file's location");
+    }
+
+    /**
+     * Only the {@code web.json} directly in the project's folder is the project's: a file of that name
+     * deeper in the project yields no artefact, however it reads, and a file whose name merely ends
+     * with it is not collected at all.
+     *
+     * @throws ParseException from the synchronizer
+     */
+    @Test
+    void onlyTheWebJsonInTheProjectFolderIsTheProjects() throws ParseException {
+        assertTrue(synchronizer.parseImpl("/" + PROJECT + "/ui/vendor/web.json", "{}".getBytes(StandardCharsets.UTF_8))
+                               .isEmpty(),
+                "A readable web.json deeper in the project is not the project's");
+        assertTrue(synchronizer.parseImpl("/" + PROJECT + "/data/web.json", TRUNCATED.getBytes(StandardCharsets.UTF_8))
+                               .isEmpty(),
+                "An unreadable one is not either");
+        verify(exposeService, never()).save(any());
+
+        assertTrue(synchronizer.isAccepted(Path.of("/registry", PROJECT, FILE), null), "The project's web.json is collected");
+        assertFalse(synchronizer.isAccepted(Path.of("/registry", PROJECT, "my" + FILE), null), "A name ending with it is not");
     }
 
     /**

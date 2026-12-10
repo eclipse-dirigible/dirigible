@@ -79,6 +79,18 @@ class WebJsonRestrictionIT extends IntegrationTest {
     }
 
     @Test
+    void only_the_web_json_in_the_project_folder_is_the_projects() {
+        projectDeployer.deploy("WebJsonRestrictionIT/" + PROJECT);
+        // a library's web.json without an exposes list, and a file of that name that is no web.json
+        write(PROJECT, "ui/vendor/web.json", "{}");
+        write(PROJECT, "data/web.json", "[ \"data\" ]");
+        synchronizationProcessor.forceProcessSynchronizers();
+
+        assertOnlyTheExposedFolderIsServed(PROJECT);
+        assertReportedProblems(PROJECT, 0);
+    }
+
+    @Test
     void a_web_json_that_cannot_be_read_refuses_its_project_and_reports_it() {
         // never readable: published that way
         write(NEVER_READABLE_PROJECT, "web.json", UNREADABLE_WEB_JSON);
