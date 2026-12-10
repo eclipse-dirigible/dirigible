@@ -1,0 +1,243 @@
+/*
+ * Copyright (c) 2010-2026 Eclipse Dirigible contributors
+ *
+ * All rights reserved. This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v2.0 which accompanies this distribution, and is available at
+ * http://www.eclipse.org/legal/epl-v20.html
+ *
+ * SPDX-FileCopyrightText: Eclipse Dirigible contributors SPDX-License-Identifier: EPL-2.0
+ */
+package org.eclipse.dirigible.components.engine.web.synchronizer;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.util.List;
+
+import org.eclipse.dirigible.components.base.artefact.ArtefactLifecycle;
+import org.eclipse.dirigible.components.engine.web.domain.Expose;
+import org.eclipse.dirigible.components.engine.web.exposure.ExposeManager;
+import org.eclipse.dirigible.components.engine.web.service.ExposeService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+/**
+ * The restriction of a project's {@code web.json} is the one its stored artefact carries, from the
+ * moment the synchronizer exists and after every pass - not only while the process that parsed the
+ * file is alive (#9262). A restart reads an unchanged artefact back without sending it through a
+ * phase that registers it, and a {@code web.json} that no longer parses reaches no phase at all.
+ */
+class ExposesSynchronizerStoredRowsTest {
+
+    /** The project the stored artefact restricts. */
+    private static final String PROJECT = "stored-rows-probe";
+
+    /** A second project, for the rows that come and go between passes. */
+    private static final String OTHER_PROJECT = "stored-rows-other";
+
+    /** A file under the exposed folder. */
+    private static final String EXPOSED_FILE = PROJECT + "/ui/index.html";
+
+    /** A file outside the exposed folder. */
+    private static final String HIDDEN_FILE = PROJECT + "/data/customers.csv";
+
+    /** The service the synchronizer reads the stored artefacts from. */
+    private ExposeService exposeService;
+
+    /**
+     * Starts from what a new process has: no project registered.
+     */
+    @BeforeEach
+    void setUp() {
+        exposeService = mock(ExposeService.class);
+        forgetProjects();
+    }
+
+    /**
+     * The registered projects are static, so they are removed for the tests that follow.
+     */
+    @AfterEach
+    void forgetProjects() {
+        ExposeManager.unregisterProject(PROJECT);
+        ExposeManager.unregisterProject(OTHER_PROJECT);
+    }
+
+    /**
+     * After a restart: the artefact is stored as created and nothing is running, and the project is
+     * restricted before any pass has run.
+     */
+    @Test
+    void aStoredArtefactRestrictsItsProjectAsSoonAsTheSynchronizerExists() {
+        assertTrue(ExposeManager.isPathExposed(HIDDEN_FILE), "A new process knows no project, so it serves all of it");
+        store(expose(PROJECT, ArtefactLifecycle.CREATED, false, "ui"));
+
+        new ExposesSynchronizer(exposeService);
+
+        assertTrue(ExposeManager.isPathExposed(EXPOSED_FILE), "The exposed folder is served");
+        assertFalse(ExposeManager.isPathExposed(HIDDEN_FILE), "A file outside the exposed folder is refused");
+    }
+
+    /**
+     * The stored paths restrict whatever state the row is in: another instance on the same SystemDB may
+     * have marked it running, and a failed row still carries the last paths that were parsed.
+     *
+     * @param lifecycle the lifecycle the stored artefact carries
+     */
+    @ParameterizedTest
+    @EnumSource(value = ArtefactLifecycle.class, names = {"CREATED", "UPDATED", "FAILED"})
+    void theRestrictionDependsNeitherOnTheLifecycleNorOnRunning(ArtefactLifecycle lifecycle) {
+        store(expose(PROJECT, lifecycle, true, "ui"));
+
+        new ExposesSynchronizer(exposeService);
+
+        assertFalse(ExposeManager.isPathExposed(HIDDEN_FILE), "A file outside the exposed folder is refused");
+    }
+
+    /**
+     * An artefact another instance stored never passes through a phase of this one; the end of the pass
+     * registers it.
+     */
+    @Test
+    void theEndOfAPassRestrictsAProjectWhoseArtefactAppearedWithoutAPhase() {
+        ExposesSynchronizer synchronizer = new ExposesSynchronizer(exposeService);
+        store(expose(PROJECT, ArtefactLifecycle.CREATED, false, "ui"));
+
+        synchronizer.finishing();
+
+        assertTrue(ExposeManager.isPathExposed(EXPOSED_FILE), "The exposed folder is served");
+        assertFalse(ExposeManager.isPathExposed(HIDDEN_FILE), "A file outside the exposed folder is refused");
+    }
+
+    /**
+     * The end of the pass follows the stored paths when they changed.
+     */
+    @Test
+    void theEndOfAPassServesThePathsTheStoredArtefactCarriesNow() {
+        store(expose(PROJECT, ArtefactLifecycle.CREATED, false, "ui"));
+        ExposesSynchronizer synchronizer = new ExposesSynchronizer(exposeService);
+        store(expose(PROJECT, ArtefactLifecycle.UPDATED, false, "data"));
+
+        synchronizer.finishing();
+
+        assertTrue(ExposeManager.isPathExposed(HIDDEN_FILE), "The folder exposed now is served");
+        assertFalse(ExposeManager.isPathExposed(EXPOSED_FILE), "The folder exposed before is refused");
+    }
+
+    /**
+     * A project whose artefact is gone is no longer restricted, and the others keep their restriction.
+     */
+    @Test
+    void theEndOfAPassLiftsTheRestrictionOfAProjectWhoseArtefactIsGone() {
+        store(expose(PROJECT, ArtefactLifecycle.CREATED, false, "ui"), expose(OTHER_PROJECT, ArtefactLifecycle.CREATED, false, "ui"));
+        ExposesSynchronizer synchronizer = new ExposesSynchronizer(exposeService);
+        store(expose(PROJECT, ArtefactLifecycle.CREATED, false, "ui"));
+
+        synchronizer.finishing();
+
+        assertTrue(ExposeManager.isPathExposed(OTHER_PROJECT + "/data/customers.csv"), "A project without an artefact is served whole");
+        assertFalse(ExposeManager.isPathExposed(HIDDEN_FILE), "The project whose artefact stayed is still restricted");
+    }
+
+    /**
+     * A {@code web.json} without an {@code exposes} list restricts nothing.
+     */
+    @Test
+    void anArtefactWithoutExposesLeavesItsProjectUnrestricted() {
+        store(expose(PROJECT, ArtefactLifecycle.CREATED, false, (String[]) null));
+
+        new ExposesSynchronizer(exposeService);
+
+        assertTrue(ExposeManager.isPathExposed(HIDDEN_FILE), "Nothing is restricted without an exposes list");
+    }
+
+    /**
+     * A stored artefact whose {@code web.json} could not be read refuses all of its project, the folder
+     * an earlier version exposed included, before any pass has run.
+     */
+    @Test
+    void aStoredArtefactOfAnUnreadableWebJsonRefusesItsWholeProject() {
+        store(unreadable(PROJECT));
+
+        new ExposesSynchronizer(exposeService);
+
+        assertFalse(ExposeManager.isPathExposed(EXPOSED_FILE), "Nothing of the project is served");
+        assertFalse(ExposeManager.isPathExposed(HIDDEN_FILE), "Nothing of the project is served");
+        assertTrue(ExposeManager.isProjectUnreadable(EXPOSED_FILE), "The refusal names its reason");
+    }
+
+    /**
+     * The end of the pass follows an artefact that became readable, and one that stopped being.
+     */
+    @Test
+    void theEndOfAPassFollowsAnArtefactInAndOutOfBeingReadable() {
+        store(unreadable(PROJECT));
+        ExposesSynchronizer synchronizer = new ExposesSynchronizer(exposeService);
+
+        store(expose(PROJECT, ArtefactLifecycle.UPDATED, false, "ui"));
+        synchronizer.finishing();
+        assertTrue(ExposeManager.isPathExposed(EXPOSED_FILE), "The exposed folder is served once the file is read");
+        assertFalse(ExposeManager.isPathExposed(HIDDEN_FILE), "A file outside the exposed folder is refused");
+        assertFalse(ExposeManager.isProjectUnreadable(HIDDEN_FILE), "That refusal is the ordinary one");
+
+        store(unreadable(PROJECT));
+        synchronizer.finishing();
+        assertFalse(ExposeManager.isPathExposed(EXPOSED_FILE), "Nothing of the project is served again");
+    }
+
+    /**
+     * A project whose unreadable artefact is gone - its {@code web.json} was removed - is served whole.
+     */
+    @Test
+    void theEndOfAPassLiftsTheRefusalOfAProjectWhoseUnreadableArtefactIsGone() {
+        store(unreadable(PROJECT));
+        ExposesSynchronizer synchronizer = new ExposesSynchronizer(exposeService);
+        store();
+
+        synchronizer.finishing();
+
+        assertTrue(ExposeManager.isPathExposed(HIDDEN_FILE), "A project without an artefact is served whole");
+    }
+
+    /**
+     * A stored artefact whose {@code web.json} could not be read.
+     *
+     * @param project the project
+     * @return the artefact
+     */
+    private static Expose unreadable(String project) {
+        Expose expose = expose(project, ArtefactLifecycle.FATAL, false, (String[]) null);
+        expose.setParseError("The web.json cannot be read");
+        return expose;
+    }
+
+    /**
+     * Makes the service answer the given artefacts as the stored ones.
+     *
+     * @param stored the stored artefacts
+     */
+    private void store(Expose... stored) {
+        when(exposeService.getAll()).thenReturn(List.of(stored));
+    }
+
+    /**
+     * A stored artefact, as the synchronizer's service reads it back.
+     *
+     * @param project the project
+     * @param lifecycle the lifecycle
+     * @param running whether the row is marked running
+     * @param exposes the exposed paths, {@code null} for none declared
+     * @return the artefact
+     */
+    private static Expose expose(String project, ArtefactLifecycle lifecycle, boolean running, String... exposes) {
+        Expose expose = new Expose("/" + project + "/web.json", project, "", exposes);
+        expose.setProject(project);
+        expose.setLifecycle(lifecycle);
+        expose.setRunning(running);
+        return expose;
+    }
+}
