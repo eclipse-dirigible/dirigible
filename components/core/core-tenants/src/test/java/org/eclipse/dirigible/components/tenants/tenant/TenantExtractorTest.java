@@ -217,7 +217,8 @@ class TenantExtractorTest {
         stubTenant(TenantStatus.PROVISIONED);
         TenantExtractor extractor = newExtractor();
 
-        for (String path : new String[] {"/public/pages/shop/", "/public/java/shop/Api.java", "/public/web/shop/site.css"}) {
+        for (String path : new String[] {"/public/pages/shop/", "/public/java/shop/Api.java", "/public/web/shop/site.css",
+                "/public/files/shop/images/logo.png"}) {
             HttpServletRequest request = anonymousPublicRequest("acme.dirigible.test");
             when(request.getServletPath()).thenReturn(path);
 

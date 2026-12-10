@@ -43,6 +43,15 @@ public record RenderContext(PageInfo page, Locale locale, Links links, Messages 
         String asset(String path);
 
         /**
+         * The link to a public file of the tenant's document store, under a folder the project declares
+         * public.
+         *
+         * @param path the file's path in the document store
+         * @return the link, as it is written into an {@code href} or a {@code src}
+         */
+        String file(String path);
+
+        /**
          * The absolute form of a link, for the places that need one: a canonical address, a social preview,
          * structured data.
          *

@@ -16,6 +16,7 @@ import org.eclipse.dirigible.repository.api.IResource;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Date;
 
 /**
  * The Class CmisDocument.
@@ -90,8 +91,10 @@ public class CmisInternalDocument extends CmisInternalObject implements CmisDocu
     public CmisContentStream getContentStream() {
         InputStream contentStream = this.internalResource.getContentStream();
         int length = -1; // not used at all
-        return new CmisInternalContentStream(this.internalResource.getName(), length, this.internalResource.getContentType(),
-                contentStream);
+        Date modified = this.internalResource.getInformation()
+                                             .getModifiedAt();
+        return new CmisInternalContentStream(this.internalResource.getName(), length, this.internalResource.getContentType(), contentStream,
+                modified == null ? null : modified.toInstant());
     }
 
     /**

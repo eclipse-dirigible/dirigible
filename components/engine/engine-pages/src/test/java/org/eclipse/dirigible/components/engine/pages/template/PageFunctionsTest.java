@@ -53,7 +53,7 @@ class PageFunctionsTest {
 
     @Test
     void theSetOfHelpersIsClosed() {
-        for (String name : List.of("url", "asset", "absolute", "t", "json", "js", "number", "money", "date")) {
+        for (String name : List.of("url", "asset", "file", "absolute", "t", "json", "js", "number", "money", "date")) {
             assertTrue(functions.has(name), name);
         }
         assertFalse(functions.has("exec"));
@@ -82,6 +82,15 @@ class PageFunctionsTest {
         assertEquals("https://shop.example.com/products", call("absolute", "/products"));
         assertThrows(IllegalArgumentException.class, () -> call("asset"));
         assertThrows(IllegalArgumentException.class, () -> call("absolute", "/a", "/b"));
+    }
+
+    @Test
+    void aPublicFileIsLinkedByItsPathInTheDocumentStore() {
+        assertEquals("/stored/shop/images/logo.png", call("file", "/shop/images/logo.png"));
+        assertThrows(IllegalArgumentException.class, () -> call("file"));
+        assertThrows(IllegalArgumentException.class, () -> call("file", "shop/images/logo.png"));
+        assertThrows(IllegalArgumentException.class, () -> call("file", "/"));
+        assertThrows(IllegalArgumentException.class, () -> call("file", 7));
     }
 
     @Test

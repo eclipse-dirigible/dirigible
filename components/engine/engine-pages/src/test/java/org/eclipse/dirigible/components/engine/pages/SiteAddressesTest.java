@@ -121,6 +121,15 @@ class SiteAddressesTest {
     }
 
     @Test
+    void thePublicFilesOfAProjectAreLinkedWhereTheDocumentStoreServesThemEachSegmentEncoded() {
+        Configuration.set(DirigibleConfig.PAGES_SITES.getKey(), "shop=https://shop.example.com");
+        SiteAddress address = addresses.of("shop", request("http", "internal", 8080), PageAccess.PUBLIC);
+
+        assertEquals("/public/files/shop/shop/images/logo.png", address.file("/shop/images/logo.png"));
+        assertEquals("/public/files/shop/shop/leaflets/Spring%20sale%20%231%3F.pdf", address.file("/shop/leaflets/Spring sale #1?.pdf"));
+    }
+
+    @Test
     void aLinkIsMadeAbsoluteWithTheOriginOfTheSite() {
         Configuration.set(DirigibleConfig.PAGES_SITES.getKey(), "shop=https://shop.example.com");
         SiteAddress address = addresses.of("shop", request("http", "internal", 8080), PageAccess.PUBLIC);

@@ -18,6 +18,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
+import java.util.function.Predicate;
+
 import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.components.engine.cms.access.CmsAccessService;
 import org.junit.jupiter.api.AfterEach;
@@ -93,6 +95,18 @@ class DocumentAccessEvaluatorTest {
 
         assertTrue(evaluator.isReadable(PATH, request));
         assertTrue(evaluator.isWritable(PATH, request));
+    }
+
+    @Test
+    void aPublicFileIsJudgedWithoutAnyRoleWhoeverAsks() {
+        when(denyingService.isAllowed(anyString(), anyString(), any())).thenAnswer(
+                invocation -> invocation.<Predicate<String>>getArgument(2)
+                                        .test("Customer"));
+
+        assertFalse(evaluator.isReadableWithoutRoles(PATH), "the grants are asked about a caller who holds no role");
+
+        Configuration.set(CMS_ROLES_ENABLED, "false");
+        assertTrue(evaluator.isReadableWithoutRoles(PATH), "with the grants switched off there is nothing to keep it");
     }
 
     @Test

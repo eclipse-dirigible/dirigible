@@ -56,6 +56,7 @@ final class PageFunctions {
         this.helpers = Map.of( //
                 "url", this::url, //
                 "asset", this::asset, //
+                "file", this::file, //
                 "absolute", this::absolute, //
                 "t", this::text, //
                 "json", (context, arguments) -> json(single("json(value)", arguments)), //
@@ -113,6 +114,14 @@ final class PageFunctions {
         }
         return context.links()
                       .asset(path);
+    }
+
+    private Object file(RenderContext context, Object[] arguments) {
+        if (!(single("file(path)", arguments) instanceof String path) || !path.startsWith("/") || path.length() == 1) {
+            throw new IllegalArgumentException("file(path) takes the path of a public file in the document store, starting with [/]");
+        }
+        return context.links()
+                      .file(path);
     }
 
     private Object absolute(RenderContext context, Object[] arguments) {

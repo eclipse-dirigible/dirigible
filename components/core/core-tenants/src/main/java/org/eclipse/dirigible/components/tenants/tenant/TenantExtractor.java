@@ -44,7 +44,7 @@ public class TenantExtractor {
     private static final String AUTHORIZATION_HEADER = "Authorization";
 
     /** The prefixes of the public sites, whose anonymous requests take their tenant from the host. */
-    private static final List<String> PUBLIC_SITE_PREFIXES = List.of("/public/pages/", "/public/java/", "/public/web/");
+    private static final List<String> PUBLIC_SITE_PREFIXES = List.of("/public/pages/", "/public/java/", "/public/web/", "/public/files/");
 
     /** The Constant TENANT_SUBDOMAIN_PATTERN. */
     private static final Pattern TENANT_SUBDOMAIN_PATTERN = Pattern.compile(DirigibleConfig.TENANT_SUBDOMAIN_REGEX.getStringValue());

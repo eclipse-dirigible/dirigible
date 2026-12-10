@@ -119,6 +119,11 @@ public final class TestTemplates {
             }
 
             @Override
+            public String file(String path) {
+                return "/stored" + path;
+            }
+
+            @Override
             public String absolute(String link) {
                 return "https://shop.example.com" + link;
             }

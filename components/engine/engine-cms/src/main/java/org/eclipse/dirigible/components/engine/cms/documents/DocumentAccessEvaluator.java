@@ -63,6 +63,17 @@ public class DocumentAccessEvaluator {
     }
 
     /**
+     * Whether a visitor who holds no role at all may read the given path: what a public file is judged
+     * by, whoever happens to ask, because a shared cache hands the answer to everybody.
+     *
+     * @param path the CMS path
+     * @return true when reading needs no role
+     */
+    public boolean isReadableWithoutRoles(String path) {
+        return grantsIgnored() || accessService.isAllowed(path, CmsAccessGrant.METHOD_READ, role -> false);
+    }
+
+    /**
      * The flags the Documents user interfaces render per child.
      *
      * @param path the CMS path
@@ -82,7 +93,11 @@ public class DocumentAccessEvaluator {
     }
 
     private boolean enforcementDisabled(HttpServletRequest request) {
-        return request == null || Configuration.isAnonymousModeEnabled()
+        return request == null || grantsIgnored();
+    }
+
+    private static boolean grantsIgnored() {
+        return Configuration.isAnonymousModeEnabled()
                 || !Boolean.parseBoolean(Configuration.get(DIRIGIBLE_CMS_ROLES_ENABLED, Boolean.TRUE.toString()));
     }
 
