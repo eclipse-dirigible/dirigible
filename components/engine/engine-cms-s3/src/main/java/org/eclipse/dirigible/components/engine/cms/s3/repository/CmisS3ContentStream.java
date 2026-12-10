@@ -12,6 +12,8 @@ package org.eclipse.dirigible.components.engine.cms.s3.repository;
 import org.eclipse.dirigible.components.engine.cms.CmisContentStream;
 
 import java.io.InputStream;
+import java.time.Instant;
+import java.util.Optional;
 
 /**
  * The Class CmisS3ContentStream.
@@ -30,6 +32,8 @@ public class CmisS3ContentStream implements CmisContentStream {
     /** The input stream. */
     private final InputStream inputStream;
 
+    private final Instant lastModified;
+
     /**
      * Instantiates a new content stream.
      *
@@ -39,11 +43,24 @@ public class CmisS3ContentStream implements CmisContentStream {
      * @param inputStream the input stream
      */
     public CmisS3ContentStream(String filename, long length, String mimetype, InputStream inputStream) {
-        super();
+        this(filename, length, mimetype, inputStream, null);
+    }
+
+    /**
+     * A stream of stored content, with the time the store last changed it.
+     *
+     * @param filename the file name
+     * @param length the length, -1 when unknown
+     * @param mimetype the stored content type
+     * @param inputStream the content
+     * @param lastModified when the content was last changed, null when the store does not tell
+     */
+    public CmisS3ContentStream(String filename, long length, String mimetype, InputStream inputStream, Instant lastModified) {
         this.filename = filename;
         this.length = length;
         this.mimetype = mimetype;
         this.inputStream = inputStream;
+        this.lastModified = lastModified;
     }
 
     /**
@@ -94,6 +111,11 @@ public class CmisS3ContentStream implements CmisContentStream {
     @Override
     public InputStream getInputStream() {
         return inputStream;
+    }
+
+    @Override
+    public Optional<Instant> getLastModified() {
+        return Optional.ofNullable(lastModified);
     }
 
 }

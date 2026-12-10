@@ -229,6 +229,14 @@ public enum DirigibleConfig {
     DOCUMENTS_SHARE_RATE_LIMIT_PER_MINUTE("DIRIGIBLE_DOCUMENTS_SHARE_RATE_LIMIT_PER_MINUTE", "60"),
 
     /**
+     * How many seconds a browser or a CDN may keep a public file of a site
+     * ({@code /public/files/<project>/<path>}, #9266) before asking again: the {@code max-age} of its
+     * {@code Cache-Control: public}. A file replaced in place is seen by visitors once that time has
+     * passed.
+     */
+    DOCUMENTS_PUBLIC_FILES_MAX_AGE_SECONDS("DIRIGIBLE_DOCUMENTS_PUBLIC_FILES_MAX_AGE_SECONDS", "3600", meta().type(ConfigType.INT)),
+
+    /**
      * How many unknown, expired or revoked links one remote address may ask the public share route for
      * within ten minutes before every further one is answered 429 for the rest of them. A link that
      * answers is served whatever the address has missed.

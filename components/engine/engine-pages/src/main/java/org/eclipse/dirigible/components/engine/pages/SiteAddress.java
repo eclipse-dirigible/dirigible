@@ -9,7 +9,10 @@
  */
 package org.eclipse.dirigible.components.engine.pages;
 
+import java.nio.charset.StandardCharsets;
+
 import org.eclipse.dirigible.components.engine.pages.template.RenderContext;
+import org.springframework.web.util.UriUtils;
 
 /**
  * Where the site of a project is reached, and so how every link of its pages is written. It is the
@@ -28,6 +31,9 @@ record SiteAddress(String project, String origin, String prefix, boolean configu
     /** What stands before a project's static files in a link. */
     private static final String ASSETS_PREFIX = "/public/web/";
 
+    /** What stands before a project's public files of the tenant's document store in a link. */
+    private static final String FILES_PREFIX = "/public/files/";
+
     @Override
     public String page(String path) {
         return prefix + path;
@@ -36,6 +42,25 @@ record SiteAddress(String project, String origin, String prefix, boolean configu
     @Override
     public String asset(String path) {
         return ASSETS_PREFIX + project + (path.startsWith("/") ? path : "/" + path);
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>
+     * Each segment of the path is percent-encoded: a stored file's name is the tenant's, spaces and
+     * all.
+     */
+    @Override
+    public String file(String path) {
+        StringBuilder link = new StringBuilder(FILES_PREFIX).append(UriUtils.encodePathSegment(project, StandardCharsets.UTF_8));
+        for (String segment : path.split("/")) {
+            if (!segment.isEmpty()) {
+                link.append('/')
+                    .append(UriUtils.encodePathSegment(segment, StandardCharsets.UTF_8));
+            }
+        }
+        return link.toString();
     }
 
     @Override
