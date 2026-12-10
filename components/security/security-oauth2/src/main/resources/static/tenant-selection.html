@@ -269,7 +269,10 @@
                       case 401: return 'Your session has expired. Reload the page to sign in again.';
                       case 403: return 'You are no longer assigned to this tenant.';
                       case 404: return 'This application does not let users select a tenant.';
+                      case 400:
                       case 409:
+                          // the server's sentence, in the browser's language (#9057)
+                          if (refusal && typeof refusal.message === 'string' && refusal.message) return refusal.message;
                           if (refusal && refusal.reason === 'SUSPENDED') return 'This tenant is suspended. Contact its owner.';
                           return refusal && refusal.reason === 'UNKNOWN_HERE'
                               ? 'This tenant is not available. Contact your administrator.'

@@ -43,6 +43,7 @@ public class SecurityFilterConfig {
                 "/services/java/*", //
                 "/services/public/*", //
                 "/services/web/*", //
+                "/services/pages/*", //
                 "/services/wiki/*", //
                 "/services/command/*", //
                 "/public/js/*", //

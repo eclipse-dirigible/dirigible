@@ -20,7 +20,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.server.PathContainer;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.util.ServletRequestPathUtils;
 
@@ -37,12 +36,16 @@ import jakarta.servlet.http.HttpServletRequest;
  * is answered 304 without a body.
  */
 @RestController
-@RequestMapping(BaseEndpoint.PREFIX_ENDPOINT_PUBLIC + "pages")
 class PagesEndpoint {
+
+    private static final String PUBLIC_PAGES = "/" + BaseEndpoint.PREFIX_ENDPOINT_PUBLIC + "pages";
+
+    private static final String SECURED_PAGES = "/" + BaseEndpoint.PREFIX_ENDPOINT_SECURED + "pages";
 
     /**
      * How many elements of the request path stand before a site's own path: the three segments
-     * {@code public}, {@code pages} and the project, each with the separator before it.
+     * {@code public} (or {@code services}), {@code pages} and the project, each with the separator
+     * before it.
      */
     private static final int SITE_PATH_START = 6;
 
@@ -59,16 +62,32 @@ class PagesEndpoint {
     }
 
     /**
-     * Serves a page of a project's site.
+     * Serves a page of a project's site to anyone.
      *
      * @param project the project
      * @param request the request
      * @return the page, or the answer that stands for it: a redirect, the site's not-found page, its
      *         error page
      */
-    @GetMapping({"/{project}", "/{project}/{*path}"})
+    @GetMapping({PUBLIC_PAGES + "/{project}", PUBLIC_PAGES + "/{project}/{*path}"})
     ResponseEntity<byte[]> page(@PathVariable("project") String project, HttpServletRequest request) {
-        PageResponse response = dispatcher.dispatch(project, sitePathOf(request), request);
+        return written(dispatcher.dispatch(project, sitePathOf(request), request, PageAccess.PUBLIC));
+    }
+
+    /**
+     * Serves a page of a project's site to a signed-in user. The security chain has required the
+     * sign-in, and the project's {@code .access} constraints the roles, before this runs.
+     *
+     * @param project the project
+     * @param request the request
+     * @return the page, or the answer that stands for it
+     */
+    @GetMapping({SECURED_PAGES + "/{project}", SECURED_PAGES + "/{project}/{*path}"})
+    ResponseEntity<byte[]> securedPage(@PathVariable("project") String project, HttpServletRequest request) {
+        return written(dispatcher.dispatch(project, sitePathOf(request), request, PageAccess.SECURED));
+    }
+
+    private static ResponseEntity<byte[]> written(PageResponse response) {
         byte[] body = response.body()
                               .getBytes(StandardCharsets.UTF_8);
         ResponseEntity.BodyBuilder answer = ResponseEntity.status(response.status())

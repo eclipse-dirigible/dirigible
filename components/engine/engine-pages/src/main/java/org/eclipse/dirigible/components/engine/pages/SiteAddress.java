@@ -25,11 +25,9 @@ import org.springframework.web.util.UriUtils;
  *        domain, the platform's prefix otherwise; never ends with a slash
  * @param configured whether the address was configured for the site - a site without one is not
  *        offered to search engines
+ * @param access who the site is served to, which decides where its static files are reached
  */
-record SiteAddress(String project, String origin, String prefix, boolean configured) implements RenderContext.Links {
-
-    /** What stands before a project's static files in a link. */
-    private static final String ASSETS_PREFIX = "/public/web/";
+record SiteAddress(String project, String origin, String prefix, boolean configured, PageAccess access) implements RenderContext.Links {
 
     /** What stands before a project's public files of the tenant's document store in a link. */
     private static final String FILES_PREFIX = "/public/files/";
@@ -41,7 +39,7 @@ record SiteAddress(String project, String origin, String prefix, boolean configu
 
     @Override
     public String asset(String path) {
-        return ASSETS_PREFIX + project + (path.startsWith("/") ? path : "/" + path);
+        return access.assetsPrefix() + project + (path.startsWith("/") ? path : "/" + path);
     }
 
     /**

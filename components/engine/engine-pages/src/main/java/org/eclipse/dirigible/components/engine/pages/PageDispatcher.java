@@ -97,20 +97,27 @@ class PageDispatcher {
      * @param project the project whose site is asked
      * @param path the requested path, relative to the site
      * @param request the request
+     * @param access who the request is served to; a secured answer is never indexed nor kept by a
+     *        shared cache, and a secured site has no sitemap and no robots file
      * @return the answer
      */
-    PageResponse dispatch(String project, PathContainer path, HttpServletRequest request) {
+    PageResponse dispatch(String project, PathContainer path, HttpServletRequest request, PageAccess access) {
+        PageResponse response = dispatchOn(project, path, request, access);
+        return access == PageAccess.SECURED ? response.privately() : response;
+    }
+
+    private PageResponse dispatchOn(String project, PathContainer path, HttpServletRequest request, PageAccess access) {
         List<PageRoute> site = routes.of(project);
         if (site.isEmpty()) {
             return routes.isInstalling() ? PageResponse.unavailable(RETRY_AFTER_SECONDS)
                     : PageResponse.page(404, builtIn(404), null, PageResponse.REVALIDATE, true);
         }
-        SiteAddress address = addresses.of(project, request);
+        SiteAddress address = addresses.of(project, request, access);
         String requested = path.value();
-        if (SITEMAP.equals(requested)) {
+        if (access == PageAccess.PUBLIC && SITEMAP.equals(requested)) {
             return PageResponse.file(SitemapWriter.sitemap(address, sitemapEntries(site)), PageResponse.XML);
         }
-        if (ROBOTS.equals(requested)) {
+        if (access == PageAccess.PUBLIC && ROBOTS.equals(requested)) {
             return PageResponse.file(SitemapWriter.robots(address), PageResponse.TEXT);
         }
         Optional<PageRoutes.Match> match = routes.match(project, path);

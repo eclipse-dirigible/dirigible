@@ -136,7 +136,7 @@
           <ol x-show="$store.notifications.items.length" x-h-notification-list>
             <template x-for="n in $store.notifications.items" :key="n.id">
               <li x-h-notification class="hbox" :data-unread="n.unread ? 'true' : 'false'">
-                <div x-h-notification-media><svg x-h-icon data-icon="circle-info" class="size-5" role="img" aria-label="info"></svg></div>
+                <div x-h-notification-media><svg x-h-icon data-icon="circle-info" class="size-5" role="presentation" aria-hidden="true"></svg></div>
                 <div class="vbox flex-1">
                   <h1 x-h-notification-title x-text="n.title"></h1>
                   <p x-h-notification-description x-text="n.description"></p>
@@ -151,7 +151,7 @@
         <div class="hbox items-center gap-2" x-show="$store.tenant.visible" x-cloak x-html="$store.tenant.markup"></div>
         <!-- Logged-in user: avatar; the dropdown shows the user name and Log out. -->
         <button x-h-button x-h-menu-trigger.dropdown data-variant="transparent" data-size="icon-sm"
-                :aria-label="$store.currentUser.name || 'Account'">
+                :aria-label="$store.currentUser.name || T('application-core:shell.user.menu', 'User menu')">
           <svg role="presentation" x-h-lucide data-lucide="circle-user"></svg>
         </button>
         <ul x-h-menu :aria-label="T('application-core:shell.user.menu', 'User menu')" data-align="bottom-end">
@@ -274,7 +274,7 @@
               <div class="builder-panel vbox gap-4">
                 <div class="hbox items-center gap-3">
                   <span x-h-avatar class="rounded-full" data-variant="positive">
-                    <svg x-h-icon data-icon="circle-success" role="img" aria-label="success"></svg>
+                    <svg x-h-icon data-icon="circle-success" role="presentation" aria-hidden="true"></svg>
                   </span>
                   <span class="text-lg font-medium">
                     <span x-text="$store.intent.appName"></span>
@@ -319,7 +319,7 @@
               <div class="builder-panel vbox gap-4">
                 <div class="hbox items-center gap-3">
                   <span x-h-avatar class="rounded-full" data-variant="negative">
-                    <svg x-h-icon data-icon="circle-error" role="img" aria-label="error"></svg>
+                    <svg x-h-icon data-icon="circle-error" role="presentation" aria-hidden="true"></svg>
                   </span>
                   <span class="text-lg font-medium"
                         x-text="$store.publish.problems.length
@@ -414,10 +414,10 @@
         <li x-h-notification.floating data-variant="toast" class="hbox items-center gap-3 min-w-3xs max-w-md">
           <div x-h-notification-media>
             <span x-h-avatar class="rounded-full" :data-variant="variant">
-              <template x-if="variant === 'positive'"><svg x-h-icon data-icon="circle-success" role="img" aria-label="success"></svg></template>
-              <template x-if="variant === 'negative'"><svg x-h-icon data-icon="circle-error" role="img" aria-label="error"></svg></template>
-              <template x-if="variant === 'warning'"><svg x-h-icon data-icon="circle-warning" role="img" aria-label="warning"></svg></template>
-              <template x-if="variant !== 'positive' && variant !== 'negative' && variant !== 'warning'"><svg x-h-icon data-icon="circle-info" role="img" aria-label="info"></svg></template>
+              <template x-if="variant === 'positive'"><svg x-h-icon data-icon="circle-success" role="presentation" aria-hidden="true"></svg></template>
+              <template x-if="variant === 'negative'"><svg x-h-icon data-icon="circle-error" role="presentation" aria-hidden="true"></svg></template>
+              <template x-if="variant === 'warning'"><svg x-h-icon data-icon="circle-warning" role="presentation" aria-hidden="true"></svg></template>
+              <template x-if="variant !== 'positive' && variant !== 'negative' && variant !== 'warning'"><svg x-h-icon data-icon="circle-info" role="presentation" aria-hidden="true"></svg></template>
             </span>
           </div>
           <div class="vbox flex-1 min-w-0">
@@ -426,7 +426,7 @@
           </div>
           <div x-h-notification-actions data-orientation="vertical">
             <button x-h-button x-h-notification-close class="rounded-full" data-variant="transparent" data-size="icon-md" :aria-label="T('application-core:generated.defaults.dismiss', 'Dismiss')">
-              <svg x-h-icon data-icon="close" role="img" aria-label="close"></svg>
+              <svg x-h-icon data-icon="close" role="presentation" aria-hidden="true"></svg>
             </button>
           </div>
         </li>

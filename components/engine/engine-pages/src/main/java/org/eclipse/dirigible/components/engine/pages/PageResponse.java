@@ -82,4 +82,13 @@ record PageResponse(int status, String body, String contentType, String language
     static PageResponse unavailable(int retryAfterSeconds) {
         return new PageResponse(503, "", HTML, null, NEVER_STORED, null, true, retryAfterSeconds);
     }
+
+    /**
+     * This answer as it is sent to a signed-in user: never kept by a shared cache and never indexed.
+     *
+     * @return the answer
+     */
+    PageResponse privately() {
+        return new PageResponse(status, body, contentType, language, PageAccess.privately(cacheControl), location, true, retryAfterSeconds);
+    }
 }

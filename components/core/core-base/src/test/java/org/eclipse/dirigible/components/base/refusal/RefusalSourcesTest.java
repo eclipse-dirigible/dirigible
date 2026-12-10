@@ -49,7 +49,8 @@ class RefusalSourcesTest {
      */
     private static final List<String> MIGRATED_MODULES = List.of("engine/engine-java", "engine/engine-cms", "engine/engine-bpm-flowable",
             "engine/engine-issues", "engine/engine-numbering", "engine/engine-document", "engine/engine-jobs", "engine/engine-native-apps",
-            "data/data-import", "data/data-export", "data/data-management", "data/data-migrations", "core/core-tenants-users");
+            "data/data-import", "data/data-export", "data/data-management", "data/data-migrations", "core/core-tenants-users",
+            "core/core-configurations", "security/security-oauth2", "data/data-processes");
 
     /**
      * The modules of a staff shell, whose 500s carry the failure's message for the staff to

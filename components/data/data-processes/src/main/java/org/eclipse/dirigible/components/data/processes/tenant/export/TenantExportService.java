@@ -19,6 +19,7 @@ import java.util.function.Supplier;
 
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.base.tenant.TenantNotFoundException;
 import org.slf4j.Logger;
@@ -49,6 +50,7 @@ import org.springframework.web.server.ResponseStatusException;
 class TenantExportService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(TenantExportService.class);
+
 
     /** The statuses of an export that still runs or waits to. */
     static final List<TenantExportStatus> ACTIVE = List.of(TenantExportStatus.REQUESTED, TenantExportStatus.RUNNING);
@@ -113,12 +115,12 @@ class TenantExportService {
         synchronized (this) {
             export = writes.execute(status -> {
                 if (exports.existsByTenantIdAndStatusIn(tenantId, ACTIVE)) {
-                    throw new ResponseStatusException(HttpStatus.CONFLICT, "An export of this tenant is still running");
+                    throw stillRunning();
                 }
                 int limit = maxArchives();
                 if (exports.countByTenantIdAndStatus(tenantId, TenantExportStatus.COMPLETED) >= limit) {
-                    throw new ResponseStatusException(HttpStatus.CONFLICT,
-                            "This tenant keeps " + limit + " exports already - delete one to start another");
+                    throw Refusal.conflict("application-core:refusals.tenantExport.limitReached",
+                            "This tenant already keeps as many exports as it may. Delete one to start another.");
                 }
                 return exports.save(new TenantExport(tenantId, requestedBy, clock.get()));
             });
@@ -175,7 +177,9 @@ class TenantExportService {
     TenantExport downloadable(String tenantId, long id) {
         TenantExport export = require(tenantId, id);
         if (export.getStatus() != TenantExportStatus.COMPLETED) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "The export has no archive: it is " + export.getStatus());
+            throw export.isActive() ? stillRunning()
+                    : Refusal.conflict("application-core:refusals.tenantExport.failed",
+                            "This export failed and has no archive. Start a new one.");
         }
         if (export.getExpiresAt() != null && !clock.get()
                                                    .isBefore(export.getExpiresAt())) {
@@ -219,15 +223,21 @@ class TenantExportService {
     void delete(String tenantId, long id) {
         TenantExport export = require(tenantId, id);
         if (export.isActive()) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "The export is still running");
+            throw stillRunning();
         }
         try {
             archives.deleteExportFolder(id);
         } catch (IOException ex) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "The export's archive could not be deleted", ex);
+            LOGGER.error("Could not delete the archive of export [{}] of tenant [{}]", id, LogSanitizer.sanitize(tenantId), ex);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
         }
         writes.executeWithoutResult(status -> exports.deleteById(id));
         LOGGER.info("Deleted export [{}] of tenant [{}]", id, LogSanitizer.sanitize(tenantId));
+    }
+
+    private static Refusal stillRunning() {
+        return Refusal.conflict("application-core:refusals.tenantExport.running",
+                "An export of this tenant is still running. Wait for it to finish.");
     }
 
     private TenantExport require(String tenantId, long id) {
