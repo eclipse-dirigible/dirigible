@@ -48,7 +48,7 @@ class GeneratedShellTenantUsersIT extends IntegrationTest {
     private static final String PROJECT = "tenant-users-shell";
     private static final String GUARD =
             "x-show=\"($store.tenantUsers && $store.tenantUsers.visible) || ($store.printTemplates && $store.printTemplates.visible)"
-                    + " || ($store.tenantExport && $store.tenantExport.visible)\"";
+                    + " || ($store.tenantExport && $store.tenantExport.visible) || ($store.seedPacks && $store.seedPacks.visible)\"";
 
     @Autowired
     private WorkspaceService workspaceService;
@@ -73,6 +73,9 @@ class GeneratedShellTenantUsersIT extends IntegrationTest {
         assertTrue(index.contains("stores/tenantExport.js"), "the shell must load the tenantExport store");
         assertTrue(settings.contains("select('tenantExport'"), "Settings must offer the Data export entry");
         assertTrue(settings.contains("$store.tenantExport.markup"), "Settings must render the Data export fragment");
+        assertTrue(index.contains("stores/seedPacks.js"), "the shell must load the seedPacks store");
+        assertTrue(settings.contains("select('seedPacks'"), "Settings must offer the Data packs entry");
+        assertTrue(settings.contains("$store.seedPacks.markup"), "Settings must render the Data packs fragment");
         assertFalse(index.contains("$dollar"), "no unrendered Velocity reference may reach the page");
     }
 
@@ -88,6 +91,7 @@ class GeneratedShellTenantUsersIT extends IntegrationTest {
         assertTrue(settings.contains("select('printTemplates'"),
                 "Settings must offer the Print Templates entry beside the setting entities");
         assertTrue(settings.contains("select('tenantExport'"), "Settings must offer the Data export entry beside the setting entities");
+        assertTrue(settings.contains("select('seedPacks'"), "Settings must offer the Data packs entry beside the setting entities");
         assertTrue(settings.contains("shell.settings.configuration"), "the setting entities must still be listed");
     }
 
