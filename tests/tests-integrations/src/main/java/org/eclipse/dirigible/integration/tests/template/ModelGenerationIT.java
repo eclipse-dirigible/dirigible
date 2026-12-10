@@ -559,12 +559,22 @@ class ModelGenerationIT extends IntegrationTest {
                             + " var document = { addEventListener: (event, callback) => callback() };"
                             + " var Alpine = { data: (name, factory) => { pages[name] = factory; }, store: () => undefined };"
                             + " var T = (key, fallback) => fallback; var __search = null;"
-                            + " var App = { services: { api: { post: (url, body) => { if (/\\/search/.test(url)) { __search = body;"
-                            + " return Promise.resolve([]); } return Promise.resolve({ count: 0 }); } } } };");
+                            + " var __seed = { Category: { 1: 'Tools', 2: 'garden', 3: 'Books' } };"
+                            // A search without $offset is a relation's label search (#8358), answered
+                            // from the seeded labels of the relation whose controller it names.
+                            + " var App = { services: { api: { post: (url, body) => {"
+                            + "   if (/\\/search/.test(url) && body.$offset === undefined) {"
+                            + "     var rel = Object.entries(page.relations || {}).find(e => url.indexOf(e[1].url) === 0);"
+                            + "     if (!rel) return Promise.resolve([]);"
+                            + "     var map = __seed[rel[0]] || {}; var c = body.conditions[body.conditions.length - 1];"
+                            + "     var t = String(c.value).replace(/%/g, '').toLowerCase();"
+                            + "     return Promise.resolve(Object.keys(map).filter(k => String(map[k]).toLowerCase().includes(t))"
+                            + "       .map(k => ({ [rel[1].key]: Number(k), [rel[1].text]: map[k] })));" + "   }"
+                            + "   if (/\\/search/.test(url)) { __search = body; return Promise.resolve([]); }"
+                            + "   return Promise.resolve({ count: 0 }); } } } };");
             context.eval("js", basePage);
             context.eval("js", page);
-            context.eval("js",
-                    "var page = pages['ItemListPage'](); page.lookups = { Category: { 1: 'Tools', 2: 'garden', 3: 'Books' } }; " + action);
+            context.eval("js", "var page = pages['ItemListPage'](); page.lookups = JSON.parse(JSON.stringify(__seed)); " + action);
             return context.eval("js",
                     "!__search ? 'no request' : (__search.$sort ? '$sort ' + __search.$sort + ' ' + __search.$order + ' | ' : '')"
                             + " + (__search.anyOf ? 'anyOf ' + JSON.stringify(__search.anyOf) + ' | ' : '')"

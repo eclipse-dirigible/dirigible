@@ -4787,7 +4787,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // ...which resolves an EntityStatus FK like every list: a label lookup loaded on the page and
         // a badge cell in the table (the raw-id regression class: the lookup loop skipped
         // DOCUMENT_STATUS widgets).
-        assertTrue(campaignListPage.contains("all['Status']"),
+        assertTrue(campaignListPage.contains("'Status': { url: '"),
                 "the master's list must load the EntityStatus label lookup like any dropdown relation");
         assertTrue(campaignListView.contains("statusVariant(lookupText('Status', row.Status), row.Status)"),
                 "the master's table must render the EntityStatus column as a resolved badge, not a raw id");
@@ -4919,9 +4919,12 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // than per keystroke - and no filter control sits in the table's header any more.
         assertTrue(unitManageView.contains("@click=\"applyFilterDraft()\""),
                 "the Filter menu must apply the edited filter through applyFilterDraft");
-        // The toolbar's search box reads its page from the server once typing pauses (#9273); that is
-        // the only debounced query the list sends.
+        // The toolbar's search box reads its page from the server once typing pauses (#9273), and a
+        // relation filter's option search finds its target's rows beyond the first page (#8358); those
+        // are the only debounced queries the list sends.
         assertFalse(unitManageView.replace("@input.debounce.300ms=\"onSearchChange()\"", "")
+                                  .replace("@input.debounce.300ms=\"searchFilterOptions(editedFilterColumn.name, $event.target.value)\"",
+                                          "")
                                   .contains("@input.debounce"),
                 "no filter control may debounce a query per keystroke from inside the table any more");
         // ...and it must never blank the table or show the empty state while a POST /search is in
@@ -5474,8 +5477,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // The personal list must resolve relation columns to labels exactly like the power list
         // (the raw-FK-id regression class) - and never fetch a lookup for the owner relation,
         // which is not rendered on the personal surface at all.
-        assertTrue(myList.contains("all['Unit']"), "the my list must load the label lookup for a rendered relation column");
-        assertTrue(!myList.contains("all['Person']"), "the my list must not fetch a lookup for the personal-owner relation");
+        assertTrue(myList.contains("'Unit': { url: '"), "the my list must load the label lookup for a rendered relation column");
+        assertTrue(!myList.contains("'Person': { url: '"), "the my list must not fetch a lookup for the personal-owner relation");
         // The personal list exports/prints the OWN rows through the same shared helpers - the
         // sensitive/owner columns are already absent from its column set, so they never export.
         assertTrue(myList.contains("exportRowsCsv(await App.services.api.getAll(this.apiPath)"),
@@ -10287,7 +10290,12 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                     "var __posts = []; var __lists = 0;" + " App.services.api = {"
                             + "   getAll: (url, options) => { if (options && options.baseUrl === '') return Promise.resolve(" + lookupRows
                             + "); __lists++; return Promise.resolve([]); },"
-                            + "   post: (url, body) => { if (!/\\/search/.test(url)) return Promise.resolve({ count: 1 });"
+                            // a relation's target is read by its keys or its label (#8358), out of lookupRows
+                            + "   post: (url, body, options) => { if (options && options.baseUrl === '') { const c = body.conditions[body.conditions.length - 1];"
+                            + "     return Promise.resolve(" + lookupRows
+                            + ".filter(r => c.operator === 'IN' ? c.value.map(String).includes(String(r[c.propertyName]))"
+                            + "       : String(r[c.propertyName]) === String(c.value))); }"
+                            + "     if (!/\\/search/.test(url)) return Promise.resolve({ count: 1 });"
                             + "     __posts.push(JSON.stringify(body.conditions)); return Promise.resolve([{ Id: 9 }]); } };");
             context.eval("js", classpathResource("/META-INF/dirigible/application-core/shell/js/components/pages/basePage.js"));
             context.eval("js", pageScript);
@@ -10346,13 +10354,23 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                     + " var Alpine = { data: (name, factory) => { pages[name] = factory; }, store: () => undefined, directive: () => {} };"
                     + " window.location = { hash: '', pathname: '/' };");
             context.eval("js", classpathResource("/META-INF/dirigible/application-core/shell/js/app.js"));
+            // A search without $offset is a relation's label search (#8358): it is answered from the
+            // seeded labels of the relation whose controller it names.
             context.eval("js",
-                    "var __search = null; App.services.api = {"
-                            + "   post: (url, body) => { if (/\\/search/.test(url)) { __search = body; return Promise.resolve([]); }"
+                    "var __search = null; var __seed = " + lookups + "; App.services.api = {" + "   post: (url, body) => {"
+                            + "     if (/\\/search/.test(url) && body.$offset === undefined) {"
+                            + "       var rel = Object.entries(page.relations || {}).find(e => url.indexOf(e[1].url) === 0);"
+                            + "       if (!rel) return Promise.resolve([]);"
+                            + "       var map = __seed[rel[0]] || {}; var c = body.conditions[body.conditions.length - 1];"
+                            + "       var hit = k => c.operator === 'IN' ? c.value.map(String).includes(k)"
+                            + "         : String(map[k]).toLowerCase().includes(String(c.value).replace(/%/g, '').toLowerCase());"
+                            + "       return Promise.resolve(Object.keys(map).filter(hit)"
+                            + "         .map(k => ({ [rel[1].key]: isNaN(Number(k)) ? k : Number(k), [rel[1].text]: map[k] })));" + "     }"
+                            + "     if (/\\/search/.test(url)) { __search = body; return Promise.resolve([]); }"
                             + "     return Promise.resolve({ count: 0 }); } };");
             context.eval("js", classpathResource("/META-INF/dirigible/application-core/shell/js/components/pages/basePage.js"));
             context.eval("js", pageScript);
-            context.eval("js", "var page = pages['" + componentName + "'](); page.lookups = " + lookups + "; " + action);
+            context.eval("js", "var page = pages['" + componentName + "'](); page.lookups = JSON.parse(JSON.stringify(__seed)); " + action);
             return context.eval("js",
                     "!__search ? 'pending' : (__search.$sort ? '$sort ' + __search.$sort + ' ' + __search.$order + ' | ' : '')"
                             + " + (__search.anyOf ? 'anyOf ' + JSON.stringify(__search.anyOf) + ' | ' : '')"

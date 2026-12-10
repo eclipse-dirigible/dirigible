@@ -159,7 +159,7 @@ document.addEventListener('alpine:init', () => {
       this.pollWhile(() => this.hasMovingRows(), () => this.load(true, true), ${refreshEvery}000);
 #end
       await this.load(urlFiltered);
-      if (!this.urlLookupsLoaded) this.loadLookups();
+      this.loadLookups();
       this.selectFromRoute();
       // A custom action changes rows this view lists (a transition flips a status, a create-from adds
       // a record) through its own endpoint, not this page's editing path. Re-read on every action so
@@ -639,35 +639,93 @@ document.addEventListener('alpine:init', () => {
       return window.HarmoniaFormat.value(v, isDate);
     },
 
-    lookups: {},   // relationship property name -> { fkValue: label }
-    // relationship property name -> [{ value, text }]: the Filter menu's options, in the order the
-    // form's picker of the same relation lists them (#9183). Kept beside the map because the map
-    // cannot carry an order - an object lists its integer keys ascending, whatever order they arrived in.
+    lookups: {},   // relationship property name -> { fkValue: label }, for the keys read so far
+    // relationship property name -> [{ value, text }]: the Filter menu's options - the first page of the
+    // target (#8358), searched on the server beyond it - in the order the form's picker of the same
+    // relation lists them (#9183). Kept beside the map because the map cannot carry an order - an
+    // object lists its integer keys ascending, whatever order they arrived in.
     lookupOptions: {},
-    // Fetch the referenced rows for each relationship (DROPDOWN) and MULTISELECT property once,
-    // mapping key -> label.
-    async loadLookups() {
-      const all = {};
-      const options = {};
+    // Where each relationship (DROPDOWN, EntityStatus) and MULTISELECT column's labels come from.
+    relations: {
 #foreach($property in $properties)
 #if($property.widgetType == "DROPDOWN" || $property.widgetType == "DOCUMENT_STATUS" || $property.widgetType == "MULTISELECT")
+      '${property.name}': { url: '${property.widgetDropdownControllerUrl}', key: '${property.widgetDropDownKey}', text: '${property.widgetDropDownValue}', ordered: '$!{property.widgetOptionsOrdered}'#if($property.widgetType == "MULTISELECT"), multi: true#end#if($property.widgetDropDownDocumentNumber), documentNumber: true#end },
+#end
+#end
+    },
+    // The label a relationship column shows for one target row (a draft number reads as the draft
+    // marker, #7722).
+    relationLabel(rel, row) { return rel.documentNumber ? window.HarmoniaFormat.documentNumber(row[rel.text]) : row[rel.text]; },
+    rememberLabels(name, rows) {
+      const rel = this.relations[name];
+      const map = { ...(this.lookups[name] || {}) };
+      (rows || []).forEach(e => { map[e[rel.key]] = this.relationLabel(rel, e); });
+      this.lookups = { ...this.lookups, [name]: map };
+    },
+    // The labels of the relation keys on screen (#8358): the keys the page's rows hold, and a filter's
+    // value, read with one IN per relation - never the target table. Keys already known are not asked
+    // for again, and a call made while one runs is folded into one more run after it.
+    lookupsLoading: false,
+    lookupsAgain: false,
+    async loadLookups() {
+      if (this.lookupsLoading) { this.lookupsAgain = true; return; }
+      this.lookupsLoading = true;
       try {
-        const opt${property.name} = await App.services.api.getAll('${property.widgetDropdownControllerUrl}', { baseUrl: '' });
-        const map${property.name} = {};
-        (opt${property.name} || []).forEach(e => { map${property.name}[e.${property.widgetDropDownKey}] = #labelOf($property "e"); });
-        all['${property.name}'] = map${property.name};
-#if($property.widgetType != "MULTISELECT")
-        options['${property.name}'] = this.sortOptions((opt${property.name} || []).map(e => ({ value: String(e.${property.widgetDropDownKey}), text: #labelOf($property "e") })), '$!{property.widgetOptionsOrdered}');
-#end
-      } catch (e) {
-        console.error('[${name}ManageListPage] failed to load lookup for ${property.name}', e);
+        do {
+          this.lookupsAgain = false;
+          await Promise.all(Object.keys(this.relations).map(name => this.loadLookup(name)));
+        } while (this.lookupsAgain);
+      } finally {
+        this.lookupsLoading = false;
       }
-#end
-#end
-      this.lookups = all;
-      this.lookupOptions = options;
       this.refreshIcons();
     },
+    async loadLookup(name) {
+      const rel = this.relations[name];
+      const known = this.lookups[name] || {};
+      const held = this.columnFilters[name];
+      const keys = this.keysOf(this.items, name, rel.multi).concat(Array.isArray(held) ? held : (held == null || held === '' ? [] : [held]));
+      const missing = keys.filter(k => !Object.prototype.hasOwnProperty.call(known, String(k)));
+      if (!missing.length) return;
+      try {
+        this.rememberLabels(name, await this.rowsByKeys(rel.url, rel.key, missing));
+      } catch (e) {
+        console.error('[${name}ManageListPage] failed to load the labels of ' + name, e);
+      }
+    },
+
+    // The Filter menu's options for a relation (#8358): the first page of its target, the label of the
+    // value in force beside it, and a search on the server for a target larger than the page.
+    async loadFilterOptions(name) {
+      const rel = this.relations[name];
+      if (!rel || this.lookupOptions[name]) return;
+      const toOptions = rows => (rows || []).map(e => ({ value: String(e[rel.key]), text: this.relationLabel(rel, e) }));
+      try {
+        const rows = await this.pickerRows('filter.' + name, rel.url, { text: rel.text, ordered: rel.ordered,
+          merge: (found) => {
+            this.rememberLabels(name, found);
+            const listed = new Set((this.lookupOptions[name] || []).map(o => o.value));
+            const added = toOptions(found).filter(o => !listed.has(o.value));
+            if (added.length) this.lookupOptions = { ...this.lookupOptions, [name]: this.sortOptions((this.lookupOptions[name] || []).concat(added), rel.ordered) };
+          } });
+        this.rememberLabels(name, rows);
+        const options = this.sortOptions(toOptions(rows), rel.ordered);
+        // The value in force is listed even when the first page does not hold it.
+        const held = this.columnFilters[name];
+        if (held != null && held !== '' && !Array.isArray(held) && !options.some(o => o.value === String(held))) {
+          options.unshift({ value: String(held), text: this.lookupText(name, held) });
+        }
+        this.lookupOptions = { ...this.lookupOptions, [name]: options };
+      } catch (e) {
+        console.error('[${name}ManageListPage] failed to load the filter options of ' + name, e);
+      }
+    },
+    // Whether the Filter menu lists every row of a relation's target - else it offers its search.
+    filterOptionsComplete(name) {
+      const picker = this.pickers['filter.' + name];
+      return !picker || picker.complete;
+    },
+    searchFilterOptions(name, term) { return this.searchPicker('filter.' + name, term); },
     // A relationship FK shows its referenced label; otherwise fall back to the formatted value.
     lookupText(prop, v) {
       const m = this.lookups[prop];
@@ -811,6 +869,7 @@ document.addEventListener('alpine:init', () => {
       }
       this.items = page.rows;
       this.listTotal = page.total;
+      this.loadLookups();
       // The selected record stays open; on this page it shows the row as just read.
       if (this.selected) {
         this.selected = this.items.find(it => it.${primaryKeysString} === this.selected.${primaryKeysString}) || this.selected;
@@ -832,12 +891,14 @@ document.addEventListener('alpine:init', () => {
       if (anyOf.length) filter.anyOf = anyOf;
       return filter;
     },
-    // The keys of a relation column whose label holds the typed text, as the column shows it.
-    searchLabelKeys(col, text) {
-      const map = this.lookups[col.name] || {};
-      const typed = text.toLowerCase();
-      return Object.keys(map).filter(k => String(map[k]).toLowerCase().includes(typed))
-        .map(k => (isNaN(Number(k)) ? k : Number(k)));
+    // The keys of a relation column whose label holds the typed text, as the column shows it: the
+    // first page of its target's matches, found on the server (#8358).
+    async searchLabelKeys(col, text) {
+      const rel = this.relations[col.name];
+      if (!rel || rel.multi) return [];
+      const rows = await this.labelMatches(rel.url, rel.text, text);
+      this.rememberLabels(col.name, rows);
+      return (rows || []).map(e => e[rel.key]);
     },
 
     // Re-read the page on screen under what the user just changed - a filter, the search, the sort,
@@ -916,7 +977,6 @@ document.addEventListener('alpine:init', () => {
     // (#9080) as <Property>.from / <Property>.to, each a YYYY-MM-DD day, either alone for an open
     // range. Any other type and an unknown name are ignored.
     urlFilterTexts: {},   // relation column -> the label a link named, for a chip holding several keys or none
-    urlLookupsLoaded: false,
     async applyUrlFilters() {
       if (this.inlineHosted()) return false;
       const hash = String(window.location.hash || '');
@@ -938,10 +998,16 @@ document.addEventListener('alpine:init', () => {
         .map(c => ({ name: c.name, from: day(c.name + '.from'), to: day(c.name + '.to') }))
         .filter(r => r.from || r.to);
       if (!wanted.length && !ranges.length) return false;
-      if (wanted.some(c => c.type === 'fk')) {
-        await this.loadLookups();
-        this.urlLookupsLoaded = true;
-      }
+      // A relation is named by its label: the target rows carrying exactly that label, read by it (#8358).
+      await Promise.all(wanted.filter(c => c.type === 'fk').map(async (col) => {
+        const rel = this.relations[col.name];
+        try {
+          this.rememberLabels(col.name, await App.services.api.post(rel.url + '/search',
+            { conditions: [{ propertyName: rel.text, operator: 'EQ', value: String(params[col.name]) }] }, { baseUrl: '' }));
+        } catch (e) {
+          console.error('[${name}ManageListPage] failed to read the ' + col.name + ' a link names', e);
+        }
+      }));
       const next = { ...this.columnFilters };
       const texts = { ...this.urlFilterTexts };
       for (const col of wanted) {
@@ -1012,6 +1078,7 @@ document.addEventListener('alpine:init', () => {
     // column edits a { from, to } copy, so Cancel leaves the range in force untouched.
     openFilterEditor(name) {
       this.filterEditing = name;
+      this.loadFilterOptions(name);
       const v = this.columnFilters[name];
       if (this.editedFilterColumn && this.editedFilterColumn.type === 'date') {
         this.filterDraft = { from: (v && v.from) || '', to: (v && v.to) || '' };

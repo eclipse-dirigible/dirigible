@@ -70,25 +70,34 @@ document.addEventListener('alpine:init', () => {
       this.onActionDone(() => this.refresh());
     },
 
-    lookups: {},   // relationship column name -> { fkValue: label }
-    // Resolve every rendered relation column to its label, exactly like the power list - the
-    // personal-owner relation and sensitive fields are not rendered, so no lookup is fetched for
-    // them. Loaded after the rows so the list paints immediately; cells re-render as maps arrive.
-    async loadLookups() {
-      const all = {};
+    lookups: {},   // relationship column name -> { fkValue: label }, for the keys read so far
+    // Every rendered relation column, exactly like the power list - the personal-owner relation and
+    // sensitive fields are not rendered, so no label is read for them.
+    relations: {
 #foreach($property in $properties)
 #if(($property.widgetType == "DROPDOWN" || $property.widgetType == "MULTISELECT") && $property.name != "$!{personalProperty}" && !$property.sensitiveProperty && (!$property.auditType || $property.auditType == "NONE") && $property.widgetIsMajor != "false")
-      try {
-        const opt${property.name} = await App.services.api.getAll('${property.widgetDropdownControllerUrl}', { baseUrl: '' });
-        const map${property.name} = {};
-        (opt${property.name} || []).forEach((e) => { map${property.name}[e.${property.widgetDropDownKey}] = #labelOf($property "e"); });
-        all['${property.name}'] = map${property.name};
-      } catch (e) {
-        console.error('[${name}MyListPage] failed to load lookup for ${property.name}', e);
-      }
+      '${property.name}': { url: '${property.widgetDropdownControllerUrl}', key: '${property.widgetDropDownKey}', text: '${property.widgetDropDownValue}'#if($property.widgetType == "MULTISELECT"), multi: true#end#if($property.widgetDropDownDocumentNumber), documentNumber: true#end },
 #end
 #end
-      this.lookups = all;
+    },
+    // The labels of the relation keys on the page (#8358), one IN per relation - never the target
+    // table. Loaded after the rows so the list paints immediately; cells re-render as labels arrive.
+    async loadLookups() {
+      await Promise.all(Object.keys(this.relations).map(async (name) => {
+        const rel = this.relations[name];
+        const known = this.lookups[name] || {};
+        const missing = this.keysOf(this.items, name, rel.multi).filter(k => !Object.prototype.hasOwnProperty.call(known, String(k)));
+        if (!missing.length) return;
+        try {
+          const map = { ...known };
+          (await this.rowsByKeys(rel.url, rel.key, missing)).forEach((e) => {
+            map[e[rel.key]] = rel.documentNumber ? window.HarmoniaFormat.documentNumber(e[rel.text]) : e[rel.text];
+          });
+          this.lookups = { ...this.lookups, [name]: map };
+        } catch (e) {
+          console.error('[${name}MyListPage] failed to load the labels of ' + name, e);
+        }
+      }));
     },
 
     // `quiet` keeps the current rows on screen until the fresh rows arrive.
@@ -119,9 +128,10 @@ document.addEventListener('alpine:init', () => {
 
     get totalPages() { return Math.max(1, Math.ceil(this.listTotal / this.pageSize)); },
     // A page turn reads the page it turns to, keeping the rows on screen until it arrives.
-    goPage(n) {
+    async goPage(n) {
       this.currentPage = Math.max(1, Math.min(n, this.totalPages));
-      this.load(true);
+      await this.load(true);
+      this.loadLookups();
     },
     // The page numbers the pager shows: first, last and the current page's neighbours, '...' over
     // each gap - at most 7 entries, so a long list never renders a link per page.
