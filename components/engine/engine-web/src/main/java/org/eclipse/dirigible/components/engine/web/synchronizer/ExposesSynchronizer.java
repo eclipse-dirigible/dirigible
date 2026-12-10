@@ -161,13 +161,18 @@ public class ExposesSynchronizer extends BaseSynchronizer<Expose, Long> {
         String cause;
         try {
             Expose expose = GSON.fromJson(new String(content, StandardCharsets.UTF_8), Expose.class);
-            if (expose != null) {
-                // the reason is the parser's alone, never a key of the file
-                expose.setParseError(null);
-                return expose;
+            if (expose == null) {
+                cause = "the file is empty";
+                logger.warn("[{}] is empty and cannot be read as a web.json", location);
+            } else {
+                cause = findUnstorableExposedPath(expose.getExposes());
+                if (cause == null) {
+                    // the reason is the parser's alone, never a key of the file
+                    expose.setParseError(null);
+                    return expose;
+                }
+                logger.warn("[{}] cannot be read as a web.json: {}", location, cause);
             }
-            cause = "the file is empty";
-            logger.warn("[{}] is empty and cannot be read as a web.json", location);
         } catch (JsonParseException e) {
             cause = e.getMessage();
             logger.warn("[{}] cannot be read as a web.json", location, e);
@@ -177,6 +182,34 @@ public class ExposesSynchronizer extends BaseSynchronizer<Expose, Long> {
         unreadable.setParseError(
                 parseError.length() > Expose.PARSE_ERROR_LENGTH ? parseError.substring(0, Expose.PARSE_ERROR_LENGTH) : parseError);
         return unreadable;
+    }
+
+    /**
+     * Finds an exposed path the stored artefact cannot hold as written. The paths are stored as one
+     * comma-separated, trimmed column, and every round registers them again from that column, so a path
+     * that does not survive it would restrict otherwise than the file says: {@code "ui,data"} would
+     * come back as two paths, {@code " ui"} as {@code "ui"}, and a {@code null} would fail the save,
+     * leaving no artefact and the project served whole.
+     *
+     * @param exposes the exposed paths of the file, {@code null} when it lists none
+     * @return why a path cannot be stored, {@code null} when every path can
+     */
+    private static String findUnstorableExposedPath(String[] exposes) {
+        if (exposes == null) {
+            return null;
+        }
+        for (String exposed : exposes) {
+            if (exposed == null) {
+                return "an exposed path is null";
+            }
+            if (exposed.contains(",")) {
+                return "the exposed path [" + exposed + "] contains a comma";
+            }
+            if (!exposed.equals(exposed.trim())) {
+                return "the exposed path [" + exposed + "] starts or ends with a blank";
+            }
+        }
+        return null;
     }
 
     /**

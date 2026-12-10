@@ -108,13 +108,17 @@ class ExposesSynchronizerUnreadableTest {
 
     /**
      * Content that is not a {@code web.json} - cut off, of the wrong shape, or empty - yields the
-     * project's artefact with the reason, instead of failing the definition.
+     * project's artefact with the reason, instead of failing the definition. So does an exposed path
+     * the stored artefact cannot hold as written: a {@code null} failed the save and left the project
+     * served whole, and a comma or a surrounding blank came back from the stored column as other paths
+     * than the file's.
      *
      * @param content the content of the file
      * @throws ParseException never, which is the point
      */
     @ParameterizedTest
-    @ValueSource(strings = {TRUNCATED, "{ \"exposes\": \"ui\" }", "[ \"ui\" ]", "", "   "})
+    @ValueSource(strings = {TRUNCATED, "{ \"exposes\": \"ui\" }", "[ \"ui\" ]", "", "   ", "{ \"exposes\": [ \"ui\", null ] }",
+            "{ \"exposes\": [ \"ui,data\" ] }", "{ \"exposes\": [ \" ui\" ] }", "{ \"exposes\": [ \"ui \" ] }"})
     void contentThatCannotBeReadYieldsAnArtefactCarryingTheReason(String content) throws ParseException {
         List<Expose> parsed = synchronizer.parseImpl(LOCATION, content.getBytes(StandardCharsets.UTF_8));
 

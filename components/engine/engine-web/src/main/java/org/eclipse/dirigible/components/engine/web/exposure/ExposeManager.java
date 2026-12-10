@@ -118,8 +118,14 @@ public class ExposeManager {
                         exposedPath = IRepository.SEPARATOR + exposedPath;
                     }
 
-                    // path matches of one of the exposed path values, so it is allowed
-                    if (path.startsWith(name + exposedPath)) {
+                    // the exposed path is a folder or a file of the project: it exposes itself and
+                    // what is under it, never a sibling that merely starts with its name
+                    // ("ui" does not expose "ui-secret.csv" or "uix/")
+                    String exposed = name + exposedPath;
+                    while (exposed.endsWith(IRepository.SEPARATOR)) {
+                        exposed = exposed.substring(0, exposed.length() - 1);
+                    }
+                    if (path.equals(exposed) || path.startsWith(exposed + IRepository.SEPARATOR)) {
                         return true;
                     }
                 }
