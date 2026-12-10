@@ -105,7 +105,7 @@ A page file is HTML named **`*.ssr.html`**, with the data-filled regions written
 - **Harmonia styles a component from its script and takes some visible text from an expression** (an accordion trigger's title, a select's options, an icon). Such text is in the page for the browser and not for a crawler: text that must be indexed is written as markup, or goes into the page's JSON-LD (the fixture's FAQ does both: the answers are markup, the questions are in a `FAQPage`). Per `harmonia-ui.md`, nothing about this is worked around here.
 - **Nothing is enhanced outside an `x-data` root.** Alpine initializes the elements under `[x-data]` (or `[x-init]`) and no others, so a page whose markup carries only `x-h-*` directives is served right and stays as the server sent it: unstyled components, an accordion without its titles. The layout's `<body x-data>` is what makes every page of a site a root; `PagesEngineHarmoniaIT` fails without it. A crawler never notices, which is why only a browser test can.
 - **The server never runs Alpine or Harmonia**, so nothing is upgraded twice - as long as no page file carries markup Harmonia has already upgraded (no `data-slot` in a page file).
-- **Tenants**: an anonymous request has the tenant its host resolves to. Under `TOKEN_GROUPS` that is always the default tenant, so a public site is the default tenant's there; under `SUBDOMAIN` the proxy must forward a host that names the tenant.
+- **Tenants**: an anonymous request has the tenant its host resolves to, under `SUBDOMAIN` and `TOKEN_GROUPS` alike (#9265), so the proxy must forward a host that names the tenant; with `DIRIGIBLE_TENANT_PUBLIC_HOST_REQUIRED` a host naming no provisioned tenant is a 404. See `tenants.md`.
 
 ### Tests
 

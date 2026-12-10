@@ -24,6 +24,7 @@ import org.eclipse.dirigible.components.tenants.domain.TenantStatus;
 import org.eclipse.dirigible.components.tenants.service.TenantService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.stereotype.Service;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
@@ -41,6 +42,9 @@ public class TenantExtractor {
     private static final List<String> HOST_HEADERS = List.of("host", "x-forwarded-host");
 
     private static final String AUTHORIZATION_HEADER = "Authorization";
+
+    /** The prefixes of the public sites, whose anonymous requests take their tenant from the host. */
+    private static final List<String> PUBLIC_SITE_PREFIXES = List.of("/public/pages/", "/public/java/", "/public/web/");
 
     /** The Constant TENANT_SUBDOMAIN_PATTERN. */
     private static final Pattern TENANT_SUBDOMAIN_PATTERN = Pattern.compile(DirigibleConfig.TENANT_SUBDOMAIN_REGEX.getStringValue());
@@ -65,12 +69,14 @@ public class TenantExtractor {
     private final TenantService tenantService;
     private final boolean multitenantModeEnabled;
     private final TenantResolutionStrategy resolutionStrategy;
+    private final boolean publicHostRequired;
     private final Gson gson;
 
     public TenantExtractor(TenantService tenantService) {
         this.tenantService = tenantService;
         this.multitenantModeEnabled = DirigibleConfig.MULTI_TENANT_MODE_ENABLED.getBooleanValue();
         this.resolutionStrategy = TenantResolutionStrategy.fromConfiguration();
+        this.publicHostRequired = DirigibleConfig.TENANT_PUBLIC_HOST_REQUIRED.getBooleanValue();
         this.gson = new GsonBuilder().serializeNulls()
                                      .create();
     }
@@ -79,14 +85,87 @@ public class TenantExtractor {
      * Determines the tenant of the request according to the configured resolution strategy.
      *
      * @param request the request
-     * @return the tenant, empty only when the strategy is {@link TenantResolutionStrategy#SUBDOMAIN}
-     *         and the host names no registered tenant
+     * @return the tenant, empty when the host names no tenant that may serve the request: under
+     *         {@link TenantResolutionStrategy#SUBDOMAIN} a host naming no registered tenant, and with
+     *         {@link DirigibleConfig#TENANT_PUBLIC_HOST_REQUIRED} an anonymous public request whose
+     *         host names no provisioned tenant
      */
     public Optional<Tenant> determineTenant(HttpServletRequest request) {
+        if (multitenantModeEnabled && (resolutionStrategy == TenantResolutionStrategy.TOKEN_GROUPS || publicHostRequired)
+                && isAnonymousPublicRequest(request)) {
+            return determinePublicSiteTenant(request);
+        }
         return switch (resolutionStrategy) {
             case SUBDOMAIN -> determineTenantSubdomain(request);
             case TOKEN_GROUPS -> determineSelectedTenant(request);
         };
+    }
+
+    /**
+     * Determines the tenant of an anonymous request on a public site from its host, whatever the
+     * resolution strategy: a visitor carries no token and no selection, and the host is the one thing
+     * that names the tenant whose site is asked for. A host that does not match the subdomain pattern
+     * is the instance's own and serves the default tenant. A host that does, but names no provisioned
+     * tenant - unknown, mistyped, stale, not provisioned yet or suspended - serves nothing with
+     * {@link DirigibleConfig#TENANT_PUBLIC_HOST_REQUIRED}, so it can never show the default tenant's
+     * site or its data; without it, it falls back to the default tenant.
+     *
+     * @param request an anonymous request on a public prefix
+     * @return the tenant the host names, the default tenant, or empty for a host to refuse
+     */
+    private Optional<Tenant> determinePublicSiteTenant(HttpServletRequest request) {
+        List<String> subdomains = HOST_HEADERS.stream()
+                                              .map(hostHeader -> determineTenantSubdomain(request, hostHeader))
+                                              .flatMap(Optional::stream)
+                                              .toList();
+        if (subdomains.isEmpty()) {
+            LOGGER.debug("The host of the anonymous public request names no tenant subdomain. Will return the default tenant.");
+            return Optional.of(TenantImpl.getDefaultTenant());
+        }
+        for (String subdomain : subdomains) {
+            Optional<Tenant> tenant =
+                    tenantBySubdomain(Optional.of(subdomain)).filter(found -> provisionedTenantById(found.getId()).isPresent());
+            if (tenant.isPresent()) {
+                LOGGER.debug("Found provisioned tenant [{}] for the subdomain [{}] of an anonymous public request.", tenant.get(),
+                        subdomain);
+                return tenant;
+            }
+        }
+        if (publicHostRequired) {
+            LOGGER.debug("The subdomains {} of the anonymous public request name no provisioned tenant. Will refuse the request.",
+                    subdomains);
+            return Optional.empty();
+        }
+        LOGGER.debug("The subdomains {} of the anonymous public request name no provisioned tenant. Will return the default tenant.",
+                subdomains);
+        return Optional.of(TenantImpl.getDefaultTenant());
+    }
+
+    /**
+     * Whether the request is a visitor's on a public site: a public prefix, no {@code Authorization}
+     * header (bearer or basic) and no session holding a sign-in or a tenant selection. Such a request
+     * is read before authentication runs, so it is judged by what it carries, as
+     * {@link #determineSelectedTenant(HttpServletRequest)} judges a bearer request.
+     *
+     * @param request the request
+     * @return whether the request is anonymous and on a public prefix
+     */
+    private static boolean isAnonymousPublicRequest(HttpServletRequest request) {
+        return isPublicSitePath(request) && request.getHeader(AUTHORIZATION_HEADER) == null && !carriesSignedInSession(request);
+    }
+
+    private static boolean isPublicSitePath(HttpServletRequest request) {
+        String servletPath = request.getServletPath();
+        String pathInfo = request.getPathInfo();
+        String path = (servletPath == null ? "" : servletPath) + (pathInfo == null ? "" : pathInfo);
+        return PUBLIC_SITE_PREFIXES.stream()
+                                   .anyMatch(path::startsWith);
+    }
+
+    private static boolean carriesSignedInSession(HttpServletRequest request) {
+        HttpSession session = request.getSession(false);
+        return session != null && (session.getAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY) != null
+                || session.getAttribute(TenantSelectionConstants.SELECTED_TENANT_ID_SESSION_ATTRIBUTE) != null);
     }
 
     /**
@@ -95,8 +174,10 @@ public class TenantExtractor {
      * <p>
      * Anything else than a session naming a provisioned tenant falls back to the default tenant: a
      * machine-to-machine call and an anonymous request carry no session at all, and a selection that no
-     * longer resolves must not lock the user out of the instance. The host is never consulted in this
-     * mode, so one host serves every tenant.
+     * longer resolves must not lock the user out of the instance. The host is not consulted for a
+     * signed-in or bearer request, so one host serves every tenant; only an anonymous request on a
+     * public site takes its tenant from the host - see
+     * {@link #determinePublicSiteTenant(HttpServletRequest)}.
      *
      * <p>
      * A request authenticating with a bearer token is opened in the default tenant as well, whatever
