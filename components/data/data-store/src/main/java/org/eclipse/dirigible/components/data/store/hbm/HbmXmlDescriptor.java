@@ -37,6 +37,9 @@ public class HbmXmlDescriptor {
     /** The associations. */
     private final List<HbmAssociationDescriptor> associations = new ArrayList<>();
 
+    /** Whether Hibernate may write the entity; a read-only mapping is never inserted or updated. */
+    private boolean mutable = true;
+
     /**
      * Instantiates a new hbm xml descriptor.
      *
@@ -529,6 +532,15 @@ public class HbmXmlDescriptor {
     }
 
     /**
+     * Sets whether Hibernate may write the entity; {@code false} maps it read only.
+     *
+     * @param mutable whether the entity is writable
+     */
+    public void setMutable(boolean mutable) {
+        this.mutable = mutable;
+    }
+
+    /**
      * Adds the property.
      *
      * @param property the property
@@ -570,8 +582,8 @@ public class HbmXmlDescriptor {
         xml.append("<hibernate-mapping>\n");
 
         // --- Class Element ---
-        xml.append(
-                String.format("    <class entity-name=\"%s\" table=\"`%s`\" dynamic-insert=\"true\">\n", this.entityName, this.tableName));
+        xml.append(String.format("    <class entity-name=\"%s\" table=\"`%s`\" dynamic-insert=\"true\"%s>\n", this.entityName,
+                this.tableName, mutable ? "" : " mutable=\"false\""));
 
         // --- ID Element ---
         HbmIdDescriptor idDesc = this.id;

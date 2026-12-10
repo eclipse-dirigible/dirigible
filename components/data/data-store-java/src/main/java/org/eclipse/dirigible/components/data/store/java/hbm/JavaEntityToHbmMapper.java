@@ -35,7 +35,9 @@ import org.eclipse.dirigible.sdk.db.GeneratedValue;
 import org.eclipse.dirigible.sdk.db.GenerationType;
 import org.eclipse.dirigible.sdk.db.Id;
 import org.eclipse.dirigible.sdk.db.Lob;
+import org.eclipse.dirigible.sdk.db.Multilingual;
 import org.eclipse.dirigible.sdk.db.Table;
+import org.eclipse.dirigible.sdk.db.Translatable;
 import org.eclipse.dirigible.sdk.db.Transient;
 import org.eclipse.dirigible.sdk.db.UpdatedAt;
 import org.eclipse.dirigible.sdk.db.UpdatedBy;
@@ -43,9 +45,12 @@ import org.eclipse.dirigible.sdk.db.UpdatedBy;
 /**
  * Reflects over a client class annotated with Dirigible's {@link Entity} and produces:
  * <ol>
- * <li>A {@link HbmXmlDescriptor} ready to be serialised to Hibernate's HBM XML, and</li>
+ * <li>A {@link HbmXmlDescriptor} ready to be serialised to Hibernate's HBM XML,</li>
+ * <li>for a {@link Multilingual} entity, a second, read-only descriptor of its language table -
+ * with no association to the entity, so the entity's own mapping, writes and cascades are unchanged
+ * and a read joins it ad hoc (dirigible #9165), and</li>
  * <li>A companion {@link RegisteredEntity} carrying the metadata the runtime store needs at
- * save/load time (id field, audit flags, column / property mapping).</li>
+ * save/load time (id field, audit flags, column / property mapping, the language table).</li>
  * </ol>
  *
  * <p>
@@ -55,6 +60,18 @@ import org.eclipse.dirigible.sdk.db.UpdatedBy;
  * defined in our {@code ClientClassLoader}.
  */
 public final class JavaEntityToHbmMapper {
+
+    /** The suffix of a language table's default name, and of its entity name. */
+    private static final String LANGUAGE_TABLE_SUFFIX = "_LANG";
+
+    /** A language table's own key column. */
+    private static final String LANGUAGE_KEY = "GUID";
+
+    /** A language table's column referencing the base row's key. */
+    private static final String LANGUAGE_ROW_ID = "Id";
+
+    /** A language table's column holding the lower-case language code. */
+    private static final String LANGUAGE_CODE = "Language";
 
     private JavaEntityToHbmMapper() {}
 
@@ -68,6 +85,7 @@ public final class JavaEntityToHbmMapper {
      * @return the descriptor + registered-entity pair
      */
     public static Result map(String key, Class<?> entityClass) {
+        Multilingual multilingual = entityClass.getAnnotation(Multilingual.class);
         Entity entityAnn = entityClass.getAnnotation(Entity.class);
         if (entityAnn == null) {
             throw new IllegalArgumentException("Class [" + entityClass.getName() + "] is not annotated with @Entity");
@@ -97,12 +115,16 @@ public final class JavaEntityToHbmMapper {
         String generatorClass = "assigned";
 
         List<RegisteredEntity.PropertyInfo> properties = new ArrayList<>();
+        List<RegisteredEntity.PropertyInfo> translatable = new ArrayList<>();
         String createdAtProp = null;
         String updatedAtProp = null;
         String createdByProp = null;
         String updatedByProp = null;
 
         for (Field field : orderedFields.values()) {
+            if (field.isAnnotationPresent(Translatable.class)) {
+                requireTranslatable(entityClass, field, multilingual);
+            }
             if (field.isAnnotationPresent(Transient.class)) {
                 continue;
             }
@@ -159,8 +181,12 @@ public final class JavaEntityToHbmMapper {
                 updatedByProp = propertyName;
             }
 
-            properties.add(new RegisteredEntity.PropertyInfo(field, propertyName, columnName, type, length, nullable, precision, scale,
-                    createdAt, updatedAt, createdBy, updatedBy));
+            RegisteredEntity.PropertyInfo property = new RegisteredEntity.PropertyInfo(field, propertyName, columnName, type, length,
+                    nullable, precision, scale, createdAt, updatedAt, createdBy, updatedBy);
+            properties.add(property);
+            if (field.isAnnotationPresent(Translatable.class)) {
+                translatable.add(property);
+            }
         }
 
         if (idField == null) {
@@ -174,10 +200,48 @@ public final class JavaEntityToHbmMapper {
                     p.length() != null && p.length() > 0 ? p.length() : null, p.nullable(), null, p.precision(), p.scale()));
         }
 
-        RegisteredEntity registered = new RegisteredEntity(key, entityClass, entityName, tableName, idField, idColumn, properties,
-                new RegisteredEntity.AuditFlags(createdAtProp, updatedAtProp, createdByProp, updatedByProp));
+        RegisteredEntity.Translations translations = null;
+        HbmXmlDescriptor languageDescriptor = null;
+        if (multilingual != null && !translatable.isEmpty()) {
+            String languageTable = multilingual.table()
+                                               .isEmpty() ? tableName + LANGUAGE_TABLE_SUFFIX : multilingual.table();
+            translations = new RegisteredEntity.Translations(entityName + LANGUAGE_TABLE_SUFFIX, languageTable, translatable);
+            languageDescriptor = languageDescriptor(translations, idType);
+        }
 
-        return new Result(descriptor, registered);
+        RegisteredEntity registered = new RegisteredEntity(key, entityClass, entityName, tableName, idField, idColumn, properties,
+                new RegisteredEntity.AuditFlags(createdAtProp, updatedAtProp, createdByProp, updatedByProp), translations);
+
+        return new Result(descriptor, registered, languageDescriptor);
+    }
+
+    /**
+     * The read-only mapping of a language table: its own {@code GUID} key, the base row's {@code Id}
+     * (typed as the base key, so the join compares like with like), the {@code Language} code, and one
+     * column per translatable property, named after the property. The table belongs to the schema that
+     * declares it; {@code JavaEntityManager} keeps it out of the schema update.
+     */
+    private static HbmXmlDescriptor languageDescriptor(RegisteredEntity.Translations translations, String idType) {
+        HbmXmlDescriptor descriptor = new HbmXmlDescriptor(translations.entityName(), translations.tableName(),
+                new HbmIdDescriptor(LANGUAGE_KEY, LANGUAGE_KEY, "long", "assigned"));
+        descriptor.setMutable(false);
+        descriptor.addProperty(new HbmPropertyDescriptor(LANGUAGE_ROW_ID, LANGUAGE_ROW_ID, idType, null, false, null, null, null));
+        descriptor.addProperty(new HbmPropertyDescriptor(LANGUAGE_CODE, LANGUAGE_CODE, "string", null, false, null, null, null));
+        for (RegisteredEntity.PropertyInfo property : translations.properties()) {
+            descriptor.addProperty(new HbmPropertyDescriptor(property.propertyName(), property.propertyName(), property.hibernateType(),
+                    property.length() != null && property.length() > 0 ? property.length() : null, true, null, null, null));
+        }
+        return descriptor;
+    }
+
+    private static void requireTranslatable(Class<?> entityClass, Field field, Multilingual multilingual) {
+        String where = "@Translatable field [" + field.getName() + "] of entity [" + entityClass.getName() + "]";
+        if (multilingual == null) {
+            throw new IllegalArgumentException(where + " requires the entity to be @Multilingual");
+        }
+        if (field.getType() != String.class || field.isAnnotationPresent(Id.class) || field.isAnnotationPresent(Transient.class)) {
+            throw new IllegalArgumentException(where + " must be a persistent String property other than the @Id");
+        }
     }
 
     private static String generatorClassFor(GenerationType strategy) {
@@ -258,8 +322,10 @@ public final class JavaEntityToHbmMapper {
      *
      * @param descriptor the HBM XML descriptor
      * @param registered the runtime metadata for the entity
+     * @param languageDescriptor the read-only HBM XML descriptor of a multilingual entity's language
+     *        table, or {@code null}
      */
-    public record Result(HbmXmlDescriptor descriptor, RegisteredEntity registered) {
+    public record Result(HbmXmlDescriptor descriptor, RegisteredEntity registered, HbmXmlDescriptor languageDescriptor) {
     }
 
 }

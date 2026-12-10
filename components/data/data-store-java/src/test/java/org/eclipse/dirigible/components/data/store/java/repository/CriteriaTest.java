@@ -105,4 +105,21 @@ class CriteriaTest {
         assertThrows(IllegalArgumentException.class, () -> Criteria.create()
                                                                    .orderByAsc("1=1"));
     }
+
+    @Test
+    void aPropertyIsRenderedAsTheCallersExpression() {
+        // A multilingual entity's read renders a translatable property as its translation (#9165).
+        Criteria criteria = Criteria.create()
+                                    .eqNormalized("Name", "x")
+                                    .between("Code", "a", "b")
+                                    .isNull("Note")
+                                    .orderByAsc("Name");
+
+        assertEquals(
+                "select e from Country e where upper(trim(t(Name))) = upper(trim(:p0)) and t(Code) between :p1 and :p2"
+                        + " and t(Note) is null order by o(Name) asc",
+                criteria.append("select e from Country e", property -> "t(" + property + ")", property -> "o(" + property + ")"));
+        assertEquals("select count(e) from Country e where upper(trim(e.Name)) = upper(trim(:p0)) and e.Code between :p1 and :p2"
+                + " and e.Note is null", criteria.appendConditions("select count(e) from Country e", property -> "e." + property));
+    }
 }
