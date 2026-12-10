@@ -4782,7 +4782,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                 "x-route=\"/Campaign/:id\" x-template.target.app=\"./views/Campaign/Campaign-manage-list.html\"")
                         && emissionShell.contains("/Campaign/CampaignManageListPage.js"),
                 "the shell must route a master's browse and deep-link routes to its manage list");
-        assertTrue(campaignListView.contains("@click=\"applyFilterDraft()\"") && campaignListPage.contains("'/search'"),
+        assertTrue(campaignListView.contains("@click=\"applyFilterDraft()\"") && campaignListPage.contains("readListPage("),
                 "a master's list must carry the server-side Filter menu");
         // ...which resolves an EntityStatus FK like every list: a label lookup loaded on the page and
         // a badge cell in the table (the raw-id regression class: the lookup loop skipped
@@ -4798,39 +4798,29 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 pageStatusVariant(campaignListPage, "CampaignManageListPage",
                         "[['POSTED', 2], ['CANCELLED', 3], ['DRAFT', 9], ['OPEN', 9]]"),
                 "the list's badge must take its colour from the seed's stage/variant before guessing from the name");
-        // ...and a relation column sorts by that label, not by the key behind it (#7721): keys 1, 2, 3
-        // label as Sent, draft, Approved, so key order and label order disagree.
-        String campaignRows =
-                "[{ Id: 10, Status: 1, Channels: '2' }, { Id: 11, Status: 2, Channels: '1,2' }," + " { Id: 12, Status: 3, Channels: '3' }]";
+        // ...and the list is the server's (#9273): a column sort goes to /search as $sort / $order, on
+        // the first page, one page long - never a sort of rows the page already holds.
         String campaignLookups = "{ Status: { 1: 'Sent', 2: 'draft', 3: 'Approved' }, Channels: { 1: 'Web', 2: 'Email', 3: 'Phone' } }";
-        assertEquals("12,11,10", pageSortOrder(campaignListPage, "CampaignManageListPage", campaignLookups, campaignRows, "Status", "asc"),
-                "a relation column must sort by its displayed label, case-insensitively");
-        assertEquals("10,11,12", pageSortOrder(campaignListPage, "CampaignManageListPage", campaignLookups, campaignRows, "Status", "desc"),
-                "a descending relation sort must reverse the label order");
-        assertEquals("10,12,11",
-                pageSortOrder(campaignListPage, "CampaignManageListPage", campaignLookups, campaignRows, "Channels", "asc"),
-                "a subset column must sort by its joined labels (Email; Phone; Web, Email), not by the key list");
-        // ...and the search box matches what those columns show, not the keys behind them (#8561).
-        assertEquals("12", pageSearch(campaignListPage, "CampaignManageListPage", campaignLookups, campaignRows, "APPR"),
-                "the search must match a relation column's label, case-insensitively");
-        assertEquals("10,11", pageSearch(campaignListPage, "CampaignManageListPage", campaignLookups, campaignRows, "email"),
-                "the search must match a subset column's resolved labels");
-        assertEquals("", pageSearch(campaignListPage, "CampaignManageListPage", campaignLookups, campaignRows, "3"),
-                "the search must not match a key no cell shows");
-        // ...and a date column sorts chronologically however the controller serialised it (#8433): the
-        // LocalDate arrays [2025,10,6] etc. compared as the strings "2025,10,6", which sorted the 6th of
-        // a month after the 16th and July after December. The ISO strings must keep the same order.
+        assertEquals("$sort Status asc | $limit 10 $offset 0",
+                pageListRequest(campaignListPage, "CampaignManageListPage", campaignLookups, "page.cycleSort('Status');"),
+                "a column sort must ask the server for the first page in that order");
+        assertEquals("$sort Status desc | $limit 10 $offset 0",
+                pageListRequest(campaignListPage, "CampaignManageListPage", campaignLookups,
+                        "page.sortColumn = 'Status'; page.sortDirection = 'asc'; page.cycleSort('Status');"),
+                "a second click must ask for the descending order");
         String entrySortPage = contentOf("gen/emission/js/components/pages/Entry/EntryManageListPage.js");
-        String entryDateArrays = "[{ Id: 1, Date: [2025,10,16] }, { Id: 2, Date: [2025,10,24] }, { Id: 3, Date: [2025,10,6] },"
-                + " { Id: 4, Date: [2025,12,6] }, { Id: 5, Date: [2025,7,16] }, { Id: 6, Date: [2025,7,6] }, { Id: 7, Date: null }]";
-        assertEquals("7,6,5,3,1,2,4", pageSortOrder(entrySortPage, "EntryManageListPage", "{}", entryDateArrays, "Date", "asc"),
-                "a date column serialised as LocalDate arrays must sort chronologically, an empty date first");
-        assertEquals("4,2,1,3,5,6,7", pageSortOrder(entrySortPage, "EntryManageListPage", "{}", entryDateArrays, "Date", "desc"),
-                "a descending date sort must reverse the chronological order");
-        assertEquals("6,5,3,1,2,4", pageSortOrder(entrySortPage, "EntryManageListPage", "{}",
-                "[{ Id: 1, Date: '2025-10-16' }, { Id: 2, Date: '2025-10-24' }, { Id: 3, Date: '2025-10-06' },"
-                        + " { Id: 4, Date: '2025-12-06' }, { Id: 5, Date: '2025-07-16' }, { Id: 6, Date: '2025-07-06' }]",
-                "Date", "asc"), "a date column serialised as ISO text must sort in the same chronological order");
+        assertEquals("$sort Date asc | $limit 10 $offset 0",
+                pageListRequest(entrySortPage, "EntryManageListPage", "{}", "page.cycleSort('Date');"),
+                "a date column must be sorted by the server, which compares dates as dates");
+        // ...and the search box asks the server for what each column shows (#8561): a relation column by
+        // the keys whose label holds the text - Approved is key 3 - never by a key no cell shows.
+        String approvedSearch = pageListRequest(campaignListPage, "CampaignManageListPage", campaignLookups,
+                "page.searchTerm = 'APPR'; page.onSearchChange();");
+        assertTrue(approvedSearch.contains("{\"propertyName\":\"Status\",\"operator\":\"IN\",\"value\":[3]}"),
+                "the search must look for a relation column's label, case-insensitively, by its keys: " + approvedSearch);
+        String keySearch = pageListRequest(campaignListPage, "CampaignManageListPage", campaignLookups,
+                "page.searchTerm = '3'; page.onSearchChange();");
+        assertFalse(keySearch.contains("\"propertyName\":\"Status\""), "the search must not match a key no cell shows: " + keySearch);
         // #8374: a link may carry filters in the URL - a report row opening the records it counts. The
         // list reads them once before its first load: a relation by its exact label (one key EQ, two
         // keys sharing the label IN, no key = the chip and no rows without a query), a boolean by
@@ -4845,7 +4835,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertEquals("posts [] lists 0 no-results | GONE",
                 pageUrlFilters(campaignListPage, "CampaignManageListPage", "#/Campaign?Status=GONE", statusRows),
                 "a label no key carries must keep its chip and show no rows without a query");
-        assertEquals("posts [] lists 1 | ",
+        assertEquals("posts [[]] lists 0 | ",
                 pageUrlFilters(campaignListPage, "CampaignManageListPage", "#/Campaign?Name=x&Subject=x", statusRows),
                 "a string column and an unknown name must be ignored");
         String bookingListPage = contentOf("gen/emission/js/components/pages/Booking/BookingManageListPage.js");
@@ -4862,7 +4852,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertEquals("posts [[{\"propertyName\":\"Date\",\"operator\":\"GTE\",\"value\":\"2025-10-01\"}]] lists 0 | From 2025-10-01",
                 pageUrlFilters(entrySortPage, "EntryManageListPage", "#/Entry?Date.from=2025-10-01&Date.to=soon", statusRows),
                 "a bound that is no day must be ignored, the other kept");
-        assertEquals("posts [] lists 1 | ", pageUrlFilters(entrySortPage, "EntryManageListPage", "#/Entry?Date=2025-10-01", statusRows),
+        assertEquals("posts [[]] lists 0 | ", pageUrlFilters(entrySortPage, "EntryManageListPage", "#/Entry?Date=2025-10-01", statusRows),
                 "a date column without a bound must be ignored");
         assertFalse(campaignListView.contains("detailPanel("), "the record sheet shows the master's fields only, not its collections");
         assertTrue(contentOf("gen/emission/views/Campaign/Campaign-form.html").contains("detailPanel({...d"),
@@ -4885,10 +4875,12 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // cells resolved like the table (FK labels, formatted dates - never raw ids).
         String unitManageList = contentOf("gen/emission/js/components/pages/Settings/UnitManageListPage.js");
         assertTrue(
-                unitManageList.contains("exportRowsCsv(this.exportScopeRows(scope)")
-                        && unitManageList.contains("scope === 'page' ? this.visibleRows.map(r => r.row) : this.sortedItems"),
-                "the manage list must export its filtered+sorted rows as CSV");
-        assertTrue(unitManageList.contains("printRows(this.exportScopeRows(scope)"),
+                unitManageList.contains("exportRowsCsv(await this.exportScopeRows(scope)")
+                        && unitManageList.contains("if (scope === 'page') return this.items;")
+                        && unitManageList.contains(
+                                "this.readListRows(this.apiPath, filter, { sort: this.sortColumn, order: this.sortDirection })"),
+                "the manage list must export the page on screen or every filtered+sorted row the server reads (#9273)");
+        assertTrue(unitManageList.contains("printRows(await this.exportScopeRows(scope)"),
                 "the manage list must print its filtered+sorted rows or the page on screen (#8434)");
         String unitManageView = contentOf("gen/emission/views/Settings/Unit-manage-list.html");
         // list: [unitPrice, name] (#7614) is the list's exact column set and order - the header, the
@@ -4927,7 +4919,10 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // than per keystroke - and no filter control sits in the table's header any more.
         assertTrue(unitManageView.contains("@click=\"applyFilterDraft()\""),
                 "the Filter menu must apply the edited filter through applyFilterDraft");
-        assertFalse(unitManageView.contains("@input.debounce"),
+        // The toolbar's search box reads its page from the server once typing pauses (#9273); that is
+        // the only debounced query the list sends.
+        assertFalse(unitManageView.replace("@input.debounce.300ms=\"onSearchChange()\"", "")
+                                  .contains("@input.debounce"),
                 "no filter control may debounce a query per keystroke from inside the table any more");
         // ...and it must never blank the table or show the empty state while a POST /search is in
         // flight - it keeps the settled rows and only settles the empty state on a query that
@@ -4951,7 +4946,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 channelManageView.contains("editedFilterColumn.type === 'boolean'")
                         && channelManageView.contains("<option value=\"false\""),
                 "a boolean filter must be a Yes/No choice rather than a text box (#7720)");
-        assertTrue(campaignListPage.contains("exportRowsCsv(this.exportScopeRows(scope)"),
+        assertTrue(campaignListPage.contains("exportRowsCsv(await this.exportScopeRows(scope)"),
                 "the master's list must export its filtered+sorted rows as CSV");
         assertTrue(campaignListView.contains("defaults.export") && campaignListView.contains("printList('all')")
                 && campaignListView.contains("printList('page')"), "the master's list must carry the Export and Print actions");
@@ -5483,7 +5478,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertTrue(!myList.contains("all['Person']"), "the my list must not fetch a lookup for the personal-owner relation");
         // The personal list exports/prints the OWN rows through the same shared helpers - the
         // sensitive/owner columns are already absent from its column set, so they never export.
-        assertTrue(myList.contains("exportRowsCsv(this.items"), "the personal list must export the own rows as CSV");
+        assertTrue(myList.contains("exportRowsCsv(await App.services.api.getAll(this.apiPath)"),
+                "the personal list must export the own rows as CSV");
         String myListView = contentOf("gen/emission/views/my/Claim-list.html");
         // #9249: the personal list and record page show a URL field as a link.
         assertTrue(myList.contains("name: 'ReceiptUrl'") && myList.contains("link: true"), "a personal URL column must be flagged a link");
@@ -5577,7 +5573,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertTrue(partnerList.contains("PartnerTicketPartnerController"),
                 "the partner list page must talk to the scoped partner controller");
         assertTrue(spaIndex.contains("/partner/PartnerTicket"), "the SPA must route the partner pages");
-        assertTrue(partnerList.contains("exportRowsCsv(this.items"), "the partner list must export the own rows as CSV");
+        assertTrue(partnerList.contains("exportRowsCsv(await App.services.api.getAll(this.apiPath)"),
+                "the partner list must export the own rows as CSV");
         String partnerListView = contentOf("gen/emission/views/partner/PartnerTicket-list.html");
         // #9249: the partner list and record page show a URL field as a link.
         assertTrue(partnerList.contains("name: 'TrackingUrl'") && partnerList.contains("link: true"),
@@ -10286,10 +10283,12 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                             + " window.HarmoniaFormat = { value: (v) => String(v) };");
             // the shared runtime a generated index.html loads first: T() and App
             context.eval("js", classpathResource("/META-INF/dirigible/application-core/shell/js/app.js"));
-            context.eval("js", "var __posts = []; var __lists = 0;" + " App.services.api = {"
-                    + "   getAll: (url, options) => { if (options && options.baseUrl === '') return Promise.resolve(" + lookupRows
-                    + "); __lists++; return Promise.resolve([]); },"
-                    + "   post: (url, body) => { __posts.push(JSON.stringify(body.conditions)); return Promise.resolve([{ Id: 9 }]); } };");
+            context.eval("js",
+                    "var __posts = []; var __lists = 0;" + " App.services.api = {"
+                            + "   getAll: (url, options) => { if (options && options.baseUrl === '') return Promise.resolve(" + lookupRows
+                            + "); __lists++; return Promise.resolve([]); },"
+                            + "   post: (url, body) => { if (!/\\/search/.test(url)) return Promise.resolve({ count: 1 });"
+                            + "     __posts.push(JSON.stringify(body.conditions)); return Promise.resolve([{ Id: 9 }]); } };");
             context.eval("js", classpathResource("/META-INF/dirigible/application-core/shell/js/components/pages/basePage.js"));
             context.eval("js", pageScript);
             context.eval("js", "var page = pages['" + componentName + "'](); var __done = false;"
@@ -10333,45 +10332,31 @@ class IntentEmissionCoverageIT extends IntegrationTest {
     }
 
     /**
-     * Run a generated list page's column sort: the primary keys of {@code rows}, comma-joined, in the
-     * order {@code sortedItems} returns them when sorted by {@code column} in {@code direction}, with
-     * {@code lookups} as the loaded relation labels. The page is evaluated over the shipped
-     * {@code basePage.js}, so the ordering is the runtime's own collator, not a stub of it.
+     * Run a generated server-paged list page (#9273) over the shipped shell runtime with a stubbed REST
+     * client: {@code lookups} are the loaded relation labels, {@code action} runs against {@code page},
+     * and the answer is the last {@code /search} body it posted - {@code $sort <column> <order> | }
+     * when sorted, {@code anyOf <json> | } when searched, then {@code $limit <n> $offset <n>}.
      */
-    private static String pageSortOrder(String pageScript, String componentName, String lookups, String rows, String column,
-            String direction) {
-        return runListPage(pageScript, componentName, lookups, rows,
-                "page.sortColumn = '" + column + "'; page.sortDirection = '" + direction + "';", "sortedItems");
-    }
-
-    /**
-     * Type {@code term} into a generated list page's search box: the primary keys of the {@code rows}
-     * {@code filteredItems} keeps, comma-joined, with {@code lookups} as the loaded relation labels.
-     */
-    private static String pageSearch(String pageScript, String componentName, String lookups, String rows, String term) {
-        return runListPage(pageScript, componentName, lookups, rows, "page.searchTerm = '" + term + "';", "filteredItems");
-    }
-
-    /**
-     * Evaluate a generated list page over the shipped {@code basePage.js}, load {@code lookups} and
-     * {@code rows} into it, run {@code setup} against {@code page}, and answer the primary keys of the
-     * rows its {@code rowsGetter} returns, comma-joined.
-     */
-    private static String runListPage(String pageScript, String componentName, String lookups, String rows, String setup,
-            String rowsGetter) {
+    private static String pageListRequest(String pageScript, String componentName, String lookups, String action) {
         try (Context context = Context.newBuilder("js")
                                       .option("engine.WarnInterpreterOnly", "false")
                                       .build()) {
+            context.eval("js", "var pages = {}; var window = this; var localStorage = { getItem: () => null };"
+                    + " var document = { addEventListener: (event, callback) => callback() };"
+                    + " var Alpine = { data: (name, factory) => { pages[name] = factory; }, store: () => undefined, directive: () => {} };"
+                    + " window.location = { hash: '', pathname: '/' };");
+            context.eval("js", classpathResource("/META-INF/dirigible/application-core/shell/js/app.js"));
             context.eval("js",
-                    "var pages = {}; var window = this; var localStorage = { getItem: () => null };"
-                            + " var document = { addEventListener: (event, callback) => callback() };"
-                            + " var Alpine = { data: (name, factory) => { pages[name] = factory; }, store: () => undefined };"
-                            + " window.HarmoniaFormat = { value: (v) => String(v), documentNumber: (v) => v };");
+                    "var __search = null; App.services.api = {"
+                            + "   post: (url, body) => { if (/\\/search/.test(url)) { __search = body; return Promise.resolve([]); }"
+                            + "     return Promise.resolve({ count: 0 }); } };");
             context.eval("js", classpathResource("/META-INF/dirigible/application-core/shell/js/components/pages/basePage.js"));
             context.eval("js", pageScript);
+            context.eval("js", "var page = pages['" + componentName + "'](); page.lookups = " + lookups + "; " + action);
             return context.eval("js",
-                    "(() => { const page = pages['" + componentName + "'](); page.lookups = " + lookups + "; page.items = " + rows + "; "
-                            + setup + " return page." + rowsGetter + ".map(row => row.Id).join(','); })()")
+                    "!__search ? 'pending' : (__search.$sort ? '$sort ' + __search.$sort + ' ' + __search.$order + ' | ' : '')"
+                            + " + (__search.anyOf ? 'anyOf ' + JSON.stringify(__search.anyOf) + ' | ' : '')"
+                            + " + '$limit ' + __search.$limit + ' $offset ' + __search.$offset")
                           .asString();
         }
     }

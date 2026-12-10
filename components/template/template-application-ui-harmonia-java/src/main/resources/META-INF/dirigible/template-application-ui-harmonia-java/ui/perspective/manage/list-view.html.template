@@ -86,7 +86,7 @@
   <div class="hbox flex-wrap items-center gap-2">
     <div x-h-input-group class="max-w-sm">
       <input autocomplete="off" x-h-input.group type="text" :placeholder="T('$projectName:${tprefix}.messages.inputSearch', 'Search ${menuLabel}...', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') })"
-             x-model="searchTerm" @input="onSearchChange()" />
+             x-model="searchTerm" @input.debounce.300ms="onSearchChange()" />
       <div x-h-input-group-addon data-align="inline-start">
         <svg x-h-icon data-icon="search" class="size-4" role="presentation" aria-hidden="true"></svg>
       </div>

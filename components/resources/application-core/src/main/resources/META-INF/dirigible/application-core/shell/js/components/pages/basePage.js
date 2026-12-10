@@ -733,6 +733,81 @@ function basePage() {
     },
 
     /**
+     * One page of a generated list and the count it is a page of (#9273). A list never reads its
+     * whole table: it asks its controller's `/search` for the rows of `page` under `filter` (its
+     * `conditions` and `anyOf`), in the order of the `sort` column when one is chosen, and `/count`
+     * for every row the same filter leaves - the two requests run together. `query` is the
+     * controller's own query string (`?mine=true`), kept on both.
+     */
+    async readListPage(url, filter, { page, pageSize, sort, order, query = '' }) {
+      const body = { ...filter, $limit: pageSize, $offset: (Math.max(1, page) - 1) * pageSize };
+      if (sort) {
+        body.$sort = sort;
+        body.$order = order === 'desc' ? 'desc' : 'asc';
+      }
+      const [rows, counted] = await Promise.all([
+        App.services.api.post(url + '/search' + query, body),
+        App.services.api.post(url + '/count' + query, filter),
+      ]);
+      return { rows: Array.isArray(rows) ? rows : [], total: Number(counted && counted.count) || 0 };
+    },
+
+    /**
+     * Every row of a generated list under `filter`, in the order of its `sort` column - what Export
+     * and Print of "All records" hand on, read when they are asked for (#9273), never when the list
+     * opens.
+     */
+    async readListRows(url, filter, { sort, order, query = '' } = {}) {
+      const body = { ...filter };
+      if (sort) {
+        body.$sort = sort;
+        body.$order = order === 'desc' ? 'desc' : 'asc';
+      }
+      const rows = await App.services.api.post(url + '/search' + query, body);
+      return Array.isArray(rows) ? rows : [];
+    },
+
+    /**
+     * One page of a personal (`my` / `partner`) list and the count it is a page of (#9273): those
+     * controllers scope their rows to the caller and offer no search, so the page is the GET's
+     * `$limit` / `$offset` and the count their GET `/count`.
+     */
+    async readOwnListPage(url, { page, pageSize }) {
+      const offset = (Math.max(1, page) - 1) * pageSize;
+      const [rows, counted] = await Promise.all([
+        App.services.api.get(url + '?$limit=' + pageSize + '&$offset=' + offset),
+        App.services.api.get(url + '/count'),
+      ]);
+      return { rows: Array.isArray(rows) ? rows : [], total: Number(counted && counted.count) || 0 };
+    },
+
+    /**
+     * The search box of a server-paged list as `anyOf` conditions (#9273): the typed text in any
+     * column the list shows. A text column matches it as a case-insensitive CONTAINS, a number column
+     * equals a typed whole number, and a relation column holds one of the keys whose label
+     * `labelKeys(column, text)` finds. Answers null when no column can hold the text, so the list
+     * shows no rows without asking. `columns` carry the list's type flags: `fk` / `multi` / `list` /
+     * `number` / `date` / `bool`, a text column none of them.
+     */
+    async searchConditions(term, columns, labelKeys) {
+      const text = String(term || '').trim();
+      if (!text) return [];
+      const anyOf = [];
+      for (const col of columns) {
+        if (col.multi || col.list || col.date || col.bool) continue;
+        if (col.fk) {
+          const keys = await labelKeys(col, text);
+          if (keys.length) anyOf.push({ propertyName: col.name, operator: 'IN', value: keys });
+        } else if (col.number) {
+          if (/^-?\d+$/.test(text)) anyOf.push({ propertyName: col.name, operator: 'EQ', value: text });
+        } else {
+          anyOf.push({ propertyName: col.name, operator: 'CONTAINS', value: text });
+        }
+      }
+      return anyOf.length ? anyOf : null;
+    },
+
+    /**
      * Translate a column header: columns carry an optional i18next key (tkey) next to the
      * design-time label, exactly like the table headers render them.
      */
