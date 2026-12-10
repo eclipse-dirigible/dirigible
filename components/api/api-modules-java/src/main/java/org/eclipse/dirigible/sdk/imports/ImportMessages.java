@@ -88,23 +88,14 @@ public final class ImportMessages {
     /** The default text of the refusal of an imported value that is not a number. */
     public static final String IMPORT_NOT_NUMBER_TEXT = "[{value}] is not a number.";
 
-    /** The key of the refusal of an imported value that is not a whole number in the integer range. */
-    public static final String IMPORT_NOT_INTEGER_KEY = "importNotInteger";
+    /** The key of the refusal of an imported value that is not a whole number the field can hold. */
+    public static final String IMPORT_NOT_WHOLE_NUMBER_KEY = "importNotWholeNumber";
 
     /**
-     * The default text of the refusal of an imported value that is not a whole number in the integer
-     * range.
+     * The default text of the refusal of an imported value that is not a whole number the field can
+     * hold.
      */
-    public static final String IMPORT_NOT_INTEGER_TEXT = "[{value}] is not a whole number in the integer range.";
-
-    /** The key of the refusal of an imported value that is not a whole number in the long range. */
-    public static final String IMPORT_NOT_LONG_KEY = "importNotLong";
-
-    /**
-     * The default text of the refusal of an imported value that is not a whole number in the long
-     * range.
-     */
-    public static final String IMPORT_NOT_LONG_TEXT = "[{value}] is not a whole number in the long range.";
+    public static final String IMPORT_NOT_WHOLE_NUMBER_TEXT = "[{value}] is not a whole number, or it is too large.";
 
     /** The key of the refusal of an imported value that is not a yes/no value. */
     public static final String IMPORT_NOT_YES_NO_KEY = "importNotYesNo";
@@ -148,13 +139,13 @@ public final class ImportMessages {
     public static final String IMPORT_NO_MT940_LINE_KEY = "importNoMt940Line";
 
     /** The default text of the refusal of an MT940 file without a statement line. */
-    public static final String IMPORT_NO_MT940_LINE_TEXT = "The file holds no MT940 statement line (:61:).";
+    public static final String IMPORT_NO_MT940_LINE_TEXT = "The file is not an MT940 statement - it holds no statement line.";
 
-    /** The key of the refusal of an MT940 statement line that is not a valid :61: field. */
+    /** The key of the refusal of an MT940 statement line that cannot be read. */
     public static final String IMPORT_MT940_LINE_INVALID_KEY = "importMt940LineInvalid";
 
-    /** The default text of the refusal of an MT940 statement line that is not a valid :61: field. */
-    public static final String IMPORT_MT940_LINE_INVALID_TEXT = "Statement line {line} is not a valid :61: field [{field}].";
+    /** The default text of the refusal of an MT940 statement line that cannot be read. */
+    public static final String IMPORT_MT940_LINE_INVALID_TEXT = "Statement line {line} cannot be read: [{field}].";
 
     /** The key of the refusal of an MT940 statement line with an invalid value date. */
     public static final String IMPORT_MT940_VALUE_DATE_KEY = "importMt940ValueDate";
@@ -172,20 +163,20 @@ public final class ImportMessages {
     public static final String IMPORT_NOT_CAMT053_KEY = "importNotCamt053";
 
     /** The default text of the refusal of an XML file that is not a camt.053 statement. */
-    public static final String IMPORT_NOT_CAMT053_TEXT =
-            "The file is not a camt.053 bank-to-customer statement (no BkToCstmrStmt under {root}).";
+    public static final String IMPORT_NOT_CAMT053_TEXT = "The file is not a camt.053 bank statement.";
 
     /** The key of the refusal of a camt.053 file without an entry. */
     public static final String IMPORT_NO_CAMT053_ENTRY_KEY = "importNoCamt053Entry";
 
     /** The default text of the refusal of a camt.053 file without an entry. */
-    public static final String IMPORT_NO_CAMT053_ENTRY_TEXT = "The file holds no camt.053 statement entry (Ntry).";
+    public static final String IMPORT_NO_CAMT053_ENTRY_TEXT = "The statement holds no entry.";
 
     /** The key of the refusal of a camt.053 entry without its amount or direction. */
     public static final String IMPORT_CAMT_ENTRY_NO_AMOUNT_KEY = "importCamtEntryNoAmount";
 
     /** The default text of the refusal of a camt.053 entry without its amount or direction. */
-    public static final String IMPORT_CAMT_ENTRY_NO_AMOUNT_TEXT = "Entry {entry} has no Amt or no CdtDbtInd.";
+    public static final String IMPORT_CAMT_ENTRY_NO_AMOUNT_TEXT =
+            "Entry {entry} of the statement has no amount or no direction (credit or debit).";
 
     /** The key of the refusal of a transaction of a camt.053 batch entry without its own amount. */
     public static final String IMPORT_CAMT_TRANSACTION_NO_AMOUNT_KEY = "importCamtTransactionNoAmount";
@@ -195,7 +186,7 @@ public final class ImportMessages {
      * amount.
      */
     public static final String IMPORT_CAMT_TRANSACTION_NO_AMOUNT_TEXT =
-            "Entry {entry} transaction {transaction} has no amount (Amt or AmtDtls/TxAmt/Amt) - the entry books {transactions} transactions, so its parts cannot be told apart.";
+            "Transaction {transaction} of entry {entry} has no amount of its own - the entry books {transactions} transactions, so they cannot be told apart.";
 
     /**
      * The key of the refusal of a camt.053 batch entry whose transactions do not add up to its amount.
@@ -213,7 +204,8 @@ public final class ImportMessages {
     public static final String IMPORT_CAMT_ENTRY_DIRECTION_KEY = "importCamtEntryDirection";
 
     /** The default text of the refusal of a camt.053 entry with an unknown direction. */
-    public static final String IMPORT_CAMT_ENTRY_DIRECTION_TEXT = "Entry {entry} has an unknown CdtDbtInd [{direction}].";
+    public static final String IMPORT_CAMT_ENTRY_DIRECTION_TEXT =
+            "Entry {entry} has an unknown direction [{direction}] - a credit (CRDT) or a debit (DBIT) is expected.";
 
     /** The key of the refusal of a transaction of a camt.053 entry with an unknown direction. */
     public static final String IMPORT_CAMT_TRANSACTION_DIRECTION_KEY = "importCamtTransactionDirection";
@@ -222,7 +214,7 @@ public final class ImportMessages {
      * The default text of the refusal of a transaction of a camt.053 entry with an unknown direction.
      */
     public static final String IMPORT_CAMT_TRANSACTION_DIRECTION_TEXT =
-            "Entry {entry} transaction {transaction} has an unknown CdtDbtInd [{direction}].";
+            "Transaction {transaction} of entry {entry} has an unknown direction [{direction}] - a credit (CRDT) or a debit (DBIT) is expected.";
 
     /** The key of the refusal of a camt.053 entry with an invalid amount. */
     public static final String IMPORT_CAMT_ENTRY_AMOUNT_KEY = "importCamtEntryAmount";
@@ -235,19 +227,19 @@ public final class ImportMessages {
 
     /** The default text of the refusal of a transaction of a camt.053 entry with an invalid amount. */
     public static final String IMPORT_CAMT_TRANSACTION_AMOUNT_TEXT =
-            "Entry {entry} transaction {transaction} has an invalid amount [{amount}].";
+            "Transaction {transaction} of entry {entry} has an invalid amount [{amount}].";
 
-    /** The key of the refusal of a camt.053 entry with an invalid reversal indicator. */
+    /** The key of the refusal of a camt.053 entry with an invalid reversal mark. */
     public static final String IMPORT_CAMT_REVERSAL_KEY = "importCamtReversal";
 
-    /** The default text of the refusal of a camt.053 entry with an invalid reversal indicator. */
-    public static final String IMPORT_CAMT_REVERSAL_TEXT = "Entry {entry} has an invalid RvslInd [{indicator}].";
+    /** The default text of the refusal of a camt.053 entry with an invalid reversal mark. */
+    public static final String IMPORT_CAMT_REVERSAL_TEXT = "Entry {entry} has an invalid reversal mark [{indicator}].";
 
     /** The key of the refusal of a file that is not well-formed XML. */
     public static final String IMPORT_NOT_XML_KEY = "importNotXml";
 
     /** The default text of the refusal of a file that is not well-formed XML. */
-    public static final String IMPORT_NOT_XML_TEXT = "The file is not well-formed XML: {reason}";
+    public static final String IMPORT_NOT_XML_TEXT = "The file is not a valid XML file.";
 
     private ImportMessages() {}
 
@@ -343,23 +335,13 @@ public final class ImportMessages {
     }
 
     /**
-     * The refusal of an imported value that is not a whole number in the integer range.
+     * The refusal of an imported value that is not a whole number the field can hold.
      *
      * @param value the value as the file holds it
      * @return the refusal, its message in the reader's language
      */
-    static RefusedArgumentException notInteger(String value) {
-        return RefusedArgumentException.platform(IMPORT_NOT_INTEGER_KEY, IMPORT_NOT_INTEGER_TEXT, "value", value);
-    }
-
-    /**
-     * The refusal of an imported value that is not a whole number in the long range.
-     *
-     * @param value the value as the file holds it
-     * @return the refusal, its message in the reader's language
-     */
-    static RefusedArgumentException notLong(String value) {
-        return RefusedArgumentException.platform(IMPORT_NOT_LONG_KEY, IMPORT_NOT_LONG_TEXT, "value", value);
+    static RefusedArgumentException notWholeNumber(String value) {
+        return RefusedArgumentException.platform(IMPORT_NOT_WHOLE_NUMBER_KEY, IMPORT_NOT_WHOLE_NUMBER_TEXT, "value", value);
     }
 
     /**
@@ -424,10 +406,10 @@ public final class ImportMessages {
     }
 
     /**
-     * The refusal of an MT940 statement line that is not a valid :61: field.
+     * The refusal of an MT940 statement line that cannot be read.
      *
      * @param line the statement line's 1-based position
-     * @param field the field as the file holds it
+     * @param field the line as the file holds it
      * @return the refusal, its message in the reader's language
      */
     static RefusedArgumentException mt940LineInvalid(int line, String field) {
@@ -460,11 +442,10 @@ public final class ImportMessages {
     /**
      * The refusal of an XML file that is not a camt.053 statement.
      *
-     * @param root the file's root element
      * @return the refusal, its message in the reader's language
      */
-    static RefusedArgumentException notCamt053(String root) {
-        return RefusedArgumentException.platform(IMPORT_NOT_CAMT053_KEY, IMPORT_NOT_CAMT053_TEXT, "root", root);
+    static RefusedArgumentException notCamt053() {
+        return RefusedArgumentException.platform(IMPORT_NOT_CAMT053_KEY, IMPORT_NOT_CAMT053_TEXT);
     }
 
     /**
@@ -564,10 +545,10 @@ public final class ImportMessages {
     }
 
     /**
-     * The refusal of a camt.053 entry with an invalid reversal indicator.
+     * The refusal of a camt.053 entry with an invalid reversal mark.
      *
      * @param entry the entry's 1-based position
-     * @param indicator the indicator as the file holds it
+     * @param indicator the mark as the file holds it
      * @return the refusal, its message in the reader's language
      */
     static RefusedArgumentException camtReversal(int entry, String indicator) {
@@ -578,10 +559,9 @@ public final class ImportMessages {
     /**
      * The refusal of a file that is not well-formed XML.
      *
-     * @param reason the XML parser's own reason
      * @return the refusal, its message in the reader's language
      */
-    static RefusedArgumentException notXml(String reason) {
-        return RefusedArgumentException.platform(IMPORT_NOT_XML_KEY, IMPORT_NOT_XML_TEXT, "reason", reason);
+    static RefusedArgumentException notXml() {
+        return RefusedArgumentException.platform(IMPORT_NOT_XML_KEY, IMPORT_NOT_XML_TEXT);
     }
 }

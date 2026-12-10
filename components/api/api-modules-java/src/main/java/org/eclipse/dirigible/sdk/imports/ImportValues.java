@@ -145,7 +145,7 @@ public final class ImportValues {
         try {
             return value == null ? null : value.intValueExact();
         } catch (ArithmeticException e) {
-            throw ImportMessages.notInteger(raw)
+            throw ImportMessages.notWholeNumber(raw)
                                 .causedBy(e);
         }
     }
@@ -162,7 +162,7 @@ public final class ImportValues {
         try {
             return value == null ? null : value.longValueExact();
         } catch (ArithmeticException e) {
-            throw ImportMessages.notLong(raw)
+            throw ImportMessages.notWholeNumber(raw)
                                 .causedBy(e);
         }
     }

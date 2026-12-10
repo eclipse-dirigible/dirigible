@@ -101,7 +101,7 @@ public final class Camt053 {
         Element root = parse(content).getDocumentElement();
         Element message = child(root, "BkToCstmrStmt");
         if (message == null) {
-            throw ImportMessages.notCamt053(root.getLocalName());
+            throw ImportMessages.notCamt053();
         }
         List<Map<String, String>> records = new ArrayList<>();
         int entries = 0;
@@ -414,7 +414,7 @@ public final class Camt053 {
             });
             return builder.parse(new ByteArrayInputStream(content));
         } catch (SAXException e) {
-            throw ImportMessages.notXml(e.getMessage())
+            throw ImportMessages.notXml()
                                 .causedBy(e);
         } catch (ParserConfigurationException | IOException e) {
             throw new IllegalStateException("cannot read the XML of the file", e);

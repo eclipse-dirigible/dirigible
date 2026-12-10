@@ -277,8 +277,12 @@ class IntentStatementImportIT extends IntegrationTest {
                                                  .post(MT940_UPLOAD + "?fileName=junk-bg.txt")
                                                  .then()
                                                  .statusCode(400)
-                                                 .body("messageKey", equalTo("application-core:generated.checks.importNoMt940Line"))
-                                                 .body("message", equalTo("Файлът не съдържа ред от извлечение MT940 (:61:).")));
+                                                 .body("messageKey", equalTo("application-core:generated.checks.importRefused"))
+                                                 .body("messageParams.reasonKey",
+                                                         equalTo("application-core:generated.checks.importNoMt940Line"))
+                                                 .body("message", equalTo(
+                                                         "Файлът не беше импортиран - нищо не е запазено. Файлът не е извлечение MT940"
+                                                                 + " - в него няма нито един ред с движение.")));
 
         assertEquals(List.of("bankCsv IMPORTED 3 bank-statement-bg.csv", "bankCsv DUPLICATE 0 bank-statement-bg.csv",
                 "swift IMPORTED 3 statement.mt940", "swift DUPLICATE 0 statement-again.mt940", "swift DUPLICATE 0 statement-bg.mt940",

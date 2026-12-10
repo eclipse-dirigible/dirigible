@@ -154,7 +154,7 @@ class StatementFilesTest {
     @Test
     void an_mt940_line_that_cannot_be_read_rejects_the_file() {
         IllegalArgumentException refused = assertThrows(IllegalArgumentException.class, () -> Mt940.read(":20:S\n:61:2613XXC10,00NTRF\n"));
-        assertEquals("Statement line 1 is not a valid :61: field [2613XXC10,00NTRF].", refused.getMessage());
+        assertEquals("Statement line 1 cannot be read: [2613XXC10,00NTRF].", refused.getMessage());
         // A catalog sentence the generated import passes on with its key (#9276).
         assertEquals("application-core:generated.checks.importMt940LineInvalid", ((RefusedArgumentException) refused).getMessageKey());
         assertThrows(IllegalArgumentException.class, () -> Mt940.read(":20:S\n:62F:C260331BGN1,00\n"));
@@ -278,7 +278,7 @@ class StatementFilesTest {
                                .getBytes(StandardCharsets.UTF_8);
         IllegalArgumentException missing = assertThrows(IllegalArgumentException.class, () -> Camt053.readTransactions(noAmount));
         assertTrue(missing.getMessage()
-                          .startsWith("Entry 1 transaction 2 has no amount"),
+                          .startsWith("Transaction 2 of entry 1 has no amount"),
                 missing.getMessage());
         assertEquals(Map.of("entry", 1, "transaction", 2, "transactions", 3), ((RefusedArgumentException) missing).getMessageParams());
     }
