@@ -66,8 +66,7 @@ public class InvoiceLineController {
         checkPermissions("read");
         // counted in the database, not by loading every matching row (dirigible #7982)
         Map<String, Object> params = new LinkedHashMap<>();
-        String where = filterWhere(filter, params);
-        return Map.of("count", repository.countQuery("select count(e) from money_InvoiceLineEntity e" + where, params));
+        return Map.of("count", repository.countWhere(filterWhere(filter, params), params));
     }
 
     @Post("/search")
@@ -156,12 +155,13 @@ public class InvoiceLineController {
 
     private List<InvoiceLineEntity> runFilter(Map<String, Object> filter) {
         Map<String, Object> params = new LinkedHashMap<>();
-        StringBuilder hql = new StringBuilder("from money_InvoiceLineEntity e").append(filterWhere(filter, params));
+        String where = filterWhere(filter, params);
         // a stable order, so that a page of the result means the same rows on every call
-        hql.append(" order by e.Id");
+        String orderBy = "e.Id";
         // The page the caller asked for, in the body next to the conditions (dirigible #7982): the
-        // shell's report widgets ask for $limit 1 or 5 and were handed every matching row.
-        return repository.query(hql.toString(), params, pageParameter(filter, "$limit", -1), pageParameter(filter, "$offset", 0));
+        // shell's report widgets ask for $limit 1 or 5 and were handed every matching row. On a
+        // multilingual entity the condition and the order read the caller's language (#9165).
+        return repository.findWhere(where, params, orderBy, pageParameter(filter, "$limit", -1), pageParameter(filter, "$offset", 0));
     }
 
     /**
@@ -183,8 +183,9 @@ public class InvoiceLineController {
     }
 
     /**
-     * The {@code where} clause of a search body's {@code equals} and {@code conditions}, binding their
-     * values into {@code params} - shared by the search and its count.
+     * The condition of a search body's {@code equals} and {@code conditions}, over the alias {@code e},
+     * binding their values into {@code params} - shared by the search and its count. Empty when the
+     * body has none.
      */
     private String filterWhere(Map<String, Object> filter, Map<String, Object> params) {
         StringBuilder hql = new StringBuilder();
@@ -193,7 +194,7 @@ public class InvoiceLineController {
             for (Map.Entry<?, ?> entry : equals.entrySet()) {
                 String field = requireKnownField(String.valueOf(entry.getKey()));
                 String paramName = "p" + params.size();
-                hql.append(first ? " where e." : " and e.").append(field).append(" = :").append(paramName);
+                hql.append(first ? "e." : " and e.").append(field).append(" = :").append(paramName);
                 params.put(paramName, coerceValue(field, entry.getValue()));
                 first = false;
             }
@@ -229,7 +230,7 @@ public class InvoiceLineController {
                     case "CONTAINS" -> containsPattern(field, value);
                     default -> coerceValue(field, value);
                 });
-                hql.append(first ? " where " : " and ").append(clause);
+                hql.append(first ? "" : " and ").append(clause);
                 first = false;
             }
         }

@@ -95,9 +95,9 @@ class RollupGuardCrossModelTemplateIT {
                 "the re-check must stand aside while the foreign parent itself is deleted: " + rendered);
         assertTrue(rendered.contains("new " + OWNER_TYPE + "Repository().lockForUpdate(entity.CustomerPayment);"),
                 "the parent a row leaves must be locked as the one it enters is: " + rendered);
-        assertTrue(rendered.contains("requireGuardsKeptWithout(entity.Id == null ? null : super.findById(entity.Id), null);"),
+        assertTrue(rendered.contains("requireGuardsKeptWithout(entity.Id == null ? null : findBaseById(entity.Id), null);"),
                 "delete(entity) must re-check the group the row leaves: " + rendered);
-        assertTrue(rendered.contains("requireGuardsKeptWithout(super.findById(id), null);"),
+        assertTrue(rendered.contains("requireGuardsKeptWithout(findBaseById(id), null);"),
                 "deleteById must re-check the group the row leaves: " + rendered);
         assertTrue(rendered.contains("requireGuardsKeptWithout(groupingPrevious, entity);"),
                 "an update must re-check the group a move takes the row out of: " + rendered);

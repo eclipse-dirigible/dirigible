@@ -4300,7 +4300,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // to be a different slice on every call, so ordering it after the fact orders the wrong rows.
         assertTrue(partyCodeController.contains("repository.findAll(actualLimit, actualOffset, \"e.Code desc\")"),
                 "the paged list must ask the database for the declared order: " + partyCodeController);
-        assertTrue(partyCodeController.contains("hql.append(\" order by e.Code desc\")"),
+        assertTrue(partyCodeController.contains("String orderBy = \"e.Code desc\";"),
                 "a filtered list must read in the same order as the unfiltered one");
         // ...and a picker whose target declares one keeps it rather than re-sorting by display text.
         String partyCodeForm = contentOf("gen/emission/js/components/pages/PartyCode/PartyCodeFormPage.js");
@@ -4694,7 +4694,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // recomputes that former tuple - otherwise it keeps the moved row's contribution forever.
         String ledgerRepository = contentOf("gen/emission/data/ledger/LedgerRepository.java");
         assertTrue(
-                ledgerRepository.contains("groupingPrevious = super.findById(entity.Id)")
+                ledgerRepository.contains("groupingPrevious = findBaseById(entity.Id)")
                         && ledgerRepository.contains("java.util.Objects.equals(groupingPrevious.Person, entity.Person)")
                         && ledgerRepository.contains("java.util.Objects.equals(groupingPrevious.Unit, entity.Unit)"),
                 "an aggregate source must compare EVERY grouping key against the previous row on update");
@@ -6742,8 +6742,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 "history: true must append on the create, update and delete paths");
         assertTrue(entryRepository.contains("History.USER") && entryRepository.contains("History.SYSTEM"),
                 "the trail must attribute user writes and system writes differently");
-        assertTrue(entryRepository.contains("super.findById(entity.Id)"),
-                "the before-image must be read through the BASE find - the overridden one overlays translations");
+        assertTrue(entryRepository.contains("findBaseById(entity.Id)"),
+                "the before-image must be read through the BASE find - the other finds translate");
 
         // The audit columns say exactly what the history row itself says (who and when), and the
         // primary key never changes: tracking either is noise in every single entry.
