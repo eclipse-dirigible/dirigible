@@ -19,7 +19,8 @@
   tenant without logging out. It is a classpath static page rather than a registry resource on
   purpose: the registry is itself tenant scoped, and this page has to work before a tenant is known.
   Pure Harmonia + Alpine, like the Home landing page; the script is inline so the page is a single
-  file behind a single permitted URL.
+  file behind a single permitted URL. Its texts go through the platform translator (#9154): the two
+  scripts it loads for that are the only shell runtime the tenant selection filter lets through.
 -->
 <html lang="en">
 
@@ -58,26 +59,27 @@
         </div>
       </div>
       <div x-h-toolbar-spacer></div>
-      <button x-h-button x-h-menu-trigger.dropdown data-variant="transparent" data-size="icon-sm" aria-label="Theme" title="Theme">
+      <button x-h-button x-h-menu-trigger.dropdown data-variant="transparent" data-size="icon-sm"
+              :aria-label="T('application-core:shell.theme.title', 'Theme')" :title="T('application-core:shell.theme.title', 'Theme')">
         <svg x-h-lucide role="presentation" :data-lucide="themeIcon"></svg>
       </button>
-      <ul x-h-menu aria-label="Theme" data-align="bottom-end">
+      <ul x-h-menu :aria-label="T('application-core:shell.theme.title', 'Theme')" data-align="bottom-end">
         <li x-h-menu-radio-item="'light'" name="theme" x-model="themeMode">
           <svg role="presentation" x-h-lucide data-lucide="sun"></svg>
-          <span>Light</span>
+          <span x-text="T('application-core:shell.theme.light', 'Light')"></span>
         </li>
         <li x-h-menu-radio-item="'dark'" name="theme" x-model="themeMode">
           <svg role="presentation" x-h-lucide data-lucide="moon"></svg>
-          <span>Dark</span>
+          <span x-text="T('application-core:shell.theme.dark', 'Dark')"></span>
         </li>
         <li x-h-menu-radio-item="'auto'" name="theme" x-model="themeMode">
           <svg role="presentation" x-h-lucide data-lucide="sun-moon"></svg>
-          <span>Auto</span>
+          <span x-text="T('application-core:shell.theme.auto', 'Auto')"></span>
         </li>
       </ul>
       <span class="text-sm text-muted-foreground px-2" x-show="userName" x-text="userName"></span>
       <button x-h-button data-variant="transparent" data-size="sm" @click="logout()">
-        <svg x-h-lucide role="presentation" data-lucide="log-out"></svg> <span>Log out</span>
+        <svg x-h-lucide role="presentation" data-lucide="log-out"></svg> <span x-text="T('application-core:shell.user.logout', 'Log out')"></span>
       </button>
     </div>
 
@@ -85,17 +87,17 @@
       <div class="mx-auto w-full px-6" style="max-width: 40rem; padding-top: 8vh; padding-bottom: 4rem;">
 
         <!-- A user without a tenant lands here too: there is nothing to choose, so the page says so. -->
-        <p x-show="!noAccess" class="text-sm text-muted-foreground">Where are you working today</p>
+        <p x-show="!noAccess" class="text-sm text-muted-foreground"
+           x-text="T('application-core:shell.tenantSelection.prompt', 'Where are you working today')"></p>
         <h1 class="text-3xl font-bold leading-tight tracking-tight" style="margin-top: .25rem;"
-            x-text="noAccess ? 'No access to this application' : 'Select a tenant'">Select a tenant</h1>
-        <p x-show="!noAccess" class="text-muted-foreground" style="margin-top: .75rem; max-width: 46ch;">
-          Your account belongs to more than one tenant of this application. Everything you see and
-          change afterwards belongs to the one you pick.
-        </p>
+            x-text="noAccess ? T('application-core:shell.tenantSelection.noAccessTitle', 'No access to this application')
+                             : T('application-core:shell.tenantSelection.title', 'Select a tenant')"></h1>
+        <p x-show="!noAccess" class="text-muted-foreground" style="margin-top: .75rem; max-width: 46ch;"
+           x-text="T('application-core:shell.tenantSelection.intro', 'Your account belongs to more than one tenant of this application. Everything you see and change afterwards belongs to the one you pick.')"></p>
 
         <div x-show="loading" class="hbox items-center gap-2 text-sm text-muted-foreground" style="margin-top: 2.5rem;">
           <svg x-h-lucide role="presentation" data-lucide="loader-circle" class="size-4"></svg>
-          <span>Loading your tenants...</span>
+          <span x-text="T('application-core:shell.tenantSelection.loading', 'Loading your tenants...')"></span>
         </div>
 
         <div x-show="error" role="alert" class="rounded-md border border-negative p-4 text-sm"
@@ -115,10 +117,10 @@
                 <span class="hbox items-center gap-2 text-lg font-semibold">
                   <span x-text="tenant.name || tenant.id"></span>
                   <template x-if="selectedTenantId && tenant.id === selectedTenantId">
-                    <span x-h-badge>Current</span>
+                    <span x-h-badge x-text="T('application-core:shell.tenantSelection.current', 'Current')"></span>
                   </template>
                   <template x-if="tenant.state === 'SUSPENDED'">
-                    <span x-h-badge data-variant="warning">Suspended</span>
+                    <span x-h-badge data-variant="warning" x-text="T('application-core:shell.tenantSelection.suspendedBadge', 'Suspended')"></span>
                   </template>
                 </span>
                 <!-- The name is what a person is shown; the id may be an opaque key. It gets a line of its
@@ -131,18 +133,15 @@
                      on it, or it has never been told the tenant exists. The second says only that much
                      - what is actually wrong is in the server log, where the operator who can fix it
                      will look. Anything the page does not recognise falls to the generic wording. -->
-                <span x-show="tenant.state === 'PREPARING'" class="text-sm text-muted-foreground">
-                  Being prepared. Try again in a few minutes.
-                </span>
+                <span x-show="tenant.state === 'PREPARING'" class="text-sm text-muted-foreground"
+                      x-text="T('application-core:shell.tenant.preparing', 'Being prepared. Try again in a few minutes.')"></span>
                 <!-- A third reason: neither waiting nor an administrator of this application ends a
                      suspension - only the tenant's owner settling it with the provider does. -->
-                <span x-show="tenant.state === 'SUSPENDED'" class="text-sm text-muted-foreground">
-                  This tenant is suspended. Contact its owner.
-                </span>
+                <span x-show="tenant.state === 'SUSPENDED'" class="text-sm text-muted-foreground"
+                      x-text="T('application-core:shell.tenantSelection.suspended', 'This tenant is suspended. Contact its owner.')"></span>
                 <span x-show="!tenant.provisionedHere && tenant.state !== 'PREPARING' && tenant.state !== 'SUSPENDED'"
-                      class="text-sm text-muted-foreground">
-                  Not available. Contact your administrator.
-                </span>
+                      class="text-sm text-muted-foreground"
+                      x-text="T('application-core:shell.tenant.unavailable', 'Not available. Contact your administrator.')"></span>
               </span>
               <svg x-h-lucide role="presentation" data-lucide="arrow-right" class="size-4 text-muted-foreground flex-none"
                    x-show="tenant.provisionedHere"></svg>
@@ -150,16 +149,18 @@
           </template>
         </div>
 
-        <p x-show="noAccess" class="text-sm text-muted-foreground" style="margin-top: 2.5rem;">
-          Your account is not assigned to any tenant of this application yet. Ask an administrator to
-          invite you.
-        </p>
+        <p x-show="noAccess" class="text-sm text-muted-foreground" style="margin-top: 2.5rem;"
+           x-text="T('application-core:shell.tenantSelection.noAccess', 'Your account is not assigned to any tenant of this application yet. Ask an administrator to invite you.')"></p>
 
       </div>
     </div>
 
     <!-- Instance branding (DIRIGIBLE_BRANDING_*): sets window.PlatformBranding before Alpine starts. -->
     <script src="/services/platform/branding.js" defer></script>
+    <!-- T(), backed by the catalogs of the language the locale store settles on - the one the user
+         chose in a shell's Settings, else the instance's first (#9154). -->
+    <script src="/services/web/application-core/shell/js/stores/locale.js" defer></script>
+    <script src="/services/web/application-core/shell/js/services/i18n.js" defer></script>
 
     <script>
       document.addEventListener('alpine:init', () => {
@@ -191,6 +192,7 @@
               },
 
               async init() {
+                  document.title = T('application-core:shell.tenantSelection.title', 'Select a tenant');
                   const b = window.PlatformBranding || (window.top && window.top.PlatformBranding) || {};
                   this.branding = { name: b.name || '', subtitle: b.subtitle || '', logo: b.logo || '' };
                   const favicon = b.icons && b.icons.favicon;
@@ -214,11 +216,19 @@
                   }
               },
 
+              // The language the picker speaks, sent as Accept-Language so a refusal the server
+              // words reads in it too, as the shells' fetch client does (#9154).
+              async requestHeaders() {
+                  const locale = Alpine.store('locale');
+                  await locale.settled();
+                  return locale.value ? { ...HEADERS, 'Accept-Language': locale.value } : HEADERS;
+              },
+
               async loadTenants() {
                   try {
-                      const r = await fetch(ENDPOINT, { headers: HEADERS, credentials: 'same-origin' });
+                      const r = await fetch(ENDPOINT, { headers: await this.requestHeaders(), credentials: 'same-origin' });
                       if (!r.ok) {
-                          this.error = this.messageFor(r.status, 'Could not load your tenants.');
+                          this.error = this.messageFor(r.status, T('application-core:shell.tenantSelection.loadFailed', 'Could not load your tenants.'));
                           return;
                       }
                       const state = await r.json();
@@ -231,7 +241,8 @@
                       }
                   } catch (e) {
                       console.error('tenant-selection: could not load the tenants', e);
-                      this.error = 'Could not reach the server. Check your connection and reload.';
+                      this.error = T('application-core:shell.tenantSelection.unreachableReload',
+                          'Could not reach the server. Check your connection and reload.');
                   }
               },
 
@@ -242,7 +253,7 @@
                   try {
                       const r = await fetch(ENDPOINT, {
                           method: 'POST',
-                          headers: { ...HEADERS, 'Content-Type': 'application/json' },
+                          headers: { ...(await this.requestHeaders()), 'Content-Type': 'application/json' },
                           credentials: 'same-origin',
                           body: JSON.stringify({ tenantId: tenant.id }),
                       });
@@ -253,12 +264,14 @@
                       // The refusal carries which of the two 409s this is; without it the message
                       // would contradict the tile the user just pressed.
                       const refusal = await r.json().catch(() => null);
-                      this.error = this.messageFor(r.status, 'Could not enter ' + tenant.name + '.', refusal);
+                      this.error = this.messageFor(r.status, T('application-core:shell.tenantSelection.enterFailed',
+                          'Could not enter {{tenant}}.', { tenant: tenant.name || tenant.id }), refusal);
                       // The state may have moved on - a tenant lost, or one finished provisioning.
                       await this.loadTenants();
                   } catch (e) {
                       console.error('tenant-selection: could not select the tenant', e);
-                      this.error = 'Could not reach the server. Check your connection and try again.';
+                      this.error = T('application-core:shell.tenantSelection.unreachableRetry',
+                          'Could not reach the server. Check your connection and try again.');
                   } finally {
                       this.busy = false;
                   }
@@ -266,17 +279,19 @@
 
               messageFor(status, fallback, refusal) {
                   switch (status) {
-                      case 401: return 'Your session has expired. Reload the page to sign in again.';
-                      case 403: return 'You are no longer assigned to this tenant.';
-                      case 404: return 'This application does not let users select a tenant.';
+                      case 401: return T('application-core:shell.tenant.sessionExpired', 'Your session has expired. Reload the page to sign in again.');
+                      case 403: return T('application-core:shell.tenant.notAMember', 'You are no longer assigned to this tenant.');
+                      case 404: return T('application-core:shell.tenant.notSelectable', 'This application does not let users select a tenant.');
                       case 400:
                       case 409:
-                          // the server's sentence, in the browser's language (#9057)
+                          // the server's sentence, in the language the picker speaks (#9057, #9154)
                           if (refusal && typeof refusal.message === 'string' && refusal.message) return refusal.message;
-                          if (refusal && refusal.reason === 'SUSPENDED') return 'This tenant is suspended. Contact its owner.';
+                          if (refusal && refusal.reason === 'SUSPENDED') {
+                              return T('application-core:shell.tenantSelection.suspended', 'This tenant is suspended. Contact its owner.');
+                          }
                           return refusal && refusal.reason === 'UNKNOWN_HERE'
-                              ? 'This tenant is not available. Contact your administrator.'
-                              : 'This tenant is still being prepared. Try again in a few minutes.';
+                              ? T('application-core:shell.tenant.notAvailable', 'This tenant is not available. Contact your administrator.')
+                              : T('application-core:shell.tenant.stillPreparing', 'This tenant is still being prepared. Try again in a few minutes.');
                       default: return fallback;
                   }
               },

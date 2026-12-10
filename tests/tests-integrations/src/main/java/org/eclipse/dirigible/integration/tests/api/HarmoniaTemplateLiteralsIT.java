@@ -42,9 +42,10 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
  * <p>
  * The shells a generated application runs in carry the same words, so their pages are read too
  * (#8941, #8942): the shared views of {@code application-core}, and the index and views of the
- * Harmonia platform shells and of Home (#9153). A page's own {@code <title>} is exempt there:
- * {@code branding.js} replaces it with the brand name ({@code data-brand-title}), and a page opened
- * in a dialog's frame is named by its host's {@code <iframe title>}, which is bound.
+ * Harmonia platform shells, of Home (#9153) and of the tenant picker (#9154). A page's own
+ * {@code <title>} is exempt there: {@code branding.js} replaces it with the brand name
+ * ({@code data-brand-title}), and a page opened in a dialog's frame is named by its host's
+ * {@code <iframe title>}, which is bound.
  *
  * <p>
  * A screen reader reads what nobody sees, so three shapes are refused too (#9149): a static
@@ -59,12 +60,15 @@ class HarmoniaTemplateLiteralsIT {
             List.of("classpath*:META-INF/dirigible/template-application-ui-harmonia-java/**/*.template",
                     "classpath*:META-INF/dirigible/template-form-builder-harmonia/**/*.template");
 
-    /** The shells' pages: the shared views, every Harmonia platform shell and Home. */
+    /**
+     * The shells' pages: the shared views, every Harmonia platform shell, Home and the tenant picker.
+     */
     private static final List<String> SHELL_PAGES = List.of("classpath*:META-INF/dirigible/application-core/shell/views/*.html",
             "classpath*:META-INF/dirigible/application/**/*.html", "classpath*:META-INF/dirigible/admin/**/*.html",
             "classpath*:META-INF/dirigible/partner/**/*.html", "classpath*:META-INF/dirigible/personal/**/*.html",
             "classpath*:META-INF/dirigible/builder/**/*.html", "classpath*:META-INF/dirigible/database/**/*.html",
-            "classpath*:META-INF/dirigible/monitoring/**/*.html", "classpath*:META-INF/dirigible/home/**/*.html");
+            "classpath*:META-INF/dirigible/monitoring/**/*.html", "classpath*:META-INF/dirigible/home/**/*.html",
+            "classpath*:static/tenant-selection.html");
 
     /** A static attribute a screen reader speaks or a tooltip shows; a bound one is preceded by ':'. */
     static final Pattern STATIC_ATTRIBUTE = Pattern.compile("(?<![:\\w.-])(aria-label|title|placeholder)=\"([A-Z][^\"]*)\"");
