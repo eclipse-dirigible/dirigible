@@ -16,9 +16,10 @@ import java.util.Set;
  * Decides which registry files are web content. The web endpoint serves what a browser loads -
  * pages, scripts, styles, images, fonts, JSON - and never the files the server runs or generates
  * from: client Java and TypeScript sources, compiled classes and libraries, the intent and its
- * model files, and the runtime artefact descriptors the synchronizers own. Those are refused for
- * every project, whatever its {@code exposes} list says, because a project cannot be expected to
- * opt out of publishing its own server code to its end users.
+ * model files, the sources of the server-rendered pages, and the runtime artefact descriptors the
+ * synchronizers own. Those are refused for every project, whatever its {@code exposes} list says,
+ * because a project cannot be expected to opt out of publishing its own server code to its end
+ * users.
  *
  * <p>
  * Browser JavaScript ({@code .js}, {@code .mjs}) stays web content: the endpoint cannot tell it
@@ -35,6 +36,13 @@ final class WebContentPolicy {
             // runtime artefacts owned by the synchronizers
             "job", "listener", "websocket", "camel", "bpmn", "roles", "access", "table", "view", "schema", "csvim", "datasource",
             "extension", "extensionpoint", "migration", "print", "odata");
+
+    /**
+     * The suffix of a server-rendered page's source. Such a file is HTML with the server's tags and
+     * expressions still in it - the pages engine renders it per request - and its own extension is
+     * {@code html}, so it is told apart by the whole suffix.
+     */
+    private static final String PAGE_SOURCE_SUFFIX = ".ssr.html";
 
     private WebContentPolicy() {}
 
@@ -56,9 +64,12 @@ final class WebContentPolicy {
         while (end > 0 && (fileName.charAt(end - 1) == '.' || Character.isWhitespace(fileName.charAt(end - 1)))) {
             end--;
         }
-        fileName = fileName.substring(0, end);
+        fileName = fileName.substring(0, end)
+                           .toLowerCase(Locale.ROOT);
+        if (fileName.endsWith(PAGE_SOURCE_SUFFIX)) {
+            return true;
+        }
         int dot = fileName.lastIndexOf('.');
-        return dot >= 0 && SERVER_SIDE_EXTENSIONS.contains(fileName.substring(dot + 1)
-                                                                   .toLowerCase(Locale.ROOT));
+        return dot >= 0 && SERVER_SIDE_EXTENSIONS.contains(fileName.substring(dot + 1));
     }
 }

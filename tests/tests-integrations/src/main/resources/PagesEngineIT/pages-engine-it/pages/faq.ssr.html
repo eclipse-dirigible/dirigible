@@ -1,0 +1,14 @@
+<!--ssr:layout 'pages/layout.ssr.html'-->
+<!--ssr:block head-->
+<title>{{ t('pages-engine-it:faq.title', 'Questions') }} - {{ t('pages-engine-it:site.title', 'Demo Shop') }}</title>
+<script type="application/ld+json">{{{ json(faqPage) }}}</script>
+<!--ssr:end-->
+<h1 class="text-2xl font-semibold">{{ t('pages-engine-it:faq.title', 'Questions') }}</h1>
+<div x-h-accordion.single>
+  <!--ssr:for entry of questions-->
+  <div x-h-accordion-item>
+    <h2 x-h-accordion-trigger="{{ js(entry.Question) }}"></h2>
+    <div x-h-accordion-content>{{ entry.Answer }}</div>
+  </div>
+  <!--ssr:end-->
+</div>

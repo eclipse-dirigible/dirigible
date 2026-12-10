@@ -1,0 +1,7 @@
+<!--ssr:layout 'pages/layout.ssr.html'-->
+<!--ssr:block head-->
+<title>{{ t('pages-engine-it:missing.title', 'Page not found') }} - {{ t('pages-engine-it:site.title', 'Demo Shop') }}</title>
+<!--ssr:end-->
+<h1 class="text-2xl font-semibold" data-status="{{ page.status }}">{{ t('pages-engine-it:missing.title', 'Page not found') }}</h1>
+<p>{{ t('pages-engine-it:missing.text', 'There is nothing at {path}.', {path: page.path}) }}</p>
+<a x-h-button data-variant="primary" href="{{ url('/') }}">{{ t('pages-engine-it:missing.home', 'Back to the shop') }}</a>

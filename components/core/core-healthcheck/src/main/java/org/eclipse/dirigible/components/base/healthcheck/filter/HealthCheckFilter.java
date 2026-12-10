@@ -36,7 +36,10 @@ import org.springframework.stereotype.Component;
  * takes a running application offline, however long its pass runs. A browser is sent to the
  * auto-refreshing busy page it has always been sent to; every other client now gets a
  * {@code 503 Service Unavailable} with {@code Retry-After}, which is what an API client, a CI
- * pipeline or a probe can actually act on.
+ * pipeline or a probe can actually act on. A page of a server-rendered site is answered that way
+ * too, whoever asks: its readers are search engines, which follow the redirect and would keep the
+ * busy page under the site's address - and behind a proxy that maps the site's domain onto its
+ * pages, the busy page is itself one of them.
  *
  * <p>
  * {@link #EXCLUDED_PREFIXES} is the set of paths that must keep working while the platform boots -
@@ -64,6 +67,9 @@ public class HealthCheckFilter implements Filter {
             "/web/shell-ide", "/web/platform-core", "/js/platform-core", "/web/ide-", "/web/editor-", "/web/view-", "/web/perspective-",
             "/web/menu-", "/web/service-", "/ide/", "/websockets/ide");
 
+    /** The pages of the server-rendered sites, matched like {@link #EXCLUDED_PREFIXES}. */
+    private static final String PAGES_PREFIX = "/pages/";
+
     /**
      * Inits the.
      *
@@ -88,25 +94,27 @@ public class HealthCheckFilter implements Filter {
     public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain) throws IOException, ServletException {
         HttpServletRequest httpRequest = (HttpServletRequest) request;
         HttpServletResponse httpResponse = (HttpServletResponse) response;
+        String path = getRequestPath(httpRequest);
         if (PlatformReadiness.getInstance()
                              .isBootCompleted()
-                || isExcluded(getRequestPath(httpRequest))) {
+                || isExcluded(path)) {
             chain.doFilter(request, response);
             return;
         }
-        refuse(httpRequest, httpResponse);
+        refuse(httpRequest, httpResponse, path);
     }
 
     /**
      * Refuses the request: the auto-refreshing busy page for a browser, a retryable 503 for every other
-     * client.
+     * client and for every page of a server-rendered site.
      *
      * @param httpRequest the request
      * @param httpResponse the response
+     * @param path the request path, as the gate matches it
      * @throws IOException Signals that an I/O exception has occurred.
      */
-    private void refuse(HttpServletRequest httpRequest, HttpServletResponse httpResponse) throws IOException {
-        if (acceptsHtml(httpRequest)) {
+    private void refuse(HttpServletRequest httpRequest, HttpServletResponse httpResponse, String path) throws IOException {
+        if (acceptsHtml(httpRequest) && !path.startsWith(PAGES_PREFIX)) {
             httpResponse.sendRedirect("/index-busy.html");
             return;
         }

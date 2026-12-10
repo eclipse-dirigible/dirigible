@@ -125,6 +125,16 @@ public enum DirigibleConfig {
                                                      .tenant(12)), //
 
     /**
+     * The public addresses of the server-rendered sites, comma-separated {@code <project>=<address>}
+     * pairs (e.g. {@code shop=https://shop.example.com}): the address a reverse proxy maps onto
+     * {@code /public/pages/<project>/}. The links, the canonical addresses and the sitemap of a site
+     * are written for its address. Per tenant, because each tenant's site has its own domain. A site
+     * without an address is served under the platform's prefix and kept out of search engines.
+     */
+    PAGES_SITES("DIRIGIBLE_PAGES_SITES", "", meta().type(ConfigType.LIST)
+                                                   .tenant(17)), //
+
+    /**
      * The languages the Region &amp; Language picker offers, comma-separated (e.g. {@code en,bg,fr}),
      * the first one the default. Per tenant: each tenant decides which languages its users see; the
      * modules carry whatever translations they ship and fall back to the default language for anything
