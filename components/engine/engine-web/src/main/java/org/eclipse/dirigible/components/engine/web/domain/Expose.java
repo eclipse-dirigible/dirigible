@@ -33,6 +33,9 @@ public class Expose extends Artefact {
     /** The Constant ARTEFACT_TYPE. */
     public static final String ARTEFACT_TYPE = "expose";
 
+    /** The length of the column holding {@link #getParseError()}. */
+    public static final int PARSE_ERROR_LENGTH = 2000;
+
     /** The id. */
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -50,6 +53,15 @@ public class Expose extends Artefact {
     @Convert(converter = ArrayOfStringsToCsvConverter.class)
     @com.google.gson.annotations.Expose
     private String[] exposes;
+
+    /**
+     * Why the project's {@code web.json} could not be read, {@code null} when it was. Stored, so that
+     * the project is refused by every process that reads the artefact, not only by the one that parsed
+     * the file.
+     */
+    @Column(name = "EXPOSE_PARSE_ERROR", columnDefinition = "VARCHAR", nullable = true, length = PARSE_ERROR_LENGTH)
+    @Nullable
+    private String parseError;
 
     /**
      * Instantiates a new web.
@@ -123,6 +135,24 @@ public class Expose extends Artefact {
      */
     public void setExposes(String[] exposes) {
         this.exposes = exposes;
+    }
+
+    /**
+     * Gets the reason the project's {@code web.json} could not be read.
+     *
+     * @return the reason, {@code null} when the file was read
+     */
+    public String getParseError() {
+        return parseError;
+    }
+
+    /**
+     * Sets the reason the project's {@code web.json} could not be read.
+     *
+     * @param parseError the reason, {@code null} when the file was read
+     */
+    public void setParseError(String parseError) {
+        this.parseError = parseError;
     }
 
     /**

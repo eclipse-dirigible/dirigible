@@ -94,6 +94,10 @@ public class WebService {
             }
             return resourceResponse;
         }
+        if (ExposeManager.isProjectUnreadable(path)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Nothing of this project is served, because its web.json cannot be read.");
+        }
         throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Requested resource is not exposed.");
     }
 
