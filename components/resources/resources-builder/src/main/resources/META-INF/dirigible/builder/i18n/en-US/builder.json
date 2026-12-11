@@ -48,7 +48,7 @@
       }
     },
     "success": {
-      "isLive": "is live.",
+      "appLive": "{{app}} is live.",
       "warnings": "Generated with notes:",
       "tryIt": "Try it here:",
       "keepBuilding": "Keep building"

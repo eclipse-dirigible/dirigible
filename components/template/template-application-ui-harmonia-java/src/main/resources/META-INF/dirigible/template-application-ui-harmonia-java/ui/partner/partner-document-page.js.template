@@ -301,10 +301,15 @@ document.addEventListener('alpine:init', () => {
     // Titled with the record's label once it has one, the caption above it then saying what the record
     // is; otherwise the entity name in preview, "Update ..." in edit, "Create ..." on a new record.
     headerTitle() { return this.headerLabel() || this.headerKind(); },
+    // One key per caption, the owner inside it - a lone "for" has no single translation (#9150).
     headerCaption() {
-      const owner = this.ownerName ? T('$projectName:${tprefix}.defaults.for', 'for') + ' ' + this.ownerName : '';
-      if (this.headerLabel()) return this.headerKind() + (owner ? ' ' + owner : '');
-      return owner;
+      const owner = this.ownerName;
+      if (this.headerLabel()) {
+        return owner
+          ? T('$projectName:${tprefix}.defaults.kindForOwner', '{{kind}} for {{owner}}', { kind: this.headerKind(), owner: owner })
+          : this.headerKind();
+      }
+      return owner ? T('$projectName:${tprefix}.defaults.forOwner', 'for {{owner}}', { owner: owner }) : '';
     },
     headerKind() {
       const name = T('$projectName:${tprefix}.t.${dataName}', '${documentLabel}');

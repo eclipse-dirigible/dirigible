@@ -55,22 +55,24 @@
     "actAs": {
       "start": "Act as...",
       "enter": "Enter data as...",
-      "stop": "Stop acting as",
       "title": "Act as another person",
       "hint": "Their timesheets, requests and inbox tasks open as their own; every entry is recorded in their name, and the audit log keeps yours.",
       "username": "Person's login e-mail",
       "startShort": "Start",
-      "bannerActing": "Acting as",
-      "bannerNote": "entries are recorded in this person's name; the log keeps yours",
       "exit": "Exit",
-      "bannerUntil": "until {{time}}"
+      "stopActing": "Stop acting as {{name}}",
+      "banner": "Acting as {{name}} - entries are recorded in this person's name; the log keeps yours",
+      "bannerUntilTime": "Acting as {{name}} until {{time}} - entries are recorded in this person's name; the log keeps yours"
     },
     "notifications": {
       "title": "Notifications",
       "unread": "{{count}} unread",
       "caughtUp": "You’re all caught up.",
       "newTask": "New task: {{name}}",
-      "markAllRead": "Mark all as read"
+      "markAllRead": "Mark all as read",
+      "titleUnread_one": "Notifications, {{count}} unread",
+      "titleUnread_other": "Notifications, {{count}} unread",
+      "titleCount": "Notifications ({{unread}})"
     },
     "dashboard": {
       "title": "Dashboard",
@@ -98,7 +100,8 @@
       "available": "Available",
       "assignedToMe": "Assigned to me",
       "ref": "Ref {{key}}",
-      "actAsHidden": "Acting as {{person}} — {{count}} of your own tasks are hidden",
+      "actAsHidden_one": "Acting as {{person}} — {{count}} of your own tasks is hidden",
+      "actAsHidden_other": "Acting as {{person}} — {{count}} of your own tasks are hidden",
       "actAsServing": "Acting as {{person}} — this Inbox serves their tasks, not yours",
       "noTasksActAsHint": "You are acting as {{person}} and this list is theirs. Exit to see your own tasks.",
       "task": "Task",
@@ -167,7 +170,8 @@
       "report": "Report"
     },
     "report": {
-      "rows": "{{count}} rows",
+      "rows_one": "{{count}} row",
+      "rows_other": "{{count}} rows",
       "filtered": "(filtered)",
       "table": "Table",
       "chart": "Chart",
@@ -218,7 +222,10 @@
       "minimum": "Minimum",
       "maximum": "Maximum",
       "atLeast": "At least {{value}}",
-      "atMost": "At most {{value}}"
+      "atMost": "At most {{value}}",
+      "withPeriod": "{{label}} ({{period}})",
+      "rowsFiltered_one": "{{count}} row (filtered)",
+      "rowsFiltered_other": "{{count}} rows (filtered)"
     },
     "notfound": {
       "title": "Page not found",
@@ -291,7 +298,6 @@
       "numberingPrefix": "Prefix",
       "numberingSize": "Total width",
       "numberingNext": "Next",
-      "numberingExample": "Next number:",
       "numberingSaved": "Saved",
       "numberingShapeTemplate": "Counters live on the per-partition rows below; a new partition appears on its first use, inheriting this shape and its starting counter.",
       "tenantConfigLabels": {
@@ -308,7 +314,8 @@
         "msOfficeContentTypes": "Legacy Microsoft Office file types"
       },
       "backToList": "Back to the settings list",
-      "loadFailed": "Could not load this setting."
+      "loadFailed": "Could not load this setting.",
+      "nextNumber": "Next number: {{example}}"
     },
     "tenantUsers": {
       "title": "Users",
@@ -383,7 +390,8 @@
     "tenantExport": {
       "title": "Data export",
       "description": "Download everything this tenant holds as one archive: the application's data and every stored document.",
-      "limit": "This tenant keeps up to {{count}} exports. Delete one to make a new one.",
+      "limit_one": "This tenant keeps up to {{count}} export. Delete it to make a new one.",
+      "limit_other": "This tenant keeps up to {{count}} exports. Delete one to make a new one.",
       "deleteTitle": "Delete export",
       "deleteQuestion": "Delete the export from {{at}}? Its archive can no longer be downloaded.",
       "cancel": "Cancel",
@@ -746,7 +754,8 @@
     },
     "admin": {
       "title": "{{app}} - Administration",
-      "records": "{{count}} record(s)",
+      "records_one": "{{count}} record",
+      "records_other": "{{count}} records",
       "refresh": "Refresh",
       "new": "New",
       "delete": "Delete",

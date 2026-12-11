@@ -340,7 +340,7 @@ document.addEventListener('alpine:init', () => {
     // so a number on the dashboard is never read without its period.
     withPeriod(it, label) {
       const period = this.periodText(it);
-      return period ? label + ' (' + period + ')' : label;
+      return period ? T('application-core:shell.report.withPeriod', '{{label}} ({{period}})', { label: label, period: period }) : label;
     },
     tileLabel(it) { return this.withPeriod(it, this.displayLabel(it)); },
     tileWidgetLabel(it) { return this.withPeriod(it, this.widgetLabel(it)); },

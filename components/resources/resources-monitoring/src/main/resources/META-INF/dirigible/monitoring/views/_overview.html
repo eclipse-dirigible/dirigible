@@ -65,7 +65,7 @@
                 x-text="state.errors.health ? '—' : ((state.health && state.health.status) || '—')"></span>
           <span x-h-text.muted class="text-xs" x-show="!state.errors.health"
                 x-text="state.failedSynchronizers.length
-                  ? T('monitoring:overview.synchronizersFailed', '{{count}} synchronizer(s) failed', { count: state.failedSynchronizers.length })
+                  ? T('monitoring:overview.synchronizersFailed', state.failedSynchronizers.length === 1 ? '{{count}} synchronizer failed' : '{{count}} synchronizers failed', { count: state.failedSynchronizers.length })
                   : T('monitoring:overview.synchronizersOk', 'All synchronizers succeeded')"></span>
           <span x-h-text.muted class="text-xs" x-show="state.errors.health" x-text="errorText('health')"></span>
         </div>
@@ -161,7 +161,7 @@
         <div x-h-card-content class="vbox gap-1">
           <p class="text-3xl font-bold" x-text="valueText('messaging', state.backlog.reduce((sum, q) => sum + q.size, 0))"></p>
           <span x-h-text.muted class="text-xs" x-show="state.stalledQueues.length && !state.errors.messaging"
-                x-text="T('monitoring:overview.queuesStalled', '{{count}} queue(s) with no consumer', { count: state.stalledQueues.length })"></span>
+                x-text="T('monitoring:overview.queuesStalled', state.stalledQueues.length === 1 ? '{{count}} queue with no consumer' : '{{count}} queues with no consumer', { count: state.stalledQueues.length })"></span>
           <span x-h-text.muted class="text-xs" x-show="state.errors.messaging" x-text="errorText('messaging')"></span>
         </div>
       </div>

@@ -82,7 +82,7 @@
                 <div class="vbox flex-1 min-h-0 gap-4 overflow-auto p-4" x-show="!!entity && mode === 'table'" x-cloak>
                     <div class="hbox flex-wrap items-center gap-2">
                         <h1 class="truncate text-xl font-semibold tracking-tight" x-text="entity ? entity.label : ''"></h1>
-                        <span x-h-badge data-variant="outline" x-show="state === 'default'" x-text="t('shell.admin.records', '{{count}} record(s)', { count: total })"></span>
+                        <span x-h-badge data-variant="outline" x-show="state === 'default'" x-text="t('shell.admin.records', total === 1 ? '{{count}} record' : '{{count}} records', { count: total })"></span>
                         <div class="flex-1"></div>
                         <span x-show="lastUpdated" x-h-text.muted x-text="T('application-core:shell.inbox.updated', 'Updated {{time}}', { time: updatedTime() })"></span>
                         <button type="button" x-h-button data-variant="outline" @click="load(true)">

@@ -36,7 +36,7 @@
        style="background: var(--warning); color: var(--warning-foreground);">
     <svg role="presentation" x-h-lucide data-lucide="user-round-cog"></svg>
     <span x-text="actAs.hiddenTasks
-        ? T('application-core:shell.inbox.actAsHidden', 'Acting as {{person}} — {{count}} of your own tasks are hidden', { person: actAs.acting, count: actAs.hiddenTasks })
+        ? T('application-core:shell.inbox.actAsHidden', actAs.hiddenTasks === 1 ? 'Acting as {{person}} — {{count}} of your own tasks is hidden' : 'Acting as {{person}} — {{count}} of your own tasks are hidden', { person: actAs.acting, count: actAs.hiddenTasks })
         : T('application-core:shell.inbox.actAsServing', 'Acting as {{person}} — this Inbox serves their tasks, not yours', { person: actAs.acting })"></span>
     <div class="flex-1"></div>
     <button x-h-button data-size="sm" data-variant="outline" @click="exitActAs()"
@@ -89,7 +89,7 @@
                       <span x-show="$store.processTasks.subject(task)" class="text-sm" x-text="$store.processTasks.subject(task)"></span>
                       <span x-h-text.muted class="text-xs">
                         <span x-h-badge :data-variant="task.mine ? 'positive' : 'outline'" data-size="sm" x-text="task.mine ? T('application-core:shell.inbox.mine', 'Mine') : T('application-core:shell.inbox.available', 'Available')"></span>
-                        <span x-show="task.processInstanceBusinessKey && !$store.processTasks.subject(task)" x-text="' · ' + T('application-core:shell.inbox.ref', 'Ref {{key}}', { key: task.processInstanceBusinessKey })"></span>
+                        <span x-show="task.processInstanceBusinessKey && !$store.processTasks.subject(task)"><span aria-hidden="true"> · </span><span x-text="T('application-core:shell.inbox.ref', 'Ref {{key}}', { key: task.processInstanceBusinessKey })"></span></span>
                         <span x-show="task.createTime" x-text="' · ' + fmtTime(task.createTime)"></span>
                       </span>
                     </div>

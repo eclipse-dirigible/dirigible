@@ -1894,12 +1894,17 @@ document.addEventListener('alpine:init', () => {
       return task ? Alpine.store('processTasks').taskName(task) : '';
     },
 
-    // " · assigned <when>" for the strip, from the task's own createTime. Empty when the engine did
-    // not report one, so the strip never trails a dangling separator.
-    taskAssignedLine() {
+    // The strip's sentence while the record waits on the user's task: the task's name, and since when
+    // when the engine reported a createTime. One key per sentence, the name inside it (#9150).
+    taskWaitingText() {
       const task = this.primaryTask;
-      if (!task || !task.createTime || !window.HarmoniaFormat) return '';
-      return ' · ' + T('$projectName:${tprefix}.messages.workflowAssignedAt', 'assigned {{time}}', { time: HarmoniaFormat.value(task.createTime, true) });
+      if (!task) return '';
+      const name = this.taskButtonLabel();
+      if (!task.createTime || !window.HarmoniaFormat) {
+        return T('$projectName:${tprefix}.messages.taskWaiting', '{{task}} is waiting for you', { task: name });
+      }
+      return T('$projectName:${tprefix}.messages.taskWaitingSince', '{{task}} is waiting for you · assigned {{time}}',
+        { task: name, time: HarmoniaFormat.value(task.createTime, true) });
     },
 #else
     get recordTasks() { return []; },

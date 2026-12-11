@@ -218,7 +218,8 @@ class I18nKeyCoverageIT {
         assertTrue(used.size() > 50, "only " + used.size() + " generated-page keys found - a source pattern stopped matching");
         List<String> missing = new ArrayList<>();
         used.forEach((key, files) -> {
-            if (!isChrome(key) || !catalog.containsKey(key)) {
+            // a key asked for with a count resolves to its plural forms; `_other` is the one every language has
+            if (!isChrome(key) || !catalog.containsKey(key) && !catalog.containsKey(key + "_other")) {
                 missing.add(key + "  (used in " + files + ")");
             }
         });
@@ -238,10 +239,24 @@ class I18nKeyCoverageIT {
         List<String> unused = new ArrayList<>();
         generatedChrome("en-US").keySet()
                                 .stream()
-                                .filter(key -> !used.containsKey(key))
+                                // a plural form is asked for through its key, with a count (#9150)
+                                .filter(key -> !used.containsKey(key) && !used.containsKey(PLURAL_FORM.matcher(key)
+                                                                                                      .replaceFirst("")))
+                                .filter(key -> !GENERATED_ALIASES.contains(key))
                                 .forEach(key -> unused.add(GENERATED_SECTION + key));
         assertNoneMissing("keys of the shared chrome no generated page or shell asks for - remove them from every generated.json", unused);
     }
+
+    /** An i18next plural form's suffix. */
+    private static final Pattern PLURAL_FORM = Pattern.compile("_(?:zero|one|two|few|many|other)$");
+
+    /**
+     * Shared chrome keys no current template asks for, kept for the pages generated before their
+     * sentence became one key (#9150): a generated page calls the key it was generated with until it is
+     * regenerated, so removing one would turn an older application's text back to English.
+     */
+    private static final Set<String> GENERATED_ALIASES =
+            Set.of("defaults.for", "messages.workflowWaiting", "messages.workflowEditing", "messages.workflowAssignedAt");
 
     @Test
     void theSharedChromeShipsInEveryLanguage() {
@@ -653,6 +668,38 @@ class I18nKeyCoverageIT {
             assertEquals("Изпращането е неуспешно.", t(context, "orders:ApproveOrder-form.messages.submitFailed", "Submit failed."));
             assertEquals("Неуспешно изпращане", t(context, "orders:ApproveOrder-form.messages.taskSubmitFailed", "Submit failed"));
             assertEquals("Избор на седмица", t(context, "orders:ApproveOrder-form.defaults.chooseWeek", "Choose week"));
+        }
+    }
+
+    /**
+     * A count reads in the language's own plural form - "1 ред" / "5 реда", never "5 ред(а)" - and a
+     * sentence carries its name inside it rather than glued to its end (#9150), for a shell's key and
+     * for a generated page's chrome alike.
+     */
+    @Test
+    void aCountAndASentenceReadAsOneBulgarianSentence() {
+        try (Context context = loadI18n("bg", JSON.createObjectNode(), read(resources(I18NEXT).get(0)))) {
+            assertEquals("1 ред", context.eval("js", "T('application-core:shell.report.rows', '{{count}} row', { count: 1 })")
+                                         .asString());
+            assertEquals("5 реда", context.eval("js", "T('application-core:shell.report.rows', '{{count}} rows', { count: 5 })")
+                                          .asString());
+            assertEquals("1 запис", context.eval("js", "T('application-core:shell.admin.records', '{{count}} record', { count: 1 })")
+                                           .asString());
+            assertEquals("5 записа", context.eval("js", "T('application-core:shell.admin.records', '{{count}} records', { count: 5 })")
+                                            .asString());
+            assertEquals("Максимум 1 символ",
+                    context.eval("js", "T('orders:orders-model.messages.maxLengthReached', 'Maximum {{count}} character', { count: 1 })")
+                           .asString());
+            assertEquals("Максимум 5 символа",
+                    context.eval("js", "T('orders:orders-model.messages.maxLengthReached', 'Maximum {{count}} characters', { count: 5 })")
+                           .asString());
+            assertEquals("Спри да действаш като Иван",
+                    context.eval("js", "T('application-core:shell.actAs.stopActing', 'Stop acting as {{name}}', { name: 'Иван' })")
+                           .asString());
+            assertEquals("Одобрение очаква вашето действие",
+                    context.eval("js",
+                            "T('orders:orders-model.messages.taskWaiting', '{{task}} is waiting for you', { task: 'Одобрение' })")
+                           .asString());
         }
     }
 

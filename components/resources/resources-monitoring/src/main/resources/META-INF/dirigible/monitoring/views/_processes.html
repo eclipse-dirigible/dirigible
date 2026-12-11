@@ -84,7 +84,7 @@
           <div x-show="state.incidents.length" x-cloak class="vbox gap-2 p-3">
             <div class="hbox items-center gap-2">
               <span x-h-badge data-variant="negative"
-                    x-text="T('monitoring:processes.stuck', 'Stuck: {{count}} dead-letter job(s)', { count: state.incidents.length })"></span>
+                    x-text="T('monitoring:processes.stuck', state.incidents.length === 1 ? 'Stuck: {{count}} dead-letter job' : 'Stuck: {{count}} dead-letter jobs', { count: state.incidents.length })"></span>
               <div class="flex-1"></div>
               <button x-h-button data-variant="outline" data-size="sm" :disabled="state.acting"
                       @click="state.act('RETRY')">

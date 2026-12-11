@@ -24,7 +24,7 @@
 ## limit - nothing is shown before, so a long form stays as it was.
 #macro(maxLengthHint $p)
 #if($p.dataTypeJavaClass == "String" && $p.dataLength && "$p.dataLength" != "" && $p.dataTypeJava != "time")
-        <p x-h-field-description x-show="String(form.${p.name} ?? '').length >= ${p.dataLength}" x-text="T('$projectName:${tprefix}.messages.maxLengthReached', 'Maximum {{count}} characters', { count: ${p.dataLength} })"></p>
+        <p x-h-field-description x-show="String(form.${p.name} ?? '').length >= ${p.dataLength}" x-text="T('$projectName:${tprefix}.messages.maxLengthReached', ${p.dataLength} === 1 ? 'Maximum {{count}} character' : 'Maximum {{count}} characters', { count: ${p.dataLength} })"></p>
 #end
 #end
 #macro(valueOptions $property)#if($property.widgetType == "CHECKBOX")[{ value: true, text: T('$projectName:${tprefix}.${property.booleanTrueKey}', '${property.booleanTrueTextJs}') }, { value: false, text: T('$projectName:${tprefix}.${property.booleanFalseKey}', '${property.booleanFalseTextJs}') }]#elseif(($property.widgetType == "DROPDOWN" || $property.widgetType == "DOCUMENT_STATUS" || $property.widgetType == "MULTISELECT") && $property.aggregate != "true")options${property.name}#{else}null#end#end
@@ -247,9 +247,8 @@
          :style="isPreview ? 'background: color-mix(in srgb, var(--primary) 8%, transparent)' : 'background: var(--muted)'">
       <svg role="presentation" x-h-lucide data-lucide="flag" class="size-4 shrink-0" :class="isPreview ? 'text-primary' : 'text-muted-foreground'"></svg>
       <div>
-        <span class="font-semibold text-foreground" x-text="taskButtonLabel()"></span>
-        <span class="text-muted-foreground" x-show="isPreview" x-text="' ' + T('$projectName:${tprefix}.messages.workflowWaiting', 'is waiting for you') + taskAssignedLine()"></span>
-        <span class="text-muted-foreground" x-show="!isPreview" x-text="' — ' + T('$projectName:${tprefix}.messages.workflowEditing', 'save or cancel your changes to continue')"></span>
+        <span class="text-foreground" x-show="isPreview" x-text="taskWaitingText()"></span>
+        <span class="text-muted-foreground" x-show="!isPreview" x-text="T('$projectName:${tprefix}.messages.taskEditing', '{{task}} — save or cancel your changes to continue', { task: taskButtonLabel() })"></span>
       </div>
     </div>
   </template>
@@ -1026,7 +1025,7 @@
         <button x-h-dialog-close @click="deleteOpen = false" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
       </div>
       <div x-h-dialog-content>
-        <p x-text="T('$projectName:${tprefix}.messages.deleteConfirm', 'Are you sure you want to delete {{name}}? This action cannot be undone.', { name: (T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}') + ' ' + recordLabel()).trim() })"></p>
+        <p x-text="T('$projectName:${tprefix}.messages.deleteConfirm', 'Are you sure you want to delete {{name}}? This action cannot be undone.', { name: T('$projectName:${tprefix}.defaults.entityRecord', '{{entity}} {{record}}', { entity: T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}'), record: recordLabel() }).trim() })"></p>
         <div x-show="deleteError" x-h-alert data-variant="negative" role="alert" class="mt-2">
           <div x-h-alert-description x-text="deleteError"></div>
         </div>
