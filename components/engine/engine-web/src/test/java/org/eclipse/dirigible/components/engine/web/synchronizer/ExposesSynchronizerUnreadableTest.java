@@ -36,6 +36,8 @@ import org.eclipse.dirigible.components.base.synchronizer.SynchronizerCallback;
 import org.eclipse.dirigible.components.engine.web.domain.Expose;
 import org.eclipse.dirigible.components.engine.web.exposure.ExposeManager;
 import org.eclipse.dirigible.components.engine.web.service.ExposeService;
+import org.eclipse.dirigible.repository.api.IRepository;
+import org.eclipse.dirigible.repository.api.IResource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -78,6 +80,9 @@ class ExposesSynchronizerUnreadableTest {
     /** The service the synchronizer stores the artefacts through. */
     private ExposeService exposeService;
 
+    /** The repository, which holds no file the synchronizer reads again when it starts. */
+    private IRepository repository;
+
     /**
      * Wires the synchronizer over a service that stores nothing and a callback that writes the
      * registered state onto the artefact, as the synchronization processor does.
@@ -86,7 +91,9 @@ class ExposesSynchronizerUnreadableTest {
     void setUp() {
         exposeService = mock(ExposeService.class);
         when(exposeService.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
-        synchronizer = new ExposesSynchronizer(exposeService);
+        repository = mock(IRepository.class);
+        when(repository.getResource(anyString())).thenReturn(mock(IResource.class));
+        synchronizer = new ExposesSynchronizer(exposeService, repository);
 
         SynchronizerCallback callback = mock(SynchronizerCallback.class);
         doAnswer(invocation -> {

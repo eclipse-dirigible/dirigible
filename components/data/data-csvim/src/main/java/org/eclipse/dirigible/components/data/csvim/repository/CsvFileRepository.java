@@ -9,6 +9,8 @@
  */
 package org.eclipse.dirigible.components.data.csvim.repository;
 
+import java.util.List;
+
 import org.eclipse.dirigible.components.base.artefact.ArtefactRepository;
 import org.eclipse.dirigible.components.data.csvim.domain.CsvFile;
 import org.springframework.data.jpa.repository.Modifying;
@@ -22,6 +24,13 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Repository("csvFileRepository")
 public interface CsvFileRepository extends ArtefactRepository<CsvFile, Long> {
+
+    /**
+     * The files of the optional seed packs, in the order they were registered.
+     *
+     * @return the files
+     */
+    List<CsvFile> findByOptionalTrueOrderByIdAsc();
 
     /**
      * Sets the running to all.

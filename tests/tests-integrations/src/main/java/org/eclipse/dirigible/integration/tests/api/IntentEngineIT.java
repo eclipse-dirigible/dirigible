@@ -4738,22 +4738,20 @@ class IntentEngineIT extends IntegrationTest {
         assertFalse(schema.contains("\"name\": \"Code2\""),
                 "a field marked translatable: false must get no language column at all: " + schema);
 
-        // Java DAO: every read overlays the translations for the caller's Accept-Language.
+        // Java DAO: the entity says it is multilingual and which properties its language table carries,
+        // and the reads translate in the query (#9165) - the repository no longer overlays after the read.
+        String entity = codeOf("gen/orders/data/settings/CountryEntity.java");
+        assertTrue(entity.contains("@org.eclipse.dirigible.sdk.db.Multilingual(table = \"ORDERS_COUNTRY_LANG\")"),
+                "the multilingual entity should name its language table: " + entity);
+        // the label only: the code2 key is marked translatable: false and gets no language column
+        assertEquals(1, entity.split("@org.eclipse.dirigible.sdk.db.Translatable", -1).length - 1,
+                "only the label should be translatable: " + entity);
         String repository = codeOf("gen/orders/data/settings/CountryRepository.java");
-        assertTrue(repository.contains("Translator.translateList(super.findAll(), User.findLanguage().orElse(null), \"ORDERS_COUNTRY\")"),
-                "the multilingual repository should overlay translations on findAll");
-        // orderBy: switches the list to the ordered page, and the my/partner lists read a Criteria page
-        // - both must be translated too (#8670).
-        assertTrue(repository.contains(
-                "Translator.translateList(super.findAll(limit, offset, orderBy), User.findLanguage().orElse(null), \"ORDERS_COUNTRY\")"),
-                "the multilingual repository should overlay translations on the ordered findAll(limit, offset, order)");
-        assertTrue(repository.contains(
-                "Translator.translateList(super.findAll(criteria, limit, offset), User.findLanguage().orElse(null), \"ORDERS_COUNTRY\")"),
-                "the multilingual repository should overlay translations on the paged findAll(criteria, limit, offset)");
-        assertTrue(repository.contains("Translator.translateEntity(super.findById(id)"),
-                "the multilingual repository should overlay translations on findById");
-        assertTrue(repository.contains("public java.util.Optional<CountryEntity> findOne(Object id)"),
-                "the multilingual repository must also override findOne - the generated controller reads single records through it");
+        for (String detour : List.of("Translator.translateList", "Translator.translateEntity", "Translator.idsWhere")) {
+            assertFalse(repository.contains(detour), "the multilingual repository must not translate after the read: " + detour);
+        }
+        assertFalse(codeOf("gen/orders/api/settings/CountryController.java").contains("Translator."),
+                "the multilingual controller must not search translations through the Translator");
         // The Settings report of untranslated records reads the language table, through the controller
         // (#8789).
         assertTrue(repository.contains("return Translator.coverage(\"ORDERS_COUNTRY\", \""),
@@ -5296,7 +5294,8 @@ class IntentEngineIT extends IntegrationTest {
         String paymentList = contentOf("gen/drafts/js/components/pages/Payment/PaymentManageListPage.js");
         assertEquals("(draft)|SI-0000001",
                 runGeneratedPage(paymentList, "PaymentManageListPage",
-                        "await page.loadLookups(); return page.lookupText('Invoice', 1) + '|' + page.lookupText('Invoice', 2);",
+                        "page.items = [{ Invoice: 1 }, { Invoice: 2 }]; await page.loadLookups();"
+                                + " return page.lookupText('Invoice', 1) + '|' + page.lookupText('Invoice', 2);",
                         "[{ Id: 1, Number: '" + placeholder + "' }, { Id: 2, Number: 'SI-0000001' }]"));
     }
 
@@ -5671,7 +5670,8 @@ class IntentEngineIT extends IntegrationTest {
                     "var window = this; var localStorage = { getItem: () => null }; var pages = {};" + " var addEventListener = () => {};"
                             + " var document = { addEventListener: (event, callback) => { if (event === 'alpine:init') callback(); } };"
                             + " var Alpine = { data: (name, factory) => { pages[name] = factory; }, store: () => ({}) };"
-                            + " var App = { services: { api: { getAll: async () => " + rows + ", get: async () => " + rows + " } } };");
+                            + " var App = { services: { api: { getAll: async () => " + rows + ", get: async () => " + rows
+                            + ", post: async () => " + rows + " } } };");
             context.eval("js", shellScript("services/format.js"));
             context.eval("js", shellScript("components/pages/basePage.js"));
             context.eval("js", pageScript);

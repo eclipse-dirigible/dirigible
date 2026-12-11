@@ -1174,9 +1174,10 @@ document.addEventListener('alpine:init', () => {
       if (!quiet) this.itemsState = 'loading';
       this.itemsError = null;
       try {
-        await this.loadItemOptions();
         const q = '?' + encodeURIComponent(this.itemsDef.masterEntityId) + '=' + encodeURIComponent(this.id);
         const rows = await App.services.api.getAll(this.itemsDef.apiPath + q);
+        // The labels of the lines' relation keys arrive with the lines, so the table never shows ids.
+        await this.loadItemOptions(rows || []);
         this.items = rows || [];
         this.itemsState = this.items.length === 0 ? 'empty' : 'default';
 #if($documentItemsLayout == "calendar")
@@ -1281,32 +1282,56 @@ document.addEventListener('alpine:init', () => {
     },
 #end
 
-    async loadItemOptions() {
-      for (const col of this.editColumns) {
-        if ((col.widget !== 'DROPDOWN' && col.widget !== 'MULTISELECT') || !col.lookup || this.itemOptions[col.name]) continue;
+    // The line dialog's relation options and the items table's labels (#8358): the rows the lines on
+    // screen hold, plus the first page of the target for the dialog, searched on the server beyond it
+    // (searchItemOptions). A leaf-only hierarchy column still reads its whole tree - the depth and the
+    // leaves are only known from every node.
+    async loadItemOptions(lines = this.items) {
+      await Promise.all(this.editColumns.map(async (col) => {
+        if ((col.widget !== 'DROPDOWN' && col.widget !== 'MULTISELECT') || !col.lookup) return;
+        // col.pickable (intent `pickable:`) marks the rows the dialog must not offer; the table's label
+        // resolution reads the same list, which is why they stay in it.
+        const toOptions = (rows) => this.pickableOptions((col.lookup.documentNumber ? this.documentNumberLabels(rows, col.lookup.text) : rows), col.lookup.key, col.lookup.text, col.pickable);
+        const store = (bucket) => ({ get: () => this[bucket][col.name], set: (options) => { this[bucket] = { ...this[bucket], [col.name]: options }; } });
         try {
-          const rows = await App.services.api.getAll(col.lookup.url, { baseUrl: '' });
-          // col.pickable (intent `pickable:`) marks the rows the dialog must not offer; the table's label
-          // resolution reads the same list, which is why they stay in it.
-          this.itemOptions[col.name] = this.sortOptions(this.pickableOptions((col.lookup.documentNumber ? this.documentNumberLabels(rows, col.lookup.text) : rows), col.lookup.key, col.lookup.text, col.pickable), col.ordered);
           if (col.hier) {
+            if (this.itemOptions[col.name]) return;
+            const rows = await App.services.api.getAll(col.lookup.url, { baseUrl: '' });
+            this.itemOptions[col.name] = this.sortOptions(toOptions(rows), col.ordered);
             // Hierarchy column (leafOnly): the dialog chooser gets depth-indented leaves; the
             // items table label resolution above keeps the full set.
             this.filteredOptions[col.name] = this.hierarchizeOptions((col.lookup.documentNumber ? this.documentNumberLabels(rows, col.lookup.text) : rows), {
               key: col.lookup.key, text: col.lookup.text, parent: col.hier.parent, leafOnly: col.hier.leafOnly
             });
+            return;
           }
           if (col.filter) {
-            // Static option filter (intent `where:`): the dialog chooser sees only matching rows.
-            const filtered = await App.services.api.post(col.lookup.url + '/search', {
-              conditions: [{ propertyName: col.filter.by, operator: 'EQ', value: col.filter.value }]
-            }, { baseUrl: '' });
-            this.filteredOptions[col.name] = this.sortOptions(this.pickableOptions((col.lookup.documentNumber ? this.documentNumberLabels(filtered, col.lookup.text) : filtered), col.lookup.key, col.lookup.text, col.pickable), col.ordered);
+            // Static option filter (intent `where:`): the dialog chooser sees only matching rows; the
+            // table's labels are those of the lines, whatever the filter.
+            await Promise.all([
+              this.lineOptions({ col, lines, toOptions, ...store('itemOptions') }),
+              this.lineOptions({ field: 'item.' + col.name, col, lines: [], toOptions, ...store('filteredOptions'),
+                conditions: [{ propertyName: col.filter.by, operator: 'EQ', value: col.filter.value }] }),
+            ]);
+          } else {
+            await this.lineOptions({ field: 'item.' + col.name, col, lines, toOptions, ...store('itemOptions') });
           }
         } catch (e) {
           console.error('[${name}DocumentPage] failed to load item options for ' + col.name, e);
         }
-      }
+      }));
+    },
+    // The line dialog's search over a relation column's target, beyond the first page (#8358).
+    searchItemOptions(col, term) {
+      if (!col.lookup || col.hier) return;
+      return this.searchPicker('item.' + col.name, term);
+    },
+    // Forget a column's options, so the next loadItemOptions reads them again (Refresh, Add new).
+    resetItemOptions(col) {
+      delete this.itemOptions[col.name];
+      delete this.draftOptions[col.name];
+      delete this.filteredOptions[col.name];
+      delete this.pickers['item.' + col.name];
     },
 
 
@@ -1497,10 +1522,8 @@ document.addEventListener('alpine:init', () => {
     addRelatedItem(col) {
       if (!col.lookup) return;
       Alpine.store('related').create(App.utils.relatedCreateUrl(col.lookup.appUrl, col.lookup.entity), T('$projectName:${tprefix}.defaults.newTitle', 'New {{name}}', { name: T(col.lookup.labelKey, col.lookup.label || col.lookup.entity) }), async (id) => {
-        delete this.itemOptions[col.name];
-        // Drop a Depends-On-filtered set so the just-created record is selectable even off-filter.
-        delete this.draftOptions[col.name];
-        delete this.filteredOptions[col.name];
+        // Drop a Depends-On-filtered set too, so the just-created record is selectable even off-filter.
+        this.resetItemOptions(col);
         await this.loadItemOptions();
         if (id == null) return;
         // The reloaded chooser may still be narrowed (a `where:` filter, a leaf-only hierarchy):
@@ -1512,9 +1535,7 @@ document.addEventListener('alpine:init', () => {
     },
 
     refreshItemOptions(col) {
-      delete this.itemOptions[col.name];
-      delete this.draftOptions[col.name];
-      delete this.filteredOptions[col.name];
+      this.resetItemOptions(col);
       this.loadItemOptions();
       // Re-apply the Depends-On filter for a populated trigger so Refresh keeps the cascade.
       if (col.dependsOn && this.draft[col.dependsOn.property] != null && this.draft[col.dependsOn.property] !== '') {

@@ -15,7 +15,7 @@ import static org.junit.Assert.assertNull;
 import org.junit.Test;
 
 /**
- * The column statements of the table alter path (#7635) on MySQL.
+ * The column statements of the table alter path (#7635, #9274) on MySQL.
  */
 public class ColumnChangeStatementTest {
 
@@ -30,5 +30,10 @@ public class ColumnChangeStatementTest {
     @Test
     public void dropNotNullNeedsTheWholeColumnType() {
         assertNull(dialect.dropNotNull("T_INVOICE", "NOTE"));
+    }
+
+    @Test
+    public void alterColumnTypeNeedsTheWholeColumnDefinition() {
+        assertNull(dialect.alterColumnType("T_CITY", "ID", "BIGINT"));
     }
 }

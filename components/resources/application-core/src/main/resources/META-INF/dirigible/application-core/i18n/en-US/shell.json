@@ -290,6 +290,7 @@
       "tenant": "Tenant",
       "printTemplates": "Print Templates",
       "tenantExport": "Data export",
+      "seedPacks": "Data packs",
       "numberingHint": "Each document series' prefix, total width and next value for this tenant. A number is the prefix plus the sequence zero-padded to the total width; sequences run continuously - to restart numbering (e.g. each January), set the prefix and the next value here.",
       "numberingForbidden": "You do not have permission to view or change document numbering.",
       "numberingFailed": "Something went wrong. Please try again.",
@@ -417,6 +418,36 @@
         "EXPIRED": "This export has expired. Start a new one.",
         "GONE": "This export is no longer in the list. Reload it.",
         "FORBIDDEN": "Only an owner of this tenant can export its data.",
+        "SESSION": "Your session has expired. Reload the page to sign in again.",
+        "FAILED": "Something went wrong. Please try again."
+      }
+    },
+    "seedPacks": {
+      "title": "Data packs",
+      "description": "Larger reference data sets the installed applications offer. Import a pack to add its rows to this tenant. Rows a later release adds to an imported pack arrive with that release, and rows you have edited stay as they are.",
+      "refresh": "Refresh",
+      "packColumn": "Pack",
+      "rowsColumn": "Rows",
+      "statusColumn": "Status",
+      "actions": "Actions",
+      "import": "Import",
+      "importAgain": "Import again",
+      "started": "The import of {{label}} has started",
+      "progress": "{{done}} of {{total}} rows",
+      "notImported": "Not imported",
+      "failedHint": "The import stopped before the end. Import the pack again: the rows already imported are kept.",
+      "importTitle": "Import data pack",
+      "importQuestion": "Import {{label}} into this tenant? It adds up to {{rows}} rows, which cannot be removed later, because your records may refer to them.",
+      "cancel": "Cancel",
+      "status": {
+        "RUNNING": "Importing",
+        "COMPLETED": "Imported",
+        "FAILED": "Failed"
+      },
+      "error": {
+        "RUNNING": "This pack is being imported. Wait for it to finish.",
+        "GONE": "This pack is no longer offered. Reload the list.",
+        "FORBIDDEN": "Only an owner of this tenant can import data packs.",
         "SESSION": "Your session has expired. Reload the page to sign in again.",
         "FAILED": "Something went wrong. Please try again."
       }
@@ -740,7 +771,10 @@
       "loadFailed": "Could not load the records.",
       "saveFailed": "Could not save the record.",
       "deleteFailed": "Could not delete the record.",
-      "deleteConfirm": "Delete {{name}} {{id}}?"
+      "deleteConfirm": "Delete {{name}} {{id}}?",
+      "backToList": "Back to the entity list",
+      "selectEntity": "Select an entity",
+      "selectEntityHint": "Choose an entity on the left to see and correct its records."
     },
     "home": {
       "night": "Welcome back",

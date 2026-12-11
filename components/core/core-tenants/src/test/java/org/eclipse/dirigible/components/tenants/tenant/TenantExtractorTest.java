@@ -212,13 +212,14 @@ class TenantExtractorTest {
     }
 
     @Test
-    void everyPublicPrefixTakesItsTenantFromTheHost() {
+    void everyAnonymousRequestUnderThePublicPrefixTakesItsTenantFromTheHost() {
         useStrategy("TOKEN_GROUPS");
         stubTenant(TenantStatus.PROVISIONED);
         TenantExtractor extractor = newExtractor();
 
         for (String path : new String[] {"/public/pages/shop/", "/public/java/shop/Api.java", "/public/web/shop/site.css",
-                "/public/files/shop/images/logo.png"}) {
+                "/public/files/shop/images/logo.png", "/public/js/shop/api.js", "/public/ts/shop/api.ts", "/public/share/token",
+                "/public/wiki/shop/index.md", "/public/a-future-endpoint/shop"}) {
             HttpServletRequest request = anonymousPublicRequest("acme.dirigible.test");
             when(request.getServletPath()).thenReturn(path);
 
@@ -230,16 +231,20 @@ class TenantExtractorTest {
     }
 
     @Test
-    void anAnonymousRequestOutsideThePublicSitesStaysInTheDefaultTenant() {
+    void anAnonymousRequestOutsideThePublicPrefixStaysInTheDefaultTenant() {
         useStrategy("TOKEN_GROUPS");
         stubTenant(TenantStatus.PROVISIONED);
-        HttpServletRequest request = anonymousPublicRequest("acme.dirigible.test");
-        when(request.getServletPath()).thenReturn("/services/web/shop/index.html");
+        TenantExtractor extractor = newExtractor();
 
-        Optional<Tenant> tenant = newExtractor().determineTenant(request);
+        for (String path : new String[] {"/services/web/shop/index.html", "/publicity/shop", "/login", "/webjars/x.js"}) {
+            HttpServletRequest request = anonymousPublicRequest("acme.dirigible.test");
+            when(request.getServletPath()).thenReturn(path);
 
-        assertTrue(tenant.orElseThrow()
-                         .isDefault());
+            assertTrue(extractor.determineTenant(request)
+                                .orElseThrow()
+                                .isDefault(),
+                    path);
+        }
         verify(tenantService, never()).findBySubdomain(anyString());
     }
 

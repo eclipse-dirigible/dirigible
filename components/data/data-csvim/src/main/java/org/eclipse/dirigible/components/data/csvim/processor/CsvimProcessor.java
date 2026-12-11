@@ -49,6 +49,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.LongConsumer;
 import java.util.stream.Collectors;
 
 import static org.eclipse.dirigible.components.api.platform.RepositoryFacade.getResource;
@@ -90,6 +91,10 @@ public class CsvimProcessor {
     private static final String PROBLEM_WITH_TABLE_METADATA_OR_CSVPARSER =
             "No table metadata found for table [%s] or CSVParser not created";
 
+    /** The progress of an import nobody follows. */
+    private static final LongConsumer NO_PROGRESS = done -> {
+    };
+
     /** The csv processor. */
     private final CsvProcessor csvProcessor;
 
@@ -119,8 +124,38 @@ public class CsvimProcessor {
     }
 
     public void process(CsvFile csvFile, byte[] content, String dataSourceName) throws Exception {
+        process(csvFile, content, dataSourceName, NO_PROGRESS);
+    }
+
+    /**
+     * Processes a CSV file and reports, after every batch and once at the end, how many of its records
+     * it has gone through - written or found already present (#9275).
+     *
+     * @param csvFile the csv file
+     * @param content the content
+     * @param dataSourceName the data source name, null for the default one
+     * @param progress told the records gone through so far
+     * @throws Exception the exception
+     */
+    public void process(CsvFile csvFile, byte[] content, String dataSourceName, LongConsumer progress) throws Exception {
         try (InputStream inStream = new ByteArrayInputStream(content)) {
-            this.process(csvFile, inStream, dataSourceName);
+            this.process(csvFile, inStream, dataSourceName, progress);
+        }
+    }
+
+    /**
+     * Counts the records of a CSV file, read the way an import reads them: the header line, when the
+     * file has one, is not a record.
+     *
+     * @param csvFile the csv file
+     * @param content the content
+     * @return the number of records
+     * @throws Exception when the content cannot be parsed
+     */
+    public long countRecords(CsvFile csvFile, byte[] content) throws Exception {
+        try (InputStream inStream = new ByteArrayInputStream(content); CSVParser csvParser = getCsvParser(csvFile, inStream)) {
+            return csvParser.stream()
+                            .count();
         }
     }
 
@@ -134,6 +169,10 @@ public class CsvimProcessor {
      * @throws Exception the exception
      */
     public void process(CsvFile csvFile, InputStream content, String dataSourceName) throws Exception {
+        process(csvFile, content, dataSourceName, NO_PROGRESS);
+    }
+
+    private void process(CsvFile csvFile, InputStream content, String dataSourceName, LongConsumer progress) throws Exception {
         boolean defaultDataSource = isDefaultDataSource(dataSourceName);
         DirigibleDataSource dataSource =
                 defaultDataSource ? datasourcesManager.getDefaultDataSource() : datasourcesManager.getDataSource(dataSourceName);
@@ -212,11 +251,13 @@ public class CsvimProcessor {
                             csvParser.getHeaderNames(), pkName, csvFile, imported);
                     recordsToInsert.clear();
                     recordsToUpdate.clear();
+                    progress.accept(countAll);
                 }
             }
 
             writeBatch(dataSource, connection, targetSchema, tableMetadata, recordsToInsert, recordsToUpdate, csvParser.getHeaderNames(),
                     pkName, csvFile, imported);
+            progress.accept(countAll);
             updateSequence(csvFile, connection, countAll);
             if (countAll > 0) {
                 // CSV inserts always carry an explicit PK value; the DB's IDENTITY counter is therefore

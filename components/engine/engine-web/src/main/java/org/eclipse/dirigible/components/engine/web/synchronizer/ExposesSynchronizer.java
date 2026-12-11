@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.text.ParseException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 
@@ -28,6 +29,9 @@ import org.eclipse.dirigible.components.base.synchronizer.SynchronizersOrder;
 import org.eclipse.dirigible.components.engine.web.domain.Expose;
 import org.eclipse.dirigible.components.engine.web.exposure.ExposeManager;
 import org.eclipse.dirigible.components.engine.web.service.ExposeService;
+import org.eclipse.dirigible.repository.api.IRepository;
+import org.eclipse.dirigible.repository.api.IRepositoryStructure;
+import org.eclipse.dirigible.repository.api.IResource;
 import org.eclipse.dirigible.repository.api.RepositoryPath;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -54,6 +58,9 @@ public class ExposesSynchronizer extends BaseSynchronizer<Expose, Long> {
     /** The expose service. */
     private final ExposeService exposeService;
 
+    /** The repository the project's {@code web.json} is read again from when the process starts. */
+    private final IRepository repository;
+
     /**
      * What the reason of an unreadable {@code web.json} starts with; the parser's own message follows.
      */
@@ -72,11 +79,54 @@ public class ExposesSynchronizer extends BaseSynchronizer<Expose, Long> {
      * Instantiates a new exposes synchronizer.
      *
      * @param exposeService the expose service
+     * @param repository the repository
      */
     @Autowired
-    public ExposesSynchronizer(ExposeService exposeService) {
+    public ExposesSynchronizer(ExposeService exposeService, IRepository repository) {
         this.exposeService = exposeService;
+        this.repository = repository;
+        correctStoredExposes();
         registerStoredExposes();
+    }
+
+    /**
+     * Rewrites a stored readable artefact that no longer says what its project's {@code web.json} says,
+     * before the stored artefacts are registered (#9262).
+     *
+     * <p>
+     * The file is the restriction and the row a copy of it, kept in a comma-separated column. A version
+     * that stored a path containing a comma - {@code "ui,data"} - left a row that reads back as two
+     * paths, exposing more than the file does, and nothing tells it from a row of two paths; the file
+     * is unchanged, so no pass parses it again. So the file is read once more when the process starts,
+     * and a row that differs takes what the file says: a {@code web.json} that cannot be stored refuses
+     * its project, as a pass would have decided, and is fatal with its reason, which the Problems view
+     * lists after the next pass. An unreadable row is left alone: nothing is narrower, and a change of
+     * its file brings it to a pass anyway. A row whose file is missing is left to the cleanup of the
+     * next pass.
+     */
+    private void correctStoredExposes() {
+        for (Expose stored : exposeService.getAll()) {
+            if (stored.getParseError() != null || !isProjectWebJson(stored.getLocation())) {
+                continue;
+            }
+            IResource file = repository.getResource(IRepositoryStructure.PATH_REGISTRY_PUBLIC + stored.getLocation());
+            if (!file.exists()) {
+                continue;
+            }
+            Expose current = read(stored.getLocation(), file.getContent());
+            if (Arrays.equals(current.getExposes(), stored.getExposes()) && current.getParseError() == null) {
+                continue;
+            }
+            logger.warn("Project [{}]: the stored restriction of its web.json differs from the file, and is corrected to it",
+                    stored.getName());
+            stored.setExposes(current.getExposes());
+            stored.setParseError(current.getParseError());
+            if (current.getParseError() != null) {
+                stored.setLifecycle(ArtefactLifecycle.FATAL);
+                stored.setError(current.getParseError());
+            }
+            exposeService.save(stored);
+        }
     }
 
     /**

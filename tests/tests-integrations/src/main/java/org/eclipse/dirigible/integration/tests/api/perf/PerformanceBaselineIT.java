@@ -87,8 +87,10 @@ import com.zaxxer.hikari.HikariPoolMXBean;
  * and 1 000 open tasks, and then every step below is run 50 times by 10 concurrent users, after a
  * warm-up of its own:
  * <ul>
- * <li>{@code listPage} - page 1 of the order list ({@code $limit}/{@code $offset}, the generated
- * list's paging; it has no sort parameter);</li>
+ * <li>{@code listPage} - page 1 of the order list as the generated list page reads it
+ * ({@code POST .../search} with {@code $limit}/{@code $offset}, dirigible #9273);</li>
+ * <li>{@code listCount} - the count the same list page reads beside it
+ * ({@code POST .../count});</li>
  * <li>{@code search} - the order list filtered by customer ({@code POST .../search}, the generated
  * filter, which pages nothing);</li>
  * <li>{@code create} - an order create, three checks reading the same customer hop and a roll-up
@@ -232,7 +234,8 @@ class PerformanceBaselineIT extends IntegrationTest {
         AtomicInteger transitioned = new AtomicInteger();
         AtomicInteger searched = new AtomicInteger();
         List<StepMeasurement> measurements = new ArrayList<>();
-        measurements.add(measure("listPage", i -> get(ORDERS + "?$limit=20&$offset=0")));
+        measurements.add(measure("listPage", i -> post(ORDERS + "/search", Map.of("conditions", List.of(), "$limit", 10, "$offset", 0))));
+        measurements.add(measure("listCount", i -> post(ORDERS + "/count", Map.of("conditions", List.of()))));
         measurements.add(measure("search", i -> post(ORDERS + "/search",
                 Map.of("equals", Map.of("Customer", seeded.firstCustomer() + searched.getAndIncrement() % CUSTOMERS)))));
         measurements.add(measure("create", i -> post(ORDERS, newOrder(seeded, created.getAndIncrement()))));

@@ -16,10 +16,12 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 import javax.sql.DataSource;
 
@@ -27,12 +29,14 @@ import org.apache.commons.io.IOUtils;
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.data.store.config.CurrentTenantIdentifierResolverImpl;
 import org.eclipse.dirigible.components.data.store.config.MultiTenantConnectionProviderImpl;
+import org.eclipse.dirigible.components.data.store.hbm.HbmXmlDescriptor;
 import org.eclipse.dirigible.components.data.store.java.hbm.JavaEntityToHbmMapper;
 import org.hibernate.SessionFactory;
 import org.hibernate.boot.registry.StandardServiceRegistry;
 import org.hibernate.boot.registry.StandardServiceRegistryBuilder;
 import org.hibernate.cfg.Configuration;
 import org.hibernate.cfg.Environment;
+import org.hibernate.cfg.SchemaToolingSettings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
@@ -441,17 +445,22 @@ public class JavaEntityManager implements DisposableBean {
             configuration.setProperty("hibernate.dialect", dialect);
         }
 
+        Set<String> languageTables = new HashSet<>();
         for (RegisteredEntity entity : entities) {
             // Re-map fresh through JavaEntityToHbmMapper rather than reusing reflection-derived
             // descriptors — keeps Java reflection objects out of the Hibernate metadata layer.
             JavaEntityToHbmMapper.Result mapped = JavaEntityToHbmMapper.map(entity.key(), entity.entityClass());
-            String xml = mapped.descriptor()
-                               .serialize();
-            try (InputStream in = IOUtils.toInputStream(xml, StandardCharsets.UTF_8)) {
-                configuration.addInputStream(in);
-            } catch (Exception e) {
-                throw new IllegalStateException("Failed to add HBM mapping for [" + entity.entityName() + "]: " + e.getMessage(), e);
+            addMapping(configuration, entity.entityName(), mapped.descriptor());
+            if (mapped.languageDescriptor() != null) {
+                addMapping(configuration, entity.entityName(), mapped.languageDescriptor());
+                languageTables.add(mapped.registered()
+                                         .translations()
+                                         .tableName());
             }
+        }
+        if (!languageTables.isEmpty()) {
+            configuration.getProperties()
+                         .put(SchemaToolingSettings.HBM2DDL_FILTER_PROVIDER, new LanguageTablesSchemaFilter(languageTables));
         }
 
         DataSource dataSource = dataSourcesManager.getDefaultDataSource();
@@ -473,6 +482,14 @@ public class JavaEntityManager implements DisposableBean {
             // A built factory owns its registry and releases it on close; a failed build does not.
             StandardServiceRegistryBuilder.destroy(serviceRegistry);
             throw e;
+        }
+    }
+
+    private static void addMapping(Configuration configuration, String entityName, HbmXmlDescriptor descriptor) {
+        try (InputStream in = IOUtils.toInputStream(descriptor.serialize(), StandardCharsets.UTF_8)) {
+            configuration.addInputStream(in);
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to add HBM mapping for [" + entityName + "]: " + e.getMessage(), e);
         }
     }
 

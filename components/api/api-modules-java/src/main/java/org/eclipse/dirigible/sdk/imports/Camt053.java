@@ -60,6 +60,9 @@ public final class Camt053 {
 
     private static final String NOT_PROVIDED = "NOTPROVIDED";
 
+    /** The transaction position that stands for the entry itself, in a refusal naming where it is. */
+    private static final int ENTRY_LEVEL = 0;
+
     private Camt053() {}
 
     /**
@@ -98,8 +101,7 @@ public final class Camt053 {
         Element root = parse(content).getDocumentElement();
         Element message = child(root, "BkToCstmrStmt");
         if (message == null) {
-            throw new IllegalArgumentException(
-                    "the file is not a camt.053 bank-to-customer statement (no BkToCstmrStmt under " + root.getLocalName() + ")");
+            throw ImportMessages.notCamt053();
         }
         List<Map<String, String>> records = new ArrayList<>();
         int entries = 0;
@@ -133,7 +135,7 @@ public final class Camt053 {
             }
         }
         if (records.isEmpty()) {
-            throw new IllegalArgumentException("the file holds no camt.053 statement entry (Ntry)");
+            throw ImportMessages.noCamt053Entry();
         }
         return records;
     }
@@ -147,10 +149,10 @@ public final class Camt053 {
         Element amount = child(entry, "Amt");
         String direction = text(child(entry, "CdtDbtInd"));
         if (amount == null || text(amount) == null || direction == null) {
-            throw new IllegalArgumentException("entry " + number + " has no Amt or no CdtDbtInd");
+            throw ImportMessages.camtEntryNoAmount(number);
         }
-        boolean debit = debit(direction, "entry " + number);
-        BigDecimal value = amount(amount, "entry " + number);
+        boolean debit = debit(direction, number, ENTRY_LEVEL);
+        BigDecimal value = amount(amount, number, ENTRY_LEVEL);
         record.put("amount", (debit ? value.negate() : value).toPlainString());
         record.put("mark", debit ? "D" : "C");
         String currency = amount.getAttribute("Ccy");
@@ -178,18 +180,16 @@ public final class Camt053 {
         int position = 0;
         for (Element details : transactions) {
             position++;
-            String subject = "entry " + number + " transaction " + position;
             Element amount = child(details, "Amt");
             if (amount == null) {
                 amount = child(child(child(details, "AmtDtls"), "TxAmt"), "Amt");
             }
             if (amount == null || text(amount) == null) {
-                throw new IllegalArgumentException(subject + " has no amount (Amt or AmtDtls/TxAmt/Amt) - the entry books "
-                        + transactions.size() + " transactions, so its parts cannot be told apart");
+                throw ImportMessages.camtTransactionNoAmount(number, position, transactions.size());
             }
             String direction = text(child(details, "CdtDbtInd"));
-            boolean debit = direction == null ? entryDebit : debit(direction, subject);
-            BigDecimal value = amount(amount, subject);
+            boolean debit = direction == null ? entryDebit : debit(direction, number, position);
+            BigDecimal value = amount(amount, number, position);
             BigDecimal signed = debit ? value.negate() : value;
             total = total.add(signed);
             Map<String, String> record = new LinkedHashMap<>(entryRecord);
@@ -207,8 +207,7 @@ public final class Camt053 {
         }
         BigDecimal entryAmount = new BigDecimal(entryRecord.get("amount"));
         if (total.compareTo(entryAmount) != 0) {
-            throw new IllegalArgumentException("entry " + number + " books " + entryAmount.toPlainString() + ", but its "
-                    + transactions.size() + " transactions add up to " + total.toPlainString());
+            throw ImportMessages.camtEntrySum(number, entryAmount.toPlainString(), transactions.size(), total.toPlainString());
         }
         return records;
     }
@@ -237,21 +236,25 @@ public final class Camt053 {
         return transactions;
     }
 
-    private static boolean debit(String direction, String subject) {
+    /** Whether a direction is a debit; {@code transaction} is the 1-based position, or ENTRY_LEVEL. */
+    private static boolean debit(String direction, int entry, int transaction) {
         if ("DBIT".equals(direction)) {
             return true;
         }
         if ("CRDT".equals(direction)) {
             return false;
         }
-        throw new IllegalArgumentException(subject + " has an unknown CdtDbtInd [" + direction + "]");
+        throw transaction == ENTRY_LEVEL ? ImportMessages.camtEntryDirection(entry, direction)
+                : ImportMessages.camtTransactionDirection(entry, transaction, direction);
     }
 
-    private static BigDecimal amount(Element amount, String subject) {
+    /** An amount; {@code transaction} is the 1-based position, or ENTRY_LEVEL. */
+    private static BigDecimal amount(Element amount, int entry, int transaction) {
         try {
             return new BigDecimal(text(amount));
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException(subject + " has an invalid amount [" + text(amount) + "]", e);
+            throw (transaction == ENTRY_LEVEL ? ImportMessages.camtEntryAmount(entry, text(amount))
+                    : ImportMessages.camtTransactionAmount(entry, transaction, text(amount))).causedBy(e);
         }
     }
 
@@ -283,7 +286,7 @@ public final class Camt053 {
         if ("true".equals(indicator) || "1".equals(indicator)) {
             return true;
         }
-        throw new IllegalArgumentException("entry " + number + " has an invalid RvslInd [" + indicator + "]");
+        throw ImportMessages.camtReversal(number, indicator);
     }
 
     private static String reference(Element entry, Element details) {
@@ -411,7 +414,8 @@ public final class Camt053 {
             });
             return builder.parse(new ByteArrayInputStream(content));
         } catch (SAXException e) {
-            throw new IllegalArgumentException("the file is not well-formed XML: " + e.getMessage(), e);
+            throw ImportMessages.notXml()
+                                .causedBy(e);
         } catch (ParserConfigurationException | IOException e) {
             throw new IllegalStateException("cannot read the XML of the file", e);
         }

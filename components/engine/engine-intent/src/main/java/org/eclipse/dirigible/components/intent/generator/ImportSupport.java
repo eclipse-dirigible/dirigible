@@ -414,6 +414,8 @@ public final class ImportSupport {
         // The same project name the EDM generator prefixes the entity's convention roles with.
         String project = context.getProjectName();
         String projectName = project != null && !project.isBlank() ? project : IntentNaming.baseName(context);
+        String catalog =
+                GlueIntentGenerator.refusalCatalog(model, context, project != null && !project.isBlank() ? project : model.getName());
         for (ImportIntent declared : model.getImports()) {
             EntityIntent into = declared.getInto() == null ? null : byName.get(declared.getInto());
             if (declared.getName() == null || into == null || declared.getFormat() == null) {
@@ -440,11 +442,15 @@ public final class ImportSupport {
             String whereExpression = whereExpression(declared);
             entry.put("hasWhere", whereExpression != null);
             entry.put("whereExpression", whereExpression == null ? "true" : whereExpression);
+            // A refused duplicate names each key field by its label in the reader's language (#9239).
             List<Map<String, Object>> keyFields = new ArrayList<>();
             for (String key : declared.getDuplicateKey()) {
+                FieldIntent field = GlueIntentGenerator.fieldNamed(into, key);
+                String authored = field == null ? null : field.getLabel();
                 Map<String, Object> keyField = new LinkedHashMap<>();
                 keyField.put("property", IntentNaming.pascalCase(key));
-                keyField.put("label", key);
+                keyField.put("label", authored != null && !authored.isBlank() ? authored.trim() : IntentNaming.humanize(key));
+                keyField.put("labelKey", catalog + ".t." + IntentNaming.upperSnake(entity) + "_" + IntentNaming.upperSnake(key));
                 keyFields.add(keyField);
             }
             entry.put("hasDuplicateKey", !keyFields.isEmpty());

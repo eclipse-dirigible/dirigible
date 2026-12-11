@@ -14,6 +14,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 
 /**
@@ -38,8 +39,12 @@ public final class Criteria {
      */
     private static final Pattern PROPERTY = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*");
 
-    private final List<String> conditions = new ArrayList<>();
-    private final List<String> orderings = new ArrayList<>();
+    /**
+     * The conditions and orderings, each kept as the text around its property, so a read can render the
+     * property as another expression - a multilingual entity's translation (dirigible #9165).
+     */
+    private final List<Term> conditions = new ArrayList<>();
+    private final List<Term> orderings = new ArrayList<>();
     private final Map<String, Object> parameters = new LinkedHashMap<>();
     private int parameterIndex;
 
@@ -89,7 +94,7 @@ public final class Criteria {
         }
         validate(property);
         String name = bind(value);
-        conditions.add("upper(trim(" + property + ")) = upper(trim(:" + name + "))");
+        conditions.add(new Term("upper(trim(", property, ")) = upper(trim(:" + name + "))"));
         return this;
     }
 
@@ -172,7 +177,7 @@ public final class Criteria {
         validate(property);
         String low = bind(lower);
         String high = bind(upper);
-        conditions.add(property + " between :" + low + " and :" + high);
+        conditions.add(new Term(property, " between :" + low + " and :" + high));
         return this;
     }
 
@@ -186,7 +191,7 @@ public final class Criteria {
     public Criteria in(String property, Collection<?> values) {
         validate(property);
         String name = bind(values);
-        conditions.add(property + " in (:" + name + ")");
+        conditions.add(new Term(property, " in (:" + name + ")"));
         return this;
     }
 
@@ -198,7 +203,7 @@ public final class Criteria {
      */
     public Criteria isNull(String property) {
         validate(property);
-        conditions.add(property + " is null");
+        conditions.add(new Term(property, " is null"));
         return this;
     }
 
@@ -210,7 +215,7 @@ public final class Criteria {
      */
     public Criteria isNotNull(String property) {
         validate(property);
-        conditions.add(property + " is not null");
+        conditions.add(new Term(property, " is not null"));
         return this;
     }
 
@@ -222,7 +227,7 @@ public final class Criteria {
      */
     public Criteria orderByAsc(String property) {
         validate(property);
-        orderings.add(property + " asc");
+        orderings.add(new Term(property, " asc"));
         return this;
     }
 
@@ -234,7 +239,7 @@ public final class Criteria {
      */
     public Criteria orderByDesc(String property) {
         validate(property);
-        orderings.add(property + " desc");
+        orderings.add(new Term(property, " desc"));
         return this;
     }
 
@@ -245,10 +250,24 @@ public final class Criteria {
      * @return the full HQL query string
      */
     public String append(String fromClause) {
-        StringBuilder hql = new StringBuilder(appendConditions(fromClause));
+        return append(fromClause, UnaryOperator.identity(), UnaryOperator.identity());
+    }
+
+    /**
+     * Append this criteria's clauses with each property rendered as an expression of the caller's - the
+     * shape of a query whose entity carries an alias, or whose property is read through a join (a
+     * multilingual entity's translation, dirigible #9165).
+     *
+     * @param fromClause the HQL head, e.g. {@code select e from Customer e}
+     * @param conditionExpression renders a property in a condition
+     * @param orderExpression renders a property in an ordering
+     * @return the full HQL query string
+     */
+    public String append(String fromClause, UnaryOperator<String> conditionExpression, UnaryOperator<String> orderExpression) {
+        StringBuilder hql = new StringBuilder(appendConditions(fromClause, conditionExpression));
         if (!orderings.isEmpty()) {
             hql.append(" order by ")
-               .append(String.join(", ", orderings));
+               .append(render(orderings, orderExpression, ", "));
         }
         return hql.toString();
     }
@@ -261,10 +280,29 @@ public final class Criteria {
      * @return the query with the {@code where} clause appended
      */
     public String appendConditions(String fromClause) {
+        return appendConditions(fromClause, UnaryOperator.identity());
+    }
+
+    /**
+     * Append only the conditions, each property rendered as an expression of the caller's.
+     *
+     * @param fromClause the query's head, e.g. {@code select count(e) from Customer e}
+     * @param conditionExpression renders a property in a condition
+     * @return the query with the {@code where} clause appended
+     */
+    public String appendConditions(String fromClause, UnaryOperator<String> conditionExpression) {
         if (conditions.isEmpty()) {
             return fromClause;
         }
-        return fromClause + " where " + String.join(" and ", conditions);
+        return fromClause + " where " + render(conditions, conditionExpression, " and ");
+    }
+
+    private static String render(List<Term> terms, UnaryOperator<String> expression, String separator) {
+        List<String> rendered = new ArrayList<>(terms.size());
+        for (Term term : terms) {
+            rendered.add(term.before() + expression.apply(term.property()) + term.after());
+        }
+        return String.join(separator, rendered);
     }
 
     /**
@@ -277,7 +315,7 @@ public final class Criteria {
     private Criteria binary(String property, String operator, Object value) {
         validate(property);
         String name = bind(value);
-        conditions.add(property + " " + operator + " :" + name);
+        conditions.add(new Term(property, " " + operator + " :" + name));
         return this;
     }
 
@@ -285,6 +323,14 @@ public final class Criteria {
         String name = "p" + parameterIndex++;
         parameters.put(name, value);
         return name;
+    }
+
+    /** A condition or ordering: the text before its property, the property, the text after it. */
+    private record Term(String before, String property, String after) {
+
+        private Term(String property, String after) {
+            this("", property, after);
+        }
     }
 
     private static void validate(String property) {

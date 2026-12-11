@@ -15,8 +15,15 @@ import org.eclipse.dirigible.components.data.store.java.repository.Criteria;
 #end
 import org.eclipse.dirigible.sdk.cms.Attachments;
 import org.eclipse.dirigible.sdk.component.Component;
+import org.eclipse.dirigible.sdk.db.ConflictException;
+import org.eclipse.dirigible.sdk.db.EventMessages;
+import org.eclipse.dirigible.sdk.db.RefusedArgumentException;
+#if(!$reportSource)
+import org.eclipse.dirigible.sdk.db.ValidationException;
+#end
 import org.eclipse.dirigible.sdk.export.ExportField;
 import org.eclipse.dirigible.sdk.export.ExportFile;
+import org.eclipse.dirigible.sdk.export.ExportMessages;
 import org.eclipse.dirigible.sdk.http.Controller;
 import org.eclipse.dirigible.sdk.http.Get;
 import org.eclipse.dirigible.sdk.http.QueryParam;
@@ -28,7 +35,6 @@ import org.eclipse.dirigible.sdk.security.Roles;
 #end
 import org.eclipse.dirigible.sdk.utils.Json;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.HttpStatusCode;
 import org.springframework.web.server.ResponseStatusException;
 
 import gen.${javaGenFolderName}.data.${javaLedgerPerspective}.${ledger}Entity;
@@ -46,9 +52,10 @@ import gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository;
  * file itself, and run(parameters) is the same run for a job or custom code - inject this bean and
  * call it. Every run is recorded on ${ledger}, the one that wrote a file and the one that could not:
  * its parameters, the stored file (downloadable from the ledger row), its SHA-256 checksum and how
- * it ended. A parameter that is missing or unreadable is refused before anything runs, and records
- * nothing; a value the format cannot carry exactly (wider than its field, a character the encoding
- * lacks) fails the run, which is recorded FAILED with the reason.
+ * it ended. A parameter that is missing or unreadable is refused before anything runs - a catalog
+ * sentence in the reader's language - and records nothing; a value the format cannot carry exactly
+ * (wider than its field, a character the encoding lacks) fails the run, which is recorded FAILED
+ * with the reason.
  */
 @Controller
 @Component("${javaGenFolderName}_${className}Export")
@@ -98,14 +105,17 @@ public class ${className}Export {
 #foreach($parameter in $exportParameters)
         parameters.put("${parameter.nameJavaLiteral}", ${parameter.local});
 #end
+#if($reportSource)
         ${ledger}Entity run;
         try {
             run = run(parameters#if($hasWithheld), true#end);
         } catch (IllegalArgumentException ex) {
+            // A report parameter its repository cannot read - named the way the report itself names it.
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ex.getMessage(), ex);
-        } catch (IllegalStateException ex) {
-            throw new ResponseStatusException(HttpStatusCode.valueOf(422), ex.getMessage(), ex);
         }
+#else
+        ${ledger}Entity run = run(parameters#if($hasWithheld), true#end);
+#end
         Response.setContentType(run.ContentType);
         Response.setHeader("Content-Disposition", disposition(run.FileName));
         Response.setHeader("X-Export-Run", String.valueOf(run.Id));
@@ -123,9 +133,16 @@ public class ${className}Export {
      *
      * @param parameters the declared parameters by name; a blank value counts as absent
      * @return the recorded run, carrying the stored file
-     * @throws IllegalArgumentException when a parameter is missing or unreadable - nothing is recorded
-     * @throws IllegalStateException when the data cannot be written in the format - the run is
-     *         recorded FAILED
+#if($reportSource)
+     * @throws org.eclipse.dirigible.sdk.db.ValidationException when a parameter is missing - nothing is
+     *         recorded
+     * @throws IllegalArgumentException when the report cannot read a parameter - nothing is recorded
+#else
+     * @throws org.eclipse.dirigible.sdk.db.ValidationException when a parameter is missing or
+     *         unreadable - nothing is recorded
+#end
+     * @throws org.eclipse.dirigible.sdk.db.ConflictException when the data cannot be written in the
+     *         format - the run is recorded FAILED
      */
     public ${ledger}Entity run(Map<String, ?> parameters) {
 #if($hasWithheld)
@@ -280,9 +297,12 @@ public class ${className}Export {
         }
         LOG.error("Export ${nameJavaLiteral}: the run failed - {}", reason, cause);
         // A value the format cannot carry is the data's problem, which its owner can fix and re-run:
-        // that is a refusal (422), not a server error. Anything else is thrown as it came.
-        if (cause instanceof IllegalArgumentException) {
-            return new IllegalStateException("Export ${nameJavaLiteral} failed: " + reason, cause);
+        // that is a refusal (409, #9276), not a server error. Anything else is thrown as it came.
+        if (cause instanceof RefusedArgumentException refusal) {
+            ConflictException conflict = new ConflictException(ExportMessages.failed(refusal.getMessage())
+                                                                             .toRefusal());
+            conflict.initCause(cause);
+            return conflict;
         }
         return cause;
     }
@@ -296,7 +316,7 @@ public class ${className}Export {
             arguments.put("${parameter.nameJavaLiteral}", ${parameter.local});
 #if($parameter.required)
         } else {
-            throw new IllegalArgumentException("Export ${nameJavaLiteral}: the parameter [${parameter.nameJavaLiteral}] is required");
+            throw EventMessages.exportParameterRequired("${parameter.nameJavaLiteral}");
 #end
         }
 #end
@@ -328,8 +348,9 @@ public class ${className}Export {
             try {
                 value = ${parameter.convertExpression};
             } catch (RuntimeException ex) {
-                throw new IllegalArgumentException("Export ${nameJavaLiteral}: the parameter [${parameter.nameJavaLiteral}] value [" + raw
-                        + "] is not a valid ${parameter.property}", ex);
+                ValidationException refusal = EventMessages.exportParameterInvalid("${parameter.nameJavaLiteral}", raw);
+                refusal.initCause(ex);
+                throw refusal;
             }
             criteria.${parameter.op}("${parameter.property}", value);
         }

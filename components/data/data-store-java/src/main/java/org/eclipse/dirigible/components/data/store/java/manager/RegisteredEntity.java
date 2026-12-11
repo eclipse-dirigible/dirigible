@@ -46,6 +46,9 @@ public final class RegisteredEntity {
     /** Field-level audit flags (created/updated at/by). */
     private final AuditFlags audit;
 
+    /** The language table of a multilingual entity, or {@code null}. */
+    private final Translations translations;
+
     /**
      * Capture the resolved metadata for one entity class.
      *
@@ -57,9 +60,10 @@ public final class RegisteredEntity {
      * @param idColumn the id column name
      * @param properties the persistent property metadata
      * @param audit which property names carry audit semantics
+     * @param translations the language table of a multilingual entity, or {@code null}
      */
     public RegisteredEntity(String key, Class<?> entityClass, String entityName, String tableName, Field idField, String idColumn,
-            List<PropertyInfo> properties, AuditFlags audit) {
+            List<PropertyInfo> properties, AuditFlags audit, Translations translations) {
         this.key = key;
         this.entityClass = entityClass;
         this.entityName = entityName;
@@ -68,6 +72,7 @@ public final class RegisteredEntity {
         this.idColumn = idColumn;
         this.properties = List.copyOf(properties);
         this.audit = audit;
+        this.translations = translations;
     }
 
     /** @return the logical registration key */
@@ -108,6 +113,31 @@ public final class RegisteredEntity {
     /** @return which property names carry audit semantics */
     public AuditFlags audit() {
         return audit;
+    }
+
+    /** @return the language table of a multilingual entity, or {@code null} for any other entity */
+    public Translations translations() {
+        return translations;
+    }
+
+    /**
+     * The language table of a multilingual entity, mapped read only beside it (dirigible #9165).
+     *
+     * @param entityName the language table's Hibernate entity name
+     * @param tableName the language table's name
+     * @param properties the translatable properties, each with a column of its own name in the language
+     *        table
+     */
+    public record Translations(String entityName, String tableName, List<PropertyInfo> properties) {
+
+        /**
+         * @param entityName the language table's Hibernate entity name
+         * @param tableName the language table's name
+         * @param properties the translatable properties
+         */
+        public Translations {
+            properties = List.copyOf(properties);
+        }
     }
 
     /**

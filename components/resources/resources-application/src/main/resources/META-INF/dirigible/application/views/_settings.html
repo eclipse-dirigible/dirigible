@@ -84,6 +84,16 @@
             <span class="flex-1 truncate text-left" x-text="T('application-core:shell.settings.tenantExport', 'Data export')"></span>
           </button>
         </li>
+        <!-- Data packs: a built-in entry for the owners of the current tenant (#9275) - the optional seed
+             packs of the installed applications, each imported on demand. Offered only when a pack is
+             installed and the caller may import; the section is the shared fragment the seedPacks store
+             fetches. -->
+        <li x-h-list-item x-show="$store.seedPacks && $store.seedPacks.visible" x-cloak>
+          <button x-h-list-item-button class="gap-3 px-4 py-3" :aria-current="isSettingActive({ id: 'seed-packs' })" @click="selectSetting({ id: 'seed-packs' })">
+            <svg role="presentation" x-h-lucide data-lucide="database"></svg>
+            <span class="flex-1 truncate text-left" x-text="T('application-core:shell.settings.seedPacks', 'Data packs')"></span>
+          </button>
+        </li>
 
         <!-- The apps' own setting entities, each opening that app's generated list in the detail iframe. -->
         <li x-h-list-header x-show="visibleSettingsItems().length > 0" x-cloak
@@ -337,6 +347,8 @@
         <div x-show="settingsSelected === 'print-templates'" class="flex-1 min-h-0 overflow-auto" x-html="$store.printTemplates ? $store.printTemplates.markup : ''"></div>
         <!-- Data export detail: the shared fragment of the tenantExport store (application-core/shell/views/_tenant-export.html). -->
         <div x-show="settingsSelected === 'tenant-export'" class="flex-1 min-h-0 overflow-auto" x-html="$store.tenantExport ? $store.tenantExport.markup : ''"></div>
+        <!-- Data packs detail: the shared fragment of the seedPacks store (application-core/shell/views/_seed-packs.html). -->
+        <div x-show="settingsSelected === 'seed-packs'" class="flex-1 min-h-0 overflow-auto" x-html="$store.seedPacks ? $store.seedPacks.markup : ''"></div>
         <iframe data-settings-frame x-show="settingsUrl" x-init="if (settingsUrl) $el.src = settingsUrl" :title="T('application-core:shell.nav.settings', 'Settings')"
                 @load="onIframeLoad($event, true)"
                 style="position:absolute; inset:0; width:100%; height:100%; border:0;"></iframe>

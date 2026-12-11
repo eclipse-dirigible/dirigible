@@ -28,6 +28,8 @@ public final class SchemaTemplateRendering {
 
     private static final String SCHEMA = "/template-application-schema/data/application.schema.template";
 
+    private static final String ENTITY = "/template-application-dao-java/data/Entity.java.template";
+
     private SchemaTemplateRendering() {}
 
     /**
@@ -42,13 +44,30 @@ public final class SchemaTemplateRendering {
         Map<String, Object> parameters = new LinkedHashMap<>(Map.of("genFolderName", genFolder, "tablePrefix", ""));
         ModelParameterProcessor.process(model, parameters);
         parameters.put("models", model.get("entities"));
-        return new String(new VelocityGenerationEngine().generate(parameters, SCHEMA, read()), UTF_8);
+        return new String(new VelocityGenerationEngine().generate(parameters, SCHEMA, read(SCHEMA)), UTF_8);
     }
 
-    private static byte[] read() throws IOException {
-        try (InputStream in = SchemaTemplateRendering.class.getResourceAsStream("/META-INF/dirigible" + SCHEMA)) {
+    /**
+     * Render the Java entity class the DAO template generates for one entity of a model, its parameters
+     * processed as for the schema.
+     *
+     * @param model the {@code model} object of a {@code .model} file (the one holding {@code entities})
+     * @param genFolder the generation folder
+     * @param entity the entity, one of the model's {@code entities}
+     * @return the rendered {@code <Entity>Entity.java}
+     * @throws IOException when the template cannot be read or rendered
+     */
+    public static String renderEntity(Map<String, Object> model, String genFolder, Map<String, Object> entity) throws IOException {
+        Map<String, Object> parameters = new LinkedHashMap<>(Map.of("genFolderName", genFolder, "tablePrefix", ""));
+        ModelParameterProcessor.process(model, parameters);
+        parameters.putAll(entity);
+        return new String(new VelocityGenerationEngine().generate(parameters, ENTITY, read(ENTITY)), UTF_8);
+    }
+
+    private static byte[] read(String template) throws IOException {
+        try (InputStream in = SchemaTemplateRendering.class.getResourceAsStream("/META-INF/dirigible" + template)) {
             if (in == null) {
-                throw new IOException("Template [" + SCHEMA + "] is not on the test classpath");
+                throw new IOException("Template [" + template + "] is not on the test classpath");
             }
             return in.readAllBytes();
         }

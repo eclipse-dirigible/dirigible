@@ -53,8 +53,8 @@ public final class ImportText {
                                  .toString();
             return !text.isEmpty() && text.charAt(0) == BYTE_ORDER_MARK ? text.substring(1) : text;
         } catch (CharacterCodingException e) {
-            throw new IllegalArgumentException("the file is not valid " + charset.name() + " text - check the encoding it was exported in",
-                    e);
+            throw ImportMessages.notText(charset.name())
+                                .causedBy(e);
         }
     }
 

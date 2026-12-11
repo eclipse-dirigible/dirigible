@@ -14,6 +14,11 @@ import org.eclipse.dirigible.sdk.db.UpdatedBy;
 
 @Entity(name = "${javaGenFolderName}_${name}Entity")
 @Table(name = "${tablePrefix}${dataName}")
+#if($multilingual == "true")
+## Its translations live in the sibling language table the schema template emits; the repository reads
+## them in the query (dirigible #9165).
+@org.eclipse.dirigible.sdk.db.Multilingual(table = "${tablePrefix}${dataName}_LANG")
+#end
 @Documentation("${name} entity mapping")
 public class ${name}Entity {
 
@@ -36,6 +41,11 @@ public class ${name}Entity {
     @Column(name = "${property.dataName}"#if($property.dataLength && $property.dataType != "DECIMAL"), length = ${property.dataLength}#end#if($property.dataPrecision), precision = ${property.dataPrecision}#end#if($property.dataScale), scale = ${property.dataScale}#end#if(!$property.dataPrimaryKey && $property.dataNotNull), nullable = false#elseif(!$property.dataPrimaryKey && !$property.dataNotNull), nullable = true#end#if($property.dataUnique), unique = true#end)
 ## A to-one reference declares where its record is read from, so a reader that does not own this
 ## entity - another model's print feeder - follows it at runtime instead of naming it (dirigible #7752).
+## Exactly the properties the schema template gives a column in the language table: keep the two
+## conditions in step, a property marked here without its column fails every translated read.
+#if($multilingual == "true" && ($property.dataType == "VARCHAR" || $property.dataType == "CHAR" || $property.dataType == "CLOB") && !$property.dataPrimaryKey && !$property.relationshipEntityName && $property.widgetType != "MULTISELECT" && $property.isCalculatedProperty != "true" && $property.translatable != "false" && (!$property.auditType || $property.auditType == "NONE"))
+    @org.eclipse.dirigible.sdk.db.Translatable
+#end
 #if($property.targetRepositoryClass)
     @org.eclipse.dirigible.sdk.db.Reference(repository = "${property.targetRepositoryClass}"#if($property.widgetDropDownValue), label = "${property.widgetDropDownValue}"#end)
 #end

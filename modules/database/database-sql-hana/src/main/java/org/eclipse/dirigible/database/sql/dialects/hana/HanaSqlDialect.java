@@ -434,4 +434,18 @@ public class HanaSqlDialect extends
     public String dropNotNull(String table, String column) {
         return null;
     }
+
+    /**
+     * A type changes only by restating the column's whole definition here ({@code ALTER (...)}), which
+     * the caller does not have.
+     *
+     * @param table the table
+     * @param column the column
+     * @param type the new type
+     * @return {@code null}
+     */
+    @Override
+    public String alterColumnType(String table, String column, String type) {
+        return null;
+    }
 }
