@@ -11,6 +11,7 @@ package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.equalTo;
 
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.tests.base.IntegrationTest;
@@ -30,9 +31,9 @@ import org.springframework.test.annotation.DirtiesContext;
  * {@code DIRIGIBLE_TENANT_PUBLIC_HOST_REQUIRED} a host that names no provisioned tenant is a 404,
  * never the default tenant's site.
  * <p>
- * The fixture's page renders the id of the tenant it runs in. The strategy and the setting are set
- * in a static {@code @BeforeAll}, because {@code TenantExtractor} reads them when the context is
- * refreshed, which happens after it.
+ * The fixture's page and its public script both answer the id of the tenant they run in. The
+ * strategy and the setting are set in a static {@code @BeforeAll}, because {@code TenantExtractor}
+ * reads them when the context is refreshed, which happens after it.
  */
 // One boot for the class: the tenant provisioning is expensive and the tests only read.
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
@@ -42,6 +43,13 @@ class PublicSiteTenantIT extends IntegrationTest {
     private static final String PROJECT = "public-site-tenant-it";
 
     private static final String SITE = "/public/pages/" + PROJECT + "/";
+
+    /**
+     * A public script answering the id of the tenant it runs in: an endpoint under {@code /public/}
+     * that is not a site, which takes its tenant from the host as well (#9292). Opened to anonymous
+     * callers by the fixture's {@code security/public-js.access}.
+     */
+    private static final String SCRIPT = "/public/js/" + PROJECT + "/js/tenant.mjs";
 
     private static final String DEFAULT_TENANT_ID = DirigibleTestTenant.createDefaultTenant()
                                                                        .getId();
@@ -128,5 +136,34 @@ class PublicSiteTenantIT extends IntegrationTest {
                                                  .statusCode(200)
                                                  .body(containsString("<p id=\"tenant\">" + DEFAULT_TENANT_ID + "</p>")),
                 provisionedTenant.getHost(), defaultTenant.getUsername(), defaultTenant.getPassword());
+    }
+
+    @Test
+    void anAnonymousPublicScriptRunsInTheTenantItsHostNames() {
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(SCRIPT)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body(equalTo(provisionedTenant.getId())),
+                provisionedTenant.getHost());
+    }
+
+    @Test
+    void anAnonymousPublicScriptOnTheInstancesOwnHostRunsInTheDefaultTenant() {
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(SCRIPT)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body(equalTo(DEFAULT_TENANT_ID)),
+                "localhost");
+    }
+
+    @Test
+    void anAnonymousPublicScriptOnAnUnknownHostIsNotFound() {
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(SCRIPT)
+                                                 .then()
+                                                 .statusCode(404),
+                "unknown-public-site.localhost");
     }
 }

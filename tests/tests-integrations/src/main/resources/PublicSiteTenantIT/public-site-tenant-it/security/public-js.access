@@ -1,0 +1,12 @@
+{
+    "constraints": [
+        {
+            "path": "/public/js/public-site-tenant-it/js/tenant.mjs",
+            "method": "GET",
+            "scope": "HTTP",
+            "roles": [
+                "Public"
+            ]
+        }
+    ]
+}
