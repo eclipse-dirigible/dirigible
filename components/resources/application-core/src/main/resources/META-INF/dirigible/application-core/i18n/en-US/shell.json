@@ -31,6 +31,7 @@
       "menu": "User menu"
     },
     "tenant": {
+      "workspace": "Workspace: {{name}}",
       "title": "Tenant",
       "current": "The tenant you are working in",
       "default": "The default tenant of this instance",
@@ -475,6 +476,7 @@
       "empty": "No applications published yet."
     },
     "projections": {
+      "current": "Application view: {{name}}",
       "title": "Applications"
     },
     "related": {

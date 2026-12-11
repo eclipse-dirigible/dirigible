@@ -64,6 +64,11 @@ document.addEventListener('alpine:init', () => {
       return this.current ? (this.current.name || this.current.id) : '';
     },
 
+    /** Name the workspace explicitly, independently of the application view beside it. */
+    get accessibleLabel() {
+      return this.t('shell.tenant.workspace', 'Workspace: {{name}}', { name: this.label });
+    },
+
     /** Why the chip is read-only, for its tooltip. */
     get hint() {
       if (this.strategy === 'SUBDOMAIN') return this.t('shell.tenant.hostBound', 'The tenant is determined by the host');

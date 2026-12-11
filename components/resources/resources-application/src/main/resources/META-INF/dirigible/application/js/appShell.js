@@ -835,9 +835,12 @@ document.addEventListener('alpine:init', () => {
       }
       let saved = '';
       try { saved = localStorage.getItem(PROJECTION_KEY) || ''; } catch (e) { /* no storage */ }
+      // Start with the declared full view, rather than whichever specialized view sorts first.
+      // A valid saved choice still wins, and deployments without a full view keep their first entry.
+      const initial = this.projections.find(p => p.all) || this.projections[0];
       this.projectionId = this.projections.some(p => p.id === saved)
         ? saved
-        : (this.projections.length ? this.projections[0].id : '');
+        : (initial ? initial.id : '');
     },
 
     /** The currently selected projection entry (for the product-switch header), or null. */
