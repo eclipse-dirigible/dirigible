@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -34,6 +35,8 @@ import java.util.regex.Pattern;
 import org.eclipse.dirigible.sdk.db.DeleteRefusals;
 import org.graalvm.polyglot.Context;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
@@ -151,8 +154,21 @@ class I18nKeyCoverageIT {
     private static final List<String> BUILDER_SOURCES =
             List.of("classpath*:" + DIRIGIBLE + "builder/**/*.html", "classpath*:" + DIRIGIBLE + "builder/**/*.js");
 
-    /** A Builder key, wherever it is written: {@code 'builder:<path>'}. */
-    private static final Pattern BUILDER_KEY = Pattern.compile("['\"]builder:([A-Za-z0-9_.]+)['\"]");
+    /**
+     * A key of a shell's own namespace, wherever it is written: {@code '<namespace>:<path>'} - a
+     * {@code monitoring:}, {@code database:}, {@code builder:} key (#9157).
+     */
+    private static final Pattern NAMESPACED_KEY = Pattern.compile("['\"]([a-z][a-z-]*):([A-Za-z0-9_.]+)['\"]");
+
+    /** The namespace the shells share, which {@link #everyShellKeyShipsInEveryLanguage()} guards. */
+    private static final String CORE_NAMESPACE = "application-core";
+
+    /**
+     * The Harmonia shells' own namespaces, each of which must be found asked for. The {@code documents}
+     * and {@code inbox} catalogs belong to BlimpKit IDE perspectives, which are English by decision and
+     * not scanned.
+     */
+    private static final Set<String> SHELL_NAMESPACES = Set.of("monitoring", "database", "builder");
 
     /** The monitoring shell, whose {@code T(key, fallback)} pairs must agree. */
     private static final List<String> MONITORING_SOURCES =
@@ -375,18 +391,104 @@ class I18nKeyCoverageIT {
         used.keySet()
             .removeIf(key -> key.isEmpty() || key.endsWith("."));
         assertTrue(used.size() > 150, "only " + used.size() + " shell keys found - a source pattern stopped matching");
-        List<String> missing = new ArrayList<>();
+        Map<String, Map<String, String>> catalogs = new LinkedHashMap<>();
         for (String locale : languages()) {
-            Map<String, String> catalog = coreCatalog(locale);
-            used.forEach((key, files) -> {
-                // A key asked for with a count resolves to its plural forms (i18next's `<key>_one` /
-                // `_other`); `_other` is the one every language has.
-                if (!catalog.containsKey(key) && !catalog.containsKey(key + "_other")) {
-                    missing.add(locale + ": application-core:" + key + "  (used in " + files + ")");
-                }
-            });
+            catalogs.put(locale, coreCatalog(locale));
         }
-        assertNoneMissing("shell keys missing from a shipped language", missing);
+        assertNoneMissing("shell keys missing from a shipped language", keyProblems(CORE_NAMESPACE, catalogs, used));
+    }
+
+    /**
+     * Every key a shell, Home or the tenant picker asks for in a namespace of its own - every namespace
+     * that ships a catalog, {@code monitoring:}, {@code database:}, {@code builder:} - is in every
+     * language's catalog with the placeholders of its default text, and the catalogs of a namespace
+     * carry the same keys (#9157). Before it only {@code application-core} and the Builder were looked
+     * at, so a {@code monitoring:} key missing in Bulgarian read English and failed nothing.
+     */
+    @Test
+    void everyShellNamespaceKeyShipsInEveryLanguage() {
+        Map<String, Map<String, Set<String>>> used = usedNamespacedKeys();
+        assertTrue(used.keySet()
+                       .containsAll(SHELL_NAMESPACES),
+                "the shells' namespaces found asked for: " + used.keySet() + " - a source pattern stopped matching");
+        List<String> problems = new ArrayList<>();
+        used.forEach((namespace, keys) -> {
+            Map<String, Map<String, String>> catalogs = new LinkedHashMap<>();
+            for (String locale : languages()) {
+                catalogs.put(locale, namespaceCatalog(namespace, locale));
+            }
+            problems.addAll(keyProblems(namespace, catalogs, keys));
+            Map<String, String> english = catalogs.get("en-US");
+            catalogs.forEach((locale, catalog) -> {
+                catalog.keySet()
+                       .stream()
+                       .filter(key -> !english.containsKey(key))
+                       .forEach(key -> problems.add(locale + ": " + namespace + ":" + key + " is in no en-US catalog"));
+                english.keySet()
+                       .stream()
+                       .filter(key -> !catalog.containsKey(key))
+                       .forEach(key -> problems.add(locale + ": " + namespace + ":" + key + " missing"));
+            });
+        });
+        assertNoneMissing("shell namespace keys out of step with a shipped language", problems);
+    }
+
+    /**
+     * The check itself catches a key a language lacks and a translation whose placeholders differ - in
+     * a shell's own namespace and in the one Home shares with every shell (#9157).
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"monitoring", "database", "builder", CORE_NAMESPACE})
+    void theKeyCheckCatchesAMissingTranslationAndADifferentPlaceholder(String namespace) {
+        Map<String, Set<String>> used = Map.of("jobs.triggered", Set.of("home/index.html"));
+        Map<String, Map<String, String>> missing = new LinkedHashMap<>();
+        missing.put("en-US", Map.of("jobs.triggered", "Triggered {{name}}"));
+        missing.put("bg-BG", Map.of());
+        assertEquals(List.of("bg-BG: " + namespace + ":jobs.triggered missing  (used in [home/index.html])"),
+                keyProblems(namespace, missing, used));
+
+        Map<String, Map<String, String>> drifted = new LinkedHashMap<>();
+        drifted.put("en-US", Map.of("jobs.triggered", "Triggered {{name}}"));
+        drifted.put("bg-BG", Map.of("jobs.triggered", "Стартиран {{job}}"));
+        assertEquals(List.of("bg-BG: " + namespace + ":jobs.triggered placeholders [job] != [name]  (used in [home/index.html])"),
+                keyProblems(namespace, drifted, used));
+
+        Map<String, Map<String, String>> plural = new LinkedHashMap<>();
+        plural.put("en-US", Map.of("jobs.triggered_other", "Triggered {{count}}"));
+        plural.put("bg-BG", Map.of("jobs.triggered_other", "Стартирани {{count}}"));
+        assertEquals(List.of(), keyProblems(namespace, plural, used), "a key asked for with a count resolves to its _other form");
+    }
+
+    /**
+     * The problems of one namespace's keys: each key the sources ask for literally must be in every
+     * language - as itself or, asked for with a count, as its {@code _other} plural form - with the
+     * placeholders of its default-language text. A key built at run time ends with a dot here and is
+     * left alone.
+     *
+     * @param namespace the namespace
+     * @param catalogs the namespace's catalog per language, the default one ({@code en-US}) first
+     * @param used each key asked for, with the files asking for it
+     * @return one line per problem
+     */
+    static List<String> keyProblems(String namespace, Map<String, Map<String, String>> catalogs, Map<String, Set<String>> used) {
+        Map<String, String> english = catalogs.get("en-US");
+        List<String> problems = new ArrayList<>();
+        catalogs.forEach((locale, catalog) -> used.forEach((key, files) -> {
+            if (key.isEmpty() || key.endsWith(".")) {
+                return;
+            }
+            String text = catalog.getOrDefault(key, catalog.get(key + "_other"));
+            String at = locale + ": " + namespace + ":" + key;
+            if (text == null) {
+                problems.add(at + " missing  (used in " + files + ")");
+                return;
+            }
+            String reference = english.getOrDefault(key, english.get(key + "_other"));
+            if (reference != null && !placeholders(text).equals(placeholders(reference))) {
+                problems.add(at + " placeholders " + placeholders(text) + " != " + placeholders(reference) + "  (used in " + files + ")");
+            }
+        }));
+        return problems;
     }
 
     /**
@@ -523,45 +625,6 @@ class I18nKeyCoverageIT {
         // the form builder's chrome (#8785) - a handful of keys, so a smaller floor
         problems.addAll(fallbackDrift("form:", List.of(FORM_TEMPLATES), "\\$projectName:\\$\\{tprefix\\}\\.", generatedChrome("en-US"), 5));
         assertNoneMissing("keys whose fallback is not their en-US catalog text", problems);
-    }
-
-    /**
-     * Every key the Builder shell asks for literally - its page and, since #9152, its scripts - is in
-     * every language's catalog, and the catalogs carry the same keys. A key built at run time from a
-     * step's or a phase's id ends with a dot here and is left to the browser test.
-     */
-    @Test
-    void everyBuilderKeyIsInEveryCatalog() {
-        Map<String, String> english = builderCatalog("en-US");
-        List<String> problems = new ArrayList<>();
-        Map<String, Set<String>> used = new TreeMap<>();
-        for (String location : BUILDER_SOURCES) {
-            for (Resource resource : resources(location)) {
-                Matcher key = BUILDER_KEY.matcher(read(resource));
-                while (key.find()) {
-                    used.computeIfAbsent(key.group(1), k -> new TreeSet<>())
-                        .add(resource.getFilename());
-                }
-            }
-        }
-        assertTrue(used.size() > MANY_KEYS, "only " + used.size() + " builder keys found - a source pattern stopped matching");
-        for (String locale : languages()) {
-            Map<String, String> catalog = builderCatalog(locale);
-            used.forEach((key, files) -> {
-                if (!key.endsWith(".") && !catalog.containsKey(key)) {
-                    problems.add(locale + ": builder:" + key + "  (used in " + files + ")");
-                }
-            });
-            catalog.keySet()
-                   .stream()
-                   .filter(key -> !english.containsKey(key))
-                   .forEach(key -> problems.add(locale + ": builder:" + key + " is in no en-US catalog"));
-            english.keySet()
-                   .stream()
-                   .filter(key -> !catalog.containsKey(key))
-                   .forEach(key -> problems.add(locale + ": builder:" + key + " missing"));
-        }
-        assertNoneMissing("Builder keys missing from a catalog", problems);
     }
 
     /** The Builder shell's namespace of one language. */
@@ -1062,6 +1125,53 @@ class I18nKeyCoverageIT {
             }
         }
         return used;
+    }
+
+    /**
+     * Every literal key of a shell's own namespace the sources ask for - a namespace that ships a
+     * catalog, other than {@code application-core} - by namespace, with the files asking for it.
+     */
+    private static Map<String, Map<String, Set<String>>> usedNamespacedKeys() {
+        Set<String> namespaces = catalogNamespaces();
+        Map<String, Map<String, Set<String>>> used = new TreeMap<>();
+        for (String location : SOURCES) {
+            for (Resource resource : resources(location)) {
+                String path = url(resource);
+                if (path.contains("/i18n/")) {
+                    continue;
+                }
+                Matcher matcher = NAMESPACED_KEY.matcher(read(resource));
+                while (matcher.find()) {
+                    String namespace = matcher.group(1);
+                    if (namespaces.contains(namespace) && !CORE_NAMESPACE.equals(namespace)) {
+                        used.computeIfAbsent(namespace, n -> new TreeMap<>())
+                            .computeIfAbsent(matcher.group(2), key -> new TreeSet<>())
+                            .add(pagePath(path));
+                    }
+                }
+            }
+        }
+        return used;
+    }
+
+    /** The namespaces that ship a default-language catalog: {@code <namespace>/i18n/en-US/*.json}. */
+    private static Set<String> catalogNamespaces() {
+        Set<String> namespaces = new TreeSet<>();
+        for (Resource resource : resources("classpath*:" + DIRIGIBLE + "*/i18n/en-US/*.json")) {
+            String path = url(resource);
+            String folder = path.substring(0, path.indexOf("/i18n/"));
+            namespaces.add(folder.substring(folder.lastIndexOf('/') + 1));
+        }
+        return namespaces;
+    }
+
+    /** One namespace's catalog of one language: every catalog file of it, merged. */
+    private static Map<String, String> namespaceCatalog(String namespace, String locale) {
+        Map<String, String> catalog = new TreeMap<>();
+        for (Resource resource : resources("classpath*:" + DIRIGIBLE + namespace + "/i18n/" + locale + "/*.json")) {
+            catalog.putAll(flatten(json(resource)));
+        }
+        return catalog;
     }
 
     private static Set<String> placeholders(String text) {
