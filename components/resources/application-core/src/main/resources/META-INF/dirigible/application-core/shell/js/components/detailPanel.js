@@ -100,29 +100,34 @@ function detailPanel(def, masterId, master) {
       }
     },
 
-    // Fetch the referenced rows for each relationship column once, keyed by FK -> the whole row (so both
-    // the display label AND any `via` extra columns resolve off the same fetched record).
+    // Fetch the referenced rows of each relationship column, keyed by FK -> the whole row (so both the
+    // display label AND any `via` extra columns resolve off the same fetched record). Only the keys the
+    // panel's rows hold are read (#8358), with an IN - never the target table; rows already known stay.
     async loadLookups() {
-      const all = {};
-      for (const col of this.def.columns || []) {
-        if (!col.lookup) continue;
-        try {
-          // getAll (paged), NOT get: get returns only the controller's first page (default 20), so a
-          // referenced row beyond it would leave the FK unresolved and the cell would show the raw id.
-          const rows = await App.services.api.getAll(col.lookup.url, { baseUrl: "" });
-          // A label that is a number: { stampOn: issue } field reads as the draft marker until it is
-          // stamped (issue #7722) - marked once here, so every cell, subset and title resolving off
-          // these rows shows it.
-          const labelled = col.lookup.documentNumber ? this.documentNumberLabels(rows, col.lookup.text) : rows || [];
-          const m = {};
-          labelled.forEach((e) => {
-            m[e[col.lookup.key]] = e;
-          });
-          all[col.name] = m;
-        } catch (e) {
-          console.error("detailPanel: failed to load lookup for " + col.name, e);
-        }
-      }
+      const all = { ...this.lookups };
+      await Promise.all(
+        (this.def.columns || [])
+          .filter((col) => col.lookup)
+          .map(async (col) => {
+            const known = all[col.name] || {};
+            const missing = this.keysOf(this.rows, col.name, col.multi).filter((k) => !Object.prototype.hasOwnProperty.call(known, String(k)));
+            if (!missing.length) return;
+            try {
+              const rows = await this.rowsByKeys(col.lookup.url, col.lookup.key, missing);
+              // A label that is a number: { stampOn: issue } field reads as the draft marker until it is
+              // stamped (issue #7722) - marked once here, so every cell, subset and title resolving off
+              // these rows shows it.
+              const labelled = col.lookup.documentNumber ? this.documentNumberLabels(rows, col.lookup.text) : rows;
+              const m = { ...known };
+              labelled.forEach((e) => {
+                m[e[col.lookup.key]] = e;
+              });
+              all[col.name] = m;
+            } catch (e) {
+              console.error("detailPanel: failed to load lookup for " + col.name, e);
+            }
+          }),
+      );
       this.lookups = all;
       // A calendar def re-renders its events once the maps arrive - a title naming a relation
       // column resolves to the referenced label instead of the raw FK id.

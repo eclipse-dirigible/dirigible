@@ -98,6 +98,7 @@ document.addEventListener('alpine:init', () => {
       }
       this.items = page.rows;
       this.listTotal = page.total;
+      this.loadLookups();
       // The selected record stays in the panel; on this page it shows the row as just read.
       if (this.selected) {
         this.selected = this.items.find(it => it.${primaryKeysString} === this.selected.${primaryKeysString}) || this.selected;
@@ -115,12 +116,14 @@ document.addEventListener('alpine:init', () => {
       if (anyOf === null) return null;
       return anyOf.length ? { anyOf } : {};
     },
-    // The keys of a relation column whose label holds the typed text, as the column shows it.
-    searchLabelKeys(col, text) {
-      const map = this.lookups[col.name] || {};
-      const typed = text.toLowerCase();
-      return Object.keys(map).filter(k => String(map[k]).toLowerCase().includes(typed))
-        .map(k => (isNaN(Number(k)) ? k : Number(k)));
+    // The keys of a relation column whose label holds the typed text, as the column shows it: the
+    // first page of its target's matches, found on the server (#8358).
+    async searchLabelKeys(col, text) {
+      const rel = this.relations[col.name];
+      if (!rel || rel.multi) return [];
+      const rows = await this.labelMatches(rel.url, rel.text, text);
+      this.rememberLabels(col.name, rows);
+      return (rows || []).map(e => e[rel.key]);
     },
     // Re-read the page on screen under what the user just changed - the search, the sort, the page -
     // keeping the settled rows until the answer arrives.
@@ -176,24 +179,47 @@ document.addEventListener('alpine:init', () => {
       return window.HarmoniaFormat.value(v, isDate);
     },
 
-    lookups: {},   // relationship property name -> { fkValue: label }
-    // Fetch the referenced rows for each relationship (DROPDOWN) and MULTISELECT property once,
-    // mapping key -> label.
-    async loadLookups() {
-      const all = {};
+    lookups: {},   // relationship property name -> { fkValue: label }, for the keys read so far
+    // Where each relationship (DROPDOWN, EntityStatus) and MULTISELECT column's labels come from.
+    relations: {
 #foreach($property in $properties)
 #if($property.widgetType == "DROPDOWN" || $property.widgetType == "DOCUMENT_STATUS" || $property.widgetType == "MULTISELECT")
+      '${property.name}': { url: '${property.widgetDropdownControllerUrl}', key: '${property.widgetDropDownKey}', text: '${property.widgetDropDownValue}'#if($property.widgetType == "MULTISELECT"), multi: true#end#if($property.widgetDropDownDocumentNumber), documentNumber: true#end },
+#end
+#end
+    },
+    rememberLabels(name, rows) {
+      const rel = this.relations[name];
+      const map = { ...(this.lookups[name] || {}) };
+      (rows || []).forEach(e => { map[e[rel.key]] = rel.documentNumber ? window.HarmoniaFormat.documentNumber(e[rel.text]) : e[rel.text]; });
+      this.lookups = { ...this.lookups, [name]: map };
+    },
+    // The labels of the relation keys on screen (#8358): the keys the page's rows hold, read with one
+    // IN per relation - never the target table. Keys already known are not asked for again, and a call
+    // made while one runs is folded into one more run after it.
+    lookupsLoading: false,
+    lookupsAgain: false,
+    async loadLookups() {
+      if (this.lookupsLoading) { this.lookupsAgain = true; return; }
+      this.lookupsLoading = true;
       try {
-        const opt${property.name} = await App.services.api.getAll('${property.widgetDropdownControllerUrl}', { baseUrl: '' });
-        const map${property.name} = {};
-        (opt${property.name} || []).forEach(e => { map${property.name}[e.${property.widgetDropDownKey}] = #labelOf($property "e"); });
-        all['${property.name}'] = map${property.name};
-      } catch (e) {
-        console.error('[${name}ListPage] failed to load lookup for ${property.name}', e);
+        do {
+          this.lookupsAgain = false;
+          await Promise.all(Object.keys(this.relations).map(async (name) => {
+            const rel = this.relations[name];
+            const known = this.lookups[name] || {};
+            const missing = this.keysOf(this.items, name, rel.multi).filter(k => !Object.prototype.hasOwnProperty.call(known, String(k)));
+            if (!missing.length) return;
+            try {
+              this.rememberLabels(name, await this.rowsByKeys(rel.url, rel.key, missing));
+            } catch (e) {
+              console.error('[${name}ListPage] failed to load the labels of ' + name, e);
+            }
+          }));
+        } while (this.lookupsAgain);
+      } finally {
+        this.lookupsLoading = false;
       }
-#end
-#end
-      this.lookups = all;
       this.refreshIcons();
     },
     // A relationship FK shows its referenced label; otherwise fall back to the formatted value.
