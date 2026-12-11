@@ -9,6 +9,9 @@
  */
 package org.eclipse.dirigible.components.engine.nativeapps.proxy;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.cloud.gateway.server.mvc.filter.FormFilter;
 import org.springframework.cloud.gateway.server.mvc.handler.GatewayRouterFunctions;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -58,5 +61,19 @@ class NativeAppProxyRouterConfig {
                                      .before(removeRequestHeader(HttpHeaders.COOKIE))
                                      .route(path(BASE_PATH_PATTERN), http())
                                      .build();
+    }
+
+    /**
+     * The gateway's {@link FormFilter} on this proxy's path, which it needs to forward a form post
+     * (#9313); every other path keeps the form fields of a post as request parameters.
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "spring.cloud.gateway.server.webmvc", name = {"enabled", "form-filter.enabled"}, matchIfMissing = true)
+    FilterRegistrationBean<FormFilter> nativeAppProxyFormFilter(FormFilter formFilter) {
+        FilterRegistrationBean<FormFilter> registration = new FilterRegistrationBean<>(formFilter);
+        registration.setName("nativeAppProxyFormFilter");
+        registration.addUrlPatterns(ABSOLUTE_BASE_PATH + "/*");
+        registration.setOrder(formFilter.getOrder());
+        return registration;
     }
 }

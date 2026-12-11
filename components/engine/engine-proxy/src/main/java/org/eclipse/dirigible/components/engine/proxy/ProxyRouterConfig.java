@@ -10,6 +10,9 @@
  */
 package org.eclipse.dirigible.components.engine.proxy;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.cloud.gateway.server.mvc.filter.FormFilter;
 import org.springframework.cloud.gateway.server.mvc.handler.GatewayRouterFunctions;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -44,5 +47,22 @@ class ProxyRouterConfig {
                                      .route(path(BASE_PATH_PATTERN), http())
 
                                      .build();
+    }
+
+    /**
+     * The gateway's {@link FormFilter} on the proxy path only (#9313). As a plain filter bean, Spring
+     * Boot registers it on every path: a form post then shows only its query string to
+     * {@code getParameter}, the form fields being moved back into the body for the proxied request, so
+     * a Java controller or a script service never saw the fields of a form posted to it. A registration
+     * of the bean keeps it out of that catch-all one.
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "spring.cloud.gateway.server.webmvc", name = {"enabled", "form-filter.enabled"}, matchIfMissing = true)
+    FilterRegistrationBean<FormFilter> proxyFormFilter(FormFilter formFilter) {
+        FilterRegistrationBean<FormFilter> registration = new FilterRegistrationBean<>(formFilter);
+        registration.setName("proxyFormFilter");
+        registration.addUrlPatterns(ABSOLUTE_BASE_PATH + "/*");
+        registration.setOrder(formFilter.getOrder());
+        return registration;
     }
 }
