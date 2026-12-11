@@ -180,11 +180,12 @@ class ShellBootstrapEndpoint {
             // The caller asked for a language no locale stands for: its error, not the platform's (#8159).
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, e.getMessage(), e);
         } catch (RuntimeException e) {
+            // A fault: the log carries its text, the body never does (#9097, #9157).
             LOGGER.error("Error while loading locale modules", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                                  .header(HttpHeaders.CACHE_CONTROL, CACHE_CONTROL)
                                  .contentType(MediaType.TEXT_PLAIN)
-                                 .body("Error while loading locale modules: " + e.getMessage());
+                                 .body("Error while loading locale modules");
         }
     }
 
