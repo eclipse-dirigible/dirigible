@@ -43,8 +43,12 @@ public class TenantExtractor {
 
     private static final String AUTHORIZATION_HEADER = "Authorization";
 
-    /** The prefixes of the public sites, whose anonymous requests take their tenant from the host. */
-    private static final List<String> PUBLIC_SITE_PREFIXES = List.of("/public/pages/", "/public/java/", "/public/web/", "/public/files/");
+    /**
+     * The prefix of every endpoint answered without a user. Its anonymous requests take their tenant
+     * from the host: a visitor carries nothing else that names one. One prefix and no list, so a public
+     * endpoint added later is covered without being registered here (#9292).
+     */
+    private static final String PUBLIC_PREFIX = "/public/";
 
     /** The Constant TENANT_SUBDOMAIN_PATTERN. */
     private static final Pattern TENANT_SUBDOMAIN_PATTERN = Pattern.compile(DirigibleConfig.TENANT_SUBDOMAIN_REGEX.getStringValue());
@@ -93,7 +97,7 @@ public class TenantExtractor {
     public Optional<Tenant> determineTenant(HttpServletRequest request) {
         if (multitenantModeEnabled && (resolutionStrategy == TenantResolutionStrategy.TOKEN_GROUPS || publicHostRequired)
                 && isAnonymousPublicRequest(request)) {
-            return determinePublicSiteTenant(request);
+            return determinePublicTenant(request);
         }
         return switch (resolutionStrategy) {
             case SUBDOMAIN -> determineTenantSubdomain(request);
@@ -102,18 +106,18 @@ public class TenantExtractor {
     }
 
     /**
-     * Determines the tenant of an anonymous request on a public site from its host, whatever the
-     * resolution strategy: a visitor carries no token and no selection, and the host is the one thing
-     * that names the tenant whose site is asked for. A host that does not match the subdomain pattern
-     * is the instance's own and serves the default tenant. A host that does, but names no provisioned
-     * tenant - unknown, mistyped, stale, not provisioned yet or suspended - serves nothing with
-     * {@link DirigibleConfig#TENANT_PUBLIC_HOST_REQUIRED}, so it can never show the default tenant's
-     * site or its data; without it, it falls back to the default tenant.
+     * Determines the tenant of an anonymous public request from its host, whatever the resolution
+     * strategy: a visitor carries no token and no selection, and the host is the one thing that names
+     * the tenant whose site, file or service is asked for. A host that does not match the subdomain
+     * pattern is the instance's own and serves the default tenant. A host that does, but names no
+     * provisioned tenant - unknown, mistyped, stale, not provisioned yet or suspended - serves nothing
+     * with {@link DirigibleConfig#TENANT_PUBLIC_HOST_REQUIRED}, so it can never show the default
+     * tenant's site or its data; without it, it falls back to the default tenant.
      *
      * @param request an anonymous request on a public prefix
      * @return the tenant the host names, the default tenant, or empty for a host to refuse
      */
-    private Optional<Tenant> determinePublicSiteTenant(HttpServletRequest request) {
+    private Optional<Tenant> determinePublicTenant(HttpServletRequest request) {
         List<String> subdomains = HOST_HEADERS.stream()
                                               .map(hostHeader -> determineTenantSubdomain(request, hostHeader))
                                               .flatMap(Optional::stream)
@@ -142,24 +146,23 @@ public class TenantExtractor {
     }
 
     /**
-     * Whether the request is a visitor's on a public site: a public prefix, no {@code Authorization}
-     * header (bearer or basic) and no session holding a sign-in or a tenant selection. Such a request
-     * is read before authentication runs, so it is judged by what it carries, as
+     * Whether the request is a visitor's: under {@code /public/}, no {@code Authorization} header
+     * (bearer or basic) and no session holding a sign-in or a tenant selection. Such a request is read
+     * before authentication runs, so it is judged by what it carries, as
      * {@link #determineSelectedTenant(HttpServletRequest)} judges a bearer request.
      *
      * @param request the request
      * @return whether the request is anonymous and on a public prefix
      */
     private static boolean isAnonymousPublicRequest(HttpServletRequest request) {
-        return isPublicSitePath(request) && request.getHeader(AUTHORIZATION_HEADER) == null && !carriesSignedInSession(request);
+        return isPublicPath(request) && request.getHeader(AUTHORIZATION_HEADER) == null && !carriesSignedInSession(request);
     }
 
-    private static boolean isPublicSitePath(HttpServletRequest request) {
+    private static boolean isPublicPath(HttpServletRequest request) {
         String servletPath = request.getServletPath();
         String pathInfo = request.getPathInfo();
         String path = (servletPath == null ? "" : servletPath) + (pathInfo == null ? "" : pathInfo);
-        return PUBLIC_SITE_PREFIXES.stream()
-                                   .anyMatch(path::startsWith);
+        return path.startsWith(PUBLIC_PREFIX);
     }
 
     private static boolean carriesSignedInSession(HttpServletRequest request) {
