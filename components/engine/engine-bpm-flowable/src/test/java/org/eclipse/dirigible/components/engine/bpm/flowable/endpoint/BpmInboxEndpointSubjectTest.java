@@ -65,7 +65,7 @@ class BpmInboxEndpointSubjectTest {
     @Test
     void theSubjectIsReadOffTheTaskNotQueriedPerTask() {
         List<Task> found = List.of(task("t1", subjectVariables(6)), task("t2", subjectVariables(7)));
-        when(bpmService.findTasksWithProcessVariables(PrincipalType.ASSIGNEE)).thenReturn(found);
+        when(bpmService.findTasksWithProcessVariables(PrincipalType.ASSIGNEE, 0, BpmInboxEndpoint.MAX_PAGE_SIZE)).thenReturn(found);
         when(bpmService.getProcessLabelKeys(anyString())).thenReturn(Optional.empty());
 
         List<TaskDTO> tasks = endpoint.getTasks("assignee")
@@ -85,7 +85,7 @@ class BpmInboxEndpointSubjectTest {
     @Test
     void aTaskWithoutSubjectVariablesIsStillListed() {
         List<Task> found = List.of(task("t1", Map.of()), task("t2", null));
-        when(bpmService.findTasksWithProcessVariables(PrincipalType.CANDIDATE_GROUPS)).thenReturn(found);
+        when(bpmService.findTasksWithProcessVariables(PrincipalType.CANDIDATE_GROUPS, 0, BpmInboxEndpoint.MAX_PAGE_SIZE)).thenReturn(found);
         when(bpmService.getProcessLabelKeys(anyString())).thenReturn(Optional.empty());
 
         List<TaskDTO> tasks = endpoint.getTasks("groups")
