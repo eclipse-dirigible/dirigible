@@ -16,6 +16,27 @@
 ## the model by the catalog-emitting generation pass, so nothing is derived at runtime - and a label
 ## the pass did not key (a hand-authored form control without a label) keeps the element's own text.
 #macro(tlabel $el)#if($el.translation) x-text="T('${projectName}:${tprefix}.t.${el.translation.replace($SQ, $ESCSQ)}', '$!el.label.replace($SQ, $ESCSQ)')"#end#end
+## An action offered only under a condition over the form's record (intent forms[].actions `when:`,
+## #9196): the terms the generator resolved, each naming the model variable it reads, handed to
+## shows() - which reads the reactive model, so the element comes and goes as a field is edited. A
+## term without a value is the presence test. The literal sits in a JS string inside an HTML attribute,
+## so a backslash, an apostrophe, an ampersand and a double quote are each escaped for where they land.
+#set($DQ = '"')
+#macro(shownWhen $el)#if($el.visibleWhen) x-show="shows([#foreach($t in $el.visibleWhen){ model: '$t.model', equal: $t.equal#if($t.containsKey('value')), value: '$t.value.replace($BS, "${BS}${BS}").replace($SQ, $ESCSQ).replace('&', '&amp;').replace($DQ, '&quot;')'#end }#if($foreach.hasNext), #end#end])"#end#end
+## The lines explaining a row's actions (`help:`, #9196), above its buttons: the action's caption and
+## under it the explanation, each from the form's catalog, shown while the action itself is.
+#macro(actionHints $row)
+#foreach($child in $row.children)
+#if($child.controlId == "button" && $child.help && $child.callback)
+          <div class="vbox" id="${child.callback.replace('()', '')}-help"#shownWhen($child)>
+            <span x-h-text class="text-sm"#tlabel($child)>$!child.label</span>
+            <span x-h-text.muted class="text-xs"#if($child.helpTranslation) x-text="T('${projectName}:${tprefix}.t.${child.helpTranslation.replace($SQ, $ESCSQ)}', '$child.help.replace($SQ, $ESCSQ).replace('&', '&amp;').replace($DQ, '&quot;')')"#end>$!child.help</span>
+          </div>
+#end
+#end
+#end
+## Whether a row of actions explains any of them.
+#macro(hasHints $row)#foreach($child in $row.children)#if($child.controlId == "button" && $child.help && $child.callback)1#end#end#end
 #macro(leaf $el)
 #if($metadata.taskForm && $el.readonly && $el.model)
         <!-- BPM task form: a read-only field renders as a detail cell - a muted label above its value,
@@ -34,6 +55,10 @@
 #elseif($el.documentNumber)
           <!-- A number: { stampOn: issue } field: its pre-issue UUID placeholder shows as the draft marker. -->
           <span x-h-text class="text-sm wrap-break-word" x-text="HarmoniaFormat.documentNumber(model.$el.model) || '—'"></span>
+#elseif($el.controlId == "input-textfield" && "$!el.type.toLowerCase()" == "url")
+          <!-- A URL field (intent format: url, #9249): the thing to review is one click away, in a new tab. -->
+          <a x-show="linkHref('$el.model')" :href="linkHref('$el.model')" target="_blank" rel="noopener noreferrer" class="text-sm wrap-break-word underline" x-text="linkHref('$el.model')"></a>
+          <span x-show="!linkHref('$el.model')" x-h-text class="text-sm wrap-break-word" x-text="fieldText('$el.model')"></span>
 #else
           <span x-h-text class="text-sm wrap-break-word" x-text="fieldText('$el.model')"></span>
 #end
@@ -51,7 +76,7 @@
 #elseif($el.controlId == "input-textarea")
         <div x-h-field class="sm:col-span-2">
           <label x-h-label for="$el.id"#tlabel($el)>$!el.label</label>
-          <textarea x-h-textarea id="$el.id" rows="4" x-model="model.$el.model"#if($el.readonly) readonly#end></textarea>
+          <textarea autocomplete="off" x-h-textarea id="$el.id" rows="4" x-model="model.$el.model"#if($el.readonly) readonly#end></textarea>
         </div>
 #elseif($el.controlId == "input-number")
         <div x-h-field>
@@ -77,7 +102,7 @@
           <div x-h-select>
             <input x-h-select-input id="$el.id" x-model="model.$el.model" />
             <div x-h-select-content>
-              <div x-h-select-search data-filter="contains"></div>
+              <div x-h-select-search :aria-label="T('$projectName:${tprefix}.defaults.search', 'Search')" data-filter="contains"></div>
               <div x-h-select-list>
                 <template x-for="opt in (relationOptions['$el.model'] || [])" :key="opt.value">
                   <div x-h-select-option="opt.label" :data-value="String(opt.value)"></div>
@@ -96,7 +121,7 @@
         <div x-h-field>
           <label x-h-label for="$el.id"#tlabel($el)>$!el.label</label>
           <div x-h-date-picker>
-            <input type="text" :placeholder="HarmoniaFormat.dateHint()" id="$el.id"#if($el.readonly) disabled#end />
+            <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" id="$el.id"#if($el.readonly) disabled#end />
             <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
             <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="model.$el.model"></div>
           </div>
@@ -105,7 +130,7 @@
         <div x-h-field>
           <label x-h-label for="$el.id"#tlabel($el)>$!el.label</label>
           <div x-h-datetime-picker>
-            <input type="text" id="$el.id"#if($el.readonly) disabled#end />
+            <input autocomplete="off" type="text" id="$el.id"#if($el.readonly) disabled#end />
             <button x-h-datetime-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDateTime', 'Choose date and time')"></button>
             <div x-h-datetime-picker-popup="HarmoniaFormat.pickerConfig('dateTime')" x-model="model.$el.model"></div>
           </div>
@@ -114,7 +139,7 @@
         <div x-h-field>
           <label x-h-label for="$el.id"#tlabel($el)>$!el.label</label>
           <div x-h-time-picker>
-            <input type="text" x-h-time-picker-input id="$el.id" x-model="model.$el.model"#if($el.readonly) disabled#end />
+            <input autocomplete="off" type="text" x-h-time-picker-input id="$el.id" x-model="model.$el.model"#if($el.readonly) disabled#end />
             <div x-h-time-picker-popup></div>
           </div>
         </div>
@@ -122,7 +147,7 @@
         <div x-h-field>
           <label x-h-label for="$el.id"#tlabel($el)>$!el.label</label>
           <div x-h-month-picker>
-            <input type="text" id="$el.id"#if($el.readonly) disabled#end />
+            <input autocomplete="off" type="text" id="$el.id"#if($el.readonly) disabled#end />
             <button x-h-month-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseMonth', 'Choose month')"></button>
             <div x-h-month-picker-popup x-model="model.$el.model"></div>
           </div>
@@ -131,7 +156,7 @@
         <div x-h-field>
           <label x-h-label for="$el.id"#tlabel($el)>$!el.label</label>
           <div x-h-week-picker>
-            <input type="text" id="$el.id"#if($el.readonly) disabled#end />
+            <input autocomplete="off" type="text" id="$el.id"#if($el.readonly) disabled#end />
             <button x-h-week-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseWeek', 'Choose week')"></button>
             <div x-h-week-picker-popup x-model="model.$el.model"></div>
           </div>
@@ -176,12 +201,12 @@
           </div>
         </div>
 #elseif($el.controlId == "button")
-        <button x-h-button#if($buttonVariantAliases.containsKey($el.type)) data-variant="$buttonVariantAliases.get($el.type)"#elseif($buttonVariants.contains($el.type)) data-variant="$el.type"#end type="button"#if($el.callback) @click="run('$el.callback')"#elseif($el.isSubmit) @click="submit()"#end#tlabel($el)>$!el.label</button>
+        <button x-h-button#if($buttonVariantAliases.containsKey($el.type)) data-variant="$buttonVariantAliases.get($el.type)"#elseif($buttonVariants.contains($el.type)) data-variant="$el.type"#end type="button"#if($el.callback) @click="run('$el.callback')"#elseif($el.isSubmit) @click="submit()"#end#if($el.help && $el.callback) aria-describedby="${el.callback.replace('()', '')}-help"#end#shownWhen($el)#tlabel($el)>$!el.label</button>
 #else
         <!-- TODO (forms v2): widget '$!el.controlId' not yet rendered in Harmonia -->
         <div x-h-field>
           <label x-h-label for="$!el.id"#tlabel($el)>$!el.label</label>
-          <input x-h-input type="text" id="$!el.id" x-model="model.$!el.model"#if($el.readonly) readonly#end />
+          <input autocomplete="off" x-h-input type="text" id="$!el.id" x-model="model.$!el.model"#if($el.readonly) readonly#end />
         </div>
 #end
 #end
@@ -291,11 +316,26 @@
           </div>
 #foreach($element in $form)
 #if($element.controlId == "container-hbox")
+#set($hints = "#hasHints($element)")
+#if($hints != "")
+        <!-- Actions that explain themselves (#9196): the explanations sit above the buttons, inside the footer. -->
+        <div class="vbox gap-3 pt-4" style="margin-top: auto; border-top: 1px solid var(--border);">
+          <div class="vbox gap-2">
+#actionHints($element)
+          </div>
+          <div class="hbox gap-3 items-end">
+#foreach($child in $element.children)
+#leaf($child)
+#end
+          </div>
+        </div>
+#else
         <div class="hbox gap-3 items-end pt-4" style="margin-top: auto; border-top: 1px solid var(--border);">
 #foreach($child in $element.children)
 #leaf($child)
 #end
         </div>
+#end
 #end
 #end
         </div>
@@ -304,6 +344,12 @@
       <div x-h-field-group>
 #foreach($element in $form)
 #if($element.controlId == "container-hbox")
+#set($hints = "#hasHints($element)")
+#if($hints != "")
+        <div class="vbox gap-2 sm:col-span-2 mt-2">
+#actionHints($element)
+        </div>
+#end
         <div class="hbox gap-3 items-end sm:col-span-2 mt-2">
 #foreach($child in $element.children)
 #leaf($child)

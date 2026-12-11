@@ -366,7 +366,7 @@ class NotificationSupportTest {
         NotificationIntent n = notification("customer.email", "Order {id} for {customer.name} ({id}) {nobody.name}");
         n.setBody("Total {total}");
         NotificationSupport.Plan plan =
-                NotificationSupport.plan(n, byName.get("Order"), null, byName, Map.of(), null, "shop:shop-model.mail.x");
+                NotificationSupport.plan(n, byName.get("Order"), null, byName, Map.of(), null, "shop:shop-model.mail.x", List.of());
         assertEquals(GlueRendering.message("shop:shop-model.mail.x.subject", "Order {id} for {customer.name} ({id}) {nobody.name}", "id",
                 "entity.Id", "customer.name", "(customer == null ? null : customer.Name)"), plan.subjectExpression());
         assertEquals(GlueRendering.message("shop:shop-model.mail.x.body", "Total {total}", "total", "entity.Total"), plan.bodyExpression());
@@ -379,7 +379,7 @@ class NotificationSupportTest {
     void aKeyedPlanKeepsAnAbsentTextEmpty() {
         Map<String, EntityIntent> byName = libraryModel();
         NotificationSupport.Plan plan = NotificationSupport.plan(notification("ops@x.com", "s"), byName.get("Order"), null, byName,
-                Map.of(), null, "shop:shop-model.mail.x");
+                Map.of(), null, "shop:shop-model.mail.x", List.of());
         assertEquals("\"\"", plan.bodyExpression());
         assertNull(plan.htmlExpression());
     }

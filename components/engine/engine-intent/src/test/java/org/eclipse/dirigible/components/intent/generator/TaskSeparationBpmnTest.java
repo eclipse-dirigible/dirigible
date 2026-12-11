@@ -128,15 +128,74 @@ class TaskSeparationBpmnTest {
                 "a declared role and an opted-in step are claimable: " + context[0].getAdvisories());
     }
 
+    /**
+     * Each name of an assignee list is a candidate group of the task, before the extra groups (#9250).
+     */
+    @Test
+    void everyRoleOfAnAssigneeListIsACandidateGroup() {
+        String bpmn = bpmn(YAML.replace("assignee: approver,", "assignee: [approver, moduleAdmin],"), SETTINGS, null);
+
+        assertTrue(userTask(bpmn, "approve").contains("flowable:candidateGroups=\"Approver,ModuleAdmin,ADMINISTRATOR\""),
+                userTask(bpmn, "approve"));
+    }
+
+    @Test
+    void anUndeclaredRoleOfAnAssigneeListIsReported() {
+        IntentGenerationContext[] context = new IntentGenerationContext[1];
+        bpmn(YAML.replace("assignee: approver,", "assignee: [approver, moduleAdmin],"), SETTINGS, context);
+
+        assertTrue(context[0].getAdvisories()
+                             .stream()
+                             .anyMatch(advisory -> advisory.contains("step [approve] assignee [moduleAdmin] names no declared role")),
+                context[0].getAdvisories()
+                          .toString());
+        assertFalse(context[0].getAdvisories()
+                              .stream()
+                              .anyMatch(advisory -> advisory.contains("assignee [approver]")),
+                "a declared role of the list is claimable: " + context[0].getAdvisories());
+    }
+
     @Test
     void anApprovalIsSeparatedFromEveryOtherUserTaskOfItsProcess() {
         String approve = userTask(bpmn(YAML, SETTINGS, null), "approve");
 
         assertTrue(approve.contains("<flowable:property name=\"taskSeparateFrom\" value=\"submit,reimburse\"></flowable:property>"),
                 approve);
-        assertTrue(approve.contains(
-                "<flowable:property name=\"taskSeparationMessage\" value=\"You cannot approve your own expense claim\"></flowable:property>"),
+        assertNamesTheDocumentAndActionsByTheirLabels(approve);
+    }
+
+    @Test
+    void aSeparatedTaskNamesEveryActionOfItsFormByItsButtonsLabel() {
+        // Two actions must branch on the chosen one (the parser's rule), so a decision follows the task.
+        String yaml = YAML.replace("actions: [approve] }", "actions: [approve, sendBack] }")
+                          .replace("form: ApproveExpense } }\n",
+                                  "form: ApproveExpense } }\n      - { name: decide,    kind: decision, args: { if: \"action == 'approve'\", then: reimburse, else: submit } }\n");
+        String approve = userTask(bpmn(yaml, SETTINGS, null), "approve");
+
+        assertTrue(
+                approve.contains("<flowable:property name=\"taskActionLabelKeys\" "
+                        + "value=\"proj:ApproveExpense-form.t.Approve,proj:ApproveExpense-form.t.SendBack\"></flowable:property>"),
                 approve);
+        assertTrue(approve.contains("<flowable:property name=\"taskActionLabels\" value=\"Approve,Send Back\"></flowable:property>"),
+                approve);
+        assertTrue(approve.contains("<flowable:property name=\"taskActions\" value=\"approve,sendBack\"></flowable:property>"), approve);
+    }
+
+    /**
+     * The refusal is the platform's catalog sentence (#8734): the task names the document by its label
+     * key in the model's catalog and each action by its button's key in the form's catalog - and
+     * carries no English sentence.
+     */
+    private static void assertNamesTheDocumentAndActionsByTheirLabels(String task) {
+        assertTrue(task.contains(
+                "<flowable:property name=\"taskSeparationDocument\" value=\"proj:expenses-model.t.EXPENSES_EXPENSE_CLAIM\"></flowable:property>"),
+                task);
+        assertTrue(task.contains("<flowable:property name=\"taskSeparationDocumentText\" value=\"Expense Claim\"></flowable:property>"),
+                task);
+        assertTrue(task.contains(
+                "<flowable:property name=\"taskActionLabelKeys\" value=\"proj:ApproveExpense-form.t.Approve\"></flowable:property>"), task);
+        assertTrue(task.contains("<flowable:property name=\"taskActionLabels\" value=\"Approve\"></flowable:property>"), task);
+        assertFalse(task.contains("taskSeparationMessage"), task);
     }
 
     @Test
@@ -178,9 +237,7 @@ class TaskSeparationBpmnTest {
         String approve = userTask(bpmn(OWNED_YAML, SETTINGS, null), "approve");
 
         assertTrue(approve.contains("<flowable:property name=\"taskSeparateFrom\" value=\"personal\"></flowable:property>"), approve);
-        assertTrue(approve.contains(
-                "<flowable:property name=\"taskSeparationMessage\" value=\"You cannot approve your own expense claim\"></flowable:property>"),
-                approve);
+        assertNamesTheDocumentAndActionsByTheirLabels(approve);
     }
 
     @Test

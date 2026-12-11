@@ -1,0 +1,27 @@
+<!--ssr:layout 'pages/layout.ssr.html'-->
+<!--ssr:block head-->
+<title>{{ product.name }} - {{ t('pages-engine-it:site.title', 'Demo Shop') }}</title>
+<meta name="description" content="{{ product.summary }}" />
+<meta property="og:title" content="{{ product.name }}" />
+<meta property="og:url" content="{{ page.canonical }}" />
+<script type="application/ld+json">{{{ json(structuredData) }}}</script>
+<!--ssr:end-->
+<nav x-h-breadcrumb>
+  <ol x-h-breadcrumb-list>
+    <li x-h-breadcrumb-item><a x-h-breadcrumb-link href="{{ url('/products') }}">{{ t('pages-engine-it:nav.products', 'Products') }}</a></li>
+    <li x-h-breadcrumb-item><span x-h-breadcrumb-page>{{ product.name }}</span></li>
+  </ol>
+</nav>
+<article class="vbox gap-4" x-data="{ quantity: 1, stock: {{ js(product.stock) }}, name: {{ js(product.name) }} }">
+  <h1 class="text-2xl font-semibold">{{ product.name }}</h1>
+  <!--ssr:if product.stock gt 5-->
+  <span x-h-badge data-variant="positive">{{ t('pages-engine-it:product.inStock', 'In stock') }}</span>
+  <!--ssr:elseif product.stock gt 0-->
+  <span x-h-badge data-variant="warning">{{ t('pages-engine-it:product.lowStock', 'Only {count} left', {count: product.stock}) }}</span>
+  <!--ssr:else-->
+  <span x-h-badge data-variant="negative">{{ t('pages-engine-it:product.soldOut', 'Sold out') }}</span>
+  <!--ssr:end-->
+  <p class="text-xl">{{ money(product.price, product.currency) }}</p>
+  <section>{{{ product.descriptionHtml }}}</section>
+  <p class="text-sm text-muted-foreground">{{ t('pages-engine-it:product.updated', 'Updated {date}', {date: date(product.updated, 'yyyy-MM-dd')}) }}</p>
+</article>

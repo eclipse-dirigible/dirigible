@@ -55,7 +55,7 @@ class IntentGeneratesConfirmableWarningIT extends IntegrationTest {
     private static final String INVOICES = API + "/invoice/InvoiceController";
     private static final String GENERATE = "/services/java/" + PROJECT + "/gen/events/" + PROJECT + "/GenerateInvoiceGenerate/run";
     private static final String CONFIRM = "X-Confirm-Warnings";
-    private static final String NOT_ENDED = "ProjectMonth.compare.0";
+    private static final String NOT_ENDED = "ProjectMonth_runningMonth";
     private static final String NOT_ENDED_MESSAGE = "This month has not ended yet - invoice it anyway?";
     private static final String NO_HOURS_MESSAGE = "A month with no hours cannot be invoiced";
     private static final long TIMEOUT_SECONDS = 90;
@@ -76,7 +76,7 @@ class IntentGeneratesConfirmableWarningIT extends IntegrationTest {
 
               - name: ProjectMonth
                 checks:
-                  - { kind: compare, field: periodEnd, op: lt, value: CURRENT_DATE, status: INVOICED, severity: warn,
+                  - { id: runningMonth, kind: compare, field: periodEnd, op: lt, value: CURRENT_DATE, status: INVOICED, severity: warn,
                       message: "This month has not ended yet - invoice it anyway?" }
                   - { kind: compare, field: hours, op: gt, value: 0, status: INVOICED,
                       message: "A month with no hours cannot be invoiced" }
@@ -136,8 +136,9 @@ class IntentGeneratesConfirmableWarningIT extends IntegrationTest {
         assertEquals(0, countInvoices(), "an unconfirmed create-from must create nothing");
         assertEquals(OPEN, statusOf(running));
 
-        // A confirmation of another code is no confirmation.
-        run(running, "ProjectMonth.compare.9", 428);
+        // A confirmation of another code is no confirmation - the check's position included (#9126):
+        // a check with an id has one code.
+        run(running, "ProjectMonth.compare.0", 428);
         assertEquals(0, countInvoices());
 
         // Confirmed: the invoice is created and the month flipped.

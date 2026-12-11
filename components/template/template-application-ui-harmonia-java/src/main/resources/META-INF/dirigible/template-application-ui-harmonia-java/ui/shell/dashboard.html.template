@@ -108,7 +108,9 @@
        labelled "View all" button, and a border-b separating the header from the table. The title
        opens the report too, through a native button inside it (a @click on the div would reach
        neither a keyboard nor a screen reader). Column alignment and number formatting come from the
-       .report's own column metadata.
+       .report's own column metadata. A text column is cut with an ellipsis before the tile scrolls,
+       the whole value in the cell's title; numbers and dates are never cut (#9184, the reports
+       store's widget* helpers, shared with the platform shell's dashboard).
        Custom page (top-level widgets: kind page): the developer's own HTML page embedded in the same
        card shape; no "View all" button, the widget declares a URL to embed and no destination.
        Chart (report widget kind chart): the report's own chart, embedded from its generated page so
@@ -145,7 +147,7 @@
                       <thead x-h-table-header>
                         <tr x-h-table-row>
                           <template x-for="c in kpiColumns(r)" :key="c.alias">
-                            <th x-h-table-head scope="col" :class="kpiAlignClass(c)" x-text="$store.reports.widgetColumnLabel(r, c)"></th>
+                            <th x-h-table-head scope="col" :class="kpiAlignClass(c)" :style="$store.reports.widgetHeadStyle(r, c, kpiRows(r))" x-text="$store.reports.widgetColumnLabel(r, c)"></th>
                           </template>
                         </tr>
                       </thead>
@@ -154,7 +156,7 @@
                           <tr x-h-table-row data-hoverable="true">
                             <!-- A report that drills (#8374): the row's first cell opens the list of the records it counts. -->
                             <template x-for="(c, ci) in kpiColumns(r)" :key="c.alias">
-                              <td x-h-table-cell :class="kpiAlignClass(c)">
+                              <td x-h-table-cell :class="$store.reports.widgetCellClass(c)" :style="$store.reports.widgetCellStyle(c)" :title="$store.reports.widgetCellTitle(row, c)">
                                 <template x-if="ci === 0 && kpiDrillLink(r, row)"><a :href="'#' + kpiDrillLink(r, row)" @click.prevent="openDrill(kpiDrillLink(r, row))" class="font-medium underline" x-text="kpiCellText(r, row, c)"></a></template>
                                 <template x-if="!(ci === 0 && kpiDrillLink(r, row))"><span x-text="kpiCellText(r, row, c)"></span></template>
                               </td>

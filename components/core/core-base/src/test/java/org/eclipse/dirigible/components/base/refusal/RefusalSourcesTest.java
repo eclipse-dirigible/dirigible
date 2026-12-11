@@ -48,7 +48,9 @@ class RefusalSourcesTest {
      * #8856 adds it here.
      */
     private static final List<String> MIGRATED_MODULES = List.of("engine/engine-java", "engine/engine-cms", "engine/engine-bpm-flowable",
-            "data/data-import", "data/data-export", "data/data-management", "data/data-migrations");
+            "engine/engine-issues", "engine/engine-numbering", "engine/engine-document", "engine/engine-jobs", "engine/engine-native-apps",
+            "data/data-import", "data/data-export", "data/data-management", "data/data-migrations", "core/core-tenants-users",
+            "core/core-configurations", "security/security-oauth2", "data/data-processes");
 
     /**
      * The modules of a staff shell, whose 500s carry the failure's message for the staff to
@@ -57,11 +59,21 @@ class RefusalSourcesTest {
     private static final List<String> STAFF_MODULES =
             List.of("data/data-import", "data/data-export", "data/data-management", "data/data-migrations");
 
+    /**
+     * The staff shell endpoints in a module that also serves others, whose 500s carry the failure's
+     * message: the Monitoring shell's process restart (#9125), beside the generated applications'
+     * controllers in engine-java.
+     */
+    private static final List<String> STAFF_SOURCES = List.of("ProcessTriggerRestartEndpoint.java");
+
     /** Files still answering literals, each with the issue that migrates them. */
     private static final Map<String, String> PENDING = Map.of(
             // the SDK's refusals of a generated application: their message IS the sentence the SDK
             // resolved from the catalog (#7611, #8775), not a fault's text
-            "ControllerInvoker.java", "SDK refusals");
+            "ControllerInvoker.java", "SDK refusals",
+            // the provisioning system's sync (TenantUserSnapshotEndpoint) - machine-facing, no person
+            // reads its answers; the one refusal an Owner's list can meet there is a Refusal
+            "TenantUserReplicaService.java", "machine-facing sync");
 
     private static final String CATALOG =
             "components/resources/application-core/src/main/resources/META-INF/dirigible/application-core/i18n/";
@@ -128,7 +140,9 @@ class RefusalSourcesTest {
                     String reason = parts.length > 1 ? parts[1].trim() : "";
                     boolean refusalStatus = parts[0].contains("BAD_REQUEST") || parts[0].contains("CONFLICT");
                     boolean literal = reason.startsWith("\"") || reason.contains("+ \"");
-                    boolean staffFailure = STAFF_MODULES.contains(module) && parts[0].contains("INTERNAL_SERVER_ERROR");
+                    boolean staffFailure = (STAFF_MODULES.contains(module) || STAFF_SOURCES.contains(source.getFileName()
+                                                                                                           .toString()))
+                            && parts[0].contains("INTERNAL_SERVER_ERROR");
                     if (refusalStatus && literal || arguments.contains("getMessage()") && !staffFailure) {
                         problems.add(
                                 root.relativize(source) + ":" + line(content, matcher.start()) + " " + arguments.replaceAll("\\s+", " "));
@@ -138,7 +152,7 @@ class RefusalSourcesTest {
         }
         assertEquals(List.of(), problems,
                 "a refusal a person reads is a Refusal with a catalog key, and an exception's text reaches the body only in a staff"
-                        + " module's 500 (#8856, #9124)");
+                        + " shell's 500 (#8856, #9124, #9125)");
     }
 
     /** Every refusal key the sources name, with the English text the code passes. */

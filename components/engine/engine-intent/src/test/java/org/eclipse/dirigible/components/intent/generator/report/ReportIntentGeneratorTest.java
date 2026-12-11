@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.intent.generator.report;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -1535,7 +1536,7 @@ class ReportIntentGeneratorTest {
                     measures: ["count(*)"]
                     parameters:
                       - { name: fromDate, target: openedOn, op: ge }
-                """)), "the list cannot repeat a parameter");
+                """)), "the list cannot repeat a window over a date it does not show");
         String staged = withReport("""
                   - name: LiveByPriority
                     source: Ticket
@@ -1576,5 +1577,90 @@ class ReportIntentGeneratorTest {
                 "  - name: Ticket\n    view: calendar\n    calendar: { start: openedOn, title: subject }\n    list:");
         assertTrue(yaml.contains("view: calendar"), yaml);
         assertEquals("/Ticket/list", drillOf(yaml).get("route"));
+    }
+
+    // --- drill through a date window (#9080) ---
+
+    /** The tickets model with {@code openedOn} among the list's columns, and one report. */
+    private static String withListedDateAndReport(String report) {
+        return withReport(report).replace("list: [subject, priority, status, escalated, effort]",
+                "list: [subject, priority, status, escalated, effort, openedOn]");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aPeriodOverAListedDateKeepsTheDrillAndCarriesTheWindow() {
+        Map<String, Object> drill = drillOf(withListedDateAndReport("""
+                  - name: TicketsByStatus
+                    source: Ticket
+                    dimensions: [status]
+                    measures: ["count(*)"]
+                    period: { target: openedOn }
+                """));
+        assertNotNull(drill, "a period is a narrowing the list can repeat with its date-range filter");
+        assertEquals("/Ticket", drill.get("route"));
+        assertEquals(1, ((List<Map<String, Object>>) drill.get("columns")).size());
+        assertEquals(Map.of("property", "OpenedOn", "from", "fromDate", "fromInitial", "CURRENT_DATE-P29D", "to", "toDate", "toInitial",
+                "CURRENT_DATE"), drill.get("window"));
+    }
+
+    @Test
+    void anAuthoredDateBoundDrillsWithItsOwnWindow() {
+        Map<String, Object> open = drillOf(withListedDateAndReport("""
+                  - name: OpenedSince
+                    source: Ticket
+                    dimensions: [status]
+                    measures: ["count(*)"]
+                    parameters:
+                      - { name: since, target: openedOn, op: ge }
+                """));
+        assertEquals(Map.of("property", "OpenedOn", "from", "since"), open.get("window"),
+                "a bound without an initial is all time until the user sets it");
+        Map<String, Object> fixed = drillOf(withListedDateAndReport("""
+                  - name: OpenedIn2026
+                    source: Ticket
+                    dimensions: [status]
+                    measures: ["count(*)"]
+                    parameters:
+                      - { name: fromDate, target: openedOn, op: ge, initial: "2026-01-01" }
+                      - { name: toDate,   target: openedOn, op: le, initial: "start_of_year + P1Y - P1D" }
+                """));
+        assertEquals(Map.of("property", "OpenedOn", "from", "fromDate", "fromInitial", "2026-01-01", "to", "toDate", "toInitial",
+                "START_OF_YEAR+P1Y-P1D"), fixed.get("window"));
+    }
+
+    @Test
+    void aReportWithoutParametersCarriesNoWindow() {
+        assertFalse(drillOf(TICKETS).containsKey("window"));
+    }
+
+    @Test
+    void aParameterTheListCannotRepeatLeavesNoDrill() {
+        assertNull(drillOf(withListedDateAndReport("""
+                  - name: BySubject
+                    source: Ticket
+                    dimensions: [status]
+                    measures: ["count(*)"]
+                    parameters:
+                      - { name: subject, target: subject, op: like }
+                """)), "a like search is no date window");
+        assertNull(drillOf(withListedDateAndReport("""
+                  - name: WindowAndEffort
+                    source: Ticket
+                    dimensions: [status]
+                    measures: ["count(*)"]
+                    period: { target: openedOn }
+                    parameters:
+                      - { name: minEffort, target: effort, op: ge, initial: "0" }
+                """)), "a second narrowing beside the window");
+        assertNull(drillOf(withListedDateAndReport("""
+                  - name: TwoLowerBounds
+                    source: Ticket
+                    dimensions: [status]
+                    measures: ["count(*)"]
+                    parameters:
+                      - { name: a, target: openedOn, op: ge }
+                      - { name: b, target: openedOn, op: ge }
+                """)), "the list's range has one lower bound");
     }
 }

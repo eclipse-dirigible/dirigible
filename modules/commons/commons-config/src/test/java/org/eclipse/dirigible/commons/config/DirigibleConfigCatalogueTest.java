@@ -99,7 +99,7 @@ public class DirigibleConfigCatalogueTest {
     }
 
     @Test
-    public void theTenantAllowListIsTodaysSeventeenKeysInTodaysOrder() {
+    public void theTenantAllowListIsTodaysEighteenKeysInTodaysOrder() {
         assertEquals(List.of( //
                 "DIRIGIBLE_BRANDING_NAME", //
                 "DIRIGIBLE_BRANDING_SUBTITLE", //
@@ -117,7 +117,8 @@ public class DirigibleConfigCatalogueTest {
                 "DIRIGIBLE_MAIL_SENDER", //
                 "DIRIGIBLE_MAIL_REPLY_TO", //
                 "DIRIGIBLE_DOCUMENTS_SHARE_ENABLED", //
-                "DIRIGIBLE_DOCUMENTS_SHARE_MAX_EXPIRY_DAYS"), DirigibleConfig.tenantOverridableKeys());
+                "DIRIGIBLE_DOCUMENTS_SHARE_MAX_EXPIRY_DAYS", //
+                "DIRIGIBLE_PAGES_SITES"), DirigibleConfig.tenantOverridableKeys());
         for (String key : DirigibleConfig.tenantOverridableKeys()) {
             assertFalse(key + " is read per call", DirigibleConfig.fromKey(key)
                                                                   .orElseThrow()

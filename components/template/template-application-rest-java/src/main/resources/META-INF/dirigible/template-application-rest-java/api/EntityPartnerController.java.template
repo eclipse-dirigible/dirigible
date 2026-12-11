@@ -1,10 +1,27 @@
 package gen.${javaGenFolderName}.api.${javaPerspectiveName};
+## A create naming a source document copies its lines in the same unit of work (intent `createItems:`,
+## #9194): the save is handed to the generated handler, which saves the header and then the lines.
+#set($createSave = "repository.save(entity)")
+#if($createItemsHandler)#set($createSave = "gen.events.${javaGenFolderName}.${createItemsHandler}.create(entity, repository::save)")#end
 ## The refusals resolve their sentence and the names they quote from the model's catalog (#8775); a
 ## context rendered without one refuses in the default language, naming the entities by their names.
 #set($catalogJava = "null")
 #if($messageCatalogJava)#set($catalogJava = $messageCatalogJava)#end
 #if(!$entityRefusalLabelJava)#set($entityRefusalLabelJava = 'new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label("' + $name + '", null)')#end
 #macro(lockRefusalLabel $level)#if($level.labelJava)${level.labelJava}#{else}new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label("${level.entity}", null)#end#end
+## A field a calculated action derives that a caller may also send (#9079): the request's own value
+## for one is judged by the hard checks beside the derived one. The predicate is the one that builds
+## actionDerivedOnCreate / actionDerivedOnUpdate in Repository.java.template: keep the two in step.
+#set($actionDerivedOnCreate = false)
+#set($actionDerivedOnUpdate = false)
+#foreach($property in $properties)
+#if(!$property.dataPrimaryKey && !$property.isReadOnlyProperty && $property.isCalculatedProperty && $property.calculatedActionOnCreate)
+#set($actionDerivedOnCreate = true)
+#end
+#if(!$property.dataPrimaryKey && !$property.isReadOnlyProperty && $property.isCalculatedProperty && $property.calculatedActionOnUpdate)
+#set($actionDerivedOnUpdate = true)
+#end
+#end
 
 ## A duplicate is the same refusal whichever door the caller used: a collision with a business key is
 ## answered here with the 409 naming the field that the power surface answers with, rather than
@@ -255,6 +272,17 @@ public class ${name}PartnerController {
 #if($hasReferenceValidations)
         validateReferences(checked);
 #end
+#if($actionDerivedOnCreate)
+        // ...and a value the request sent for a field an action derives is judged too, in the row it
+        // was sent for (#9079): replaced by the derived one unseen, it could never be refused.
+        ${name}Entity sent = repository.submittedForCreate(entity, checked);
+        if (sent != null) {
+            validate(sent);
+#if($hasReferenceValidations)
+            validateReferences(sent);
+#end
+        }
+#end
 #if($slotMessageArgs)
         // The slot picker's promise (intent `slots:`, #8097): an open day, inside the window, on the grid,
         // in a slot nobody else holds.
@@ -272,12 +300,12 @@ public class ${name}PartnerController {
 #end
 #if($hasDuplicateKeys)
         try {
-            return scrub(repository.save(entity));
+            return scrub(${createSave});
         } catch (RuntimeException e) {
             throw repository.duplicateKeyOr(e);
         }
 #else
-        return scrub(repository.save(entity));
+        return scrub(${createSave});
 #end
     }
 
@@ -361,6 +389,17 @@ public class ${name}PartnerController {
         validate(checked);
 #if($hasReferenceValidations)
         validateReferences(checked);
+#end
+#if($actionDerivedOnUpdate)
+        // ...and a value the request sent for a field an action derives is judged too, in the row it
+        // was sent for (#9079): replaced by the derived one unseen, it could never be refused.
+        ${name}Entity sent = repository.submittedForUpdate(entity, checked);
+        if (sent != null) {
+            validate(sent);
+#if($hasReferenceValidations)
+            validateReferences(sent);
+#end
+        }
 #end
 #if($slotMessageArgs)
         // The slot picker's promise (intent `slots:`, #8097): an open day, inside the window, on the grid,

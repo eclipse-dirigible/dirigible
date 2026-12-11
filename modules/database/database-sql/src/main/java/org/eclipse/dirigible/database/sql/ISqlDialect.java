@@ -109,6 +109,19 @@ public interface ISqlDialect<SELECT extends SelectBuilder, INSERT extends Insert
     String getAutoincrementArgument();
 
     /**
+     * Autoincrement argument for a column whose generated values start at the given floor, for the
+     * create table script. A dialect without such a form refuses, rather than create a counter that
+     * starts somewhere else.
+     *
+     * @param startWith the first value the column generates
+     * @return the autoincrement argument
+     * @throws UnsupportedOperationException when the dialect has no form for a start value
+     */
+    default String getAutoincrementArgument(long startWith) {
+        throw new UnsupportedOperationException("An identity start value is not supported by " + getClass().getSimpleName());
+    }
+
+    /**
      * UNIQUE argument for a column for the create table script Default is "UNIQUE".
      *
      * @return the unique argument

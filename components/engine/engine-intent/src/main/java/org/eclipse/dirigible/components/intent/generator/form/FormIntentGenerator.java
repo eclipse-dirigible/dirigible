@@ -20,6 +20,7 @@ import java.util.Set;
 
 import org.eclipse.dirigible.components.base.helpers.JsonHelper;
 import org.eclipse.dirigible.components.intent.LoggedValue;
+import org.eclipse.dirigible.components.intent.generator.CheckSupport;
 import org.eclipse.dirigible.components.intent.generator.IntentEntities;
 import org.eclipse.dirigible.components.intent.generator.IntentGenerationContext;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
@@ -27,6 +28,7 @@ import org.eclipse.dirigible.components.intent.generator.IntentTargetGenerator;
 import org.eclipse.dirigible.components.intent.generator.StatusStepsSupport;
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.FieldIntent;
+import org.eclipse.dirigible.components.intent.model.FormActionIntent;
 import org.eclipse.dirigible.components.intent.model.FormIntent;
 import org.eclipse.dirigible.components.intent.model.FormItemsIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
@@ -51,7 +53,8 @@ import org.springframework.stereotype.Component;
  * When the form has a {@code forEntity}, every entry in the intent's {@code fields} list is looked
  * up against the bound entity to pick a typed control:
  * <ul>
- * <li>{@code string} / {@code uuid} -> {@code input-textfield}</li>
+ * <li>{@code string} / {@code uuid} -> {@code input-textfield} (of type {@code url} for a
+ * {@code format: url} string, #9249)</li>
  * <li>{@code text} -> {@code input-textarea}</li>
  * <li>{@code integer} / {@code long} / {@code decimal} / {@code double} ->
  * {@code input-number}</li>
@@ -87,20 +90,24 @@ import org.springframework.stereotype.Component;
  * Actions become buttons in a trailing {@code container-hbox}. The button {@code type} is inferred
  * from the action name ({@code approve} -> positive, {@code reject}/{@code decline}/{@code delete}
  * -> negative, {@code save}/{@code submit} -> emphasized, {@code close} -> transparent, anything
- * else -> standard). Each button carries a {@code callback} like {@code onApproveClicked()} wired
- * in the {@code code} block to complete the current BPM user task: the Inbox/Process perspective
- * opens the form with {@code ?taskId=&processInstanceId=}, and the handler POSTs {@code COMPLETE}
- * to {@code /services/inbox/tasks/<taskId>} (the per-task permission-checked Inbox endpoint, so a
- * candidate-group user - not only ADMINISTRATOR/DEVELOPER/OPERATOR - can complete) with the action
- * name and the form model as process variables (so a downstream gateway can branch on the action).
- * On success the handler closes its host via both {@code DialogHub.closeWindow()} and
- * {@code window.close()} - the former closes the dialog when the form is opened from an entity
- * view, the latter a standalone (script-opened) window; each is a harmless no-op where it does not
- * apply, including the Inbox's inline iframe (which clears its own pane on its refresh cycle). The
- * non-completing {@code close} action closes through {@code DialogHub.cancelWindow()} instead, so
- * the host can tell an abandoned action from a finished one and say nothing (issue #7149). Forms
- * opened outside a task report the missing {@code taskId} instead of failing silently. Business
- * logic beyond completing the task belongs in a hand-written form override under {@code custom/}.
+ * else -> standard). An action written as an object ({@code name} plus {@code label}, {@code help},
+ * {@code when}, {@code primary}, #9196) adds its caption, its explanation, the condition over the
+ * form's record under which the button shows and the primary look to that button - what the form
+ * shows only: the task takes every action the form declares. Each button carries a {@code callback}
+ * like {@code onApproveClicked()} wired in the {@code code} block to complete the current BPM user
+ * task: the Inbox/Process perspective opens the form with {@code ?taskId=&processInstanceId=}, and
+ * the handler POSTs {@code COMPLETE} to {@code /services/inbox/tasks/<taskId>} (the per-task
+ * permission-checked Inbox endpoint, so a candidate-group user - not only
+ * ADMINISTRATOR/DEVELOPER/OPERATOR - can complete) with the action name and the form model as
+ * process variables (so a downstream gateway can branch on the action). On success the handler
+ * closes its host via both {@code DialogHub.closeWindow()} and {@code window.close()} - the former
+ * closes the dialog when the form is opened from an entity view, the latter a standalone
+ * (script-opened) window; each is a harmless no-op where it does not apply, including the Inbox's
+ * inline iframe (which clears its own pane on its refresh cycle). The non-completing {@code close}
+ * action closes through {@code DialogHub.cancelWindow()} instead, so the host can tell an abandoned
+ * action from a finished one and say nothing (issue #7149). Forms opened outside a task report the
+ * missing {@code taskId} instead of failing silently. Business logic beyond completing the task
+ * belongs in a hand-written form override under {@code custom/}.
  *
  * <p>
  * Idempotent: identical input always produces byte-identical output.
@@ -510,7 +517,7 @@ public class FormIntentGenerator implements IntentTargetGenerator {
         }
         List<String> actions = effectiveActions(form, isTaskForm);
         if (!actions.isEmpty()) {
-            controls.add(actionRow(actions));
+            controls.add(actionRow(actions, form, entity));
         }
         return controls;
     }
@@ -768,13 +775,18 @@ public class FormIntentGenerator implements IntentTargetGenerator {
         return map;
     }
 
-    private static Map<String, Object> actionRow(List<String> actions) {
+    private static Map<String, Object> actionRow(List<String> actions, FormIntent form, EntityIntent entity) {
+        // Once the form names its primary action, the other completing ones step back to the outline
+        // look - one filled button per case (#9196). A form that names none keeps every look it had.
+        boolean primaryDeclared = form.getActionOptions()
+                                      .stream()
+                                      .anyMatch(option -> Boolean.TRUE.equals(option.getPrimary()));
         List<Map<String, Object>> buttons = new ArrayList<>();
         for (String action : actions) {
             if (action == null || action.isBlank()) {
                 continue;
             }
-            buttons.add(actionButton(action));
+            buttons.add(actionButton(action, form, entity, primaryDeclared));
         }
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("controlId", "container-hbox");
@@ -784,17 +796,141 @@ public class FormIntentGenerator implements IntentTargetGenerator {
         return row;
     }
 
-    private static Map<String, Object> actionButton(String action) {
+    /**
+     * The caption of an action's button on a generated form: the action's name humanized.
+     *
+     * @param action the action name
+     * @return the caption in the default language
+     */
+    public static String actionButtonLabel(String action) {
+        return humanize(action);
+    }
+
+    /**
+     * The caption of an action's button on a generated form: the {@code label:} its object form
+     * declares (#9196), else the action's name humanized.
+     *
+     * @param form the form, or {@code null} when the action belongs to none
+     * @param action the action name
+     * @return the caption in the default language
+     */
+    public static String actionButtonLabel(FormIntent form, String action) {
+        FormActionIntent option = form == null ? null : form.actionOption(action);
+        return option == null || option.getLabel() == null ? actionButtonLabel(action)
+                : option.getLabel()
+                        .trim();
+    }
+
+    /**
+     * The catalog key the generated form translates an action's button caption under:
+     * {@code <project>:<form>-form.t.<caption without spaces, '_', '.', ':'>} - the form's catalog
+     * prefix and the id the template engine gives a label that is not an input's (its
+     * {@code ModelTranslations.catalogPrefix} / {@code translationId}). A BPM task names the action a
+     * separation refusal is about by this key (#8734).
+     *
+     * @param project the project name
+     * @param form the form
+     * @param action the action name
+     * @return the fully qualified key
+     */
+    public static String actionButtonLabelKey(String project, FormIntent form, String action) {
+        String prefix = (form.getName() + ".form").replace(" ", "")
+                                                  .replace("_", "")
+                                                  .replace(".", "-")
+                                                  .replace(":", "");
+        String id = actionButtonLabel(form, action).replace(" ", "")
+                                                   .replace("_", "")
+                                                   .replace(".", "")
+                                                   .replace(":", "");
+        return project + ":" + prefix + ".t." + id;
+    }
+
+    /**
+     * An action's button. What the object form of the action declares (#9196) is added to the button
+     * the bare name gives: its {@code label}, a {@code help} line the form shows with the button, the
+     * {@code primary} look, and {@code visibleWhen} - the terms of its {@code when}, each naming the
+     * form-model variable it reads, which the form evaluates on every change of its model. Each key is
+     * emitted only when declared, so a form of bare names is generated as it always was.
+     */
+    private static Map<String, Object> actionButton(String action, FormIntent form, EntityIntent entity, boolean primaryDeclared) {
+        FormActionIntent option = form.actionOption(action);
         Map<String, Object> button = new LinkedHashMap<>();
         button.put("controlId", "button");
         button.put("groupId", "fb-controls");
-        button.put("label", humanize(action));
-        button.put("type", buttonType(action));
+        button.put("label", actionButtonLabel(form, action));
+        button.put("type", buttonType(action, option, primaryDeclared));
         // Close just dismisses the form (no task completion), so it must not act as a submit button.
         button.put("isSubmit", !isCloseAction(action));
         button.put("isCompact", false);
         button.put("callback", "on" + pascalCase(action) + "Clicked()");
+        if (option != null && option.getHelp() != null) {
+            button.put("help", option.getHelp()
+                                     .trim());
+        }
+        if (option != null && option.getWhen() != null && entity != null) {
+            button.put("visibleWhen", visibleWhenTerms(option.getWhen(), form, entity));
+        }
         return button;
+    }
+
+    /**
+     * The terms of an action's {@code when}, as the form evaluates them: {@code model} is the variable
+     * of the form's model the term reads - the record's property, or for a one-hop
+     * {@code relation.field} the {@code <relation>_<field>} variable the process's resolver publishes
+     * for the form's field of that path - {@code equal} the comparison, and {@code value} the literal
+     * as text. A term without a {@code value} is the presence test ({@code == null} / {@code != null}).
+     * Status names are seed ids by now, and the parser has held every term to the grammar.
+     */
+    private static List<Map<String, Object>> visibleWhenTerms(Object when, FormIntent form, EntityIntent entity) {
+        List<Map<String, Object>> terms = new ArrayList<>();
+        for (String term : CheckSupport.terms(when)) {
+            CheckSupport.Comparison comparison = CheckSupport.parse(term);
+            if (comparison == null) {
+                continue;
+            }
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("model", modelVariable(comparison.property(), form, entity));
+            map.put("equal", comparison.equal());
+            if (!CheckSupport.isNullTest(comparison)) {
+                map.put("value", CheckSupport.unquote(comparison.literal()));
+            }
+            terms.add(map);
+        }
+        return terms;
+    }
+
+    /** The form-model variable holding a condition's property - see {@link #visibleWhenTerms}. */
+    private static String modelVariable(String property, FormIntent form, EntityIntent entity) {
+        if (property.indexOf('.') > 0) {
+            String listed = form.getFields()
+                                .stream()
+                                .filter(property::equalsIgnoreCase)
+                                .findFirst()
+                                .orElse(property);
+            return listed.replace('.', '_');
+        }
+        FieldIntent field = CheckSupport.field(entity, property);
+        if (field != null) {
+            return IntentNaming.pascalCase(field.getName());
+        }
+        RelationIntent relation = CheckSupport.toOne(entity, property);
+        return IntentNaming.pascalCase(relation == null ? property : relation.getName());
+    }
+
+    /**
+     * The look of an action's button: the one its name implies, unless the form says which action is
+     * its primary one (#9196) - that one is the filled primary, an action declaring
+     * {@code primary: false} the outline, and once any action of the form is declared primary, every
+     * other one whose name implied the primary look steps back to the outline too.
+     */
+    private static String buttonType(String action, FormActionIntent option, boolean primaryDeclared) {
+        Boolean primary = option == null ? null : option.getPrimary();
+        if (Boolean.TRUE.equals(primary)) {
+            return "emphasized";
+        }
+        String inferred = buttonType(action);
+        boolean demoted = Boolean.FALSE.equals(primary) || primaryDeclared;
+        return demoted && "emphasized".equals(inferred) ? "outline" : inferred;
     }
 
     private static String buttonType(String action) {
@@ -844,8 +980,10 @@ public class FormIntentGenerator implements IntentTargetGenerator {
                 return new Control("input-month", "month");
             case "week":
                 return new Control("input-week", "week");
-            case "uuid":
             case "string":
+                // format: url (#9249): the task form shows a read-only one as a link to open.
+                return new Control("input-textfield", "url".equalsIgnoreCase(field.getFormat()) ? "url" : "text");
+            case "uuid":
             default:
                 return new Control("input-textfield", "text");
         }

@@ -148,6 +148,7 @@
       "kindForOwner": "{{kind}} for {{owner}}",
       "fillMonthOf": "Fill Month - {{items}}",
       "entityRecord": "{{entity}} {{record}}",
+      "search": "Search",
       "moreActions": "More actions",
       "general": "General",
       "showing": "{{from}}-{{to}} of {{total}} {{name}}",

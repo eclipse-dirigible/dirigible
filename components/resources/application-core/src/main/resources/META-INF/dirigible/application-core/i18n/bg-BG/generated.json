@@ -148,6 +148,7 @@
       "kindForOwner": "{{kind}} за {{owner}}",
       "fillMonthOf": "Попълни месеца - {{items}}",
       "entityRecord": "{{entity}} {{record}}",
+      "search": "Търсене",
       "moreActions": "Още действия",
       "general": "Общи",
       "showing": "{{from}}-{{to}} от {{total}} {{name}}",

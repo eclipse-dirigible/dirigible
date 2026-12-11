@@ -104,6 +104,37 @@ public final class IntentNaming {
     }
 
     /**
+     * The i18n catalog prefix of a custom action's dialog texts (dirigible #9197):
+     * {@code <project>:<model>-model.actionTexts.<name>} - the sibling of the action's label key, under
+     * which the catalog carries {@code description}, {@code submit} and {@code help.<Property>}.
+     *
+     * @param project the project name
+     * @param context the generation context (for the model base name)
+     * @param name the action name
+     * @return the catalog prefix, without a trailing dot
+     */
+    public static String customActionTextsKey(String project, IntentGenerationContext context, String name) {
+        return project + ":" + baseName(context) + "-model.actionTexts." + name;
+    }
+
+    /**
+     * The i18n catalog key of an entity's label: {@code <project>:<model>-model.t.
+     *
+    <TABLE>
+     * } - the key the generated translation catalog of the {@code .model} writes the entity's label
+     * under, its table name being the model's prefix and the entity in {@code UPPER_SNAKE}.
+     *
+     * @param project the project name
+     * @param context the generation context (for the model base name)
+     * @param entity the entity's name
+     * @return the translation key
+     */
+    public static String entityLabelTranslationKey(String project, IntentGenerationContext context, String entity) {
+        String model = baseName(context);
+        return project + ":" + model + "-model.t." + upperSnake(model) + "_" + upperSnake(entity);
+    }
+
+    /**
      * The i18n catalog the module's BPM user-task labels live in:
      * {@code <project>:<model>-model.processes} - the {@code processes} section the translation catalog
      * is emitted with, the sibling of {@link #customActionTranslationKey}. A task's own key is this

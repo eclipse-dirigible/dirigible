@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.configurations.endpoint;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -18,10 +19,12 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.sql.SQLException;
 import java.util.List;
 
 import org.eclipse.dirigible.components.base.http.roles.ApplicationRoles;
 import org.eclipse.dirigible.components.base.http.roles.Roles.RoleNames;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.configurations.domain.TenantConfiguration;
 import org.eclipse.dirigible.components.configurations.service.SensitiveConfigurations;
 import org.eclipse.dirigible.components.configurations.tenant.TenantConfigurationService;
@@ -112,6 +115,27 @@ public class TenantConfigurationsEndpointTest {
         assertEquals(HttpStatus.FORBIDDEN, delete.getStatusCode());
         verify(service, never()).set(any(), any());
         verify(service, never()).delete(any());
+    }
+
+    @Test
+    public void aBlankKeyIsRefusedAsAnInvalidKey() throws Exception {
+        Refusal set = assertThrows(Refusal.class, () -> endpoint.set(new TenantConfiguration(" ", "x"), caller(RoleNames.ADMINISTRATOR)));
+        assertEquals(HttpStatus.BAD_REQUEST, set.getStatus());
+        assertEquals("application-core:refusals.tenantConfig.keyRequired", set.getMessageKey());
+        assertEquals("key", set.getField());
+        Refusal delete = assertThrows(Refusal.class, () -> endpoint.delete("", caller(RoleNames.ADMINISTRATOR)));
+        assertEquals(HttpStatus.BAD_REQUEST, delete.getStatus());
+        verify(service, never()).set(any(), any());
+        verify(service, never()).delete(any());
+    }
+
+    @Test
+    public void aFailedReadIsAServerErrorWithoutItsText() throws Exception {
+        when(service.listForCurrentTenant()).thenThrow(new SQLException("Table DIRIGIBLE_CONFIGURATIONS not found"));
+        ResponseStatusException failure =
+                assertThrows(ResponseStatusException.class, () -> endpoint.findAll(caller(RoleNames.ADMINISTRATOR)));
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, failure.getStatusCode());
+        assertNull(failure.getReason());
     }
 
     @Test

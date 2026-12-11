@@ -171,6 +171,41 @@ class PlatformRefusalsI18nIT extends IntegrationTest {
     }
 
     /**
+     * An issue decision that names no decision is refused about the decision, before the issue is read.
+     */
+    @Test
+    void anIssueDecisionWithoutADecisionIsRefusedInBulgarian() {
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", BG)
+                                                 .contentType(ContentType.JSON)
+                                                 .body("{\"message\": \"x\"}")
+                                                 .when()
+                                                 .post("/services/issues/operator/1/decision")
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("message", equalTo(
+                                                         "Изберете решение: потвърждаване, отхвърляне, решаване или въпрос към докладвалия."))
+                                                 .body("messageKey", equalTo("application-core:refusals.issues.decisionRequired"))
+                                                 .body("field", equalTo("decision")),
+                TIMEOUT_SECONDS);
+    }
+
+    /** Setting a number series' next value without naming the series is refused about the series. */
+    @Test
+    void aNumberSeriesCounterWithoutASeriesIsRefusedInBulgarian() {
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", BG)
+                                                 .contentType(ContentType.JSON)
+                                                 .body("{\"series\": \" \", \"next\": 1}")
+                                                 .when()
+                                                 .put("/services/core/numbering")
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("message", equalTo("Изберете серия за номериране."))
+                                                 .body("messageKey", equalTo("application-core:refusals.numbering.seriesRequired"))
+                                                 .body("field", equalTo("series")),
+                TIMEOUT_SECONDS);
+    }
+
+    /**
      * A statement the database refuses in the Database shell's SQL console is the person's input
      * refused, with the driver's own message as the reason - which stays untranslated.
      */
@@ -189,6 +224,38 @@ class PlatformRefusalsI18nIT extends IntegrationTest {
                                                  .body("messageParams.reason",
                                                          containsStringIgnoringCase("PLATFORM_REFUSALS_IT_NO_SUCH_TABLE"))
                                                  .body("error", equalTo("Bad Request")),
+                TIMEOUT_SECONDS);
+    }
+
+    /** A tenant setting without a key is refused about the key input, before anything is stored. */
+    @Test
+    void aTenantSettingWithoutAKeyIsRefusedInBulgarian() {
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", BG)
+                                                 .contentType(ContentType.JSON)
+                                                 .body("{\"key\": \" \", \"value\": \"x\"}")
+                                                 .when()
+                                                 .put("/services/core/configurations/tenant")
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("message", equalTo("Въведете ключа на настройката."))
+                                                 .body("messageKey", equalTo("application-core:refusals.tenantConfig.keyRequired"))
+                                                 .body("field", equalTo("key")),
+                TIMEOUT_SECONDS);
+    }
+
+    /**
+     * Asking the Settings page for a group of settings that does not exist is refused about the group.
+     */
+    @Test
+    void anUnknownTenantSettingsGroupIsRefusedInBulgarian() {
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", BG)
+                                                 .when()
+                                                 .get("/services/core/configurations/tenant/descriptors?group=no-such-group")
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("message", equalTo("Няма група настройки с това име."))
+                                                 .body("messageKey", equalTo("application-core:refusals.tenantConfig.unknownGroup"))
+                                                 .body("field", equalTo("group")),
                 TIMEOUT_SECONDS);
     }
 }

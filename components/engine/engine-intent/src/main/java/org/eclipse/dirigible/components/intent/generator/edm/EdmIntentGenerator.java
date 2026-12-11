@@ -32,6 +32,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import org.eclipse.dirigible.components.base.helpers.JsonHelper;
 import org.eclipse.dirigible.components.intent.LoggedValue;
+import org.eclipse.dirigible.components.intent.generator.CreateItemsSupport;
 import org.eclipse.dirigible.components.intent.generator.ExportSupport;
 import org.eclipse.dirigible.components.intent.generator.GlueIntentGenerator;
 import org.eclipse.dirigible.components.intent.generator.CaptureSupport;
@@ -47,6 +48,7 @@ import org.eclipse.dirigible.components.intent.generator.SetFieldSupport;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
 import org.eclipse.dirigible.components.intent.generator.NotificationSupport;
 import org.eclipse.dirigible.components.intent.generator.NotifySupport;
+import org.eclipse.dirigible.components.intent.generator.FollowsSupport;
 import org.eclipse.dirigible.components.intent.generator.ResolvePathSupport;
 import org.eclipse.dirigible.components.intent.generator.ScheduleSupport;
 import org.eclipse.dirigible.components.intent.model.GeneratesIntent;
@@ -74,6 +76,7 @@ import org.eclipse.dirigible.components.intent.model.ImportIntent;
 import org.eclipse.dirigible.components.intent.model.NumberIntent;
 import org.eclipse.dirigible.components.intent.model.OrderByIntent;
 import org.eclipse.dirigible.components.intent.model.ProcessIntent;
+import org.eclipse.dirigible.components.intent.model.PromptFieldIntent;
 import org.eclipse.dirigible.components.intent.model.StepIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
 import org.eclipse.dirigible.components.intent.model.NotificationIntent;
@@ -852,6 +855,11 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             // Default row order (intent `orderBy:`, #7727): the sequence rides the entity as a single
             // scalar the generation pipeline turns into the list endpoint's ORDER BY.
             applyOrderBy(entityMap, entity.getOrderBy());
+            if (CreateItemsSupport.isGenerated(entity, model, context)) {
+                // The create copies the lines of the document it names (intent `createItems:`, #9194): the
+                // controllers hand their save to this handler, generated beside the model's glue.
+                entityMap.put("createItemsHandler", CreateItemsSupport.handlerName(entity));
+            }
             if (entity.isSystemWritten()) {
                 // Written by the application only (intent `systemWritten: true`, #8503): the controllers
                 // refuse every REST write and the pages offer none; the repository is untouched.
@@ -977,6 +985,8 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             }
             // Money fields rounded to the minor units of the currency they are stated in (#8307 / #8327).
             buildRoundTo(entity, entityMap, properties, byName, compositionParents, crossModelLookup(context, usesByAlias));
+            // Dates that follow another date plus a number of days until the user edits them (#9210).
+            buildFollows(entity, entityMap, properties, byName, compositionParents, crossModelLookup(context, usesByAlias));
             entityMap.put("properties", properties);
             entityList.add(entityMap);
             builtByName.put(name, entityMap);
@@ -1050,6 +1060,13 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         Map<String, String> customActionLabels = buildCustomActionLabels(model);
         if (!customActionLabels.isEmpty()) {
             body.put("customActionLabels", customActionLabels);
+        }
+        // A create-from dialog's own texts (#9197) - its description, its run button's caption and its
+        // inputs' help lines - by action name: the translate action folds them into the en catalog's
+        // actionTexts section, beside the labels, so the dialog is translated like its button.
+        Map<String, Object> customActionTexts = buildCustomActionTexts(model);
+        if (!customActionTexts.isEmpty()) {
+            body.put("customActionTexts", customActionTexts);
         }
         // A create-from's authored `items: refuse:` sentences (#8646), by their key under the catalog's
         // checks: the translate action folds them into the en catalog, so the refusal a run answers is
@@ -1132,6 +1149,43 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             }
         }
         return labels;
+    }
+
+    /**
+     * The texts of the create-froms' dialogs (#9197), by action name: {@code description},
+     * {@code submit} and, per prompted property (PascalCase, as the descriptor names the input), its
+     * {@code help} line - the paths the descriptor's {@code texts} key is read with. Only what is
+     * declared, and only for a create-from that has a button.
+     */
+    private static Map<String, Object> buildCustomActionTexts(IntentModel model) {
+        Map<String, Object> texts = new LinkedHashMap<>();
+        for (GeneratesIntent generates : model.getGenerates()) {
+            if (generates.getName() == null || generates.getName()
+                                                        .isBlank()
+                    || !generates.hasButton() || !generates.hasDialogTexts()) {
+                continue;
+            }
+            Map<String, Object> own = new LinkedHashMap<>();
+            if (generates.hasDescription()) {
+                own.put("description", generates.getDescription());
+            }
+            if (generates.hasSubmit()) {
+                own.put("submit", generates.getSubmit());
+            }
+            Map<String, Object> help = new LinkedHashMap<>();
+            if (generates.hasPrompt()) {
+                for (PromptFieldIntent input : generates.getPrompt()) {
+                    if (input.hasHelp() && input.getField() != null) {
+                        help.put(IntentNaming.pascalCase(input.getField()), input.getHelp());
+                    }
+                }
+            }
+            if (!help.isEmpty()) {
+                own.put("help", help);
+            }
+            texts.put(generates.getName(), own);
+        }
+        return texts;
     }
 
     /**
@@ -2144,6 +2198,12 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         // this keeps the generator correct on its own.
         if (field.isPrimaryKey() && field.isGenerated() && ("INTEGER".equals(dataType) || "BIGINT".equals(dataType))) {
             p.put("dataAutoIncrement", "true");
+            // The floor of the generated keys (`generated: { from: N }`, #9275): the table's identity
+            // starts there, and a seed import never moves it lower. A string, so it renders as written.
+            if (field.getGeneratedFrom() != null) {
+                p.put("dataIdentityStart", field.getGeneratedFrom()
+                                                .toString());
+            }
         }
         Integer length = fieldLength(field);
         if (length != null && length > 0) {
@@ -2248,6 +2308,11 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             // which a regex cannot, and refuse with the IBAN sentence instead of one quoting the regex.
             p.put("widgetPattern", IBAN_PATTERN);
             p.put("inputFormat", "IBAN");
+        } else if ("url".equalsIgnoreCase(field.getFormat())) {
+            // format: url (#9249): the address shape rides the same pattern machinery, refused with a
+            // sentence that says what is expected instead of one quoting the regex.
+            p.put("widgetPattern", URL_PATTERN);
+            p.put("widgetPatternMessage", URL_PATTERN_MESSAGE);
         }
         // Input normalization (#7726): applied by the generated repository and controllers before the
         // pattern and the checks, and by the form on blur. Scalars rather than the authored list,
@@ -3407,6 +3472,30 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
+     * The code a caller confirms a warning by (#9126): {@code <Entity>_<id>} for a check that declares
+     * an {@code id:} - the last segment of its catalog key, so adding, removing or reordering the
+     * entity's checks leaves it alone - and the positional {@code <Entity>.<kind>.<index>} for one that
+     * does not. An id spelling the positional key ({@code <kind>_<n>}) is the one an optional-uses
+     * strip pins on a check without an id, to keep its catalog key when a check before it is dropped:
+     * it answers {@code <Entity>.<kind>.<n>}, the code the check has where nothing is dropped.
+     */
+    private static String warningCode(EntityIntent entity, org.eclipse.dirigible.components.intent.model.CheckIntent check, int index) {
+        String id = check.getId() == null ? ""
+                : check.getId()
+                       .trim();
+        if (id.isEmpty()) {
+            return entity.getName() + "." + check.getKind() + "." + index;
+        }
+        String positionalPrefix = check.getKind() + "_";
+        if (id.startsWith(positionalPrefix) && id.length() > positionalPrefix.length() && id.substring(positionalPrefix.length())
+                                                                                            .chars()
+                                                                                            .allMatch(Character::isDigit)) {
+            return entity.getName() + "." + check.getKind() + "." + id.substring(positionalPrefix.length());
+        }
+        return entity.getName() + "_" + id;
+    }
+
+    /**
      * The entity's {@code checks} as template-ready maps: {@code exactlyOne} carries the PascalCased
      * own fields; the document-level kinds additionally carry the resolved items entity, the items'
      * back-reference FK property, and the EntityStatus gate property - everything the DAO/REST
@@ -3440,10 +3529,9 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             }
             if (check.isWarning()) {
                 // The soft tier (#7466): the check is asked of the person writing instead of refusing
-                // the write. The code is what a caller echoes back to confirm it - stable across saves
-                // of the same model, since it is the check's own position in its entity's list.
+                // the write. The code is what a caller echoes back to confirm it.
                 checkMap.put("severity", "warn");
-                checkMap.put("code", entity.getName() + "." + check.getKind() + "." + index);
+                checkMap.put("code", warningCode(entity, check, index));
             }
             if ("duplicate".equals(check.getKind())) {
                 // Another record already carrying the same values (#7466) - a warning, never a
@@ -3480,6 +3568,15 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                                                       .filter(field -> isTextType(fieldOf(entity, field)))
                                                       .map(IntentNaming::pascalCase)
                                                       .toList());
+                // The values of the one text field that repeat nothing (#9195): a shared placeholder.
+                if (check.getExcept() != null && !check.getExcept()
+                                                       .isEmpty()) {
+                    checkMap.put("except", check.getExcept()
+                                                .stream()
+                                                .map(value -> String.valueOf(value)
+                                                                    .trim())
+                                                .toList());
+                }
                 // `{match}` in the message names the record collided with: its label, or its id.
                 String label = IntentEntities.labelFieldOf(entity);
                 FieldIntent pk = IntentEntities.primaryKeyOf(entity);
@@ -4196,6 +4293,51 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         if (walker != null && !walker.hops()
                                      .isEmpty()) {
             entityMap.put("roundToLoads", pathLoadsOf(walker));
+        }
+    }
+
+    /**
+     * The dates that follow another date plus a number of days ({@code follows: addDays(Date,
+     * Customer.DueDays)}, #9210). Each such property carries the expression in generated names
+     * ({@code follows}), the date it follows ({@code followsDate}), the null-guarded Java read of the
+     * days ({@code followsDaysExpression}) and, for the form, where the days are - the property holding
+     * them ({@code followsDaysProperty}) and the to-one they are read through
+     * ({@code followsDaysRelation}, absent for a field of the record itself). The entity carries the
+     * records to load for the days ({@code followsLoads}), resolved by one walker, so two dates reading
+     * the same customer load it once. A model without the key emits nothing.
+     */
+    private static void buildFollows(EntityIntent entity, Map<String, Object> entityMap, List<Map<String, Object>> properties,
+            Map<String, EntityIntent> byName, Map<String, String> compositionParents, NotificationSupport.CrossModelLookup crossModel) {
+        ResolvePathSupport.Walker walker = null;
+        for (FieldIntent field : entity.getFields()) {
+            FollowsSupport.Follows follows = FollowsSupport.parse(field.getFollows());
+            if (follows == null) {
+                continue; // absent, or the parser already reported it
+            }
+            if (walker == null) {
+                walker = ResolvePathSupport.walker(entity, byName, compositionParents, crossModel);
+            }
+            ResolvePathSupport.Path days = walker.resolve(follows.days());
+            if (!days.resolved()) {
+                continue; // the parser already reported it
+            }
+            String propertyName = IntentNaming.pascalCase(field.getName());
+            String date = IntentNaming.pascalCase(follows.date());
+            for (Map<String, Object> property : properties) {
+                if (propertyName.equals(property.get("name"))) {
+                    property.put("follows", FollowsSupport.ADD_DAYS + "(" + date + ", " + days.label() + ")");
+                    property.put("followsDate", date);
+                    property.put("followsDaysExpression", days.expression());
+                    property.put("followsDaysProperty", days.property());
+                    if (follows.daysRelation() != null) {
+                        property.put("followsDaysRelation", IntentNaming.pascalCase(follows.daysRelation()));
+                    }
+                }
+            }
+        }
+        if (walker != null && !walker.hops()
+                                     .isEmpty()) {
+            entityMap.put("followsLoads", pathLoadsOf(walker));
         }
     }
 
@@ -5851,10 +5993,26 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
      */
     private static final String IBAN_PATTERN = "^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$";
 
+    /**
+     * The shape behind {@code format: url} (#9249): an absolute {@code http} or {@code https} address
+     * with a host and no whitespace. Valid as a Java regex and as an HTML {@code pattern}, which the
+     * browser compiles with the {@code v} flag - so the slash inside the class is escaped.
+     */
+    private static final String URL_PATTERN = "^https?://[^\\s\\/?#]+\\S*$";
+
+    /**
+     * What a value off {@link #URL_PATTERN} is refused with, seeded into the catalog like an authored
+     * one.
+     */
+    private static final String URL_PATTERN_MESSAGE = "Enter a web address that starts with http:// or https://";
+
     private static String widgetForField(FieldIntent field, String dataType) {
         // A named format selects the widget (an EMAIL field renders as a type="email" control).
         if ("email".equalsIgnoreCase(field.getFormat())) {
             return "EMAIL";
+        }
+        if ("url".equalsIgnoreCase(field.getFormat())) {
+            return "URL";
         }
         String type = field.getType() == null ? ""
                 : field.getType()
@@ -6147,11 +6305,11 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     /**
      * Emit the DOCUMENT-level metadata as attributes of the {@code <model>} element: the identity
      * scalars ({@code title}, {@code description}, {@code icon}) verbatim, and the structured values
-     * ({@code languages}, {@code widgets}, {@code customActionLabels}, {@code processTaskLabels},
-     * {@code reports}) as JSON strings - the same flat-attribute mechanism the entity/property level
-     * uses, for the same reason: a flat attribute survives both the mxGraph cell round-trip of a live
-     * editor save and the {@code .edm}-to-{@code .model} regeneration, which a nested element would
-     * not.
+     * ({@code languages}, {@code widgets}, {@code customActionLabels}, {@code customActionTexts},
+     * {@code processTaskLabels}, {@code reports}) as JSON strings - the same flat-attribute mechanism
+     * the entity/property level uses, for the same reason: a flat attribute survives both the mxGraph
+     * cell round-trip of a live editor save and the {@code .edm}-to-{@code .model} regeneration, which
+     * a nested element would not.
      *
      * <p>
      * Without this the {@code <model>} element carried NO attributes at all, so everything the
@@ -6567,8 +6725,8 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     // authored before that keeps round-tripping as an object rather than a JSON string.
     private static final Set<String> STRUCTURED_ATTRIBUTES = Set.of("rollupGuards", "rollupGuard", "checks", "labelParts", "aggregateKeys",
             "groupingKeys", "relatedEntities", "scopedCalendars", "agreeGuards", "lifecycleStatusNameList", "duplicateReset",
-            "duplicateDefaults", "lookupColumns", "languages", "widgets", "customActionLabels", "generateRefusals", "processTaskLabels",
-            "mailTexts", "singleFlags", "reports", "collectionColumns", "roundToLoads", "resolveCopies", "share");
+            "duplicateDefaults", "lookupColumns", "languages", "widgets", "customActionLabels", "customActionTexts", "generateRefusals",
+            "processTaskLabels", "mailTexts", "singleFlags", "reports", "collectionColumns", "roundToLoads", "resolveCopies", "share");
 
     /**
      * Compact, non-HTML-escaping JSON for the structured {@code .edm} attributes. Compact so the value

@@ -23,6 +23,7 @@ import java.util.Optional;
 import org.apache.commons.io.IOUtils;
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.api.security.UserFacade;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.bpm.flowable.config.BpmProviderFlowable;
 import org.eclipse.dirigible.components.engine.bpm.flowable.dto.ActivityStatusData;
 import org.eclipse.dirigible.components.engine.bpm.flowable.dto.ProcessDefinitionData;
@@ -54,9 +55,7 @@ import org.flowable.variable.api.persistence.entity.VariableInstance;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.web.server.ResponseStatusException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 // Jackson 2 ON PURPOSE (#7790): Flowable's BpmnJsonConverter takes and returns
 // com.fasterxml.jackson.databind nodes, so the model this class exchanges with it must be 2.x. The
@@ -553,7 +552,7 @@ public class BpmService {
     }
 
     public void claimTask(String taskId, String userId) {
-        refuseSeparated(taskId);
+        refuseSeparated(taskId, Optional.empty());
         bpmProviderFlowable.getTaskService()
                            .claimTask(taskId, userId);
     }
@@ -625,7 +624,8 @@ public class BpmService {
      * @param variables the completion's variables, as the caller sent them
      */
     public void completeTask(String taskId, Map<String, Object> variables) {
-        refuseSeparated(taskId);
+        Object action = variables == null ? null : variables.get(ACTION_VARIABLE);
+        refuseSeparated(taskId, Optional.of(action == null ? "" : action.toString()));
         refuseUnclaimed(taskId);
         Map<String, Object> writable = writableVariables(taskId, variables);
         String key = bpmProviderFlowable.getTaskDefinitionKey(taskId);
@@ -643,18 +643,55 @@ public class BpmService {
 
     /** A 409 when the task completes only claimed and nobody has claimed it (issue #8461). */
     private void refuseUnclaimed(String taskId) {
-        String refusal = bpmProviderFlowable.getUnclaimedRefusal(taskId);
-        if (refusal != null) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, refusal);
+        if (bpmProviderFlowable.isUnclaimedButClaimRequired(taskId)) {
+            throw Refusal.conflict("application-core:refusals.bpm.claimRequired",
+                    "Claim this task before completing it: its record is held for the decision only while the task is claimed.");
         }
     }
 
-    /** A 403 carrying the task's own message when the current user may not act on it (issue #8111). */
-    private void refuseSeparated(String taskId) {
-        String refusal = bpmProviderFlowable.getSeparationRefusal(taskId, UserFacade.getName());
-        if (refusal != null) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, refusal);
+    /**
+     * A 409 when the current user may not act on the task (issue #8111): the user has the role, but the
+     * rule keeps them off this instance, so it is a refused move, not a missing role (#8734).
+     *
+     * @param taskId the task
+     * @param completion the action a completion names (empty text for none), or empty for a claim
+     */
+    private void refuseSeparated(String taskId, Optional<String> completion) {
+        Optional<BpmProviderFlowable.Separation> separation = bpmProviderFlowable.getSeparation(taskId, UserFacade.getName());
+        if (separation.isPresent()) {
+            throw separationRefusal(separation.get(), completion);
         }
+    }
+
+    /**
+     * The separation refusal, naming what the user tried - taking the task, or the action they chose -
+     * and the document, each in the user's language; a task generated before #8734 names neither, and
+     * is refused with the sentence it was generated with.
+     *
+     * @param separation what the refusal can name
+     * @param completion the action a completion names (empty text for none), or empty for a claim
+     * @return the refusal
+     */
+    static Refusal separationRefusal(BpmProviderFlowable.Separation separation, Optional<String> completion) {
+        Optional<Refusal.Label> document = separation.document();
+        Refusal.Label actionLabel = completion.map(separation.actions()::get)
+                                              .orElse(null);
+        if (document.isPresent() && completion.isEmpty()) {
+            return Refusal.conflict("application-core:refusals.bpm.separation.claim",
+                    "You cannot take this task: it is about your own {document, lowercase}.", "document", document.get());
+        }
+        if (document.isPresent() && actionLabel != null) {
+            return Refusal.conflict("application-core:refusals.bpm.separation.action",
+                    "You cannot {action, lowercase} your own {document, lowercase}.", "action", actionLabel, "document", document.get());
+        }
+        if (separation.authoredMessage()
+                      .isPresent()) {
+            return Refusal.conflict("application-core:refusals.bpm.separation.authored", "{message}", "message",
+                    separation.authoredMessage()
+                              .get());
+        }
+        return Refusal.conflict("application-core:refusals.bpm.separation.generic",
+                "You cannot take or complete this task: it is kept apart from a step you completed.");
     }
 
     private Map<String, Object> writableVariables(String taskId, Map<String, Object> variables) {

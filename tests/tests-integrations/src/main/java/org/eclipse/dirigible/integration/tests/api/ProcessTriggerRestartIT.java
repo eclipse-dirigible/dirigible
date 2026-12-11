@@ -173,6 +173,28 @@ class ProcessTriggerRestartIT extends IntegrationTest {
                 ASSERTION_TIMEOUT_SECONDS);
         assertEquals(third, processIdOf(id), "a refused restart leaves the stamp alone");
 
+        // A restart whose start fails is a fault, and the operator sees why in Monitoring (#9125): the
+        // completed instance is gone from the history, so it is restarted, but its definition is
+        // suspended, so it does not start.
+        String definitionId = processEngine.getHistoryService()
+                                           .createHistoricProcessInstanceQuery()
+                                           .processInstanceId(third)
+                                           .singleResult()
+                                           .getProcessDefinitionId();
+        processEngine.getHistoryService()
+                     .deleteHistoricProcessInstance(third);
+        processEngine.getRepositoryService()
+                     .suspendProcessDefinitionById(definitionId);
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .post(RESTART_URL + "?process=" + PROCESS + "&id=" + id)
+                                                 .then()
+                                                 .statusCode(500)
+                                                 .body("message", equalTo("Starting the " + PROCESS + " process for Ticket [" + id
+                                                         + "] failed - see the log")),
+                ASSERTION_TIMEOUT_SECONDS);
+        processEngine.getRepositoryService()
+                     .activateProcessDefinitionById(definitionId);
+
         // The two misses an operator can make.
         restAssuredExecutor.execute(() -> given().when()
                                                  .post(RESTART_URL + "?process=NoSuchFlow&id=" + id)

@@ -445,6 +445,23 @@ document.addEventListener('alpine:init', () => {
 #end
 #end
 #end
+#foreach($property in $properties)
+#if($property.followsDate && $property.widgetType == "DATE" && (!$property.followsDaysRelation || $property.followsDaysControllerUrl))
+      // Follows (#9210): ${property.name} = ${property.follows} while the field is empty or still holds
+      // the date this page computed. The watchers come after the record, the defaults and the URL
+      // prefills are in the form, so only a change the user makes moves the date; the first pass
+      // decides whether the date already in the form is the computed one or the user's own.
+      this.follows${property.name} = { on: true, value: null, pass: 0 };
+      this.${dollar}watch('form.${property.name}', (v) => {
+        const follows = this.follows${property.name};
+        if (v == null || v === '') follows.on = true;
+        else if (v !== follows.value) follows.on = false;
+      });
+      this.${dollar}watch('form.${property.followsDate}', () => this.applyFollows${property.name}(false));
+      this.${dollar}watch('form.#if($property.followsDaysRelation)${property.followsDaysRelation}#{else}${property.followsDaysProperty}#end', () => this.applyFollows${property.name}(false));
+      await this.applyFollows${property.name}(true);
+#end
+#end
 #if($hasCalculated)
       // Live calculated-field preview: recompute on every form change (guarded assignment, so the
       // recompute itself does not re-trigger the deep watch in a loop).
@@ -888,6 +905,49 @@ document.addEventListener('alpine:init', () => {
       } catch (e) {
         console.error('[${name}FormPage] dependsOn refresh failed for ${property.name}', e);
       }
+    },
+#end
+#end
+#foreach($property in $properties)
+#if($property.followsDate && $property.widgetType == "DATE" && (!$property.followsDaysRelation || $property.followsDaysControllerUrl))
+
+    // Follows (#9210): the date ${property.follows} gives for what the form holds now, in the date
+    // input's shape - or null while an input is missing, which leaves ${property.name} as it is.
+    async followed${property.name}() {
+      const date = this.form.${property.followsDate};
+      if (date == null || date === '') return null;
+#if($property.followsDaysRelation)
+      const picked = this.form.${property.followsDaysRelation};
+      if (picked == null || picked === '') return null;
+      const rec = await App.services.api.get('${property.followsDaysControllerUrl}/' + encodeURIComponent(picked), { baseUrl: '' });
+      const days = rec == null ? null : rec.${property.followsDaysProperty};
+#else
+      const days = this.form.${property.followsDaysProperty};
+#end
+      if (days == null || days === '' || !Number.isInteger(Number(days))) return null;
+      const parts = String(date).slice(0, 10).split('-').map(Number);
+      const next = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + Number(days)));
+      return isNaN(next.getTime()) ? null : next.toISOString().slice(0, 10);
+    },
+
+    // Recomputes ${property.name} after an input changed. A date the user set stays (the field's own
+    // watcher switched the following off); the first pass, over the form as it was loaded, takes a
+    // date equal to the computed one for a followed date. Only the latest pass writes: an earlier
+    // one still waiting for its record must not put an outdated date over a newer one.
+    async applyFollows${property.name}(first) {
+      const follows = this.follows${property.name};
+      const pass = ++follows.pass;
+      let next = null;
+      try {
+        next = await this.followed${property.name}();
+      } catch (e) {
+        console.error('[${name}FormPage] follows refresh failed for ${property.name}', e);
+      }
+      if (next == null || pass !== follows.pass) return;
+      const current = this.form.${property.name};
+      if (first) follows.on = current == null || current === '' || current === next;
+      follows.value = next;
+      if (follows.on && !this.isPreview && current !== next) this.form.${property.name} = next;
     },
 #end
 #end

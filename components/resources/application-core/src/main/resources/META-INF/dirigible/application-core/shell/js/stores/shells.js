@@ -28,6 +28,7 @@ document.addEventListener('alpine:init', () => {
     partnerShell: 'handshake',
     adminShell: 'shield',
     monitoringShell: 'activity',
+    databaseShell: 'database',
     builderShell: 'sparkles',
     shellIde: 'code',
   };
@@ -73,6 +74,27 @@ document.addEventListener('alpine:init', () => {
 
     iconFor(shell) {
       return shell.icon || ICONS[shell.id] || 'box';
+    },
+
+    /**
+     * A shell's name in the user's language, keyed by its id; the `shell.json` label is the fallback,
+     * so a shell registered without a catalog key still shows its own text.
+     *
+     * @param {object} shell the listed shell
+     * @return {string} the name to show
+     */
+    labelFor(shell) {
+      return T('application-core:shell.shells.' + shell.id + '.label', shell.label);
+    },
+
+    /**
+     * A shell's one-line description in the user's language, keyed by its id like {@link labelFor}.
+     *
+     * @param {object} shell the listed shell
+     * @return {string} the description to show, empty when the shell declares none
+     */
+    descriptionFor(shell) {
+      return T('application-core:shell.shells.' + shell.id + '.description', shell.description || '');
     },
 
     /** Leave for another shell. A full navigation, not a route change - these are separate pages. */

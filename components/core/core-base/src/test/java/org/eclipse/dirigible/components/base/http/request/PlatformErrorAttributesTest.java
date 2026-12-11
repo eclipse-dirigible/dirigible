@@ -75,6 +75,28 @@ class PlatformErrorAttributesTest {
         assertFalse(attributes("/services/data/tenant-export/42/archive", 500, new IllegalStateException(SECRET)).containsKey("message"));
     }
 
+    /** The Monitoring shell is a staff shell: its operator troubleshoots from the message (#9125). */
+    @Test
+    void an_unhandled_failure_of_a_monitoring_request_keeps_its_message() {
+        assertEquals(SECRET, attributes("/services/jobs", 500, new IllegalStateException(SECRET)).get("message"));
+        assertEquals(SECRET, attributes("/services/jobs/trigger/p/a.job", 500, new IllegalStateException(SECRET)).get("message"));
+        assertEquals(SECRET, attributes("/services/bpm/bpm-processes/instance", 500, new IllegalStateException(SECRET)).get("message"));
+        assertEquals(SECRET, attributes("/services/issues/operator/7/decision", 500, new IllegalStateException(SECRET)).get("message"));
+    }
+
+    /**
+     * The process tasks and the Inbox are any signed-in user's, a reporter's issues the reporter's.
+     */
+    @Test
+    void an_unhandled_failure_of_a_task_or_of_a_reporters_issue_has_no_message() {
+        assertFalse(attributes("/services/bpm/bpm-processes/tasks", 500, new IllegalStateException(SECRET)).containsKey("message"));
+        assertFalse(attributes("/services/bpm/bpm-processes/tasks/42", 500, new IllegalStateException(SECRET)).containsKey("message"));
+        assertFalse(attributes("/services/inbox/tasks/42", 500, new IllegalStateException(SECRET)).containsKey("message"));
+        assertFalse(attributes("/services/issues/7/messages", 500, new IllegalStateException(SECRET)).containsKey("message"));
+        assertFalse(attributes("/services/issues/operatorX", 500, new IllegalStateException(SECRET)).containsKey("message"));
+        assertFalse(attributes("/services/jobsX", 500, new IllegalStateException(SECRET)).containsKey("message"));
+    }
+
     /**
      * A ResponseStatusException reaches the error page as Spring's resolver sends it: a reason, no
      * exception.

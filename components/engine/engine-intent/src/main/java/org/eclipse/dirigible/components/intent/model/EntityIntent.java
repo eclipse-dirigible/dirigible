@@ -114,6 +114,11 @@ public class EntityIntent {
      */
     private DuplicateIntent duplicable;
     /**
+     * Copies the lines of a picked source document on a plain create (issue #9194) - see
+     * {@link CreateItemsIntent}. Absent (the default): a create writes the header alone.
+     */
+    private CreateItemsIntent createItems;
+    /**
      * Optional explicit ordering of the generated UI controls (form inputs, list columns, detail rows)
      * by property name - fields and to-one relations interleaved, in the given order. Names match the
      * authored field / relation names (case-insensitive). Any property not listed keeps its default
@@ -268,6 +273,13 @@ public class EntityIntent {
      * inherit the mapping through the resolved model.
      */
     private String identity;
+
+    /**
+     * On the entity that declares {@code identity:}, the record made and kept for each member of the
+     * tenant (#9180): which platform signals make it, what it is made with, what a member's removal and
+     * erasure write on it. Null when the entity keeps no record per member.
+     */
+    private MembersIntent members;
 
     /**
      * A display-label expression - literals plus {@code &#123;field&#125;} /
@@ -818,12 +830,28 @@ public class EntityIntent {
         this.duplicable = duplicable;
     }
 
+    public CreateItemsIntent getCreateItems() {
+        return createItems;
+    }
+
+    public void setCreateItems(CreateItemsIntent createItems) {
+        this.createItems = createItems;
+    }
+
     public String getIdentity() {
         return identity;
     }
 
     public void setIdentity(String identity) {
         this.identity = identity;
+    }
+
+    public MembersIntent getMembers() {
+        return members;
+    }
+
+    public void setMembers(MembersIntent members) {
+        this.members = members;
     }
 
     public String getLabel() {

@@ -12,13 +12,10 @@ package org.eclipse.dirigible.components.listeners.service;
 import java.util.Optional;
 
 import org.eclipse.dirigible.components.base.context.OriginatingUser;
-import org.eclipse.dirigible.components.base.context.ThreadLanguage;
-import org.eclipse.dirigible.components.base.http.access.UserRequestVerifier;
-import org.eclipse.dirigible.components.base.i18n.RequestLanguage;
+import org.eclipse.dirigible.components.base.i18n.EffectiveLanguage;
 
 import jakarta.jms.JMSException;
 import jakarta.jms.Message;
-import jakarta.servlet.http.HttpServletRequest;
 
 /**
  * Carries the {@link OriginatingUser} from the thread that sends a message to the thread that
@@ -53,14 +50,12 @@ public final class OriginatingUserProperty {
     }
 
     /**
-     * The language of the write that sends the message, read the way the event outbox reads it: the
-     * thread-bound {@link ThreadLanguage} (a handler re-sending keeps the originating one), else the
-     * request's {@code Accept-Language} - nothing binds that one to the thread since the request filter
-     * clears it (#9043, #9160) - else none (a job, a seed).
+     * The language of the write that sends the message, read the way the event outbox reads it
+     * ({@link EffectiveLanguage#find()}): a handler re-sending keeps the originating one, a request its
+     * own, a job or a seed none.
      */
     private static Optional<String> sendingLanguage() {
-        HttpServletRequest request = UserRequestVerifier.getRequest();
-        return request == null ? ThreadLanguage.get() : RequestLanguage.of(request);
+        return EffectiveLanguage.find();
     }
 
     private static void stamp(Message message, String property, Optional<String> value) throws JMSException {

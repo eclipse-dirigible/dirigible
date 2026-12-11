@@ -24,6 +24,7 @@ public class FormIntent {
     private List<String> fields = new ArrayList<>();
     private List<String> editable = new ArrayList<>();
     private List<String> actions = new ArrayList<>();
+    private List<FormActionIntent> actionOptions = new ArrayList<>();
     private FormItemsIntent items;
 
     public String getName() {
@@ -78,6 +79,34 @@ public class FormIntent {
 
     public void setActions(List<String> actions) {
         this.actions = actions == null ? new ArrayList<>() : actions;
+    }
+
+    /**
+     * What the object form of an {@link #actions} entry declared about its button (#9196) - one entry
+     * per action written as {@code { name, label, help, when, primary }}, none for an action written as
+     * a bare name. Filled by the parser, never authored under this key.
+     */
+    public List<FormActionIntent> getActionOptions() {
+        return actionOptions;
+    }
+
+    public void setActionOptions(List<FormActionIntent> actionOptions) {
+        this.actionOptions = actionOptions == null ? new ArrayList<>() : actionOptions;
+    }
+
+    /**
+     * The declared options of one action.
+     *
+     * @param action the action's name
+     * @return its options, or {@code null} when it was written as a bare name
+     */
+    public FormActionIntent actionOption(String action) {
+        for (FormActionIntent option : actionOptions) {
+            if (action != null && action.equals(option.getName())) {
+                return option;
+            }
+        }
+        return null;
     }
 
     /**

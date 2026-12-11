@@ -47,6 +47,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -56,6 +57,7 @@ import io.restassured.path.json.JsonPath;
 import io.restassured.response.Response;
 
 
+import org.awaitility.Awaitility;
 import org.eclipse.dirigible.components.api.messaging.MessagingFacade;
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
@@ -622,6 +624,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                   # normalized value's check digits, not only its shape.
                   - { name: phone, type: string, length: 20, normalize: [strip: " -()"], pattern: '^\\+[1-9][0-9]{6,14}$' }
                   - { name: iban, type: string, length: 34, normalize: [upper, strip: " ", trim], format: iban }
+                  # #9249 format: url - an absolute http(s) address, refused otherwise, shown as a link.
+                  - { name: website, type: string, length: 500, format: url }
 
               # period is a month field: YYYY-MM string storage, month-picker widget on EVERY
               # writable surface (power + my), a |format label token rendering "2026 July", and
@@ -675,6 +679,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                   - { name: billable, type: boolean, defaultValue: true }
                   # #8302: the personal controller checks an IBAN's check digits as the power one does.
                   - { name: payoutIban, type: string, length: 34, format: iban }
+                  # #9249: the personal pages show a URL field as a link too.
+                  - { name: receiptUrl, type: string, length: 500, format: url }
                 relations:
                   - { name: Person, kind: manyToOne, to: Person, required: true, personal: true }
                   # a plain dropdown relation: the personal LIST must resolve it to a label (the
@@ -948,6 +954,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                   - { name: priority, type: integer, defaultValue: 3 }
                   # #8302: the partner controller checks an IBAN's check digits too.
                   - { name: refundIban, type: string, length: 34, format: iban }
+                  # #9249: the partner pages show a URL field as a link too.
+                  - { name: trackingUrl, type: string, length: 500, format: url }
                 relations:
                   - { name: Person, kind: manyToOne, to: Person, required: true, partner: true }
                   # #7496: the partner form builds its options apart from the others, so it carries a rule too.
@@ -2800,6 +2808,9 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                           .post(GENERATE_URL)
                                                           .then()
                                                           .statusCode(200)
+                                                          // Every attribute the model sets is read by a template or claimed by a stage
+                                                          // (#9123).
+                                                          .body("warnings", not(hasItem(containsString("no generation stage claims it"))))
                                                           .extract()
                                                           .jsonPath()
                                                           .getList("codeGenerations")));
@@ -3311,7 +3322,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         }
         int real = createRecord(registrants, "{\"VatNumber\":\" BG123456789 \"}");
         assertEquals("BG123456789", readRecord(registrants, real).get("VatNumber"));
-        assertConflict(registrants, null, "{\"VatNumber\":\"BG123456789\"}", "A Registrant with this 'VatNumber' already exists");
+        // The installation's default language reads the field by its label (#9162), as a person does.
+        assertConflict(registrants, null, "{\"VatNumber\":\"BG123456789\"}", "A Registrant with this 'Vat Number' already exists");
         restAssuredExecutor.execute(() -> given().contentType("application/json")
                                                  .body("{\"VatNumber\":\"not a vat\"}")
                                                  .when()
@@ -3983,6 +3995,15 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 "a field pattern must emit the server-side regex check in the REST controller");
         String personForm = contentOf("gen/emission/views/Person/Person-form.html");
         assertTrue(personForm.contains("pattern=\""), "a field pattern must reach the form input as an HTML pattern attribute");
+        // #9249 format: url - a type="url" input while editing, and in preview a link that opens in a
+        // new tab, built only from a value that is an http(s) address.
+        assertTrue(personForm.contains("type=\"url\" id=\"f_Website\""), "a URL field must be edited in a type=\"url\" input");
+        assertTrue(personForm.contains(":href=\"linkHref(loadedRecord?.Website)\" target=\"_blank\" rel=\"noopener noreferrer\""),
+                "a URL field must show as a link that opens in a new tab in preview");
+        String personListView = contentOf("gen/emission/views/Person/Person-manage-list.html");
+        assertTrue(personListView.contains(":href=\"linkHref(row.Website)\" target=\"_blank\" rel=\"noopener noreferrer\""),
+                "a URL column must show as a link in the list");
+        assertTrue(personListView.contains(":href=\"linkHref(selected?.Website)\""), "a URL field must show as a link in the record sheet");
         // On a document item the dialog is metadata-driven, so the regex travels as a JS literal in
         // the detail register (backslash-safe) rather than as markup.
         // #7726 normalize: the repository brings the value to its stored form on every write, the
@@ -4311,7 +4332,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         String claimsByUnitRepository = contentOf("gen/claimsbyunit/data/reports/ClaimsByUnitRepository.java");
         assertTrue(claimsByUnitRepository.contains("parameter(\"language\", \"VARCHAR\", language())"),
                 "the report repository must bind the language parameter its query uses");
-        assertTrue(claimsByUnitRepository.contains("User.getLanguage()"),
+        assertTrue(claimsByUnitRepository.contains("User.findLanguage()"),
                 "the report's language must come from the caller's Accept-Language, like every entity read");
         // Authored parameters: declared on the .report with the value they bind when the request
         // carries none, bound by the repository, and exposed as query parameters by the controller.
@@ -4831,6 +4852,18 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertEquals("posts [[{\"propertyName\":\"WithinAllowance\",\"operator\":\"EQ\",\"value\":true}]] lists 0 | Yes",
                 pageUrlFilters(bookingListPage, "BookingManageListPage", "#/Booking?WithinAllowance=true", statusRows),
                 "a boolean must filter EQ by its real true/false");
+        // #9080: a windowed report's row also names its window, as the date column's range - each
+        // bound a whole day, either alone; anything that is no day is ignored.
+        assertEquals(
+                "posts [[{\"propertyName\":\"Date\",\"operator\":\"GTE\",\"value\":\"2025-10-01\"},"
+                        + "{\"propertyName\":\"Date\",\"operator\":\"LT\",\"value\":\"2025-11-01\"}]] lists 0 | 2025-10-01 - 2025-10-31",
+                pageUrlFilters(entrySortPage, "EntryManageListPage", "#/Entry?Date.from=2025-10-01&Date.to=2025-10-31", statusRows),
+                "a date window must filter the whole days from its first to its last, and show as one chip");
+        assertEquals("posts [[{\"propertyName\":\"Date\",\"operator\":\"GTE\",\"value\":\"2025-10-01\"}]] lists 0 | From 2025-10-01",
+                pageUrlFilters(entrySortPage, "EntryManageListPage", "#/Entry?Date.from=2025-10-01&Date.to=soon", statusRows),
+                "a bound that is no day must be ignored, the other kept");
+        assertEquals("posts [] lists 1 | ", pageUrlFilters(entrySortPage, "EntryManageListPage", "#/Entry?Date=2025-10-01", statusRows),
+                "a date column without a bound must be ignored");
         assertFalse(campaignListView.contains("detailPanel("), "the record sheet shows the master's fields only, not its collections");
         assertTrue(contentOf("gen/emission/views/Campaign/Campaign-form.html").contains("detailPanel({...d"),
                 "a master's detail collections must render on the form its Preview / Edit open");
@@ -5308,8 +5341,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         String stepNotification = contentOf("gen/events/emission/RfqReviewPendingNotification.java");
         assertTrue(
                 stepNotification.contains("htmlPart.put(\"contentType\", \"text/html\");")
-                        && stepNotification.contains("\"<p>RFQ <b>{title}</b> awaits a reviewer.</p>\", \"title\","
-                                + " org.eclipse.dirigible.sdk.mail.Html.escape(entity.Title)"),
+                        && stepNotification.contains("org.eclipse.dirigible.sdk.mail.MailTexts.html(language, ")
+                        && stepNotification.contains("\"<p>RFQ <b>{title}</b> awaits a reviewer.</p>\", \"title\", entity.Title"),
                 "a notification's html alternative must be emitted as an escaped text/html part (#7488): " + stepNotification);
         assertTrue(stepNotification.contains("-step-RfqFlow-review-reached"),
                 "a step-bound notification must bind to the topic its emitter publishes to");
@@ -5452,6 +5485,12 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // sensitive/owner columns are already absent from its column set, so they never export.
         assertTrue(myList.contains("exportRowsCsv(this.items"), "the personal list must export the own rows as CSV");
         String myListView = contentOf("gen/emission/views/my/Claim-list.html");
+        // #9249: the personal list and record page show a URL field as a link.
+        assertTrue(myList.contains("name: 'ReceiptUrl'") && myList.contains("link: true"), "a personal URL column must be flagged a link");
+        assertTrue(myListView.contains("col.link &amp;&amp; linkHref(row[col.name])"),
+                "the personal list must render a link column as a link");
+        assertTrue(contentOf("gen/emission/views/my/Claim-form.html").contains(":href=\"linkHref(record.ReceiptUrl)\""),
+                "the personal record page must show a URL field as a link");
         assertTrue(myListView.contains("defaults.export") && myListView.contains("printList()"),
                 "the personal list toolbar must carry the Export and Print actions");
         String myForm = contentOf("gen/emission/views/my/Claim-form.html");
@@ -5540,6 +5579,13 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertTrue(spaIndex.contains("/partner/PartnerTicket"), "the SPA must route the partner pages");
         assertTrue(partnerList.contains("exportRowsCsv(this.items"), "the partner list must export the own rows as CSV");
         String partnerListView = contentOf("gen/emission/views/partner/PartnerTicket-list.html");
+        // #9249: the partner list and record page show a URL field as a link.
+        assertTrue(partnerList.contains("name: 'TrackingUrl'") && partnerList.contains("link: true"),
+                "a partner URL column must be flagged a link");
+        assertTrue(partnerListView.contains("col.link &amp;&amp; linkHref(row[col.name])"),
+                "the partner list must render a link column as a link");
+        assertTrue(contentOf("gen/emission/views/partner/PartnerTicket-form.html").contains(":href=\"linkHref(record.TrackingUrl)\""),
+                "the partner record page must show a URL field as a link");
         assertTrue(partnerListView.contains("defaults.export") && partnerListView.contains("printList()"),
                 "the partner list must carry the Export and Print actions");
         // #7390: the partner list takes the personal list's shape - one action row led by the page's
@@ -5649,7 +5695,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertTrue(dunning.contains("return \"0 0 5 1 * ?\";"), "the Quartz form of the declared cron (#8235): " + dunning);
         assertTrue(
                 dunning.contains("htmlPart.put(\"contentType\", \"text/html\");")
-                        && dunning.contains("org.eclipse.dirigible.sdk.mail.Html.escape((Person == null ? null : Person.Name))"),
+                        && dunning.contains("org.eclipse.dirigible.sdk.mail.MailTexts.html(language, ")
+                        && dunning.contains("(Person == null ? null : Person.Name)"),
                 "a schedule's html alternative must be emitted with its relation value escaped (#7488): " + dunning);
         int dunningTry = dunning.indexOf("try {", dunning.indexOf("for (BillEntity entity : rows) {"));
         int dunningLoad = dunning.indexOf("PersonRepository().findById(entity.Person)");
@@ -5738,7 +5785,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertTrue(claimPowerForm.contains("x-h-checkbox"), "a boolean must render a checkbox on the power form");
         String claimPersonalForm = contentOf("gen/emission/views/my/Claim-form.html");
         assertTrue(claimPersonalForm.contains("x-h-checkbox"), "a boolean must render a checkbox on the personal form, not a text input");
-        assertFalse(claimPersonalForm.contains("<input x-h-input type=\"text\" x-model=\"form.Urgent\""),
+        assertFalse(claimPersonalForm.contains("x-h-input type=\"text\" x-model=\"form.Urgent\""),
                 "the boolean must not fall through to the personal form's text-input branch");
         for (String form : new String[] {claimPowerForm, claimPersonalForm}) {
             assertTrue(form.matches("(?s).*<div class=\"hbox items-center gap-3\">\\s*<span x-h-checkbox>.*"),
@@ -6042,6 +6089,17 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                    .toList();
         assertTrue(rawMessagePages.isEmpty(),
                 "every generated page must route a failure through apiErrors, never print e.message: " + rawMessagePages);
+        // #9182: the browser's own autofill list (the names and VAT numbers typed into earlier
+        // records) has no place under a business field, so every input a person types into is
+        // emitted with autocomplete="off" - on every generated page, not only the forms.
+        List<String> autofillInputs = emittedPages.stream()
+                                                  .filter(page -> page.endsWith(".html"))
+                                                  .flatMap(page -> HarmoniaAutofillIT.inputsOpenToAutofill(page, contentOf(page))
+                                                                                     .stream())
+                                                  .toList();
+        assertTrue(autofillInputs.isEmpty(), "every generated text input must carry autocomplete=\"off\" (#9182): " + autofillInputs);
+        assertTrue(contentOf("gen/emission/views/Claim/Claim-form.html").contains("<input autocomplete=\"off\" x-h-input type=\"text\""),
+                "the power form's text inputs must be emitted with the browser's autofill off (#9182)");
         assertTrue(myList.contains(".messages.error.loadList', 'Could not load the list.')"),
                 "a failed personal list load must show the refusal text or the neutral fallback, never e.message (#7263)");
         assertTrue(partnerList.contains(".messages.error.loadList', 'Could not load the list.')"),
@@ -6139,7 +6197,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // deep link included - while the authored markup stays literal.
         assertTrue(
                 sendBill.contains("htmlPart.put(\"contentType\", \"text/html\");")
-                        && sendBill.contains("\"recordUrl\", org.eclipse.dirigible.sdk.mail.Html.escape(recordUrl)"),
+                        && sendBill.contains("org.eclipse.dirigible.sdk.mail.MailTexts.html(language, ")
+                        && sendBill.contains("\"recordUrl\", recordUrl"),
                 "a transition's html alternative must be emitted as an escaped text/html part: " + sendBill);
         assertTrue(sendBill.contains("\"type\", \"attachment\"") && sendBill.contains("application/pdf"),
                 "attach: print must emit a PDF attachment part");
@@ -6216,9 +6275,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // and no custom/ stub may be scaffolded for it.
         String billSend = contentOf("gen/events/emission/BillFlowMailBillSend.java");
         assertTrue(billSend.contains("implements JavaDelegate"), "a sending step must emit a JavaDelegate");
-        assertTrue(
-                billSend.contains("htmlPart.put(\"contentType\", \"text/html\");")
-                        && billSend.contains("org.eclipse.dirigible.sdk.mail.Html.escape(entity.Amount)"),
+        assertTrue(billSend.contains("htmlPart.put(\"contentType\", \"text/html\");")
+                && billSend.contains("org.eclipse.dirigible.sdk.mail.MailTexts.html(language, ") && billSend.contains("entity.Amount"),
                 "a sending step's html alternative must be emitted as an escaped text/html part (#7488): " + billSend);
         assertTrue(billSend.contains("new BillRepository().findById("),
                 "the sender must re-load the trigger record through its generated repository");
@@ -6270,7 +6328,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // recipient list, so the recipient still resolves against the ROW while the attachment is the
         // ANCHOR record's, rendered ONCE outside the loop and handed to every message.
         String shareBill = contentOf("gen/events/emission/BillFlowShareBillSend.java");
-        assertTrue(shareBill.contains("org.eclipse.dirigible.sdk.mail.Html.escape(source.Note)"),
+        assertTrue(shareBill.contains("org.eclipse.dirigible.sdk.mail.MailTexts.html(language, ") && shareBill.contains("source.Note"),
                 "a fan-out's html alternative must read the anchor through the record scope, escaped (#7488): " + shareBill);
         assertTrue(shareBill.contains("Map document = rows.isEmpty() ? null : renderDocument(source, language);"),
                 "a recordPrint fan-out must render the document once, before the loop - and not at all with no recipients");
@@ -6291,9 +6349,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // #8787: every row's subject is the catalog's, resolved in the document's language, with the
         // anchor's field passed as the parameter its {record.<field>} placeholder names.
         assertTrue(
-                shareBill.contains(
-                        "CheckMessages.messageIn(language, \"emission-test:emission-model.mail.steps.BillFlow.shareBill.subject\","
-                                + " \"Bill {record.note}\", \"record.note\", source.Note)"),
+                shareBill.contains("MailTexts.text(language, \"emission-test:emission-model.mail.steps.BillFlow.shareBill.subject\","
+                        + " \"Bill {record.note}\", \"record.note\", source.Note)"),
                 "a {record.<field>} placeholder must read the anchor record, not the row: " + shareBill);
         // The deep link follows the SAME scoping rule as every other bare path: it links the ROW the
         // message is about, not the anchor whose document rides along.
@@ -7002,8 +7059,9 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .body("[7].Amount", equalTo(1080.0F)));
 
         // aging, end to end (#7888): Vault holds 100 debit (2026-01-10) against 40 credit (2026-01-11).
-        // As of today both are long past 90 days; as of 2026-01-10 the debit is due that very day (0
-        // days past due) and the credit is not yet due - and either way the buckets add up to 60.
+        // As of today both are long past 90 days; as of 2026-01-10 the debit is due that very day - not
+        // late yet (#9108) - and the credit is not yet due; as of 2026-01-11 the debit is one day past due,
+        // the first day of Overdue 1-30, and the credit falls due. Either way the buckets add up to 60.
         restAssuredExecutor.execute(() -> given().when()
                                                  .get("/services/java/" + PROJECT + "/gen/entryaging/api/reports/EntryAgingController")
                                                  .then()
@@ -7016,9 +7074,17 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .get("/services/java/" + PROJECT + "/gen/entryaging/api/reports/EntryAgingController")
                                                  .then()
                                                  .statusCode(200)
-                                                 .body("find { it.'Account Name' == 'Vault' }.'Overdue 0-30'", equalTo(100.0F))
-                                                 .body("find { it.'Account Name' == 'Vault' }.'Not Yet Due'", equalTo(-40.0F))
+                                                 .body("find { it.'Account Name' == 'Vault' }.'Overdue 1-30'", numberOf("0"))
+                                                 .body("find { it.'Account Name' == 'Vault' }.'Not Yet Due'", equalTo(60.0F))
                                                  .body("find { it.'Account Name' == 'Vault' }.'Overdue 90+'", numberOf("0"))
+                                                 .body("find { it.'Account Name' == 'Vault' }.'Open Amount'", equalTo(60.0F)));
+        restAssuredExecutor.execute(() -> given().queryParam("asOf", "2026-01-11")
+                                                 .when()
+                                                 .get("/services/java/" + PROJECT + "/gen/entryaging/api/reports/EntryAgingController")
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("find { it.'Account Name' == 'Vault' }.'Overdue 1-30'", equalTo(100.0F))
+                                                 .body("find { it.'Account Name' == 'Vault' }.'Not Yet Due'", equalTo(-40.0F))
                                                  .body("find { it.'Account Name' == 'Vault' }.'Open Amount'", equalTo(60.0F)));
 
         // union, end to end (#7946): the debit and the negated credit, read as two members of one
@@ -7035,9 +7101,17 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .get(entryAgingUnion)
                                                  .then()
                                                  .statusCode(200)
-                                                 .body("find { it.'Counterparty' == 'Vault' }.'Overdue 0-30'", equalTo(100.0F))
-                                                 .body("find { it.'Counterparty' == 'Vault' }.'Not Yet Due'", numberOf("0"))
+                                                 .body("find { it.'Counterparty' == 'Vault' }.'Overdue 1-30'", numberOf("0"))
+                                                 .body("find { it.'Counterparty' == 'Vault' }.'Not Yet Due'", equalTo(100.0F))
                                                  .body("find { it.'Counterparty' == 'Vault' }.'Open Amount'", equalTo(100.0F)));
+        restAssuredExecutor.execute(() -> given().queryParam("asOf", "2026-01-11")
+                                                 .when()
+                                                 .get(entryAgingUnion)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("find { it.'Counterparty' == 'Vault' }.'Overdue 1-30'", equalTo(100.0F))
+                                                 .body("find { it.'Counterparty' == 'Vault' }.'Not Yet Due'", equalTo(-40.0F))
+                                                 .body("find { it.'Counterparty' == 'Vault' }.'Open Amount'", equalTo(60.0F)));
 
         // orderBy + relative moments, end to end (#8435). The debit turnover per account is 1050 (5030),
         // 400 (5010), 200 (2040) and 120 (4010): the report answers it largest first. The per-column
@@ -7443,6 +7517,26 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .then()
                                                  .statusCode(200)
                                                  .body("Iban", equalTo("BG80BNBG96611020345678")));
+        // #9249 format: url - a value that is no absolute http(s) address is refused on write, naming
+        // the field, with the sentence that says what is expected; an address is stored as sent.
+        for (String notAnAddress : List.of("github.com/eclipse-dirigible", "javascript:alert(1)")) {
+            restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                     .body("{\"Name\":\"Linked\",\"Email\":\"p6@example.com\",\"Website\":\"" + notAnAddress
+                                                             + "\"}")
+                                                     .when()
+                                                     .post(API + "/person/PersonController")
+                                                     .then()
+                                                     .statusCode(400)
+                                                     .body("field", equalTo("Website"))
+                                                     .body("message", equalTo("Enter a web address that starts with http:// or https://")));
+        }
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .body("{\"Name\":\"Linked\",\"Email\":\"p6@example.com\",\"Website\":\"https://github.com/eclipse-dirigible/dirigible/issues/9249\"}")
+                                                 .when()
+                                                 .post(API + "/person/PersonController")
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("Website", equalTo("https://github.com/eclipse-dirigible/dirigible/issues/9249")));
 
         // leafOnly: Account 1 has a child, so referencing it must be rejected server-side.
         restAssuredExecutor.execute(() -> given().contentType("application/json")
@@ -8101,12 +8195,18 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .delete(API + "/ledgerbooking/LedgerBookingController/" + ledgerBooking.get())
                                                  .then()
                                                  .statusCode(409));
+        // The refusal is the catalog's sentence in the request's language, never an English literal
+        // (#9072): asked in Bulgarian, it answers in Bulgarian under the same key.
         restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .header("Accept-Language", "bg")
                                                  .body("{\"BookedOn\":\"2026-03-20\",\"Amount\":7}")
                                                  .when()
                                                  .post(API + "/ledgerbooking/LedgerBookingController")
                                                  .then()
-                                                 .statusCode(409));
+                                                 .statusCode(409)
+                                                 .body("message", containsString(
+                                                         "който обхваща тази дата, е приключен - осчетоводете корекцията в отворен период"))
+                                                 .body("messageKey", endsWith(".checks.recordPeriodClosed")));
         // Moving a record INTO the closed period is refused as well - otherwise the guard would only
         // protect what was already there.
         restAssuredExecutor.execute(() -> given().contentType("application/json")
@@ -8795,6 +8895,20 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .body("message", containsString("The Pledge capacity is exceeded"))
                                                  .body("messageKey", endsWith(".checks.capacityExceeded"))
                                                  .body("field", equalTo("Amount")));
+        // ...in the request's language (#9072): the same refusal asked in Bulgarian is the catalog's
+        // Bulgarian sentence with the same key and figures, never the English one.
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .header("Accept-Language", "bg")
+                                                 .body("{\"Pledge\":" + secondPledge.get() + ",\"Fund\":" + fundId.get()
+                                                         + ",\"Amount\":1500}")
+                                                 .when()
+                                                 .post(API + "/pledge/PledgePaymentController")
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("message", containsString("е надхвърлен: капацитет"))
+                                                 .body("message", containsString("заявени 1500"))
+                                                 .body("messageKey", endsWith(".checks.capacityExceeded"))
+                                                 .body("field", equalTo("Amount")));
         // ...and so does the SECOND: 1000 more is inside the other pledge's total but overdraws the fund,
         // which has 500 left. This is the request that used to return 200.
         restAssuredExecutor.execute(() -> given().contentType("application/json")
@@ -8810,6 +8924,19 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .body(containsString("this allocation asks 1000"))
                                                  .body("messageKey", endsWith(".checks.PledgePayment_rollupGuard_Fund_Budget"))
                                                  .body("field", equalTo("Amount")));
+        // The authored message is a catalog entry of the model too: a Bulgarian request is answered
+        // under the same key with the figures as parameters, so a bg catalog of the model translates it.
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .header("Accept-Language", "bg")
+                                                 .body("{\"Pledge\":" + secondPledge.get() + ",\"Fund\":" + fundId.get()
+                                                         + ",\"Amount\":1000}")
+                                                 .when()
+                                                 .post(API + "/pledge/PledgePaymentController")
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("messageKey", endsWith(".checks.PledgePayment_rollupGuard_Fund_Budget"))
+                                                 .body("messageParams.requested", notNullValue())
+                                                 .body("messageParams.remaining", notNullValue()));
         // What fits under both is still accepted, and the fund's own roll-up follows it.
         restAssuredExecutor.execute(() -> given().contentType("application/json")
                                                  .body("{\"Pledge\":" + secondPledge.get() + ",\"Fund\":" + fundId.get()
@@ -9568,9 +9695,12 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .body("Note", hasItem("from the file"))
                                                  .body("Note", hasItem("from the file too")),
                 120);
-        // Every read file leaves the drop folder, so the next tick cannot ingest it again.
-        assertTrue(Files.exists(dropFolder.resolve("processed/signals.json")),
-                "an ingested file must be moved out of the drop folder, into processed/");
+        // Every read file leaves the drop folder, so the next tick cannot ingest it again. The handler
+        // moves it right after its rows commit, so the rows can be visible a moment before the move.
+        Awaitility.await()
+                  .atMost(30, TimeUnit.SECONDS)
+                  .untilAsserted(() -> assertTrue(Files.exists(dropFolder.resolve("processed/signals.json")),
+                          "an ingested file must be moved out of the drop folder, into processed/"));
 
         assertArrivalMappingRuntime(signalApi);
     }
@@ -10151,7 +10281,9 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                     "var pages = {}; var window = this; var localStorage = { getItem: () => null };"
                             + " var document = { addEventListener: (event, callback) => callback() };"
                             + " var Alpine = { data: (name, factory) => { pages[name] = factory; }, directive: () => {} };"
-                            + " window.location = { hash: '" + hash + "', pathname: '/' };");
+                            + " window.location = { hash: '" + hash + "', pathname: '/' };"
+                            // a date chip prints its days through the shell's formatter
+                            + " window.HarmoniaFormat = { value: (v) => String(v) };");
             // the shared runtime a generated index.html loads first: T() and App
             context.eval("js", classpathResource("/META-INF/dirigible/application-core/shell/js/app.js"));
             context.eval("js", "var __posts = []; var __lists = 0;" + " App.services.api = {"

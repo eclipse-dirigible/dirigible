@@ -177,6 +177,7 @@
     "fit": "Fit"
   },
   "shell": {
+    "failedBecause": "{{failure}} Reason: {{reason}}",
     "nav": {
       "group": "Monitoring",
       "jobs": "Jobs",

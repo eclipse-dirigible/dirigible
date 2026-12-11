@@ -24,7 +24,7 @@ document.addEventListener('alpine:init', () => {
     /** "14:32:05" - a poll timestamp, not a date; the page shows only when it last refreshed. */
     lastUpdatedText() {
       const at = this.state.lastUpdated;
-      return at ? at.toLocaleTimeString() : '';
+      return at ? HarmoniaFormat.time(at) : '';
     },
 
     /** A tile's headline: the source's own value, or a dash when the source could not be read. */
@@ -62,7 +62,7 @@ document.addEventListener('alpine:init', () => {
     executedAtText(job) {
       if (!job.executedAt) return '—';
       const at = new Date(job.executedAt);
-      return isNaN(at.getTime()) ? '—' : at.toLocaleString();
+      return isNaN(at.getTime()) ? '—' : HarmoniaFormat.value(at, true);
     },
   }));
 });

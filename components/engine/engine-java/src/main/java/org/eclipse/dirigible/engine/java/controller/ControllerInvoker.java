@@ -24,7 +24,6 @@ import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.base.http.request.RequestIds;
 import org.eclipse.dirigible.components.base.http.roles.Roles;
-import org.eclipse.dirigible.components.base.i18n.RequestLanguage;
 import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.base.refusal.RefusalBody;
 import org.eclipse.dirigible.components.base.refusal.RefusalMessages;
@@ -154,10 +153,12 @@ public class ControllerInvoker {
             writeConfirmationRequired(response, e);
         } catch (Refusal refusal) {
             RefusalMessages messages = refusalMessages.getIfAvailable();
-            String message = messages == null ? refusal.getMessage() : messages.message(refusal, RequestLanguage.of(request));
             writeBody(response, refusal.getStatus()
                                        .value(),
-                    RefusalBody.of(refusal.getStatus(), message, refusal.getMessageKey(), refusal.getMessageParams(), refusal.getField()));
+                    messages == null
+                            ? RefusalBody.of(refusal.getStatus(), refusal.getMessage(), refusal.getMessageKey(), refusal.getMessageParams(),
+                                    refusal.getField())
+                            : messages.body(refusal, request));
         } catch (ResponseStatusException e) {
             writeError(response, e);
         }
@@ -207,10 +208,11 @@ public class ControllerInvoker {
             if (cause instanceof DuplicateKeyException) {
                 // A write that collided with a business key (#8661): well-formed, refused only because
                 // another record holds the same key right now - a conflict with current state, answered
-                // with the key's authored message, whichever endpoint made the write.
+                // with the key's authored message, whichever endpoint made the write. Its cause is the
+                // driver's violation, which quotes the refused value: it stays out of the log (#9198).
                 LOGGER.debug("Controller [{}#{}] collided with a business key: {}", match.entry()
                                                                                          .fqn(),
-                        method.getName(), cause.getMessage(), cause);
+                        method.getName(), cause.getMessage());
                 throw new ResponseStatusException(HttpStatus.CONFLICT, cause.getMessage(), cause);
             }
             if (cause instanceof ConflictException) {

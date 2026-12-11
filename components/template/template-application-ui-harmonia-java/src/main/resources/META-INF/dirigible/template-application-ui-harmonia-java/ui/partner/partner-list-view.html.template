@@ -50,7 +50,7 @@
   <!-- Error -->
   <div x-show="state === 'error'" x-h-info-page>
     <div x-h-info-page-header>
-      <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-error" role="img" aria-label="error"></svg></div>
+      <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-error" role="presentation" aria-hidden="true"></svg></div>
       <div x-h-info-page-title x-text="T('$projectName:${tprefix}.messages.error.loading', 'Could not load')"></div>
       <div x-h-info-page-description x-text="error"></div>
     </div>
@@ -88,11 +88,12 @@
       </thead>
       <tbody x-h-table-body>
         <template x-for="row in items" :key="row.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end">
-          <tr x-h-table-row data-hoverable="true" class="cursor-pointer" @click="openEntity(row)">
+          <tr x-h-table-row data-hoverable="true" class="cursor-pointer" @click="rowClicked($event, row)">
             <template x-for="(col, ci) in columns" :key="col.name">
               <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''">
                 <template x-if="col.status"><span x-h-badge :data-variant="statusVariant(statusText(row), row[col.name])" x-text="statusText(row)"></span></template>
-                <template x-if="!col.status"><span x-text="display(row, col)"></span></template>
+                <template x-if="!col.status &amp;&amp; col.link &amp;&amp; linkHref(row[col.name])"><a :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" data-row-control x-text="linkHref(row[col.name])"></a></template>
+                <template x-if="!col.status &amp;&amp; !(col.link &amp;&amp; linkHref(row[col.name]))"><span x-text="display(row, col)"></span></template>
               </td>
             </template>
           </tr>

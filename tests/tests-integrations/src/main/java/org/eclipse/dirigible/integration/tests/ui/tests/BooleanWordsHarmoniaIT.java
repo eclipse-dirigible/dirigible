@@ -10,7 +10,10 @@
 package org.eclipse.dirigible.integration.tests.ui.tests;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -202,6 +205,9 @@ class BooleanWordsHarmoniaIT extends UserInterfaceIntegrationTest {
                                                           .post(GENERATE_URL)
                                                           .then()
                                                           .statusCode(200)
+                                                          // Every attribute the model sets is read by a template or claimed by a stage
+                                                          // (#9123).
+                                                          .body("warnings", not(hasItem(containsString("no generation stage claims it"))))
                                                           .extract()
                                                           .jsonPath()
                                                           .getList("codeGenerations")));

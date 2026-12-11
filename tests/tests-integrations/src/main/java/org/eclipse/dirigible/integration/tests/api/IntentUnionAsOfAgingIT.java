@@ -149,7 +149,7 @@ class IntentUnionAsOfAgingIT extends IntegrationTest {
         Map<String, Map<String, Object>> asOf15 = aging("2026-10-15");
         assertAmount("120", asOf15.get("Acme EUR"), "Not Yet Due");
         assertAmount("120", asOf15.get("Acme EUR"), "Open Amount");
-        assertAmount("50", asOf15.get("Acme USD"), "Overdue 0-30");
+        assertAmount("50", asOf15.get("Acme USD"), "Overdue 1-30");
         assertAmount("50", asOf15.get("Acme USD"), "Open Amount");
 
         Map<String, Map<String, Object>> asOf25 = aging("2026-10-25");

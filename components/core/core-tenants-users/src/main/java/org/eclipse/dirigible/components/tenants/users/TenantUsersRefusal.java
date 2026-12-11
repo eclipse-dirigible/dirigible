@@ -10,11 +10,14 @@
 package org.eclipse.dirigible.components.tenants.users;
 
 /**
- * The body of a refusal of the tenant users endpoints.
+ * The body of a failure of the tenant users endpoints that is not a refusal a person reads - a
+ * missing role, a missing user, a body that is not JSON, a change that could not be sent. The page
+ * shows its own sentence for the status; a {@code 400} or {@code 409} is the platform's refusal
+ * body.
  *
  * @param status the HTTP status
  * @param error the status name
- * @param message why, for a person
+ * @param message why, in English, for the log and support
  * @param reason why, for a program
  */
 record TenantUsersRefusal(int status, String error, String message, String reason) {

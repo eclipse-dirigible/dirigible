@@ -53,7 +53,7 @@ document.addEventListener('alpine:init', () => {
     timeText(timestamp) {
       if (!timestamp) return '';
       const at = new Date(timestamp);
-      return isNaN(at.getTime()) ? '' : at.toLocaleTimeString();
+      return isNaN(at.getTime()) ? '' : HarmoniaFormat.time(at);
     },
 
     /** The download URL of a log file - the same endpoint the page reads, opened directly. */

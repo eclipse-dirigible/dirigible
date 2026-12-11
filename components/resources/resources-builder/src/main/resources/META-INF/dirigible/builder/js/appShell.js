@@ -22,13 +22,18 @@ document.addEventListener('alpine:init', () => {
     /** The read-only YAML drawer ("view source"), deliberately low-key. */
     sourceOpen: false,
     copied: false,
-    /** Openers offered on the empty canvas, so a first-time user is never facing a blank prompt. */
-    examples: [
-      'Create an order management app with customers, orders and an approval process for orders above 10000.',
-      'Build a library: books, members, loans, and a process that reminds a member when a loan is overdue.',
-      'I need an expense tracker where employees submit expenses and a manager approves them.',
-      'Model a small CRM with companies, contacts and activities, plus a weekly report of activities per company.',
-    ],
+    /**
+     * Openers offered on the empty canvas, so a first-time user is never facing a blank prompt - in the
+     * user's language: a Bulgarian user clicks a Bulgarian prompt and the assistant receives it so.
+     */
+    get examples() {
+      return [
+        T('builder:builder.examples.orders', 'Create an order management app with customers, orders and an approval process for orders above 10000.'),
+        T('builder:builder.examples.library', 'Build a library: books, members, loans, and a process that reminds a member when a loan is overdue.'),
+        T('builder:builder.examples.expenses', 'I need an expense tracker where employees submit expenses and a manager approves them.'),
+        T('builder:builder.examples.crm', 'Model a small CRM with companies, contacts and activities, plus a weekly report of activities per company.'),
+      ];
+    },
 
     async init() {
       // This component renders the toast overlay, so it lends its $notifications magic to the

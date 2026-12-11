@@ -177,6 +177,7 @@
     "fit": "Побери в изгледа"
   },
   "shell": {
+    "failedBecause": "{{failure}} Причина: {{reason}}",
     "nav": {
       "group": "Наблюдение",
       "jobs": "Задачи",

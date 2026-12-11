@@ -46,6 +46,8 @@ class TenantConfigurationKeyPolicyTest {
         // Sharing a declared document through a public link can be switched off, and its expiry shortened.
         assertTrue(policy.isInjectable("DIRIGIBLE_DOCUMENTS_SHARE_ENABLED"));
         assertTrue(policy.isInjectable("DIRIGIBLE_DOCUMENTS_SHARE_MAX_EXPIRY_DAYS"));
+        // The public address of a server-rendered site: each tenant's site has its own domain.
+        assertTrue(policy.isInjectable("DIRIGIBLE_PAGES_SITES"));
     }
 
     @Test
@@ -107,12 +109,14 @@ class TenantConfigurationKeyPolicyTest {
     @Test
     void allowedKeysAreTheTenantOverridableCatalogueEntriesInOrder() {
         assertEquals(DirigibleConfig.tenantOverridableKeys(), policy.allowedKeys());
-        assertEquals(17, policy.allowedKeys()
+        assertEquals(18, policy.allowedKeys()
                                .size());
         assertEquals("DIRIGIBLE_BRANDING_NAME", policy.allowedKeys()
                                                       .get(0));
         assertEquals("DIRIGIBLE_APP_BASE_URL", policy.allowedKeys()
                                                      .get(12));
+        assertEquals("DIRIGIBLE_PAGES_SITES", policy.allowedKeys()
+                                                    .get(17));
     }
 
     @Test

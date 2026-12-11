@@ -17,16 +17,18 @@ import org.eclipse.dirigible.components.engine.bpm.flowable.config.BpmProviderFl
 import org.flowable.engine.delegate.DelegateExecution;
 
 /**
- * The user a process step acts for (issue #8690): the one who completed the instance's latest user
- * task, bound as the thread's {@link OriginatingUser} while the step runs. A step after an
- * asynchronous boundary runs on the job executor, where no request carries a user, so a write it
- * makes - a workflow setter moving the record's status - was attributed to nobody. A user already
- * bound (the step runs inside a handler of an event a user raised) is kept, and the request's own
- * user wins over both, as it does everywhere.
+ * The user a process step acts for (issue #8690), bound as the thread's {@link OriginatingUser}
+ * while the step runs, and that user's language (issue #8776). A step after an asynchronous
+ * boundary runs on the job executor, where no request carries a user, so a write it makes - a
+ * workflow setter moving the record's status - was attributed to nobody.
  *
  * <p>
- * The step is bound to that user's language the same way (issue #8776): the language the thread
- * already has - an event's, or the request's - else the one the latest task's completion recorded.
+ * The user and the language always come from the same source (issue #9147), the first that has a
+ * user: the thread (a request, or the handler of an event a user raised) with its own language; the
+ * user who completed the instance's latest user task, with the language the completion recorded;
+ * the user who started the instance, with the language the start recorded. A step never pairs one
+ * user with another user's language, and a step before any completed task runs in its starter's.
+ * Where none has a user the step keeps whatever language the thread has.
  */
 final class ProcessActingUser {
 
@@ -39,17 +41,24 @@ final class ProcessActingUser {
      * @return the binding to close
      */
     static OriginatingUser.Binding bind(DelegateExecution execution) {
-        return OriginatingUser.bind(actingUser(execution), language(execution));
+        Optional<String> threadUser = UserFacade.findName();
+        if (threadUser.isPresent()) {
+            return OriginatingUser.bind(threadUser.get(), threadLanguage());
+        }
+        String completedBy = variable(execution, BpmProviderFlowable.LAST_COMPLETED_BY);
+        if (completedBy != null) {
+            return OriginatingUser.bind(completedBy, variable(execution, BpmProviderFlowable.LAST_COMPLETED_LANGUAGE));
+        }
+        String startedBy = variable(execution, BpmProviderFlowable.STARTED_BY);
+        if (startedBy != null) {
+            return OriginatingUser.bind(startedBy, variable(execution, BpmProviderFlowable.STARTED_LANGUAGE));
+        }
+        return OriginatingUser.bind(null, threadLanguage());
     }
 
-    private static String actingUser(DelegateExecution execution) {
-        Optional<String> bound = OriginatingUser.get();
-        return bound.isPresent() ? bound.get() : variable(execution, BpmProviderFlowable.LAST_COMPLETED_BY);
-    }
-
-    private static String language(DelegateExecution execution) {
-        Optional<String> known = UserFacade.findLanguage();
-        return known.isPresent() ? known.get() : variable(execution, BpmProviderFlowable.LAST_COMPLETED_LANGUAGE);
+    private static String threadLanguage() {
+        return UserFacade.findLanguage()
+                         .orElse(null);
     }
 
     private static String variable(DelegateExecution execution, String name) {

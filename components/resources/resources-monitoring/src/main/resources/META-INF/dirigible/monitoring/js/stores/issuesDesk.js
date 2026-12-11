@@ -126,7 +126,7 @@ document.addEventListener('alpine:init', () => {
       } catch (e) {
         console.error('monitoring: an action on issue ' + id + ' failed', e);
         this.actionResult = { variant: 'negative',
-          text: App.services.apiErrors.refusalMessageFor(e, T('monitoring:issues.actionFailed', 'The action failed.')) };
+          text: window.MonitoringOps.failureMessage(e, T('monitoring:issues.actionFailed', 'The action failed.')) };
       } finally {
         this.acting = false;
       }

@@ -1,0 +1,13 @@
+<!--ssr:layout 'pages/layout.ssr.html'-->
+<!--ssr:block head-->
+<title>{{ t('pages-engine-it:search.title', 'Search') }} - {{ t('pages-engine-it:site.title', 'Demo Shop') }}</title>
+<!--ssr:end-->
+<h1 class="text-2xl font-semibold">{{ t('pages-engine-it:search.results', 'Results for {query}', {query: query}) }}</h1>
+<form class="hbox gap-2" action="{{ url('/search') }}" method="get">
+  <input type="search" name="q" value="{{ query }}" />
+</form>
+<!--ssr:for product of products-->
+<p data-result="{{ product.slug }}">{{ product.name }}</p>
+<!--ssr:else-->
+<p>{{ t('pages-engine-it:products.empty', 'No products yet.') }}</p>
+<!--ssr:end-->

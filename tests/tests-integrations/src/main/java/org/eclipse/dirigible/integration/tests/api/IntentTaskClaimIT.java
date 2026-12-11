@@ -145,7 +145,18 @@ class IntentTaskClaimIT extends IntegrationTest {
                                                  .post(TASKS + "/" + task)
                                                  .then()
                                                  .statusCode(409)
+                                                 .body("messageKey", equalTo("application-core:refusals.bpm.claimRequired"))
                                                  .body(containsString("Claim this task before completing it")));
+        // ... in the user's language (dirigible #8734).
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", "bg-BG")
+                                                 .contentType("application/json")
+                                                 .body("{\"action\":\"COMPLETE\",\"data\":{\"action\":\"confirm\"}}")
+                                                 .when()
+                                                 .post(TASKS + "/" + task)
+                                                 .then()
+                                                 .statusCode(409)
+                                                 .body("message", equalTo(
+                                                         "Поемете задачата, преди да я изпълните: записът ѝ е задържан за решението само докато задачата е поета.")));
         assertStatus(order, DRAFT);
 
         // The claim moves the order to SUBMITTED - inside the claim, so it is there when the claim returns.

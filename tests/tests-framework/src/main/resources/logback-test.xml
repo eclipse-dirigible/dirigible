@@ -3,6 +3,10 @@
     <conversionRule conversionWord="tenant"
                     converterClass="org.eclipse.dirigible.components.base.logging.TenantConverter"/>
 
+    <!-- A failed statement is logged with its error code, SQLState and violated constraint, never with
+         the driver's message for a refused write, which quotes the refused value (#9198) -->
+    <turboFilter class="org.eclipse.dirigible.components.base.logging.JdbcErrorLogFilter"/>
+
     <!--
         Try to set LOGS_DIR for the file appenders to the environment variables
         "DIRIGIBLE_OPERATIONS_LOGS_ROOT_FOLDER_DEFAULT -> CATALINA_BASE ->  CATALINA_HOME" in this order

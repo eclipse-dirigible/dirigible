@@ -159,7 +159,7 @@ document.addEventListener('alpine:init', () => {
       try {
         const response = await fetch(url, { method: method, headers: HEADERS, credentials: 'same-origin' });
         if (!response.ok) {
-          this.error = this.messageFor(response.status);
+          this.error = this.messageFor(response.status, await response.json().catch(() => null));
         } else {
           onSuccess();
         }
@@ -186,10 +186,6 @@ document.addEventListener('alpine:init', () => {
       return item.status === 'COMPLETED';
     },
 
-    isFailed(item) {
-      return item.status === 'FAILED';
-    },
-
     /** Where the browser downloads the archive from - a plain link, so the browser streams it to disk. */
     downloadUrl(item) {
       return EXPORT_URL + '/' + encodeURIComponent(item.id) + '/archive';
@@ -208,17 +204,9 @@ document.addEventListener('alpine:init', () => {
       return this.t('shell.tenantExport.status.' + item.status, fallback);
     },
 
-    /** A size in the unit a person reads it in; empty when there is none. */
+    /** A size in the unit a person reads it in, with the user's number separators; empty when there is none. */
     size(bytes) {
-      if (bytes === null || bytes === undefined) return '';
-      const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-      let value = bytes;
-      let unit = 0;
-      while (value >= 1024 && unit < units.length - 1) {
-        value = value / 1024;
-        unit++;
-      }
-      return (unit === 0 ? String(value) : value.toFixed(1)) + ' ' + units[unit];
+      return HarmoniaFormat.bytes(bytes);
     },
 
     /** A timestamp in the application's timestamp format, not the browser's (#8778); empty when there is none. */
@@ -246,8 +234,10 @@ document.addEventListener('alpine:init', () => {
       this.pollTimer = setTimeout(() => this.load(), POLL_MS);
     },
 
-    /** The words for a refusal - from its status, never its raw text. */
-    messageFor(status) {
+    /** The words for a refusal: the server's own sentence for a 400 / 409, which it translated, else from the status. */
+    messageFor(status, body) {
+      const quoted = status === 400 || status === 409 ? App.services.apiErrors.messageOf(body) : '';
+      if (quoted) return quoted;
       if (status === 409) return this.t('shell.tenantExport.error.RUNNING', 'An export is still running. Wait for it to finish.');
       if (status === 410) return this.t('shell.tenantExport.error.EXPIRED', 'This export has expired. Start a new one.');
       if (status === 404) return this.t('shell.tenantExport.error.GONE', 'This export is no longer in the list. Reload it.');

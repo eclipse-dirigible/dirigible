@@ -29,7 +29,9 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import org.apache.commons.io.IOUtils;
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
+import org.eclipse.dirigible.components.api.security.UserFacade;
 import org.eclipse.dirigible.components.base.context.LoginIdentity;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.base.tenant.Tenant;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.engine.bpm.BpmProvider;
@@ -94,8 +96,26 @@ public class BpmProviderFlowable implements BpmProvider {
     private static final String TASK_WRITES_PROPERTY = "taskWrites";
     /** The user-task property listing the tasks of the same instance whose completer it keeps out. */
     private static final String TASK_SEPARATE_FROM_PROPERTY = "taskSeparateFrom";
-    /** The user-task property carrying what the user it keeps out is told. */
+    /**
+     * The user-task property carrying the English sentence a task generated before #8734 tells the user
+     * it keeps out - read only when the task names no {@link #TASK_SEPARATION_DOCUMENT_TEXT_PROPERTY}.
+     */
     private static final String TASK_SEPARATION_MESSAGE_PROPERTY = "taskSeparationMessage";
+    /**
+     * The user-task property naming the catalog key of the label of the document the task is about,
+     * {@code <project>:<model>-model.t.<key>}, so a separation refusal names it in the user's language
+     * - absent when another model owns the document.
+     */
+    private static final String TASK_SEPARATION_DOCUMENT_PROPERTY = "taskSeparationDocument";
+    /** The user-task property carrying that label in the default language. */
+    private static final String TASK_SEPARATION_DOCUMENT_TEXT_PROPERTY = "taskSeparationDocumentText";
+    /**
+     * The user-task property listing, in the order of its {@code taskActions}, the catalog keys of the
+     * labels its form's buttons show for them.
+     */
+    private static final String TASK_ACTION_LABEL_KEYS_PROPERTY = "taskActionLabelKeys";
+    /** The user-task property listing those labels in the default language, in the same order. */
+    private static final String TASK_ACTION_LABELS_PROPERTY = "taskActionLabels";
     /**
      * The user-task property marking a task whose claim moves its record, so it completes only claimed.
      */
@@ -103,7 +123,7 @@ public class BpmProviderFlowable implements BpmProvider {
 
     /**
      * The process variable a completion through {@code BpmService} records its user in, followed by the
-     * completed task's definition key - what {@link #getSeparationRefusal} reads (issue #8111).
+     * completed task's definition key - what {@link #getSeparation} reads (issue #8111).
      */
     public static final String COMPLETED_BY_PREFIX = "__completedBy_";
 
@@ -119,6 +139,18 @@ public class BpmProviderFlowable implements BpmProvider {
      * read multilingual rows in (issue #8776).
      */
     public static final String LAST_COMPLETED_LANGUAGE = "__lastCompletedLanguage";
+
+    /**
+     * The process variable a start records its user in: the user the steps before the first completed
+     * task act for, on the job executor too (issue #9147).
+     */
+    public static final String STARTED_BY = "__startedBy";
+
+    /**
+     * The process variable a start records its user's language in, beside {@link #STARTED_BY}: the
+     * language of the steps before the first completed task (issue #9147).
+     */
+    public static final String STARTED_LANGUAGE = "__startedLanguage";
 
     /**
      * The reserved {@code taskSeparateFrom} name for the record's owner, kept out of a task even when
@@ -335,7 +367,7 @@ public class BpmProviderFlowable implements BpmProvider {
         RuntimeService runtimeService = processEngine.getRuntimeService();
         try {
             ProcessInstance processInstance =
-                    runtimeService.startProcessInstanceByKeyAndTenantId(key, businessKey, variables, getTenantId());
+                    runtimeService.startProcessInstanceByKeyAndTenantId(key, businessKey, withStarter(variables), getTenantId());
             LOGGER.info("Started process instance with id [{}], key [{}] for tenant [{}]", processInstance.getId(), key,
                     processInstance.getTenantId());
             return processInstance.getId();
@@ -343,6 +375,23 @@ public class BpmProviderFlowable implements BpmProvider {
             LOGGER.error("Failed to start process with key [{}]", key, e);
             return null;
         }
+    }
+
+    /**
+     * The start's variables with its user and their language ({@link #STARTED_BY},
+     * {@link #STARTED_LANGUAGE}), when a user is known; a start by nobody (a timer, a seed) records
+     * neither.
+     */
+    private static Map<String, Object> withStarter(Map<String, Object> variables) {
+        Optional<String> user = UserFacade.findName();
+        if (user.isEmpty()) {
+            return variables;
+        }
+        Map<String, Object> started = variables == null ? new HashMap<>() : new HashMap<>(variables);
+        started.put(STARTED_BY, user.get());
+        started.put(STARTED_LANGUAGE, UserFacade.findLanguage()
+                                                .orElse(null));
+        return started;
     }
 
     /**
@@ -811,7 +860,19 @@ public class BpmProviderFlowable implements BpmProvider {
     }
 
     /**
-     * Why the user may not claim or complete the task, or null when they may: its user task declares
+     * What a separation refusal can name: the document the task is about and the labels of the actions
+     * it completes with, each as its catalog label (#8734), or - for a task generated before that - the
+     * English sentence it was generated with. All empty for a hand-authored task that names none.
+     *
+     * @param authoredMessage the sentence a task generated before #8734 carries
+     * @param document the label of the document the task is about
+     * @param actions the labels of the actions the task completes with, by action
+     */
+    public record Separation(Optional<String> authoredMessage, Optional<Refusal.Label> document, Map<String, Refusal.Label> actions) {
+    }
+
+    /**
+     * Whether the user may not claim or complete the task: its user task declares
      * {@code taskSeparateFrom} - the tasks of the same instance whose completer it keeps out, so a
      * document's submitter never approves it - and the user completed one of them (issue #8111), or the
      * list names {@code personal} and the user is the record's owner, as its trigger seeded them into
@@ -820,15 +881,15 @@ public class BpmProviderFlowable implements BpmProvider {
      *
      * @param taskId the task id
      * @param user the user about to act on it
-     * @return the task's {@code taskSeparationMessage}, or null
+     * @return what the refusal can name, or empty when the user may act on the task
      */
-    public String getSeparationRefusal(String taskId, String user) {
+    public Optional<Separation> getSeparation(String taskId, String user) {
         Task task = findTask(taskId);
         UserTask userTask = userTaskOf(task);
         List<String> separateFrom = property(userTask, TASK_SEPARATE_FROM_PROPERTY).map(BpmProviderFlowable::items)
                                                                                    .orElse(List.of());
         if (user == null || separateFrom.isEmpty()) {
-            return null;
+            return Optional.empty();
         }
         Map<String, Object> completers = processEngine.getRuntimeService()
                                                       .getVariables(task.getProcessInstanceId(), separateFrom.stream()
@@ -841,9 +902,32 @@ public class BpmProviderFlowable implements BpmProvider {
                       .stream()
                       .noneMatch(completer -> completer instanceof String name && LoginIdentity.canonical(name)
                                                                                                .equals(login))) {
-            return null;
+            return Optional.empty();
         }
-        return property(userTask, TASK_SEPARATION_MESSAGE_PROPERTY).orElse("You cannot complete a task separated from one you completed");
+        // A document another model owns has no key in this module's catalog, so it is named by its text.
+        Optional<Refusal.Label> document = property(userTask, TASK_SEPARATION_DOCUMENT_TEXT_PROPERTY).map(
+                text -> Refusal.label(property(userTask, TASK_SEPARATION_DOCUMENT_PROPERTY).orElse(null), text));
+        return Optional.of(new Separation(document.isPresent() ? Optional.empty() : property(userTask, TASK_SEPARATION_MESSAGE_PROPERTY),
+                document, actionLabels(userTask)));
+    }
+
+    /**
+     * The labels of the task's actions, by action - its {@code taskActions},
+     * {@code taskActionLabelKeys} and {@code taskActionLabels} are parallel lists. An action without a
+     * label is left out.
+     */
+    private static Map<String, Refusal.Label> actionLabels(UserTask userTask) {
+        List<String> actions = property(userTask, TASK_ACTIONS_PROPERTY).map(BpmProviderFlowable::items)
+                                                                        .orElse(List.of());
+        List<String> keys = property(userTask, TASK_ACTION_LABEL_KEYS_PROPERTY).map(BpmProviderFlowable::items)
+                                                                               .orElse(List.of());
+        List<String> texts = property(userTask, TASK_ACTION_LABELS_PROPERTY).map(BpmProviderFlowable::items)
+                                                                            .orElse(List.of());
+        Map<String, Refusal.Label> labels = new HashMap<>();
+        for (int i = 0; i < actions.size() && i < keys.size() && i < texts.size(); i++) {
+            labels.put(actions.get(i), Refusal.label(keys.get(i), texts.get(i)));
+        }
+        return labels;
     }
 
     /** The process variable holding the user a {@code taskSeparateFrom} entry keeps out. */
@@ -852,22 +936,19 @@ public class BpmProviderFlowable implements BpmProvider {
     }
 
     /**
-     * Why the task may not be completed yet, or null when it may: its user task declares
-     * {@code taskClaimRequired} - an intent {@code onClaim} moves the record while the task is claimed,
-     * which is what freezes it for the decision - and nobody has claimed it (issue #8461). A completion
-     * of an unclaimed task would decide over a record that was never held.
+     * Whether the task may not be completed yet: its user task declares {@code taskClaimRequired} - an
+     * intent {@code onClaim} moves the record while the task is claimed, which is what freezes it for
+     * the decision - and nobody has claimed it (issue #8461). A completion of an unclaimed task would
+     * decide over a record that was never held.
      *
      * @param taskId the task id
-     * @return the refusal, or null
+     * @return true when the task must be claimed before it is completed
      */
-    public String getUnclaimedRefusal(String taskId) {
+    public boolean isUnclaimedButClaimRequired(String taskId) {
         Task task = findTask(taskId);
-        if (task == null || task.getAssignee() != null
-                || !property(userTaskOf(task), TASK_CLAIM_REQUIRED_PROPERTY).map(Boolean::parseBoolean)
-                                                                            .orElse(false)) {
-            return null;
-        }
-        return "Claim this task before completing it - its record is held for the decision only while the task is claimed";
+        return task != null && task.getAssignee() == null
+                && property(userTaskOf(task), TASK_CLAIM_REQUIRED_PROPERTY).map(Boolean::parseBoolean)
+                                                                           .orElse(false);
     }
 
     /**

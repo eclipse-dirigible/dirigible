@@ -43,6 +43,9 @@
 ## roleRead - but only the row: the response still carries the value. Only generator-owned properties
 ## carry it, and those declare no emptyText, so the emptyText branch needs no such gate.
 #macro(valueGate $property)#if($property.widgetEmptyText)#if($property.roleRead || $property.visibleWhenJs)x-show="#if($property.roleRead)canSee('${property.name}')#if($property.visibleWhenJs) && #end#end$!{property.visibleWhenJs}"#end#{else}x-show="#if($property.roleRead)canSee('${property.name}') && #end#if($property.roleDisplay)canSee('${property.name}') && #end#if($property.visibleWhenJs)${property.visibleWhenJs} && #{end}fieldDisplay(form.${property.name}, #displayArgs($property)) !== ''"#end#end
+## A URL field (intent `format: url`, #9249): its value as a link that opens in a new tab - beside the
+## text the value prints as, shown instead when the stored value is no http(s) address.
+#macro(urlAnchor $v)<a x-show="linkHref($v)" :href="linkHref($v)" target="_blank" rel="noopener noreferrer" class="underline" x-text="linkHref($v)"></a>#end
 ## The EntityStatus relation (widget DOCUMENT_STATUS) renders as a read-only coloured badge in the
 ## title bar (same treatment as the document layout), never as an editable input.
 #set($statusProp = "")
@@ -272,7 +275,7 @@
   <div x-show="state === 'load-failure'" x-h-info-page class="p-4">
     <div x-h-info-page-header>
       <div x-h-info-page-media.icon>
-        <svg x-h-icon data-icon="circle-error" role="img" aria-label="error"></svg>
+        <svg x-h-icon data-icon="circle-error" role="presentation" aria-hidden="true"></svg>
       </div>
       <div x-h-info-page-title x-text="T('$projectName:${tprefix}.messages.error.loading', 'Could not load')"></div>
       <div x-h-info-page-description x-text="loadFailureMessage"></div>
@@ -321,7 +324,7 @@
     <form @submit.prevent="save()" @focusout="validateOnBlur($event)" x-effect="dropStaleServerErrors()" class="vbox gap-4 w-full">
     <!-- Error summary banner: save failure or unmatched 422 causes -->
     <div x-show="saveFailureMessage || errors.__summary" x-h-alert data-variant="negative" role="alert">
-      <svg x-h-icon data-icon="circle-error" role="img" aria-label="error"></svg>
+      <svg x-h-icon data-icon="circle-error" role="presentation" aria-hidden="true"></svg>
       <div x-h-alert-title x-text="T('$projectName:${tprefix}.messages.error.saving', 'Could not save')"></div>
       <div x-h-alert-description>
         <span x-show="saveFailureMessage" x-text="saveFailureMessage"></span>
@@ -376,7 +379,11 @@
         <template x-if="isPreview">
           <div class="vbox gap-1">
             <span x-h-text.muted class="text-xs" x-text="T('$projectName:${tprefix}.t.${property.dataName}', '${label}')"></span>
+#if($property.widgetType == "URL")
+            <div class="text-sm wrap-anywhere">#urlAnchor("loadedRecord?.${property.name}")<span x-show="!linkHref(loadedRecord?.${property.name})" x-text="#valueDisplay($property)"></span></div>
+#else
             <div class="text-sm wrap-anywhere" x-text="#if($property.widgetType == "CHECKBOX")checkboxText(loadedRecord?.${property.name}, ['$projectName:${tprefix}.${property.booleanTrueKey}', '${property.booleanTrueTextJs}', '$projectName:${tprefix}.${property.booleanFalseKey}', '${property.booleanFalseTextJs}'])#{else}#valueDisplay($property)#end"></div>
+#end
           </div>
         </template>
         <template x-if="!isPreview">
@@ -426,7 +433,7 @@
           <div x-h-select class="flex-1 min-w-0"#if($property.isRequiredProperty != "true") data-clearable="true"#end>
             <input x-h-select-input id="f_${property.name}" x-model="form.${property.name}" :aria-invalid="!!errors.${property.name}" :disabled="isPreview#if($fixed) || isEdit#end" :placeholder="T('$projectName:${tprefix}.messages.inputSelect', 'Select ${label}...', { name: T('$projectName:${tprefix}.t.${property.dataName}', '${label}') })" />
             <div x-h-select-content>
-              <div x-h-select-search data-filter="contains"#if(!($property.widgetLeafOnly && $property.widgetHierarchyProperty)) @input.debounce.300ms="searchPicker('${property.name}', $event.target.value)"#end></div>
+              <div x-h-select-search :aria-label="T('$projectName:${tprefix}.defaults.search', 'Search')" data-filter="contains"#if(!($property.widgetLeafOnly && $property.widgetHierarchyProperty)) @input.debounce.300ms="searchPicker('${property.name}', $event.target.value)"#end></div>
               <div x-h-select-list>
                 <template x-for="opt in #if($property.widgetPickable)visibleOptions(options${property.name}, form.${property.name})#{else}options${property.name}#end" :key="opt.value">
                   <div x-h-select-option="opt.text" :data-value="String(opt.value)"#if($property.widgetPickable) :aria-disabled="opt.disabled ? 'true' : null" :data-description="opt.description || null"#end></div>
@@ -443,7 +450,7 @@
                  :aria-invalid="!!errors.${property.name}"#if($readonly) disabled#else :disabled="isPreview#if($fixed) || isEdit#end"#end
                  :placeholder="T('$projectName:${tprefix}.messages.inputSelect', 'Select ${label}...', { name: T('$projectName:${tprefix}.t.${property.dataName}', '${label}') })" />
           <div x-h-select-content>
-            <div x-h-select-search data-filter="contains"#if(!($property.widgetLeafOnly && $property.widgetHierarchyProperty)) @input.debounce.300ms="searchPicker('${property.name}', $event.target.value)"#end></div>
+            <div x-h-select-search :aria-label="T('$projectName:${tprefix}.defaults.search', 'Search')" data-filter="contains"#if(!($property.widgetLeafOnly && $property.widgetHierarchyProperty)) @input.debounce.300ms="searchPicker('${property.name}', $event.target.value)"#end></div>
             <div x-h-select-list>
               <template x-for="opt in #if($property.widgetPickable)visibleOptions(options${property.name}, form.${property.name})#{else}options${property.name}#end" :key="opt.value">
                 <div x-h-select-option="opt.text" :data-value="String(opt.value)"#if($property.widgetPickable) :aria-disabled="opt.disabled ? 'true' : null" :data-description="opt.description || null"#end></div>
@@ -464,7 +471,7 @@
           <div x-h-select class="flex-1 min-w-0">
             <input x-h-select-input id="f_${property.name}" x-model="form.${property.name}" :aria-invalid="!!errors.${property.name}" :disabled="isPreview" :placeholder="T('$projectName:${tprefix}.messages.inputSelect', 'Select ${label}...', { name: T('$projectName:${tprefix}.t.${property.dataName}', '${label}') })" />
             <div x-h-select-content>
-              <div x-h-select-search data-filter="contains"#if(!($property.widgetLeafOnly && $property.widgetHierarchyProperty)) @input.debounce.300ms="searchPicker('${property.name}', $event.target.value)"#end></div>
+              <div x-h-select-search :aria-label="T('$projectName:${tprefix}.defaults.search', 'Search')" data-filter="contains"#if(!($property.widgetLeafOnly && $property.widgetHierarchyProperty)) @input.debounce.300ms="searchPicker('${property.name}', $event.target.value)"#end></div>
               <div x-h-select-list>
                 <template x-for="opt in options${property.name}" :key="opt.value">
                   <div x-h-select-option="opt.text" :data-value="String(opt.value)"></div>
@@ -481,54 +488,54 @@
                  :aria-invalid="!!errors.${property.name}"#if($readonly) readonly#{else}${fixedRo}#end />
         </div>
 #elseif($property.widgetType == "TEXTAREA")
-        <textarea x-h-textarea id="f_${property.name}" rows="4" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property)
+        <textarea autocomplete="off" x-h-textarea id="f_${property.name}" rows="4" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property)
                   :aria-invalid="!!errors.${property.name}"#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end#if($readonly) readonly#{else}${fixedRo}#end></textarea>
 #elseif($property.widgetType == "COLOR")
         <input x-h-input type="color" id="f_${property.name}" x-model="form.${property.name}"#if($readonly) readonly#{else}${fixedDis}#end />
 #elseif($property.widgetType == "EMAIL")
-        <input x-h-input type="email" id="f_${property.name}" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property)
+        <input autocomplete="off" x-h-input type="email" id="f_${property.name}" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property)
                :aria-invalid="!!errors.${property.name}"#if($property.widgetPattern) pattern="${property.widgetPattern}"#if($property.patternMessageTkey) :title="T('${property.patternMessageTkey}', '${property.widgetPatternMessageJs}')"#end#end#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end#if($readonly) readonly#{else}${fixedRo}#end />
 #elseif($property.widgetType == "URL")
-        <input x-h-input type="url" id="f_${property.name}" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property)
+        <input autocomplete="off" x-h-input type="url" id="f_${property.name}" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property)
                :aria-invalid="!!errors.${property.name}"#if($property.widgetPattern) pattern="${property.widgetPattern}"#if($property.patternMessageTkey) :title="T('${property.patternMessageTkey}', '${property.widgetPatternMessageJs}')"#end#end#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end#if($readonly) readonly#{else}${fixedRo}#end />
 #elseif($property.widgetType == "TEL")
-        <input x-h-input type="tel" id="f_${property.name}" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property)
+        <input autocomplete="off" x-h-input type="tel" id="f_${property.name}" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property)
                :aria-invalid="!!errors.${property.name}"#if($property.widgetPattern) pattern="${property.widgetPattern}"#if($property.patternMessageTkey) :title="T('${property.patternMessageTkey}', '${property.widgetPatternMessageJs}')"#end#end#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end#if($readonly) readonly#{else}${fixedRo}#end />
 #elseif($property.widgetType == "DATE")
         <!-- Harmonia date picker: model is YYYY-MM-DD (same as the native date input it replaces), so
              form.${property.name} round-trips unchanged. Readonly (preview) -> the input is disabled. -->
         <div x-h-date-picker>
-          <input type="text" :placeholder="HarmoniaFormat.dateHint()" id="f_${property.name}" :aria-invalid="!!errors.${property.name}"#if($readonly) disabled#{else}${fixedDis}#end />
+          <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" id="f_${property.name}" :aria-invalid="!!errors.${property.name}"#if($readonly) disabled#{else}${fixedDis}#end />
           <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
           <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="form.${property.name}"></div>
         </div>
 #elseif($property.widgetType == "DATETIME-LOCAL")
         <div x-h-datetime-picker>
-          <input type="text" id="f_${property.name}" :aria-invalid="!!errors.${property.name}"#if($readonly) disabled#{else}${fixedDis}#end />
+          <input autocomplete="off" type="text" id="f_${property.name}" :aria-invalid="!!errors.${property.name}"#if($readonly) disabled#{else}${fixedDis}#end />
           <button x-h-datetime-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDateTime', 'Choose date and time')"></button>
           <div x-h-datetime-picker-popup="HarmoniaFormat.pickerConfig('dateTime')" x-model="form.${property.name}"></div>
         </div>
 #elseif($property.widgetType == "TIME")
         <div x-h-time-picker>
-          <input type="text" x-h-time-picker-input id="f_${property.name}" x-model="form.${property.name}" :aria-invalid="!!errors.${property.name}"#if($readonly) disabled#{else}${fixedDis}#end />
+          <input autocomplete="off" type="text" x-h-time-picker-input id="f_${property.name}" x-model="form.${property.name}" :aria-invalid="!!errors.${property.name}"#if($readonly) disabled#{else}${fixedDis}#end />
           <div x-h-time-picker-popup></div>
         </div>
 #elseif($property.widgetType == "MONTH")
         <!-- Harmonia month picker: model is a YYYY-MM string, so form.${property.name} round-trips unchanged. -->
         <div x-h-month-picker>
-          <input type="text" id="f_${property.name}" :aria-invalid="!!errors.${property.name}"#if($readonly) disabled#{else}${fixedDis}#end />
+          <input autocomplete="off" type="text" id="f_${property.name}" :aria-invalid="!!errors.${property.name}"#if($readonly) disabled#{else}${fixedDis}#end />
           <button x-h-month-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseMonth', 'Choose month')"></button>
           <div x-h-month-picker-popup x-model="form.${property.name}"></div>
         </div>
 #elseif($property.widgetType == "WEEK")
         <!-- Harmonia week picker: model is a YYYY-Www ISO-week string, so form.${property.name} round-trips unchanged. -->
         <div x-h-week-picker>
-          <input type="text" id="f_${property.name}" :aria-invalid="!!errors.${property.name}"#if($readonly) disabled#{else}${fixedDis}#end />
+          <input autocomplete="off" type="text" id="f_${property.name}" :aria-invalid="!!errors.${property.name}"#if($readonly) disabled#{else}${fixedDis}#end />
           <button x-h-week-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseWeek', 'Choose week')"></button>
           <div x-h-week-picker-popup x-model="form.${property.name}"></div>
         </div>
 #else
-        <input x-h-input type="text" id="f_${property.name}" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property)
+        <input autocomplete="off" x-h-input type="text" id="f_${property.name}" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property)
                :aria-invalid="!!errors.${property.name}"#if($property.widgetPattern) pattern="${property.widgetPattern}"#if($property.patternMessageTkey) :title="T('${property.patternMessageTkey}', '${property.widgetPatternMessageJs}')"#end#end#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end#if($readonly) readonly#{else}${fixedRo}#end />
 #end
 #end
@@ -549,7 +556,11 @@
       <template x-if="isEdit || isPreview">
         <div class="vbox gap-1 md:col-span-${span}" data-placement="main"#visibleGate($property)>
           <span x-h-text.muted class="text-xs" x-text="T('$projectName:${tprefix}.t.${property.dataName}', '${label}')"></span>
+#if($property.widgetType == "URL")
+          <div class="text-sm wrap-anywhere">#urlAnchor("loadedRecord?.${property.name}")<span x-show="!linkHref(loadedRecord?.${property.name})" x-text="#valueDisplay($property)"></span></div>
+#else
           <div class="text-sm whitespace-pre-wrap wrap-anywhere" x-text="#valueDisplay($property)"></div>
+#end
         </div>
       </template>
 #end
@@ -662,7 +673,7 @@
 #end
                           <template x-if="col.number"><span x-text="cellValue(col, row)"></span></template>
                           <template x-if="!col.number#if($rendersCollectionColumns) &amp;&amp; !col.list#end">
-                            <div style="white-space: normal; overflow-wrap: break-word; max-width: 28rem;" x-text="cellValue(col, row)"></div>
+                            <div style="white-space: normal; overflow-wrap: break-word; max-width: 28rem;"><a x-show="col.link &amp;&amp; linkHref(row[col.name])" :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" x-text="linkHref(row[col.name])"></a><span x-show="!(col.link &amp;&amp; linkHref(row[col.name]))" x-text="cellValue(col, row)"></span></div>
                           </template>
                         </td>
                       </template>
@@ -768,7 +779,7 @@
 #end
                           <template x-if="col.number"><span x-text="cellValue(col, row)"></span></template>
                           <template x-if="!col.number#if($rendersCollectionColumns) &amp;&amp; !col.list#end">
-                            <div style="white-space: normal; overflow-wrap: break-word; max-width: 28rem;" x-text="cellValue(col, row)"></div>
+                            <div style="white-space: normal; overflow-wrap: break-word; max-width: 28rem;"><a x-show="col.link &amp;&amp; linkHref(row[col.name])" :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" x-text="linkHref(row[col.name])"></a><span x-show="!(col.link &amp;&amp; linkHref(row[col.name]))" x-text="cellValue(col, row)"></span></div>
                           </template>
                         </td>
                       </template>
@@ -854,7 +865,11 @@
 ## The stored value through the page's one formatter (#8367): option labels, a checkbox's translated
 ## state, the draft marker of an unstamped number (#7722), the instance date pattern with the seconds the
 ## server holds, an integer without decimals.
+#if($property.widgetType == "URL")
+              <span class="text-sm wrap-anywhere">#urlAnchor("loadedRecord?.${property.name}")<span x-show="!linkHref(loadedRecord?.${property.name})" x-text="#valueDisplay($property)"></span></span>
+#else
               <span class="text-sm wrap-anywhere" x-text="#valueDisplay($property)"></span>
+#end
             </div>
 #end
 #end

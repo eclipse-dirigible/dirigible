@@ -884,7 +884,7 @@ class IntentEngineIT extends IntegrationTest {
                 "the subject should interpolate the relation.field against the loaded related entity: " + notification);
         // #8787: the subject is the catalog's, resolved in the delivery language - the application's here,
         // the block declaring none.
-        assertTrue(notification.contains("CheckMessages.messageIn(language, \"intent-test:orders-model.mail.notifications."),
+        assertTrue(notification.contains("MailTexts.text(language, \"intent-test:orders-model.mail.notifications."),
                 "the subject should be resolved through the model catalog: " + notification);
         assertTrue(notification.contains("String language = org.eclipse.dirigible.sdk.print.Print.defaultLanguage();"),
                 "a notice declaring no language is delivered in the application's: " + notification);
@@ -4740,17 +4740,15 @@ class IntentEngineIT extends IntegrationTest {
 
         // Java DAO: every read overlays the translations for the caller's Accept-Language.
         String repository = codeOf("gen/orders/data/settings/CountryRepository.java");
-        assertTrue(repository.contains("Translator.translateList(super.findAll(), User.getLanguage(), \"ORDERS_COUNTRY\")"),
+        assertTrue(repository.contains("Translator.translateList(super.findAll(), User.findLanguage().orElse(null), \"ORDERS_COUNTRY\")"),
                 "the multilingual repository should overlay translations on findAll");
         // orderBy: switches the list to the ordered page, and the my/partner lists read a Criteria page
         // - both must be translated too (#8670).
-        assertTrue(
-                repository.contains(
-                        "Translator.translateList(super.findAll(limit, offset, orderBy), User.getLanguage(), \"ORDERS_COUNTRY\")"),
+        assertTrue(repository.contains(
+                "Translator.translateList(super.findAll(limit, offset, orderBy), User.findLanguage().orElse(null), \"ORDERS_COUNTRY\")"),
                 "the multilingual repository should overlay translations on the ordered findAll(limit, offset, order)");
-        assertTrue(
-                repository.contains(
-                        "Translator.translateList(super.findAll(criteria, limit, offset), User.getLanguage(), \"ORDERS_COUNTRY\")"),
+        assertTrue(repository.contains(
+                "Translator.translateList(super.findAll(criteria, limit, offset), User.findLanguage().orElse(null), \"ORDERS_COUNTRY\")"),
                 "the multilingual repository should overlay translations on the paged findAll(criteria, limit, offset)");
         assertTrue(repository.contains("Translator.translateEntity(super.findById(id)"),
                 "the multilingual repository should overlay translations on findById");
@@ -4860,6 +4858,9 @@ class IntentEngineIT extends IntegrationTest {
         assertTrue(page.contains("legend: true") && page.contains("dataLabels: false"),
                 "a doughnut should keep its legend and drop the raw-value-as-percentage slice label");
         assertTrue(page.contains("shareLabels(labels, data[0])"), "doughnut legend entries should carry the slice share");
+        // ... with the separators of the user's Number pattern, not a fixed dot (#9155): the page's own
+        // shareLabels, run over the shipped format.js with "1.234,56" chosen.
+        assertEquals("North - 4,2%|South - 96%", sliceShares(page, "#.##0,00"));
         assertTrue(page.contains(".defaults.yes'"), "a boolean dimension should read Yes/No in the chart, not true/false");
 
         // A project generated before #7889 holds the statement's page in the case-preserved folder;
@@ -5300,6 +5301,59 @@ class IntentEngineIT extends IntegrationTest {
     }
 
     @Test
+    void a_url_field_is_a_link_on_the_review_task_form_the_record_page_and_the_list() {
+        // format: url (issue #9249): the thing a reviewer has to look at is one click away - a link that
+        // opens in a new tab on the read-only task form, the record's preview and the list cell. A
+        // stored value that is no http(s) address (a row written before the format, a javascript: one)
+        // never becomes a link: the shipped linkHref answers null for it and the page prints the text.
+        writeIntent("""
+                name: reviews
+                entities:
+                  - name: ChangeRequest
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: title, type: string, length: 200 }
+                      - { name: requestUrl, type: string, length: 2000, format: url }
+                processes:
+                  - name: Review
+                    trigger: { onCreate: ChangeRequest }
+                    steps:
+                      - { name: review, kind: userTask, args: { assignee: manager, form: ReviewRequest } }
+                      - { name: done, kind: end }
+                forms:
+                  - name: ReviewRequest
+                    forEntity: ChangeRequest
+                    fields: [title, requestUrl]
+                    actions: [approve]
+                """);
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .post(GENERATE_URL)
+                                                 .then()
+                                                 .statusCode(200));
+        generateFromModel("template-application-ui-harmonia-java/template/template.js", "reviews.model");
+        generateFromModel("template-form-builder-harmonia/template/template.js", "ReviewRequest.form");
+
+        String taskForm = contentOf("gen/ReviewRequest/forms/ReviewRequest/index.html");
+        assertTrue(taskForm.contains(":href=\"linkHref('RequestUrl')\" target=\"_blank\" rel=\"noopener noreferrer\""),
+                "the review form must show the URL as a link that opens in a new tab: " + taskForm);
+        assertTrue(taskForm.contains("x-show=\"!linkHref('RequestUrl')\""), "and print a value that is no address as text");
+        assertFalse(taskForm.contains("linkHref('Title')"), "a plain string stays text");
+        assertTrue(contentOf("gen/ReviewRequest/forms/ReviewRequest/form.js").contains("linkHref(property) {"),
+                "the standalone task form carries its own linkHref");
+        assertTrue(contentOf("gen/reviews/views/ChangeRequest/ChangeRequest-form.html").contains(
+                ":href=\"linkHref(loadedRecord?.RequestUrl)\""), "the record's preview must show the URL as a link");
+        assertTrue(contentOf("gen/reviews/views/ChangeRequest/ChangeRequest-manage-list.html").contains(
+                ":href=\"linkHref(row.RequestUrl)\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"underline\" data-row-control"),
+                "the list cell must show the URL as a link that does not also open the row");
+
+        String list = contentOf("gen/reviews/js/components/pages/ChangeRequest/ChangeRequestManageListPage.js");
+        assertEquals("https://github.com/eclipse-dirigible/dirigible/pull/1|null|null|null",
+                runGeneratedPage(list, "ChangeRequestManageListPage",
+                        "return [' https://github.com/eclipse-dirigible/dirigible/pull/1 ', 'javascript:alert(1)', 'github.com/x', null]"
+                                + ".map(v => String(page.linkHref(v))).join('|');"));
+    }
+
+    @Test
     void numbering_partitions_the_default_company_by_the_relations_init() {
         // A per: Company series where Company carries init: 1 (issue #7101). The init is a DATABASE
         // default the insert applies - AFTER a stampOn: create number is drawn off the entity as the
@@ -5578,6 +5632,29 @@ class IntentEngineIT extends IntegrationTest {
     /** A repository-absolute resource - {@link #resource(String)} is relative to the test project. */
     private IResource resourceOf(String path) {
         return repository.getResource(path);
+    }
+
+    /**
+     * The legend entries a generated report page's {@code shareLabels} writes for two slices of 42 and
+     * 958, run over the shipped {@code format.js} with the given Number pattern stored as the user's.
+     */
+    private static String sliceShares(String page, String numberPattern) {
+        try (Context context = Context.newBuilder("js")
+                                      .option("engine.WarnInterpreterOnly", "false")
+                                      .build()) {
+            context.eval("js",
+                    "var window = this; var localStorage = { getItem: (k) => k === 'codbex.harmonia.format.number' ? '" + numberPattern
+                            + "' : null }; var factory;"
+                            + " var document = { addEventListener: (event, callback) => { if (event === 'alpine:init') callback(); } };"
+                            + " var Alpine = { data: (name, f) => { factory = f; }, store: () => ({}) };"
+                            + " var T = (key, fallback) => fallback; var App = { config: {}, services: {}, utils: {} };");
+            context.eval("js", shellScript("services/format.js"));
+            context.eval("js", page);
+            return context.eval("js",
+                    "const report = factory(); report.count = 2; report.rows = [{}, {}];"
+                            + " report.shareLabels(['North', 'South'], { data: [42, 958] }).join('|')")
+                          .asString();
+        }
     }
 
     /**

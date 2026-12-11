@@ -27,7 +27,25 @@
       "emptyText": "Nothing yet."
     },
     "pipeline": {
-      "title": "Publishing your application"
+      "title": "Publishing your application",
+      "steps": {
+        "save": "Saving the app",
+        "baseline": "Checking the current state",
+        "models": "Generating the model",
+        "code": "Generating the code",
+        "publish": "Publishing",
+        "verify": "Verifying"
+      },
+      "failures": {
+        "save": "The app could not be saved.",
+        "models": "The model could not be generated.",
+        "code": "Generating the code from {{path}} failed.",
+        "publish": "Publishing failed."
+      },
+      "toast": {
+        "live": "{{app}} is live",
+        "verified": "Published and verified - no errors."
+      }
     },
     "success": {
       "appLive": "{{app}} is live.",
@@ -41,6 +59,50 @@
       "issues": "The description does not hold together yet:",
       "retry": "Try again",
       "back": "Back to the app"
+    },
+    "counters": {
+      "entities": "Entities",
+      "processes": "Processes",
+      "forms": "Forms",
+      "reports": "Reports",
+      "roles": "Roles",
+      "seeds": "Seed data"
+    },
+    "workspace": {
+      "saveFailed": "The app could not be saved to the workspace."
+    },
+    "conversation": {
+      "phases": {
+        "reading": "Reading your description...",
+        "entities": "Shaping the entities...",
+        "relations": "Working out the relations...",
+        "processes": "Designing the processes...",
+        "formsReports": "Adding the forms and reports...",
+        "checking": "Checking it all fits together...",
+        "almost": "Almost there..."
+      },
+      "failures": {
+        "timeout": "The assistant did not answer in time. Please try again.",
+        "unreachable": "The assistant could not be reached. Please try again."
+      },
+      "boundary": {
+        "notExpressible": "Not expressible in the model: {{requirement}}",
+        "carriedBy": "Carried by: {{kind}}",
+        "carriedByClass": "Carried by: {{kind}} ({{className}}, to be written by hand)",
+        "notCarried": "Not carried by the proposal: {{requirement}}",
+        "coverage": "Requirement coverage:\n{{list}}"
+      },
+      "refused": {
+        "generation": "That change parses, but generating it would not produce what it says, so it was not applied:\n{{issues}}",
+        "invalid": "That change does not validate yet, so it was not applied:\n{{issues}}",
+        "unparsable": "The proposal could not be parsed."
+      }
+    },
+    "examples": {
+      "orders": "Create an order management app with customers, orders and an approval process for orders above 10000.",
+      "library": "Build a library: books, members, loans, and a process that reminds a member when a loan is overdue.",
+      "expenses": "I need an expense tracker where employees submit expenses and a manager approves them.",
+      "crm": "Model a small CRM with companies, contacts and activities, plus a weekly report of activities per company."
     }
   }
 }

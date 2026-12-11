@@ -73,8 +73,12 @@ class I18nKeyCoverageIT {
      */
     private static final String SHARED_REFUSALS = "generated.checks.";
 
-    /** A check message's placeholder: {@code {name}}. */
-    private static final Pattern SINGLE_BRACE_PLACEHOLDER = Pattern.compile("(?<!\\{)\\{(\\w+)\\}(?!\\})");
+    /**
+     * A check message's placeholder: {@code {name}}, with the optional format the server's resolver
+     * applies ({@code {name, lowercase}}) - a language that lower-cases a label mid-sentence writes it,
+     * one that does not leaves it out.
+     */
+    private static final Pattern SINGLE_BRACE_PLACEHOLDER = Pattern.compile("(?<!\\{)\\{(\\w+)(?:\\s*,\\s*\\w+)?\\}(?!\\})");
 
     /**
      * The sections of a generated page's chrome keys - the ones {@code i18n.js} resolves through the
@@ -88,7 +92,15 @@ class I18nKeyCoverageIT {
     /** The application-core section holding the shared chrome. */
     private static final String GENERATED_SECTION = "generated.";
 
-    /** Where the keys are asked for: the generated-application templates and the shells. */
+    /**
+     * The tenant picker, a classpath static page of security-oauth2 rather than a registry resource.
+     */
+    private static final String TENANT_PICKER = "classpath*:static/tenant-selection.html";
+
+    /**
+     * Where the keys are asked for: the generated-application templates, the shells, Home and the
+     * tenant picker.
+     */
     private static final List<String> SOURCES = List.of("classpath*:" + DIRIGIBLE + "template-application-ui-harmonia-java/**/*.template",
             "classpath*:" + DIRIGIBLE + "template-application-ui-harmonia-java/**/*.js", FORM_TEMPLATES,
             "classpath*:" + DIRIGIBLE + "application-core/**/*.js", "classpath*:" + DIRIGIBLE + "application-core/**/*.html",
@@ -98,7 +110,14 @@ class I18nKeyCoverageIT {
             "classpath*:" + DIRIGIBLE + "personal/**/*.js", "classpath*:" + DIRIGIBLE + "personal/**/*.html",
             "classpath*:" + DIRIGIBLE + "builder/**/*.js", "classpath*:" + DIRIGIBLE + "builder/**/*.html",
             "classpath*:" + DIRIGIBLE + "database/**/*.js", "classpath*:" + DIRIGIBLE + "database/**/*.html",
-            "classpath*:" + DIRIGIBLE + "monitoring/**/*.js", "classpath*:" + DIRIGIBLE + "monitoring/**/*.html");
+            "classpath*:" + DIRIGIBLE + "monitoring/**/*.js", "classpath*:" + DIRIGIBLE + "monitoring/**/*.html",
+            "classpath*:" + DIRIGIBLE + "home/**/*.js", "classpath*:" + DIRIGIBLE + "home/**/*.html", TENANT_PICKER);
+
+    /**
+     * The standalone pages that ask for shell keys with a literal fallback: Home and the tenant picker.
+     */
+    private static final List<String> STANDALONE_PAGES =
+            List.of("classpath*:" + DIRIGIBLE + "home/**/*.js", "classpath*:" + DIRIGIBLE + "home/**/*.html", TENANT_PICKER);
 
     /**
      * A generated page's own key: {@code T('$projectName:${tprefix}.<path>', ...)} with a literal path.
@@ -127,6 +146,13 @@ class I18nKeyCoverageIT {
      * The fewest keys with a fallback the generated pages, the shared chrome and monitoring each have.
      */
     private static final int MANY_KEYS = 11;
+
+    /** The Builder shell, whose {@code T(key, fallback)} pairs and catalogs must agree (#9152). */
+    private static final List<String> BUILDER_SOURCES =
+            List.of("classpath*:" + DIRIGIBLE + "builder/**/*.html", "classpath*:" + DIRIGIBLE + "builder/**/*.js");
+
+    /** A Builder key, wherever it is written: {@code 'builder:<path>'}. */
+    private static final Pattern BUILDER_KEY = Pattern.compile("['\"]builder:([A-Za-z0-9_.]+)['\"]");
 
     /** The monitoring shell, whose {@code T(key, fallback)} pairs must agree. */
     private static final List<String> MONITORING_SOURCES =
@@ -499,15 +525,67 @@ class I18nKeyCoverageIT {
                 generatedChrome("en-US"), MANY_KEYS));
         problems.addAll(
                 fallbackDrift("application-core:", List.of(HARMONIA_TEMPLATES), "application-core:", coreCatalog("en-US"), MANY_KEYS));
+        problems.addAll(fallbackDrift("application-core (standalone pages):", STANDALONE_PAGES, "application-core:", coreCatalog("en-US"),
+                MANY_KEYS));
         Map<String, String> monitoring = new TreeMap<>();
         for (Resource resource : resources("classpath*:" + DIRIGIBLE + "monitoring/i18n/en-US/*.json")) {
             monitoring.putAll(flatten(json(resource)));
         }
         assertFalse(monitoring.isEmpty(), "the monitoring shell's en-US catalog was not found");
         problems.addAll(fallbackDrift("monitoring:", MONITORING_SOURCES, "monitoring:", monitoring, MANY_KEYS));
+        problems.addAll(fallbackDrift("builder:", BUILDER_SOURCES, "builder:", builderCatalog("en-US"), MANY_KEYS));
         // the form builder's chrome (#8785) - a handful of keys, so a smaller floor
         problems.addAll(fallbackDrift("form:", List.of(FORM_TEMPLATES), "\\$projectName:\\$\\{tprefix\\}\\.", generatedChrome("en-US"), 5));
         assertNoneMissing("keys whose fallback is not their en-US catalog text", problems);
+    }
+
+    /**
+     * Every key the Builder shell asks for literally - its page and, since #9152, its scripts - is in
+     * every language's catalog, and the catalogs carry the same keys. A key built at run time from a
+     * step's or a phase's id ends with a dot here and is left to the browser test.
+     */
+    @Test
+    void everyBuilderKeyIsInEveryCatalog() {
+        Map<String, String> english = builderCatalog("en-US");
+        List<String> problems = new ArrayList<>();
+        Map<String, Set<String>> used = new TreeMap<>();
+        for (String location : BUILDER_SOURCES) {
+            for (Resource resource : resources(location)) {
+                Matcher key = BUILDER_KEY.matcher(read(resource));
+                while (key.find()) {
+                    used.computeIfAbsent(key.group(1), k -> new TreeSet<>())
+                        .add(resource.getFilename());
+                }
+            }
+        }
+        assertTrue(used.size() > MANY_KEYS, "only " + used.size() + " builder keys found - a source pattern stopped matching");
+        for (String locale : languages()) {
+            Map<String, String> catalog = builderCatalog(locale);
+            used.forEach((key, files) -> {
+                if (!key.endsWith(".") && !catalog.containsKey(key)) {
+                    problems.add(locale + ": builder:" + key + "  (used in " + files + ")");
+                }
+            });
+            catalog.keySet()
+                   .stream()
+                   .filter(key -> !english.containsKey(key))
+                   .forEach(key -> problems.add(locale + ": builder:" + key + " is in no en-US catalog"));
+            english.keySet()
+                   .stream()
+                   .filter(key -> !catalog.containsKey(key))
+                   .forEach(key -> problems.add(locale + ": builder:" + key + " missing"));
+        }
+        assertNoneMissing("Builder keys missing from a catalog", problems);
+    }
+
+    /** The Builder shell's namespace of one language. */
+    private static Map<String, String> builderCatalog(String locale) {
+        Map<String, String> catalog = new TreeMap<>();
+        for (Resource resource : resources("classpath*:" + DIRIGIBLE + "builder/i18n/" + locale + "/*.json")) {
+            catalog.putAll(flatten(json(resource)));
+        }
+        assertFalse(catalog.isEmpty(), "the Builder shell's " + locale + " catalog was not found");
+        return catalog;
     }
 
     /**
@@ -529,7 +607,7 @@ class I18nKeyCoverageIT {
                 while (matcher.find()) {
                     fallbacks.computeIfAbsent(matcher.group(1), key -> new TreeMap<>())
                              .computeIfAbsent(unescape(matcher.group(2)), fallback -> new TreeSet<>())
-                             .add(path.substring(path.indexOf(DIRIGIBLE) + DIRIGIBLE.length()));
+                             .add(pagePath(path));
                 }
             }
         }
@@ -556,7 +634,16 @@ class I18nKeyCoverageIT {
         return JS_ESCAPE.matcher(fallback.replace("&amp;", "&"))
                         .replaceAll(escape -> Matcher.quoteReplacement(
                                 escape.group(1) != null ? String.valueOf((char) HexFormat.fromHexDigits(escape.group(1)))
-                                        : escape.group(2)));
+                                        : controlCharacter(escape.group(2))));
+    }
+
+    /** What a single-character escape stands for: a line break or a tab, else the character itself. */
+    private static String controlCharacter(String escaped) {
+        return switch (escaped) {
+            case "n" -> "\n";
+            case "t" -> "\t";
+            default -> escaped;
+        };
     }
 
     /**
@@ -944,6 +1031,15 @@ class I18nKeyCoverageIT {
         return context;
     }
 
+    /**
+     * Where a source is, for a message: its path under {@code META-INF/dirigible/}, or the file name of
+     * a page served from elsewhere (the tenant picker is a {@code static/} page).
+     */
+    private static String pagePath(String url) {
+        int at = url.indexOf(DIRIGIBLE);
+        return at >= 0 ? url.substring(at + DIRIGIBLE.length()) : url.substring(url.lastIndexOf('/') + 1);
+    }
+
     /** The languages application-core ships a shell catalog for, the default one first. */
     private static List<String> languages() {
         List<String> locales = new ArrayList<>();
@@ -1007,7 +1103,7 @@ class I18nKeyCoverageIT {
                 Matcher matcher = pattern.matcher(read(resource));
                 while (matcher.find()) {
                     used.computeIfAbsent(matcher.group(1), key -> new TreeSet<>())
-                        .add(path.substring(path.indexOf(DIRIGIBLE) + DIRIGIBLE.length()));
+                        .add(pagePath(path));
                 }
             }
         }

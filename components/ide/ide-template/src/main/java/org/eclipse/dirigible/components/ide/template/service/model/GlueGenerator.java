@@ -51,11 +51,12 @@ class GlueGenerator {
 
     /** The names of the collections this generator handles. */
     private static final List<String> COLLECTIONS = List.of("triggers", "resolvers", "fieldLoaders", "assignees", "timerLoaders", "waits",
-            "aborts", "deleteAborts", "setters", "claimListeners", "writers", "notifications", "schedules", "integrations", "inbound",
-            "inboundMessages", "inboundFiles", "imports", "captures", "outbound", "exports", "stepEvents", "rollups", "expansions",
-            "expansionCleanups", "settlements", "settlementListeners", "settlementCleanups", "generates", "generateEvents",
-            "generateReopens", "generateLineReleases", "transitions", "personalTransitions", "sends", "posts", "aggregates", "postings",
-            "postingReopens", "postReopens", "periodReopenNotices", "printFeeders", "snapshots", "numbering", "resolves");
+            "taskEnds", "aborts", "deleteAborts", "setters", "claimListeners", "stampListeners", "writers", "notifications", "schedules",
+            "scheduleDelegates", "integrations", "inbound", "inboundMessages", "inboundFiles", "imports", "captures", "outbound", "exports",
+            "stepEvents", "rollups", "expansions", "expansionCleanups", "settlements", "settlementListeners", "settlementCleanups",
+            "generates", "generateEvents", "generateReopens", "generateLineReleases", "createItems", "transitions", "personalTransitions",
+            "sends", "posts", "aggregates", "postings", "postingReopens", "postReopens", "periodReopenNotices", "printFeeders", "snapshots",
+            "numbering", "resolves", "members");
 
     /** The renderer. */
     private final ModelTemplateRenderer renderer;
@@ -99,13 +100,16 @@ class GlueGenerator {
             case "assignees" -> each(collection, source, content, model, parameters, GlueGenerator::bindAssignee);
             case "timerLoaders" -> each(collection, source, content, model, parameters, GlueGenerator::bindTimerLoader);
             case "waits" -> each(collection, source, content, model, parameters, GlueGenerator::bindWait);
+            case "taskEnds" -> each(collection, source, content, model, parameters, GlueGenerator::bindTaskEnd);
             case "aborts" -> each(collection, source, content, model, parameters, GlueGenerator::bindAbort);
             case "deleteAborts" -> each(collection, source, content, model, parameters, GlueGenerator::bindDeleteAbort);
             case "setters" -> each(collection, source, content, model, parameters, GlueGenerator::bindSetter);
             case "claimListeners" -> each(collection, source, content, model, parameters, GlueGenerator::bindClaimListener);
+            case "stampListeners" -> each(collection, source, content, model, parameters, GlueGenerator::bindStampListener);
             case "writers" -> each(collection, source, content, model, parameters, GlueGenerator::bindWriter);
             case "notifications" -> each(collection, source, content, model, parameters, GlueGenerator::bindNotification);
             case "schedules" -> each(collection, source, content, model, parameters, GlueGenerator::bindSchedule);
+            case "scheduleDelegates" -> each(collection, source, content, model, parameters, GlueGenerator::bindScheduleDelegate);
             case "integrations" -> each(collection, source, content, model, parameters, GlueGenerator::bindIntegration);
             case "inbound" -> each(collection, source, content, model, parameters, GlueGenerator::bindInbound);
             case "inboundMessages" -> each(collection, source, content, model, parameters, GlueGenerator::bindInboundMessage);
@@ -128,6 +132,11 @@ class GlueGenerator {
             // the create-from they surround cannot be rendered from divergent data.
             case "generates", "generateEvents", "generateReopens", "generateLineReleases" -> each(collection, source, content, model,
                     parameters, GlueGenerator::bindGenerate);
+            // A create-from descriptor too (#9194), plus the header's foreign key naming the source.
+            case "createItems" -> each(collection, source, content, model, parameters, (item, context, generation) -> {
+                bindGenerate(item, context, generation);
+                context.put("viaProperty", str(item, "viaProperty"));
+            });
             case "transitions" -> each(collection, source, content, model, parameters, GlueGenerator::bindTransition);
             // The owner's run from the personal surface (issue #8406): the same descriptor and the same
             // template as the power run, bound with the personal scope on top.
@@ -145,6 +154,7 @@ class GlueGenerator {
             case "snapshots" -> each(collection, source, content, model, parameters, GlueGenerator::bindSnapshot);
             case "numbering" -> each(collection, source, content, model, parameters, GlueGenerator::bindNumbering);
             case "resolves" -> each(collection, source, content, model, parameters, GlueGenerator::bindResolve);
+            case "members" -> each(collection, source, content, model, parameters, GlueGenerator::bindMembers);
             case "rollups" -> rollups(source, content, model, parameters);
             case "aggregates" -> aggregates(source, content, model, parameters);
             default -> List.of();
@@ -250,9 +260,23 @@ class GlueGenerator {
      * @return the fully qualified repository class
      */
     private static String personalIdentityRepositoryClass(Map<String, Object> item, Map<String, Object> parameters) {
+        return identityRepositoryClass(item, "personal", parameters);
+    }
+
+    /**
+     * The repository of the identity entity whose coordinates an entry carries under the given key
+     * prefix ({@code <prefix>TargetEntity}, {@code <prefix>TargetPerspective}, ...). A cross-model
+     * target resolves against the owner model's generation folder.
+     *
+     * @param item the descriptor
+     * @param prefix the prefix of the target coordinates
+     * @param parameters the generation parameters
+     * @return the fully qualified repository class
+     */
+    private static String identityRepositoryClass(Map<String, Object> item, String prefix, Map<String, Object> parameters) {
         String genFolder =
-                truthy(item, "personalCrossModel") ? sanitize(item, "personalTargetModel") : str(parameters, "javaGenFolderName");
-        return "gen." + genFolder + ".data." + sanitize(item, "personalTargetPerspective") + "." + str(item, "personalTargetEntity")
+                truthy(item, prefix + "CrossModel") ? sanitize(item, prefix + "TargetModel") : str(parameters, "javaGenFolderName");
+        return "gen." + genFolder + ".data." + sanitize(item, prefix + "TargetPerspective") + "." + str(item, prefix + "TargetEntity")
                 + "Repository";
     }
 
@@ -381,6 +405,20 @@ class GlueGenerator {
     }
 
     /**
+     * Binds a task-ending listener (#9247) - the handler that ends a waiting user task when an entity
+     * event overtakes it. It resolves the process-carrying record exactly as a wait listener does, so
+     * it carries the wait's keys plus the task it ends.
+     *
+     * @param item the descriptor
+     * @param context the template context
+     * @param parameters the generation parameters
+     */
+    private static void bindTaskEnd(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
+        bindWait(item, context, parameters);
+        copy(context, item, "task");
+    }
+
+    /**
      * Binds an abort listener - the handler that cancels an instance when the record reaches a matching
      * status.
      *
@@ -444,6 +482,100 @@ class GlueGenerator {
         copy(context, item, "process", "userTask", "className", "entity", "perspective", "keyProperty", "keyAccessor", "field",
                 "claimValue", "unclaimValue");
         context.put("javaPerspective", sanitize(item, "perspective"));
+    }
+
+    /**
+     * Binds a stamp listener (#9248) - the task listener that writes who completed its user task, and
+     * when, on the record. A completer written as a record resolves through the identity entity's
+     * repository, in the owner model's generation folder when that entity is another model's.
+     *
+     * @param item the descriptor
+     * @param context the template context
+     * @param parameters the generation parameters
+     */
+    private static void bindStampListener(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
+        copy(context, item, "process", "userTask", "className", "entity", "perspective", "keyProperty", "keyAccessor", "byField", "atField",
+                "byFkProperty", "byTargetEntity", "byIdentityProperty", "byTargetKey");
+        context.put("javaPerspective", sanitize(item, "perspective"));
+        context.put("byLogin", !strOr(item, "byField", "").isEmpty());
+        context.put("stampsAt", !strOr(item, "atField", "").isEmpty());
+        boolean byRecord = truthy(item, "byFkProperty");
+        context.put("byRecord", byRecord);
+        if (byRecord) {
+            context.put("byIdentityRepositoryClass", identityRepositoryClass(item, "by", parameters));
+        } else {
+            context.remove("byIdentityRepositoryClass");
+        }
+    }
+
+    /**
+     * Binds an identity entity's {@code members:} (#9180) - the tenant member handler that makes the
+     * record of a member who signs in or whom the users snapshot reports, and writes what a removal and
+     * an erasure write on it. The descriptor carries each value as data (the field, its SQL type, a
+     * literal or the member facts it reads); the Java each one becomes is decided here.
+     *
+     * @param item the descriptor
+     * @param context the template context
+     * @param parameters the generation parameters
+     */
+    private static void bindMembers(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
+        copy(context, item, "className", "entity", "perspective", "keyProperty", "identityProperty");
+        context.put("javaPerspective", sanitize(item, "perspective"));
+        boolean signIn = truthy(item, "createOnSignIn");
+        boolean snapshot = truthy(item, "createOnSnapshot");
+        context.put("createOnSignIn", signIn);
+        context.put("createOnSnapshot", snapshot);
+        context.put("creates", signIn || snapshot);
+        String keyProperty = str(item, "keyProperty");
+        context.put("createAssignments", memberAssignments(asMaps(item.get("create")), keyProperty));
+        List<Map<String, Object>> removed = memberAssignments(asMaps(item.get("removed")), keyProperty);
+        List<Map<String, Object>> forget = memberAssignments(asMaps(item.get("forget")), keyProperty);
+        context.put("removedAssignments", removed);
+        context.put("forgetAssignments", forget);
+        context.put("writesRemoved", !removed.isEmpty());
+        context.put("writesForget", !forget.isEmpty());
+    }
+
+    /**
+     * Renders the values of a {@code members:} {@code set:} map, in the authored order, as the Java
+     * expression each one assigns: {@code null}; a member fact read off the {@code member} handed to
+     * the handler, the first with a value winning; {@code {erased}} as a placeholder unique to the
+     * record held in {@code current}; else the literal in the field's own Java type.
+     *
+     * @param assignments the descriptor's values
+     * @param keyProperty the entity's primary-key property, which {@code {erased}} is made unique by
+     * @return one {@code {field, expression}} per value
+     */
+    static List<Map<String, Object>> memberAssignments(List<Map<String, Object>> assignments, String keyProperty) {
+        List<Map<String, Object>> rendered = new ArrayList<>(assignments.size());
+        for (Map<String, Object> assignment : assignments) {
+            String field = str(assignment, "field");
+            String expression = switch (strOr(assignment, "kind", "")) {
+                case "null" -> "null";
+                case "erased" -> "\"erased-\" + current." + keyProperty;
+                case "fact" -> {
+                    List<String> facts = new ArrayList<>();
+                    Object raw = assignment.get("facts");
+                    if (raw instanceof List<?> list) {
+                        for (Object fact : list) {
+                            facts.add(javaString(String.valueOf(fact)));
+                        }
+                    }
+                    yield "member.firstOf(" + String.join(", ", facts) + ")";
+                }
+                default -> {
+                    String javaClass = ModelDataTypes.parse(str(assignment, "dataType"))
+                                                     .javaClass();
+                    String literal = JavaLiterals.defaultValueExpression(javaClass, str(assignment, "value"), field);
+                    yield literal == null ? javaString(str(assignment, "value")) : literal;
+                }
+            };
+            Map<String, Object> member = new LinkedHashMap<>();
+            member.put("field", field);
+            member.put("expression", expression);
+            rendered.add(member);
+        }
+        return rendered;
     }
 
     /**
@@ -543,7 +675,7 @@ class GlueGenerator {
         } else {
             context.remove("genFieldAssignments");
         }
-        copyJavaLiterals(context, item, "cron");
+        bindCron(item, context);
         context.put("generates", generates);
         context.put("notifies", notifies);
         context.put("javaPerspective", sanitize(item, "perspective"));
@@ -568,6 +700,41 @@ class GlueGenerator {
                 generates ? (truthy(item, "genCrossModel") ? sanitize(item, "genToModel") : str(parameters, "javaGenFolderName")) : "");
         context.put("genToJavaPerspective", generates ? sanitize(item, "genToPerspective") : "");
         context.put("genChildren", scheduleChildren(item.get("genChildren"), parameters));
+    }
+
+    /**
+     * Binds a delegate schedule (issue #9253) - the job that hands every row its query matches, or once
+     * per firing the bare tick, to the hand-written class the schedule names.
+     *
+     * @param item the descriptor
+     * @param context the template context
+     * @param parameters the generation parameters
+     */
+    private static void bindScheduleDelegate(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
+        copy(context, item, "name", "className", "delegateClass", "entity", "rowKeyProperty");
+        bindCron(item, context);
+        boolean hasEntity = truthy(item, "hasEntity");
+        context.put("hasEntity", hasEntity);
+        if (hasEntity) {
+            bindCriteria(context, item);
+            context.put("javaPerspective", sanitize(item, "perspective"));
+            context.put("sourceGenFolder",
+                    truthy(item, "sourceCrossModel") ? sanitize(item, "sourceModel") : str(parameters, "javaGenFolderName"));
+        }
+    }
+
+    /**
+     * Binds a schedule's cron: the expression as a Java literal, or - for a {@code cron: "@config:KEY"}
+     * (issue #9253) - the key the job reads it from when it is registered. A descriptor written before
+     * the key existed carries none, so its job renders as it always did.
+     *
+     * @param item the descriptor
+     * @param context the template context
+     */
+    private static void bindCron(Map<String, Object> item, Map<String, Object> context) {
+        copyJavaLiterals(context, item, "cron", "cronConfigKey");
+        String configKey = str(item, "cronConfigKey");
+        context.put("cronFromConfig", configKey != null && !configKey.isBlank());
     }
 
     /**

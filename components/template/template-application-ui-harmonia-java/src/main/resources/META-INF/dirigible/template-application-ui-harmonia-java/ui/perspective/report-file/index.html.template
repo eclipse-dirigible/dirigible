@@ -25,7 +25,7 @@
                 <div class="vbox gap-1">
                   <span class="text-xs text-muted-foreground" x-text="T('application-core:shell.list.dateFrom', 'From')"></span>
                   <div x-h-date-picker>
-                    <input type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-label="T('application-core:shell.list.dateFrom', 'From')" />
+                    <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-label="T('application-core:shell.list.dateFrom', 'From')" />
                     <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
                     <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="filterDraft.from"></div>
                   </div>
@@ -33,7 +33,7 @@
                 <div class="vbox gap-1">
                   <span class="text-xs text-muted-foreground" x-text="T('application-core:shell.list.dateTo', 'To')"></span>
                   <div x-h-date-picker>
-                    <input type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-label="T('application-core:shell.list.dateTo', 'To')" />
+                    <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-label="T('application-core:shell.list.dateTo', 'To')" />
                     <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
                     <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="filterDraft.to"></div>
                   </div>
@@ -64,7 +64,7 @@
               </select>
             </template>
             <template x-if="editedFilterColumn && editedFilterColumn.kind === 'text'">
-              <input x-h-input type="text" class="w-full" x-model="filterDraft.contains" @keydown.enter="${dismiss}applyFilterDraft()"
+              <input autocomplete="off" x-h-input type="text" class="w-full" x-model="filterDraft.contains" @keydown.enter="${dismiss}applyFilterDraft()"
                      :aria-label="columnLabel(editedFilterColumn.key)" :placeholder="T('application-core:shell.report.contains', 'contains...')" />
             </template>
 #end
@@ -228,7 +228,7 @@
               <div x-h-date-picker>
                 <!-- No Enter here: Enter would run the report before the picker has taken the typed day.
                      A date is applied with Apply, as in the Filter menu. -->
-                <input type="text" :id="'report-param-' + pi" :placeholder="HarmoniaFormat.dateHint()" />
+                <input autocomplete="off" type="text" :id="'report-param-' + pi" :placeholder="HarmoniaFormat.dateHint()" />
                 <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
                 <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="params[p.name]"></div>
               </div>
@@ -237,7 +237,7 @@
               <div x-h-input-number><input type="number" step="any" :id="'report-param-' + pi" x-model.number="params[p.name]" @keydown.enter="applyFilters()" /></div>
             </template>
             <template x-if="p.kind === 'text'">
-              <input x-h-input type="text" :id="'report-param-' + pi" x-model="params[p.name]" @keydown.enter="applyFilters()" />
+              <input autocomplete="off" x-h-input type="text" :id="'report-param-' + pi" x-model="params[p.name]" @keydown.enter="applyFilters()" />
             </template>
           </div>
         </template>
@@ -297,7 +297,7 @@
       <div x-show="state === 'loading'"><div x-h-spinner></div></div>
       <div x-show="state === 'error'" x-h-info-page>
         <div x-h-info-page-header>
-          <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-error" role="img" aria-label="error"></svg></div>
+          <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-error" role="presentation" aria-hidden="true"></svg></div>
           <div x-h-info-page-title x-text="T('application-core:shell.report.notRun', 'The report could not be run')"></div>
           <div x-h-info-page-description x-text="error"></div>
         </div>

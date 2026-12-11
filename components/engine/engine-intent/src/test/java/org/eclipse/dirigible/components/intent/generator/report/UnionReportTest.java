@@ -113,14 +113,14 @@ class UnionReportTest {
             "INSERT INTO \"BILLING_CUSTOMER\" VALUES (1, 'Acme'), (2, 'Beta')", "INSERT INTO \"BILLING_INVOICE\" VALUES"
                     // Acme: due tomorrow -> not yet due.
                     + " (1, DATE '2026-06-01', DATE '2026-07-01', 100, 0, 1, 3),"
-                    // due today, partially paid -> its remaining 150 in 0-30.
+                    // due today, partially paid -> its remaining 150 is not yet due (#9108).
                     + " (2, DATE '2026-06-01', DATE '2026-06-30', 200, 50, 1, 3),"
                     // a draft is not a receivable, however overdue.
                     + " (3, DATE '2026-01-01', DATE '2026-01-01', 999, 0, 1, 1),"
                     // Beta: 46 days past due -> 31-60.
                     + " (4, DATE '2026-05-01', DATE '2026-05-15', 60, NULL, 2, 3)",
             "INSERT INTO \"BILLING_CREDIT_NOTE\" VALUES"
-                    // Acme: 30 of a 40 credit still unallocated, 20 days old -> -30 in 0-30.
+                    // Acme: 30 of a 40 credit still unallocated, 20 days old -> -30 in 1-30.
                     + " (1, DATE '2026-06-10', 40, 10, 1),"
                     // Beta: fully allocated -> nothing open.
                     + " (2, DATE '2026-06-10', 60, 60, 2)",
@@ -151,8 +151,8 @@ class UnionReportTest {
 
         assertEquals(List.of("Acme", "Beta"), List.copyOf(report.keySet()));
         Map<String, BigDecimal> acme = report.get("Acme");
-        assertAmount("100.00", acme, "Not Yet Due"); // due tomorrow
-        assertAmount("120.00", acme, "Overdue 0-30"); // partially paid 150 - unallocated credit 30
+        assertAmount("250.00", acme, "Not Yet Due"); // due tomorrow (100) + due today, partially paid (150)
+        assertAmount("-30.00", acme, "Overdue 1-30"); // the unallocated credit
         assertAmount("0.00", acme, "Overdue 31-60");
         assertAmount("0.00", acme, "Overdue 61-90");
         assertAmount("500.00", acme, "Overdue 90+"); // the opening item, by its own due date

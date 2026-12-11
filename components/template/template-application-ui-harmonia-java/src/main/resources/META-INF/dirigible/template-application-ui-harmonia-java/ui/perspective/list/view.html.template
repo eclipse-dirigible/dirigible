@@ -22,10 +22,10 @@
     <span x-h-toolbar-title class="shrink-0 text-2xl font-semibold tracking-tight" x-text="T('$projectName:${tprefix}.t.${dataName}', '${name}')"></span>
     <div x-h-toolbar-spacer></div>
     <div x-h-input-group data-size="sm">
-      <input x-h-input.group type="text" :placeholder="T('$projectName:${tprefix}.messages.inputSearch', 'Search ${menuLabel}...', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') })"
+      <input autocomplete="off" x-h-input.group type="text" :placeholder="T('$projectName:${tprefix}.messages.inputSearch', 'Search ${menuLabel}...', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') })"
              x-model="searchTerm" @input="onSearchChange()" />
       <div x-h-input-group-addon data-align="inline-start">
-        <svg x-h-icon data-icon="search" class="size-4" role="img" aria-label="search"></svg>
+        <svg x-h-icon data-icon="search" class="size-4" role="presentation" aria-hidden="true"></svg>
       </div>
     </div>
 #if($calendarView || $slotsView)
@@ -90,7 +90,7 @@
   <div x-show="displayState === 'error'" x-h-info-page class="p-4">
     <div x-h-info-page-header>
       <div x-h-info-page-media.icon>
-        <svg x-h-icon data-icon="circle-error" role="img" aria-label="error"></svg>
+        <svg x-h-icon data-icon="circle-error" role="presentation" aria-hidden="true"></svg>
       </div>
       <div x-h-info-page-title x-text="T('$projectName:${tprefix}.messages.error.loading', 'Could not load')"></div>
       <div x-h-info-page-description x-text="error"></div>
@@ -147,7 +147,7 @@
                 <td x-h-table-cell data-col-free x-text="T('$projectName:${tprefix}.messages.noMatch', 'No matching {{name}}', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') })"></td>
               </tr>
               <template x-for="row in paginatedItems" :key="row.${primaryKeysString}">
-                <tr x-h-table-row data-hoverable="true" :data-state="isSelected(row) ? 'selected' : ''" @click="selectRow(row)" style="cursor:pointer;">
+                <tr x-h-table-row data-hoverable="true" :data-state="isSelected(row) ? 'selected' : ''" @click="rowClicked($event, row)" style="cursor:pointer;">
 #set($stickyStartDone = false)
 #foreach($property in $listProperties)
 #if(!$property.dataAutoIncrement && $property.widgetIsMajor)
@@ -167,6 +167,9 @@
                   <td x-h-table-cell${stickyStart}#visibleGate($property) x-text="window.HarmoniaFormat.documentNumber(row.${property.name})"></td>
 #elseif($property.booleanTrueKey)
                   <td x-h-table-cell${stickyStart}#visibleGate($property) x-text="booleanText(row.${property.name}, #booleanWords($property))"></td>
+#elseif($property.widgetType == "URL")
+                  <!-- A URL field (intent format: url, #9249): a link that opens in a new tab, or the text of a stored value that is no http(s) address. -->
+                  <td x-h-table-cell${stickyStart}#visibleGate($property)><a x-show="linkHref(row.${property.name})" :href="linkHref(row.${property.name})" target="_blank" rel="noopener noreferrer" class="underline" data-row-control x-text="linkHref(row.${property.name})"></a><span x-show="!linkHref(row.${property.name})" x-text="#emptyOpen($property, "row.${property.name}")displayValue(row.${property.name})#emptyClose($property)"></span></td>
 #else
                   <td x-h-table-cell${stickyStart}#visibleGate($property) x-text="#emptyOpen($property, "row.${property.name}")displayValue(row.${property.name})#emptyClose($property)"></td>
 #end
@@ -209,7 +212,7 @@
     <div x-h-split-panel data-size="40%" :data-hidden="!selected">
       <div x-show="!selected" x-h-info-page class="p-4">
         <div x-h-info-page-header>
-          <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-info" role="img" aria-label="info"></svg></div>
+          <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-info" role="presentation" aria-hidden="true"></svg></div>
           <div x-h-info-page-title x-text="T('$projectName:${tprefix}.defaults.selectTitle', 'Select a ${name}', { name: T('$projectName:${tprefix}.t.${dataName}', '${name}') })"></div>
           <div x-h-info-page-description x-text="#if($hasProcess)T('$projectName:${tprefix}.messages.detailSelectRecordTasks', 'Choose a row to see all its details and pending tasks.')#{else}T('$projectName:${tprefix}.messages.detailSelectRecord', 'Choose a row to see all its details.')#end"></div>
         </div>
@@ -269,6 +272,8 @@
             <span x-text="window.HarmoniaFormat.documentNumber(selected?.${property.name})"></span>
 #elseif($property.booleanTrueKey)
             <span x-text="booleanText(selected?.${property.name}, #booleanWords($property))"></span>
+#elseif($property.widgetType == "URL")
+            <span><a x-show="linkHref(selected?.${property.name})" :href="linkHref(selected?.${property.name})" target="_blank" rel="noopener noreferrer" class="underline" x-text="linkHref(selected?.${property.name})"></a><span x-show="!linkHref(selected?.${property.name})" x-text="#emptyOpen($property, "selected?.${property.name}")displayValue(selected?.${property.name})#emptyClose($property)"></span></span>
 #else
             <span x-text="#emptyOpen($property, "selected?.${property.name}")displayValue(selected?.${property.name}, $isDate)#emptyClose($property)"></span>
 #end

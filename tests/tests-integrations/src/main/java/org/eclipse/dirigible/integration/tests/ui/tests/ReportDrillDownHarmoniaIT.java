@@ -38,7 +38,8 @@ import com.codeborne.selenide.Selenide;
  * relation dimensions links, on the report page and on its dashboard list tile, to the source's
  * list filtered by the row's labels - so "High | REOPENED | 3" lands on exactly those three
  * tickets, with one filter chip per dimension. A report the list cannot repeat (a month bucket)
- * renders no links.
+ * renders no links. A report narrowed to a date window (#9080) keeps its links, and they name the
+ * window too: the list opens on the row's records of that window only.
  */
 class ReportDrillDownHarmoniaIT extends UserInterfaceIntegrationTest {
 
@@ -53,6 +54,7 @@ class ReportDrillDownHarmoniaIT extends UserInterfaceIntegrationTest {
             "/services/ide/intent/generate?workspace=" + WORKSPACE + "&project=" + PROJECT + "&path=app.intent";
     private static final String APP = "/services/web/" + PROJECT + "/gen/helpdesk/index.html";
     private static final String BY_STATUS_PAGE = "/services/web/" + PROJECT + "/gen/ticketsbystatus/reports/TicketsByStatus/index.html";
+    private static final String OPENED_PAGE = "/services/web/" + PROJECT + "/gen/openedbystatus/reports/OpenedByStatus/index.html";
     private static final String BY_MONTH_PAGE = "/services/web/" + PROJECT + "/gen/ticketsbymonth/reports/TicketsByMonth/index.html";
 
     private static final String INTENT_YAML = """
@@ -69,7 +71,7 @@ class ReportDrillDownHarmoniaIT extends UserInterfaceIntegrationTest {
                   - { name: id,   type: integer, primaryKey: true, generated: true }
                   - { name: name, type: string }
               - name: Ticket
-                list: [subject, priority, status, escalated]
+                list: [subject, priority, status, escalated, openedOn]
                 fields:
                   - { name: id,        type: integer, primaryKey: true, generated: true }
                   - { name: subject,   type: string }
@@ -83,6 +85,19 @@ class ReportDrillDownHarmoniaIT extends UserInterfaceIntegrationTest {
                 source: Ticket
                 dimensions: [priority, status]
                 measures: ["count(*)"]
+                widget: { kind: list, limit: 5, section: Sales }
+              - name: OpenedByStatus
+                source: Ticket
+                dimensions: [status]
+                measures: ["count(*)"]
+                period: { target: openedOn, default: custom }
+              - name: OctoberByEscalation
+                source: Ticket
+                dimensions: [escalated]
+                measures: ["count(*)"]
+                parameters:
+                  - { name: fromDate, target: openedOn, op: ge, initial: "2026-10-01" }
+                  - { name: toDate,   target: openedOn, op: le, initial: "2026-10-31" }
                 widget: { kind: list, limit: 5, section: Sales }
               - name: TicketsByMonth
                 source: Ticket
@@ -125,6 +140,12 @@ class ReportDrillDownHarmoniaIT extends UserInterfaceIntegrationTest {
 
     /** The link of the report row "High | REOPENED", on the report page or the dashboard tile. */
     private static final String HIGH_REOPENED_LINK = "//tr[td[normalize-space()='REOPENED']]/td[1]/a[normalize-space()='High']";
+
+    /** The link of the one-dimension report row "REOPENED" on its report page. */
+    private static final String REOPENED_LINK = "//tr/td[1]/a[normalize-space()='REOPENED']";
+
+    /** The link of the tile row counting the tickets that are not escalated. */
+    private static final String NOT_ESCALATED_TILE_LINK = "//tr/td[1]/a[normalize-space()='false' or normalize-space()='No']";
 
     @Autowired
     private IRepository repository;
@@ -188,6 +209,66 @@ class ReportDrillDownHarmoniaIT extends UserInterfaceIntegrationTest {
                 .click();
         assertEquals("A,B,C|High;REOPENED", poll(state -> state.startsWith("A,B,C|")),
                 "the tile's row must open the Tickets list filtered to its priority and status, with both chips");
+    }
+
+    @Test
+    void a_windowed_report_row_opens_its_records_of_that_window() {
+        ide.openHomePage();
+        browser.openPath(OPENED_PAGE);
+        // All time: the row counts every REOPENED ticket, and its link names no window.
+        Selenide.$x(REOPENED_LINK)
+                .shouldBe(Condition.visible);
+        assertEquals("/Ticket?Status=REOPENED", reportLinkOf("REOPENED"), "an open window must name no dates");
+        // October: the same row now counts C and E only, and its link says so.
+        Selenide.executeJavaScript("""
+                var page = Alpine.$data(document.querySelector('[x-data]'));
+                page.params.fromDate = '2026-10-01';
+                page.params.toDate = '2026-10-31';
+                page.applyFilters();
+                """);
+        long deadline = System.currentTimeMillis() + POLL_TIMEOUT_MILLIS;
+        String link = reportLinkOf("REOPENED");
+        while (System.currentTimeMillis() < deadline && !link.contains("OpenedOn.from")) {
+            Selenide.sleep(POLL_INTERVAL_MILLIS);
+            link = reportLinkOf("REOPENED");
+        }
+        assertEquals("/Ticket?Status=REOPENED&OpenedOn.from=2026-10-01&OpenedOn.to=2026-10-31", link,
+                "the row's link must name the window its count was read in");
+        Selenide.$x(REOPENED_LINK)
+                .shouldBe(Condition.visible)
+                .click();
+        String state = poll(listState -> listState.startsWith("C,E|"));
+        assertTrue(state.startsWith("C,E|REOPENED;") && state.contains("2026"),
+                "the row must open the REOPENED tickets of October only, with the status and the date range chips, got " + state);
+    }
+
+    @Test
+    void a_windowed_list_tile_row_names_its_default_window() {
+        ide.openHomePage();
+        browser.openPath(APP + "#/");
+        browser.openPath(APP + "#/");
+        // October holds C, D (not escalated) and E (escalated); the tile counts the parameters' defaults.
+        Selenide.$x(NOT_ESCALATED_TILE_LINK)
+                .shouldBe(Condition.visible)
+                .click();
+        String state = poll(listState -> listState.startsWith("C,D|"));
+        assertTrue(state.startsWith("C,D|"), "the tile's row must open the tickets of its default window only, got " + state);
+        String hash = Selenide.executeJavaScript("return window.location.hash;");
+        assertEquals("#/Ticket?Escalated=false&OpenedOn.from=2026-10-01&OpenedOn.to=2026-10-31", hash);
+    }
+
+    /**
+     * The drill link the open report page computes for the row whose first cell reads {@code label}.
+     */
+    private static String reportLinkOf(String label) {
+        String link = Selenide.executeJavaScript("""
+                var root = document.querySelector('[x-data]');
+                if (!root || !window.Alpine) return '';
+                var page = Alpine.$data(root);
+                var row = (page.rows || []).find(r => Object.values(r).indexOf(arguments[0]) >= 0);
+                return row && page.drillLink ? (page.drillLink(row) || '') : '';
+                """, label);
+        return link == null ? "" : link;
     }
 
     @Test
