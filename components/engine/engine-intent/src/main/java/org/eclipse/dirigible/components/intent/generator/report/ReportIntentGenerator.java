@@ -3188,6 +3188,22 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
+     * Whether a report's query reads a translated column - joins a language table on {@code :language}
+     * (#6544) - so what it answers depends on the language it runs in: an export over it may then
+     * declare the languages its file is written in (#9159).
+     *
+     * @param context the generation context
+     * @param report the report
+     * @return whether its query binds the overlay's language
+     */
+    public static boolean readsTranslations(IntentGenerationContext context, ReportIntent report) {
+        Object query = build(context, report).document()
+                                             .get("query");
+        return query != null && query.toString()
+                                     .contains(LANGUAGE_PARAMETER);
+    }
+
+    /**
      * The output columns of a plain (non-ledger) report, keyed by the authored dimension or measure
      * they come from (compared as {@link #expressionKey(String)} compares them) and valued by the
      * result-set alias the generated query names them with - what a generated report repository's rows

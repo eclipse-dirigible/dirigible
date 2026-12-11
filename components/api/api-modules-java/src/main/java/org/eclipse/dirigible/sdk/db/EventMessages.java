@@ -152,6 +152,12 @@ public final class EventMessages {
     /** The default text of the refusal of an export run with a parameter value that cannot be read. */
     public static final String EXPORT_PARAMETER_INVALID_TEXT = "The value [{value}] of the parameter [{parameter}] cannot be read.";
 
+    /** The key of the refusal of an export run in a language its file is not written in. */
+    public static final String EXPORT_LANGUAGE_NOT_OFFERED_KEY = "exportLanguageNotOffered";
+
+    /** The default text of the refusal of an export run in a language its file is not written in. */
+    public static final String EXPORT_LANGUAGE_NOT_OFFERED_TEXT = "The file is not written in [{language}] - choose one of {languages}.";
+
     private EventMessages() {}
 
     /**
@@ -362,6 +368,18 @@ public final class EventMessages {
     public static ValidationException exportParameterInvalid(String parameter, Object value) {
         return CheckMessages.refusal(key(EXPORT_PARAMETER_INVALID_KEY), EXPORT_PARAMETER_INVALID_TEXT, "parameter", parameter, "value",
                 value);
+    }
+
+    /**
+     * The refusal of an export run in a language its file is not written in (#9159).
+     *
+     * @param language the language the run asked for
+     * @param languages the languages the file is written in, as the caller lists them
+     * @return the refusal - HTTP 400 with the key
+     */
+    public static ValidationException exportLanguageNotOffered(String language, String languages) {
+        return CheckMessages.refusal(key(EXPORT_LANGUAGE_NOT_OFFERED_KEY), EXPORT_LANGUAGE_NOT_OFFERED_TEXT, "language", language,
+                "languages", languages);
     }
 
     private static String key(String name) {

@@ -57,6 +57,9 @@ public final class ExportSupport {
     /** The local each source row is held in by the generated code. */
     static final String ROW = "row";
 
+    /** The name a run's language travels under - the download's query parameter, the run's map key. */
+    static final String LANGUAGE = "language";
+
     private static final String FIXED_WIDTH = "fixedWidth";
     private static final String DELIMITED = "delimited";
     private static final String XML = "xml";
@@ -165,6 +168,7 @@ public final class ExportSupport {
             validateOrderBy(export, source, subject, issues);
             validateFileName(export, subject, issues);
             validateRecords(model, export, byName, source, subject, issues);
+            validateLanguages(model, export, byName, source, subject, issues);
         }
     }
 
@@ -329,7 +333,7 @@ public final class ExportSupport {
             return;
         }
         try {
-            fileNameParts(export.getFileName(), declaredParameters(export));
+            fileNameParts(export.getFileName(), fileNameTokens(export));
         } catch (IllegalArgumentException ex) {
             issues.add(subject + " " + ex.getMessage());
         }
@@ -481,6 +485,81 @@ public final class ExportSupport {
     }
 
     /** Whether a field declares any text normalisation. */
+    /**
+     * The file's languages (#9159): each one of the intent's, none twice, a parameter of the export not
+     * named {@code language} (the run's language travels under that name), and an entity source that
+     * reads something translated - otherwise every run would write the same values. Whether a report
+     * source reads a translated column is known only once its query is built, so that is checked at
+     * generation.
+     */
+    private static void validateLanguages(IntentModel model, ExportIntent export, Map<String, EntityIntent> byName, Source source,
+            String subject, List<String> issues) {
+        if (export.getLanguages()
+                  .isEmpty()) {
+            return;
+        }
+        Set<String> seen = new HashSet<>();
+        for (String language : export.getLanguages()) {
+            if (language == null || !model.getLanguages()
+                                          .contains(language)) {
+                issues.add(subject + " language [" + language + "] is not one of the intent's languages " + model.getLanguages());
+            } else if (!seen.add(language)) {
+                issues.add(subject + " declares language [" + language + "] twice");
+            }
+        }
+        if (declaredParameters(export).contains(LANGUAGE)) {
+            issues.add(subject + " declares parameter [" + LANGUAGE + "], which names the run's language once languages: is declared"
+                    + " - rename the parameter");
+        }
+        if (source != null && !source.isReport() && !readsTranslated(export, source, byName)) {
+            issues.add(subject + " declares languages:, but nothing it writes is translated - [" + source.name()
+                    + "] and the fields it reads through a relation are not multilingual, so every language would write the same file");
+        }
+    }
+
+    /**
+     * Whether an entity-source export writes a translated value: a field of its multilingual source, or
+     * one it reads through a relation of a multilingual entity. A total is a number and is never
+     * translated.
+     */
+    private static boolean readsTranslated(ExportIntent export, Source source, Map<String, EntityIntent> byName) {
+        for (ExportRecordIntent record : export.getRecords()) {
+            for (ExportFieldIntent field : record.getFields()) {
+                String from = trimmed(field.getFrom());
+                if (from == null || aggregate(from, source) != null || !PATH.matcher(from)
+                                                                            .matches()) {
+                    continue;
+                }
+                int dot = from.indexOf('.');
+                EntityIntent owner = source.entity();
+                String name = from;
+                if (dot >= 0) {
+                    RelationIntent relation = toOneRelation(source.entity(), from.substring(0, dot));
+                    owner = relation == null || relation.isCrossModel() ? null : byName.get(relation.getTo());
+                    name = from.substring(dot + 1);
+                }
+                FieldIntent read = owner == null ? null : fieldOf(owner, name);
+                if (owner != null && owner.isMultilingual() && read != null && read.hasLanguageColumn()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * What a {@code fileName:} may interpolate: the declared parameters, and the run's language when it
+     * has one.
+     */
+    private static Set<String> fileNameTokens(ExportIntent export) {
+        Set<String> tokens = declaredParameters(export);
+        if (!export.getLanguages()
+                   .isEmpty()) {
+            tokens.add(LANGUAGE);
+        }
+        return tokens;
+    }
+
     private static boolean normalises(ExportFieldIntent field) {
         return field.getTextCase() != null || field.getAllowed() != null || field.getReplace() != null || field.getOnDisallowed() != null
                 || Boolean.TRUE.equals(field.getCollapseSpaces()) || field.getOnLoss() != null;
@@ -509,6 +588,25 @@ public final class ExportSupport {
         Set<String> ledgers = new LinkedHashSet<>();
         for (ExportIntent export : model.getExports()) {
             if (!isBlank(export.getLedger()) && normalises(export)) {
+                ledgers.add(export.getLedger()
+                                  .trim());
+            }
+        }
+        return ledgers;
+    }
+
+    /**
+     * The ledgers of the exports written in a chosen language - the ones the EDM generator gives the
+     * column recording each run's language (#9159).
+     *
+     * @param model the intent
+     * @return the ledger entity names
+     */
+    public static Set<String> languageLedgers(IntentModel model) {
+        Set<String> ledgers = new LinkedHashSet<>();
+        for (ExportIntent export : model.getExports()) {
+            if (!isBlank(export.getLedger()) && !export.getLanguages()
+                                                       .isEmpty()) {
                 ledgers.add(export.getLedger()
                                   .trim());
             }
@@ -563,7 +661,7 @@ public final class ExportSupport {
                 continue;
             }
             try {
-                exports.add(descriptor(model, export, byName, compositionParents, gates, projectName));
+                exports.add(descriptor(model, export, byName, compositionParents, gates, projectName, context));
             } catch (IllegalArgumentException ex) {
                 String message = "Export [" + export.getName() + "]: " + ex.getMessage() + " - the export was NOT generated";
                 if (context != null) {
@@ -575,7 +673,7 @@ public final class ExportSupport {
     }
 
     private static Map<String, Object> descriptor(IntentModel model, ExportIntent export, Map<String, EntityIntent> byName,
-            Map<String, String> compositionParents, PermissionSupport.Gates gates, String projectName) {
+            Map<String, String> compositionParents, PermissionSupport.Gates gates, String projectName, IntentGenerationContext context) {
         List<String> issues = new ArrayList<>();
         Source source = validateSource(model, export, "", issues);
         if (source == null) {
@@ -657,9 +755,33 @@ public final class ExportSupport {
             loadList.add(descriptor);
         }
         entry.put("loads", loadList);
+        putLanguages(entry, export, source, byName, context);
         entry.put("fileNameReading", fileNameReading(export));
         entry.put("roles", roles(export, source, gates, projectName, compositionParents));
         return entry;
+    }
+
+    /**
+     * The file's languages and whether its rows are read translated (#9159) - neither key is written
+     * for an export that reads nothing translated, so its glue is as it was. An export that does is
+     * read in its run's language, or without one when it declares none: never in the caller's.
+     */
+    private static void putLanguages(Map<String, Object> entry, ExportIntent export, Source source, Map<String, EntityIntent> byName,
+            IntentGenerationContext context) {
+        boolean translates = source.isReport() ? context != null && ReportIntentGenerator.readsTranslations(context, source.report())
+                : readsTranslated(export, source, byName);
+        if (!export.getLanguages()
+                   .isEmpty()) {
+            if (!translates) {
+                throw new IllegalArgumentException(
+                        "declares languages:, but " + (source.isReport() ? "report [" + source.name() + "] reads no translated column"
+                                : "nothing it writes is translated") + ", so every language would write the same file");
+            }
+            entry.put("languages", new ArrayList<>(export.getLanguages()));
+        }
+        if (translates) {
+            entry.put("translates", true);
+        }
     }
 
     /**
@@ -869,7 +991,7 @@ public final class ExportSupport {
     private static Map<String, Object> fileNameReading(ExportIntent export) {
         String pattern = export.getFileName() == null ? export.getName() + "." + extension(export.getFormat()) : export.getFileName();
         List<Map<String, Object>> parts = new ArrayList<>();
-        for (String[] part : fileNameParts(pattern, declaredParameters(export))) {
+        for (String[] part : fileNameParts(pattern, fileNameTokens(export))) {
             parts.add("param".equals(part[0]) ? Readings.part(Readings.local(parameterLocal(part[1])), null) : Readings.string(part[1]));
         }
         return Readings.concat(parts, true);

@@ -957,6 +957,16 @@ class GlueGenerator {
         }
         context.put("withheldGuards", withheld);
         context.put("hasWithheld", !withheld.isEmpty());
+        // An export reading something translated reads it in its run's language, or without one -
+        // never in the caller's (#9159); one reading nothing translated is generated as it was.
+        List<String> languages = new ArrayList<>();
+        if (item.get("languages") instanceof List<?> declared) {
+            declared.forEach(language -> languages.add(javaString(String.valueOf(language))));
+        }
+        context.put("hasLanguages", !languages.isEmpty());
+        context.put("languagesJava", String.join(", ", languages));
+        context.put("translates", isTrue(item, "translates"));
+        context.put("readLanguage", languages.isEmpty() ? "null" : "paramLanguage");
         context.put("fileNameExpression", JavaExpressions.qualifiedExpression(item.get("fileNameReading")));
         String roles = str(item, "roles");
         List<String> quotedRoles = new ArrayList<>();

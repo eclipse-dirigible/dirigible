@@ -6194,6 +6194,13 @@ append-only and serves its file at its own `/{id}/download`.
   a user who does not hold one of the listed roles - the same people the entity's pages hide it from.
   A job or custom code calling the export bean gets every value. Say so when an export carries a
   restricted figure: the file a clerk downloads is not the file payroll downloads.
+- A `multilingual: true` source - or a field read through a relation of one - is written in its BASE
+  values, whoever runs the export: a file for another system is a contract, and must not change with
+  the language of whoever clicked. `languages: [bg, en]` (each one of the intent's `languages:`) lets
+  a run pick: `?language=` on the download, a `language` key in `run(Map)`, the first when none is
+  named; another language is refused (400) and records nothing. The ledger records each run's
+  `Language`, and `fileName:` may carry `{language}`. Declared on an export that reads nothing
+  translated, `languages:` is refused - it would change nothing.
 
 **Say these out loud:** nothing is written approximately. A value wider than its field, a character
 the encoding cannot represent or one XML does not allow FAILS the run (409, recorded FAILED with the

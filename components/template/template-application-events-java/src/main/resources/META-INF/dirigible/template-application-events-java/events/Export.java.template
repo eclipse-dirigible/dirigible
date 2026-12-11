@@ -95,15 +95,22 @@ public class ${className}Export {
 
     /**
      * Runs the export and answers its file.
+#if($hasLanguages)
+     * It is written in the language ?language= names, one of ${languagesJava} - the first when it
+     * names none.
+#end
      */
     @Get("/download")
 #if($rolesAnnotation != "")
     ${rolesAnnotation}
 #end
-    public void download(#foreach($parameter in $exportParameters)@QueryParam("${parameter.nameJavaLiteral}") String ${parameter.local}#if($foreach.hasNext), #end#end) {
+    public void download(#foreach($parameter in $exportParameters)@QueryParam("${parameter.nameJavaLiteral}") String ${parameter.local}#if($foreach.hasNext), #end#end#if($hasLanguages)#if(!$exportParameters.isEmpty()), #end@QueryParam("language") String language#end) {
         Map<String, Object> parameters = new LinkedHashMap<>();
 #foreach($parameter in $exportParameters)
         parameters.put("${parameter.nameJavaLiteral}", ${parameter.local});
+#end
+#if($hasLanguages)
+        parameters.put("language", language);
 #end
 #if($reportSource)
         ${ledger}Entity run;
@@ -132,6 +139,10 @@ public class ${className}Export {
      * run on ${ledger}.
      *
      * @param parameters the declared parameters by name; a blank value counts as absent
+#if($hasLanguages)
+     *        - and under "language" the language the file is written in, one of ${languagesJava},
+     *        the first when absent
+#end
      * @return the recorded run, carrying the stored file
 #if($reportSource)
      * @throws org.eclipse.dirigible.sdk.db.ValidationException when a parameter is missing - nothing is
@@ -158,6 +169,9 @@ public class ${className}Export {
     private ${ledger}Entity run(Map<String, ?> parameters, boolean forCaller) {
 #end
         Map<String, Object> arguments = arguments(parameters);
+#if($hasLanguages)
+        String paramLanguage = language(parameters);
+#end
 #foreach($guard in $withheldGuards)
         boolean ${guard.local} = forCaller && ${guard.entityClass}.isWithheldFromCaller("${guard.propertyJavaLiteral}");
 #end
@@ -186,12 +200,23 @@ public class ${className}Export {
         run.Export = "${nameJavaLiteral}";
         run.Format = "${format}";
         run.Parameters = Json.stringify(arguments);
+#if($hasLanguages)
+        run.Language = paramLanguage;
+#end
         String storagePath = null;
         try {
 #if($reportSource)
+#if($translates)
+            List<Map<String, Object>> rows = read(${readLanguage}, () -> new gen.${reportGenFolder}.data.${reportPerspective}.${report}Repository().findAll(null, null, filter));
+#else
             List<Map<String, Object>> rows = new gen.${reportGenFolder}.data.${reportPerspective}.${report}Repository().findAll(null, null, filter);
+#end
+#else
+#if($translates)
+            List<${entity}Entity> rows = read(${readLanguage}, () -> new ${entity}Repository().findAll(criteria));
 #else
             List<${entity}Entity> rows = new ${entity}Repository().findAll(criteria);
+#end
 #end
 #foreach($load in $loads)
             Map<Object, gen.${load.javaGenFolder}.data.${load.javaTargetPerspective}.${load.targetEntity}Entity> ${load.local}Cache = new java.util.HashMap<>();
@@ -217,7 +242,11 @@ public class ${className}Export {
 #end
 #foreach($load in $loads)
                 gen.${load.javaGenFolder}.data.${load.javaTargetPerspective}.${load.targetEntity}Entity ${load.local} = row.${load.fkProperty} == null ? null
+#if($translates)
+                        : ${load.local}Cache.computeIfAbsent(row.${load.fkProperty}, key -> read(${readLanguage}, () -> new gen.${load.javaGenFolder}.data.${load.javaTargetPerspective}.${load.targetEntity}Repository().findById(key)));
+#else
                         : ${load.local}Cache.computeIfAbsent(row.${load.fkProperty}, key -> new gen.${load.javaGenFolder}.data.${load.javaTargetPerspective}.${load.targetEntity}Repository().findById(key));
+#end
 #end
 #foreach($aggregate in $aggregates)
 #if($aggregate.sum)
@@ -237,7 +266,11 @@ public class ${className}Export {
 #end
 #foreach($load in $loads)
                 gen.${load.javaGenFolder}.data.${load.javaTargetPerspective}.${load.targetEntity}Entity ${load.local} = row.${load.fkProperty} == null ? null
+#if($translates)
+                        : ${load.local}Cache.computeIfAbsent(row.${load.fkProperty}, key -> read(${readLanguage}, () -> new gen.${load.javaGenFolder}.data.${load.javaTargetPerspective}.${load.targetEntity}Repository().findById(key)));
+#else
                         : ${load.local}Cache.computeIfAbsent(row.${load.fkProperty}, key -> new gen.${load.javaGenFolder}.data.${load.javaTargetPerspective}.${load.targetEntity}Repository().findById(key));
+#end
 #end
 #foreach($record in $lineRecords)
                 file.record("${record.elementJavaLiteral}", ${record.constant}#foreach($field in $record.fields), #if($field.withheldCondition)(${field.withheldCondition} ? ExportFile.WITHHELD : ${field.valueExpression})#else${field.valueExpression}#end#end);
@@ -307,6 +340,41 @@ public class ${className}Export {
         return cause;
     }
 
+#if($hasLanguages)
+    /** The languages the file may be written in, the first written when a run names none (#9159). */
+    private static final List<String> LANGUAGES = List.of(${languagesJava});
+
+    /** The run's language - the first declared when it names none; one outside them is refused. */
+    private static String language(Map<String, ?> parameters) {
+        Object requested = parameters == null ? null : parameters.get("language");
+        if (requested == null || String.valueOf(requested)
+                                        .isBlank()) {
+            return LANGUAGES.get(0);
+        }
+        String language = String.valueOf(requested)
+                                .trim();
+        if (!LANGUAGES.contains(language)) {
+            throw EventMessages.exportLanguageNotOffered(language, String.join(", ", LANGUAGES));
+        }
+        return language;
+    }
+
+#end
+#if($translates)
+    /**
+     * A read under the run's language - with none, the base values: what the file holds never depends
+     * on who runs the export (#9159). Only the reads are bound, so a refusal still reads in the
+     * caller's language.
+     */
+    private static <V> V read(String language, java.util.function.Supplier<V> read) {
+        try (org.eclipse.dirigible.sdk.security.User.LanguageBinding binding = language == null
+                ? org.eclipse.dirigible.sdk.security.User.bindNoLanguage()
+                : org.eclipse.dirigible.sdk.security.User.bindLanguage(language)) {
+            return read.get();
+        }
+    }
+
+#end
     /** The declared parameters the caller supplied, a blank value counting as absent. */
     private static Map<String, Object> arguments(Map<String, ?> parameters) {
         Map<String, Object> arguments = new LinkedHashMap<>();

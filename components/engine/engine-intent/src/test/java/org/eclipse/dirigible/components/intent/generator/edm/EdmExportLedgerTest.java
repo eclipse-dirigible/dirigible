@@ -19,8 +19,9 @@ import org.eclipse.dirigible.components.intent.parser.IntentParser;
 import org.junit.jupiter.api.Test;
 
 /**
- * The ledger of an export that normalises a field's text records what each run changed (#7925);
- * every other ledger keeps the columns it had.
+ * The ledger of an export that normalises a field's text records what each run changed (#7925), and
+ * the ledger of an export written in a chosen language records each run's language (#9159); every
+ * other ledger keeps the columns it had.
  */
 class EdmExportLedgerTest {
 
@@ -55,7 +56,18 @@ class EdmExportLedgerTest {
         List<Map<String, Object>> properties =
                 (List<Map<String, Object>>) entity(YAML.replace(" NORMALISATION", ""), "DeclarationRun").get("properties");
         assertFalse(properties.stream()
-                              .anyMatch(property -> "Normalised".equals(property.get("name"))));
+                              .anyMatch(property -> "Normalised".equals(property.get("name")) || "Language".equals(property.get("name"))));
+    }
+
+    @Test
+    void theLedgerOfAnExportWrittenInAChosenLanguageRecordsIt() {
+        String multilingual = YAML.replace("name: payroll\n", "name: payroll\nlanguages: [en, bg]\n")
+                                  .replace("  - name: Employee\n    fields:", "  - name: Employee\n    multilingual: true\n    fields:")
+                                  .replace("    ledger: DeclarationRun\n", "    ledger: DeclarationRun\n    languages: [bg, en]\n")
+                                  .replace(" NORMALISATION", "");
+        Map<String, Object> language = property(entity(multilingual, "DeclarationRun"), "Language");
+        assertEquals("VARCHAR", language.get("dataType"));
+        assertEquals("true", language.get("isReadOnlyProperty"));
     }
 
     @SuppressWarnings("unchecked")
