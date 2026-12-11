@@ -99,13 +99,21 @@ import com.zaxxer.hikari.HikariPoolMXBean;
  * which fires a posting (a plain {@code PUT} of the status is refused with a 409: the status is the
  * transition's column);</li>
  * <li>{@code print} - the order's standard {@code .print} template rendered to PDF;</li>
- * <li>{@code inbox} - {@code GET /services/inbox/tasks?type=groups} over 1 000 open tasks.</li>
+ * <li>{@code inbox} - {@code GET /services/inbox/tasks?type=groups&limit=100} over 1 000 open
+ * tasks, the page the shell's Inbox reads (the listing without a limit returns every task,
+ * #8799).</li>
  * </ul>
  * Each step reports its p50 / p95 latency, the statements a typical request of it executes - the
  * five most repeated named, so an N+1 is named rather than guessed - and the peak use of each
  * connection pool. The statements counted are the ones the request's own thread executes
  * ({@link StatementCountingDriver}): the posting and the roll-up recompute run after the commit, on
  * a listener's thread, and are not part of the request they follow.
+ *
+ * <p>
+ * The steps run twice (#9303): first on a tenth of the data (100 customers, 1 000 orders, 100
+ * tasks), then once the tables are grown to the full size. A step's typical request must execute as
+ * many statements on both - a count that follows the data is a read per row - and only the second
+ * run is gated against, or recorded as, the baseline.
  *
  * <p>
  * The numbers are gated against {@code tests/PERF_BASELINE.json} ({@link PerformanceBaseline});
@@ -139,11 +147,17 @@ class PerformanceBaselineIT extends IntegrationTest {
     private static final String CONFIRM = "/services/java/" + PROJECT + "/gen/events/perf/ConfirmOrderTransition/run";
     private static final String PRINT = "/services/print/SalesOrder";
     private static final String INBOX = "/services/inbox/tasks?type=groups";
+    /** What the shell's Inbox reads: the first page, with the size of the whole inbox in a header. */
+    private static final String INBOX_PAGE = INBOX + "&limit=100";
 
     private static final int CUSTOMERS = 1_000;
     private static final int ORDERS_SEEDED = 10_000;
     private static final int LINES_PER_ORDER = 10;
     private static final int OPEN_TASKS = 1_000;
+
+    /** The steps run first on a tenth of the data, and their statement counts must not change. */
+    private static final int SMALL_FILL_DIVISOR = 10;
+    private static final String SMALL_FILL_STEP_SUFFIX = "@small";
 
     /** The concurrent users. */
     private static final int USERS = 10;
@@ -188,6 +202,14 @@ class PerformanceBaselineIT extends IntegrationTest {
 
     private final HttpClient httpClient = HttpClient.newHttpClient();
 
+    /**
+     * Counted across both runs of the steps, so neither creates the same reference or confirms the same
+     * order twice.
+     */
+    private final AtomicInteger created = new AtomicInteger();
+    private final AtomicInteger transitioned = new AtomicInteger();
+    private final AtomicInteger searched = new AtomicInteger();
+
     /** Runs before the application context starts, which then boots on this database. */
     @BeforeAll
     @SuppressWarnings("resource")
@@ -226,25 +248,18 @@ class PerformanceBaselineIT extends IntegrationTest {
     @Test
     void theGeneratedSurfaceStaysWithinItsBaseline() throws Exception {
         deployApplication();
-        SeededIds seeded = seed();
-        parkOpenTasks();
+        SeededIds seeded = seed(CUSTOMERS / SMALL_FILL_DIVISOR, ORDERS_SEEDED / SMALL_FILL_DIVISOR);
+        parkOpenTasks(0, OPEN_TASKS / SMALL_FILL_DIVISOR);
         awaitPrintTemplate();
+        List<StepMeasurement> atSmallFill = measureSteps(SMALL_FILL_STEP_SUFFIX, seeded, CUSTOMERS / SMALL_FILL_DIVISOR);
 
-        AtomicInteger created = new AtomicInteger();
-        AtomicInteger transitioned = new AtomicInteger();
-        AtomicInteger searched = new AtomicInteger();
-        List<StepMeasurement> measurements = new ArrayList<>();
-        measurements.add(measure("listPage", i -> post(ORDERS + "/search", Map.of("conditions", List.of(), "$limit", 10, "$offset", 0))));
-        measurements.add(measure("listCount", i -> post(ORDERS + "/count", Map.of("conditions", List.of()))));
-        measurements.add(measure("search", i -> post(ORDERS + "/search",
-                Map.of("equals", Map.of("Customer", seeded.firstCustomer() + searched.getAndIncrement() % CUSTOMERS)))));
-        measurements.add(measure("create", i -> post(ORDERS, newOrder(seeded, created.getAndIncrement()))));
-        measurements.add(measure("transition", i -> confirm(seeded, transitioned.getAndIncrement())));
-        measurements.add(measure("print", i -> post(PRINT + "?lang=en", printPayload(seeded))));
-        measurements.add(measure("inbox", i -> get(INBOX)));
+        grow(seeded, CUSTOMERS / SMALL_FILL_DIVISOR, ORDERS_SEEDED / SMALL_FILL_DIVISOR);
+        parkOpenTasks(OPEN_TASKS / SMALL_FILL_DIVISOR, OPEN_TASKS);
+        List<StepMeasurement> measurements = measureSteps("", seeded, CUSTOMERS);
 
         awaitPostings(transitioned.get());
         JsonObject platformDefaults = platformDefaults();
+        report(atSmallFill, platformDefaults);
         report(measurements, platformDefaults);
 
         if (RECORD) {
@@ -252,11 +267,53 @@ class PerformanceBaselineIT extends IntegrationTest {
             LOGGER.info("Recorded the performance baseline into [{}]", BASELINE.toAbsolutePath());
             return;
         }
+        assertThat(statementGrowth(atSmallFill, measurements)).as("steps whose statements per request grow with the data")
+                                                              .isEmpty();
         PerformanceBaseline baseline = PerformanceBaseline.read(BASELINE);
         LOGGER.info("Machine factor against the baseline: {}", String.format("%.2f", baseline.machineFactor(measurements)));
         List<String> regressions = baseline.regressions(measurements);
         assertThat(regressions).as("steps beyond the baseline in [%s]", BASELINE.toAbsolutePath())
                                .isEmpty();
+    }
+
+    /**
+     * Runs every step once.
+     *
+     * @param suffix appended to each step's name, so the counts of a second run are kept apart
+     * @param customers the customers seeded so far - the search step cycles through them
+     */
+    private List<StepMeasurement> measureSteps(String suffix, SeededIds seeded, int customers)
+            throws InterruptedException, ExecutionException, SQLException {
+        List<StepMeasurement> measurements = new ArrayList<>();
+        measurements.add(
+                measure("listPage" + suffix, i -> post(ORDERS + "/search", Map.of("conditions", List.of(), "$limit", 10, "$offset", 0))));
+        measurements.add(measure("listCount" + suffix, i -> post(ORDERS + "/count", Map.of("conditions", List.of()))));
+        measurements.add(measure("search" + suffix, i -> post(ORDERS + "/search",
+                Map.of("equals", Map.of("Customer", seeded.firstCustomer() + searched.getAndIncrement() % customers)))));
+        measurements.add(measure("create" + suffix, i -> post(ORDERS, newOrder(seeded, created.getAndIncrement()))));
+        measurements.add(measure("transition" + suffix, i -> confirm(seeded, transitioned.getAndIncrement())));
+        measurements.add(measure("print" + suffix, i -> post(PRINT + "?lang=en", printPayload(seeded))));
+        measurements.add(measure("inbox" + suffix, i -> get(INBOX_PAGE)));
+        return measurements;
+    }
+
+    /**
+     * The steps whose typical request executes a different number of statements on the full data than
+     * on a tenth of it: a count that follows the row count is a read per row, which no latency baseline
+     * recorded on one data size can tell from noise.
+     */
+    private static List<String> statementGrowth(List<StepMeasurement> atSmallFill, List<StepMeasurement> atFullFill) {
+        List<String> growing = new ArrayList<>();
+        for (int i = 0; i < atFullFill.size(); i++) {
+            StepMeasurement small = atSmallFill.get(i);
+            StepMeasurement full = atFullFill.get(i);
+            if (small.statementsPerRequest() != full.statementsPerRequest()) {
+                growing.add(String.format("%s: %d statements per request at %d orders, %d at %d - %s", full.step(),
+                        small.statementsPerRequest(), ORDERS_SEEDED / SMALL_FILL_DIVISOR, full.statementsPerRequest(), ORDERS_SEEDED,
+                        full.mostRepeatedStatements()));
+            }
+        }
+        return growing;
     }
 
     private void deployApplication() {
@@ -295,32 +352,70 @@ class PerformanceBaselineIT extends IntegrationTest {
      * Fills the tables in a few set-based statements rather than through the API, which would take
      * hours for the lines alone: the measurement is of the reads and writes that follow.
      */
-    private SeededIds seed() throws SQLException {
+    private SeededIds seed(int customers, int orders) throws SQLException {
         try (Connection connection = dataSourcesManager.getDefaultDataSource()
                                                        .getConnection();
                 Statement statement = connection.createStatement()) {
-            statement.executeUpdate("""
-                    INSERT INTO "PERF_CUSTOMER" ("CUSTOMER_NAME", "CUSTOMER_EMAIL", "CUSTOMER_PHONE", "CUSTOMER_ORDER_COUNT")
-                    SELECT 'Customer ' || g, 'customer' || g || '@example.com', '+359 2 ' || g, 0
-                    FROM generate_series(1, %d) g""".formatted(CUSTOMERS));
+            insertCustomers(statement, 1, customers);
             int firstCustomer = firstId(statement, "SELECT MIN(\"CUSTOMER_ID\") FROM \"PERF_CUSTOMER\"");
-            statement.executeUpdate("""
-                    INSERT INTO "PERF_SALES_ORDER" ("SALES_ORDER_REFERENCE", "SALES_ORDER_SENT_METHOD", "SALES_ORDER_ORDER_DATE",
-                        "SALES_ORDER_AMOUNT", "SALES_ORDER_CUSTOMER", "SALES_ORDER_STATUS")
-                    SELECT 'SO-' || g, 1, DATE '%s' + (g %% 365), 100 + g, %d + (g - 1) %% %d, 1
-                    FROM generate_series(1, %d) g""".formatted(FIRST_ORDER_DATE, firstCustomer, CUSTOMERS, ORDERS_SEEDED));
+            insertOrders(statement, 1, orders, firstCustomer, customers);
             int firstOrder = firstId(statement, "SELECT MIN(\"SALES_ORDER_ID\") FROM \"PERF_SALES_ORDER\"");
-            statement.executeUpdate("""
-                    INSERT INTO "PERF_SALES_ORDER_ITEM" ("SALES_ORDER_ITEM_PRODUCT", "SALES_ORDER_ITEM_QUANTITY", "SALES_ORDER_ITEM_PRICE",
-                        "SALES_ORDER_ITEM_SALES_ORDER")
-                    SELECT 'Product ' || l, l, 10, o."SALES_ORDER_ID"
-                    FROM "PERF_SALES_ORDER" o CROSS JOIN generate_series(1, %d) l""".formatted(LINES_PER_ORDER));
-            statement.executeUpdate("""
-                    UPDATE "PERF_CUSTOMER" c SET "CUSTOMER_ORDER_COUNT" =
-                        (SELECT COUNT(*) FROM "PERF_SALES_ORDER" o WHERE o."SALES_ORDER_CUSTOMER" = c."CUSTOMER_ID")""");
-            statement.execute("ANALYZE");
+            insertLines(statement, firstOrder - 1);
+            countOrdersAndAnalyze(statement);
             return new SeededIds(firstCustomer, firstOrder);
         }
+    }
+
+    /**
+     * Fills the tables from what {@link #seed} put there to the full {@link #CUSTOMERS} /
+     * {@link #ORDERS_SEEDED}, the same shape: as many orders per customer, as many lines per order.
+     */
+    private void grow(SeededIds seeded, int customersSeeded, int ordersSeeded) throws SQLException {
+        try (Connection connection = dataSourcesManager.getDefaultDataSource()
+                                                       .getConnection();
+                Statement statement = connection.createStatement()) {
+            insertCustomers(statement, customersSeeded + 1, CUSTOMERS);
+            int lastOrder = firstId(statement, "SELECT MAX(\"SALES_ORDER_ID\") FROM \"PERF_SALES_ORDER\"");
+            insertOrders(statement, ordersSeeded + 1, ORDERS_SEEDED, seeded.firstCustomer(), CUSTOMERS);
+            insertLines(statement, lastOrder);
+            countOrdersAndAnalyze(statement);
+        }
+    }
+
+    private static void insertCustomers(Statement statement, int from, int to) throws SQLException {
+        statement.executeUpdate("""
+                INSERT INTO "PERF_CUSTOMER" ("CUSTOMER_NAME", "CUSTOMER_EMAIL", "CUSTOMER_PHONE", "CUSTOMER_ORDER_COUNT")
+                SELECT 'Customer ' || g, 'customer' || g || '@example.com', '+359 2 ' || g, 0
+                FROM generate_series(%d, %d) g""".formatted(from, to));
+    }
+
+    /**
+     * Orders {@code from..to}, spread over the {@code customers} consecutive customers from
+     * {@code firstCustomer}.
+     */
+    private static void insertOrders(Statement statement, int from, int to, int firstCustomer, int customers) throws SQLException {
+        statement.executeUpdate("""
+                INSERT INTO "PERF_SALES_ORDER" ("SALES_ORDER_REFERENCE", "SALES_ORDER_SENT_METHOD", "SALES_ORDER_ORDER_DATE",
+                    "SALES_ORDER_AMOUNT", "SALES_ORDER_CUSTOMER", "SALES_ORDER_STATUS")
+                SELECT 'SO-' || g, 1, DATE '%s' + (g %% 365), 100 + g, %d + (g - 1) %% %d, 1
+                FROM generate_series(%d, %d) g""".formatted(FIRST_ORDER_DATE, firstCustomer, customers, from, to));
+    }
+
+    /** The lines of every order whose id is above {@code afterOrder}. */
+    private static void insertLines(Statement statement, int afterOrder) throws SQLException {
+        statement.executeUpdate("""
+                INSERT INTO "PERF_SALES_ORDER_ITEM" ("SALES_ORDER_ITEM_PRODUCT", "SALES_ORDER_ITEM_QUANTITY", "SALES_ORDER_ITEM_PRICE",
+                    "SALES_ORDER_ITEM_SALES_ORDER")
+                SELECT 'Product ' || l, l, 10, o."SALES_ORDER_ID"
+                FROM "PERF_SALES_ORDER" o CROSS JOIN generate_series(1, %d) l
+                WHERE o."SALES_ORDER_ID" > %d""".formatted(LINES_PER_ORDER, afterOrder));
+    }
+
+    private static void countOrdersAndAnalyze(Statement statement) throws SQLException {
+        statement.executeUpdate("""
+                UPDATE "PERF_CUSTOMER" c SET "CUSTOMER_ORDER_COUNT" =
+                    (SELECT COUNT(*) FROM "PERF_SALES_ORDER" o WHERE o."SALES_ORDER_CUSTOMER" = c."CUSTOMER_ID")""");
+        statement.execute("ANALYZE");
     }
 
     private static int firstId(Statement statement, String query) throws SQLException {
@@ -330,9 +425,12 @@ class PerformanceBaselineIT extends IntegrationTest {
         }
     }
 
-    /** Every approval starts a review parked on a user task addressed to a role the admin holds. */
-    private void parkOpenTasks() throws InterruptedException, ExecutionException {
-        run(OPEN_TASKS, i -> post(APPROVALS, Map.of("Subject", "Approval " + i)), null);
+    /**
+     * Every approval starts a review parked on a user task addressed to a role the admin holds; adds
+     * approvals until {@code total} tasks are open.
+     */
+    private void parkOpenTasks(int open, int total) throws InterruptedException, ExecutionException {
+        run(total - open, i -> post(APPROVALS, Map.of("Subject", "Approval " + (open + i))), null);
         restAssuredExecutor.execute(() -> assertThat(given().when()
                                                             .get(INBOX)
                                                             .then()
@@ -340,7 +438,7 @@ class PerformanceBaselineIT extends IntegrationTest {
                                                             .extract()
                                                             .jsonPath()
                                                             .getList("$")).as("open tasks in the inbox")
-                                                                          .hasSize(OPEN_TASKS),
+                                                                          .hasSize(total),
                 TASKS_TIMEOUT.toSeconds());
     }
 

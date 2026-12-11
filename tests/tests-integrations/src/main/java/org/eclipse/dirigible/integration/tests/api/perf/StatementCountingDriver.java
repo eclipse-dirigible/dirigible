@@ -16,68 +16,86 @@ import java.lang.reflect.Proxy;
 import java.sql.CallableStatement;
 import java.sql.Connection;
 import java.sql.Driver;
+import java.sql.DriverManager;
 import java.sql.DriverPropertyInfo;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Statement;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.logging.Logger;
 
 /**
- * The PostgreSQL driver, with every statement it executes counted against the HTTP request the
+ * The database's own driver, with every statement it executes counted against the HTTP request the
  * executing thread is serving ({@link StatementCounter}) - so a step of
  * {@link PerformanceBaselineIT} reports how many statements one request of it costs, and which one
  * repeats, instead of leaving an N+1 to be guessed from a latency.
  *
  * <p>
- * Configured as the data sources' driver class with their ordinary {@code jdbc:postgresql:} URL,
- * which keeps the platform's database detection (by URL prefix) seeing PostgreSQL. Hikari
- * instantiates it by class name, so it is public with a public no-argument constructor, and it is
- * deliberately NOT registered with {@link java.sql.DriverManager}: a lookup by URL elsewhere in the
- * JVM keeps reaching the real driver.
+ * Configured as the data sources' driver class with their ordinary URL, which keeps the platform's
+ * database detection (by URL prefix) seeing the real database. The driver it wraps is the one
+ * {@link DriverManager} has for that URL - PostgreSQL in {@link PerformanceBaselineIT}, H2 or
+ * PostgreSQL in an IT that runs on the CI database. Hikari instantiates it by class name, so it is
+ * public with a public no-argument constructor, and it is deliberately NOT registered with
+ * {@link DriverManager}: a lookup by URL, here and elsewhere in the JVM, keeps reaching the real
+ * driver.
  */
 public final class StatementCountingDriver implements Driver {
-
-    private final Driver delegate = new org.postgresql.Driver();
 
     /** Instantiated by Hikari, by class name. */
     public StatementCountingDriver() {}
 
     @Override
     public Connection connect(String url, Properties info) throws SQLException {
-        Connection connection = delegate.connect(url, info);
+        Connection connection = delegate(url).connect(url, info);
         return connection == null ? null : proxy(Connection.class, new ConnectionHandler(connection));
     }
 
     @Override
     public boolean acceptsURL(String url) throws SQLException {
-        return delegate.acceptsURL(url);
+        return registered(url).isPresent();
     }
 
     @Override
     public DriverPropertyInfo[] getPropertyInfo(String url, Properties info) throws SQLException {
-        return delegate.getPropertyInfo(url, info);
+        return delegate(url).getPropertyInfo(url, info);
     }
 
+    /** Not a driver of its own: the version is the wrapped driver's, which depends on the URL. */
     @Override
     public int getMajorVersion() {
-        return delegate.getMajorVersion();
+        return 1;
     }
 
     @Override
     public int getMinorVersion() {
-        return delegate.getMinorVersion();
+        return 0;
     }
 
     @Override
     public boolean jdbcCompliant() {
-        return delegate.jdbcCompliant();
+        return false;
     }
 
     @Override
     public Logger getParentLogger() throws SQLFeatureNotSupportedException {
-        return delegate.getParentLogger();
+        throw new SQLFeatureNotSupportedException("The statement counting driver logs nothing of its own");
+    }
+
+    private static Driver delegate(String url) throws SQLException {
+        return registered(url).orElseThrow(() -> new SQLException("No registered driver accepts [" + url + "]"));
+    }
+
+    /** The registered driver for the URL - never this one, which is not registered. */
+    private static Optional<Driver> registered(String url) throws SQLException {
+        for (Driver driver : DriverManager.drivers()
+                                          .toList()) {
+            if (driver.acceptsURL(url)) {
+                return Optional.of(driver);
+            }
+        }
+        return Optional.empty();
     }
 
     private static <T> T proxy(Class<T> type, InvocationHandler handler) {

@@ -19,7 +19,7 @@ import java.util.Objects;
  * counted is exactly what the request itself paid for - a posting or a roll-up recompute that a
  * listener runs after the commit, on another thread, is not part of it.
  */
-final class StatementCounter {
+public final class StatementCounter {
 
     /** The key a batch execution is counted under: it carries no SQL of its own. */
     private static final String BATCH = "(batch)";
@@ -29,7 +29,7 @@ final class StatementCounter {
     private StatementCounter() {}
 
     /** Starts counting on the current thread. */
-    static void begin() {
+    public static void begin() {
         CURRENT.set(new HashMap<>());
     }
 
@@ -38,7 +38,7 @@ final class StatementCounter {
      *
      * @return the statements executed since {@link #begin()}, by SQL text
      */
-    static Map<String, Integer> end() {
+    public static Map<String, Integer> end() {
         Map<String, Integer> statements = CURRENT.get();
         CURRENT.remove();
         return statements == null ? Map.of() : statements;
