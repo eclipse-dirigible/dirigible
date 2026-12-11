@@ -87,7 +87,7 @@ class TenantExportSettingsIT extends KeycloakUserInterfaceIntegrationTest {
         // 4. the tenant keeps one archive here: a further export is not offered, and the page says why
         Selenide.$("#tenant-export-page [data-limit]")
                 .shouldBe(Condition.visible, WAIT)
-                .shouldHave(Condition.text("Delete one to make a new one"));
+                .shouldHave(Condition.text("Delete it to make a new one"));
         Selenide.$(By.id("tenant-export-start"))
                 .shouldBe(Condition.disabled);
 
