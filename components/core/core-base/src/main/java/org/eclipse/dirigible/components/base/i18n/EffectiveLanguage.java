@@ -27,7 +27,9 @@ import jakarta.servlet.http.HttpServletRequest;
  *
  * <p>
  * {@link #find()} is the "if any" variant, for what must stay without a language when no person is
- * behind the work: an event's originating language, the data overlay's base values.
+ * behind the work: an event's originating language, the data overlay's base values. A thread bound
+ * to no language on purpose ({@link ThreadLanguage#bindNone()}) has none, whatever its request says
+ * (#9159).
  */
 public final class EffectiveLanguage {
 
@@ -49,6 +51,9 @@ public final class EffectiveLanguage {
      * @return the bound language, else the request's, else empty
      */
     public static Optional<String> find(HttpServletRequest request) {
+        if (ThreadLanguage.isBoundToNone()) {
+            return Optional.empty();
+        }
         Optional<String> bound = normalized(ThreadLanguage.get());
         if (bound.isPresent() || request == null) {
             return bound;

@@ -265,6 +265,7 @@
       "importHookFailed": "Стъпка след импорта не успя - импортираните записи остават запазени.",
       "exportParameterRequired": "Параметърът [{parameter}] е задължителен.",
       "exportParameterInvalid": "Стойността [{value}] на параметъра [{parameter}] не може да бъде прочетена.",
+      "exportLanguageNotOffered": "Файлът не се записва на [{language}] - изберете един от {languages}.",
       "importNoHeader": "Файлът няма заглавен ред.",
       "importNoColumn": "Файлът няма колона [{column}] - колоните му са {columns}.",
       "importRecordTooShort": "Запис {record} има {found} колони, затова няма колона {position}.",

@@ -238,6 +238,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         // The entities declared exports record their runs on (#7855): their columns are injected below.
         Set<String> exportLedgers = ExportSupport.ledgerEntities(model);
         Set<String> normalisingLedgers = ExportSupport.normalisingLedgers(model);
+        Set<String> languageLedgers = ExportSupport.languageLedgers(model);
         Map<String, List<String>> displacedStatuses = displacedStatusProperties(model, byName);
         Map<String, Set<String>> rollupTargets = rollupTargetProperties(model, byName);
         Map<String, Set<String>> systemBackReferences = systemBackReferences(model, byName);
@@ -740,7 +741,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             // An export ledger: what ran, with which inputs, how it ended, and the file it produced.
             // Implicitly audited, so every run says who started it and when.
             if (exportLedger) {
-                properties.addAll(exportLedgerProperties(name, normalisingLedgers.contains(name)));
+                properties.addAll(exportLedgerProperties(name, normalisingLedgers.contains(name), languageLedgers.contains(name)));
                 properties.addAll(attachmentProperties(name));
                 audited = true;
             }
@@ -5662,9 +5663,10 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
      * The run columns injected into an export ledger (#7855), ahead of the stored file's metadata. The
      * generated export sets every one of them, so all are read-only; the list shows which export ran,
      * how it ended and how many rows it wrote. A ledger of an export that normalises a field's text
-     * also records every value the normalisation changed (#7925).
+     * also records every value the normalisation changed (#7925); one of an export written in a chosen
+     * language records the language of each run (#9159).
      */
-    private static List<Map<String, Object>> exportLedgerProperties(String entityName, boolean normalises) {
+    private static List<Map<String, Object>> exportLedgerProperties(String entityName, boolean normalises, boolean languages) {
         List<Map<String, Object>> props = new ArrayList<>();
         props.add(attachmentProperty(entityName, "Export", "VARCHAR", 128, true));
         props.add(attachmentProperty(entityName, "Format", "VARCHAR", 32, false));
@@ -5675,6 +5677,9 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         props.add(attachmentProperty(entityName, "ErrorMessage", "VARCHAR", 2000, false));
         if (normalises) {
             props.add(attachmentProperty(entityName, "Normalised", "CLOB", 0, false));
+        }
+        if (languages) {
+            props.add(attachmentProperty(entityName, "Language", "VARCHAR", 16, true));
         }
         return props;
     }
