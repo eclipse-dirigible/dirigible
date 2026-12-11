@@ -9,17 +9,27 @@
  */
 package org.eclipse.dirigible.components.engine.web.synchronizer;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import org.eclipse.dirigible.components.base.artefact.ArtefactLifecycle;
 import org.eclipse.dirigible.components.engine.web.domain.Expose;
 import org.eclipse.dirigible.components.engine.web.exposure.ExposeManager;
 import org.eclipse.dirigible.components.engine.web.service.ExposeService;
+import org.eclipse.dirigible.repository.api.IRepository;
+import org.eclipse.dirigible.repository.api.IRepositoryStructure;
+import org.eclipse.dirigible.repository.api.IResource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -50,11 +60,18 @@ class ExposesSynchronizerStoredRowsTest {
     private ExposeService exposeService;
 
     /**
+     * The repository the synchronizer reads the files again from; it holds none unless a test adds one.
+     */
+    private IRepository repository;
+
+    /**
      * Starts from what a new process has: no project registered.
      */
     @BeforeEach
     void setUp() {
         exposeService = mock(ExposeService.class);
+        repository = mock(IRepository.class);
+        when(repository.getResource(anyString())).thenReturn(mock(IResource.class));
         forgetProjects();
     }
 
@@ -76,7 +93,7 @@ class ExposesSynchronizerStoredRowsTest {
         assertTrue(ExposeManager.isPathExposed(HIDDEN_FILE), "A new process knows no project, so it serves all of it");
         store(expose(PROJECT, ArtefactLifecycle.CREATED, false, "ui"));
 
-        new ExposesSynchronizer(exposeService);
+        new ExposesSynchronizer(exposeService, repository);
 
         assertTrue(ExposeManager.isPathExposed(EXPOSED_FILE), "The exposed folder is served");
         assertFalse(ExposeManager.isPathExposed(HIDDEN_FILE), "A file outside the exposed folder is refused");
@@ -93,7 +110,7 @@ class ExposesSynchronizerStoredRowsTest {
     void theRestrictionDependsNeitherOnTheLifecycleNorOnRunning(ArtefactLifecycle lifecycle) {
         store(expose(PROJECT, lifecycle, true, "ui"));
 
-        new ExposesSynchronizer(exposeService);
+        new ExposesSynchronizer(exposeService, repository);
 
         assertFalse(ExposeManager.isPathExposed(HIDDEN_FILE), "A file outside the exposed folder is refused");
     }
@@ -104,7 +121,7 @@ class ExposesSynchronizerStoredRowsTest {
      */
     @Test
     void theEndOfAPassRestrictsAProjectWhoseArtefactAppearedWithoutAPhase() {
-        ExposesSynchronizer synchronizer = new ExposesSynchronizer(exposeService);
+        ExposesSynchronizer synchronizer = new ExposesSynchronizer(exposeService, repository);
         store(expose(PROJECT, ArtefactLifecycle.CREATED, false, "ui"));
 
         synchronizer.finishing();
@@ -119,7 +136,7 @@ class ExposesSynchronizerStoredRowsTest {
     @Test
     void theEndOfAPassServesThePathsTheStoredArtefactCarriesNow() {
         store(expose(PROJECT, ArtefactLifecycle.CREATED, false, "ui"));
-        ExposesSynchronizer synchronizer = new ExposesSynchronizer(exposeService);
+        ExposesSynchronizer synchronizer = new ExposesSynchronizer(exposeService, repository);
         store(expose(PROJECT, ArtefactLifecycle.UPDATED, false, "data"));
 
         synchronizer.finishing();
@@ -134,7 +151,7 @@ class ExposesSynchronizerStoredRowsTest {
     @Test
     void theEndOfAPassLiftsTheRestrictionOfAProjectWhoseArtefactIsGone() {
         store(expose(PROJECT, ArtefactLifecycle.CREATED, false, "ui"), expose(OTHER_PROJECT, ArtefactLifecycle.CREATED, false, "ui"));
-        ExposesSynchronizer synchronizer = new ExposesSynchronizer(exposeService);
+        ExposesSynchronizer synchronizer = new ExposesSynchronizer(exposeService, repository);
         store(expose(PROJECT, ArtefactLifecycle.CREATED, false, "ui"));
 
         synchronizer.finishing();
@@ -150,7 +167,7 @@ class ExposesSynchronizerStoredRowsTest {
     void anArtefactWithoutExposesLeavesItsProjectUnrestricted() {
         store(expose(PROJECT, ArtefactLifecycle.CREATED, false, (String[]) null));
 
-        new ExposesSynchronizer(exposeService);
+        new ExposesSynchronizer(exposeService, repository);
 
         assertTrue(ExposeManager.isPathExposed(HIDDEN_FILE), "Nothing is restricted without an exposes list");
     }
@@ -163,7 +180,7 @@ class ExposesSynchronizerStoredRowsTest {
     void aStoredArtefactOfAnUnreadableWebJsonRefusesItsWholeProject() {
         store(unreadable(PROJECT));
 
-        new ExposesSynchronizer(exposeService);
+        new ExposesSynchronizer(exposeService, repository);
 
         assertFalse(ExposeManager.isPathExposed(EXPOSED_FILE), "Nothing of the project is served");
         assertFalse(ExposeManager.isPathExposed(HIDDEN_FILE), "Nothing of the project is served");
@@ -176,7 +193,7 @@ class ExposesSynchronizerStoredRowsTest {
     @Test
     void theEndOfAPassFollowsAnArtefactInAndOutOfBeingReadable() {
         store(unreadable(PROJECT));
-        ExposesSynchronizer synchronizer = new ExposesSynchronizer(exposeService);
+        ExposesSynchronizer synchronizer = new ExposesSynchronizer(exposeService, repository);
 
         store(expose(PROJECT, ArtefactLifecycle.UPDATED, false, "ui"));
         synchronizer.finishing();
@@ -195,7 +212,7 @@ class ExposesSynchronizerStoredRowsTest {
     @Test
     void theEndOfAPassLiftsTheRefusalOfAProjectWhoseUnreadableArtefactIsGone() {
         store(unreadable(PROJECT));
-        ExposesSynchronizer synchronizer = new ExposesSynchronizer(exposeService);
+        ExposesSynchronizer synchronizer = new ExposesSynchronizer(exposeService, repository);
         store();
 
         synchronizer.finishing();
@@ -216,11 +233,75 @@ class ExposesSynchronizerStoredRowsTest {
         nestedUnreadable.setLocation("/" + PROJECT + "/data/web.json");
         store(expose(PROJECT, ArtefactLifecycle.CREATED, false, "ui"), nestedWithoutExposes, nestedUnreadable);
 
-        new ExposesSynchronizer(exposeService);
+        new ExposesSynchronizer(exposeService, repository);
 
         assertTrue(ExposeManager.isPathExposed(EXPOSED_FILE), "The exposed folder is served");
         assertFalse(ExposeManager.isPathExposed(HIDDEN_FILE), "A file outside the exposed folder is refused");
         assertFalse(ExposeManager.isProjectUnreadable(HIDDEN_FILE), "That refusal is the ordinary one");
+    }
+
+    /**
+     * A row an earlier version stored for {@code "ui,data"} reads back as two paths, and its file is
+     * unchanged, so no pass parses it again. The file is read when the process starts, and the row is
+     * corrected to what a pass decides for that file: the project is refused, and the row is fatal with
+     * the reason.
+     */
+    @Test
+    void aStoredRowThatSplitAPathContainingACommaIsCorrectedFromTheFile() {
+        Expose stored = expose(PROJECT, ArtefactLifecycle.CREATED, false, "ui", "data");
+        store(stored);
+        file(stored.getLocation(), "{\"exposes\":[\"ui,data\"]}");
+
+        new ExposesSynchronizer(exposeService, repository);
+
+        assertTrue(ExposeManager.isProjectUnreadable(HIDDEN_FILE), "The project is refused");
+        assertFalse(ExposeManager.isPathExposed(HIDDEN_FILE), "... the folder the split row exposed too");
+        assertFalse(ExposeManager.isPathExposed(EXPOSED_FILE), "... and every other file");
+        verify(exposeService).save(stored);
+        assertNotNull(stored.getParseError(), "The row carries the reason");
+        assertEquals(ArtefactLifecycle.FATAL, stored.getLifecycle(), "... and is fatal, for the Problems view");
+    }
+
+    /**
+     * A row that says what its file says is registered as it is and not written.
+     */
+    @Test
+    void aStoredRowMatchingItsFileIsNotRewritten() {
+        Expose stored = expose(PROJECT, ArtefactLifecycle.CREATED, false, "ui", "data");
+        store(stored);
+        file(stored.getLocation(), "{\"exposes\":[\"ui\",\"data\"]}");
+
+        new ExposesSynchronizer(exposeService, repository);
+
+        assertTrue(ExposeManager.isPathExposed(HIDDEN_FILE), "Both exposed folders are served");
+        assertFalse(ExposeManager.isPathExposed(PROJECT + "/secret/key.csv"), "Another folder is refused");
+        verify(exposeService, never()).save(any());
+    }
+
+    /**
+     * A row whose file is gone is left to the cleanup of the next pass, and restricts until then.
+     */
+    @Test
+    void aStoredRowWithoutItsFileStillRestricts() {
+        store(expose(PROJECT, ArtefactLifecycle.CREATED, false, "ui"));
+
+        new ExposesSynchronizer(exposeService, repository);
+
+        assertFalse(ExposeManager.isPathExposed(HIDDEN_FILE), "A file outside the exposed folder is refused");
+        verify(exposeService, never()).save(any());
+    }
+
+    /**
+     * Makes the repository hold a project's {@code web.json}.
+     *
+     * @param location the registry-relative location
+     * @param content the content
+     */
+    private void file(String location, String content) {
+        IResource resource = mock(IResource.class);
+        when(resource.exists()).thenReturn(true);
+        when(resource.getContent()).thenReturn(content.getBytes(StandardCharsets.UTF_8));
+        when(repository.getResource(IRepositoryStructure.PATH_REGISTRY_PUBLIC + location)).thenReturn(resource);
     }
 
     /**
