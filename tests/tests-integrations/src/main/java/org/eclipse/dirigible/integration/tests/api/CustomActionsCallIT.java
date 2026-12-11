@@ -36,6 +36,10 @@ import org.junit.jupiter.api.Test;
  * listed collection path (issue #8323) ticks the record's child rows and joins them in a text.
  *
  * <p>
+ * And a create-from's dialog texts (issue #9197): translated under the catalog key its descriptor
+ * names, then filled from the record, in its prompt and in its plain confirm.
+ *
+ * <p>
  * And the sentence an action with no {@code confirm} is asked (issue #8390), as every shell's
  * confirm dialog renders it from the shipped catalog.
  */
@@ -84,6 +88,18 @@ class CustomActionsCallIT {
               recordFields: { name: { property: 'Name' }, missing: { property: 'Motto' },
                               Lead: { property: 'Lead', lookup: { url: '/services/java/teams/gen/teams/api/Person/PersonController',
                                                                   key: 'Id', text: 'Name' } } } }""";
+
+    /** A prompted create-from with its dialog texts (issue #9197), as its descriptor carries them. */
+    private static final String RECORD_CALLBACK =
+            """
+                    { id: 'desk-Ticket-record-callback', label: 'Record Callback', view: 'Ticket', type: 'entity',
+                      endpoint: '/services/java/desk/gen/events/desk/RecordCallbackGenerate/run',
+                      description: 'Records the call about {number} of {name}.', submit: 'Record',
+                      texts: { key: 'desk:desk-model.actionTexts.record-callback' },
+                      recordFields: { number: { property: 'Number' }, name: { property: 'Name' } },
+                      prompt: [ { name: 'Outcome', required: true, help: 'In a sentence.' }, { name: 'Date', required: false } ],
+                      promptEntity: 'Callback',
+                      promptColumns: [ { name: 'Outcome', label: 'Outcome', widget: 'TEXT' }, { name: 'Date', label: 'Date', widget: 'DATE' } ] }""";
 
     private static final String TEAM = "{ Id: 4, Name: 'Platform', Lead: 7 }";
 
@@ -228,6 +244,53 @@ class CustomActionsCallIT {
                     "a field as the record holds it, a to-one by its display text, a property the record lacks as nothing");
             assertEquals("/services/java/teams/gen/teams/api/Person/PersonController/7", context.eval("js", "__got")
                                                                                                 .asString());
+        }
+    }
+
+    /**
+     * A create-from's dialog texts (issue #9197) are read from the catalog its descriptor names before
+     * the dialog opens - the catalog loaded first, for a shell that does not have it - and the
+     * translated description is then filled from the record. A text the catalog lacks stays as
+     * authored.
+     */
+    @Test
+    void aCreateFromsDialogTextsAreTranslatedThenFilledFromTheRecord() throws Exception {
+        try (Context context = load()) {
+            context.eval("js", """
+                    var __namespaces = '';
+                    window.AppI18nAddNamespaces = function (namespaces) { __namespaces += namespaces.join(','); return Promise.resolve(); };
+                    var __catalog = { 'desk:desk-model.actionTexts.record-callback.description': 'Обаждане по {number} на {name}.',
+                                      'desk:desk-model.actionTexts.record-callback.help.Outcome': 'С едно изречение.' };
+                    window.T = function (key, fallback) { return __catalog[key] || fallback; };
+                    """);
+            context.eval("js", "store.trigger(" + RECORD_CALLBACK + ", 4, { Id: 4, Number: 'T-7', Name: 'Platform' });");
+
+            assertEquals("desk", context.eval("js", "__namespaces")
+                                        .asString(),
+                    "the catalog of the model declaring the action is loaded first");
+            assertEquals("Обаждане по T-7 на Platform.|Record|С едно изречение.|", context.eval("js",
+                    "[store.dialogDescription, store.promptAction.submit, store.promptCols[0].help, store.promptCols[1].help || ''].join('|')")
+                                                                                          .asString(),
+                    "the description and the help line translated, the run caption the catalog lacks as authored");
+        }
+    }
+
+    /**
+     * A description alone (issue #9197) is shown by the plain confirm of a create-from without a
+     * prompt.
+     */
+    @Test
+    void aCreateFromsDescriptionIsShownByItsConfirm() throws Exception {
+        try (Context context = load()) {
+            context.eval("js",
+                    """
+                            store.trigger({ label: 'Close ticket', view: 'Ticket', type: 'entity', endpoint: '/services/java/desk/gen/events/desk/CloseGenerate/run',
+                                            description: 'Closes ticket {number}.', submit: 'Close', texts: { key: 'desk:desk-model.actionTexts.close' },
+                                            recordFields: { number: { property: 'Number' } } }, 4, { Id: 4, Number: 'T-7' });""");
+
+            assertEquals("true|Closes ticket T-7.|Close",
+                    context.eval("js", "[store.confirmOpen, store.dialogDescription, store.confirmAction.submit].join('|')")
+                           .asString());
         }
     }
 

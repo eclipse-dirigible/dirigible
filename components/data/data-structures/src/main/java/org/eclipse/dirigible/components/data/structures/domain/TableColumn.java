@@ -80,6 +80,16 @@ public class TableColumn {
     private boolean autoincrement;
 
     /**
+     * The floor of an identity column's generated values (dirigible #9275): the database's counter
+     * starts there, and a seed import that writes keys of its own never moves the counter below it - so
+     * the keys a seed takes from a lower range never meet one a create gets. Null for the database's
+     * default start.
+     */
+    @Column(name = "COLUMN_IDENTITY_START", nullable = true)
+    @Expose
+    private Long identityStart;
+
+    /**
      * The name this column had before (#7635): a live column of that name is renamed to this one, with
      * its data, instead of this one being added beside it and that one left undeclared.
      */
@@ -385,6 +395,24 @@ public class TableColumn {
     }
 
     /**
+     * Gets the floor of the identity column's generated values.
+     *
+     * @return the floor, or null for the database's default start
+     */
+    public Long getIdentityStart() {
+        return identityStart;
+    }
+
+    /**
+     * Sets the floor of the identity column's generated values.
+     *
+     * @param identityStart the floor, or null for the database's default start
+     */
+    public void setIdentityStart(Long identityStart) {
+        this.identityStart = identityStart;
+    }
+
+    /**
      * Sets the name this column had before.
      *
      * @param renamedFrom the former name
@@ -397,8 +425,8 @@ public class TableColumn {
     public String toString() {
         return "TableColumn [id=" + id + ", name=" + name + ", type=" + type + ", length=" + length + ", nullable=" + nullable
                 + ", primaryKey=" + primaryKey + ", defaultValue=" + defaultValue + ", precision=" + precision + ", scale=" + scale
-                + ", unique=" + unique + ", autoincrement=" + autoincrement + ", renamedFrom=" + renamedFrom + ", table="
-                + (null == table ? null : table.getName()) + "]";
+                + ", unique=" + unique + ", autoincrement=" + autoincrement + ", identityStart=" + identityStart + ", renamedFrom="
+                + renamedFrom + ", table=" + (null == table ? null : table.getName()) + "]";
     }
 
 }

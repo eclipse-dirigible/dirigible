@@ -148,6 +148,7 @@ document.addEventListener('alpine:init', () => {
               ? [] : String(this.form.${property.name}).split(',').map(v => v.trim());
 #end
 #end
+          await this.ensureHeldOptions();
           this.state = 'default';
           // What the server holds is what every exit compares the buffer against (issue #7359).
           this.markPristine();
@@ -204,6 +205,7 @@ document.addEventListener('alpine:init', () => {
           const v = this.queryParam(key);
           if (v !== null) this.form[key] = v;
         }
+        await this.ensureHeldOptions();
         this.state = 'default';
         // Create mode: the blank form plus the query-param prefills is where the user started;
         // anything typed after this is an unsaved change (issue #7359).
@@ -375,27 +377,40 @@ document.addEventListener('alpine:init', () => {
       return params.has(name) ? params.get(name) : null;
     },
 
-    async loadOptions() {
-      const loaded = {};
-      // The lists do not depend on each other, so they are all requested at once (#8344).
-      await Promise.all([
+    // The header pickers (#8358): each lists the first page of its target and is searched on the
+    // server beyond it (searchPicker); the value a record holds is listed beside it (ensureHeldOptions).
+    // Never the target table.
+    headerRelations: [
 #foreach($property in $properties)
 #if(($property.widgetType == "DROPDOWN" || $property.widgetType == "DOCUMENT_STATUS" || $property.widgetType == "MULTISELECT") && !$property.sensitiveProperty && $property.name != $skipOwnerFk && $property.name != $skipParentFk)
-        (async () => {
-          try {
-            const rows = await App.services.api.getAll('${property.widgetDropdownControllerUrl}', { baseUrl: '' });
-#if($property.widgetPickable)
-            // Picker rule (intent `pickable:`): a failing row is listed disabled with the rule's message, or hidden.
-            loaded['${property.name}'] = this.sortOptions(this.pickableOptions(#labelRows($property "rows"), '${property.widgetDropDownKey}', '${property.widgetDropDownValue}', ${property.widgetPickable}), '$!{property.widgetOptionsOrdered}');
-#else
-            loaded['${property.name}'] = this.sortOptions((rows || []).map(r => ({ value: r.${property.widgetDropDownKey}, text: #labelOf($property "r") })), '$!{property.widgetOptionsOrdered}');
-#end
-          } catch (e) { loaded['${property.name}'] = []; }
-        })(),
+      { name: '${property.name}', widget: '${property.widgetType}', ordered: '$!{property.widgetOptionsOrdered}', lookup: { url: '${property.widgetDropdownControllerUrl}', key: '${property.widgetDropDownKey}', text: '${property.widgetDropDownValue}'#if($property.widgetDropDownDocumentNumber), documentNumber: true#end }#if($property.widgetPickable), pickable: ${property.widgetPickable}#end },
 #end
 #end
-      ]);
-      this.options = loaded;
+    ],
+    headerOptions(rel, lines, field) {
+      const labelled = (rows) => (rel.lookup.documentNumber ? this.documentNumberLabels(rows, rel.lookup.text) : rows);
+      return this.lineOptions({ field, col: rel, lines,
+        // Picker rule (intent `pickable:`): a failing row is listed disabled with the rule's message, or hidden.
+        toOptions: (found) => {
+          const rows = labelled(found);
+          return rel.pickable
+            ? this.pickableOptions(rows, rel.lookup.key, rel.lookup.text, rel.pickable)
+            : rows.map(r => ({ value: r[rel.lookup.key], text: r[rel.lookup.text] }));
+        },
+        get: () => this.options[rel.name],
+        set: (options) => { this.options = { ...this.options, [rel.name]: options }; } });
+    },
+    async loadOptions() {
+      // The lists do not depend on each other, so they are all requested at once (#8344).
+      await Promise.all(this.headerRelations.map(rel => this.headerOptions(rel, [], rel.name).catch((e) => {
+        console.error('[${name}] failed to load the options of ' + rel.name, e);
+        if (!this.options[rel.name]) this.options = { ...this.options, [rel.name]: [] };
+      })));
+    },
+    async ensureHeldOptions() {
+      await Promise.all(this.headerRelations.map(rel => this.headerOptions(rel, [this.form], null).catch((e) => {
+        console.error('[${name}] failed to read the held ' + rel.name, e);
+      })));
     },
 #if($statusProp != "")
 
@@ -540,7 +555,7 @@ document.addEventListener('alpine:init', () => {
         apiPath: '${child.apiPath}', rows: [], state: 'loading',
         calendar: #if($child.calendar){ start: '${child.calendar.start}', end: #if($child.calendar.end)'${child.calendar.end}'#{else}null#end, title: #if($child.calendar.title)'${child.calendar.title}'#{else}null#end, titleLookup: #if($child.calendar.titleLookup){ url: '${child.calendar.titleLookup.url}', key: '${child.calendar.titleLookup.key}', value: '${child.calendar.titleLookup.value}' }#{else}null#end, view: '${child.calendar.view}' }#{else}null#end,
         calCfg: { view: '#if($child.calendar)${child.calendar.view}#{else}month#end', events: [] },
-        columns: [#foreach($col in $child.columns){ name: '${col.name}', label: '${col.label}', tkey: '$projectName:${tprefix}.t.${col.dataName}'#if($col.number), number: true#end#if($col.date), date: true#end }#if($foreach.hasNext), #end#end],
+        columns: [#foreach($col in $child.columns){ name: '${col.name}', label: '${col.label}', tkey: '$projectName:${tprefix}.t.${col.dataName}'#if($col.number), number: true#end#if($col.date), date: true#end#if($col.link), link: true#end }#if($foreach.hasNext), #end#end],
         // Role-scoped columns (intent `visibleTo:`): asked from the child's own scoped controller
         // on first load, so the panel drops what this caller is not served.
         restrictedFields: #if($child.restrictedFields)true#{else}false#end,
@@ -567,14 +582,17 @@ document.addEventListener('alpine:init', () => {
           }
           child.rows = await App.services.api.get(child.apiPath + '?' + encodeURIComponent(child.fkProperty) + '=' + encodeURIComponent(this.id)) || [];
           if (child.calendar) {
-            // a title naming a RELATION resolves to its referenced label (fail-soft: raw value stays)
-            if (child.calendar.titleLookup && !child.titleMap) {
+            // a title naming a RELATION resolves to its referenced label (fail-soft: raw value stays) - read
+            // for the keys the rows hold only (#8358), never the target table
+            if (child.calendar.titleLookup) {
+              const lookup = child.calendar.titleLookup;
+              const known = child.titleMap || {};
+              const missing = this.keysOf(child.rows, child.calendar.title).filter(k => !Object.prototype.hasOwnProperty.call(known, String(k)));
               try {
-                const rows = await App.services.api.getAll(child.calendar.titleLookup.url, { baseUrl: '' });
-                const m = {};
-                (rows || []).forEach(r => { m[r[child.calendar.titleLookup.key]] = r[child.calendar.titleLookup.value]; });
+                const m = { ...known };
+                if (missing.length) (await this.rowsByKeys(lookup.url, lookup.key, missing)).forEach(r => { m[r[lookup.key]] = r[lookup.value]; });
                 child.titleMap = m;
-              } catch (e) { child.titleMap = {}; }
+              } catch (e) { child.titleMap = known; }
             }
             child.calCfg = { view: child.calendar.view, events: this.buildEvents(child) };
           }
@@ -641,6 +659,12 @@ document.addEventListener('alpine:init', () => {
     },
     openChild(child, id) {
       this.guardExit(() => this.navigate('/my/' + child.name + '/' + id + '/preview?returnTo=' + encodeURIComponent(this.returnHere())));
+    },
+    // A click on a child row opens it - except one on a link in a cell (a URL field, #9249), which
+    // opens its own address.
+    childRowClicked(event, child, row) {
+      if (event.target.closest('[data-row-control]')) return;
+      this.openChild(child, row.Id);
     },
     onChildEventClick(child, e) {
       const id = e && e.detail && e.detail.event ? e.detail.event.id : null;

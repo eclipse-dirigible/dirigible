@@ -220,6 +220,27 @@ public abstract class AbstractTableBuilder<TABLE_BUILDER extends AbstractTableBu
      */
     public TABLE_BUILDER column(String name, DataType type, Boolean isPrimaryKey, Boolean isNullable, Boolean isUnique,
             Boolean isAutoincrement, Boolean isIdentity, Boolean isFuzzyIndexEnabled, String... args) {
+        return column(name, type, isPrimaryKey, isNullable, isUnique, isAutoincrement, null, isIdentity, isFuzzyIndexEnabled, args);
+    }
+
+    /**
+     * Column whose autoincrement values start at the given floor.
+     *
+     * @param name the name
+     * @param type the type
+     * @param isPrimaryKey the is primary key
+     * @param isNullable the is nullable
+     * @param isUnique the is unique
+     * @param isAutoincrement the is autoincrement
+     * @param autoincrementStart the first value an autoincrement column generates, or null for the
+     *        database's default start
+     * @param isIdentity the is identity
+     * @param isFuzzyIndexEnabled the is fuzzy index enabled
+     * @param args the args
+     * @return the creates the table builder
+     */
+    public TABLE_BUILDER column(String name, DataType type, Boolean isPrimaryKey, Boolean isNullable, Boolean isUnique,
+            Boolean isAutoincrement, Long autoincrementStart, Boolean isIdentity, Boolean isFuzzyIndexEnabled, String... args) {
         if (logger.isTraceEnabled()) {
             logger.trace("column: " + name + ", type: " + (type != null ? type.name() : null) + ", isPrimaryKey: " + isPrimaryKey
                     + ", isNullable: " + isNullable + ", isUnique: " + isUnique + ", isAutoincrement: " + isAutoincrement + ", isIdentity: "
@@ -246,7 +267,7 @@ public abstract class AbstractTableBuilder<TABLE_BUILDER extends AbstractTableBu
         }
 
         if (isAutoincrement) {
-            column = Stream.of(column, new String[] {getDialect().getAutoincrementArgument()})
+            column = Stream.of(column, new String[] {autoincrementArgument(autoincrementStart)})
                            .flatMap(Stream::of)
                            .toArray(String[]::new);
         }
@@ -279,6 +300,17 @@ public abstract class AbstractTableBuilder<TABLE_BUILDER extends AbstractTableBu
      * @param args the column arguments
      * @return the arguments without the length
      */
+    /**
+     * The dialect's autoincrement argument, starting at the given floor when there is one.
+     *
+     * @param autoincrementStart the first value the column generates, or null for the default start
+     * @return the autoincrement argument
+     */
+    protected String autoincrementArgument(Long autoincrementStart) {
+        return autoincrementStart == null ? getDialect().getAutoincrementArgument()
+                : getDialect().getAutoincrementArgument(autoincrementStart);
+    }
+
     private static String[] withoutLength(String[] args) {
         if (args == null || args.length == 0) {
             return args;

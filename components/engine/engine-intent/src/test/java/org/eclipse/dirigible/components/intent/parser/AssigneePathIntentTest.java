@@ -93,6 +93,57 @@ class AssigneePathIntentTest {
         assertTrue(issues.contains("declares an assignee path but no fallback candidate group"), issues);
     }
 
+    /** A walk may fall back to several candidate groups, as a role assignee may name them (#9250). */
+    @Test
+    void aFallbackListParses() {
+        assertEquals("expenses", IntentParser.parse(YAML.replace("fallback: manager", "fallback: [manager, moduleAdmin]"))
+                                             .getName());
+    }
+
+    @Test
+    void anEmptyFallbackListIsNoFallback() {
+        String issues = issues(YAML.replace("fallback: manager", "fallback: []"));
+        assertTrue(issues.contains("declares an assignee path but no fallback candidate group"), issues);
+    }
+
+    @Test
+    void anAssigneeListOfRolesParses() {
+        assertEquals("expenses", IntentParser.parse(roleList("[approver, moduleAdmin]"))
+                                             .getName());
+    }
+
+    @Test
+    void anEmptyAssigneeListFails() {
+        String issues = issues(roleList("[]"));
+        assertTrue(issues.contains("step [approve] declares an assignee list with no candidate group"), issues);
+    }
+
+    /**
+     * {@code personal} assigns the task to one person, so it is not one of several candidate groups.
+     */
+    @Test
+    void personalInAnAssigneeListFails() {
+        String issues = issues(roleList("[approver, personal]"));
+        assertTrue(issues.contains("step [approve] assignee list names [personal]"), issues);
+    }
+
+    @Test
+    void aWalkInAnAssigneeListFails() {
+        String issues = issues(roleList("[approver, { path: employee.manager, fallback: manager }]"));
+        assertTrue(issues.contains("step [approve] assignee list entry [{path=employee.manager, fallback=manager}] is not a role name"),
+                issues);
+    }
+
+    @Test
+    void personalInAFallbackListFails() {
+        String issues = issues(YAML.replace("fallback: manager", "fallback: [manager, personal]"));
+        assertTrue(issues.contains("step [approve] assignee fallback list names [personal]"), issues);
+    }
+
+    private static String roleList(String assignee) {
+        return YAML.replace("{ path: employee.manager, fallback: manager }", assignee);
+    }
+
     @Test
     void anUnknownAssigneeKeyFails() {
         String issues = issues(YAML.replace("fallback: manager", "fallback: manager, group: manager"));

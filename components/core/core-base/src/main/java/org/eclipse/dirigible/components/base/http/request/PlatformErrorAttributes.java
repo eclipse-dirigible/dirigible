@@ -36,9 +36,12 @@ import jakarta.servlet.ServletException;
  * request id the body names. The IDE is the exception: its reader is the developer, who acts on the
  * message, so an IDE request keeps it (logged all the same). So is the Database shell, a staff
  * shell whose reader can already run any statement and troubleshoots from the message (#9124) - all
- * of {@code /services/data/} but the tenant export, which the tenant owner's Settings calls. A
- * failure the code answered on purpose is never touched - a {@link ErrorResponse} (a
- * {@code ResponseStatusException}, Spring's own 4xx), a refusal, a body built by the endpoint.
+ * of {@code /services/data/} but the tenant export, which the tenant owner's Settings calls. So is
+ * the Monitoring shell, whose operator troubleshoots a job, a process or an issue from it (#9125) -
+ * its jobs, processes and operator issues endpoints, but not the process tasks, which any signed-in
+ * user may read and act on. A failure the code answered on purpose is never touched - a
+ * {@link ErrorResponse} (a {@code ResponseStatusException}, Spring's own 4xx), a refusal, a body
+ * built by the endpoint.
  */
 class PlatformErrorAttributes extends DefaultErrorAttributes {
 
@@ -54,6 +57,18 @@ class PlatformErrorAttributes extends DefaultErrorAttributes {
 
     /** The tenant export, under the data path but called by the tenant owner's Settings. */
     private static final String TENANT_EXPORT_PATH = DATA_PATH + "tenant-export";
+
+    /** The Monitoring shell's jobs endpoints, whose failures keep their message for the staff. */
+    private static final String JOBS_PATH = "/" + BaseEndpoint.PREFIX_ENDPOINT_SECURED + "jobs";
+
+    /** The Monitoring shell's processes endpoints, whose failures keep their message for the staff. */
+    private static final String PROCESSES_PATH = "/" + BaseEndpoint.PREFIX_ENDPOINT_BPM + "/bpm-processes";
+
+    /** The process tasks, under the processes path but open to every signed-in user. */
+    private static final String PROCESS_TASKS_PATH = PROCESSES_PATH + "/tasks";
+
+    /** The Monitoring shell's issues desk, whose failures keep their message for the staff. */
+    private static final String OPERATOR_ISSUES_PATH = "/" + BaseEndpoint.PREFIX_ENDPOINT_SECURED + "issues/operator";
 
     @Override
     public Map<String, Object> getErrorAttributes(WebRequest webRequest, ErrorAttributeOptions options) {
@@ -78,14 +93,29 @@ class PlatformErrorAttributes extends DefaultErrorAttributes {
     }
 
     /**
-     * Whether a failure of a request to this path keeps its message: the IDE's and the Database
-     * shell's.
+     * Whether a failure of a request to this path keeps its message: the IDE's, the Database shell's
+     * and the Monitoring shell's.
      *
      * @param path the path of the failed request
      * @return {@code true} when the reader troubleshoots from the message
      */
     private static boolean keepsMessage(String path) {
-        return path.startsWith(IDE_PATH) || path.startsWith(DATA_PATH) && !path.startsWith(TENANT_EXPORT_PATH);
+        return path.startsWith(IDE_PATH) || path.startsWith(DATA_PATH) && !path.startsWith(TENANT_EXPORT_PATH) || isMonitoring(path);
+    }
+
+    /**
+     * Whether this path is one of the Monitoring shell's endpoints.
+     *
+     * @param path the path of the failed request
+     * @return {@code true} for the jobs, processes (but not process tasks) and operator issues paths
+     */
+    private static boolean isMonitoring(String path) {
+        return under(path, JOBS_PATH) || under(path, PROCESSES_PATH) && !under(path, PROCESS_TASKS_PATH)
+                || under(path, OPERATOR_ISSUES_PATH);
+    }
+
+    private static boolean under(String path, String root) {
+        return path.equals(root) || path.startsWith(root + "/");
     }
 
     /**

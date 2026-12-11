@@ -109,7 +109,15 @@ public class TableCreateProcessor {
                 }
             }
             args += ColumnDefaultClause.of(type, defaultValue);
-            createTableBuilder.column(name, type, isPrimaryKey, isNullable, isUnique, autoincrement, false, false, args);
+            // The floor of the generated values (#9275) is the identity's start; a dialect with no form
+            // for it refuses the table rather than create a counter that starts somewhere else.
+            Long identityStart = columnModel.getIdentityStart();
+            if (identityStart != null && (!columnModel.isAutoincrement() || identityStart < 1)) {
+                throw new IllegalArgumentException("Column [" + name + "] in table " + tableModel.getName() + " declares identityStart ["
+                        + identityStart + "] - it applies to an identity column, and must be positive");
+            }
+            createTableBuilder.column(name, type, isPrimaryKey, isNullable, isUnique, autoincrement, autoincrement ? identityStart : null,
+                    false, false, args);
         }
         if (tableModel.getConstraints() != null) {
             if (tableModel.getConstraints()

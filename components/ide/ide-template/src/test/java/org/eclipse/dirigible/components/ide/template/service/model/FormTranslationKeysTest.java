@@ -67,6 +67,19 @@ class FormTranslationKeysTest {
                                                .get("Notes"));
     }
 
+    /** The line explaining a button (a task-form action's help, #9196) is keyed beside its caption. */
+    @Test
+    void a_help_line_is_keyed_beside_the_label_it_explains() {
+        Map<String, Object> button = new LinkedHashMap<>(
+                Map.of("controlId", "button", "label", "Mark as sent", "help", "No e-mail goes out.", "callback", "onMarkAsSentClicked()"));
+
+        Map<String, Object> translations = ModelTranslations.formTranslations(List.of(button));
+
+        assertEquals("Mark as sent", translations.get("Markassent"));
+        assertEquals("No e-mail goes out.", translations.get("Markassent_help"));
+        assertEquals("Markassent_help", button.get("helpTranslation"), "the rendered form asks for the help key");
+    }
+
     @Test
     void a_translation_moves_from_the_old_text_key_to_the_field_key() {
         List<Field> fields = FormCatalogMigration.fields(form());

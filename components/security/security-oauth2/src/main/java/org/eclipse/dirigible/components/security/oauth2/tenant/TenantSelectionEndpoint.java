@@ -9,10 +9,15 @@
  */
 package org.eclipse.dirigible.components.security.oauth2.tenant;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
+import org.eclipse.dirigible.components.base.refusal.RefusalBody;
+import org.eclipse.dirigible.components.base.refusal.RefusalMessages;
 import org.eclipse.dirigible.components.base.tenant.TenantResolutionStrategy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -52,15 +57,20 @@ public class TenantSelectionEndpoint {
     /** The Constant LOGGER. */
     private static final Logger LOGGER = LoggerFactory.getLogger(TenantSelectionEndpoint.class);
 
+
     private final TenantSelectionManager tenantSelectionManager;
+
+    private final RefusalMessages refusalMessages;
 
     /**
      * Instantiates a new tenant selection endpoint.
      *
      * @param tenantSelectionManager the tenant selection manager
+     * @param refusalMessages translates a refused selection for the request it answers
      */
-    public TenantSelectionEndpoint(TenantSelectionManager tenantSelectionManager) {
+    public TenantSelectionEndpoint(TenantSelectionManager tenantSelectionManager, RefusalMessages refusalMessages) {
         this.tenantSelectionManager = tenantSelectionManager;
+        this.refusalMessages = refusalMessages;
     }
 
     /**
@@ -91,7 +101,8 @@ public class TenantSelectionEndpoint {
         requireTokenGroupsStrategy();
         if (selection == null || selection.tenantId() == null || selection.tenantId()
                                                                           .isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A tenant id is required");
+            throw Refusal.badRequest("application-core:refusals.tenantSelection.tenantRequired", "Select a tenant.")
+                         .about("tenantId");
         }
         String tenantId = selection.tenantId()
                                    .trim();
@@ -100,17 +111,41 @@ public class TenantSelectionEndpoint {
     }
 
     /**
-     * Answers a refused selection.
+     * Answers a refused selection with the refusal body: a state of the tenant (a {@code 409}) carries
+     * its sentence in the request's language, every other status none - the exception's own text stays
+     * in the log. The {@code reason} beside it is what tells the tenant states apart.
      *
      * @param exception the refusal
+     * @param request the request it answers
      * @return the response
      */
     @ExceptionHandler(TenantSelectionException.class)
-    public ResponseEntity<TenantSelectionRefusal> onRefusedSelection(TenantSelectionException exception) {
+    public ResponseEntity<Map<String, Object>> onRefusedSelection(TenantSelectionException exception, HttpServletRequest request) {
         LOGGER.info("Refused tenant selection [{}]: {}", exception.getTenantId(), exception.getMessage());
-        return ResponseEntity.status(exception.getReason()
-                                              .httpStatus())
-                             .body(TenantSelectionRefusal.of(exception));
+        TenantSelectionException.Reason reason = exception.getReason();
+        Refusal refusal = refusalOf(reason);
+        Map<String, Object> body = new LinkedHashMap<>(
+                refusal == null ? RefusalBody.of(reason.httpStatus(), null, null, null, null) : refusalMessages.body(refusal, request));
+        body.put("reason", reason.name());
+        return ResponseEntity.status(reason.httpStatus())
+                             .contentType(MediaType.APPLICATION_JSON)
+                             .body(body);
+    }
+
+    /**
+     * The refusal a state of the tenant is answered with; {@code null} for a reason that is no refusal
+     * a person reads - a missing membership (403) or a request without a session (401).
+     */
+    private static Refusal refusalOf(TenantSelectionException.Reason reason) {
+        return switch (reason) {
+            case NOT_PROVISIONED_HERE -> Refusal.conflict("application-core:refusals.tenantSelection.notProvisioned",
+                    "This tenant is still being prepared. Try again in a few minutes.");
+            case UNKNOWN_HERE -> Refusal.conflict("application-core:refusals.tenantSelection.unknown",
+                    "This tenant is not available. Contact your administrator.");
+            case SUSPENDED -> Refusal.conflict("application-core:refusals.tenantSelection.suspended",
+                    "This tenant is suspended. Contact its owner.");
+            case NOT_A_MEMBER, NOT_AN_INTERACTIVE_SESSION -> null;
+        };
     }
 
     /**

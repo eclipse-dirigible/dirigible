@@ -34,6 +34,10 @@ public final class GlueTemplateRendering {
 
     private static final String INBOUND_FILE = "/template-application-events-java/events/InboundFile.java.template";
 
+    private static final String JOB = "/template-application-events-java/events/Job.java.template";
+
+    private static final String JOB_DELEGATE = "/template-application-events-java/events/JobDelegate.java.template";
+
     private GlueTemplateRendering() {}
 
     /**
@@ -70,6 +74,30 @@ public final class GlueTemplateRendering {
      */
     public static String renderInboundFile(Map<String, Object> entry, String genFolder) throws IOException {
         return render("inboundFiles", INBOUND_FILE, entry, genFolder);
+    }
+
+    /**
+     * Render the job of one notify/generate schedule.
+     *
+     * @param entry the {@code schedules} glue entry
+     * @param genFolder the generation folder, the {@code javaGenFolderName} of the package
+     * @return the generated Java source
+     * @throws IOException when the template cannot be read or rendered
+     */
+    public static String renderSchedule(Map<String, Object> entry, String genFolder) throws IOException {
+        return render("schedules", JOB, entry, genFolder);
+    }
+
+    /**
+     * Render the job of one delegate schedule.
+     *
+     * @param entry the {@code scheduleDelegates} glue entry
+     * @param genFolder the generation folder, the {@code javaGenFolderName} of the package
+     * @return the generated Java source
+     * @throws IOException when the template cannot be read or rendered
+     */
+    public static String renderScheduleDelegate(Map<String, Object> entry, String genFolder) throws IOException {
+        return render("scheduleDelegates", JOB_DELEGATE, entry, genFolder);
     }
 
     private static String render(String collection, String location, Map<String, Object> entry, String genFolder) throws IOException {

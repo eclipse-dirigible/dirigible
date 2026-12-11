@@ -41,6 +41,11 @@ document.addEventListener('alpine:init', () => {
     sortDirection: null,
     currentPage: 1,
     pageSize: 10,
+#if(!$hierarchyProperty)
+    // The rows the search and the filters leave in all, as the controller counts them: `items` holds
+    // only the page on screen (#9273).
+    listTotal: 0,
+#end
     selected: null,   // the row shown in the right-hand details pane
 
     // Per-column filter row (server-side, POST /search). string -> CONTAINS (case-insensitive, #8431),
@@ -154,7 +159,7 @@ document.addEventListener('alpine:init', () => {
       this.pollWhile(() => this.hasMovingRows(), () => this.load(true, true), ${refreshEvery}000);
 #end
       await this.load(urlFiltered);
-      if (!this.urlLookupsLoaded) this.loadLookups();
+      this.loadLookups();
       this.selectFromRoute();
       // A custom action changes rows this view lists (a transition flips a status, a create-from adds
       // a record) through its own endpoint, not this page's editing path. Re-read on every action so
@@ -183,7 +188,21 @@ document.addEventListener('alpine:init', () => {
       const params = (window.PineconeRouter.context && window.PineconeRouter.context.params) || {};
       const id = params.id;
       if (id === undefined || id === null || id === '') return;
-      const match = this.items.find(it => String(it.${primaryKeysString}) === String(id));
+      this.openRecordById(id);
+    },
+
+    // Open the record a route names in the sheet: the row on the page on screen, else the record read
+    // by its id - the list holds one page (#9273), and a link may name a record on any of them.
+    async openRecordById(id) {
+      let match = this.items.find(it => String(it.${primaryKeysString}) === String(id));
+      if (!match) {
+        try {
+          match = await App.services.api.get(this.apiPath + '/' + encodeURIComponent(id));
+        } catch (e) {
+          console.warn('[${name}ManageListPage] the record ' + id + ' the address names could not be read', e);
+          return;
+        }
+      }
       if (match) { this.selected = match; this.detailsOpen = true; this.refreshIcons(); }
     },
 
@@ -248,9 +267,7 @@ document.addEventListener('alpine:init', () => {
       }
       const prefix = '#/${name}/';
       if (here.indexOf(prefix) !== 0 || here.indexOf('/', prefix.length) !== -1) return;
-      const id = decodeURIComponent(here.slice(prefix.length));
-      const match = this.items.find(it => String(it.${primaryKeysString}) === id);
-      if (match) { this.selected = match; this.detailsOpen = true; this.refreshIcons(); }
+      this.openRecordById(decodeURIComponent(here.slice(prefix.length)));
     },
 
     // `quiet` keeps the current rows, page and filters on screen until the fresh rows arrive (a
@@ -262,6 +279,8 @@ document.addEventListener('alpine:init', () => {
       }
       this.error = null;
       try {
+#if($hierarchyProperty)
+        // A hierarchy reads its whole table: the tree needs every node to place one.
         const conditions = quiet ? this.buildConditions() : [];
         this.items = quiet && this.filterMatchesNothing ? []
           : conditions.length
@@ -275,6 +294,11 @@ document.addEventListener('alpine:init', () => {
         if (this.selected) {
           this.selected = this.items.find(it => it.${primaryKeysString} === this.selected.${primaryKeysString}) || null;
         }
+#else
+        await this.readPage();
+        this.state = this.listTotal === 0 ? 'empty' : 'default';
+        this.lastUpdated = new Date();
+#end
 #if($refreshWhile && $refreshStatusProp != "")
         this.pollCheck();
 #end
@@ -541,6 +565,7 @@ document.addEventListener('alpine:init', () => {
     // Dismiss the detail panel: drop the selection so the list returns to full width and the row
     // highlight clears, and take the record id back out of the URL (issue #7463).
     closeDetails()   { this.selected = null; this.detailsOpen = false; this.refreshIcons(); this.syncSelectionUrl(null); },
+#if($hierarchyProperty)
     // The records the sheet's Previous / Next walk (#8869): the ones the table shows, in its order -
     // the visible tree in Tree mode (a collapsed branch is skipped), else every page of the searched,
     // filtered and sorted list, so a step past the page's last row turns the page.
@@ -570,6 +595,33 @@ document.addEventListener('alpine:init', () => {
 #end
       this.selectRow(row);
     },
+#else
+    // The sheet's Previous / Next (#8869) walk every page of the searched, filtered and sorted list:
+    // the selected record's place in it is its page's offset plus its row on the page, and a step past
+    // the page's first or last row reads the page it lands on (#9273).
+    get selectedIndex() { return this.selected ? this.items.findIndex(row => this.isSelected(row)) : -1; },
+    get selectedPosition() {
+      const index = this.selectedIndex;
+      return index < 0 ? -1 : (this.currentPage - 1) * this.pageSize + index;
+    },
+    get hasPreviousRecord() { return this.selectedPosition > 0; },
+    get hasNextRecord() {
+      const position = this.selectedPosition;
+      return position >= 0 && position < this.listTotal - 1;
+    },
+    async stepRecord(offset) {
+      const position = this.selectedPosition;
+      const target = position + offset;
+      if (position < 0 || target < 0 || target >= this.listTotal) return;
+      const page = Math.floor(target / this.pageSize) + 1;
+      if (page !== this.currentPage) {
+        this.currentPage = page;
+        await this.showPage();
+      }
+      const row = this.items[target - (this.currentPage - 1) * this.pageSize];
+      if (row) this.selectRow(row);
+    },
+#end
     // What the delete confirmation calls the record (#8134): its Name, else its Number (a draft's
     // placeholder read as the draft marker, #7722), else its id.
     recordLabel(row) {
@@ -587,35 +639,93 @@ document.addEventListener('alpine:init', () => {
       return window.HarmoniaFormat.value(v, isDate);
     },
 
-    lookups: {},   // relationship property name -> { fkValue: label }
-    // relationship property name -> [{ value, text }]: the Filter menu's options, in the order the
-    // form's picker of the same relation lists them (#9183). Kept beside the map because the map
-    // cannot carry an order - an object lists its integer keys ascending, whatever order they arrived in.
+    lookups: {},   // relationship property name -> { fkValue: label }, for the keys read so far
+    // relationship property name -> [{ value, text }]: the Filter menu's options - the first page of the
+    // target (#8358), searched on the server beyond it - in the order the form's picker of the same
+    // relation lists them (#9183). Kept beside the map because the map cannot carry an order - an
+    // object lists its integer keys ascending, whatever order they arrived in.
     lookupOptions: {},
-    // Fetch the referenced rows for each relationship (DROPDOWN) and MULTISELECT property once,
-    // mapping key -> label.
-    async loadLookups() {
-      const all = {};
-      const options = {};
+    // Where each relationship (DROPDOWN, EntityStatus) and MULTISELECT column's labels come from.
+    relations: {
 #foreach($property in $properties)
 #if($property.widgetType == "DROPDOWN" || $property.widgetType == "DOCUMENT_STATUS" || $property.widgetType == "MULTISELECT")
+      '${property.name}': { url: '${property.widgetDropdownControllerUrl}', key: '${property.widgetDropDownKey}', text: '${property.widgetDropDownValue}', ordered: '$!{property.widgetOptionsOrdered}'#if($property.widgetType == "MULTISELECT"), multi: true#end#if($property.widgetDropDownDocumentNumber), documentNumber: true#end },
+#end
+#end
+    },
+    // The label a relationship column shows for one target row (a draft number reads as the draft
+    // marker, #7722).
+    relationLabel(rel, row) { return rel.documentNumber ? window.HarmoniaFormat.documentNumber(row[rel.text]) : row[rel.text]; },
+    rememberLabels(name, rows) {
+      const rel = this.relations[name];
+      const map = { ...(this.lookups[name] || {}) };
+      (rows || []).forEach(e => { map[e[rel.key]] = this.relationLabel(rel, e); });
+      this.lookups = { ...this.lookups, [name]: map };
+    },
+    // The labels of the relation keys on screen (#8358): the keys the page's rows hold, and a filter's
+    // value, read with one IN per relation - never the target table. Keys already known are not asked
+    // for again, and a call made while one runs is folded into one more run after it.
+    lookupsLoading: false,
+    lookupsAgain: false,
+    async loadLookups() {
+      if (this.lookupsLoading) { this.lookupsAgain = true; return; }
+      this.lookupsLoading = true;
       try {
-        const opt${property.name} = await App.services.api.getAll('${property.widgetDropdownControllerUrl}', { baseUrl: '' });
-        const map${property.name} = {};
-        (opt${property.name} || []).forEach(e => { map${property.name}[e.${property.widgetDropDownKey}] = #labelOf($property "e"); });
-        all['${property.name}'] = map${property.name};
-#if($property.widgetType != "MULTISELECT")
-        options['${property.name}'] = this.sortOptions((opt${property.name} || []).map(e => ({ value: String(e.${property.widgetDropDownKey}), text: #labelOf($property "e") })), '$!{property.widgetOptionsOrdered}');
-#end
-      } catch (e) {
-        console.error('[${name}ManageListPage] failed to load lookup for ${property.name}', e);
+        do {
+          this.lookupsAgain = false;
+          await Promise.all(Object.keys(this.relations).map(name => this.loadLookup(name)));
+        } while (this.lookupsAgain);
+      } finally {
+        this.lookupsLoading = false;
       }
-#end
-#end
-      this.lookups = all;
-      this.lookupOptions = options;
       this.refreshIcons();
     },
+    async loadLookup(name) {
+      const rel = this.relations[name];
+      const known = this.lookups[name] || {};
+      const held = this.columnFilters[name];
+      const keys = this.keysOf(this.items, name, rel.multi).concat(Array.isArray(held) ? held : (held == null || held === '' ? [] : [held]));
+      const missing = keys.filter(k => !Object.prototype.hasOwnProperty.call(known, String(k)));
+      if (!missing.length) return;
+      try {
+        this.rememberLabels(name, await this.rowsByKeys(rel.url, rel.key, missing));
+      } catch (e) {
+        console.error('[${name}ManageListPage] failed to load the labels of ' + name, e);
+      }
+    },
+
+    // The Filter menu's options for a relation (#8358): the first page of its target, the label of the
+    // value in force beside it, and a search on the server for a target larger than the page.
+    async loadFilterOptions(name) {
+      const rel = this.relations[name];
+      if (!rel || this.lookupOptions[name]) return;
+      const toOptions = rows => (rows || []).map(e => ({ value: String(e[rel.key]), text: this.relationLabel(rel, e) }));
+      try {
+        const rows = await this.pickerRows('filter.' + name, rel.url, { text: rel.text, ordered: rel.ordered,
+          merge: (found) => {
+            this.rememberLabels(name, found);
+            const listed = new Set((this.lookupOptions[name] || []).map(o => o.value));
+            const added = toOptions(found).filter(o => !listed.has(o.value));
+            if (added.length) this.lookupOptions = { ...this.lookupOptions, [name]: this.sortOptions((this.lookupOptions[name] || []).concat(added), rel.ordered) };
+          } });
+        this.rememberLabels(name, rows);
+        const options = this.sortOptions(toOptions(rows), rel.ordered);
+        // The value in force is listed even when the first page does not hold it.
+        const held = this.columnFilters[name];
+        if (held != null && held !== '' && !Array.isArray(held) && !options.some(o => o.value === String(held))) {
+          options.unshift({ value: String(held), text: this.lookupText(name, held) });
+        }
+        this.lookupOptions = { ...this.lookupOptions, [name]: options };
+      } catch (e) {
+        console.error('[${name}ManageListPage] failed to load the filter options of ' + name, e);
+      }
+    },
+    // Whether the Filter menu lists every row of a relation's target - else it offers its search.
+    filterOptionsComplete(name) {
+      const picker = this.pickers['filter.' + name];
+      return !picker || picker.complete;
+    },
+    searchFilterOptions(name, term) { return this.searchPicker('filter.' + name, term); },
     // A relationship FK shows its referenced label; otherwise fall back to the formatted value.
     lookupText(prop, v) {
       const m = this.lookups[prop];
@@ -665,7 +775,9 @@ document.addEventListener('alpine:init', () => {
       // With an active column filter, keep the table (and its filter row) visible even with 0 rows,
       // so the user can adjust/clear it — don't fall back to the "create your first record" empty state.
       if (this.items.length === 0)  return (this.hasActiveColumnFilters || this.searchTerm) ? 'no-results' : 'empty';
+#if($hierarchyProperty)
       if (this.searchTerm && this.filteredItems.length === 0) return 'no-results';
+#end
       return 'default';
     },
 
@@ -745,6 +857,78 @@ document.addEventListener('alpine:init', () => {
       this.filterDraft = { from: this.toDay(range[0]), to: this.toDay(range[1]) };
     },
 
+#if(!$hierarchyProperty)
+    // The rows of the current page under the search, the filters and the sort in force, and how many
+    // rows they leave in all (#9273) - one bounded read and one count, whatever the table holds. A
+    // page the rows no longer reach (rows deleted meanwhile) gives way to the last page there is.
+    async readPage() {
+      let page = await this.queryPage();
+      if (!page.rows.length && page.total > 0) {
+        this.currentPage = Math.ceil(page.total / this.pageSize);
+        page = await this.queryPage();
+      }
+      this.items = page.rows;
+      this.listTotal = page.total;
+      this.loadLookups();
+      // The selected record stays open; on this page it shows the row as just read.
+      if (this.selected) {
+        this.selected = this.items.find(it => it.${primaryKeysString} === this.selected.${primaryKeysString}) || this.selected;
+      }
+    },
+    async queryPage() {
+      const filter = await this.listFilter();
+      if (!filter) return { rows: [], total: 0 };
+      return this.readListPage(this.apiPath, filter, { page: this.currentPage, pageSize: this.pageSize,
+        sort: this.sortColumn, order: this.sortDirection#if($ownerProperty), query: this.ownerScopeQuery#end });
+    },
+    // The filters in force as one search body: the column filters as conditions, the search box as
+    // anyOf. Null when nothing can match - a link naming no record, a search no column can hold.
+    async listFilter() {
+      if (this.filterMatchesNothing) return null;
+      const anyOf = await this.searchConditions(this.searchTerm, this.exportColumns, (col, text) => this.searchLabelKeys(col, text));
+      if (anyOf === null) return null;
+      const filter = { conditions: this.buildConditions() };
+      if (anyOf.length) filter.anyOf = anyOf;
+      return filter;
+    },
+    // The keys of a relation column whose label holds the typed text, as the column shows it: the
+    // first page of its target's matches, found on the server (#8358).
+    async searchLabelKeys(col, text) {
+      const rel = this.relations[col.name];
+      if (!rel || rel.multi) return [];
+      const rows = await this.labelMatches(rel.url, rel.text, text);
+      this.rememberLabels(col.name, rows);
+      return (rows || []).map(e => e[rel.key]);
+    },
+
+    // Re-read the page on screen under what the user just changed - a filter, the search, the sort,
+    // the page - keeping the settled rows until the answer arrives.
+    async applyServerFilter() {
+      this.currentPage = 1;
+      await this.showPage(T('$projectName:${tprefix}.messages.error.filterList', 'Could not filter the list.'));
+    },
+    async showPage(failure) {
+      const seq = ++this.filterSeq;
+      this.filtering = true;
+      this.error = null;
+      try {
+        await this.readPage();
+        if (seq !== this.filterSeq) return;   // a newer change already superseded this response
+        this.state = this.listTotal === 0 ? 'empty' : 'default';
+#if($refreshWhile && $refreshStatusProp != "")
+        this.lastUpdated = new Date();
+        this.pollCheck();
+#end
+      } catch (e) {
+        if (seq !== this.filterSeq) return;
+        this.error = App.services.apiErrors.messageFor(e, failure || T('$projectName:${tprefix}.messages.error.loadList', 'Could not load the list.'));
+        this.state = 'error';
+      } finally {
+        if (seq === this.filterSeq) this.filtering = false;
+      }
+      this.refreshIcons();
+    },
+#else
     // Reload the list from the backend: POST /search when any filter is set, else the full getAll.
     async applyServerFilter() {
       const conditions = this.buildConditions();
@@ -777,6 +961,7 @@ document.addEventListener('alpine:init', () => {
       }
       this.refreshIcons();
     },
+#end
 
     // A relation filter a link named by a label no record carries (#8374): no row can match, so the
     // list shows its no-results state without asking the server.
@@ -788,9 +973,10 @@ document.addEventListener('alpine:init', () => {
     // Read once, in init(), before the first load; the URL is not rewritten afterwards. A parameter
     // naming a filter column applies by the column's type: a relation is matched exactly against the
     // loaded lookup texts (one key filters EQ, several IN, none leaves the chip with no rows), a number
-    // takes Number(value), a boolean true/false. Any other type and an unknown name are ignored.
+    // takes Number(value), a boolean true/false. A date column takes the window a report counted in
+    // (#9080) as <Property>.from / <Property>.to, each a YYYY-MM-DD day, either alone for an open
+    // range. Any other type and an unknown name are ignored.
     urlFilterTexts: {},   // relation column -> the label a link named, for a chip holding several keys or none
-    urlLookupsLoaded: false,
     async applyUrlFilters() {
       if (this.inlineHosted()) return false;
       const hash = String(window.location.hash || '');
@@ -807,11 +993,21 @@ document.addEventListener('alpine:init', () => {
         } catch (e) { /* a malformed escape names nothing */ }
       });
       const wanted = this.filterColumns.filter(c => Object.prototype.hasOwnProperty.call(params, c.name) && (c.type === 'fk' || c.type === 'number' || c.type === 'boolean'));
-      if (!wanted.length) return false;
-      if (wanted.some(c => c.type === 'fk')) {
-        await this.loadLookups();
-        this.urlLookupsLoaded = true;
-      }
+      const day = (name) => (Object.prototype.hasOwnProperty.call(params, name) && /^\d{4}-\d{2}-\d{2}$/.test(params[name]) ? params[name] : '');
+      const ranges = this.filterColumns.filter(c => c.type === 'date')
+        .map(c => ({ name: c.name, from: day(c.name + '.from'), to: day(c.name + '.to') }))
+        .filter(r => r.from || r.to);
+      if (!wanted.length && !ranges.length) return false;
+      // A relation is named by its label: the target rows carrying exactly that label, read by it (#8358).
+      await Promise.all(wanted.filter(c => c.type === 'fk').map(async (col) => {
+        const rel = this.relations[col.name];
+        try {
+          this.rememberLabels(col.name, await App.services.api.post(rel.url + '/search',
+            { conditions: [{ propertyName: rel.text, operator: 'EQ', value: String(params[col.name]) }] }, { baseUrl: '' }));
+        } catch (e) {
+          console.error('[${name}ManageListPage] failed to read the ' + col.name + ' a link names', e);
+        }
+      }));
       const next = { ...this.columnFilters };
       const texts = { ...this.urlFilterTexts };
       for (const col of wanted) {
@@ -832,6 +1028,7 @@ document.addEventListener('alpine:init', () => {
           next[col.name] = raw === 'true';
         }
       }
+      for (const r of ranges) next[r.name] = { from: r.from, to: r.to };
       this.columnFilters = next;
       this.urlFilterTexts = texts;
       return this.hasActiveColumnFilters;
@@ -881,6 +1078,7 @@ document.addEventListener('alpine:init', () => {
     // column edits a { from, to } copy, so Cancel leaves the range in force untouched.
     openFilterEditor(name) {
       this.filterEditing = name;
+      this.loadFilterOptions(name);
       const v = this.columnFilters[name];
       if (this.editedFilterColumn && this.editedFilterColumn.type === 'date') {
         this.filterDraft = { from: (v && v.from) || '', to: (v && v.to) || '' };
@@ -919,6 +1117,7 @@ document.addEventListener('alpine:init', () => {
       return this.lookupOptions[name] || [];
     },
 
+#if($hierarchyProperty)
     get filteredItems() {
       if (!this.searchTerm) return this.items;
       const q = this.searchTerm.toLowerCase();
@@ -961,6 +1160,30 @@ document.addEventListener('alpine:init', () => {
       this.currentPage = 1;
       this.refreshIcons();
     },
+#else
+    // The page on screen, in the order the server read it (#9273): the search, the filters and the
+    // sort are the server's, so the rows are already the ones to show.
+    get sortedItems() { return this.items; },
+    get paginatedItems() { return this.items; },
+    get totalPages() { return Math.max(1, Math.ceil(this.listTotal / this.pageSize)); },
+
+    // The search box asks the server, from the first page (the view debounces the typing).
+    onSearchChange() { this.applyServerFilter(); },
+    clearSearch()    { this.searchTerm = ''; this.applyServerFilter(); },
+
+    // The sort is the server's: a column orders the rows by the value it holds - a relation column by
+    // the key it holds, which keeps each related record's rows together, since the label it shows
+    // lives in another table. A collection column (intent `list:` path) is computed per page, so the
+    // server cannot sort by it at all.
+    isSortable(column) { return !this.exportColumns.some(c => c.name === column && c.list); },
+    cycleSort(column) {
+      if (!this.isSortable(column)) return;
+      if (this.sortColumn !== column) { this.sortColumn = column; this.sortDirection = 'asc'; }
+      else if (this.sortDirection === 'asc') { this.sortDirection = 'desc'; }
+      else { this.sortColumn = null; this.sortDirection = null; }
+      this.applyServerFilter();
+    },
+#end
     // What a screen reader announces for a sortable column header.
     ariaSort(col) {
       if (this.sortColumn !== col) return 'none';
@@ -974,7 +1197,7 @@ document.addEventListener('alpine:init', () => {
     // A count alone ("10 of 11") says how many but not which, and reads as a contradiction on the
     // last page, where it would be "1 of 11".
     showingRange() {
-      const total = this.sortedItems.length;
+      const total = #if($hierarchyProperty)this.sortedItems.length#{else}this.listTotal#end;
       if (!total) return '';
       const from = (this.currentPage - 1) * this.pageSize + 1;
       const to = from + this.paginatedItems.length - 1;
@@ -983,7 +1206,15 @@ document.addEventListener('alpine:init', () => {
         { from: from, to: to, total: total, name: name });
     },
 
+#if($hierarchyProperty)
     goPage(n) { this.currentPage = Math.max(1, Math.min(n, this.totalPages)); this.refreshIcons(); },
+#else
+    // A page turn reads the page it turns to (#9273).
+    goPage(n) {
+      this.currentPage = Math.max(1, Math.min(n, this.totalPages));
+      this.showPage();
+    },
+#end
     // The page numbers the pager shows: first, last and the current page's neighbours, '...' over
     // each gap - at most 7 entries, so a long list never renders a link per page.
     pageWindow() {
@@ -1021,6 +1252,7 @@ document.addEventListener('alpine:init', () => {
       if (col.bool) return this.booleanText(v, col.bool);
       return col.fk ? this.lookupText(col.name, v) : this.displayValue(v, !!col.date);
     },
+#if($hierarchyProperty)
     // Export / Print take a scope (#8434): 'all' (the default) is the full filtered and sorted set,
     // 'page' is what the table shows right now - the current page, or the expanded tree in tree mode.
     exportScopeRows(scope) {
@@ -1033,6 +1265,33 @@ document.addEventListener('alpine:init', () => {
       this.printRows(this.exportScopeRows(scope), this.exportColumns, (r, c) => this.exportCell(r, c),
         T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}'));
     },
+#else
+    // Export / Print take a scope (#8434): 'page' is the page on screen, 'all' (the default) every row
+    // the search and the filters leave, in the list's order - read from the server when asked for,
+    // since the list holds one page (#9273).
+    async exportScopeRows(scope) {
+      if (scope === 'page') return this.items;
+      const filter = await this.listFilter();
+      return filter ? this.readListRows(this.apiPath, filter, { sort: this.sortColumn, order: this.sortDirection#if($ownerProperty), query: this.ownerScopeQuery#end }) : [];
+    },
+    async exportCsv(scope) {
+      try {
+        this.exportRowsCsv(await this.exportScopeRows(scope), this.exportColumns, (r, c) => this.exportCell(r, c), '${name}.csv');
+      } catch (e) {
+        this.error = App.services.apiErrors.messageFor(e, T('$projectName:${tprefix}.messages.error.loadList', 'Could not load the list.'));
+        this.state = 'error';
+      }
+    },
+    async printList(scope) {
+      try {
+        this.printRows(await this.exportScopeRows(scope), this.exportColumns, (r, c) => this.exportCell(r, c),
+          T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}'));
+      } catch (e) {
+        this.error = App.services.apiErrors.messageFor(e, T('$projectName:${tprefix}.messages.error.loadList', 'Could not load the list.'));
+        this.state = 'error';
+      }
+    },
+#end
 
 #if($calendarView)
     // Switch to the additional calendar page (intent `view: calendar|range`), which owns /${name}.

@@ -437,6 +437,21 @@ public class DefaultSqlDialect<SELECT extends SelectBuilder, INSERT extends Inse
     }
 
     /**
+     * The SQL standard form, which H2, PostgreSQL and Snowflake accept. It changes the type alone: the
+     * column keeps its nullability, its default and its identity - PostgreSQL widens the identity's
+     * sequence with it, H2 keeps the counter.
+     *
+     * @param table the table
+     * @param column the column
+     * @param type the new type
+     * @return the statement
+     */
+    @Override
+    public String alterColumnType(String table, String column, String type) {
+        return "ALTER TABLE " + quoteIdentifier(table) + " ALTER COLUMN " + quoteIdentifier(column) + " SET DATA TYPE " + type;
+    }
+
+    /**
      * Quotes a bare identifier with this dialect's escape symbol, doubling an embedded one so the name
      * cannot end the quoted identifier early.
      *

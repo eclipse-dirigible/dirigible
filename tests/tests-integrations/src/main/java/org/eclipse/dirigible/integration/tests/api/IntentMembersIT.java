@@ -32,6 +32,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.awaitility.Awaitility;
+import org.eclipse.dirigible.components.base.logging.JdbcErrorLogFilter;
 import org.eclipse.dirigible.components.base.tenant.DefaultTenant;
 import org.eclipse.dirigible.components.base.tenant.Tenant;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
@@ -108,11 +109,18 @@ class IntentMembersIT extends IntegrationTest {
     @DefaultTenant
     private Tenant defaultTenant;
 
+    /** The logger Hibernate reports a failed statement on, with the driver's message (#9198). */
+    private static final String HIBERNATE_JDBC_ERROR_LOGGER = "org.hibernate.orm.jdbc.error";
+
     private LogsAsserter consumerLog;
+    private LogsAsserter hibernateJdbcErrorLog;
+    private LogsAsserter jdbcErrorLog;
 
     @BeforeEach
     void publishTheApplication() {
         consumerLog = new LogsAsserter(TenantMemberClassConsumer.class, Level.WARN);
+        hibernateJdbcErrorLog = new LogsAsserter(HIBERNATE_JDBC_ERROR_LOGGER, Level.DEBUG);
+        jdbcErrorLog = new LogsAsserter(JdbcErrorLogFilter.class, Level.WARN);
         write(PROJECT_PATH + "/app.intent", INTENT);
         generate();
         restAssuredExecutor.execute(() -> given().when()
@@ -208,6 +216,34 @@ class IntentMembersIT extends IntegrationTest {
             pool.shutdownNow();
         }
         assertEmployees("carl@example.com", 1);
+        assertNotInTheJdbcErrorLog("carl@example.com");
+    }
+
+    /**
+     * dirigible #9198: a write the unique key refuses is answered 409 and reported in the log with the
+     * key it collided with - and without the refused value, a member's e-mail, which Hibernate's JDBC
+     * error logger used to write there before anything could catch the failure.
+     */
+    @Test
+    void aRefusedUsernameNeverReachesTheLog() {
+        Map<String, String> employee = Map.of("Username", "eve@example.com", "Name", "Eve");
+        restAssuredExecutor.execute(() -> given().contentType(ContentType.JSON)
+                                                 .body(employee)
+                                                 .when()
+                                                 .post(EMPLOYEES)
+                                                 .then()
+                                                 .statusCode(both(greaterThanOrEqualTo(200)).and(lessThan(300))));
+        restAssuredExecutor.execute(() -> given().contentType(ContentType.JSON)
+                                                 .body(employee)
+                                                 .when()
+                                                 .post(EMPLOYEES)
+                                                 .then()
+                                                 .statusCode(409));
+
+        assertEmployees("eve@example.com", 1);
+        assertTrue(jdbcErrorLog.containsMessage("SQLState [23505]: integrity constraint violation [", Level.WARN),
+                "the violation is reported, with its constraint: " + jdbcErrorLog.getLoggedMessages());
+        assertNotInTheJdbcErrorLog("eve@example.com");
     }
 
     @Test
@@ -268,6 +304,13 @@ class IntentMembersIT extends IntegrationTest {
                                                           .getList("$")
                                                           .size()));
         return size.get();
+    }
+
+    private void assertNotInTheJdbcErrorLog(String refused) {
+        for (Level level : List.of(Level.ERROR, Level.WARN, Level.INFO, Level.DEBUG)) {
+            assertFalse(hibernateJdbcErrorLog.containsMessage(refused, level), "Hibernate logged the refused value at " + level);
+            assertFalse(jdbcErrorLog.containsMessage(refused, level), "the refused value was logged at " + level);
+        }
     }
 
     private void assertNothingLogged() {

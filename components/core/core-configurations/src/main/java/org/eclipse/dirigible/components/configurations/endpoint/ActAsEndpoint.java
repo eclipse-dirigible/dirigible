@@ -9,8 +9,13 @@
  */
 package org.eclipse.dirigible.components.configurations.endpoint;
 
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.api.security.ActAsFacade;
+import org.eclipse.dirigible.components.api.security.UserFacade;
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -30,6 +35,8 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping(BaseEndpoint.PREFIX_ENDPOINT_CORE + "actas")
 public class ActAsEndpoint extends BaseEndpoint {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(ActAsEndpoint.class);
 
     /**
      * The state the shells render from: may this user arm at all, who is armed right now, and when that
@@ -67,9 +74,15 @@ public class ActAsEndpoint extends BaseEndpoint {
         try {
             ActAsFacade.arm(request == null ? null : request.username());
         } catch (SecurityException e) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, e.getMessage());
+            // a 403 carries no sentence, so the refused attempt is recorded here
+            LOGGER.warn("Act-as as [{}] refused for [{}]", LogSanitizer.sanitize(request == null ? null : request.username()),
+                    LogSanitizer.sanitize(UserFacade.getName()), e);
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, null, e);
         } catch (IllegalArgumentException e) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+            throw Refusal.badRequest("application-core:refusals.tenantConfig.actAsUsernameRequired",
+                    "Enter the username of the person to act as.")
+                         .about("username")
+                         .causedBy(e);
         }
         return ResponseEntity.ok(ActAsState.current());
     }

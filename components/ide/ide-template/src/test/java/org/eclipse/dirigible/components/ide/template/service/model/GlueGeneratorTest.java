@@ -790,6 +790,32 @@ class GlueGeneratorTest {
     }
 
     /**
+     * A refused duplicate names the key's fields by their labels in the reader's language (#9239): each
+     * key field is bound with its label and the label's catalog key as Java literals, and one of a
+     * .glue written before the key existed by its raw name, without a key.
+     */
+    @Test
+    void anImportsDuplicateKeyIsBoundWithItsLabelsAndTheirCatalogKeys() throws IOException {
+        Map<String, Object> declared = new LinkedHashMap<>();
+        declared.put("name", "bankCsv");
+        declared.put("className", "BankCsv");
+        declared.put("entity", "StatementLine");
+        declared.put("perspective", "Bank Statements");
+        declared.put("table", "BANK_STATEMENT_LINE");
+        declared.put("duplicateKey", List.of(
+                Map.of("property", "StatementId", "label", "Statement \"Id\"", "labelKey", "proj:bank-model.t.STATEMENT_LINE_STATEMENT_ID"),
+                Map.of("property", "LineNumber", "label", "lineNumber")));
+
+        List<Map<String, Object>> duplicateKey =
+                ModelValues.asMaps(bound("imports", declared, Map.of("javaGenFolderName", "bank")).get("duplicateKey"));
+
+        assertThat(duplicateKey.get(0)).containsEntry("labelJava", "\"Statement \\\"Id\\\"\"")
+                                       .containsEntry("labelKeyJava", "\"proj:bank-model.t.STATEMENT_LINE_STATEMENT_ID\"");
+        assertThat(duplicateKey.get(1)).containsEntry("labelJava", "\"lineNumber\"")
+                                       .containsEntry("labelKeyJava", "null");
+    }
+
+    /**
      * Two roll-ups over the same child and relation share one handler per event, but not a filter
      * (#8330): the first filter reads the template's {@code rows}, a different one reads rows of its
      * own, and each aggregate counts the rows ITS filter selects.

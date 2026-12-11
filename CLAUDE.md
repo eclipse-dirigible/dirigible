@@ -37,5 +37,6 @@ Area-specific guidance. **Read the file before changing anything in the area it 
 | [`messaging.md`](.claude/docs/messaging.md) | `engine-listeners` broker config, `ide-messaging-monitoring`, messaging perspective |
 | [`java-debugger.md`](.claude/docs/java-debugger.md) | `ide-java-debug`, `view-java-debug`, debug glyphs in `editor-monaco` |
 | [`native-apps.md`](.claude/docs/native-apps.md) | `engine-native-apps` |
+| [`pages-engine.md`](.claude/docs/pages-engine.md) | `engine-pages`, a `*.ssr.html` page file, the `sdk.pages` types, `DIRIGIBLE_PAGES_SITES` |
 
 Add a new topic as a new file plus either an import line (only if it applies to nearly every change) or a row in this table.

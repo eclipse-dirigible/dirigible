@@ -1,0 +1,13 @@
+<article x-h-card data-position="{{ position }}">
+  <div x-h-card-header>
+    <h2 x-h-card-title><a href="{{ url('/product', product.slug) }}">{{ product.name }}</a></h2>
+    <div x-h-card-description>{{ product.summary }}</div>
+    <!--ssr:if product.stock == 0-->
+    <div x-h-card-action><span x-h-badge data-variant="negative">{{ t('pages-engine-it:product.soldOut', 'Sold out') }}</span></div>
+    <!--ssr:end-->
+  </div>
+  <div x-h-card-footer class="hbox items-center justify-between">
+    <span>{{ money(product.price, product.currency) }}</span>
+    <a x-h-button data-variant="primary" href="{{ url('/product', product.slug) }}">{{ t('pages-engine-it:products.view', 'View') }}</a>
+  </div>
+</article>

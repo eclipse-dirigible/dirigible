@@ -21,6 +21,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.eclipse.dirigible.components.intent.generator.ProcessWaitSupport;
+import org.eclipse.dirigible.components.intent.generator.UserTaskEndSupport;
 import org.eclipse.dirigible.components.intent.generator.StepEventSupport;
 
 /**
@@ -112,6 +113,7 @@ final class StatusSymbolResolver {
         resolver.rewriteEntities(root);
         resolver.rewriteTransitions(root);
         resolver.rewriteActions(root);
+        resolver.rewriteFormActions(root);
         resolver.rewriteProcesses(root);
         resolver.rewritePostings(root);
         resolver.rewriteGenerates(root);
@@ -342,6 +344,26 @@ final class StatusSymbolResolver {
         }
     }
 
+    /**
+     * The condition a task form's action is offered under (#9196), read off the form's record: its own
+     * property or one hop away, so it takes the forbidWhen resolver, as a share expiry rule does.
+     */
+    private void rewriteFormActions(Map<?, ?> root) {
+        for (Object node : asList(root.get("forms"))) {
+            Map<?, ?> form = asMap(node);
+            String entityName = form == null ? null : text(form, "forEntity");
+            if (entityName == null) {
+                continue;
+            }
+            for (Object optionNode : asList(form.get("actionOptions"))) {
+                Map<?, ?> option = asMap(optionNode);
+                if (option != null && option.get("when") != null) {
+                    rewriteForbidWhen(entityName, option, "form [" + text(form, "name") + "] action [" + text(option, "name") + "] when");
+                }
+            }
+        }
+    }
+
     private void rewriteProcesses(Map<?, ?> root) {
         for (Object node : asList(root.get("processes"))) {
             Map<?, ?> process = asMap(node);
@@ -383,6 +405,19 @@ final class StatusSymbolResolver {
                 if ("wait".equals(lower(text(step, "kind"))) && args.get("when") != null) {
                     String eventEntity = waitEventEntityOf(args);
                     rewriteWhen(args, statusRelationName(eventEntity), statusOf(eventEntity), stepSubject + " when");
+                }
+                // An endOn event of a user task (#9247) takes what a trigger's `when` takes - "end the
+                // review when the request is WITHDRAWN" names a status seed - read off the event record,
+                // so it is resolved against the event entity's own relations.
+                if ("usertask".equals(lower(text(step, "kind")))) {
+                    List<?> ends = asList(args.get(UserTaskEndSupport.ARG));
+                    for (int i = 0; i < ends.size(); i++) {
+                        Map<?, ?> end = asMap(ends.get(i));
+                        String eventEntity = end == null ? null : waitEventEntityOf(end);
+                        if (eventEntity != null && end.get("when") != null) {
+                            rewriteTriggerWhen(end, eventEntity, stepSubject + " endOn #" + (i + 1) + " when");
+                        }
+                    }
                 }
                 // A decision branching on a to-one relation of the trigger entity (#7648): the FK is
                 // loaded before the gateway, so the condition compares an id - and a seeded NAME is how

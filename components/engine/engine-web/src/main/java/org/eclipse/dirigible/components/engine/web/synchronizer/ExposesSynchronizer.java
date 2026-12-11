@@ -10,8 +10,11 @@
 package org.eclipse.dirigible.components.engine.web.synchronizer;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.text.ParseException;
 import java.util.List;
+import java.util.Set;
 
 import org.eclipse.dirigible.commons.api.helpers.GsonHelper;
 import org.eclipse.dirigible.commons.config.Configuration;
@@ -34,6 +37,7 @@ import org.springframework.stereotype.Component;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParseException;
 import com.google.gson.Strictness;
 
 /**
@@ -49,6 +53,11 @@ public class ExposesSynchronizer extends BaseSynchronizer<Expose, Long> {
     private static final Logger logger = LoggerFactory.getLogger(ExposesSynchronizer.class);
     /** The expose service. */
     private final ExposeService exposeService;
+
+    /**
+     * What the reason of an unreadable {@code web.json} starts with; the parser's own message follows.
+     */
+    private static final String UNREADABLE_PREFIX = "The web.json cannot be read, so nothing of the project is served until it is fixed: ";
 
     /** The synchronization callback. */
     private SynchronizerCallback callback;
@@ -67,6 +76,166 @@ public class ExposesSynchronizer extends BaseSynchronizer<Expose, Long> {
     @Autowired
     public ExposesSynchronizer(ExposeService exposeService) {
         this.exposeService = exposeService;
+        registerStoredExposes();
+    }
+
+    /**
+     * Called once at the end of every synchronization round. Makes the registered projects match the
+     * stored artefacts again, so that an artefact this process did not take through a phase restricts
+     * its project all the same.
+     */
+    @Override
+    public void finishing() {
+        registerStoredExposes();
+    }
+
+    /**
+     * Makes the projects {@link ExposeManager} restricts match the stored artefacts (#9262).
+     *
+     * <p>
+     * The phases register a project only while its {@code web.json} is new or modified in this process.
+     * After a restart an unchanged artefact is read back as created, or as fatal when its file could
+     * not be read, and reaches no such phase, and an artefact another instance stored in the same
+     * SystemDB never passes through this one - and a project the manager does not know is served whole.
+     * So the stored artefacts are the restriction, read when the synchronizer is created, before any
+     * request is answered, and again at the end of every round. Not gated on {@code running}: every
+     * instance on a SystemDB shares that flag, while each has registered projects of its own.
+     *
+     * <p>
+     * A project is registered before the ones without an artefact are unregistered, never the other way
+     * round, so a restricted project is at no instant unknown to a request.
+     */
+    private void registerStoredExposes() {
+        Set<String> unrestricted = ExposeManager.listRegisteredProjects();
+        for (Expose expose : exposeService.getAll()) {
+            if (!isProjectWebJson(expose.getLocation())) {
+                // stored by an earlier version, which took a file of that name anywhere in the project
+                continue;
+            }
+            if (expose.getParseError() != null && !ExposeManager.isProjectUnreadable(expose.getName())) {
+                // The parse logged it once, in the process and the pass that read the file. This is the
+                // line of a process that learns it from the stored artefact: a restarted one, or another
+                // instance on the same SystemDB.
+                logger.warn("Project [{}]: {}", expose.getName(), expose.getParseError());
+            }
+            if (register(expose)) {
+                unrestricted.remove(expose.getName());
+            }
+        }
+        unrestricted.forEach(ExposeManager::unregisterProject);
+    }
+
+    /**
+     * Registers what the artefact says about its project: nothing of it is served when its
+     * {@code web.json} could not be read, only the exposed paths when it lists them, and all of it
+     * otherwise.
+     *
+     * @param expose the artefact
+     * @return whether the artefact restricts its project
+     */
+    private static boolean register(Expose expose) {
+        if (expose.getParseError() != null) {
+            ExposeManager.registerUnreadableProject(expose.getName());
+            return true;
+        }
+        if (expose.getExposes() != null) {
+            ExposeManager.registerExposableProject(expose.getName(), expose.getExposes());
+            return true;
+        }
+        ExposeManager.unregisterProject(expose.getName());
+        logger.trace("{} skipped due to lack of exposures", expose.getName());
+        return false;
+    }
+
+    /**
+     * Reads the content of a {@code web.json}. Content that cannot be read is not refused as a
+     * definition: it yields an artefact carrying the reason, which is stored like any other, so the
+     * project is refused by every process that reads it and until the file changes - a definition that
+     * failed to parse leaves no artefact, and a project without one is served whole.
+     *
+     * @param location the location of the file
+     * @param content the content of the file
+     * @return the artefact, with {@link Expose#getParseError()} set when the content could not be read
+     */
+    private static Expose read(String location, byte[] content) {
+        String cause;
+        try {
+            Expose expose = GSON.fromJson(new String(content, StandardCharsets.UTF_8), Expose.class);
+            if (expose == null) {
+                cause = "the file is empty";
+                logger.warn("[{}] is empty and cannot be read as a web.json", location);
+            } else {
+                cause = findUnstorableExposedPath(expose.getExposes());
+                if (cause == null) {
+                    // the reason is the parser's alone, never a key of the file
+                    expose.setParseError(null);
+                    return expose;
+                }
+                logger.warn("[{}] cannot be read as a web.json: {}", location, cause);
+            }
+        } catch (JsonParseException e) {
+            cause = e.getMessage();
+            logger.warn("[{}] cannot be read as a web.json", location, e);
+        }
+        String parseError = UNREADABLE_PREFIX + cause;
+        Expose unreadable = new Expose();
+        unreadable.setParseError(
+                parseError.length() > Expose.PARSE_ERROR_LENGTH ? parseError.substring(0, Expose.PARSE_ERROR_LENGTH) : parseError);
+        return unreadable;
+    }
+
+    /**
+     * Finds an exposed path the stored artefact cannot hold as written. The paths are stored as one
+     * comma-separated, trimmed column, and every round registers them again from that column, so a path
+     * that does not survive it would restrict otherwise than the file says: {@code "ui,data"} would
+     * come back as two paths, {@code " ui"} as {@code "ui"}, and a {@code null} would fail the save,
+     * leaving no artefact and the project served whole.
+     *
+     * @param exposes the exposed paths of the file, {@code null} when it lists none
+     * @return why a path cannot be stored, {@code null} when every path can
+     */
+    private static String findUnstorableExposedPath(String[] exposes) {
+        if (exposes == null) {
+            return null;
+        }
+        for (String exposed : exposes) {
+            if (exposed == null) {
+                return "an exposed path is null";
+            }
+            if (exposed.contains(",")) {
+                return "the exposed path [" + exposed + "] contains a comma";
+            }
+            if (!exposed.equals(exposed.trim())) {
+                return "the exposed path [" + exposed + "] starts or ends with a blank";
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether the location is a project's {@code web.json}: the file of that name directly in the
+     * project's folder. A file of the same name deeper in the project - a library's, a translation's -
+     * says nothing about what the project exposes, and one project can have only one answer.
+     *
+     * @param location the registry-relative location
+     * @return true for {@code /<project>/web.json}
+     */
+    private static boolean isProjectWebJson(String location) {
+        String[] segments = new RepositoryPath(location).getSegments();
+        return segments.length == 2 && FILE_NAME.equals(segments[1]);
+    }
+
+    /**
+     * Collects the files named exactly {@code web.json}, not every file whose name ends with it.
+     *
+     * @param file the file
+     * @param attrs the file's attributes
+     * @return true, if is accepted
+     */
+    @Override
+    public boolean isAccepted(Path file, BasicFileAttributes attrs) {
+        Path fileName = file.getFileName();
+        return fileName != null && FILE_NAME.equals(fileName.toString());
     }
 
     /**
@@ -95,8 +264,12 @@ public class ExposesSynchronizer extends BaseSynchronizer<Expose, Long> {
         if (repositoryPath.getSegments().length <= 1) {
             throw new ParseException("Invalid location provided for web.json artefact: " + location, 0);
         }
+        if (!isProjectWebJson(location)) {
+            logger.debug("[{}] is not in the folder of a project, so it is not the project's web.json", location);
+            return List.of();
+        }
         String project = repositoryPath.getSegments()[0];
-        Expose expose = GSON.fromJson(new String(content, StandardCharsets.UTF_8), Expose.class);
+        Expose expose = read(location, content);
         expose.setProject(project);
         Configuration.configureObject(expose);
         expose.setLocation(location);
@@ -174,28 +347,15 @@ public class ExposesSynchronizer extends BaseSynchronizer<Expose, Long> {
             case CREATE:
                 if (expose.getLifecycle()
                           .equals(ArtefactLifecycle.NEW)) {
-                    if (expose.getExposes() != null) {
-                        ExposeManager.registerExposableProject(expose.getName(), expose.getExposes());
-                    } else {
-                        if (logger.isTraceEnabled()) {
-                            logger.trace(expose.getName() + " skipped due to lack of exposures");
-                        }
-                    }
-                    callback.registerState(this, wrapper, ArtefactLifecycle.CREATED, "");
+                    register(expose);
+                    registerState(wrapper, ArtefactLifecycle.CREATED);
                 }
                 break;
             case UPDATE:
                 if (expose.getLifecycle()
                           .equals(ArtefactLifecycle.MODIFIED)) {
-                    ExposeManager.unregisterProject(expose.getName());
-                    if (expose.getExposes() != null) {
-                        ExposeManager.registerExposableProject(expose.getName(), expose.getExposes());
-                    } else {
-                        if (logger.isTraceEnabled()) {
-                            logger.trace(expose.getName() + " skipped due to lack of exposures");
-                        }
-                    }
-                    callback.registerState(this, wrapper, ArtefactLifecycle.UPDATED, "");
+                    register(expose);
+                    registerState(wrapper, ArtefactLifecycle.UPDATED);
                 }
                 if (expose.getLifecycle()
                           .equals(ArtefactLifecycle.FAILED)) {
@@ -219,6 +379,25 @@ public class ExposesSynchronizer extends BaseSynchronizer<Expose, Long> {
         }
 
         return true;
+    }
+
+    /**
+     * Registers the state the artefact reached, or {@link ArtefactLifecycle#FATAL} with the reason when
+     * its {@code web.json} could not be read. Fatal, not failed: nothing heals it but a change of the
+     * file, which brings the artefact back as modified, and until then it is what the Problems view and
+     * the health census report - while a failed artefact is retried on every idle pass.
+     *
+     * @param wrapper the artefact's wrapper
+     * @param reached the state a readable artefact reached
+     */
+    private void registerState(TopologyWrapper<Expose> wrapper, ArtefactLifecycle reached) {
+        String parseError = wrapper.getArtefact()
+                                   .getParseError();
+        if (parseError == null) {
+            callback.registerState(this, wrapper, reached, "");
+        } else {
+            callback.registerState(this, wrapper, ArtefactLifecycle.FATAL, parseError);
+        }
     }
 
     /**

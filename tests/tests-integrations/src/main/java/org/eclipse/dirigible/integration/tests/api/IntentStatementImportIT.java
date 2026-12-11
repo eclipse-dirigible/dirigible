@@ -13,6 +13,7 @@ import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -234,7 +235,31 @@ class IntentStatementImportIT extends IntegrationTest {
                                                  .post(MT940_UPLOAD + "?fileName=statement-again.mt940")
                                                  .then()
                                                  .statusCode(409)
-                                                 .body("message", containsString("statementId [STMT-2026-03], lineNumber [1]")));
+                                                 .body("message", containsString("Statement Id [STMT-2026-03], Line Number [1]")));
+
+        // A refusal is a catalog sentence in the reader's language, carrying its key (#9239): that nothing
+        // was saved, then why, so the person can fix the file and upload it again.
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", "bg")
+                                                 .body(mt940)
+                                                 .contentType("application/octet-stream")
+                                                 .when()
+                                                 .post(MT940_UPLOAD + "?fileName=statement-bg.mt940")
+                                                 .then()
+                                                 .statusCode(409)
+                                                 .body("status", equalTo("DUPLICATE"))
+                                                 .body("messageKey", equalTo("application-core:generated.checks.importRefused"))
+                                                 .body("messageParams.reasonKey",
+                                                         equalTo("application-core:generated.checks.importAlreadyImported"))
+                                                 .body("message", startsWith(
+                                                         "Файлът не беше импортиран - нищо не е запазено. Запис 1 вече е импортиран: ")));
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", "bg")
+                                                 .multiPart("note", "no file here")
+                                                 .when()
+                                                 .post(MT940_UPLOAD)
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("messageKey", equalTo("application-core:generated.checks.captureNoFile"))
+                                                 .body("message", equalTo("Заявката не съдържа файл.")));
 
         restAssuredExecutor.execute(() -> given().body("not a statement".getBytes(StandardCharsets.UTF_8))
                                                  .contentType("application/octet-stream")
@@ -243,11 +268,25 @@ class IntentStatementImportIT extends IntegrationTest {
                                                  .then()
                                                  .statusCode(400)
                                                  .body("status", equalTo("REJECTED")));
+        // A file the reader refuses reads in the reader's language too, its sentence the reader's own
+        // (#9276).
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", "bg")
+                                                 .body("not a statement".getBytes(StandardCharsets.UTF_8))
+                                                 .contentType("application/octet-stream")
+                                                 .when()
+                                                 .post(MT940_UPLOAD + "?fileName=junk-bg.txt")
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("messageKey", equalTo("application-core:generated.checks.importRefused"))
+                                                 .body("messageParams.reasonKey",
+                                                         equalTo("application-core:generated.checks.importNoMt940Line"))
+                                                 .body("message", equalTo(
+                                                         "Файлът не беше импортиран - нищо не е запазено. Файлът не е извлечение MT940"
+                                                                 + " - в него няма нито един ред с движение.")));
 
-        assertEquals(
-                List.of("bankCsv IMPORTED 3 bank-statement-bg.csv", "bankCsv DUPLICATE 0 bank-statement-bg.csv",
-                        "swift IMPORTED 3 statement.mt940", "swift DUPLICATE 0 statement-again.mt940", "swift REJECTED 0 junk.txt"),
-                ledger());
+        assertEquals(List.of("bankCsv IMPORTED 3 bank-statement-bg.csv", "bankCsv DUPLICATE 0 bank-statement-bg.csv",
+                "swift IMPORTED 3 statement.mt940", "swift DUPLICATE 0 statement-again.mt940", "swift DUPLICATE 0 statement-bg.mt940",
+                "swift REJECTED 0 junk.txt", "swift REJECTED 0 junk-bg.txt"), ledger());
     }
 
     /**
@@ -330,7 +369,7 @@ class IntentStatementImportIT extends IntegrationTest {
                                                  .post(CAMT_UPLOAD)
                                                  .then()
                                                  .statusCode(409)
-                                                 .body("message", containsString("transactionNo [1]")));
+                                                 .body("message", containsString("Transaction No [1]")));
     }
 
     /** Releases {@code attempts} uploads of the same file together and collects their status codes. */

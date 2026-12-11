@@ -30,6 +30,7 @@ import org.eclipse.dirigible.components.intent.model.EscalateIntent;
 import org.eclipse.dirigible.components.intent.model.FieldIntent;
 import org.eclipse.dirigible.components.intent.model.FormIntent;
 import org.eclipse.dirigible.components.intent.model.GenerateChildIntent;
+import org.eclipse.dirigible.components.intent.model.CreateItemsIntent;
 import org.eclipse.dirigible.components.intent.model.GeneratesIntent;
 import org.eclipse.dirigible.components.intent.model.GeneratesItemsIntent;
 import org.eclipse.dirigible.components.intent.model.ReversalIntent;
@@ -90,6 +91,15 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(GlueIntentGenerator.class);
 
+    /** The glue collection of the delegate schedules (#9253), rendered by their own job template. */
+    static final String SCHEDULE_DELEGATES = "scheduleDelegates";
+
+    /** The key of a schedule entry naming the hand-written class its job hands the work to (#9253). */
+    static final String SCHEDULE_DELEGATE_CLASS = "delegateClass";
+
+    /** The key of a schedule entry naming the configuration key its cron is read from (#9253). */
+    static final String SCHEDULE_CRON_CONFIG_KEY = "cronConfigKey";
+
     /** A {@code {path}} placeholder of a notify subject / body - a field or a relation path. */
     private static final java.util.regex.Pattern NOTIFY_PLACEHOLDER =
             java.util.regex.Pattern.compile("\\{([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)\\}");
@@ -116,14 +126,23 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         List<Map<String, Object>> assignees = buildAssignees(model, settings, context);
         List<Map<String, Object>> timerLoaders = buildTimerLoaders(model, settings);
         List<Map<String, Object>> waits = buildWaits(model, settings);
+        List<Map<String, Object>> taskEnds = buildTaskEnds(model, settings);
         List<Map<String, Object>> aborts = buildAborts(model, settings);
         List<Map<String, Object>> deleteAborts = buildDeleteAborts(model, settings);
         List<Map<String, Object>> writers = buildWriters(model, settings);
         List<Map<String, Object>> setters = buildSetters(model, settings);
         List<Map<String, Object>> claimListeners = buildClaimListeners(model, settings);
+        List<Map<String, Object>> stampListeners = buildStampListeners(model, byName, compositionParents, settings, context);
         List<Map<String, Object>> members = MembersSupport.build(model, settings);
         List<Map<String, Object>> notifications = buildNotifications(model, byName, compositionParents, settings, context);
-        List<Map<String, Object>> schedules = buildSchedules(model, byName, compositionParents, settings, context);
+        List<Map<String, Object>> scheduled = buildSchedules(model, byName, compositionParents, settings, context);
+        // A delegate schedule (#9253) renders its own job template - it may query no entity at all, which
+        // the notify/generate job always does - so it travels in a collection of its own.
+        List<Map<String, Object>> schedules = new ArrayList<>();
+        List<Map<String, Object>> scheduleDelegates = new ArrayList<>();
+        for (Map<String, Object> entry : scheduled) {
+            (entry.containsKey(SCHEDULE_DELEGATE_CLASS) ? scheduleDelegates : schedules).add(entry);
+        }
         List<Map<String, Object>> integrations = buildIntegrations(model, byName, compositionParents, settings, context);
         List<Map<String, Object>> inbound = buildInbound(model, byName, compositionParents, settings, context);
         List<Map<String, Object>> inboundMessages = buildInboundMessages(model, byName, compositionParents, settings, context);
@@ -141,6 +160,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         List<Map<String, Object>> settlementListeners = buildSettlementListeners(settlements);
         List<Map<String, Object>> settlementCleanups = buildSettlementCleanups(settlements);
         List<Map<String, Object>> generates = buildGenerates(model, byName, compositionParents, settings, context);
+        List<Map<String, Object>> createItems = buildCreateItems(model, byName, compositionParents, settings, context);
         List<Map<String, Object>> transitions = buildTransitions(model, byName, compositionParents, settings, context);
         List<Map<String, Object>> sends = buildSends(model, byName, compositionParents, settings, context);
         List<Map<String, Object>> postings = buildPostings(model, byName, compositionParents, settings, context);
@@ -157,12 +177,12 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
 
         if (triggers.isEmpty() && resolvers.isEmpty() && fieldLoaders.isEmpty() && assignees.isEmpty() && timerLoaders.isEmpty()
                 && waits.isEmpty() && aborts.isEmpty() && deleteAborts.isEmpty() && writers.isEmpty() && setters.isEmpty()
-                && notifications.isEmpty() && schedules.isEmpty() && integrations.isEmpty() && inbound.isEmpty()
+                && notifications.isEmpty() && scheduled.isEmpty() && integrations.isEmpty() && inbound.isEmpty()
                 && inboundMessages.isEmpty() && inboundFiles.isEmpty() && imports.isEmpty() && captures.isEmpty() && outbound.isEmpty()
                 && exports.isEmpty() && stepEvents.isEmpty() && rollups.isEmpty() && expansions.isEmpty() && settlements.isEmpty()
                 && generates.isEmpty() && transitions.isEmpty() && printFeeders.isEmpty() && postings.isEmpty() && snapshots.isEmpty()
                 && numbering.isEmpty() && posts.isEmpty() && aggregates.isEmpty() && sends.isEmpty() && resolves.isEmpty()
-                && periodReopenNotices.isEmpty() && members.isEmpty()) {
+                && periodReopenNotices.isEmpty() && members.isEmpty() && createItems.isEmpty()) {
             // No process glue for this intent - any stale .glue is removed by the post-pass scrub.
             return;
         }
@@ -174,6 +194,11 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         glue.put("assignees", assignees);
         glue.put("timerLoaders", timerLoaders);
         glue.put("waits", waits);
+        // A user task's endOn (#9247). Emitted only when used, so every other intent's descriptor stays
+        // byte-identical.
+        if (!taskEnds.isEmpty()) {
+            glue.put("taskEnds", taskEnds);
+        }
         glue.put("aborts", aborts);
         glue.put("deleteAborts", deleteAborts);
         glue.put("writers", writers);
@@ -183,11 +208,19 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         if (!claimListeners.isEmpty()) {
             glue.put("claimListeners", claimListeners);
         }
+        // A user task's stamp (#9248). Emitted only when used, like the claim listeners.
+        if (!stampListeners.isEmpty()) {
+            glue.put("stampListeners", stampListeners);
+        }
         if (!members.isEmpty()) {
             glue.put(MembersSupport.COLLECTION, members);
         }
         glue.put("notifications", notifications);
         glue.put("schedules", schedules);
+        // Emitted only when used, so every other intent's descriptor stays byte-identical.
+        if (!scheduleDelegates.isEmpty()) {
+            glue.put(SCHEDULE_DELEGATES, scheduleDelegates);
+        }
         glue.put("integrations", integrations);
         glue.put("inbound", inbound);
         glue.put("inboundMessages", inboundMessages);
@@ -228,6 +261,11 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                                                                   .toList();
         if (!generateLineReleases.isEmpty()) {
             glue.put("generateLineReleases", generateLineReleases);
+        }
+        // The create-time line copies (issue #9194): one create-from descriptor per entity `createItems:`
+        // block. Emitted only when used, so every other intent's descriptor stays byte-identical.
+        if (!createItems.isEmpty()) {
+            glue.put("createItems", createItems);
         }
         glue.put("transitions", transitions);
         // The personal subset (issue #8406), filtered from the same descriptors so the owner's run and
@@ -641,26 +679,40 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 continue;
             }
             entry.put("personalFkProperty", IntentNaming.pascalCase(relation.getName()));
-            entry.put("personalTargetEntity", relation.getTo());
-            boolean crossModel = relation.getModel() != null && !relation.getModel()
-                                                                         .isBlank();
-            entry.put("personalCrossModel", crossModel);
-            if (crossModel) {
-                UsesIntent uses = findUses(model, relation.getModel());
-                CrossModelSupport.TargetInfo target = uses == null ? null : CrossModelSupport.resolve(context, uses, relation.getTo());
-                entry.put("personalTargetModel", relation.getModel());
-                entry.put("personalIdentityProperty",
-                        target != null && target.identityProperty() != null ? target.identityProperty() : "Email");
-                entry.put("personalTargetPerspective", target != null ? target.perspectiveName() : relation.getTo());
-            } else {
-                EntityIntent target = byName.get(relation.getTo());
-                entry.put("personalTargetModel", "");
-                entry.put("personalIdentityProperty",
-                        target != null && target.getIdentity() != null ? IntentNaming.pascalCase(target.getIdentity()) : "Email");
-                entry.put("personalTargetPerspective", IntentEntities.resolvePerspective(relation.getTo(), compositionParents, model));
-            }
+            putIdentityTarget(entry, "personal", relation, model, byName, compositionParents, context);
             return;
         }
+    }
+
+    /**
+     * The coordinates of the identity entity a to-one relation points at, under the given key prefix:
+     * {@code <prefix>TargetEntity}, {@code <prefix>CrossModel}, {@code <prefix>TargetModel},
+     * {@code <prefix>IdentityProperty} and {@code <prefix>TargetPerspective}. A cross-model target is
+     * resolved against its owner's {@code .model}.
+     *
+     * @return the target's primary-key property (PascalCase)
+     */
+    private static String putIdentityTarget(Map<String, Object> entry, String prefix, RelationIntent relation, IntentModel model,
+            Map<String, EntityIntent> byName, Map<String, String> compositionParents, IntentGenerationContext context) {
+        entry.put(prefix + "TargetEntity", relation.getTo());
+        boolean crossModel = relation.getModel() != null && !relation.getModel()
+                                                                     .isBlank();
+        entry.put(prefix + "CrossModel", crossModel);
+        if (crossModel) {
+            UsesIntent uses = findUses(model, relation.getModel());
+            CrossModelSupport.TargetInfo target = uses == null ? null : CrossModelSupport.resolve(context, uses, relation.getTo());
+            entry.put(prefix + "TargetModel", relation.getModel());
+            entry.put(prefix + "IdentityProperty",
+                    target != null && target.identityProperty() != null ? target.identityProperty() : "Email");
+            entry.put(prefix + "TargetPerspective", target != null ? target.perspectiveName() : relation.getTo());
+            return target != null && target.keyField() != null ? target.keyField() : "Id";
+        }
+        EntityIntent target = byName.get(relation.getTo());
+        entry.put(prefix + "TargetModel", "");
+        entry.put(prefix + "IdentityProperty",
+                target != null && target.getIdentity() != null ? IntentNaming.pascalCase(target.getIdentity()) : "Email");
+        entry.put(prefix + "TargetPerspective", IntentEntities.resolvePerspective(relation.getTo(), compositionParents, model));
+        return target == null ? "Id" : IntentEntities.keyFieldName(target);
     }
 
     /** The to-one target's label property: its {@code name} field (PascalCased), else {@code Name}. */
@@ -706,7 +758,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 continue;
             }
             NotificationSupport.Plan plan = NotificationSupport.plan(notification, byName.get(entity), null, byName, compositionParents,
-                    lookup, mailTextsKey(model, context, NotifySupport.MAIL_NOTIFICATIONS, notification.getName()));
+                    lookup, mailTextsKey(model, context, NotifySupport.MAIL_NOTIFICATIONS, notification.getName()), model.getSeeds());
             if (plan == null) {
                 reportDroppedGlue(context,
                         "Notification [" + notification.getName() + "] recipient [" + notification.getTo() + "]"
@@ -1315,12 +1367,75 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      */
     private static List<Map<String, Object>> buildGenerates(IntentModel model, Map<String, EntityIntent> byName,
             Map<String, String> compositionParents, IntentSettings settings, IntentGenerationContext context) {
+        return buildGenerates(model.getGenerates(), model, byName, compositionParents, settings, context);
+    }
+
+    /**
+     * One glue entry per entity {@code createItems:} block (issue #9194): the create-from descriptor of
+     * the block ({@link CreateItemsSupport#asGenerates}), built by {@link #buildGenerates} as an
+     * authored create-from's is, plus the header's foreign key naming the source document
+     * ({@code viaProperty}). The {@code CreateItems.java.template} renders the handler the entity's
+     * create controllers hand their save to.
+     */
+    private static List<Map<String, Object>> buildCreateItems(IntentModel model, Map<String, EntityIntent> byName,
+            Map<String, String> compositionParents, IntentSettings settings, IntentGenerationContext context) {
+        List<Map<String, Object>> out =
+                buildGenerates(CreateItemsSupport.declared(model), model, byName, compositionParents, settings, context);
+        for (Map<String, Object> entry : out) {
+            EntityIntent entity = byName.get(String.valueOf(entry.get("toEntity")));
+            requireSourceCollection(entity, entry, model, context);
+            entry.put("viaProperty", IntentNaming.pascalCase(entity.getCreateItems()
+                                                                   .getVia()));
+        }
+        return out;
+    }
+
+    /**
+     * A cross-model source's line entity is known only to its owner's {@code .model}: refused here, by
+     * name, when it does not hold the foreign key to the source document or a mapped property - a local
+     * one the parser already checked.
+     */
+    private static void requireSourceCollection(EntityIntent entity, Map<String, Object> entry, IntentModel model,
+            IntentGenerationContext context) {
+        RelationIntent via = CreateItemsSupport.viaRelation(entity);
+        if (!via.isCrossModel()) {
+            return;
+        }
+        CreateItemsIntent declared = entity.getCreateItems();
+        CrossModelSupport.TargetInfo lines = CrossModelSupport.resolve(context, findUses(model, via.getModel()), declared.getFrom());
+        if (lines == null || lines.propertyNames() == null) {
+            return;
+        }
+        String subject = "entity [" + entity.getName() + "] createItems";
+        String masterKey = String.valueOf(entry.get("srcFkProperty"));
+        List<String> issues = new ArrayList<>();
+        if (!lines.propertyNames()
+                  .contains(masterKey)) {
+            issues.add(subject + " from [" + declared.getFrom() + "] of model [" + via.getModel() + "] is not a collection of ["
+                    + via.getTo() + "] - it declares no [" + masterKey + "] relation to it");
+        }
+        for (String source : declared.getMap()
+                                     .values()) {
+            if (!lines.propertyNames()
+                      .contains(IntentNaming.pascalCase(source))) {
+                issues.add(subject + " map source [" + source + "] is not a property of [" + declared.getFrom() + "] of model ["
+                        + via.getModel() + "]");
+            }
+        }
+        if (!issues.isEmpty()) {
+            throw new org.eclipse.dirigible.components.intent.parser.IntentValidationException(issues);
+        }
+    }
+
+    private static List<Map<String, Object>> buildGenerates(List<GeneratesIntent> declared, IntentModel model,
+            Map<String, EntityIntent> byName, Map<String, String> compositionParents, IntentSettings settings,
+            IntentGenerationContext context) {
         List<Map<String, Object>> out = new ArrayList<>();
         PermissionSupport.Gates gates = PermissionSupport.gates(model, settings);
         // The same project name the EDM generator prefixes the entities' convention roles with.
         String contextProject = context == null ? null : context.getProjectName();
         String projectName = contextProject != null && !contextProject.isBlank() ? contextProject : model.getName();
-        for (GeneratesIntent g : model.getGenerates()) {
+        for (GeneratesIntent g : declared) {
             if (g.getName() == null || g.getName()
                                         .isBlank()) {
                 continue;
@@ -1717,7 +1832,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * catalog of the {@code .model} is emitted under, the one an action's label is named in too
      * ({@link IntentNaming#customActionTranslationKey}).
      */
-    private static String refusalCatalog(IntentModel model, IntentGenerationContext context, String projectName) {
+    static String refusalCatalog(IntentModel model, IntentGenerationContext context, String projectName) {
         return projectName + ":" + modelBaseName(model, context) + "-model";
     }
 
@@ -2594,7 +2709,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         boolean dropped = fanOutRequested && fanOut == null;
         NotificationSupport.Plan plan = notify == null || dropped ? null
                 : NotificationSupport.plan(notify.getTo(), notify.getCc(), notify.getBcc(), notify.getSubject(), notify.getBody(),
-                        notify.getHtml(), null, about, anchor, byName, compositionParents, crossModelLookup(model, context), messageKey);
+                        notify.getHtml(), null, about, anchor, byName, compositionParents, crossModelLookup(model, context), messageKey,
+                        model.getSeeds());
         if (notify != null && plan == null && !dropped) {
             reportDroppedGlue(context,
                     subject + " recipient [" + notify.getTo() + "]" + copyRecipients(notify)
@@ -2773,6 +2889,11 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 new IntentGenerationContext(model, "/" + model.getName(), model.getName(), "workspace", model.getName(), null);
         return buildSettlementCleanups(buildSettlements(model, IntentEntities.byName(model), IntentEntities.compositionParents(model),
                 IntentSettings.parse("{}"), context));
+    }
+
+    /** Test hook: build the {@code taskEnds} glue collection without a repository. */
+    static List<Map<String, Object>> buildTaskEndsForTest(IntentModel model) {
+        return buildTaskEnds(model, IntentSettings.parse("{}"));
     }
 
     /** Test hook: build the {@code waits} glue collection without a repository. */
@@ -3500,6 +3621,12 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         return owner.resolveProject() + "." + perspective + "." + entity + "FullAccess";
     }
 
+    /** Test hook: build the {@code createItems} glue collection (issue #9194). */
+    static List<Map<String, Object>> buildCreateItemsForTest(IntentModel model, IntentGenerationContext context) {
+        return buildCreateItems(model, IntentEntities.byName(model), IntentEntities.compositionParents(model), IntentSettings.parse("{}"),
+                context);
+    }
+
     /**
      * Test hook: build the {@code generates} glue collection against a context, so the warnings a
      * create-from collects (an event-driven one whose target lifecycle nobody classified) are readable.
@@ -3971,9 +4098,11 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * its {@code init:} status, the divergence logged once someone has acted on it.
      *
      * <p>
-     * It only ever FOLLOWS: with no post for the source it writes nothing. The first post is the create
-     * handler's; a create and an edit committed together (a create-from, a script) deliver both topics
-     * at once, and two handlers each seeing "nothing posted yet" would post twice.
+     * It also posts a source that has no live post (#9071): one that derived no item when it was
+     * created - every row excluded by its {@code when:} - has no document for an edit to rewrite, and
+     * no second create to post it. A create and an edit committed together (a create-from, a script)
+     * deliver both topics at once, so the two handlers take turns on the source's row and the second
+     * compares with what the first wrote instead of posting twice.
      *
      * @param posting the create handler's descriptor
      * @return the follower's descriptor
@@ -5399,7 +5528,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
     }
 
     /** The child/master field with the given authored name, or null. */
-    private static FieldIntent fieldNamed(EntityIntent entity, String name) {
+    static FieldIntent fieldNamed(EntityIntent entity, String name) {
         for (FieldIntent field : entity.getFields()) {
             if (field.getName() != null && field.getName()
                                                 .equals(name)) {
@@ -5716,6 +5845,9 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 continue;
             }
             String entity = schedule.getEntity();
+            boolean hasEntity = entity != null && !entity.isBlank();
+            boolean delegates = schedule.getDelegate() != null && !schedule.getDelegate()
+                                                                           .isBlank();
             // The source entity may live in another model (model: <uses alias>). It is resolved against
             // the owner's .model through CrossModelSupport (workspace first, registry fallback) - the
             // same two-tier, order-independent resolution relations / dependsOn / leafOnly use. A null
@@ -5736,13 +5868,13 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                             + schedule.getModel() + "] cannot be resolved: " + ex.getMessage() + " - the schedule was NOT generated");
                     continue;
                 }
-            } else if (entity == null || !byName.containsKey(entity)) {
+            } else if (hasEntity ? !byName.containsKey(entity) : !delegates) {
                 continue;
             }
             boolean generates = schedule.getGenerate() != null;
             boolean notifies = schedule.getNotify() != null;
-            if (!generates && !notifies) {
-                continue; // parser already reported "no notify/generate action"
+            if (!generates && !notifies && !delegates) {
+                continue; // parser already reported "no notify/generate/delegate action"
             }
             if (!settings.shouldGenerate("schedules", schedule.getName())) {
                 LOGGER.info("Settings opt-out: keeping existing job for schedule [{}] (not generated)", LoggedValue.of(schedule.getName()));
@@ -5787,9 +5919,11 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             entry.put("name", schedule.getName());
             // pascalIdentifier (not pascalCase) so a hyphenated schedule name yields a valid Java class.
             entry.put("className", IntentNaming.pascalIdentifier(schedule.getName()));
-            // In Quartz form (#8235): the generated cron() is handed to the scheduler unchanged, and
-            // the Spring-style "0 0 4 1 * *" it would reject is emitted as "0 0 4 1 * ?".
-            entry.put("cron", CronSupport.toQuartz(schedule.getCron()));
+            putCron(entry, schedule.getCron());
+            if (delegates) {
+                schedules.add(delegateSchedule(entry, schedule, hasEntity, sourceTarget, model, compositionParents, byName));
+                continue;
+            }
             entry.put("entity", entity);
             // A cross-model source's generated job imports the OWNER's gen classes (the leafOnly
             // precedent); sourceModel drives the sanitized gen folder in the template, and the
@@ -5946,7 +6080,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 EntityIntent ladderEntity = escalate == null ? null : byName.get(escalate.getLadder());
                 NotificationSupport.Plan plan = NotificationSupport.plan(schedule.getNotify(), rowEntity, ladderEntity, byName,
                         compositionParents, crossModelLookup(model, context),
-                        mailTextsKey(model, context, NotifySupport.MAIL_SCHEDULES, schedule.getName()));
+                        mailTextsKey(model, context, NotifySupport.MAIL_SCHEDULES, schedule.getName()), model.getSeeds());
                 if (plan == null) {
                     reportDroppedGlue(context, "Schedule [" + schedule.getName() + "] notify recipient [" + schedule.getNotify()
                                                                                                                     .getTo()
@@ -6026,6 +6160,60 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             schedules.add(entry);
         }
         return schedules;
+    }
+
+    /**
+     * A schedule's cron as the job template reads it. An expression is emitted in Quartz form (#8235):
+     * the generated {@code cron()} is handed to the scheduler unchanged, and the Spring-style
+     * {@code "0 0 4 1 * *"} it would reject is emitted as {@code "0 0 4 1 * ?"}. A {@code @config:KEY}
+     * cron (#9253) is emitted as its key, read by the job when it is registered - the value is the
+     * deployment's, so it can be neither translated nor checked here. The key is present only when
+     * authored, so every other job renders byte-identically.
+     */
+    private static void putCron(Map<String, Object> entry, String cron) {
+        String configKey = CronSupport.configKey(cron);
+        if (configKey == null) {
+            entry.put("cron", CronSupport.toQuartz(cron));
+        } else {
+            entry.put("cron", "");
+            entry.put(SCHEDULE_CRON_CONFIG_KEY, configKey);
+        }
+    }
+
+    /**
+     * The glue entry of a delegate schedule (#9253): the hand-written class its job injects and, when
+     * the schedule queries an entity, the row query and the key its log lines name a row by. Without an
+     * entity the class is called once per firing and the entry carries no query at all. A cross-model
+     * source has already been resolved and its {@code where} checked by the caller, the same as for the
+     * other actions.
+     *
+     * @param entry the entry carrying the schedule's name, class name and cron
+     * @param schedule the schedule
+     * @param hasEntity whether the schedule queries an entity
+     * @param sourceTarget the owner's facts of a cross-model source, {@code null} for a local one
+     * @param model the intent model
+     * @param compositionParents the composition parents, for the source's perspective
+     * @param byName the entities by name
+     * @return the entry
+     */
+    private static Map<String, Object> delegateSchedule(Map<String, Object> entry, ScheduleIntent schedule, boolean hasEntity,
+            CrossModelSupport.TargetInfo sourceTarget, IntentModel model, Map<String, String> compositionParents,
+            Map<String, EntityIntent> byName) {
+        entry.put(SCHEDULE_DELEGATE_CLASS, schedule.getDelegate()
+                                                   .trim());
+        entry.put("hasEntity", hasEntity);
+        if (hasEntity) {
+            String entity = schedule.getEntity();
+            boolean sourceCrossModel = sourceTarget != null;
+            entry.put("entity", entity);
+            entry.put("sourceCrossModel", sourceCrossModel);
+            entry.put("sourceModel", sourceCrossModel ? schedule.getModel() : "");
+            entry.put("perspective", sourceCrossModel ? sourceTarget.perspectiveName()
+                    : IntentEntities.resolvePerspective(entity, compositionParents, model));
+            entry.put("rowKeyProperty", sourceCrossModel ? sourceTarget.keyField() : IntentEntities.keyFieldName(byName.get(entity)));
+            entry.put("criteria", ScheduleSupport.criteria(schedule));
+        }
+        return entry;
     }
 
     /**
@@ -6120,7 +6308,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                         return "generate map source [" + mapping.getValue() + "]";
                     }
                 }
-            } else {
+            } else if (schedule.getNotify() != null) {
                 String notifyRef = firstUnresolvableNotifyRef(schedule.getNotify(), sourceProps);
                 if (notifyRef != null) {
                     return notifyRef;
@@ -6906,6 +7094,39 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
+     * One task-ending listener per {@code endOn} entry of a user task (#9247): a {@code MessageHandler}
+     * on the event entity's topic that resolves the process-carrying record as a wait listener does and
+     * correlates the message of the task's interrupting boundary event - only while the task waits (see
+     * {@link UserTaskEndSupport}). The keys are the wait listener's, so both bind alike.
+     */
+    private static List<Map<String, Object>> buildTaskEnds(IntentModel model, IntentSettings settings) {
+        List<Map<String, Object>> ends = new ArrayList<>();
+        for (UserTaskEndSupport.TaskEnd end : UserTaskEndSupport.taskEnds(model)) {
+            if (!settings.shouldGenerate("taskEnds", end.className())) {
+                LOGGER.info("Settings opt-out: keeping existing handler for task end [{}] (not generated)",
+                        LoggedValue.of(end.className()));
+                continue;
+            }
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("process", end.process());
+            entry.put("task", end.task());
+            entry.put("className", end.className());
+            entry.put("messageName", end.messageName());
+            entry.put("eventEntity", end.eventEntity());
+            entry.put("eventPerspective", end.eventPerspective());
+            entry.put("eventKeyProperty", end.eventKeyProperty());
+            entry.put("topicSuffix", EventBinding.topicSuffix(end.eventKind()));
+            // The trigger's guard reading: a scalar or a list of terms, ANDed.
+            entry.put("guardTerms", NotificationSupport.guardTerms(end.when()));
+            entry.put("viaFkProperty", end.viaFkProperty() == null ? "" : end.viaFkProperty());
+            entry.put("parentEntity", end.parentEntity());
+            entry.put("parentPerspective", end.parentPerspective());
+            ends.add(entry);
+        }
+        return ends;
+    }
+
+    /**
      * One wait listener per {@code wait} step: a {@code MessageHandler} on the event entity's topic
      * that resolves the process-carrying record (through the {@code via:} back-reference, or the event
      * record itself), reads its stamped {@code ProcessId} and correlates the parked catch event's
@@ -7094,6 +7315,35 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             entry.put("field", claim.field());
             entry.put("claimValue", claim.claimValue());
             entry.put("unclaimValue", claim.unclaimValue());
+            listeners.add(entry);
+        }
+        return listeners;
+    }
+
+    private static List<Map<String, Object>> buildStampListeners(IntentModel model, Map<String, EntityIntent> byName,
+            Map<String, String> compositionParents, IntentSettings settings, IntentGenerationContext context) {
+        List<Map<String, Object>> listeners = new ArrayList<>();
+        for (StampSupport.Stamp stamp : StampSupport.stamps(model)) {
+            if (!settings.shouldGenerate("stampListeners", stamp.className())) {
+                LOGGER.info("Settings opt-out: keeping existing handler for stamp listener [{}] (not generated)",
+                        LoggedValue.of(stamp.className()));
+                continue;
+            }
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("process", stamp.process());
+            entry.put("userTask", stamp.step());
+            entry.put("className", stamp.className());
+            entry.put("entity", stamp.entity());
+            entry.put("perspective", stamp.perspective());
+            entry.put("keyProperty", stamp.keyProperty());
+            entry.put("keyAccessor", stamp.keyAccessor());
+            entry.put("byField", stamp.byField() == null ? "" : stamp.byField());
+            entry.put("atField", stamp.atField() == null ? "" : stamp.atField());
+            RelationIntent byRelation = stamp.byRelation();
+            if (byRelation != null) {
+                entry.put("byFkProperty", IntentNaming.pascalCase(byRelation.getName()));
+                entry.put("byTargetKey", putIdentityTarget(entry, "by", byRelation, model, byName, compositionParents, context));
+            }
             listeners.add(entry);
         }
         return listeners;

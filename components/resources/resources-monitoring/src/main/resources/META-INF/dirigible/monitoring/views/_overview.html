@@ -40,7 +40,7 @@
     <div x-show="!state.loading && state.problemCount === 0" x-cloak x-h-card>
       <div x-h-card-content class="hbox items-center gap-3">
         <span x-h-avatar class="rounded-full" data-variant="positive">
-          <svg x-h-icon data-icon="circle-success" role="img" aria-label="ok"></svg>
+          <svg x-h-icon data-icon="circle-success" role="presentation" aria-hidden="true"></svg>
         </span>
         <div class="vbox">
           <span class="font-medium" x-text="T('monitoring:overview.allClear', 'Nothing needs attention')"></span>

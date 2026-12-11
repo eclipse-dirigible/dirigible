@@ -21,7 +21,8 @@
     <div x-h-toolbar-spacer></div>
     <span x-show="lastUpdated" x-h-text.muted x-text="T('application-core:shell.inbox.updated', 'Updated {{time}}', { time: fmtTime(lastUpdated) })"></span>
     <button x-h-button data-variant="transparent" data-size="icon-sm" :aria-pressed="autoRefresh"
-            @click="toggleAuto()" :aria-label="autoRefresh ? 'Pause auto-refresh' : 'Resume auto-refresh'">
+            @click="toggleAuto()" :aria-label="autoRefresh ? T('application-core:shell.inbox.pauseAutoRefresh', 'Pause auto-refresh')
+                               : T('application-core:shell.inbox.resumeAutoRefresh', 'Resume auto-refresh')">
       <svg x-h-lucide role="presentation" data-lucide="pause" x-show="autoRefresh"></svg>
       <svg x-h-lucide role="presentation" data-lucide="play" x-show="!autoRefresh"></svg>
     </button>
@@ -52,7 +53,7 @@
         <div class="p-2 hbox gap-2 items-center">
           <div x-h-input-group data-size="sm" class="flex-1">
             <input x-h-input.group type="text" :placeholder="T('application-core:shell.inbox.filterTasks', 'Filter tasks...')" x-model="searchTerm" @input="refreshIcons()" />
-            <div x-h-input-group-addon data-align="inline-start"><svg x-h-icon data-icon="search" class="size-4" role="img" aria-label="search"></svg></div>
+            <div x-h-input-group-addon data-align="inline-start"><svg x-h-icon data-icon="search" class="size-4" role="presentation" aria-hidden="true"></svg></div>
           </div>
           <!-- Sort toggle: the Inbox is a task list, not a column table, so it has no header to click
                (unlike the entity list views) — a direction toggle is the equivalent affordance. -->
@@ -66,7 +67,7 @@
 
         <div x-show="filtered.length === 0" x-h-info-page class="p-4">
           <div x-h-info-page-header>
-            <div x-h-info-page-media.icon><svg x-h-lucide data-lucide="inbox" role="img" aria-label="inbox"></svg></div>
+            <div x-h-info-page-media.icon><svg x-h-lucide data-lucide="inbox" role="presentation" aria-hidden="true"></svg></div>
             <div x-h-info-page-title x-text="T('application-core:shell.inbox.noTasks', 'No tasks')"></div>
             <div x-h-info-page-description x-text="actAs.acting
                 ? T('application-core:shell.inbox.noTasksActAsHint', 'You are acting as {{person}} and this list is theirs. Exit to see your own tasks.', { person: actAs.acting })
@@ -107,7 +108,7 @@
     <div x-h-split-panel data-size="80%" data-min="360">
       <div x-show="!selected" x-h-info-page class="p-4">
         <div x-h-info-page-header>
-          <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-info" role="img" aria-label="info"></svg></div>
+          <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-info" role="presentation" aria-hidden="true"></svg></div>
           <div x-h-info-page-title x-text="T('application-core:shell.inbox.noTaskSelected', 'No task selected')"></div>
           <div x-h-info-page-description x-text="T('application-core:shell.inbox.selectTaskHint', 'Select a task from the list to claim it or open its form.')"></div>
         </div>
@@ -126,7 +127,7 @@
         <div x-show="selected && !selected.mine" class="vbox gap-3 items-start p-4">
           <div x-h-info-page>
             <div x-h-info-page-header>
-              <div x-h-info-page-media.icon><svg x-h-lucide data-lucide="inbox" role="img" aria-label="inbox"></svg></div>
+              <div x-h-info-page-media.icon><svg x-h-lucide data-lucide="inbox" role="presentation" aria-hidden="true"></svg></div>
               <div x-h-info-page-title x-text="T('application-core:shell.inbox.claimTask', 'Claim this task')"></div>
               <div x-h-info-page-description x-text="T('application-core:shell.inbox.claimHint', 'This task is available to your group. Claim it to open and complete its form.')"></div>
             </div>

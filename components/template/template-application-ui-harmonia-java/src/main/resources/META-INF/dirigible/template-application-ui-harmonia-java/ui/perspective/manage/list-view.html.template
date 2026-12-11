@@ -23,12 +23,18 @@
 ## Enter would clear the editor and leave the chip's panel standing empty.
 #macro(filterValueEditor $dismiss)
             <template x-if="editedFilterColumn &amp;&amp; editedFilterColumn.type === 'fk'">
+              <div class="vbox gap-1">
+              <!-- A target larger than the first page the options list is searched on the server (#8358). -->
+              <input x-h-input type="search" autocomplete="off" x-show="!filterOptionsComplete(editedFilterColumn.name)"
+                     :aria-label="T('$projectName:${tprefix}.defaults.search', 'Search')" :placeholder="T('$projectName:${tprefix}.defaults.search', 'Search')"
+                     @input.debounce.300ms="searchFilterOptions(editedFilterColumn.name, $event.target.value)" />
               <select x-model="filterDraft" class="w-full text-sm rounded-md border border-border px-2 py-1">
                 <option value="" x-text="T('$projectName:${tprefix}.defaults.all', 'All')"></option>
                 <template x-for="opt in optionsForFilter(editedFilterColumn.name)" :key="opt.value">
                   <option :value="opt.value" x-text="opt.text"></option>
                 </template>
               </select>
+              </div>
             </template>
             <!-- A boolean column is a Yes/No choice, not a text box: there is nothing sensible to type
                  into it, and the search needs a real true/false for its EQ (issue #7720). -->
@@ -86,9 +92,9 @@
   <div class="hbox flex-wrap items-center gap-2">
     <div x-h-input-group class="max-w-sm">
       <input autocomplete="off" x-h-input.group type="text" :placeholder="T('$projectName:${tprefix}.messages.inputSearch', 'Search ${menuLabel}...', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') })"
-             x-model="searchTerm" @input="onSearchChange()" />
+             x-model="searchTerm" @input.debounce.300ms="onSearchChange()" />
       <div x-h-input-group-addon data-align="inline-start">
-        <svg x-h-icon data-icon="search" class="size-4" role="img" aria-label="search"></svg>
+        <svg x-h-icon data-icon="search" class="size-4" role="presentation" aria-hidden="true"></svg>
       </div>
       <div x-h-input-group-addon data-align="inline-end" x-show="searchTerm" x-cloak>
         <button x-h-button.addon data-variant="transparent" data-size="icon-sm" @click="clearSearch()"
@@ -299,7 +305,7 @@
   <!-- Error -->
   <div x-show="displayState === 'error'" x-h-info-page>
     <div x-h-info-page-header>
-      <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-error" role="img" aria-label="error"></svg></div>
+      <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-error" role="presentation" aria-hidden="true"></svg></div>
       <div x-h-info-page-title x-text="T('$projectName:${tprefix}.messages.error.loading', 'Could not load')"></div>
       <div x-h-info-page-description x-text="error"></div>
     </div>
@@ -416,6 +422,9 @@
                       <span class="truncate" x-text="window.HarmoniaFormat.documentNumber(row.${property.name})"></span>
 #elseif($property.booleanTrueKey)
                       <span class="truncate" x-text="booleanText(row.${property.name}, #booleanWords($property))"></span>
+#elseif($property.widgetType == "URL")
+                      <a x-show="linkHref(row.${property.name})" :href="linkHref(row.${property.name})" target="_blank" rel="noopener noreferrer" class="truncate underline" data-row-control x-text="linkHref(row.${property.name})"></a>
+                      <span class="truncate" x-show="!linkHref(row.${property.name})" x-text="#emptyOpen($property, "row.${property.name}")displayValue(row.${property.name})#emptyClose($property)"></span>
 #else
                       <span class="truncate" x-text="#emptyOpen($property, "row.${property.name}")displayValue(row.${property.name})#emptyClose($property)"></span>
 #end
@@ -442,6 +451,9 @@
                   <td x-h-table-cell${stickyStart}#visibleGate($property) x-text="window.HarmoniaFormat.documentNumber(row.${property.name})"></td>
 #elseif($property.booleanTrueKey)
                   <td x-h-table-cell${stickyStart}#visibleGate($property) x-text="booleanText(row.${property.name}, #booleanWords($property))"></td>
+#elseif($property.widgetType == "URL")
+                  <!-- A URL field (intent format: url, #9249): a link that opens in a new tab, or the text of a stored value that is no http(s) address. -->
+                  <td x-h-table-cell${stickyStart}#visibleGate($property)><a x-show="linkHref(row.${property.name})" :href="linkHref(row.${property.name})" target="_blank" rel="noopener noreferrer" class="underline" data-row-control x-text="linkHref(row.${property.name})"></a><span x-show="!linkHref(row.${property.name})" x-text="#emptyOpen($property, "row.${property.name}")displayValue(row.${property.name})#emptyClose($property)"></span></td>
 #else
                   <td x-h-table-cell${stickyStart}#visibleGate($property) x-text="#emptyOpen($property, "row.${property.name}")displayValue(row.${property.name})#emptyClose($property)"></td>
 #end
@@ -661,6 +673,8 @@
             <span x-text="window.HarmoniaFormat.documentNumber(selected?.${property.name})"></span>
 #elseif($property.booleanTrueKey)
             <span x-text="booleanText(selected?.${property.name}, #booleanWords($property))"></span>
+#elseif($property.widgetType == "URL")
+            <span><a x-show="linkHref(selected?.${property.name})" :href="linkHref(selected?.${property.name})" target="_blank" rel="noopener noreferrer" class="underline" x-text="linkHref(selected?.${property.name})"></a><span x-show="!linkHref(selected?.${property.name})" x-text="#emptyOpen($property, "selected?.${property.name}")displayValue(selected?.${property.name})#emptyClose($property)"></span></span>
 #else
             <span x-text="#emptyOpen($property, "selected?.${property.name}")displayValue(selected?.${property.name}, $isDate)#emptyClose($property)"></span>
 #end
@@ -705,7 +719,7 @@
 #end
                               <template x-if="col.number"><span x-text="cellValue(col, row)"></span></template>
                               <template x-if="!col.number#if($rendersCollectionColumns) &amp;&amp; !col.list#end">
-                                <div style="white-space: normal; overflow-wrap: break-word; max-width: 28rem;" x-text="cellValue(col, row)"></div>
+                                <div style="white-space: normal; overflow-wrap: break-word; max-width: 28rem;"><a x-show="col.link &amp;&amp; linkHref(row[col.name])" :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" x-text="linkHref(row[col.name])"></a><span x-show="!(col.link &amp;&amp; linkHref(row[col.name]))" x-text="cellValue(col, row)"></span></div>
                               </template>
                             </td>
                           </template>

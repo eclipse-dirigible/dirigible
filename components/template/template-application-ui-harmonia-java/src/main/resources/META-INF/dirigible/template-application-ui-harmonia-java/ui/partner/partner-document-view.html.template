@@ -42,6 +42,9 @@
 #macro(emptyTextArgs $p)'$projectName:${tprefix}.t.${p.dataName}_empty', '${p.widgetEmptyTextJs}'#end
 #macro(emptyPlaceholder $p)#if($p.widgetEmptyText) :placeholder="T(#emptyTextArgs($p))"#end#end
 #macro(valueDisplay $property)#if($property.widgetEmptyText)orEmptyText(record.${property.name}, fieldDisplay(record.${property.name}, #displayArgs($property)), #emptyTextArgs($property))#{else}fieldDisplay(record.${property.name}, #displayArgs($property))#end#end
+## A URL field (intent `format: url`, #9249): its value as a link that opens in a new tab - beside the
+## text the value prints as, shown instead when the stored value is no http(s) address.
+#macro(urlAnchor $v)<a x-show="linkHref($v)" :href="linkHref($v)" target="_blank" rel="noopener noreferrer" class="underline" x-text="linkHref($v)"></a>#end
 <div x-data="${name}PartnerDocumentPage" class="vbox w-full"
      @keydown.window.ctrl.s.prevent="saveShortcut()" @keydown.window.meta.s.prevent="saveShortcut()"
      @keydown.escape.window="escapeDismiss()">
@@ -151,7 +154,11 @@
         <template x-if="isPreview">
           <div class="vbox gap-1">
             <span x-h-text.muted class="text-xs" x-text="T('$projectName:${tprefix}.t.${property.dataName}', '#if($property.widgetLabel)${property.widgetLabelJs}#else${property.name}#end')"></span>
+#if($property.widgetType == "URL")
+            <div class="text-sm wrap-anywhere">#urlAnchor("record.${property.name}")<span x-show="!linkHref(record.${property.name})" x-text="(#valueDisplay($property)) || '\u2014'"></span></div>
+#else
             <div class="text-sm wrap-anywhere#if($property.widgetType == "TEXTAREA") whitespace-pre-wrap#end" x-text="(#valueDisplay($property)) || '\u2014'"></div>
+#end
           </div>
         </template>
         <template x-if="!isPreview">
@@ -181,7 +188,7 @@
         <div x-h-select#if($property.isRequiredProperty != "true") data-clearable="true"#end>
           <input x-h-select-input x-model="form.${property.name}"#if($property.fixedAfterCreate == "true") :disabled="mode === 'edit'"#end :aria-invalid="fieldError === '${property.name}'" :placeholder="T('$projectName:${tprefix}.messages.inputSelect', 'Select {{name}}...', { name: T('$projectName:${tprefix}.t.${property.dataName}', '#if($property.widgetLabel)${property.widgetLabelJs}#else${property.name}#end') })" />
           <div x-h-select-content>
-            <div x-h-select-search data-filter="contains"></div>
+            <div x-h-select-search :aria-label="T('$projectName:${tprefix}.defaults.search', 'Search')" data-filter="contains" @input.debounce.300ms="searchPicker('${property.name}', $event.target.value)"></div>
             <div x-h-select-list>
               <template x-for="opt in #if($property.widgetPickable)visibleOptions(options['${property.name}'], form.${property.name})#{else}(options['${property.name}'] || [])#end" :key="opt.value">
                 <div x-h-select-option="opt.text" :data-value="String(opt.value)"#if($property.widgetPickable) :aria-disabled="opt.disabled ? 'true' : null" :data-description="opt.description || null"#end></div>
@@ -196,7 +203,7 @@
         <div x-h-select>
           <input x-h-select-input x-model="form.${property.name}" :aria-invalid="fieldError === '${property.name}'" :placeholder="T('$projectName:${tprefix}.messages.inputSelect', 'Select {{name}}...', { name: T('$projectName:${tprefix}.t.${property.dataName}', '#if($property.widgetLabel)${property.widgetLabelJs}#else${property.name}#end') })" />
           <div x-h-select-content>
-            <div x-h-select-search data-filter="contains"></div>
+            <div x-h-select-search :aria-label="T('$projectName:${tprefix}.defaults.search', 'Search')" data-filter="contains" @input.debounce.300ms="searchPicker('${property.name}', $event.target.value)"></div>
             <div x-h-select-list>
               <template x-for="opt in (options['${property.name}'] || [])" :key="opt.value">
                 <div x-h-select-option="opt.text" :data-value="String(opt.value)"></div>
@@ -304,7 +311,7 @@
               <!-- A click on a line edits it in the dialog, once the document may change. -->
               <tr x-h-table-row :data-hoverable="itemsEditable() ? 'true' : null" :class="itemsEditable() ? 'cursor-pointer' : ''" @click="itemRowClicked($event, row)">
                 <template x-for="(col, ci) in tableColumns()" :key="col.name">
-                  <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''" x-text="displayItem(row, col)"></td>
+                  <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''"><a x-show="col.widget === 'URL' &amp;&amp; linkHref(row[col.name])" :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" data-row-control x-text="linkHref(row[col.name])"></a><span x-show="!(col.widget === 'URL' &amp;&amp; linkHref(row[col.name]))" x-text="displayItem(row, col)"></span></td>
                 </template>
                 <td x-h-table-cell class="text-right" x-show="itemsEditable()">
                   <button x-h-button data-variant="transparent" data-size="icon-sm" :aria-label="T('$projectName:${tprefix}.defaults.delete', 'Delete')" data-row-control @click="askDeleteItem(row)"><svg role="presentation" x-h-lucide data-lucide="trash-2"></svg></button>
@@ -393,7 +400,7 @@
                     <template x-for="row in child.rows" :key="row.Id">
                       <tr x-h-table-row data-hoverable="true" class="cursor-pointer" @click="openChild(child, row.Id)">
                         <template x-for="(col, ci) in child.columns" :key="col.name">
-                          <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''" x-text="displayChild(child, row, col)"></td>
+                          <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''"><a x-show="col.link &amp;&amp; linkHref(row[col.name])" :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" data-row-control x-text="linkHref(row[col.name])"></a><span x-show="!(col.link &amp;&amp; linkHref(row[col.name]))" x-text="displayChild(child, row, col)"></span></td>
                         </template>
                       </tr>
                     </template>
@@ -436,7 +443,7 @@
                 <div x-h-select :data-clearable="col.required ? null : 'true'">
                   <input x-h-select-input x-model="draft[col.name]" :aria-invalid="itemFieldError === col.name" :placeholder="T('$projectName:${tprefix}.messages.inputSelect', 'Select {{name}}...', { name: T(col.tkey, col.label) })" />
                   <div x-h-select-content>
-                    <div x-h-select-search data-filter="contains"></div>
+                    <div x-h-select-search :aria-label="T('$projectName:${tprefix}.defaults.search', 'Search')" data-filter="contains" @input.debounce.300ms="searchItemOptions(col, $event.target.value)"></div>
                     <div x-h-select-list>
                       <template x-for="opt in visibleOptions(itemOptions[col.name], draft[col.name])" :key="opt.value">
                         <div x-h-select-option="opt.text" :data-value="String(opt.value)" :aria-disabled="opt.disabled ? 'true' : null" :data-description="opt.description || null"></div>

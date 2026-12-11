@@ -86,7 +86,9 @@ public class ConsumedAttributesAudit {
      * This is the hand-declared half of the manifest, and it is declared rather than observed because
      * the reads happen in compiled code. An attribute wrongly listed here costs a warning that would
      * have been true; an attribute missing from here costs a warning that a human triages once. Keep it
-     * in step with what the stages in this package actually read.
+     * in step with what the stages in this package actually read - in particular, a template that stops
+     * naming an attribute because a stage now hands it a derived parameter (a catalog key, an escaped
+     * literal) moves that attribute into this set in the same change.
      */
     private static final Set<String> PIPELINE_CLAIMED = Set.of("dataCount", "dataNullable", "dataNotNull", "dataScale", "dataPrecision",
             "dataOrderBy", "dataOrderBySort", "dataUnique", "fixedAfterCreateMessage", "generateBusinessKey", "generateDefaultRoles",
@@ -101,7 +103,12 @@ public class ConsumedAttributesAudit {
             "widgetOptionsEntityPerspectiveName", "widgetOptionsFilterBy", "widgetOptionsFilterValue", "widgetOptionsFilterValueJs",
             "visibleWhen", "fixedWhenReferencedMessage", "treeEdge", "treeEdgeMessage", "generateLineReleases",
             // Read by the intent generator of ANOTHER model, off this one's .model (#8243).
-            "statusStages");
+            "statusStages",
+            // Carried into the generated code under a name a stage derives: the authored pattern message
+            // and a boolean's own words as catalog keys (ModelTranslations writes the text into the
+            // en-US catalog, the templates read patternMessageTkey / booleanTrueKey), the rounding
+            // currency's expression as roundToIndex (#9123).
+            "widgetPatternMessage", "widgetLabelTrue", "widgetLabelFalse", "roundToExpression");
 
     /**
      * Attributes the entity editor owns: it keeps them in the model for its own authoring surface

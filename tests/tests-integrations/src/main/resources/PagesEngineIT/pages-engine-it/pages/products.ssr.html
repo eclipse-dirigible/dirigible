@@ -1,0 +1,14 @@
+<!--ssr:layout 'pages/layout.ssr.html'-->
+<!--ssr:block head-->
+<title>{{ t('pages-engine-it:products.title', 'Products') }} - {{ t('pages-engine-it:site.title', 'Demo Shop') }}</title>
+<meta name="description" content="{{ t('pages-engine-it:products.description', 'Every product of the demo shop.') }}" />
+<script type="application/ld+json">{{{ json(itemList) }}}</script>
+<!--ssr:end-->
+<h1 class="text-2xl font-semibold" data-bound-language="{{ boundLanguage }}">{{ t('pages-engine-it:products.title', 'Products') }}</h1>
+<div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+  <!--ssr:for product, i of products-->
+  <!--ssr:include 'pages/fragments/product-card.ssr.html' with product = product, position = i + 1-->
+  <!--ssr:else-->
+  <p>{{ t('pages-engine-it:products.empty', 'No products yet.') }}</p>
+  <!--ssr:end-->
+</div>

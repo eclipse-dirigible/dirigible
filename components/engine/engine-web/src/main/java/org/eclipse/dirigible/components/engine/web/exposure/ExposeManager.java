@@ -9,11 +9,11 @@
  */
 package org.eclipse.dirigible.components.engine.web.exposure;
 
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.ConcurrentSkipListSet;
 
 import org.eclipse.dirigible.repository.api.IRepository;
 
@@ -22,8 +22,19 @@ import org.eclipse.dirigible.repository.api.IRepository;
  */
 public class ExposeManager {
 
-    /** The Constant EXPOSABLE_PROJECTS. */
-    private static final Map<String, String[]> EXPOSABLE_PROJECTS = Collections.synchronizedMap(new HashMap<String, String[]>());
+    /**
+     * The restricted projects and their exposed paths. Keyed regardless of case: on a case-insensitive
+     * repository folder (Windows, macOS) {@code P1/data/x.csv} reads the file of project {@code p1}, so
+     * it must meet {@code p1}'s restriction too. On a case-sensitive one, two projects differing only
+     * in case share the restriction - the narrower outcome.
+     */
+    private static final Map<String, String[]> EXPOSABLE_PROJECTS = new ConcurrentSkipListMap<>(String.CASE_INSENSITIVE_ORDER);
+
+    /**
+     * The projects whose {@code web.json} cannot be read. What such a file meant to expose is unknown,
+     * so nothing of the project is. Regardless of case, as {@link #EXPOSABLE_PROJECTS}.
+     */
+    private static final Set<String> UNREADABLE_PROJECTS = new ConcurrentSkipListSet<>(String.CASE_INSENSITIVE_ORDER);
 
     /**
      * Whether the project name is known.
@@ -43,7 +54,33 @@ public class ExposeManager {
      * @param paths the paths within the project to be exposed
      */
     public static void registerExposableProject(String name, String[] paths) {
+        // the paths first: the project is at no instant unknown, which would expose all of it
         EXPOSABLE_PROJECTS.put(name, paths);
+        UNREADABLE_PROJECTS.remove(name);
+    }
+
+    /**
+     * Register the project as one whose {@code web.json} cannot be read, so that nothing of it is
+     * exposed.
+     *
+     * @param name the project name
+     */
+    public static void registerUnreadableProject(String name) {
+        // the refusal first: the project is at no instant unknown, which would expose all of it
+        UNREADABLE_PROJECTS.add(name);
+        EXPOSABLE_PROJECTS.remove(name);
+    }
+
+    /**
+     * Whether the path belongs to a project whose {@code web.json} cannot be read.
+     *
+     * @param path the URI
+     * @return true if nothing of the path's project is exposed for that reason
+     */
+    public static boolean isProjectUnreadable(String path) {
+        String relative = path.startsWith(IRepository.SEPARATOR) ? path.substring(1) : path;
+        int index = relative.indexOf(IRepository.SEPARATOR);
+        return UNREADABLE_PROJECTS.contains(index > 0 ? relative.substring(0, index) : relative);
     }
 
     /**
@@ -53,6 +90,10 @@ public class ExposeManager {
      * @return true if it can
      */
     public static boolean isPathExposed(String path) {
+
+        if (isProjectUnreadable(path)) {
+            return false;
+        }
 
         // path must not start with '/'
         if (path.startsWith(IRepository.SEPARATOR)) {
@@ -81,8 +122,14 @@ public class ExposeManager {
                         exposedPath = IRepository.SEPARATOR + exposedPath;
                     }
 
-                    // path matches of one of the exposed path values, so it is allowed
-                    if (path.startsWith(name + exposedPath)) {
+                    // the exposed path is a folder or a file of the project: it exposes itself and
+                    // what is under it, never a sibling that merely starts with its name
+                    // ("ui" does not expose "ui-secret.csv" or "uix/")
+                    String exposed = name + exposedPath;
+                    while (exposed.endsWith(IRepository.SEPARATOR)) {
+                        exposed = exposed.substring(0, exposed.length() - 1);
+                    }
+                    if (path.equals(exposed) || path.startsWith(exposed + IRepository.SEPARATOR)) {
                         return true;
                     }
                 }
@@ -100,12 +147,17 @@ public class ExposeManager {
     }
 
     /**
-     * Getter for all the registered exposable projects.
+     * Getter for all the registered projects: the exposable ones and the ones whose {@code web.json}
+     * cannot be read.
      *
      * @return all the registered projects
      */
     public static Set<String> listRegisteredProjects() {
-        return new HashSet<String>(EXPOSABLE_PROJECTS.keySet());
+        // regardless of case, as the registrations: removing "p1" from it must remove "P1" too
+        Set<String> registered = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        registered.addAll(UNREADABLE_PROJECTS);
+        registered.addAll(EXPOSABLE_PROJECTS.keySet());
+        return registered;
     }
 
     /**
@@ -115,6 +167,7 @@ public class ExposeManager {
      */
     public static void unregisterProject(String registeredProject) {
         EXPOSABLE_PROJECTS.remove(registeredProject);
+        UNREADABLE_PROJECTS.remove(registeredProject);
     }
 
 }

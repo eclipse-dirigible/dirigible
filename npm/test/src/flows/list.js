@@ -1,5 +1,6 @@
 import { expect, test } from '../fixtures.js';
 import { labelOf } from '../sample-values.js';
+import { exactText } from '../text.js';
 
 // The calendar / slot-picker view root. The slots page renders `x-h-slot-picker.responsive`, and an
 // attribute selector matches an attribute NAME exactly, so the modifier form is listed with its dot
@@ -7,9 +8,10 @@ import { labelOf } from '../sample-values.js';
 export const CALENDAR_OR_SLOTS = '[x-h-calendar], [x-h-slot-picker], [x-h-slot-picker\\.responsive]';
 
 // The shell breadcrumb's current crumb - the one page element every list layout shares that names
-// the entity (the sidebar label, which the manifest's labelPlural mirrors).
+// the entity (the sidebar label, which the manifest's labelPlural mirrors). The crumb reads that label
+// and nothing else: a substring would also accept "Credit Notes" as the page of "Notes".
 export function listCrumb(page, entity) {
-  return page.locator('[x-h-breadcrumb-page]', { hasText: entity.labelPlural }).first();
+  return page.locator('[x-h-breadcrumb-page]', { hasText: exactText(entity.labelPlural) }).first();
 }
 
 // The list page renders under the shell breadcrumb naming it by its plural label (the #7491
@@ -40,15 +42,21 @@ export function listFlow(manifest, entity) {
     const emptyState = page.getByText('Get started by creating the first record').filter({ visible: true }).first();
     await expect(firstHeader.or(emptyState).first()).toBeVisible();
     if (entity.expectSeedData || (await firstHeader.isVisible())) {
+      // A header is matched by its whole text: "Reason" is not the "Correction Reason" column, in
+      // either direction (dirigible #9206).
       for (const label of declaredColumns(entity)) {
-        await expect(page.getByRole('columnheader').filter({ hasText: label }).first()).toBeVisible();
+        await expect(columnHeader(page, label).first()).toBeVisible();
       }
       for (const label of hiddenColumns(entity)) {
-        await expect(page.getByRole('columnheader').filter({ hasText: label })).toHaveCount(0);
+        await expect(columnHeader(page, label)).toHaveCount(0);
       }
       await expect(page.locator('tbody tr:visible').first()).toBeVisible();
     }
   });
+}
+
+function columnHeader(page, label) {
+  return page.getByRole('columnheader').filter({ hasText: exactText(label) });
 }
 
 // The headers the list is expected to render, in order (dirigible #7664). `list:` curates the list

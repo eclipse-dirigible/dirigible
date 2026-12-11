@@ -1,10 +1,28 @@
 package gen.${javaGenFolderName}.api.${javaPerspectiveName};
+## A create naming a source document copies its lines in the same unit of work (intent `createItems:`,
+## #9194): the save is handed to the generated handler, which saves the header and then the lines. A
+## Duplicate creates through the same method and brings its own lines, so it asks for no copy.
+#set($createSave = "repository.save(entity)")
+#if($createItemsHandler)#set($createSave = "copyingItems ? gen.events.${javaGenFolderName}.${createItemsHandler}.create(entity, repository::save) : repository.save(entity)")#end
 ## The refusals resolve their sentence and the names they quote from the model's catalog (#8775); a
 ## context rendered without one refuses in the default language, naming the entities by their names.
 #set($catalogJava = "null")
 #if($messageCatalogJava)#set($catalogJava = $messageCatalogJava)#end
 #if(!$entityRefusalLabelJava)#set($entityRefusalLabelJava = 'new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label("' + $name + '", null)')#end
 #macro(lockRefusalLabel $level)#if($level.labelJava)${level.labelJava}#{else}new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label("${level.entity}", null)#end#end
+## A field a calculated action derives that a caller may also send (#9079): the request's own value
+## for one is judged by the hard checks beside the derived one. The predicate is the one that builds
+## actionDerivedOnCreate / actionDerivedOnUpdate in Repository.java.template: keep the two in step.
+#set($actionDerivedOnCreate = false)
+#set($actionDerivedOnUpdate = false)
+#foreach($property in $properties)
+#if(!$property.dataPrimaryKey && !$property.isReadOnlyProperty && $property.isCalculatedProperty && $property.calculatedActionOnCreate)
+#set($actionDerivedOnCreate = true)
+#end
+#if(!$property.dataPrimaryKey && !$property.isReadOnlyProperty && $property.isCalculatedProperty && $property.calculatedActionOnUpdate)
+#set($actionDerivedOnUpdate = true)
+#end
+#end
 
 #foreach ($property in $properties)
 #if($property.roleRead || $property.roleWrite)
@@ -442,6 +460,16 @@ public class ${name}Controller {
     @Post
     @Documentation("Create ${name}")
     public ${name}Entity create(@Body ${name}Entity entity) {
+#if($createItemsHandler)
+        return create(entity, true);
+    }
+
+    /**
+     * Creates the ${name}, with the lines of the document it names (intent {@code createItems:}, #9194)
+     * unless the caller brings the lines itself - a Duplicate copies the lines of the record it copies.
+     */
+    private ${name}Entity create(${name}Entity entity, boolean copyingItems) {
+#end
 #if($systemWritten)
         refuseSystemWritten("created");
 #end
@@ -478,6 +506,17 @@ public class ${name}Controller {
 #if($hasReferenceValidations)
         validateReferences(checked);
 #end
+#if($actionDerivedOnCreate)
+        // ...and a value the request sent for a field an action derives is judged too, in the row it
+        // was sent for (#9079): replaced by the derived one unseen, it could never be refused.
+        ${name}Entity sent = repository.submittedForCreate(entity, checked);
+        if (sent != null) {
+            validate(sent);
+#if($hasReferenceValidations)
+            validateReferences(sent);
+#end
+        }
+#end
 #if($slotMessageArgs)
         // The slot picker's promise (intent `slots:`, #8097): an open day, inside the window, on the grid,
         // in a slot nobody else holds.
@@ -496,12 +535,12 @@ public class ${name}Controller {
 #if($hasDuplicateKeys)
         ${name}Entity saved;
         try {
-            saved = repository.save(entity);
+            saved = ${createSave};
         } catch (RuntimeException e) {
             throw repository.duplicateKeyOr(e);
         }
 #else
-        ${name}Entity saved = repository.save(entity);
+        ${name}Entity saved = ${createSave};
 #end
 #if($hasWithheldReads)
         // Answered as a GET would answer it: a value the caller may not read - a default, a calculated or
@@ -636,7 +675,7 @@ public class ${name}Controller {
 #end
         }
 #end
-        return create(copy);
+        return create(copy#if($createItemsHandler), false#end);
     }
 #if($dupNumbered.size() > 0)
 
@@ -797,6 +836,17 @@ public class ${name}Controller {
 #if($hasReferenceValidations)
         validateReferences(checked);
 #end
+#if($actionDerivedOnUpdate)
+        // ...and a value the request sent for a field an action derives is judged too, in the row it
+        // was sent for (#9079): replaced by the derived one unseen, it could never be refused.
+        ${name}Entity sent = repository.submittedForUpdate(existing, checked);
+        if (sent != null) {
+            validate(sent);
+#if($hasReferenceValidations)
+            validateReferences(sent);
+#end
+        }
+#end
 #if($slotMessageArgs)
         // The slot picker's promise (intent `slots:`, #8097): an open day, inside the window, on the grid,
         // in a slot nobody else holds.
@@ -839,6 +889,17 @@ public class ${name}Controller {
         validate(checked);
 #if($hasReferenceValidations)
         validateReferences(checked);
+#end
+#if($actionDerivedOnUpdate)
+        // ...and a value the request sent for a field an action derives is judged too, in the row it
+        // was sent for (#9079): replaced by the derived one unseen, it could never be refused.
+        ${name}Entity sent = repository.submittedForUpdate(entity, checked);
+        if (sent != null) {
+            validate(sent);
+#if($hasReferenceValidations)
+            validateReferences(sent);
+#end
+        }
 #end
 #if($slotMessageArgs)
         // The slot picker's promise (intent `slots:`, #8097): an open day, inside the window, on the grid,
@@ -966,14 +1027,23 @@ public class ${name}Controller {
     private List<${name}Entity> runFilter(Map<String, Object> filter) {
         Map<String, Object> params = new LinkedHashMap<>();
         StringBuilder hql = new StringBuilder("from ${javaGenFolderName}_${name}Entity e").append(filterWhere(filter, params));
+        // A list sorted by one of its columns (dirigible #9273) reads its page in that order, the key
+        // after it so that a page means the same rows on every call.
+        Object sort = filter == null ? null : filter.get("$sort");
+        if (sort != null && !String.valueOf(sort).isBlank()) {
+            hql.append(" order by e.").append(requireKnownField(String.valueOf(sort)))
+               .append("desc".equalsIgnoreCase(String.valueOf(filter.get("$order"))) ? " desc" : " asc")
+               .append(", e.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end");
+        } else {
 #if($orderByHql)
-        // The entity's declared default row order (intent `orderBy:`): a filtered list reads in the
-        // same order as the unfiltered one, unless the caller sorted it by a column of their own.
-        hql.append(" order by ${orderByHql}");
+            // The entity's declared default row order (intent `orderBy:`): a filtered list reads in the
+            // same order as the unfiltered one, unless the caller sorted it by a column of their own.
+            hql.append(" order by ${orderByHql}");
 #else
-        // a stable order, so that a page of the result means the same rows on every call
-        hql.append(" order by e.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end");
+            // a stable order, so that a page of the result means the same rows on every call
+            hql.append(" order by e.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end");
 #end
+        }
         // The page the caller asked for, in the body next to the conditions (dirigible #7982): the
         // shell's report widgets ask for $limit 1 or 5 and were handed every matching row.
         return repository.query(hql.toString(), params, pageParameter(filter, "$limit", -1), pageParameter(filter, "$offset", 0));
@@ -1059,8 +1129,10 @@ public class ${name}Controller {
     }
 
     /**
-     * The {@code where} clause of a search body's {@code equals} and {@code conditions}, binding their
-     * values into {@code params} - shared by the search and its count.
+     * The {@code where} clause of a search body's {@code equals}, {@code conditions} and {@code anyOf},
+     * binding their values into {@code params} - shared by the search and its count. The conditions all
+     * hold; of the {@code anyOf} conditions one does - a list's search box, which looks for the typed
+     * text in every column it shows (dirigible #9273).
      */
     private String filterWhere(Map<String, Object> filter, Map<String, Object> params) {
         StringBuilder hql = new StringBuilder();
@@ -1076,45 +1148,57 @@ public class ${name}Controller {
         }
         if (filter != null && filter.get("conditions") instanceof List<?> conditions) {
             for (Object raw : conditions) {
-                if (!(raw instanceof Map<?, ?> condition)) {
-                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid filter condition");
-                }
-                String field = requireKnownField(String.valueOf(condition.get("propertyName")));
-                String operator = String.valueOf(condition.get("operator")).toUpperCase(Locale.ROOT);
-                Object value = condition.get("value");
-                String paramName = "p" + params.size();
-                String clause = switch (operator) {
-                    case "EQ" -> "e." + field + " = :" + paramName;
-                    case "IN" -> {
-                        if (!(value instanceof Collection<?>)) {
-                            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "IN value must be a list for field: " + field);
-                        }
-                        yield "e." + field + " in (:" + paramName + ")";
-                    }
-                    case "LIKE" -> "e." + field + " like :" + paramName;
-                    // A case-insensitive substring of a text field - what a relation picker over a large
-                    // table searches its target by as the user types (dirigible #8343).
-                    case "CONTAINS" -> "lower(e." + field + ") like :" + paramName + " escape '!'";
-                    // A half-open range [from, to) - what the slot picker asks for the days it shows (#7837).
-                    case "GTE" -> "e." + field + " >= :" + paramName;
-                    case "LT" -> "e." + field + " < :" + paramName;
-                    default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported operator: " + operator);
-                };
-                params.put(paramName, switch (operator) {
-                    case "IN" -> value;
-                    case "CONTAINS" -> containsPattern(field, value);
-                    default -> coerceValue(field, value);
-                });
-#if($multilingual == "true")
-                if ("CONTAINS".equals(operator)) {
-                    clause = orTranslationContains(clause, field, value, params);
-                }
-#end
-                hql.append(first ? " where " : " and ").append(clause);
+                hql.append(first ? " where " : " and ").append(conditionClause(raw, params));
                 first = false;
             }
         }
+        if (filter != null && filter.get("anyOf") instanceof List<?> anyOf && !anyOf.isEmpty()) {
+            StringBuilder any = new StringBuilder();
+            for (Object raw : anyOf) {
+                any.append(any.length() == 0 ? "(" : " or ").append(conditionClause(raw, params));
+            }
+            hql.append(first ? " where " : " and ").append(any).append(")");
+        }
         return hql.toString();
+    }
+
+    /** One condition of a search body as an HQL predicate, its value bound into {@code params}. */
+    private static String conditionClause(Object raw, Map<String, Object> params) {
+        if (!(raw instanceof Map<?, ?> condition)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid filter condition");
+        }
+        String field = requireKnownField(String.valueOf(condition.get("propertyName")));
+        String operator = String.valueOf(condition.get("operator")).toUpperCase(Locale.ROOT);
+        Object value = condition.get("value");
+        String paramName = "p" + params.size();
+        String clause = switch (operator) {
+            case "EQ" -> "e." + field + " = :" + paramName;
+            case "IN" -> {
+                if (!(value instanceof Collection<?>)) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "IN value must be a list for field: " + field);
+                }
+                yield "e." + field + " in (:" + paramName + ")";
+            }
+            case "LIKE" -> "e." + field + " like :" + paramName;
+            // A case-insensitive substring of a text field - what a relation picker over a large
+            // table searches its target by as the user types (dirigible #8343).
+            case "CONTAINS" -> "lower(e." + field + ") like :" + paramName + " escape '!'";
+            // A half-open range [from, to) - what the slot picker asks for the days it shows (#7837).
+            case "GTE" -> "e." + field + " >= :" + paramName;
+            case "LT" -> "e." + field + " < :" + paramName;
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported operator: " + operator);
+        };
+        params.put(paramName, switch (operator) {
+            case "IN" -> value;
+            case "CONTAINS" -> containsPattern(field, value);
+            default -> coerceValue(field, value);
+        });
+#if($multilingual == "true")
+        if ("CONTAINS".equals(operator)) {
+            clause = orTranslationContains(clause, field, value, params);
+        }
+#end
+        return clause;
     }
 
 #if($multilingual == "true")

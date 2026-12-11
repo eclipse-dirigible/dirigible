@@ -1,3 +1,17 @@
+## The create handler of a posting and its follower on the source's edit take turns on the source's
+## row (#9071); a reversal has no follower.
+#set($takesTurns = $followsSource || ($isCreate && $stornoProperty == ""))
+## Whether a source can derive no item at all: every row carries a `when:`, or the rows are an
+## original's stored ones (a deleted source's storno).
+#set($mayDeriveNothing = $mirrorsOriginal)
+#if(!$mirrorsOriginal)
+#set($mayDeriveNothing = true)
+#foreach($row in $itemRows)
+#if($row.guard == "")
+#set($mayDeriveNothing = false)
+#end
+#end
+#end
 package gen.events.${javaGenFolderName};
 
 import org.eclipse.dirigible.components.data.store.java.repository.Criteria;
@@ -34,6 +48,9 @@ import org.eclipse.dirigible.sdk.utils.Json;
  * - all writes go through the generated repositories (numbering, status init, validations, checks),
  *   and the whole post - the stale rows a rewrite replaces, the header, every derived line - is ONE
  *   transaction, so a refused line leaves the previous post standing rather than a partial one;
+ * - a source that derives NO item - every row excluded by its `when:` - and has no live post is not
+ *   posted at all (#9071): no ${targetEntity} header, so no number drawn and no trail row. A document
+ *   of no lines is not a post; it was an empty draft somebody had to reject by hand;
  * - REVERSAL mode (intent reverses:): the handler locates the ORIGINAL document (back-reference set,
  *   storno link empty), skips fail-soft when none exists, and creates the negated copy (same sides,
  *   negative amounts - red storno) with the storno link stamped; its idempotency guard counts only
@@ -43,10 +60,10 @@ import org.eclipse.dirigible.sdk.utils.Json;
  * - FOLLOWER (#7634): this is the create posting's twin on the source's EDIT. A source with no status
  *   lifecycle raises its posting's moment once, at the insert, so without it an edit left the post
  *   with the insert's figures. An edit re-derives the post exactly as above - rewritten while the
- *   ${targetEntity} still holds the status it was created in, logged once someone has acted on it -
- *   and a source with NO post is left alone: the first post is the create handler's, and two handlers
- *   each finding nothing posted for a create and an edit committed together would post twice. A source
- *   whose every post was rejected or reversed (#7959) is posted afresh: nobody else will post it again.
+ *   ${targetEntity} still holds the status it was created in, logged once someone has acted on it. A
+ *   source with NO live post is posted afresh from what it says now: its every post was rejected or
+ *   reversed (#7959), or it derived no item when it was created (#9071). The create handler and this
+ *   one take turns on the source's row, so a create and an edit committed together are posted once.
  *   A DERIVED write on the source (a roll-up total, a counter kept from the entries) is not an edit
  *   unless it moved a property the derivation reads (#8504).
 #end
@@ -158,7 +175,27 @@ public class ${className}Posting implements MessageHandler {
      * Derives the post of a ${sourceEntity} the caller has decided is due and writes it - fresh,
      * completed or rewritten, at most once per source.
      */
+#if($takesTurns)
+    private void book(gen.${sourceJavaGenFolder}.data.${sourceJavaPerspective}.${sourceEntity}Entity offered) {
+        // The create handler and its follower on the ${sourceEntity}'s edit each post a source that has no
+        // live ${targetEntity} (#9071), and a create and an edit committed together reach both at once.
+        // They take turns on the source's row: whichever comes second reads the first one's post and
+        // compares with it instead of writing its own. The source is read again under the lock, so
+        // neither derives from a row the other's event has already replaced.
+        org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.run(() -> {
+            gen.${sourceJavaGenFolder}.data.${sourceJavaPerspective}.${sourceEntity}Repository sourceRepository =
+                    new gen.${sourceJavaGenFolder}.data.${sourceJavaPerspective}.${sourceEntity}Repository();
+            if (!sourceRepository.lockForUpdate(offered.${sourceKeyField})) {
+                return; // deleted since - nothing left to post
+            }
+            write(sourceRepository.findById(offered.${sourceKeyField}));
+        });
+    }
+
+    private void write(gen.${sourceJavaGenFolder}.data.${sourceJavaPerspective}.${sourceEntity}Entity source) {
+#else
     private void book(gen.${sourceJavaGenFolder}.data.${sourceJavaPerspective}.${sourceEntity}Entity source) {
+#end
 #if($hasRule && !$mirrorsOriginal)
         // Determination rule first (the item derivation depends on it): a missing rule or a null
         // referenced column SKIPS - the document stays on the unposted worklist, never half-posted.
@@ -307,9 +344,17 @@ public class ${className}Posting implements MessageHandler {
         // Only a LIVE document is this source's post (#7959): one the accountant rejected, a reversal
         // twin, or one a booked twin reversed stays on file as history. With none live left, the source
         // is posted afresh from what it says now.
-        boolean superseded = existingTargets.removeIf(candidate -> dead(candidate, targetRepository));
-#elseif($followsSource)
-        boolean superseded = false; // nothing here can retire a posted ${targetEntity}
+        existingTargets.removeIf(candidate -> dead(candidate, targetRepository));
+#end
+#if($mayDeriveNothing)
+        // Nothing to post (#9071): no item row's `when:` holds for this ${sourceEntity}, and no live
+        // ${targetEntity} stands for it. Decided HERE, before the header is built: saved first, it drew a
+        // number and wrote its trail row for a document of no lines - an empty draft in somebody's inbox.
+        // A live post is another matter: it is compared and rewritten below, as for any amendment.
+        if (derivedItems.isEmpty() && existingTargets.isEmpty()) {
+            LOG.debug("Posting ${name}: ${sourceEntity} [{}] derives no item - nothing to post", source.${sourceKeyField});
+            return;
+        }
 #end
 #if($hoistsHeaderValues)
         // The header values, evaluated ONCE. The comparison below and the assignment further down must
@@ -394,11 +439,8 @@ public class ${className}Posting implements MessageHandler {
 #end
         } else {
 #if($followsSource)
-            if (!superseded) {
-                return; // nothing posted for this source yet - the first post is the create handler's
-            }
-            // Every post so far was rejected or reversed (#7959): the create handler will not run again,
-            // so this edit drafts the corrected source's entry.
+            // No live post: every one so far was rejected or reversed (#7959), or the source derived no
+            // item until this edit (#9071). The create handler will not run again, so this edit drafts it.
 #end
             target = new gen.${javaGenFolderName}.data.${targetJavaPerspective}.${targetEntity}Entity();
             target.${backRefProperty} = source.${sourceKeyField};

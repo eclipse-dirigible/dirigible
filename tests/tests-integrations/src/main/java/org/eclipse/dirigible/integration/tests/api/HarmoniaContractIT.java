@@ -72,7 +72,9 @@ class HarmoniaContractIT extends IntegrationTest {
                     "classpath*:META-INF/dirigible/personal/**/*.html", "classpath*:META-INF/dirigible/partner/**/*.html",
                     "classpath*:META-INF/dirigible/monitoring/**/*.html", "classpath*:META-INF/dirigible/database/**/*.html",
                     "classpath*:META-INF/dirigible/builder/**/*.html", "classpath*:META-INF/dirigible/home/**/*.html",
-                    "classpath*:META-INF/dirigible/application-core/shell/views/*.html", "classpath*:static/tenant-selection.html");
+                    "classpath*:META-INF/dirigible/application-core/shell/views/*.html", "classpath*:static/tenant-selection.html",
+                    // the server-rendered pages of the pages engine's fixture: Harmonia markup the server fills in
+                    "classpath*:PagesEngineIT/**/*.html");
 
     /** The shared shell runtime's stylesheet, loaded by every shell and every generated application. */
     private static final String CORE_CSS = "META-INF/dirigible/application-core/shell/css/app.css";
@@ -143,6 +145,12 @@ class HarmoniaContractIT extends IntegrationTest {
 
     /** A Lucide placeholder on an element the plugin replaces - every Alpine binding on it throws. */
     private static final Pattern REPLACED_PLACEHOLDER = Pattern.compile("<i\\b[^>]*\\bx-h-lucide\\b");
+
+    /**
+     * An {@code x-h-icon} without a role - the directive throws ("must have a role"), which aborts
+     * Alpine's walk: a decorative icon is {@code role="presentation" aria-hidden="true"} (#9149).
+     */
+    private static final Pattern ICON_WITHOUT_ROLE = Pattern.compile("<svg\\b(?=[^>]*\\bx-h-icon\\b)(?![^>]*\\brole=)[^>]*>");
 
     private static final Pattern TAG = Pattern.compile("<(\\w+)\\b([^>]*)>");
 
@@ -262,6 +270,12 @@ class HarmoniaContractIT extends IntegrationTest {
                                 .find()) {
             problems.add(page + ": an <i x-h-lucide> placeholder - the Lucide plugin replaces the element, so every Alpine binding on it"
                     + " throws and aborts the walk; use <svg x-h-lucide>");
+        }
+
+        Matcher roleless = ICON_WITHOUT_ROLE.matcher(content);
+        while (roleless.find()) {
+            problems.add(page + ": " + roleless.group() + " has no role - x-h-icon throws without one and aborts the walk;"
+                    + " a decorative icon is role=\"presentation\" aria-hidden=\"true\"");
         }
 
         Matcher staticClass = STATIC_CLASS.matcher(content);

@@ -86,7 +86,14 @@ document.addEventListener('alpine:init', () => {
         { alias: '${drillColumn.aliasJs}', property: '${drillColumn.property}', by: '${drillColumn.by}' },
 #end
       ],
+#if($drill.window)
+      // The report's date window (#9080): the list's date column, the two parameters that bound it and
+      // what each binds when its input is empty - a relative moment, a day, or nothing for all time.
+      window: { property: '${drill.window.property}', from: '$!{drill.window.from}', to: '$!{drill.window.to}', fromInitial: '$!{drill.window.fromInitial}', toInitial: '$!{drill.window.toInitial}' },
+#end
     },
+    // The parameter values the rows on screen were read with - what a row's link repeats (#9080).
+    drillParams: {},
 #end
     filters: {},        // column key -> { from, to, min, max, contains, equals } (per kind)
     // The Filter menu, the manage list's (#7390): step one picks a column, step two edits a copy of
@@ -399,6 +406,9 @@ document.addEventListener('alpine:init', () => {
       try {
         const conditions = this.conditions();
         const params = this.paramValues();
+#if($drill)
+        this.drillParams = params;
+#end
         const filtered = conditions.length > 0 || Object.keys(params).length > 0;
         // Fetch the total first so preview mode (the dashboard tile) can window to the LAST rows -
         // the most recent records in the report's natural order - rather than the first ones.
@@ -501,8 +511,23 @@ document.addEventListener('alpine:init', () => {
         if (v === null || v === undefined || v === '') return null;
         parts.push(encodeURIComponent(c.property) + '=' + encodeURIComponent(String(v)));
       }
+#if($drill.window)
+      // The window the rows were counted in (#9080), as the list's date range: the value the report
+      // was read with, else the parameter's own default; a bound left at all time names nothing.
+      const w = this.drill.window;
+      const from = w.from ? (this.drillParams[w.from] || this.windowDay(w.fromInitial)) : '';
+      const to = w.to ? (this.drillParams[w.to] || this.windowDay(w.toInitial)) : '';
+      if (from) parts.push(encodeURIComponent(w.property + '.from') + '=' + encodeURIComponent(from));
+      if (to) parts.push(encodeURIComponent(w.property + '.to') + '=' + encodeURIComponent(to));
+#end
       return this.drill.route + '?' + parts.join('&');
     },
+#if($drill.window)
+    // A parameter's default as a day: a literal one as written, a relative moment as it reads today.
+    windowDay(initial) {
+      return /^\d{4}-\d{2}-\d{2}$/.test(initial || '') ? initial : this.momentDate(initial);
+    },
+#end
     // The row's link: the application shell at that route. The page is hosted by the shell's /reports
     // route (or a dashboard tile), so the link opens in the parent and only its hash changes; opened
     // standalone, the page navigates itself to the application.

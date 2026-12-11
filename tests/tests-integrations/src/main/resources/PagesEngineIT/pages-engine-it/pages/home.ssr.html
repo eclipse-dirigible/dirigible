@@ -1,0 +1,11 @@
+<!--ssr:layout 'pages/layout.ssr.html'-->
+<!--ssr:block head-->
+<title>{{ t('pages-engine-it:site.title', 'Demo Shop') }}</title>
+<meta name="description" content="{{ t('pages-engine-it:home.description', 'A demo shop rendered on the server.') }}" />
+<!--ssr:end-->
+<h1 class="text-2xl font-semibold">{{ t('pages-engine-it:home.featured', 'Featured products') }}</h1>
+<div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+  <!--ssr:for product, i of featured-->
+  <!--ssr:include 'pages/fragments/product-card.ssr.html' with product = product, position = i + 1-->
+  <!--ssr:end-->
+</div>

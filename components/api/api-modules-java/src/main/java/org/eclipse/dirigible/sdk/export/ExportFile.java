@@ -29,6 +29,8 @@ import javax.xml.stream.XMLOutputFactory;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamWriter;
 
+import org.eclipse.dirigible.sdk.db.RefusedArgumentException;
+
 /**
  * A file in an exacting format, written one record at a time: positional (fixed-width), delimited
  * or XML, in a declared character encoding.
@@ -187,7 +189,8 @@ public final class ExportFile {
             return total.add(new BigDecimal(String.valueOf(value)
                                                   .trim()));
         } catch (NumberFormatException ex) {
-            throw new IllegalArgumentException("[" + value + "] is not a number, so it cannot be totalled", ex);
+            throw ExportMessages.notTotal(value)
+                                .causedBy(ex);
         }
     }
 
@@ -282,7 +285,7 @@ public final class ExportFile {
             try {
                 line.append(fields[index].fit(texts.get(index)));
             } catch (IllegalArgumentException ex) {
-                throw refused(element, ex.getMessage(), ex);
+                throw refused(element, ex);
             }
         }
         text.append(line)
@@ -306,8 +309,7 @@ public final class ExportFile {
                 || (!quote.isEmpty() && value.contains(quote));
         if (quote.isEmpty()) {
             if (needsQuotes) {
-                throw refused(element, "field [" + field.getName() + "]: [" + value
-                        + "] carries the delimiter or a line break and the format quotes nothing", null);
+                throw refused(element, ExportMessages.unquoted(field.getName(), value));
             }
             return value;
         }
@@ -344,7 +346,8 @@ public final class ExportFile {
             }
             xml.writeEndElement();
         } catch (XMLStreamException ex) {
-            throw refused(element, ex.getMessage(), ex);
+            throw refused(element, ExportMessages.xmlRecord(ex.getMessage())
+                                                 .causedBy(ex));
         }
     }
 
@@ -362,25 +365,28 @@ public final class ExportFile {
                         + formatted + "]");
             }
         } catch (IllegalArgumentException ex) {
-            throw refused(element, ex.getMessage(), ex);
+            throw refused(element, ex);
         }
         for (int offset = 0; offset < formatted.length();) {
             int codePoint = formatted.codePointAt(offset);
             if (format == Format.XML && !allowedInXml(codePoint)) {
-                throw refused(element,
-                        "field [" + field.getName() + "] carries character U+" + hex(codePoint) + ", which XML does not allow", null);
+                throw refused(element, ExportMessages.xmlCharacter(field.getName(), hex(codePoint)));
             }
             if (!encoder.canEncode(new String(Character.toChars(codePoint)))) {
-                throw refused(element, "field [" + field.getName() + "]: [" + formatted + "] carries ["
-                        + new String(Character.toChars(codePoint)) + "], which " + charset.name() + " cannot represent", null);
+                throw refused(element,
+                        ExportMessages.unencodable(field.getName(), formatted, new String(Character.toChars(codePoint)), charset.name()));
             }
             offset += Character.charCount(codePoint);
         }
         return formatted;
     }
 
-    private IllegalArgumentException refused(String element, String reason, Exception cause) {
-        return new IllegalArgumentException("record " + records + " [" + element + "], " + reason, cause);
+    /**
+     * The refusal of the current record, framing why - the reason's own text, in the reader's language.
+     */
+    private RefusedArgumentException refused(String element, IllegalArgumentException reason) {
+        return ExportMessages.recordRefused(records, element, reason.getMessage())
+                             .causedBy(reason);
     }
 
     private byte[] encode(CharSequence chars) {
@@ -391,7 +397,8 @@ public final class ExportFile {
             bytes.get(encoded);
             return encoded;
         } catch (CharacterCodingException ex) {
-            throw new IllegalArgumentException("The export cannot be written in " + charset.name(), ex);
+            throw ExportMessages.notWritable(charset.name())
+                                .causedBy(ex);
         }
     }
 

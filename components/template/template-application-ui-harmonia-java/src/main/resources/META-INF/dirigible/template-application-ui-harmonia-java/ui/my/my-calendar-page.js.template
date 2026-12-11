@@ -44,9 +44,6 @@ document.addEventListener('alpine:init', () => {
 
     async init() {
       await this.load();
-#if($titleRelation)
-      this.loadTitleLookup();
-#end
     },
 #if($titleRelation)
 
@@ -54,9 +51,12 @@ document.addEventListener('alpine:init', () => {
     // Loaded after the rows so the calendar paints immediately; events re-render as the map arrives.
     async loadTitleLookup() {
       try {
-        const rows = await App.services.api.getAll('${titleRelation.widgetDropdownControllerUrl}', { baseUrl: '' });
-        const map = {};
-        (rows || []).forEach((r) => { map[r.${titleRelation.widgetDropDownKey}] = #labelOf($titleRelation "r"); });
+        // Only the keys the shown records hold (#8358) - never the target table.
+        const missing = this.keysOf(this.items, '${titleRelation.name}').filter(k => !Object.prototype.hasOwnProperty.call(this.titleLookup, String(k)));
+        if (!missing.length) return;
+        const rows = await this.rowsByKeys('${titleRelation.widgetDropdownControllerUrl}', '${titleRelation.widgetDropDownKey}', missing);
+        const map = { ...this.titleLookup };
+        rows.forEach((r) => { map[r.${titleRelation.widgetDropDownKey}] = #labelOf($titleRelation "r"); });
         this.titleLookup = map;
         this.calCfg = { events: this.buildEvents() };
       } catch (e) {
@@ -75,6 +75,9 @@ document.addEventListener('alpine:init', () => {
         this.items = await App.services.api.get(this.apiPath) || [];
         this.calCfg = { events: this.buildEvents() };
         this.state = 'default';
+#if($titleRelation)
+        this.loadTitleLookup();
+#end
       } catch (e) {
         this.error = App.services.apiErrors.refusalMessageFor(e, T('$projectName:${tprefix}.messages.error.loadList', 'Could not load the list.'));
         this.state = 'error';

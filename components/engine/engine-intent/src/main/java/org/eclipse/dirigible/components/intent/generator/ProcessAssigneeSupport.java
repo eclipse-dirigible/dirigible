@@ -52,10 +52,11 @@ import org.eclipse.dirigible.components.intent.model.StepIntent;
  * {@code flowable:assignee="${...}"} to it.
  *
  * <p>
- * {@code fallback} is <b>required</b>, and names the candidate group the task stays claimable by.
- * It is what makes the unresolvable case total: a null hop, a missing record or a blank identity
- * leaves the variable null, Flowable creates the task unassigned, and the group picks it up - never
- * a task nobody can see.
+ * {@code fallback} is <b>required</b>, and names the candidate group the task stays claimable by -
+ * or a list of them, as a role {@code assignee} may ({@link #candidateGroups(Object)}). It is what
+ * makes the unresolvable case total: a null hop, a missing record or a blank identity leaves the
+ * variable null, Flowable creates the task unassigned, and the group picks it up - never a task
+ * nobody can see.
  */
 public final class ProcessAssigneeSupport {
 
@@ -98,13 +99,13 @@ public final class ProcessAssigneeSupport {
     }
 
     /**
-     * The map-shaped {@code assignee} of a user task: the relation walk plus the candidate group an
+     * The map-shaped {@code assignee} of a user task: the relation walk plus the candidate groups an
      * unresolved walk falls back to. Raw author text - neither is validated here.
      *
      * @param path the authored relation walk (e.g. {@code employee.manager})
-     * @param fallback the authored candidate group
+     * @param fallback the authored candidate groups, empty when none is declared
      */
-    public record PathAssignee(String path, String fallback) {
+    public record PathAssignee(String path, List<String> fallback) {
     }
 
     /**
@@ -185,7 +186,27 @@ public final class ProcessAssigneeSupport {
                   .get("assignee") instanceof Map<?, ?> map)) {
             return null;
         }
-        return new PathAssignee(trimmed(map.get(PATH_KEY)), trimmed(map.get(FALLBACK_KEY)));
+        return new PathAssignee(trimmed(map.get(PATH_KEY)), candidateGroups(map.get(FALLBACK_KEY)));
+    }
+
+    /**
+     * The candidate groups a role {@code assignee} - or a walk's {@code fallback} - names: one name, or
+     * a list of names, each a candidate group of the task (#9250). Raw author text, trimmed; an entry
+     * that is not a name (a map, a list, a blank) is left out - the parser reports it.
+     *
+     * @param value the authored value, or null
+     * @return the names, in declaration order; empty when there are none
+     */
+    public static List<String> candidateGroups(Object value) {
+        List<?> entries = value instanceof List<?> list ? list : value == null ? List.of() : List.of(value);
+        List<String> names = new ArrayList<>();
+        for (Object entry : entries) {
+            String name = entry instanceof Map<?, ?> || entry instanceof List<?> ? null : trimmed(entry);
+            if (name != null) {
+                names.add(name);
+            }
+        }
+        return names;
     }
 
     /**

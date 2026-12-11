@@ -884,7 +884,7 @@ class IntentEngineIT extends IntegrationTest {
                 "the subject should interpolate the relation.field against the loaded related entity: " + notification);
         // #8787: the subject is the catalog's, resolved in the delivery language - the application's here,
         // the block declaring none.
-        assertTrue(notification.contains("CheckMessages.messageIn(language, \"intent-test:orders-model.mail.notifications."),
+        assertTrue(notification.contains("MailTexts.text(language, \"intent-test:orders-model.mail.notifications."),
                 "the subject should be resolved through the model catalog: " + notification);
         assertTrue(notification.contains("String language = org.eclipse.dirigible.sdk.print.Print.defaultLanguage();"),
                 "a notice declaring no language is delivered in the application's: " + notification);
@@ -5296,8 +5296,62 @@ class IntentEngineIT extends IntegrationTest {
         String paymentList = contentOf("gen/drafts/js/components/pages/Payment/PaymentManageListPage.js");
         assertEquals("(draft)|SI-0000001",
                 runGeneratedPage(paymentList, "PaymentManageListPage",
-                        "await page.loadLookups(); return page.lookupText('Invoice', 1) + '|' + page.lookupText('Invoice', 2);",
+                        "page.items = [{ Invoice: 1 }, { Invoice: 2 }]; await page.loadLookups();"
+                                + " return page.lookupText('Invoice', 1) + '|' + page.lookupText('Invoice', 2);",
                         "[{ Id: 1, Number: '" + placeholder + "' }, { Id: 2, Number: 'SI-0000001' }]"));
+    }
+
+    @Test
+    void a_url_field_is_a_link_on_the_review_task_form_the_record_page_and_the_list() {
+        // format: url (issue #9249): the thing a reviewer has to look at is one click away - a link that
+        // opens in a new tab on the read-only task form, the record's preview and the list cell. A
+        // stored value that is no http(s) address (a row written before the format, a javascript: one)
+        // never becomes a link: the shipped linkHref answers null for it and the page prints the text.
+        writeIntent("""
+                name: reviews
+                entities:
+                  - name: ChangeRequest
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: title, type: string, length: 200 }
+                      - { name: requestUrl, type: string, length: 2000, format: url }
+                processes:
+                  - name: Review
+                    trigger: { onCreate: ChangeRequest }
+                    steps:
+                      - { name: review, kind: userTask, args: { assignee: manager, form: ReviewRequest } }
+                      - { name: done, kind: end }
+                forms:
+                  - name: ReviewRequest
+                    forEntity: ChangeRequest
+                    fields: [title, requestUrl]
+                    actions: [approve]
+                """);
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .post(GENERATE_URL)
+                                                 .then()
+                                                 .statusCode(200));
+        generateFromModel("template-application-ui-harmonia-java/template/template.js", "reviews.model");
+        generateFromModel("template-form-builder-harmonia/template/template.js", "ReviewRequest.form");
+
+        String taskForm = contentOf("gen/ReviewRequest/forms/ReviewRequest/index.html");
+        assertTrue(taskForm.contains(":href=\"linkHref('RequestUrl')\" target=\"_blank\" rel=\"noopener noreferrer\""),
+                "the review form must show the URL as a link that opens in a new tab: " + taskForm);
+        assertTrue(taskForm.contains("x-show=\"!linkHref('RequestUrl')\""), "and print a value that is no address as text");
+        assertFalse(taskForm.contains("linkHref('Title')"), "a plain string stays text");
+        assertTrue(contentOf("gen/ReviewRequest/forms/ReviewRequest/form.js").contains("linkHref(property) {"),
+                "the standalone task form carries its own linkHref");
+        assertTrue(contentOf("gen/reviews/views/ChangeRequest/ChangeRequest-form.html").contains(
+                ":href=\"linkHref(loadedRecord?.RequestUrl)\""), "the record's preview must show the URL as a link");
+        assertTrue(contentOf("gen/reviews/views/ChangeRequest/ChangeRequest-manage-list.html").contains(
+                ":href=\"linkHref(row.RequestUrl)\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"underline\" data-row-control"),
+                "the list cell must show the URL as a link that does not also open the row");
+
+        String list = contentOf("gen/reviews/js/components/pages/ChangeRequest/ChangeRequestManageListPage.js");
+        assertEquals("https://github.com/eclipse-dirigible/dirigible/pull/1|null|null|null",
+                runGeneratedPage(list, "ChangeRequestManageListPage",
+                        "return [' https://github.com/eclipse-dirigible/dirigible/pull/1 ', 'javascript:alert(1)', 'github.com/x', null]"
+                                + ".map(v => String(page.linkHref(v))).join('|');"));
     }
 
     @Test
@@ -5618,7 +5672,8 @@ class IntentEngineIT extends IntegrationTest {
                     "var window = this; var localStorage = { getItem: () => null }; var pages = {};" + " var addEventListener = () => {};"
                             + " var document = { addEventListener: (event, callback) => { if (event === 'alpine:init') callback(); } };"
                             + " var Alpine = { data: (name, factory) => { pages[name] = factory; }, store: () => ({}) };"
-                            + " var App = { services: { api: { getAll: async () => " + rows + ", get: async () => " + rows + " } } };");
+                            + " var App = { services: { api: { getAll: async () => " + rows + ", get: async () => " + rows
+                            + ", post: async () => " + rows + " } } };");
             context.eval("js", shellScript("services/format.js"));
             context.eval("js", shellScript("components/pages/basePage.js"));
             context.eval("js", pageScript);

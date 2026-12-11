@@ -220,6 +220,21 @@ document.addEventListener('alpine:init', () => {
       console.warn('[form] no handler for callback', callback);
     },
 
+    // Whether an element offered under a condition shows (a task-form action's `when:`): every term
+    // holds against the model as it stands, so editing a field the condition reads shows or hides the
+    // element at once. A term compares one model variable with a literal as text - a picker holds its
+    // key as a string, the record as a number - and an empty variable equals no literal; a term without
+    // a value asks whether the variable is empty. What the form shows only: the task takes any action
+    // its form declares, and the process decides what each one does.
+    shows(terms) {
+      return (terms || []).every((term) => {
+        const value = this.model[term.model];
+        const empty = value === null || value === undefined || value === '';
+        if (!('value' in term)) return empty === term.equal;
+        return (!empty && String(value) === term.value) === term.equal;
+      });
+    },
+
     // Generic submit for forms declaring a metadata URL and no explicit handler. The success message
     // is the form's authored one where it has it (the translate action writes it into its catalog).
     async submit() {
@@ -309,6 +324,16 @@ document.addEventListener('alpine:init', () => {
       const name = this.model['__' + property + 'Name'];
       const value = name === undefined ? this.model[property] : name;
       return (value === null || value === undefined || value === '') ? '—' : value;
+    },
+
+    // The address a read-only URL field links to (intent `format: url`, #9249): the value when it is an
+    // absolute http(s) address, else null - the field then shows it as text, so a stored value of any
+    // other shape (a `javascript:` one above all) never becomes a link. The shell's basePage.linkHref.
+    linkHref(property) {
+      const value = this.model[property];
+      if (value === null || value === undefined) return null;
+      const text = String(value).trim();
+      return /^https?:\/\/[^\s/?#]+\S*$/i.test(text) ? text : null;
     },
 
     // Resolve each foreign key to its display name: the trigger seeded __<Fk>EntityUrl + __<Fk>EntityLabel

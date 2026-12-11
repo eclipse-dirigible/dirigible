@@ -45,6 +45,12 @@ public class PromptFieldIntent {
     @SerializedName("default")
     private String defaultFrom;
 
+    /**
+     * One line under the input's control (issue #9197), on a {@code generates} prompt - what the value
+     * means, in the words of the person asked for it. Translated through the model's catalog.
+     */
+    private String help;
+
     public String getField() {
         return field;
     }
@@ -67,6 +73,23 @@ public class PromptFieldIntent {
 
     public void setDefaultFrom(String defaultFrom) {
         this.defaultFrom = defaultFrom;
+    }
+
+    public String getHelp() {
+        return help;
+    }
+
+    public void setHelp(String help) {
+        this.help = help;
+    }
+
+    /**
+     * Whether the input carries a help line.
+     *
+     * @return true when {@code help:} is not blank
+     */
+    public boolean hasHelp() {
+        return help != null && !help.isBlank();
     }
 
     /**

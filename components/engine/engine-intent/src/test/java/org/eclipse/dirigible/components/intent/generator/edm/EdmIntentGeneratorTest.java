@@ -245,6 +245,47 @@ class EdmIntentGeneratorTest {
     }
 
     /**
+     * A create-from dialog's texts (#9197) reach the {@code .model} root by action name, as the
+     * catalog's {@code actionTexts} section nests them; a model that declares none carries no key.
+     */
+    @SuppressWarnings("unchecked")
+    @Test
+    void aCreateFromsDialogTextsReachTheModelForTheCatalog() {
+        String yaml = """
+                name: support
+                entities:
+                  - name: Ticket
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: number, type: string }
+                  - name: Callback
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: outcome, type: string }
+                    relations:
+                      - { name: Ticket, kind: manyToOne, to: Ticket }
+                generates:
+                  - name: record-callback
+                    from: Ticket
+                    to: Callback
+                    map: { Ticket: id }
+                """;
+        String texts = """
+                    description: "Records the call about ticket {number}."
+                    submit: Record
+                    prompt:
+                      - { field: outcome, help: "In a sentence." }
+                """;
+        Map<String, Object> body = (Map<String, Object>) EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml + texts), "proj")
+                                                                           .get("model");
+        assertEquals(Map.of("record-callback", Map.of("description", "Records the call about ticket {number}.", "submit", "Record", "help",
+                Map.of("Outcome", "In a sentence."))), body.get("customActionTexts"));
+        Map<String, Object> plain = (Map<String, Object>) EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml), "proj")
+                                                                            .get("model");
+        assertNull(plain.get("customActionTexts"));
+    }
+
+    /**
      * Every notify block's texts reach the catalog's mail section (#8787), nested by call site, with
      * the authored placeholders kept as the parameters a translation may move.
      */
@@ -2386,6 +2427,13 @@ class EdmIntentGeneratorTest {
         assertEquals(List.of("Name"), duplicate.get("normalizedFields"));
         assertEquals("Name", duplicate.get("matchProperty"));
         assertEquals("Another Customer with the same Name already exists", duplicate.get("message"));
+        assertNull(duplicate.get("except"), "nothing is left out unless the check says so");
+        // #9195: the excepted values reach the model as the text they are, trimmed.
+        Map<String, Object> excepting = EdmIntentGenerator.buildModelJsonForTest(
+                IntentParser.parse(yaml.replace("fields: [name] }", "fields: [name], except: [' Unknown ', 'n/a'] }")), "billing");
+        assertEquals(List.of("Unknown", "n/a"),
+                ((List<Map<String, Object>>) entityByName(entities(excepting), "Customer").get("checks")).get(0)
+                                                                                                         .get("except"));
 
         List<Map<String, Object>> invoiceChecks = (List<Map<String, Object>>) entityByName(entities(model), "SalesInvoice").get("checks");
         // A refusing check stays exactly what it was - no severity, no code.
@@ -2407,6 +2455,103 @@ class EdmIntentGeneratorTest {
         Map<String, Object> forbid = ((List<Map<String, Object>>) entityByName(entities(model), "SalesInvoiceItem").get("checks")).get(0);
         assertEquals("warn", forbid.get("severity"));
         assertFalse(forbid.containsKey("masterGuard"), "a warning must not hide the panel's affordances: " + forbid);
+    }
+
+    /**
+     * #9126: a warning is confirmed by the check's authored {@code id} - {@code <Entity>_<id>}, the
+     * last segment of its catalog key - so adding, removing or reordering the entity's checks leaves
+     * the code a client confirms with untouched. A check without an id keeps its positional code, and
+     * so does one whose id an optional-uses strip pinned to its position.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aWarningWithAnIdIsConfirmedByItsIdWhereverItStands() {
+        String checks = """
+                      - { id: sameName, kind: duplicate, fields: [name], message: "Same name: {match}" }
+                      - { id: highDiscount, kind: compare, field: discount, op: le, value: 50, severity: warn, message: "High" }
+                      - { id: noDiscount, kind: requiredWhen, field: discount, when: "name == 'x'", severity: warn, message: "None" }
+                      - { id: oddName, kind: forbidWhen, when: "name == 'y'", severity: warn, message: "Odd" }
+                      - { id: runningMonth, kind: compare, field: periodEnd, op: lt, value: CURRENT_DATE, status: INVOICED,
+                          severity: warn, message: "Not ended" }
+                      - { id: zeroLines, kind: itemsCompare, field: price, op: gt, value: 0, message: "{count} zero" }
+                      - { kind: compare, field: discount, op: ge, value: 0, severity: warn, message: "Negative" }
+                      - { id: compare_7, kind: compare, field: discount, op: ne, value: 13, severity: warn, message: "Unlucky" }
+                """;
+        Map<String, String> codes = warningCodes(checks);
+        assertEquals("Month_sameName", codes.get("Same name: {match}"));
+        assertEquals("Month_highDiscount", codes.get("High"));
+        assertEquals("Month_noDiscount", codes.get("None"));
+        assertEquals("Month_oddName", codes.get("Odd"));
+        assertEquals("Month_runningMonth", codes.get("Not ended"));
+        assertEquals("Month_zeroLines", codes.get("{count} zero"));
+        assertEquals("Month.compare.6", codes.get("Negative"), "a check without an id keeps its positional code");
+        assertEquals("Month.compare.7", codes.get("Unlucky"), "an id spelling the positional key keeps the positional code");
+
+        List<String> lines = new java.util.ArrayList<>(checks.lines()
+                                                             .toList());
+        // The two-line check moves as one; everything else is reversed around it.
+        String gatedTail = lines.remove(5);
+        List<String> reordered = new java.util.ArrayList<>(lines);
+        java.util.Collections.reverse(reordered);
+        reordered.add(reordered.indexOf(lines.get(4)) + 1, gatedTail);
+        Map<String, String> moved = warningCodes(String.join("\n", reordered) + "\n");
+        for (String id : List.of("Same name: {match}", "High", "None", "Odd", "Not ended", "{count} zero", "Unlucky")) {
+            assertEquals(codes.get(id), moved.get(id), "reordering the checks must not change the code of [" + id + "]");
+        }
+        assertEquals("Month.compare.1", moved.get("Negative"), "only the check without an id answers its new position");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, String> warningCodes(String checks) {
+        String yaml = """
+                name: billing
+                entities:
+                  - name: MonthStatus
+                    function: Setting
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string }
+                  - name: Month
+                    checks:
+                """ + checks + """
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string, length: 100 }
+                      - { name: discount, type: decimal }
+                      - { name: periodEnd, type: date }
+                    relations:
+                      - { name: Status, kind: manyToOne, to: MonthStatus, function: EntityStatus, init: 1 }
+                  - name: MonthItem
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: price, type: decimal }
+                    relations:
+                      - { name: Month, kind: manyToOne, to: Month, composition: true, required: true }
+                  - name: Invoice
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                    relations:
+                      - { name: Month, kind: manyToOne, to: Month }
+                generates:
+                  - name: generate-invoice
+                    from: Month
+                    to: Invoice
+                    label: Generate Invoice
+                    map: { Month: id }
+                    sourceStatus: INVOICED
+                seeds:
+                  - name: month-statuses
+                    entity: MonthStatus
+                    rows:
+                      - { id: 1, name: OPEN }
+                      - { id: 2, name: INVOICED }
+                """;
+        Map<String, Object> model = EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml), "billing");
+        Map<String, String> codes = new java.util.LinkedHashMap<>();
+        for (Map<String, Object> check : (List<Map<String, Object>>) entityByName(entities(model), "Month").get("checks")) {
+            codes.put((String) check.get("message"), (String) check.get("code"));
+        }
+        return codes;
     }
 
     /**
@@ -4621,6 +4766,42 @@ class EdmIntentGeneratorTest {
                          .matches(),
                 "the shape is the electronic form: " + shape);
         assertNull(propertyByName(employee, "Note").get("inputFormat"));
+    }
+
+    /**
+     * `format: url` (#9249) selects the URL widget - the generated pages show the value as a link - and
+     * supplies the address shape through widgetPattern with a refusal that says what is expected, so a
+     * value that is no absolute http(s) address is refused on write without quoting the regex.
+     */
+    @Test
+    void fieldFormatUrlEmitsTheUrlWidgetTheShapeAndItsMessage() {
+        String yaml = """
+                name: review
+                entities:
+                  - name: Request
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: requestUrl, type: string, length: 2000, format: url }
+                      - { name: note, type: string }
+                    """;
+        Map<String, Object> request =
+                entityByName(entities(EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml), "review")), "Request");
+        Map<String, Object> url = propertyByName(request, "RequestUrl");
+        assertEquals("URL", url.get("widgetType"));
+        assertEquals("Enter a web address that starts with http:// or https://", url.get("widgetPatternMessage"));
+        java.util.regex.Pattern shape = java.util.regex.Pattern.compile((String) url.get("widgetPattern"));
+        for (String accepted : List.of("https://github.com/eclipse-dirigible/dirigible/pull/1", "http://intranet:8080/a?b=c#d")) {
+            assertTrue(shape.matcher(accepted)
+                            .matches(),
+                    "must accept [" + accepted + "]: " + shape);
+        }
+        for (String refused : List.of("github.com/x", "https://", "ftp://host/file", "javascript:alert(1)", "https://a b")) {
+            assertFalse(shape.matcher(refused)
+                             .matches(),
+                    "must refuse [" + refused + "]: " + shape);
+        }
+        assertEquals("TEXTBOX", propertyByName(request, "Note").get("widgetType"));
+        assertNull(propertyByName(request, "Note").get("widgetPatternMessage"));
     }
 
     /**

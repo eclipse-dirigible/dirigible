@@ -10,6 +10,8 @@
 package org.eclipse.dirigible.components.engine.cms;
 
 import java.io.InputStream;
+import java.time.Instant;
+import java.util.Optional;
 
 /**
  * The Interface CmisContentStream.
@@ -49,4 +51,13 @@ public interface CmisContentStream {
      * @return the input stream
      */
     InputStream getInputStream();
+
+    /**
+     * When the stored content was last changed, as the store records it.
+     *
+     * @return the time, or empty when the store does not record one
+     */
+    default Optional<Instant> getLastModified() {
+        return Optional.empty();
+    }
 }
