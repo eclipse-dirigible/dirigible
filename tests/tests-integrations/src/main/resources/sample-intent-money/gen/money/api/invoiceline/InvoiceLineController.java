@@ -157,8 +157,17 @@ public class InvoiceLineController {
     private List<InvoiceLineEntity> runFilter(Map<String, Object> filter) {
         Map<String, Object> params = new LinkedHashMap<>();
         StringBuilder hql = new StringBuilder("from money_InvoiceLineEntity e").append(filterWhere(filter, params));
-        // a stable order, so that a page of the result means the same rows on every call
-        hql.append(" order by e.Id");
+        // A list sorted by one of its columns (dirigible #9273) reads its page in that order, the key
+        // after it so that a page means the same rows on every call.
+        Object sort = filter == null ? null : filter.get("$sort");
+        if (sort != null && !String.valueOf(sort).isBlank()) {
+            hql.append(" order by e.").append(requireKnownField(String.valueOf(sort)))
+               .append("desc".equalsIgnoreCase(String.valueOf(filter.get("$order"))) ? " desc" : " asc")
+               .append(", e.Id");
+        } else {
+            // a stable order, so that a page of the result means the same rows on every call
+            hql.append(" order by e.Id");
+        }
         // The page the caller asked for, in the body next to the conditions (dirigible #7982): the
         // shell's report widgets ask for $limit 1 or 5 and were handed every matching row.
         return repository.query(hql.toString(), params, pageParameter(filter, "$limit", -1), pageParameter(filter, "$offset", 0));
@@ -183,8 +192,10 @@ public class InvoiceLineController {
     }
 
     /**
-     * The {@code where} clause of a search body's {@code equals} and {@code conditions}, binding their
-     * values into {@code params} - shared by the search and its count.
+     * The {@code where} clause of a search body's {@code equals}, {@code conditions} and {@code anyOf},
+     * binding their values into {@code params} - shared by the search and its count. The conditions all
+     * hold; of the {@code anyOf} conditions one does - a list's search box, which looks for the typed
+     * text in every column it shows (dirigible #9273).
      */
     private String filterWhere(Map<String, Object> filter, Map<String, Object> params) {
         StringBuilder hql = new StringBuilder();
@@ -200,40 +211,52 @@ public class InvoiceLineController {
         }
         if (filter != null && filter.get("conditions") instanceof List<?> conditions) {
             for (Object raw : conditions) {
-                if (!(raw instanceof Map<?, ?> condition)) {
-                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid filter condition");
-                }
-                String field = requireKnownField(String.valueOf(condition.get("propertyName")));
-                String operator = String.valueOf(condition.get("operator")).toUpperCase(Locale.ROOT);
-                Object value = condition.get("value");
-                String paramName = "p" + params.size();
-                String clause = switch (operator) {
-                    case "EQ" -> "e." + field + " = :" + paramName;
-                    case "IN" -> {
-                        if (!(value instanceof Collection<?>)) {
-                            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "IN value must be a list for field: " + field);
-                        }
-                        yield "e." + field + " in (:" + paramName + ")";
-                    }
-                    case "LIKE" -> "e." + field + " like :" + paramName;
-                    // A case-insensitive substring of a text field - what a relation picker over a large
-                    // table searches its target by as the user types (dirigible #8343).
-                    case "CONTAINS" -> "lower(e." + field + ") like :" + paramName + " escape '!'";
-                    // A half-open range [from, to) - what the slot picker asks for the days it shows (#7837).
-                    case "GTE" -> "e." + field + " >= :" + paramName;
-                    case "LT" -> "e." + field + " < :" + paramName;
-                    default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported operator: " + operator);
-                };
-                params.put(paramName, switch (operator) {
-                    case "IN" -> value;
-                    case "CONTAINS" -> containsPattern(field, value);
-                    default -> coerceValue(field, value);
-                });
-                hql.append(first ? " where " : " and ").append(clause);
+                hql.append(first ? " where " : " and ").append(conditionClause(raw, params));
                 first = false;
             }
         }
+        if (filter != null && filter.get("anyOf") instanceof List<?> anyOf && !anyOf.isEmpty()) {
+            StringBuilder any = new StringBuilder();
+            for (Object raw : anyOf) {
+                any.append(any.length() == 0 ? "(" : " or ").append(conditionClause(raw, params));
+            }
+            hql.append(first ? " where " : " and ").append(any).append(")");
+        }
         return hql.toString();
+    }
+
+    /** One condition of a search body as an HQL predicate, its value bound into {@code params}. */
+    private static String conditionClause(Object raw, Map<String, Object> params) {
+        if (!(raw instanceof Map<?, ?> condition)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid filter condition");
+        }
+        String field = requireKnownField(String.valueOf(condition.get("propertyName")));
+        String operator = String.valueOf(condition.get("operator")).toUpperCase(Locale.ROOT);
+        Object value = condition.get("value");
+        String paramName = "p" + params.size();
+        String clause = switch (operator) {
+            case "EQ" -> "e." + field + " = :" + paramName;
+            case "IN" -> {
+                if (!(value instanceof Collection<?>)) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "IN value must be a list for field: " + field);
+                }
+                yield "e." + field + " in (:" + paramName + ")";
+            }
+            case "LIKE" -> "e." + field + " like :" + paramName;
+            // A case-insensitive substring of a text field - what a relation picker over a large
+            // table searches its target by as the user types (dirigible #8343).
+            case "CONTAINS" -> "lower(e." + field + ") like :" + paramName + " escape '!'";
+            // A half-open range [from, to) - what the slot picker asks for the days it shows (#7837).
+            case "GTE" -> "e." + field + " >= :" + paramName;
+            case "LT" -> "e." + field + " < :" + paramName;
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported operator: " + operator);
+        };
+        params.put(paramName, switch (operator) {
+            case "IN" -> value;
+            case "CONTAINS" -> containsPattern(field, value);
+            default -> coerceValue(field, value);
+        });
+        return clause;
     }
 
     /**

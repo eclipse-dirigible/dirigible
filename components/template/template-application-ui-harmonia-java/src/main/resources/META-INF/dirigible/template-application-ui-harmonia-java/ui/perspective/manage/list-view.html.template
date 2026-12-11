@@ -23,12 +23,18 @@
 ## Enter would clear the editor and leave the chip's panel standing empty.
 #macro(filterValueEditor $dismiss)
             <template x-if="editedFilterColumn &amp;&amp; editedFilterColumn.type === 'fk'">
+              <div class="vbox gap-1">
+              <!-- A target larger than the first page the options list is searched on the server (#8358). -->
+              <input x-h-input type="search" autocomplete="off" x-show="!filterOptionsComplete(editedFilterColumn.name)"
+                     :aria-label="T('$projectName:${tprefix}.defaults.search', 'Search')" :placeholder="T('$projectName:${tprefix}.defaults.search', 'Search')"
+                     @input.debounce.300ms="searchFilterOptions(editedFilterColumn.name, $event.target.value)" />
               <select x-model="filterDraft" class="w-full text-sm rounded-md border border-border px-2 py-1">
                 <option value="" x-text="T('$projectName:${tprefix}.defaults.all', 'All')"></option>
                 <template x-for="opt in optionsForFilter(editedFilterColumn.name)" :key="opt.value">
                   <option :value="opt.value" x-text="opt.text"></option>
                 </template>
               </select>
+              </div>
             </template>
             <!-- A boolean column is a Yes/No choice, not a text box: there is nothing sensible to type
                  into it, and the search needs a real true/false for its EQ (issue #7720). -->
@@ -86,7 +92,7 @@
   <div class="hbox flex-wrap items-center gap-2">
     <div x-h-input-group class="max-w-sm">
       <input autocomplete="off" x-h-input.group type="text" :placeholder="T('$projectName:${tprefix}.messages.inputSearch', 'Search ${menuLabel}...', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') })"
-             x-model="searchTerm" @input="onSearchChange()" />
+             x-model="searchTerm" @input.debounce.300ms="onSearchChange()" />
       <div x-h-input-group-addon data-align="inline-start">
         <svg x-h-icon data-icon="search" class="size-4" role="presentation" aria-hidden="true"></svg>
       </div>
