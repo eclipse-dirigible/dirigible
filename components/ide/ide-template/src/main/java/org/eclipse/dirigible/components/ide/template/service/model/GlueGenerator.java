@@ -1080,7 +1080,17 @@ class GlueGenerator {
      */
     private static void bindImport(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
         copy(context, item, "name", "nameLiteral", "className", "entity", "perspective", "format", "readerExpression", "valuesExpression",
-                "roles", "mapFields", "hasDuplicateKey", "duplicateKey", "hasWhere", "whereExpression");
+                "roles", "mapFields", "hasDuplicateKey", "hasWhere", "whereExpression");
+        // A refused duplicate names each key field by its label and the label's catalog key (#9239) - a
+        // .glue written before the key existed names it by its raw name.
+        List<Map<String, Object>> duplicateKey = new ArrayList<>();
+        for (Map<String, Object> declared : asMaps(item.get("duplicateKey"))) {
+            Map<String, Object> field = ModelValues.copy(declared);
+            field.put("labelJava", javaString(strOr(field, "label", str(field, "property"))));
+            field.put("labelKeyJava", javaStringOrNull(strOr(field, "labelKey", "")));
+            duplicateKey.add(field);
+        }
+        context.put("duplicateKey", duplicateKey);
         context.put("javaPerspective", sanitize(item, "perspective"));
         String tablePrefix = strOr(parameters, "tablePrefix", "");
         if (!tablePrefix.isEmpty() && !tablePrefix.endsWith("_")) {

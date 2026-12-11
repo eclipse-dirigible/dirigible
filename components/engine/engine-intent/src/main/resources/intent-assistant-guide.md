@@ -6196,7 +6196,7 @@ append-only and serves its file at its own `/{id}/download`.
   restricted figure: the file a clerk downloads is not the file payroll downloads.
 
 **Say these out loud:** nothing is written approximately. A value wider than its field, a character
-the encoding cannot represent or one XML does not allow FAILS the run (422, recorded FAILED with the
+the encoding cannot represent or one XML does not allow FAILS the run (409, recorded FAILED with the
 reason) - a filing with a silently replaced character is rejected by its recipient long after. A
 missing or unreadable parameter is refused (400) and records nothing. `submit:` - the signed delivery
 to an authority - is reserved and refused until it ships.

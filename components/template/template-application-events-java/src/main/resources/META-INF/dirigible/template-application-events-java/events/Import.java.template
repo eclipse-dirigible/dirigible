@@ -12,6 +12,13 @@ import org.eclipse.dirigible.components.data.store.java.repository.Criteria;
 #end
 import org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork;
 import org.eclipse.dirigible.sdk.component.Component;
+#if($hasDuplicateKey)
+import org.eclipse.dirigible.sdk.db.CheckMessages;
+#end
+import org.eclipse.dirigible.sdk.db.EventMessages;
+import org.eclipse.dirigible.sdk.db.RecordRefusals;
+import org.eclipse.dirigible.sdk.db.RefusedArgumentException;
+import org.eclipse.dirigible.sdk.db.ValidationException;
 import org.eclipse.dirigible.sdk.http.Controller;
 import org.eclipse.dirigible.sdk.http.Post;
 import org.eclipse.dirigible.sdk.http.QueryParam;
@@ -44,7 +51,10 @@ import gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository;
  * repeating the duplicate key of a row already imported - or of another record of the file - refuses it
  * as a duplicate (409)#end. Every attempt is recorded in the ${table}_IMPORTS ledger. After the rows are
  * committed, every Hook bean is called with them - the place for matching rules; a failing hook is
- * logged and reported as a warning, and does not undo the import.
+ * logged and reported as a warning, and does not undo the import. Every refusal and warning is a
+ * catalog sentence in the reader's language, carrying its key; a failure's own text goes to the log. A
+ * refusal says that nothing was saved, then why - the record, the column, the value - so the person can
+ * fix the file and upload it again.
 #if($hasWhere)
  *
  * Only the records matching the import's where filter are imported; the others are skipped, and the
@@ -92,11 +102,11 @@ public class ${className}Import {
         } catch (IOException e) {
             LOG.error("Import {}: cannot read the uploaded file [{}]", NAME, fileName, e);
             Response.setStatus(400);
-            return Json.stringify(Map.of("error", "the uploaded file cannot be read"));
+            return Json.stringify(RecordRefusals.body(EventMessages.captureFileUnreadable()));
         }
         if (file == null) {
             Response.setStatus(400);
-            return Json.stringify(Map.of("error", "the upload holds no file"));
+            return Json.stringify(RecordRefusals.body(EventMessages.captureNoFile()));
         }
         ImportResult result = importFile(file.getName(), file.getContent());
         Response.setStatus(switch (result.getStatus()) {
@@ -119,7 +129,7 @@ public class ${className}Import {
         List<${entity}Entity> rows;
         int skipped;
 #if($hasDuplicateKey)
-        String duplicate;
+        ValidationException duplicate;
 #end
         try {
             Rows read = read(fileName, checksum, content);
@@ -128,12 +138,21 @@ public class ${className}Import {
 #if($hasDuplicateKey)
             duplicate = duplicateOf(rows);
 #end
+        } catch (ValidationException e) {
+            return refused(ImportResult.rejected(NAME, fileName, checksum, EventMessages.importRefused(e)));
+        } catch (RefusedArgumentException e) {
+            // A file the format's reader refuses as a whole, in the reader's words (#9276); what the
+            // reader knows beyond them - an XML parser's position - is the log's.
+            LOG.warn("Import {}: [{}] refused by its reader", NAME, fileName, e);
+            return refused(ImportResult.rejected(NAME, fileName, checksum, EventMessages.importRefused(e.toRefusal())));
         } catch (IllegalArgumentException e) {
-            return refused(ImportResult.rejected(NAME, fileName, checksum, e.getMessage()));
+            // Anything else a reader refuses has no sentence for a person - the log has its own text.
+            LOG.error("Import {}: [{}] could not be read", NAME, fileName, e);
+            return refused(ImportResult.rejected(NAME, fileName, checksum, EventMessages.importRefused(EventMessages.captureFileUnreadable())));
         }
 #if($hasDuplicateKey)
         if (duplicate != null) {
-            return refused(ImportResult.duplicate(NAME, fileName, checksum, duplicate));
+            return refused(ImportResult.duplicate(NAME, fileName, checksum, EventMessages.importRefused(duplicate)));
         }
 #end
         List<${entity}Entity> saved;
@@ -152,14 +171,19 @@ public class ${className}Import {
             // upload of the same file commits first and its rows now violate the target's unique
             // constraint on the duplicate key, so re-checking tells the loser apart from a genuine
             // failure: it reports DUPLICATE, exactly as a later sequential upload would (#8190).
-            String concurrent = duplicateOf(rows);
+            ValidationException concurrent = duplicateOf(rows);
             if (concurrent != null) {
-                LOG.warn("Import {}: [{}] lost a concurrent import on the duplicate key - {}", NAME, fileName, concurrent);
-                return refused(ImportResult.duplicate(NAME, fileName, checksum, concurrent));
+                LOG.warn("Import {}: [{}] lost a concurrent import on the duplicate key - {}", NAME, fileName, concurrent.getMessage());
+                return refused(ImportResult.duplicate(NAME, fileName, checksum, EventMessages.importRefused(concurrent)));
             }
 #end
+            if (e instanceof ValidationException refusal) {
+                // A record the repository refuses - a required value left empty - is the file's to fix,
+                // and the refusal is already a catalog sentence.
+                return refused(ImportResult.rejected(NAME, fileName, checksum, EventMessages.importRefused(refusal)));
+            }
             LOG.error("Import {}: saving the records of [{}] failed - nothing was saved", NAME, fileName, e);
-            return refused(ImportResult.rejected(NAME, fileName, checksum, "saving the records failed: " + e.getMessage()));
+            return refused(ImportResult.rejected(NAME, fileName, checksum, EventMessages.importRefused(EventMessages.importNotSaved())));
         }
         ImportResult result = ImportResult.imported(NAME, fileName, checksum, saved.size(), skipped);
         ImportLedger.record(TABLE, result);
@@ -170,9 +194,7 @@ public class ${className}Import {
                 LOG.error("Import {}: the post-import hook [{}] failed on [{}] - the import stays committed", NAME, hook.getClass()
                                                                                                                        .getName(),
                         fileName, e);
-                result.addWarning("the post-import hook " + hook.getClass()
-                                                                .getName()
-                        + " failed: " + e.getMessage());
+                result.addWarning(EventMessages.importHookFailed());
             }
         }
         return result;
@@ -191,7 +213,7 @@ public class ${className}Import {
     private static Rows read(String fileName, String checksum, byte[] content) {
         List<Map<String, String>> records = ${readerExpression};
         if (records.isEmpty()) {
-            throw new IllegalArgumentException("the file holds no record");
+            throw EventMessages.importNoRecord();
         }
         List<${entity}Entity> rows = new ArrayList<>(records.size());
         int skipped = 0;
@@ -208,8 +230,10 @@ public class ${className}Import {
 #foreach($field in $mapFields)
                 row.${field.property} = VALUES.${field.conversion}(${field.rawExpression});
 #end
-            } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException("record " + (index + 1) + ": " + e.getMessage(), e);
+            } catch (RefusedArgumentException e) {
+                ValidationException refusal = EventMessages.importRecordRefused(index + 1, e.getMessage());
+                refusal.initCause(e);
+                throw refusal;
             }
             rows.add(row);
         }
@@ -217,29 +241,34 @@ public class ${className}Import {
     }
 #if($hasDuplicateKey)
 
-    /** The first record repeating the duplicate key, or null when every key is new. */
-    private static String duplicateOf(List<${entity}Entity> rows) {
+    /** The refusal of the first record repeating the duplicate key, or null when every key is new. */
+    private static ValidationException duplicateOf(List<${entity}Entity> rows) {
         ${entity}Repository repository = new ${entity}Repository();
         Set<List<Object>> seen = new HashSet<>();
         for (int index = 0; index < rows.size(); index++) {
             ${entity}Entity row = rows.get(index);
 #foreach($key in $duplicateKey)
             if (row.${key.property} == null) {
-                throw new IllegalArgumentException("record " + (index + 1) + " has no ${key.label}, part of the duplicate key");
+                throw EventMessages.importKeyMissing(index + 1, CheckMessages.message(${key.labelKeyJava}, ${key.labelJava}));
             }
 #end
             List<Object> key = java.util.Arrays.asList(#foreach($key in $duplicateKey)row.${key.property}#if($foreach.hasNext), #end#end);
-            String described = "#foreach($key in $duplicateKey)${key.label} [" + row.${key.property} + "]#if($foreach.hasNext), #end#end";
             if (!seen.add(key)) {
-                return "record " + (index + 1) + " repeats " + described + " of an earlier record of the file";
+                return EventMessages.importRecordRepeated(index + 1, described(row));
             }
             if (!repository.findAll(Criteria.create()#foreach($key in $duplicateKey)
                                             .eq("${key.property}", row.${key.property})#end)
                            .isEmpty()) {
-                return "record " + (index + 1) + " was already imported: " + described;
+                return EventMessages.importAlreadyImported(index + 1, described(row));
             }
         }
         return null;
+    }
+
+    /** A row's duplicate key, its fields named by their labels in the reader's language. */
+    private static String described(${entity}Entity row) {
+        return #foreach($key in $duplicateKey)CheckMessages.message(${key.labelKeyJava}, ${key.labelJava}) + " [" + row.${key.property} + "]"#if($foreach.hasNext) + ", "
+                + #end#end;
     }
 #end
 }

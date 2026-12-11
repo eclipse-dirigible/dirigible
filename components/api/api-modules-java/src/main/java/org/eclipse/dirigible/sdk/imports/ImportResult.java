@@ -11,10 +11,15 @@ package org.eclipse.dirigible.sdk.imports;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+
+import org.eclipse.dirigible.sdk.db.ValidationException;
 
 /**
  * The outcome of one import of one file - what the upload answers, what a job calling the import
- * receives, what a post-import hook is handed and what the import ledger records.
+ * receives, what a post-import hook is handed and what the import ledger records. A refusal built
+ * from a catalog sentence carries its key and parameters beside its message, so a client can show
+ * it again in another language (#9239).
  */
 public final class ImportResult {
 
@@ -34,16 +39,25 @@ public final class ImportResult {
     private final Status status;
     private final int records;
     private final String message;
+    private final String messageKey;
+    private final Map<String, Object> messageParams;
     private int skipped;
     private final List<String> warnings = new ArrayList<>();
 
     private ImportResult(String importName, String fileName, String checksum, Status status, int records, String message) {
+        this(importName, fileName, checksum, status, records, message, null, Map.of());
+    }
+
+    private ImportResult(String importName, String fileName, String checksum, Status status, int records, String message, String messageKey,
+            Map<String, Object> messageParams) {
         this.importName = importName;
         this.fileName = fileName;
         this.checksum = checksum;
         this.status = status;
         this.records = records;
         this.message = message;
+        this.messageKey = messageKey;
+        this.messageParams = messageParams;
     }
 
     /**
@@ -73,6 +87,20 @@ public final class ImportResult {
     }
 
     /**
+     * A file refused because it repeats records already imported, as a catalog sentence.
+     *
+     * @param importName the declared import
+     * @param fileName the file's name
+     * @param checksum the file's checksum
+     * @param refusal which record repeats which key - its message, translation key and parameters
+     * @return the result
+     */
+    public static ImportResult duplicate(String importName, String fileName, String checksum, ValidationException refusal) {
+        return new ImportResult(importName, fileName, checksum, Status.DUPLICATE, 0, refusal.getMessage(), refusal.getMessageKey(),
+                refusal.getMessageParams());
+    }
+
+    /**
      * A file refused because it could not be read or converted.
      *
      * @param importName the declared import
@@ -83,6 +111,20 @@ public final class ImportResult {
      */
     public static ImportResult rejected(String importName, String fileName, String checksum, String message) {
         return new ImportResult(importName, fileName, checksum, Status.REJECTED, 0, message);
+    }
+
+    /**
+     * A file refused because it could not be read or converted, as a catalog sentence.
+     *
+     * @param importName the declared import
+     * @param fileName the file's name
+     * @param checksum the file's checksum
+     * @param refusal why - its message, translation key and parameters
+     * @return the result
+     */
+    public static ImportResult rejected(String importName, String fileName, String checksum, ValidationException refusal) {
+        return new ImportResult(importName, fileName, checksum, Status.REJECTED, 0, refusal.getMessage(), refusal.getMessageKey(),
+                refusal.getMessageParams());
     }
 
     /**
@@ -173,6 +215,25 @@ public final class ImportResult {
      */
     public String getMessage() {
         return message;
+    }
+
+    /**
+     * Returns the translation key the message was resolved from, or {@code null} when it was imported
+     * or the message is not a catalog sentence.
+     *
+     * @return the fully qualified translation key, or {@code null}
+     */
+    public String getMessageKey() {
+        return messageKey;
+    }
+
+    /**
+     * Returns the values interpolated into the message's placeholders.
+     *
+     * @return placeholder name to value; empty when there are none
+     */
+    public Map<String, Object> getMessageParams() {
+        return messageParams;
     }
 
     /**
