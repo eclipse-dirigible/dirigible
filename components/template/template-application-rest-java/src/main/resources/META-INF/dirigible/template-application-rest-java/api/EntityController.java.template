@@ -198,7 +198,7 @@ public class ${name}Controller {
             // A master's lines honour the page they are asked for (dirigible #7982): api.getAll walks
             // $limit/$offset, and a page that ignored them came back full forever on a master with 1000+
             // lines. Without $limit the master's lines are listed whole, as before.
-            result = repository.query("from ${javaGenFolderName}_${name}Entity e where e.${masterEntityId} = :${masterEntityId}#if($orderByHql) order by ${orderByHql}#else order by e.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end#end", params,
+            result = repository.findWhere("e.${masterEntityId} = :${masterEntityId}", params, "#if($orderByHql)${orderByHql}#{else}e.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end#end",
                     limit != null ? limit.intValue() : -1, actualOffset);
         } else {
             result = repository.findAll(actualLimit, actualOffset#if($orderByHql), "${orderByHql}"#end);
@@ -243,8 +243,7 @@ public class ${name}Controller {
 #end
         // counted in the database, not by loading every matching row (dirigible #7982)
         Map<String, Object> params = new LinkedHashMap<>();
-        String where = filterWhere(filter, params);
-        return Map.of("count", repository.countQuery("select count(e) from ${javaGenFolderName}_${name}Entity e" + where, params));
+        return Map.of("count", repository.countWhere(filterWhere(filter, params), params));
     }
 
     @Post("/search")
@@ -1026,27 +1025,29 @@ public class ${name}Controller {
 #end
     private List<${name}Entity> runFilter(Map<String, Object> filter) {
         Map<String, Object> params = new LinkedHashMap<>();
-        StringBuilder hql = new StringBuilder("from ${javaGenFolderName}_${name}Entity e").append(filterWhere(filter, params));
+        String where = filterWhere(filter, params);
         // A list sorted by one of its columns (dirigible #9273) reads its page in that order, the key
         // after it so that a page means the same rows on every call.
         Object sort = filter == null ? null : filter.get("$sort");
+        String orderBy;
         if (sort != null && !String.valueOf(sort).isBlank()) {
-            hql.append(" order by e.").append(requireKnownField(String.valueOf(sort)))
-               .append("desc".equalsIgnoreCase(String.valueOf(filter.get("$order"))) ? " desc" : " asc")
-               .append(", e.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end");
+            orderBy = "e." + requireKnownField(String.valueOf(sort))
+                    + ("desc".equalsIgnoreCase(String.valueOf(filter.get("$order"))) ? " desc" : " asc")
+                    + ", e.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end";
         } else {
 #if($orderByHql)
             // The entity's declared default row order (intent `orderBy:`): a filtered list reads in the
             // same order as the unfiltered one, unless the caller sorted it by a column of their own.
-            hql.append(" order by ${orderByHql}");
+            orderBy = "${orderByHql}";
 #else
             // a stable order, so that a page of the result means the same rows on every call
-            hql.append(" order by e.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end");
+            orderBy = "e.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end";
 #end
         }
         // The page the caller asked for, in the body next to the conditions (dirigible #7982): the
-        // shell's report widgets ask for $limit 1 or 5 and were handed every matching row.
-        return repository.query(hql.toString(), params, pageParameter(filter, "$limit", -1), pageParameter(filter, "$offset", 0));
+        // shell's report widgets ask for $limit 1 or 5 and were handed every matching row. On a
+        // multilingual entity the condition and the order read the caller's language (#9165).
+        return repository.findWhere(where, params, orderBy, pageParameter(filter, "$limit", -1), pageParameter(filter, "$offset", 0));
     }
 #if($collectionColumns)
 
@@ -1129,10 +1130,11 @@ public class ${name}Controller {
     }
 
     /**
-     * The {@code where} clause of a search body's {@code equals}, {@code conditions} and {@code anyOf},
-     * binding their values into {@code params} - shared by the search and its count. The conditions all
-     * hold; of the {@code anyOf} conditions one does - a list's search box, which looks for the typed
-     * text in every column it shows (dirigible #9273).
+     * The condition of a search body's {@code equals}, {@code conditions} and {@code anyOf}, over the
+     * alias {@code e}, binding their values into {@code params} - shared by the search and its count.
+     * The conditions all hold; of the {@code anyOf} conditions one does - a list's search box, which
+     * looks for the typed text in every column it shows (dirigible #9273). Empty when the body has
+     * none.
      */
     private String filterWhere(Map<String, Object> filter, Map<String, Object> params) {
         StringBuilder hql = new StringBuilder();
@@ -1141,14 +1143,14 @@ public class ${name}Controller {
             for (Map.Entry<?, ?> entry : equals.entrySet()) {
                 String field = requireKnownField(String.valueOf(entry.getKey()));
                 String paramName = "p" + params.size();
-                hql.append(first ? " where e." : " and e.").append(field).append(" = :").append(paramName);
+                hql.append(first ? "e." : " and e.").append(field).append(" = :").append(paramName);
                 params.put(paramName, coerceValue(field, entry.getValue()));
                 first = false;
             }
         }
         if (filter != null && filter.get("conditions") instanceof List<?> conditions) {
             for (Object raw : conditions) {
-                hql.append(first ? " where " : " and ").append(conditionClause(raw, params));
+                hql.append(first ? "" : " and ").append(conditionClause(raw, params));
                 first = false;
             }
         }
@@ -1157,7 +1159,7 @@ public class ${name}Controller {
             for (Object raw : anyOf) {
                 any.append(any.length() == 0 ? "(" : " or ").append(conditionClause(raw, params));
             }
-            hql.append(first ? " where " : " and ").append(any).append(")");
+            hql.append(first ? "" : " and ").append(any).append(")");
         }
         return hql.toString();
     }
@@ -1193,40 +1195,9 @@ public class ${name}Controller {
             case "CONTAINS" -> containsPattern(field, value);
             default -> coerceValue(field, value);
         });
-#if($multilingual == "true")
-        if ("CONTAINS".equals(operator)) {
-            clause = orTranslationContains(clause, field, value, params);
-        }
-#end
         return clause;
     }
 
-#if($multilingual == "true")
-    /**
-     * ${name} is multilingual and its rows are read in the caller's language, so a CONTAINS also finds
-     * a row by its translation in that language (#8633): a picker typed into in the language it shows
-     * finds what it shows. The language table is not mapped, so the Translator answers the matching ids
-     * and they are bound as a list; none leaves the base condition as it is.
-     */
-    private static String orTranslationContains(String clause, String field, Object value, Map<String, Object> params) {
-        String text = value == null ? "" : String.valueOf(value)
-                                                 .toLowerCase(Locale.ROOT);
-        List<Object> ids = new java.util.ArrayList<>();
-        for (Object id : org.eclipse.dirigible.sdk.db.Translator.idsWhere("${tablePrefix}${dataName}", org.eclipse.dirigible.sdk.security.User.getLanguage(), field,
-                translated -> translated.toLowerCase(Locale.ROOT)
-                                        .contains(text))) {
-            // bound as the key's own type - the language table's Id is read as the database typed it
-            ids.add(#foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end.valueOf(String.valueOf(id)));
-        }
-        if (ids.isEmpty()) {
-            return clause;
-        }
-        String paramName = "p" + params.size();
-        params.put(paramName, ids);
-        return "(" + clause + " or e.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end in (:" + paramName + "))";
-    }
-
-#end
     /**
      * The LIKE pattern of a CONTAINS condition: the value lower-cased, its wildcards escaped with
      * {@code !}, between two {@code %}. Only a text field can be matched this way.

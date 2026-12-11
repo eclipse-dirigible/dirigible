@@ -14,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -45,13 +46,13 @@ class JavaRepositoryFindByIdentityTest {
     @Test
     void theLoginIsMatchedInItsCanonicalForm() {
         Person owner = new Person();
-        when(store.findAll(eq(Person.class), any(Criteria.class))).thenReturn(List.of(owner));
+        when(store.findAll(eq(Person.class), any(Criteria.class), eq(-1), eq(-1), isNull())).thenReturn(List.of(owner));
 
         assertSame(owner, repository.findByIdentity("Email", " Lo-Owner@Example.COM ")
                                     .orElseThrow());
 
         ArgumentCaptor<Criteria> criteria = ArgumentCaptor.forClass(Criteria.class);
-        verify(store).findAll(eq(Person.class), criteria.capture());
+        verify(store).findAll(eq(Person.class), criteria.capture(), eq(-1), eq(-1), isNull());
         assertEquals("from Person where Email = :p0", criteria.getValue()
                                                               .append("from Person"));
         assertEquals("lo-owner@example.com", criteria.getValue()
@@ -61,7 +62,7 @@ class JavaRepositoryFindByIdentityTest {
 
     @Test
     void aLoginWithoutARecordMapsToNobody() {
-        when(store.findAll(eq(Person.class), any(Criteria.class))).thenReturn(List.of());
+        when(store.findAll(eq(Person.class), any(Criteria.class), eq(-1), eq(-1), isNull())).thenReturn(List.of());
 
         assertTrue(repository.findByIdentity("Email", "lo-owner")
                              .isEmpty());
@@ -73,7 +74,7 @@ class JavaRepositoryFindByIdentityTest {
                              .isEmpty());
         assertTrue(repository.findByIdentity("Email", null)
                              .isEmpty());
-        verify(store, never()).findAll(eq(Person.class), any(Criteria.class));
+        verify(store, never()).findAll(eq(Person.class), any(Criteria.class), eq(-1), eq(-1), isNull());
     }
 
     static class Person {

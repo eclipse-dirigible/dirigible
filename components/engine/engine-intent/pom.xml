@@ -74,6 +74,12 @@
 			<artifactId>dirigible-components-template-application-schema</artifactId>
 			<scope>test</scope>
 		</dependency>
+		<!-- Test: hold the generated entity's @Translatable properties to the same language table -->
+		<dependency>
+			<groupId>org.eclipse.dirigible</groupId>
+			<artifactId>dirigible-components-template-application-dao-java</artifactId>
+			<scope>test</scope>
+		</dependency>
 	</dependencies>
 
 	<properties>

@@ -88,7 +88,7 @@ public class InvoiceLineRepository extends JavaRepository<InvoiceLineEntity> {
         // updateProperties / updateDerived), so this preservation cannot fight a workflow write.
         // Read through the BASE find: on a multilingual entity the overridden read overlays the caller's
         // language, and a translation carried over from it would be written into the base row (#8735).
-        InvoiceLineEntity existingRow = entity.Id == null ? null : super.findById(entity.Id);
+        InvoiceLineEntity existingRow = entity.Id == null ? null : findBaseById(entity.Id);
         if (existingRow != null) {
             // ...but a caller that computed a DIFFERENT value for one of them is not sending a partial
             // payload - it is a system writer on the wrong path, and its work is being thrown away.
@@ -255,7 +255,7 @@ public class InvoiceLineRepository extends JavaRepository<InvoiceLineEntity> {
         trimText(submitted);
         roundDecimals(submitted);
         InvoiceLineEntity entity = copyOf(submitted);
-        InvoiceLineEntity stored = entity.Id == null ? null : findById(entity.Id);
+        InvoiceLineEntity stored = entity.Id == null ? null : findBaseById(entity.Id);
         if (stored != null) {
             entity.VatAmount = stored.VatAmount;
         }

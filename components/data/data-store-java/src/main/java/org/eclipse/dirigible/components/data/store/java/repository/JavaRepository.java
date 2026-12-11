@@ -22,7 +22,9 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.Supplier;
 
+import org.eclipse.dirigible.commons.config.AppLanguage;
 import org.eclipse.dirigible.components.base.context.LoginIdentity;
+import org.eclipse.dirigible.components.base.i18n.EffectiveLanguage;
 import org.eclipse.dirigible.components.base.spring.BeanProvider;
 import org.eclipse.dirigible.components.data.store.java.store.JavaEntityStore;
 import org.eclipse.dirigible.sdk.db.ConcurrentWriteException;
@@ -51,6 +53,14 @@ import org.slf4j.LoggerFactory;
  * The class is intentionally a thin wrapper: it forwards each call to the singleton
  * {@code JavaEntityStore}, resolved lazily through {@link BeanProvider} so the client class doesn't
  * need to be Spring-scanned. Repositories are stateless and reused across requests.
+ *
+ * <p>
+ * The reads of a {@code @Multilingual} entity - {@code findById}, {@code findOne}, every
+ * {@code findAll}, {@code findWhere}, {@code count(Criteria)}, {@code countWhere} and
+ * {@code findByIdentity} - are made in the language of the work, translated in the query (dirigible
+ * #9165): each {@code @Translatable} property is read as its translation where the record has one,
+ * and an order, a page or a condition on it applies to that value. Work without a language reads
+ * the base values; {@link #findBaseById(Object)} always does.
  *
  * @param <T> the entity type managed by this repository
  */
@@ -360,6 +370,18 @@ public abstract class JavaRepository<T> {
      * @return the entity, or {@code null} if not found
      */
     public T findById(Object id) {
+        return store().findById(entityClass, id, readLanguage());
+    }
+
+    /**
+     * The stored row by primary key, in its base values whatever the language of the work - what a
+     * write compares with or carries over, never a translation (dirigible #8735). For an entity that is
+     * not {@code @Multilingual} this is {@link #findById(Object)}.
+     *
+     * @param id the primary-key value
+     * @return the entity, or {@code null} if not found
+     */
+    protected T findBaseById(Object id) {
         return store().findById(entityClass, id);
     }
 
@@ -372,14 +394,14 @@ public abstract class JavaRepository<T> {
      * @return an optional carrying the entity if it exists
      */
     public Optional<T> findOne(Object id) {
-        return store().findOne(entityClass, id);
+        return store().findOne(entityClass, id, readLanguage());
     }
 
     /**
      * @return every entity of this repository's type
      */
     public List<T> findAll() {
-        return store().findAll(entityClass);
+        return store().findAll(entityClass, -1, -1, null, readLanguage());
     }
 
     /**
@@ -390,7 +412,7 @@ public abstract class JavaRepository<T> {
      * @return the requested page
      */
     public List<T> findAll(int limit, int offset) {
-        return store().findAll(entityClass, limit, offset);
+        return store().findAll(entityClass, limit, offset, null, readLanguage());
     }
 
     /**
@@ -404,7 +426,37 @@ public abstract class JavaRepository<T> {
      * @return the requested page
      */
     public List<T> findAll(int limit, int offset, String orderBy) {
-        return store().findAll(entityClass, limit, offset, orderBy);
+        return store().findAll(entityClass, limit, offset, orderBy, readLanguage());
+    }
+
+    /**
+     * One page of the rows matching a condition, in a declared order - the read of a generated list,
+     * search or master's lines. Both fragments are HQL over the alias {@code e}
+     * ({@code e.Status = :status}, {@code e.Name asc}); on a {@code @Multilingual} entity a reference
+     * {@code e.<property>} to a translatable property reads, matches and orders by its translation in
+     * the language of the work, in the database (dirigible #9165).
+     *
+     * @param where the condition, without the keyword; blank means every row
+     * @param parameters the condition's named parameters; may be {@code null}
+     * @param orderBy the {@code order by} fragment, without the keywords; blank means unordered
+     * @param limit max rows to return; non-positive means unlimited
+     * @param offset rows to skip; non-positive means none
+     * @return the requested page
+     */
+    public List<T> findWhere(String where, Map<String, Object> parameters, String orderBy, int limit, int offset) {
+        return store().findWhere(entityClass, where, parameters, orderBy, limit, offset, readLanguage());
+    }
+
+    /**
+     * Count the rows matching a condition over the alias {@code e} - the count of
+     * {@link #findWhere(String, Map, String, int, int)}, matching translations the same way.
+     *
+     * @param where the condition, without the keyword; blank means every row
+     * @param parameters the condition's named parameters; may be {@code null}
+     * @return the number of matching rows
+     */
+    public long countWhere(String where, Map<String, Object> parameters) {
+        return store().countWhere(entityClass, where, parameters, readLanguage());
     }
 
     /**
@@ -416,7 +468,7 @@ public abstract class JavaRepository<T> {
      * @return the matching entities
      */
     public List<T> findAll(Criteria criteria) {
-        return store().findAll(entityClass, criteria);
+        return store().findAll(entityClass, criteria, -1, -1, readLanguage());
     }
 
     /**
@@ -428,7 +480,7 @@ public abstract class JavaRepository<T> {
      * @return the requested page
      */
     public List<T> findAll(Criteria criteria, int limit, int offset) {
-        return store().findAll(entityClass, criteria, limit, offset);
+        return store().findAll(entityClass, criteria, limit, offset, readLanguage());
     }
 
     /**
@@ -1020,7 +1072,7 @@ public abstract class JavaRepository<T> {
      * @return the number of matching entities
      */
     public long count(Criteria criteria) {
-        return store().count(entityClass, criteria);
+        return store().count(entityClass, criteria, readLanguage());
     }
 
     /**
@@ -1031,19 +1083,24 @@ public abstract class JavaRepository<T> {
     }
 
     /**
-     * Execute a named-parameter HQL/JPQL query bound to this repository's entity.
+     * Execute a named-parameter HQL/JPQL query bound to this repository's entity. On a
+     * {@code @Multilingual} entity the rows are translated after the query, in the order the query gave
+     * them: the query's own conditions and order apply to the base values. A read that must match or
+     * order by the translation goes through {@link #findWhere(String, Map, String, int, int)} or a
+     * {@link Criteria}.
      *
      * @param hql the query string
      * @param parameters named parameter bindings
      * @return the query results
      */
     public List<T> query(String hql, Map<String, Object> parameters) {
-        return store().query(entityClass, hql, parameters);
+        return store().translate(entityClass, store().query(entityClass, hql, parameters), readLanguage());
     }
 
     /**
-     * One page of {@link #query(String, Map)}, bounded in the database (dirigible #7982). The query
-     * should carry an {@code order by}, or the page is a slice of an undefined order.
+     * One page of {@link #query(String, Map)}, bounded in the database (dirigible #7982), translated
+     * the same way. The query should carry an {@code order by}, or the page is a slice of an undefined
+     * order.
      *
      * @param hql the query string
      * @param parameters named parameter bindings
@@ -1052,7 +1109,7 @@ public abstract class JavaRepository<T> {
      * @return the requested page
      */
     public List<T> query(String hql, Map<String, Object> parameters, int limit, int offset) {
-        return store().query(entityClass, hql, parameters, limit, offset);
+        return store().translate(entityClass, store().query(entityClass, hql, parameters, limit, offset), readLanguage());
     }
 
     /**
@@ -1065,6 +1122,34 @@ public abstract class JavaRepository<T> {
      */
     public long countQuery(String countHql, Map<String, Object> parameters) {
         return store().countQuery(entityClass, countHql, parameters);
+    }
+
+    /**
+     * Put back, onto an entity about to be updated, the stored base value of every property a read in
+     * the language of the work translated - the write-side guard of a {@code @Multilingual} entity
+     * (dirigible #8735). A record read translated and saved whole carries the translations; without
+     * this they would overwrite the base values. Exactly the properties the record has a translation of
+     * are kept; in a language the record has no translation in, or without a language, the entity is
+     * left as it is. Reads only the language row of this record and, when it has one, the stored row.
+     *
+     * @param entity the entity about to be updated
+     * @return the same entity
+     */
+    protected T keepBaseValues(T entity) {
+        return store().keepBaseValues(entityClass, entity, readLanguage());
+    }
+
+    /**
+     * The language a read of a {@code @Multilingual} entity is in (dirigible #9165): the work's own -
+     * the thread's bound language, else the request's {@code Accept-Language} - as its primary subtag.
+     * Work without a person (a job, a timer) has none and reads the base values, never the
+     * installation's default (#9147).
+     */
+    private static String readLanguage() {
+        return EffectiveLanguage.find()
+                                .flatMap(AppLanguage::of)
+                                .map(AppLanguage::code)
+                                .orElse(null);
     }
 
     /**

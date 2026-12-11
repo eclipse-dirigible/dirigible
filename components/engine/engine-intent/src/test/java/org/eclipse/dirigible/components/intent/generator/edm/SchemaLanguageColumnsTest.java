@@ -17,6 +17,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.eclipse.dirigible.components.ide.template.service.model.SchemaTemplateRendering;
 import org.eclipse.dirigible.components.intent.parser.IntentParser;
@@ -81,7 +83,23 @@ class SchemaLanguageColumnsTest {
 
         assertEquals(languageColumns(SchemaTemplateRendering.render(model, "schedules"), schedule.get("dataName") + "_LANG"), overlaid);
         assertEquals(Set.of("Title"), overlaid, "the fixture must exercise the exclusions, not pass on an empty table");
+        // The generated entity marks the same properties @Translatable: its repository joins exactly
+        // these language columns (dirigible #9165).
+        assertEquals(overlaid, translatableFields(SchemaTemplateRendering.renderEntity(model, "schedules", schedule)));
     }
+
+    private static Set<String> translatableFields(String entityClass) {
+        Set<String> fields = new LinkedHashSet<>();
+        Matcher matcher = TRANSLATABLE_FIELD.matcher(entityClass);
+        while (matcher.find()) {
+            fields.add(matcher.group(1));
+        }
+        return fields;
+    }
+
+    /** A {@code @Translatable} annotation, then the declaration of the field it marks. */
+    private static final Pattern TRANSLATABLE_FIELD =
+            Pattern.compile("@org\\.eclipse\\.dirigible\\.sdk\\.db\\.Translatable\\s[^;]*?public \\S+ (\\w+);");
 
     private static Map<String, Object> character(String name, String dataName, Map<String, Object> marker) {
         Map<String, Object> property = new LinkedHashMap<>(marker);

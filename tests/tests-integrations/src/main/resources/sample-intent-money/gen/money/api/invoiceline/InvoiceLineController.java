@@ -66,8 +66,7 @@ public class InvoiceLineController {
         checkPermissions("read");
         // counted in the database, not by loading every matching row (dirigible #7982)
         Map<String, Object> params = new LinkedHashMap<>();
-        String where = filterWhere(filter, params);
-        return Map.of("count", repository.countQuery("select count(e) from money_InvoiceLineEntity e" + where, params));
+        return Map.of("count", repository.countWhere(filterWhere(filter, params), params));
     }
 
     @Post("/search")
@@ -156,21 +155,23 @@ public class InvoiceLineController {
 
     private List<InvoiceLineEntity> runFilter(Map<String, Object> filter) {
         Map<String, Object> params = new LinkedHashMap<>();
-        StringBuilder hql = new StringBuilder("from money_InvoiceLineEntity e").append(filterWhere(filter, params));
+        String where = filterWhere(filter, params);
         // A list sorted by one of its columns (dirigible #9273) reads its page in that order, the key
         // after it so that a page means the same rows on every call.
         Object sort = filter == null ? null : filter.get("$sort");
+        String orderBy;
         if (sort != null && !String.valueOf(sort).isBlank()) {
-            hql.append(" order by e.").append(requireKnownField(String.valueOf(sort)))
-               .append("desc".equalsIgnoreCase(String.valueOf(filter.get("$order"))) ? " desc" : " asc")
-               .append(", e.Id");
+            orderBy = "e." + requireKnownField(String.valueOf(sort))
+                    + ("desc".equalsIgnoreCase(String.valueOf(filter.get("$order"))) ? " desc" : " asc")
+                    + ", e.Id";
         } else {
             // a stable order, so that a page of the result means the same rows on every call
-            hql.append(" order by e.Id");
+            orderBy = "e.Id";
         }
         // The page the caller asked for, in the body next to the conditions (dirigible #7982): the
-        // shell's report widgets ask for $limit 1 or 5 and were handed every matching row.
-        return repository.query(hql.toString(), params, pageParameter(filter, "$limit", -1), pageParameter(filter, "$offset", 0));
+        // shell's report widgets ask for $limit 1 or 5 and were handed every matching row. On a
+        // multilingual entity the condition and the order read the caller's language (#9165).
+        return repository.findWhere(where, params, orderBy, pageParameter(filter, "$limit", -1), pageParameter(filter, "$offset", 0));
     }
 
     /**
@@ -192,10 +193,11 @@ public class InvoiceLineController {
     }
 
     /**
-     * The {@code where} clause of a search body's {@code equals}, {@code conditions} and {@code anyOf},
-     * binding their values into {@code params} - shared by the search and its count. The conditions all
-     * hold; of the {@code anyOf} conditions one does - a list's search box, which looks for the typed
-     * text in every column it shows (dirigible #9273).
+     * The condition of a search body's {@code equals}, {@code conditions} and {@code anyOf}, over the
+     * alias {@code e}, binding their values into {@code params} - shared by the search and its count.
+     * The conditions all hold; of the {@code anyOf} conditions one does - a list's search box, which
+     * looks for the typed text in every column it shows (dirigible #9273). Empty when the body has
+     * none.
      */
     private String filterWhere(Map<String, Object> filter, Map<String, Object> params) {
         StringBuilder hql = new StringBuilder();
@@ -204,14 +206,14 @@ public class InvoiceLineController {
             for (Map.Entry<?, ?> entry : equals.entrySet()) {
                 String field = requireKnownField(String.valueOf(entry.getKey()));
                 String paramName = "p" + params.size();
-                hql.append(first ? " where e." : " and e.").append(field).append(" = :").append(paramName);
+                hql.append(first ? "e." : " and e.").append(field).append(" = :").append(paramName);
                 params.put(paramName, coerceValue(field, entry.getValue()));
                 first = false;
             }
         }
         if (filter != null && filter.get("conditions") instanceof List<?> conditions) {
             for (Object raw : conditions) {
-                hql.append(first ? " where " : " and ").append(conditionClause(raw, params));
+                hql.append(first ? "" : " and ").append(conditionClause(raw, params));
                 first = false;
             }
         }
@@ -220,7 +222,7 @@ public class InvoiceLineController {
             for (Object raw : anyOf) {
                 any.append(any.length() == 0 ? "(" : " or ").append(conditionClause(raw, params));
             }
-            hql.append(first ? " where " : " and ").append(any).append(")");
+            hql.append(first ? "" : " and ").append(any).append(")");
         }
         return hql.toString();
     }

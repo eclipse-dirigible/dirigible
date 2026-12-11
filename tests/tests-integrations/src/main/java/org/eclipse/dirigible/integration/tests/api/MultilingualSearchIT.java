@@ -45,7 +45,8 @@ import io.restassured.specification.RequestSpecification;
  * {@code CONTAINS} typed in that language finds the row by its translation - with
  * {@code POST /count} counting the same rows. The entity declares {@code orderBy:}, so its list
  * ({@code GET /}) reads the ordered {@code findAll(limit, offset, order)}, which is translated too
- * (dirigible #8670).
+ * (dirigible #8670) - and since the translation is read in the query, ordered by the translated
+ * value (#9165).
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class MultilingualSearchIT extends IntegrationTest {
@@ -104,7 +105,8 @@ class MultilingualSearchIT extends IntegrationTest {
 
         // GET / and GET /{id} come back in the caller's language - the list through the ordered
         // findAll(limit, offset, order) that orderBy: switches it to (#8670).
-        assertList("bg", contains("Афганистан", "Албания", "България"));
+        // ordered by the Bulgarian names, in the query (#9165)
+        assertList("bg", contains("Албания", "Афганистан", "България"));
         assertList(null, contains("Afghanistan", "Albania", "Bulgaria"));
         restAssuredExecutor.execute(() -> request("bg").when()
                                                        .get(COUNTRIES + "/3")
@@ -131,15 +133,16 @@ class MultilingualSearchIT extends IntegrationTest {
         synchronizationProcessor.forceProcessSynchronizers();
 
         // The page /search answers is translated, as GET / and GET /{id} already were.
-        assertSearch("{}", "bg", "Name", contains("Афганистан", "Албания", "България"));
+        assertSearch("{}", "bg", "Name", contains("Албания", "Афганистан", "България"));
         assertSearch("{}", null, "Name", contains("Afghanistan", "Albania", "Bulgaria"));
 
-        // A CONTAINS typed in the reader's language finds the row by its translation, case-insensitively,
-        // and the base value still matches as before.
+        // A CONTAINS typed in the reader's language finds the row by its translation, case-insensitively.
+        // It matches the value the reader sees (#9165): a translated row's base value is not it.
         String typedBg = nameContains("БЪЛГ");
         assertSearch(typedBg, "bg", "Id", contains(3));
         assertSearch(typedBg, "bg", "Name", contains("България"));
-        assertSearch(nameContains("Bulg"), "bg", "Id", contains(3));
+        assertSearch(nameContains("Bulg"), "bg", "Id", empty());
+        assertSearch(nameContains("Bulg"), null, "Id", contains(3));
         assertSearch(nameContains("ан"), "bg", "Id", containsInAnyOrder(1, 2));
 
         // The count reads the same condition.

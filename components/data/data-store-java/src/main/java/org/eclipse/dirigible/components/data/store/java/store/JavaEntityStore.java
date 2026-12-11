@@ -1174,6 +1174,367 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
     }
 
     /**
+     * Find by id in a language: a multilingual entity's translatable properties carry their translation
+     * where the row has one (dirigible #9165). Without a language, or for an entity that is not
+     * multilingual, this is {@link #findOne(Class, Object)}.
+     *
+     * @param <T> the entity type
+     * @param type the entity class
+     * @param id the primary key
+     * @param language the language code to read in, or {@code null} for the base values
+     * @return the entity, or empty if not found
+     */
+    public <T> Optional<T> findOne(Class<T> type, Object id, String language) {
+        RegisteredEntity meta = resolve(type);
+        if (!translates(meta, language)) {
+            return findOne(type, id);
+        }
+        return read(session -> {
+            if (UNIT_OF_WORK.get() != null) {
+                session.flush(); // see mapById: the unit's own rows are read back by query
+            }
+            List<T> rows = selectTranslated(session, type, meta, language, TranslatedRead.ALIAS + "." + meta.idField()
+                                                                                                            .getName()
+                    + " = :id", Map.of("id", id), null, -1, -1);
+            return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
+        });
+    }
+
+    /**
+     * Find by id in a language, or {@code null} - {@link #findOne(Class, Object, String)}.
+     *
+     * @param <T> the entity type
+     * @param type the entity class
+     * @param id the primary key
+     * @param language the language code to read in, or {@code null} for the base values
+     * @return the entity, or {@code null} if not found
+     */
+    public <T> T findById(Class<T> type, Object id, String language) {
+        return findOne(type, id, language).orElse(null);
+    }
+
+    /**
+     * One page in a declared order, in a language: a multilingual entity's translatable properties are
+     * read, ordered and paged by their translation (dirigible #9165). Without a language, or for an
+     * entity that is not multilingual, this is {@link #findAll(Class, int, int, String)}.
+     *
+     * @param <T> the entity type
+     * @param type the entity class
+     * @param limit max rows to return; non-positive means unlimited
+     * @param offset rows to skip; non-positive means none
+     * @param orderBy the {@code order by} fragment over the alias {@code e}; blank means unordered
+     * @param language the language code to read in, or {@code null} for the base values
+     * @return the requested page
+     */
+    public <T> List<T> findAll(Class<T> type, int limit, int offset, String orderBy, String language) {
+        return findWhere(type, null, null, orderBy, limit, offset, language);
+    }
+
+    /**
+     * One page of the rows matching a condition, in a declared order and a language - the read of a
+     * generated list, search or master's lines. The condition and the order are HQL fragments over the
+     * alias {@code e} ({@code e.Status = :status}, {@code e.Name asc}); on a multilingual entity read
+     * in a language a reference to a translatable property reads its translation, so the database
+     * matches, orders and pages by what the reader sees (dirigible #9165).
+     *
+     * @param <T> the entity type
+     * @param type the entity class
+     * @param where the condition, without the keyword; blank means every row
+     * @param parameters the condition's named parameters; may be {@code null}
+     * @param orderBy the {@code order by} fragment, without the keywords; blank means unordered
+     * @param limit max rows to return; non-positive means unlimited
+     * @param offset rows to skip; non-positive means none
+     * @param language the language code to read in, or {@code null} for the base values
+     * @return the requested page
+     */
+    public <T> List<T> findWhere(Class<T> type, String where, Map<String, Object> parameters, String orderBy, int limit, int offset,
+            String language) {
+        RegisteredEntity meta = resolve(type);
+        if (!translates(meta, language)) {
+            StringBuilder hql = new StringBuilder("from ").append(meta.entityName())
+                                                          .append(' ')
+                                                          .append(TranslatedRead.ALIAS);
+            appendClauses(hql, where, orderBy);
+            return query(type, hql.toString(), parameters, limit, offset);
+        }
+        return read(session -> selectTranslated(session, type, meta, language, where, parameters, orderBy, limit, offset));
+    }
+
+    /**
+     * Count the rows matching a condition over the alias {@code e}, in a language - the count of
+     * {@link #findWhere(Class, String, Map, String, int, int, String)}.
+     *
+     * @param <T> the entity type
+     * @param type the entity class
+     * @param where the condition, without the keyword; blank means every row
+     * @param parameters the condition's named parameters; may be {@code null}
+     * @param language the language code to read in, or {@code null} for the base values
+     * @return the number of matching rows
+     */
+    public <T> long countWhere(Class<T> type, String where, Map<String, Object> parameters, String language) {
+        RegisteredEntity meta = resolve(type);
+        if (!translates(meta, language) || where == null || where.isBlank()) {
+            StringBuilder hql = new StringBuilder("select count(").append(TranslatedRead.ALIAS)
+                                                                  .append(") from ")
+                                                                  .append(meta.entityName())
+                                                                  .append(' ')
+                                                                  .append(TranslatedRead.ALIAS);
+            appendClauses(hql, where, null);
+            return countQuery(type, hql.toString(), parameters);
+        }
+        return read(session -> {
+            TranslatedRead translated = new TranslatedRead(meta, language, null);
+            Query<Long> query = session.createQuery(
+                    "select count(" + TranslatedRead.ALIAS + ") " + translated.from() + " where " + translated.where(where), Long.class);
+            translated.parameters(parameters)
+                      .forEach(query::setParameter);
+            Long result = query.getSingleResult();
+            return result == null ? 0L : result;
+        });
+    }
+
+    /**
+     * One page of the rows matching a {@link Criteria}, in a language: a condition or an ordering on a
+     * translatable property of a multilingual entity applies to its translation (dirigible #9165).
+     * Without a language, or for an entity that is not multilingual, this is
+     * {@link #findAll(Class, Criteria, int, int)}.
+     *
+     * @param <T> the entity type
+     * @param type the entity class
+     * @param criteria the query criteria; {@code null} pages over all rows
+     * @param limit max rows to return; non-positive means unlimited
+     * @param offset rows to skip; non-positive means none
+     * @param language the language code to read in, or {@code null} for the base values
+     * @return the requested page
+     */
+    public <T> List<T> findAll(Class<T> type, Criteria criteria, int limit, int offset, String language) {
+        RegisteredEntity meta = resolve(type);
+        if (!translates(meta, language)) {
+            return criteria == null ? findAll(type, limit, offset) : findAll(type, criteria, limit, offset);
+        }
+        return read(session -> {
+            TranslatedRead translated = new TranslatedRead(meta, language, collation(session, language));
+            String hql = criteria == null ? translated.select() + " " + translated.from()
+                    : criteria.append(translated.select() + " " + translated.from(), translated::expression, translated::orderExpression);
+            return runTranslated(session, type, translated, hql, criteria == null ? null : criteria.parameters(), limit, offset);
+        });
+    }
+
+    /**
+     * Count the rows matching a {@link Criteria}, in a language - the count of
+     * {@link #findAll(Class, Criteria, int, int, String)}.
+     *
+     * @param <T> the entity type
+     * @param type the entity class
+     * @param criteria the query criteria
+     * @param language the language code to read in, or {@code null} for the base values
+     * @return the number of matching rows
+     */
+    public <T> long count(Class<T> type, Criteria criteria, String language) {
+        RegisteredEntity meta = resolve(type);
+        if (!translates(meta, language)) {
+            return count(type, criteria);
+        }
+        return read(session -> {
+            TranslatedRead translated = new TranslatedRead(meta, language, null);
+            Query<Long> query = session.createQuery(
+                    criteria.appendConditions("select count(" + TranslatedRead.ALIAS + ") " + translated.from(), translated::expression),
+                    Long.class);
+            translated.parameters(criteria.parameters())
+                      .forEach(query::setParameter);
+            Long result = query.getSingleResult();
+            return result == null ? 0L : result;
+        });
+    }
+
+    /**
+     * Put the translations of a language onto entities a caller's own query read - the overlay of a
+     * hand-written {@code query(hql, ...)}, whose order is the query's own (dirigible #9165). Only the
+     * rows of the given entities are read from the language table, a bounded number at a time, and a
+     * property keeps its base value where the row has no translation. Without a language, or for an
+     * entity that is not multilingual, the entities are returned as they are.
+     *
+     * @param <T> the entity type
+     * @param type the entity class
+     * @param entities the entities to translate, changed in place
+     * @param language the language code to read in, or {@code null} for the base values
+     * @return the same entities
+     */
+    public <T> List<T> translate(Class<T> type, List<T> entities, String language) {
+        RegisteredEntity meta = resolve(type);
+        if (!translates(meta, language) || entities.isEmpty()) {
+            return entities;
+        }
+        Map<Object, List<T>> byId = new LinkedHashMap<>();
+        for (T entity : entities) {
+            Object id = idOf(entity);
+            if (id != null) {
+                byId.computeIfAbsent(id, key -> new ArrayList<>())
+                    .add(entity);
+            }
+        }
+        List<RegisteredEntity.PropertyInfo> properties = meta.translations()
+                                                             .properties();
+        StringBuilder select = new StringBuilder("select l.Id");
+        properties.forEach(property -> select.append(", l.")
+                                             .append(property.propertyName()));
+        String hql = select.append(" from ")
+                           .append(meta.translations()
+                                       .entityName())
+                           .append(" l where l.Language = :language and l.Id in (:ids)")
+                           .toString();
+        List<Object> ids = new ArrayList<>(byId.keySet());
+        read(session -> {
+            for (int from = 0; from < ids.size(); from += OVERLAY_BATCH) {
+                List<Object[]> rows = session.createQuery(hql, Object[].class)
+                                             .setParameter("language", language)
+                                             .setParameter("ids", ids.subList(from, Math.min(ids.size(), from + OVERLAY_BATCH)))
+                                             .getResultList();
+                for (Object[] row : rows) {
+                    for (T entity : byId.getOrDefault(row[0], List.of())) {
+                        overlay(entity, properties, row);
+                    }
+                }
+            }
+            return null;
+        });
+        return entities;
+    }
+
+    /**
+     * Put back, onto an entity about to be updated, the stored base value of every translatable
+     * property the record has a translation of in the language - so a record read translated and
+     * written whole keeps its base values (dirigible #8735). Without a language, for an entity that is
+     * not multilingual, or for a record without a translation in the language, the entity is returned
+     * as it is and the stored row is not read.
+     *
+     * @param <T> the entity type
+     * @param type the entity class
+     * @param entity the entity about to be updated, changed in place
+     * @param language the language code the write is made in, or {@code null}
+     * @return the same entity
+     */
+    public <T> T keepBaseValues(Class<T> type, T entity, String language) {
+        RegisteredEntity meta = resolve(type);
+        Object id = entity == null ? null : idOf(entity);
+        if (id == null || !translates(meta, language)) {
+            return entity;
+        }
+        List<RegisteredEntity.PropertyInfo> properties = meta.translations()
+                                                             .properties();
+        StringBuilder select = new StringBuilder("select l.Id");
+        properties.forEach(property -> select.append(", l.")
+                                             .append(property.propertyName()));
+        String hql = select.append(" from ")
+                           .append(meta.translations()
+                                       .entityName())
+                           .append(" l where l.Language = :language and l.Id = :id")
+                           .toString();
+        read(session -> {
+            List<Object[]> rows = session.createQuery(hql, Object[].class)
+                                         .setParameter("language", language)
+                                         .setParameter("id", id)
+                                         .getResultList();
+            if (rows.isEmpty()) {
+                return null;
+            }
+            Map<String, Object> stored = mapById(session, meta, id);
+            if (stored == null) {
+                return null;
+            }
+            Object[] translation = rows.get(0);
+            for (int i = 0; i < properties.size(); i++) {
+                if (translation[i + 1] != null) {
+                    writeField(entity, properties.get(i)
+                                                 .field(),
+                            stored.get(properties.get(i)
+                                                 .propertyName()));
+                }
+            }
+            return null;
+        });
+        return entity;
+    }
+
+    /** How many ids one overlay query binds - below every supported database's parameter limit. */
+    private static final int OVERLAY_BATCH = 1000;
+
+    /** A language code that may be written into SQL: a primary subtag, letters only. */
+    private static final Pattern LANGUAGE_CODE = Pattern.compile("[a-z]{2,8}");
+
+    private final LanguageCollations collations = new LanguageCollations();
+
+    private static boolean translates(RegisteredEntity meta, String language) {
+        return meta.translations() != null && language != null && LANGUAGE_CODE.matcher(language)
+                                                                               .matches();
+    }
+
+    private String collation(Session session, String language) {
+        return collations.of(session, language);
+    }
+
+    private <T> List<T> selectTranslated(Session session, Class<T> type, RegisteredEntity meta, String language, String where,
+            Map<String, Object> parameters, String orderBy, int limit, int offset) {
+        TranslatedRead translated =
+                new TranslatedRead(meta, language, orderBy == null || orderBy.isBlank() ? null : collation(session, language));
+        StringBuilder hql = new StringBuilder(translated.select()).append(' ')
+                                                                  .append(translated.from());
+        appendClauses(hql, translated.where(where), translated.orderBy(orderBy));
+        return runTranslated(session, type, translated, hql.toString(), parameters, limit, offset);
+    }
+
+    private static <T> List<T> runTranslated(Session session, Class<T> type, TranslatedRead translated, String hql,
+            Map<String, Object> parameters, int limit, int offset) {
+        Query<Object[]> query = session.createQuery(hql, Object[].class);
+        translated.parameters(parameters)
+                  .forEach(query::setParameter);
+        if (limit > 0) {
+            query.setMaxResults(limit);
+        }
+        if (offset > 0) {
+            query.setFirstResult(offset);
+        }
+        RegisteredEntity meta = translated.meta();
+        List<T> out = new ArrayList<>();
+        for (Object[] row : query.getResultList()) {
+            out.add(EntityBeanMapper.fromMap(type, translated.merge(row), meta));
+        }
+        return out;
+    }
+
+    private static void appendClauses(StringBuilder hql, String where, String orderBy) {
+        if (where != null && !where.isBlank()) {
+            hql.append(" where ")
+               .append(where);
+        }
+        if (orderBy != null && !orderBy.isBlank()) {
+            hql.append(" order by ")
+               .append(orderBy);
+        }
+    }
+
+    private static void overlay(Object entity, List<RegisteredEntity.PropertyInfo> properties, Object[] row) {
+        for (int i = 0; i < properties.size(); i++) {
+            if (row[i + 1] != null) {
+                writeField(entity, properties.get(i)
+                                             .field(),
+                        row[i + 1]);
+            }
+        }
+    }
+
+    private static void writeField(Object entity, Field field, Object value) {
+        try {
+            field.setAccessible(true);
+            field.set(entity, value);
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException("Cannot set [" + field.getName() + "] on " + entity.getClass()
+                                                                                               .getName(),
+                    e);
+        }
+    }
+
+    /**
      * @return the number of currently registered entity types — useful in tests
      */
     public int registeredCount() {

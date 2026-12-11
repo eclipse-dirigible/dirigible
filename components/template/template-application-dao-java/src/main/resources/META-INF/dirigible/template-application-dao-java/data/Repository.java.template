@@ -529,9 +529,6 @@ import org.eclipse.dirigible.components.data.store.java.repository.Criteria;
 #end
 import org.eclipse.dirigible.sdk.db.TranslationCoverage;
 import org.eclipse.dirigible.sdk.db.Translator;
-import org.eclipse.dirigible.sdk.security.User;
-import java.util.List;
-import java.util.Map;
 #end
 #if($history == "true")
 import org.eclipse.dirigible.sdk.db.History;
@@ -638,7 +635,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      */
     @Override
     public boolean isShareable(String recordId) {
-        return isShareable(super.findById(#foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end.valueOf(recordId)));
+        return isShareable(findBaseById(#foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end.valueOf(recordId)));
     }
 
     /**
@@ -1053,7 +1050,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // updateProperties / updateDerived), so this preservation cannot fight a workflow write.
         // Read through the BASE find: on a multilingual entity the overridden read overlays the caller's
         // language, and a translation carried over from it would be written into the base row (#8735).
-        ${name}Entity existingRow = entity.${pkPropertyName} == null ? null : super.findById(entity.${pkPropertyName});
+        ${name}Entity existingRow = entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName});
         if (existingRow != null) {
 #if($reportedOnUpdate.size() > 0)
             // ...but a caller that computed a DIFFERENT value for one of them is not sending a partial
@@ -1092,7 +1089,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // there, so no other reaction sees a second event.
         // The stored row, untranslated (#8735): the move is judged against the keys as stored, and the
         // "-rekeyed" notice names the group the row leaves by those keys.
-        ${name}Entity groupingPrevious = super.findById(entity.${groupingSourcePk});
+        ${name}Entity groupingPrevious = findBaseById(entity.${groupingSourcePk});
         boolean groupingMoved = groupingPrevious != null && (false#foreach($k in $groupingKeys)
                 || !java.util.Objects.equals(groupingPrevious.${k.key}, entity.${k.key})#end);
 #end
@@ -1140,7 +1137,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($preservedOnUpdate.size() > 0)
         ${name}Entity referencesStored = existingRow;
 #else
-        ${name}Entity referencesStored = entity.${pkPropertyName} == null ? null : super.findById(entity.${pkPropertyName});
+        ${name}Entity referencesStored = entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName});
 #end
 #end
 #if($hasStatusStamps)
@@ -1159,14 +1156,14 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // line's FK to another document, and the one it leaves has no write of its own to resum it -
         // the same moved-line hole the targeted path already closes. Read through the BASE find, like
         // the history before-image below.
-        ${name}Entity documentBeforeRow = entity.${pkPropertyName} == null ? null : super.findById(entity.${pkPropertyName});
+        ${name}Entity documentBeforeRow = entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName});
         Object documentBefore = documentBeforeRow == null ? null : documentBeforeRow.${documentItem.fkProperty};
 #end
 #if($history == "true")
         // Change history: the before-image is read through the BASE find (super), never this class's
         // overridden one - on a multilingual entity the overridden read overlays the caller's language,
         // and a translated value diffed against the stored one would report an edit nobody made.
-        ${name}Entity historyBefore = entity.${pkPropertyName} == null ? null : super.findById(entity.${pkPropertyName});
+        ${name}Entity historyBefore = entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName});
 #end
 #if($groupingKeys && $groupingKeys.size() > 0)
         java.util.List<DomainEvent> rekeyEvents = new java.util.ArrayList<>();
@@ -1398,7 +1395,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         requireUniqueIgnoringCase(entity);
 #end
 #if($hasReferenceChecks)
-        ${name}Entity referencesStored = entity.${pkPropertyName} == null ? null : super.findById(entity.${pkPropertyName});
+        ${name}Entity referencesStored = entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName});
 #end
 #if($hasStatusStamps)
         applyStatusStamps(stampPrevious, entity);
@@ -1409,11 +1406,11 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($documentItem)
         // The document this line belongs to BEFORE the write - a system write can re-point the FK
         // exactly as a user edit does, and the vacated document has no write of its own to resum it.
-        ${name}Entity documentBeforeRow = entity.${pkPropertyName} == null ? null : super.findById(entity.${pkPropertyName});
+        ${name}Entity documentBeforeRow = entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName});
         Object documentBefore = documentBeforeRow == null ? null : documentBeforeRow.${documentItem.fkProperty};
 #end
 #if($history == "true")
-        ${name}Entity historyBefore = entity.${pkPropertyName} == null ? null : super.findById(entity.${pkPropertyName});
+        ${name}Entity historyBefore = entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName});
 #if($hasReferenceChecks || $hasTreeEdges)
         // The reference check and the write are ONE transaction - see save() (#8252).
         ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
@@ -1632,14 +1629,14 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // Change history for the targeted write: it is how the system writes (a roll-up total, a
         // workflow write-back, a stamped number), so the trail attributes it to SYSTEM - a person
         // reading the record must be able to tell those apart from an edit somebody made.
-        ${name}Entity historyBefore = super.findById(id);
+        ${name}Entity historyBefore = findBaseById(id);
 #if($groupingKeys && $groupingKeys.size() > 0)
         int updatedCount = super.updateProperties(id, values, eventTopic, rekeyEvents);
 #else
         int updatedCount = super.updateProperties(id, values, eventTopic);
 #end
         if (updatedCount > 0) {
-            History.recordUpdate(HISTORY_TABLE, id, History.SYSTEM, historyBefore, super.findById(id), HISTORY_PROPERTIES);
+            History.recordUpdate(HISTORY_TABLE, id, History.SYSTEM, historyBefore, findBaseById(id), HISTORY_PROPERTIES);
         }
 #else
 #if($groupingKeys && $groupingKeys.size() > 0)
@@ -2031,7 +2028,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($labelCatalogKeyJava)#set($refusalEntityLabelKey = $labelCatalogKeyJava)#end
     private void enforceSingleFlags(${name}Entity entity) {
 #if($hasRequiredSingleFlags)
-        ${name}Entity singleStored = entity.${pkPropertyName} == null ? null : super.findById(entity.${pkPropertyName});
+        ${name}Entity singleStored = entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName});
 #end
 #foreach($flag in $singleFlags)
 #if($flag.required == "true")
@@ -2137,7 +2134,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         if (entity.${property.name} != null && count(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()
                                                                                                           .eqNormalized("${property.name}", entity.${property.name})
                                                                                                           .ne("${pkPropertyName}", entity.${pkPropertyName})) > 0) {
-            ${name}Entity stored = entity.${pkPropertyName} == null ? null : super.findById(entity.${pkPropertyName});
+            ${name}Entity stored = entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName});
             if (stored == null || !entity.${property.name}.equals(stored.${property.name})) {
                 // The refusal the column's own UNIQUE gets (#8669), so every writer - controller, generate
                 // action, job - sees the same refusal, with its key and field.
@@ -2723,7 +2720,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
 #applyFollows()
 #if($preservedOnUpdate.size() > 0)
-        ${name}Entity stored = entity.${pkPropertyName} == null ? null : findById(entity.${pkPropertyName});
+        ${name}Entity stored = entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName});
         if (stored != null) {
 #foreach($property in $preservedOnUpdate)
             entity.${property.name} = stored.${property.name};
@@ -2799,7 +2796,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         }
         // Read through the BASE find, as update() reads the stored row: the overlaid read of a
         // multilingual entity answers a translation, which no payload is compared with.
-        ${name}Entity stored = submitted.${pkPropertyName} == null ? null : super.findById(submitted.${pkPropertyName});
+        ${name}Entity stored = submitted.${pkPropertyName} == null ? null : findBaseById(submitted.${pkPropertyName});
         ${name}Entity row = null;
 #foreach($property in $actionDerivedOnUpdate)
         if (isOwnValue(submitted.${property.name}, checked.${property.name})
@@ -3005,7 +3002,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         if (entity.${pkPropertyName} == null#foreach($property in $keptWhenOmitted)#if($foreach.first) || (#else && #end entity.${property.name} != null#end)) {
             return;
         }
-        ${name}Entity stored = super.findById(entity.${pkPropertyName});
+        ${name}Entity stored = findBaseById(entity.${pkPropertyName});
         if (stored == null) {
             return;
         }
@@ -3039,7 +3036,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($duplicateWarnings)
         // The row as stored, read without the translation overlay: a duplicate already there is asked
         // about again only when an update changes one of the fields the check compares (#8568).
-        ${name}Entity duplicateStored = entity.${pkPropertyName} == null ? null : super.findById(entity.${pkPropertyName});
+        ${name}Entity duplicateStored = entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName});
 #end
         java.util.List<org.eclipse.dirigible.sdk.db.Warning> warnings = new java.util.ArrayList<>();
 #foreach($check in $checks)
@@ -3219,7 +3216,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // The re-check of the group the row leaves and the delete are ONE unit, the parent it leaves locked
         // from the re-check's read to the commit, as save() locks the one a row enters (#7827, #8965).
         org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
-            requireGuardsKeptWithout(entity.${pkPropertyName} == null ? null : super.findById(entity.${pkPropertyName}), null);
+            requireGuardsKeptWithout(entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName}), null);
             deleteInUnit(entity);
             return null;
         });
@@ -3228,7 +3225,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
     private void deleteInUnit(${name}Entity entity) {
 #elseif($hasRemovalGuards)
         // The group the row leaves keeps its guard (#8965) - unlocked, as save()'s aggregate guard is.
-        requireGuardsKeptWithout(entity.${pkPropertyName} == null ? null : super.findById(entity.${pkPropertyName}), null);
+        requireGuardsKeptWithout(entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName}), null);
 #end
 #if($compositionChildren && $compositionChildren.size() > 0)
         // The record and the children it owns leave together or not at all: a repository call is
@@ -3261,7 +3258,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($history == "true")
         // The caller's argument may be a partial snapshot; the trail must carry what was actually
         // stored, so read the row (untranslated) before it is gone.
-        ${name}Entity historyDeleted = entity.${pkPropertyName} == null ? null : super.findById(entity.${pkPropertyName});
+        ${name}Entity historyDeleted = entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName});
 #end
         // The delete event is recorded in the event outbox inside this write's own transaction - see
         // save() - so the intent reactions under gen/events cannot miss a row that is really gone.
@@ -3280,7 +3277,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($hasCapacityGuards)
         // One unit with the re-check of the group the row leaves - see delete(entity) (#8965).
         org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
-            requireGuardsKeptWithout(super.findById(id), null);
+            requireGuardsKeptWithout(findBaseById(id), null);
             deleteByIdInUnit(id);
             return null;
         });
@@ -3288,7 +3285,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 
     private void deleteByIdInUnit(Object id) {
 #elseif($hasRemovalGuards)
-        requireGuardsKeptWithout(super.findById(id), null);
+        requireGuardsKeptWithout(findBaseById(id), null);
 #end
 #if($compositionChildren && $compositionChildren.size() > 0)
         // One transaction for the record and the children it owns, the record locked and its references
@@ -3317,7 +3314,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         ${name}Entity entity = findById(id);
 #end
 #if($history == "true")
-        ${name}Entity historyDeleted = super.findById(id);
+        ${name}Entity historyDeleted = findBaseById(id);
 #end
         // The payload is the row as the deleting transaction read it, recorded in the event outbox
         // beside the delete itself - see save().
@@ -3500,7 +3497,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
                 // A parent that does not exist is the reference check's to report, not a cycle.
                 return;
             }
-            ${name}Entity ancestor = super.findById(cursor);
+            ${name}Entity ancestor = findBaseById(cursor);
             cursor = ancestor == null ? null : edge.apply(ancestor);
         }
     }
@@ -3789,7 +3786,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         if (entity.${pkPropertyName} == null) {
             return; // no stored row - nothing references it yet
         }
-        ${name}Entity stored = super.findById(entity.${pkPropertyName});
+        ${name}Entity stored = findBaseById(entity.${pkPropertyName});
         if (stored != null) {
             requireAgreementKept(entity.${pkPropertyName}, agreedValues(stored), entity);
         }
@@ -3826,76 +3823,14 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
 #if($multilingual == "true")
 
-    // ${name} is multilingual: every read overlays the translated property values from the
-    // ${tablePrefix}${dataName}_LANG table for the caller's language (the Accept-Language request
-    // header - the Harmonia shell sends the Settings language there). Outside a request scope (a job,
-    // a route, a timer step) with no bound language, or with no translations for the language, the
-    // base values pass through unchanged - silently: the language is found, never demanded (#9147).
-
-    @Override
-    public ${name}Entity findById(Object id) {
-        return Translator.translateEntity(super.findById(id), id, User.findLanguage().orElse(null), "${tablePrefix}${dataName}");
-    }
-
-    /**
-     * The write-side counterpart of the overlay (#8735): every property the read overlays for the
-     * caller's language keeps its STORED base value on an update. A record read translated and saved
-     * whole - the generated forms send back everything they read, and the property-security merge
-     * starts from the translated findOne - would otherwise write the translation into the base row and
-     * lose the default-language value. Exactly the overlaid properties are kept, so a write in a
-     * language the record has no translation for (the default language, or no Accept-Language at all)
-     * stores the payload as sent. Translations themselves are seeded, never edited through this write.
-     */
-    private void keepBaseValues(${name}Entity entity) {
-        Translator.keepBaseValues(entity, entity.${pkPropertyName}, User.findLanguage().orElse(null), "${tablePrefix}${dataName}",
-                () -> super.findById(entity.${pkPropertyName}));
-    }
-
-    @Override
-    public java.util.Optional<${name}Entity> findOne(Object id) {
-        // The generated controller reads single records through findOne - translate that path too.
-        return super.findOne(id)
-                    .map(entity -> Translator.translateEntity(entity, id, User.findLanguage().orElse(null), "${tablePrefix}${dataName}"));
-    }
-
-    @Override
-    public List<${name}Entity> findAll() {
-        return Translator.translateList(super.findAll(), User.findLanguage().orElse(null), "${tablePrefix}${dataName}");
-    }
-
-    @Override
-    public List<${name}Entity> findAll(int limit, int offset) {
-        return Translator.translateList(super.findAll(limit, offset), User.findLanguage().orElse(null), "${tablePrefix}${dataName}");
-    }
-
-    @Override
-    public List<${name}Entity> findAll(int limit, int offset, String orderBy) {
-        // The generated controller's list reads its page through this overload when the entity
-        // declares orderBy: (#8670).
-        return Translator.translateList(super.findAll(limit, offset, orderBy), User.findLanguage().orElse(null), "${tablePrefix}${dataName}");
-    }
-
-    @Override
-    public List<${name}Entity> findAll(Criteria criteria) {
-        return Translator.translateList(super.findAll(criteria), User.findLanguage().orElse(null), "${tablePrefix}${dataName}");
-    }
-
-    @Override
-    public List<${name}Entity> findAll(Criteria criteria, int limit, int offset) {
-        // The generated "my" / partner controllers read their page through this overload (#8670).
-        return Translator.translateList(super.findAll(criteria, limit, offset), User.findLanguage().orElse(null), "${tablePrefix}${dataName}");
-    }
-
-    @Override
-    public List<${name}Entity> query(String hql, Map<String, Object> parameters) {
-        return Translator.translateList(super.query(hql, parameters), User.findLanguage().orElse(null), "${tablePrefix}${dataName}");
-    }
-
-    @Override
-    public List<${name}Entity> query(String hql, Map<String, Object> parameters, int limit, int offset) {
-        // The generated controller's POST /search reads its page through this overload (#8633).
-        return Translator.translateList(super.query(hql, parameters, limit, offset), User.findLanguage().orElse(null), "${tablePrefix}${dataName}");
-    }
+    // ${name} is multilingual: JavaRepository reads it in the language of the work (the request's
+    // Accept-Language - the Harmonia shell sends the Settings language there - or the thread's bound
+    // language), translating in the query (dirigible #9165): the ${tablePrefix}${dataName}_LANG table is
+    // joined, every @Translatable property is read as its translation where one exists, and an order,
+    // a page or a condition on it applies to that value. Work with no language (a job, a route, a
+    // timer step) reads the base values. An update keeps the stored base value of every property the
+    // read translated (JavaRepository.keepBaseValues, #8735), so a record read translated and saved
+    // whole never writes a translation into the base row.
 
     /**
      * How many ${name} rows have no translation in each language of the application other than the
@@ -4002,11 +3937,11 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // Recalculation deliberately goes to the BASE targeted write (it has already computed the row,
         // so it must not re-run the gate), which means the history has to be recorded here rather than
         // in the override - a document whose totals move with every line must show that in its trail.
-        ${name}Entity historyBefore = super.findById(id);
+        ${name}Entity historyBefore = findBaseById(id);
 #end
         super.updateProperties(id, totals);
 #if($history == "true")
-        History.recordUpdate(HISTORY_TABLE, id, History.SYSTEM, historyBefore, super.findById(id), HISTORY_PROPERTIES);
+        History.recordUpdate(HISTORY_TABLE, id, History.SYSTEM, historyBefore, findBaseById(id), HISTORY_PROPERTIES);
 #end
         return entity;
     }
@@ -4140,7 +4075,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
             return;
         }
         if (entity.${pkPropertyName} != null) {
-            ${name}Entity stored = super.findById(entity.${pkPropertyName});
+            ${name}Entity stored = findBaseById(entity.${pkPropertyName});
             if (stored != null && start.equals(stored.${periodStartProperty}) && end.equals(stored.${periodEndProperty})) {
                 return;
             }

@@ -10,6 +10,8 @@
 package org.eclipse.dirigible.components.data.store.java.hbm;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -20,11 +22,57 @@ import org.eclipse.dirigible.sdk.db.GeneratedValue;
 import org.eclipse.dirigible.sdk.db.GenerationType;
 import org.eclipse.dirigible.sdk.db.Id;
 import org.eclipse.dirigible.sdk.db.Lob;
+import org.eclipse.dirigible.sdk.db.Multilingual;
 import org.eclipse.dirigible.sdk.db.Table;
+import org.eclipse.dirigible.sdk.db.Translatable;
 import org.eclipse.dirigible.sdk.db.Transient;
 import org.junit.jupiter.api.Test;
 
 class JavaEntityToHbmMapperTest {
+
+    @Test
+    void maps_the_language_table_of_a_multilingual_entity_read_only() {
+        JavaEntityToHbmMapper.Result r = JavaEntityToHbmMapper.map("p::Country", Country.class);
+
+        assertEquals("CountryEntity_LANG", r.registered()
+                                            .translations()
+                                            .entityName());
+        assertEquals("COUNTRIES_LANG", r.registered()
+                                        .translations()
+                                        .tableName());
+        assertEquals(1, r.registered()
+                         .translations()
+                         .properties()
+                         .size());
+        String xml = r.languageDescriptor()
+                      .serialize();
+        assertTrue(xml.contains("entity-name=\"CountryEntity_LANG\" table=\"`COUNTRIES_LANG`\" dynamic-insert=\"true\" mutable=\"false\""),
+                xml);
+        // the row id is typed as the base key, the translated column is named after the property
+        assertTrue(xml.contains("name=\"Id\" column=\"`Id`\" type=\"long\""), xml);
+        assertTrue(xml.contains("name=\"Language\" column=\"`Language`\""), xml);
+        assertTrue(xml.contains("name=\"Name\" column=\"`Name`\""), xml);
+        assertFalse(xml.contains("Code"), xml);
+        // the entity's own mapping is unchanged
+        assertTrue(r.descriptor()
+                    .serialize()
+                    .contains("name=\"Name\" column=\"`NAME`\""));
+    }
+
+    @Test
+    void an_entity_that_is_not_multilingual_has_no_language_table() {
+        JavaEntityToHbmMapper.Result r = JavaEntityToHbmMapper.map("p::Basic", Basic.class);
+
+        assertNull(r.languageDescriptor());
+        assertNull(r.registered()
+                    .translations());
+    }
+
+    @Test
+    void refuses_a_translatable_property_it_cannot_translate() {
+        assertThrows(IllegalArgumentException.class, () -> JavaEntityToHbmMapper.map("p::X", TranslatableWithoutLanguageTable.class));
+        assertThrows(IllegalArgumentException.class, () -> JavaEntityToHbmMapper.map("p::X", TranslatableNumber.class));
+    }
 
     @Test
     void maps_basic_entity_with_default_names() {
@@ -185,4 +233,38 @@ class JavaEntityToHbmMapperTest {
         public Long id;
     }
 
+
+    @Entity(name = "CountryEntity")
+    @Table(name = "COUNTRIES")
+    @Multilingual
+    static class Country {
+        @Id
+        public Long Id;
+
+        @Translatable
+        @Column(name = "NAME")
+        public String Name;
+
+        @Column(name = "CODE")
+        public String Code;
+    }
+
+    @Entity
+    static class TranslatableWithoutLanguageTable {
+        @Id
+        public Long Id;
+
+        @Translatable
+        public String Name;
+    }
+
+    @Entity
+    @Multilingual
+    static class TranslatableNumber {
+        @Id
+        public Long Id;
+
+        @Translatable
+        public Integer Rank;
+    }
 }
