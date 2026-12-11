@@ -204,7 +204,7 @@ class RefusalSourcesTest {
                     continue;
                 }
                 scanned++;
-                for (Violation violation : violations(file, content, isStaff(relative, file))) {
+                for (Violation violation : violations(content, isStaff(relative, file))) {
                     if (PENDING.containsKey(file)) {
                         pendingSeen.add(file);
                     } else if (OUT_OF_SCOPE_FORMS.stream()
@@ -230,7 +230,7 @@ class RefusalSourcesTest {
         assertCaught("ResponseEntity.badRequest()\n        .body(\"The name is required\");");
         assertCaught(
                 "ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(\"error\", \"Required '\" + input + \"'\", \"field\", input));");
-        assertEquals(List.of(), violations("A.java", "ResponseEntity.badRequest().body(Map.of(\"field\", input));", false),
+        assertEquals(List.of(), violations("ResponseEntity.badRequest().body(Map.of(\"field\", input));", false),
                 "a map entry's name is no sentence");
     }
 
@@ -238,12 +238,12 @@ class RefusalSourcesTest {
     void anExceptionsTextInABodyIsCaughtButARefusalsKeyedMessageIsNot() {
         assertCaught("return ResponseEntity.ok().body(Map.of(\"error\", e.getMessage()));");
         assertEquals(List.of(),
-                violations("A.java",
+                violations(
                         "return ResponseEntity.status(409).body(RefusalBody.of(HttpStatus.CONFLICT, ex.getMessage(), ex.getMessageKey()));",
                         false));
         assertEquals(List.of(),
-                violations("A.java",
-                        "return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(\"Export failed: \" + e.getMessage());", true),
+                violations("return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(\"Export failed: \" + e.getMessage());",
+                        true),
                 "a staff shell's 500 carries the failure's text");
     }
 
@@ -252,27 +252,23 @@ class RefusalSourcesTest {
         assertCaught("throw new ResponseStatusException(\n        HttpStatus.BAD_REQUEST,\n        \"Unknown tenant [\" + id + \"]\");");
         assertCaught("throw new ResponseStatusException(HttpStatus.NOT_FOUND, ex.getMessage(), ex);");
         assertCaught("throw new org.springframework.web.server.ResponseStatusException(HttpStatus.CONFLICT, \"Locked \" + id);");
-        assertEquals(List.of(), violations("A.java", "throw new ResponseStatusException(HttpStatus.NOT_FOUND, \"No such file\");", false),
+        assertEquals(List.of(), violations("throw new ResponseStatusException(HttpStatus.NOT_FOUND, \"No such file\");", false),
                 "a 404 is no refusal");
     }
 
     @Test
     void aJavaTemplatesRefusalIsCaught() {
-        assertEquals(1, violations("Repository.java.template", "throw new ValidationException(\"The name of a ${entity} is required\");",
-                false).size());
-        assertEquals(1, violations("Repository.java.template", "throw new ConflictException(\n    \"Locked: \" + ${name});", false).size());
+        assertEquals(1, violations("throw new ValidationException(\"The name of a ${entity} is required\");", false).size());
+        assertEquals(1, violations("throw new ConflictException(\n    \"Locked: \" + ${name});", false).size());
         assertEquals(1,
-                violations("Repository.java.template",
-                        "throw new org.eclipse.dirigible.sdk.db.ValidationException(\"The ${property} is required\");", false).size(),
+                violations("throw new org.eclipse.dirigible.sdk.db.ValidationException(\"The ${property} is required\");", false).size(),
                 "a fully qualified exception, as the templates write it");
-        assertEquals(
-                List.of(), violations("Repository.java.template",
-                        "throw new ValidationException(refusal + \" (\" + rows + \")\", key, params);", false),
+        assertEquals(List.of(), violations("throw new ValidationException(refusal + \" (\" + rows + \")\", key, params);", false),
                 "punctuation glued to a catalog sentence is no sentence");
     }
 
     private static void assertCaught(String code) {
-        assertEquals(1, violations("A.java", code, false).size(), "not caught: " + code);
+        assertEquals(1, violations(code, false).size(), "not caught: " + code);
     }
 
     /** A refusal in English, or an exception's text in a body, found in one source. */
@@ -297,12 +293,11 @@ class RefusalSourcesTest {
      * <li>an SDK {@code ValidationException} / {@code ConflictException} built from a sentence.</li>
      * </ul>
      *
-     * @param file the source's file name
      * @param content the source
      * @param staff whether the source serves a staff shell, whose 500s carry the failure's text
      * @return the violations, one per line
      */
-    static List<Violation> violations(String file, String content, boolean staff) {
+    static List<Violation> violations(String content, boolean staff) {
         Map<Integer, String> found = new TreeMap<>();
         Matcher status = LITERAL_REASON.matcher(content);
         while (status.find()) {
