@@ -1,0 +1,108 @@
+<!--
+
+    Copyright (c) 2010-2026 Eclipse Dirigible contributors
+
+    All rights reserved. This program and the accompanying materials
+    are made available under the terms of the Eclipse Public License v2.0
+    which accompanies this distribution, and is available at
+    http://www.eclipse.org/legal/epl-v20.html
+
+    SPDX-FileCopyrightText: Eclipse Dirigible contributors
+    SPDX-License-Identifier: EPL-2.0
+
+-->
+<!--
+  Settings > Data packs - the ONE copy of the section, mounted through x-html on the shared seedPacks
+  store (shell/js/stores/seedPacks.js) by the application shell's Settings and by every generated
+  application shell. Every binding goes through $store.seedPacks. Stable ids and attributes for the
+  browser tests: seed-packs-page, seed-packs-table (rows tr[data-pack][data-status], [data-running],
+  button[data-action="import"]), seed-packs-import-dialog, seed-packs-import-confirm.
+-->
+<div id="seed-packs-page" class="vbox gap-4 p-4">
+  <div class="hbox items-center gap-2">
+    <div class="vbox gap-1 flex-1 min-w-0">
+      <span class="text-lg font-medium" x-text="$store.seedPacks.t('shell.seedPacks.title', 'Data packs')"></span>
+      <span x-h-text.muted class="text-sm"
+            x-text="$store.seedPacks.t('shell.seedPacks.description', 'Larger reference data sets the installed applications offer. Import a pack to add its rows to this tenant. Rows a later release adds to an imported pack arrive with that release, and rows you have edited stay as they are.')"></span>
+    </div>
+    <button x-h-button data-variant="outline" data-size="icon-sm" type="button" @click="$store.seedPacks.load()"
+            :aria-label="$store.seedPacks.t('shell.seedPacks.refresh', 'Refresh')">
+      <svg role="presentation" aria-hidden="true" x-h-lucide data-lucide="refresh-cw"></svg>
+    </button>
+  </div>
+
+  <div x-show="$store.seedPacks.error" x-cloak x-h-alert data-variant="negative" role="alert">
+    <svg x-h-lucide role="presentation" aria-hidden="true" data-lucide="circle-x"></svg>
+    <div x-h-alert-description x-text="$store.seedPacks.error"></div>
+  </div>
+
+  <div x-h-table-container.scroll>
+    <table id="seed-packs-table" x-h-table data-borders="rows">
+      <thead x-h-table-header>
+        <tr x-h-table-row>
+          <th x-h-table-head scope="col" x-text="$store.seedPacks.t('shell.seedPacks.packColumn', 'Pack')"></th>
+          <th x-h-table-head scope="col" class="text-right" x-text="$store.seedPacks.t('shell.seedPacks.rowsColumn', 'Rows')"></th>
+          <th x-h-table-head scope="col" x-text="$store.seedPacks.t('shell.seedPacks.statusColumn', 'Status')"></th>
+          <th x-h-table-head scope="col" :aria-label="$store.seedPacks.t('shell.seedPacks.actions', 'Actions')"></th>
+        </tr>
+      </thead>
+      <tbody x-h-table-body>
+        <template x-for="item in $store.seedPacks.items" :key="item.pack">
+          <tr x-h-table-row :data-pack="item.pack" :data-status="item.status || 'NONE'">
+            <td x-h-table-cell>
+              <div class="vbox gap-1">
+                <span class="text-sm" x-text="item.label"></span>
+                <span x-h-text.muted class="text-xs" x-text="item.pack"></span>
+              </div>
+            </td>
+            <td x-h-table-cell class="text-sm text-right whitespace-nowrap" x-text="$store.seedPacks.count(item.rows)"></td>
+            <td x-h-table-cell>
+              <div class="vbox gap-1">
+                <template x-if="$store.seedPacks.isRunning(item)">
+                  <div class="hbox items-center gap-2" data-running>
+                    <span x-h-spinner></span>
+                    <span x-h-text.muted class="text-sm" x-text="$store.seedPacks.progress(item)"></span>
+                  </div>
+                </template>
+                <template x-if="!$store.seedPacks.isRunning(item)">
+                  <span x-h-badge :data-variant="$store.seedPacks.statusVariant(item)" x-text="$store.seedPacks.statusLabel(item)"></span>
+                </template>
+                <span x-show="$store.seedPacks.isFailed(item)" x-cloak x-h-text.muted class="text-xs"
+                      x-text="$store.seedPacks.t('shell.seedPacks.failedHint', 'The import stopped before the end. Import the pack again: the rows already imported are kept.')"></span>
+              </div>
+            </td>
+            <td x-h-table-cell>
+              <div class="hbox items-center justify-end gap-2">
+                <button x-show="$store.seedPacks.canImport(item)" x-h-button data-variant="outline" data-size="sm" type="button" data-action="import"
+                        :disabled="$store.seedPacks.busy" @click="$store.seedPacks.askImport(item)">
+                  <svg role="presentation" aria-hidden="true" x-h-lucide data-lucide="download"></svg>
+                  <span x-text="$store.seedPacks.isFailed(item) ? $store.seedPacks.t('shell.seedPacks.importAgain', 'Import again') : $store.seedPacks.t('shell.seedPacks.import', 'Import')"></span>
+                </button>
+              </div>
+            </td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+  </div>
+
+  <div x-h-dialog-overlay :data-open="!!$store.seedPacks.importTarget" @click.self="$store.seedPacks.closeImport()"
+       @keydown.escape.window="$store.seedPacks.importTarget && $store.seedPacks.closeImport()">
+    <div x-h-dialog id="seed-packs-import-dialog">
+      <div x-h-dialog-header>
+        <h2 x-h-dialog-title x-text="$store.seedPacks.t('shell.seedPacks.importTitle', 'Import data pack')"></h2>
+      </div>
+      <div x-h-alert data-variant="warning">
+        <svg x-h-lucide role="presentation" aria-hidden="true" data-lucide="circle-alert"></svg>
+        <div x-h-alert-description
+             x-text="$store.seedPacks.t('shell.seedPacks.importQuestion', 'Import {{label}} into this tenant? It adds up to {{rows}} rows, which cannot be removed later, because your records may refer to them.', { label: $store.seedPacks.importTarget ? $store.seedPacks.importTarget.label : '', rows: $store.seedPacks.importTarget ? $store.seedPacks.count($store.seedPacks.importTarget.rows) : '' })"></div>
+      </div>
+      <div x-h-dialog-footer>
+        <button x-h-button data-variant="outline" type="button" @click="$store.seedPacks.closeImport()"
+                x-text="$store.seedPacks.t('shell.seedPacks.cancel', 'Cancel')"></button>
+        <button x-h-button data-variant="primary" type="button" id="seed-packs-import-confirm" :disabled="$store.seedPacks.busy"
+                @click="$store.seedPacks.startImport()" x-text="$store.seedPacks.t('shell.seedPacks.import', 'Import')"></button>
+      </div>
+    </div>
+  </div>
+</div>

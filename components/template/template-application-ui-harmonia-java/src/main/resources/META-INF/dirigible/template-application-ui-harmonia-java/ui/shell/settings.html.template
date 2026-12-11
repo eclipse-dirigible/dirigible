@@ -34,8 +34,9 @@
           <!-- The platform's own tenant sections, the same fragments the application shell's Settings
                renders, each offered only while its store says so: Users (#7498) for the owners of the current
                tenant, Print Templates (#7755) for whoever may select the layout a document type prints with,
-               Data export (#8566) for the owners of the current tenant. -->
-          <li x-h-list-header x-show="($store.tenantUsers && $store.tenantUsers.visible) || ($store.printTemplates && $store.printTemplates.visible) || ($store.tenantExport && $store.tenantExport.visible)" x-cloak
+               Data export (#8566) for the owners of the current tenant, Data packs (#9275) for the owners
+               of a tenant whose applications ship optional seed packs. -->
+          <li x-h-list-header x-show="($store.tenantUsers && $store.tenantUsers.visible) || ($store.printTemplates && $store.printTemplates.visible) || ($store.tenantExport && $store.tenantExport.visible) || ($store.seedPacks && $store.seedPacks.visible)" x-cloak
               x-text="T('application-core:shell.settings.tenant', 'Tenant')"></li>
           <li x-h-list-item x-show="$store.tenantUsers && $store.tenantUsers.visible" x-cloak>
             <button x-h-list-item-button class="gap-3 px-4 py-3" :aria-current="selected === 'tenantUsers'"
@@ -56,6 +57,13 @@
                     @click="select('tenantExport', null, T('application-core:shell.settings.tenantExport', 'Data export'))">
               <svg role="presentation" x-h-lucide data-lucide="archive"></svg>
               <span class="flex-1 truncate text-left" x-text="T('application-core:shell.settings.tenantExport', 'Data export')"></span>
+            </button>
+          </li>
+          <li x-h-list-item x-show="$store.seedPacks && $store.seedPacks.visible" x-cloak>
+            <button x-h-list-item-button class="gap-3 px-4 py-3" :aria-current="selected === 'seedPacks'"
+                    @click="select('seedPacks', null, T('application-core:shell.settings.seedPacks', 'Data packs'))">
+              <svg role="presentation" x-h-lucide data-lucide="database"></svg>
+              <span class="flex-1 truncate text-left" x-text="T('application-core:shell.settings.seedPacks', 'Data packs')"></span>
             </button>
           </li>
 
@@ -183,6 +191,10 @@
         <!-- Data export: the shared fragment of the tenantExport store. -->
         <div class="size-full overflow-auto" x-show="selected === 'tenantExport'" x-cloak
              x-html="$store.tenantExport ? $store.tenantExport.markup : ''"></div>
+
+        <!-- Data packs: the shared fragment of the seedPacks store. -->
+        <div class="size-full overflow-auto" x-show="selected === 'seedPacks'" x-cloak
+             x-html="$store.seedPacks ? $store.seedPacks.markup : ''"></div>
 
         <!-- A setting entity's own generated CRUD list. The host carries x-h-include: Harmonia
              fetches the fragment and initializes Alpine on it (binding its <Entity>ManageListPage

@@ -166,7 +166,7 @@
           <div x-h-sidebar-footer data-borderless="true">
             <nav :aria-label="T('application-core:shell.nav.settings', 'Settings')">
               <ul x-h-sidebar-menu>
-                <li x-h-sidebar-menu-item x-show="visibleSettingsItems().length > 0 || ($store.tenantUsers && $store.tenantUsers.visible) || ($store.printTemplates && $store.printTemplates.visible) || ($store.tenantExport && $store.tenantExport.visible)">
+                <li x-h-sidebar-menu-item x-show="visibleSettingsItems().length > 0 || ($store.tenantUsers && $store.tenantUsers.visible) || ($store.printTemplates && $store.printTemplates.visible) || ($store.tenantExport && $store.tenantExport.visible) || ($store.seedPacks && $store.seedPacks.visible)">
                   <button x-h-sidebar-menu-nav :data-active="settingsMode" @click="openSettings()">
                     <svg role="presentation" x-h-lucide data-lucide="settings"></svg><span x-text="T('application-core:shell.nav.settings', 'Settings')"></span>
                   </button>
@@ -598,6 +598,7 @@
     <script src="/services/web/application-core/shell/js/stores/printTemplates.js" defer></script>
   <script src="/services/web/application-core/shell/js/stores/tenantUsers.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/tenantExport.js" defer></script>
+    <script src="/services/web/application-core/shell/js/stores/seedPacks.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/shells.js" defer></script>
     <script src="/services/web/application-core/shell/js/components/pages/inboxPage.js" defer></script>
     <script src="/services/web/application-core/shell/js/components/pages/documentsPage.js" defer></script>

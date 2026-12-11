@@ -717,6 +717,12 @@ document.addEventListener('alpine:init', () => {
       if (store) store.load();
     },
 
+    /** Reads the Data packs section's rows - the store may be absent on a page that predates it. */
+    loadSeedPacks() {
+      const store = window.Alpine && Alpine.store('seedPacks');
+      if (store) store.load();
+    },
+
     /** Reads the Print Templates section's catalogue - the store may be absent on a page that predates it. */
     loadPrintTemplates() {
       const store = window.Alpine && Alpine.store('printTemplates');
@@ -762,6 +768,7 @@ document.addEventListener('alpine:init', () => {
       if (item.id === 'document-numbering') this.loadNumbering();
       if (item.id === 'tenant-users') this.loadTenantUsers();
       if (item.id === 'tenant-export') this.loadTenantExport();
+      if (item.id === 'seed-packs') this.loadSeedPacks();
     },
 
     /** Nothing selected: the list alone (the frame, if any, keeps its last document out of sight until
@@ -790,6 +797,7 @@ document.addEventListener('alpine:init', () => {
       if (id === 'document-numbering') return { id: 'document-numbering' };
       if (id === 'tenant-users') return { id: 'tenant-users' };
       if (id === 'tenant-export') return { id: 'tenant-export' };
+      if (id === 'seed-packs') return { id: 'seed-packs' };
       return (this.settingsItems || []).find(i => i.id === id) || null;
     },
 
@@ -1013,6 +1021,7 @@ document.addEventListener('alpine:init', () => {
         'tenant-users': ['tenantUsers', 'Users'],
         'print-templates': ['printTemplates', 'Print Templates'],
         'tenant-export': ['tenantExport', 'Data export'],
+        'seed-packs': ['seedPacks', 'Data packs'],
       };
       return BUILTIN[id] ? T('application-core:shell.settings.' + BUILTIN[id][0], BUILTIN[id][1]) : '';
     },
