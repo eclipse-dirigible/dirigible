@@ -190,6 +190,11 @@ not as an apology.
 - **Primary keys must be an integer type** (`integer` / `int` / `long`), conventionally:
   `{ name: id, type: integer, primaryKey: true, generated: true }`. A non-integer auto-increment PK is
   invalid SQL.
+- **A generated key may start at a floor** - `generated: { from: 1000000000000 }` (with `type: long`
+  beyond an integer's range): the first value the database generates, and the value a seed import
+  never moves the counter below. Use it when seed rows carry keys from an outside code range
+  (`ISO-numeric x 10^9 + national code`), so the records users create never land inside that range.
+  Only on the primary key; `from` is a positive whole number.
 - **Relations:** a `composition: true` on a `manyToOne` / `oneToOne` makes the owning entity a
   *managed detail* of its parent (NOT NULL FK, edited under the parent). `required: true` *alone* is
   just a NOT NULL association (its own screen). Declare the inverse `oneToMany` on the master entity.
@@ -6191,7 +6196,7 @@ append-only and serves its file at its own `/{id}/download`.
   restricted figure: the file a clerk downloads is not the file payroll downloads.
 
 **Say these out loud:** nothing is written approximately. A value wider than its field, a character
-the encoding cannot represent or one XML does not allow FAILS the run (422, recorded FAILED with the
+the encoding cannot represent or one XML does not allow FAILS the run (409, recorded FAILED with the
 reason) - a filing with a silently replaced character is rejected by its recipient long after. A
 missing or unreadable parameter is refused (400) and records nothing. `submit:` - the signed delivery
 to an authority - is reserved and refused until it ships.

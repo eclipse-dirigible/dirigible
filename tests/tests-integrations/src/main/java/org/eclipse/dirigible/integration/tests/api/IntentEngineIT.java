@@ -5294,7 +5294,8 @@ class IntentEngineIT extends IntegrationTest {
         String paymentList = contentOf("gen/drafts/js/components/pages/Payment/PaymentManageListPage.js");
         assertEquals("(draft)|SI-0000001",
                 runGeneratedPage(paymentList, "PaymentManageListPage",
-                        "await page.loadLookups(); return page.lookupText('Invoice', 1) + '|' + page.lookupText('Invoice', 2);",
+                        "page.items = [{ Invoice: 1 }, { Invoice: 2 }]; await page.loadLookups();"
+                                + " return page.lookupText('Invoice', 1) + '|' + page.lookupText('Invoice', 2);",
                         "[{ Id: 1, Number: '" + placeholder + "' }, { Id: 2, Number: 'SI-0000001' }]"));
     }
 
@@ -5669,7 +5670,8 @@ class IntentEngineIT extends IntegrationTest {
                     "var window = this; var localStorage = { getItem: () => null }; var pages = {};" + " var addEventListener = () => {};"
                             + " var document = { addEventListener: (event, callback) => { if (event === 'alpine:init') callback(); } };"
                             + " var Alpine = { data: (name, factory) => { pages[name] = factory; }, store: () => ({}) };"
-                            + " var App = { services: { api: { getAll: async () => " + rows + ", get: async () => " + rows + " } } };");
+                            + " var App = { services: { api: { getAll: async () => " + rows + ", get: async () => " + rows
+                            + ", post: async () => " + rows + " } } };");
             context.eval("js", shellScript("services/format.js"));
             context.eval("js", shellScript("components/pages/basePage.js"));
             context.eval("js", pageScript);

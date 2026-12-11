@@ -2198,6 +2198,12 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         // this keeps the generator correct on its own.
         if (field.isPrimaryKey() && field.isGenerated() && ("INTEGER".equals(dataType) || "BIGINT".equals(dataType))) {
             p.put("dataAutoIncrement", "true");
+            // The floor of the generated keys (`generated: { from: N }`, #9275): the table's identity
+            // starts there, and a seed import never moves it lower. A string, so it renders as written.
+            if (field.getGeneratedFrom() != null) {
+                p.put("dataIdentityStart", field.getGeneratedFrom()
+                                                .toString());
+            }
         }
         Integer length = fieldLength(field);
         if (length != null && length > 0) {

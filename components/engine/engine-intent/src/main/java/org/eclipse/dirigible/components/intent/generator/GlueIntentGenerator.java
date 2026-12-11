@@ -1832,7 +1832,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * catalog of the {@code .model} is emitted under, the one an action's label is named in too
      * ({@link IntentNaming#customActionTranslationKey}).
      */
-    private static String refusalCatalog(IntentModel model, IntentGenerationContext context, String projectName) {
+    static String refusalCatalog(IntentModel model, IntentGenerationContext context, String projectName) {
         return projectName + ":" + modelBaseName(model, context) + "-model";
     }
 
@@ -5528,7 +5528,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
     }
 
     /** The child/master field with the given authored name, or null. */
-    private static FieldIntent fieldNamed(EntityIntent entity, String name) {
+    static FieldIntent fieldNamed(EntityIntent entity, String name) {
         for (FieldIntent field : entity.getFields()) {
             if (field.getName() != null && field.getName()
                                                 .equals(name)) {

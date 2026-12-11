@@ -32,6 +32,11 @@ document.addEventListener('alpine:init', () => {
     state: 'loading',
     items: [],
     error: null,
+    // One page of the caller's rows at a time (#9273): `items` is the page on screen, `listTotal` how
+    // many rows the caller has, as the controller counts them.
+    currentPage: 1,
+    pageSize: 20,
+    listTotal: 0,
 #if($statusProp != "")
     statusOptions: [],
 #end
@@ -65,33 +70,49 @@ document.addEventListener('alpine:init', () => {
       this.onActionDone(() => this.refresh());
     },
 
-    lookups: {},   // relationship column name -> { fkValue: label }
-    // Resolve every rendered relation column to its label, exactly like the power list - the
-    // personal-owner relation and sensitive fields are not rendered, so no lookup is fetched for
-    // them. Loaded after the rows so the list paints immediately; cells re-render as maps arrive.
-    async loadLookups() {
-      const all = {};
+    lookups: {},   // relationship column name -> { fkValue: label }, for the keys read so far
+    // Every rendered relation column, exactly like the power list - the personal-owner relation and
+    // sensitive fields are not rendered, so no label is read for them.
+    relations: {
 #foreach($property in $properties)
 #if(($property.widgetType == "DROPDOWN" || $property.widgetType == "MULTISELECT") && $property.name != "$!{personalProperty}" && !$property.sensitiveProperty && (!$property.auditType || $property.auditType == "NONE") && $property.widgetIsMajor != "false")
-      try {
-        const opt${property.name} = await App.services.api.getAll('${property.widgetDropdownControllerUrl}', { baseUrl: '' });
-        const map${property.name} = {};
-        (opt${property.name} || []).forEach((e) => { map${property.name}[e.${property.widgetDropDownKey}] = #labelOf($property "e"); });
-        all['${property.name}'] = map${property.name};
-      } catch (e) {
-        console.error('[${name}MyListPage] failed to load lookup for ${property.name}', e);
-      }
+      '${property.name}': { url: '${property.widgetDropdownControllerUrl}', key: '${property.widgetDropDownKey}', text: '${property.widgetDropDownValue}'#if($property.widgetType == "MULTISELECT"), multi: true#end#if($property.widgetDropDownDocumentNumber), documentNumber: true#end },
 #end
 #end
-      this.lookups = all;
+    },
+    // The labels of the relation keys on the page (#8358), one IN per relation - never the target
+    // table. Loaded after the rows so the list paints immediately; cells re-render as labels arrive.
+    async loadLookups() {
+      await Promise.all(Object.keys(this.relations).map(async (name) => {
+        const rel = this.relations[name];
+        const known = this.lookups[name] || {};
+        const missing = this.keysOf(this.items, name, rel.multi).filter(k => !Object.prototype.hasOwnProperty.call(known, String(k)));
+        if (!missing.length) return;
+        try {
+          const map = { ...known };
+          (await this.rowsByKeys(rel.url, rel.key, missing)).forEach((e) => {
+            map[e[rel.key]] = rel.documentNumber ? window.HarmoniaFormat.documentNumber(e[rel.text]) : e[rel.text];
+          });
+          this.lookups = { ...this.lookups, [name]: map };
+        } catch (e) {
+          console.error('[${name}MyListPage] failed to load the labels of ' + name, e);
+        }
+      }));
     },
 
     // `quiet` keeps the current rows on screen until the fresh rows arrive.
     async load(quiet) {
       if (!quiet) this.state = 'loading';
       try {
-        this.items = await App.services.api.get(this.apiPath) || [];
-        this.state = this.items.length ? 'default' : 'empty';
+        let page = await this.readOwnListPage(this.apiPath, { page: this.currentPage, pageSize: this.pageSize });
+        // A page the rows no longer reach (rows deleted meanwhile) gives way to the last page there is.
+        if (!page.rows.length && page.total > 0) {
+          this.currentPage = Math.ceil(page.total / this.pageSize);
+          page = await this.readOwnListPage(this.apiPath, { page: this.currentPage, pageSize: this.pageSize });
+        }
+        this.items = page.rows;
+        this.listTotal = page.total;
+        this.state = this.listTotal ? 'default' : 'empty';
         this.lastUpdated = new Date();
       } catch (e) {
         this.error = App.services.apiErrors.refusalMessageFor(e, T('$projectName:${tprefix}.messages.error.loadList', 'Could not load the list.'));
@@ -103,6 +124,34 @@ document.addEventListener('alpine:init', () => {
     async refresh() {
       await this.load(true);
       this.loadLookups();
+    },
+
+    get totalPages() { return Math.max(1, Math.ceil(this.listTotal / this.pageSize)); },
+    // A page turn reads the page it turns to, keeping the rows on screen until it arrives.
+    async goPage(n) {
+      this.currentPage = Math.max(1, Math.min(n, this.totalPages));
+      await this.load(true);
+      this.loadLookups();
+    },
+    // The page numbers the pager shows: first, last and the current page's neighbours, '...' over
+    // each gap - at most 7 entries, so a long list never renders a link per page.
+    pageWindow() {
+      const total = this.totalPages, current = this.currentPage;
+      if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+      const start = Math.max(2, current - 1), end = Math.min(total - 1, current + 1);
+      const pages = [1];
+      if (start > 2) pages.push('...');
+      for (let p = start; p <= end; p++) pages.push(p);
+      if (end < total - 1) pages.push('...');
+      pages.push(total);
+      return pages;
+    },
+    // "1-20 of 45 Orders": which rows are in view, of all the caller's.
+    showingRange() {
+      if (!this.listTotal) return '';
+      const from = (this.currentPage - 1) * this.pageSize + 1;
+      return T('$projectName:${tprefix}.defaults.showing', '{{from}}-{{to}} of {{total}} {{name}}',
+        { from: from, to: from + this.items.length - 1, total: this.listTotal, name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') });
     },
 
     display(row, col) {
@@ -180,12 +229,23 @@ document.addEventListener('alpine:init', () => {
       if (row[col.name] == null || row[col.name] === '') return '';
       return col.status ? this.statusText(row) : this.display(row, col);
     },
-    exportCsv() {
-      this.exportRowsCsv(this.items, this.columns, (r, c) => this.exportCell(r, c), '${name}.csv');
+    // Every own row, read when Export or Print asks for it - the list holds one page (#9273).
+    async exportCsv() {
+      try {
+        this.exportRowsCsv(await App.services.api.getAll(this.apiPath), this.columns, (r, c) => this.exportCell(r, c), '${name}.csv');
+      } catch (e) {
+        this.error = App.services.apiErrors.refusalMessageFor(e, T('$projectName:${tprefix}.messages.error.loadList', 'Could not load the list.'));
+        this.state = 'error';
+      }
     },
-    printList() {
-      this.printRows(this.items, this.columns, (r, c) => this.exportCell(r, c),
-        T('$projectName:${tprefix}.defaults.myEntity', 'My {{name}}', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') }));
+    async printList() {
+      try {
+        this.printRows(await App.services.api.getAll(this.apiPath), this.columns, (r, c) => this.exportCell(r, c),
+          T('$projectName:${tprefix}.defaults.myEntity', 'My {{name}}', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') }));
+      } catch (e) {
+        this.error = App.services.apiErrors.refusalMessageFor(e, T('$projectName:${tprefix}.messages.error.loadList', 'Could not load the list.'));
+        this.state = 'error';
+      }
     },
 
 #if($calendarView)

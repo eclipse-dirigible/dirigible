@@ -92,7 +92,15 @@ class I18nKeyCoverageIT {
     /** The application-core section holding the shared chrome. */
     private static final String GENERATED_SECTION = "generated.";
 
-    /** Where the keys are asked for: the generated-application templates, the shells and Home. */
+    /**
+     * The tenant picker, a classpath static page of security-oauth2 rather than a registry resource.
+     */
+    private static final String TENANT_PICKER = "classpath*:static/tenant-selection.html";
+
+    /**
+     * Where the keys are asked for: the generated-application templates, the shells, Home and the
+     * tenant picker.
+     */
     private static final List<String> SOURCES = List.of("classpath*:" + DIRIGIBLE + "template-application-ui-harmonia-java/**/*.template",
             "classpath*:" + DIRIGIBLE + "template-application-ui-harmonia-java/**/*.js", FORM_TEMPLATES,
             "classpath*:" + DIRIGIBLE + "application-core/**/*.js", "classpath*:" + DIRIGIBLE + "application-core/**/*.html",
@@ -103,7 +111,13 @@ class I18nKeyCoverageIT {
             "classpath*:" + DIRIGIBLE + "builder/**/*.js", "classpath*:" + DIRIGIBLE + "builder/**/*.html",
             "classpath*:" + DIRIGIBLE + "database/**/*.js", "classpath*:" + DIRIGIBLE + "database/**/*.html",
             "classpath*:" + DIRIGIBLE + "monitoring/**/*.js", "classpath*:" + DIRIGIBLE + "monitoring/**/*.html",
-            "classpath*:" + DIRIGIBLE + "home/**/*.js", "classpath*:" + DIRIGIBLE + "home/**/*.html");
+            "classpath*:" + DIRIGIBLE + "home/**/*.js", "classpath*:" + DIRIGIBLE + "home/**/*.html", TENANT_PICKER);
+
+    /**
+     * The standalone pages that ask for shell keys with a literal fallback: Home and the tenant picker.
+     */
+    private static final List<String> STANDALONE_PAGES =
+            List.of("classpath*:" + DIRIGIBLE + "home/**/*.js", "classpath*:" + DIRIGIBLE + "home/**/*.html", TENANT_PICKER);
 
     /**
      * A generated page's own key: {@code T('$projectName:${tprefix}.<path>', ...)} with a literal path.
@@ -271,7 +285,8 @@ class I18nKeyCoverageIT {
         Map<String, String> sdk = new TreeMap<>();
         for (Class<?> refusals : List.of(org.eclipse.dirigible.sdk.db.FieldRefusals.class,
                 org.eclipse.dirigible.sdk.db.DeleteRefusals.class, org.eclipse.dirigible.sdk.db.GenerateRefusals.class,
-                org.eclipse.dirigible.sdk.db.RecordRefusals.class, org.eclipse.dirigible.sdk.db.EventMessages.class)) {
+                org.eclipse.dirigible.sdk.db.RecordRefusals.class, org.eclipse.dirigible.sdk.db.EventMessages.class,
+                org.eclipse.dirigible.sdk.imports.ImportMessages.class, org.eclipse.dirigible.sdk.export.ExportMessages.class)) {
             for (java.lang.reflect.Field key : refusals.getFields()) {
                 String name = key.getName();
                 if (name.endsWith("_KEY")) {
@@ -496,6 +511,8 @@ class I18nKeyCoverageIT {
                 generatedChrome("en-US"), MANY_KEYS));
         problems.addAll(
                 fallbackDrift("application-core:", List.of(HARMONIA_TEMPLATES), "application-core:", coreCatalog("en-US"), MANY_KEYS));
+        problems.addAll(fallbackDrift("application-core (standalone pages):", STANDALONE_PAGES, "application-core:", coreCatalog("en-US"),
+                MANY_KEYS));
         Map<String, String> monitoring = new TreeMap<>();
         for (Resource resource : resources("classpath*:" + DIRIGIBLE + "monitoring/i18n/en-US/*.json")) {
             monitoring.putAll(flatten(json(resource)));
@@ -576,7 +593,7 @@ class I18nKeyCoverageIT {
                 while (matcher.find()) {
                     fallbacks.computeIfAbsent(matcher.group(1), key -> new TreeMap<>())
                              .computeIfAbsent(unescape(matcher.group(2)), fallback -> new TreeSet<>())
-                             .add(path.substring(path.indexOf(DIRIGIBLE) + DIRIGIBLE.length()));
+                             .add(pagePath(path));
                 }
             }
         }
@@ -968,6 +985,15 @@ class I18nKeyCoverageIT {
         return context;
     }
 
+    /**
+     * Where a source is, for a message: its path under {@code META-INF/dirigible/}, or the file name of
+     * a page served from elsewhere (the tenant picker is a {@code static/} page).
+     */
+    private static String pagePath(String url) {
+        int at = url.indexOf(DIRIGIBLE);
+        return at >= 0 ? url.substring(at + DIRIGIBLE.length()) : url.substring(url.lastIndexOf('/') + 1);
+    }
+
     /** The languages application-core ships a shell catalog for, the default one first. */
     private static List<String> languages() {
         List<String> locales = new ArrayList<>();
@@ -1031,7 +1057,7 @@ class I18nKeyCoverageIT {
                 Matcher matcher = pattern.matcher(read(resource));
                 while (matcher.find()) {
                     used.computeIfAbsent(matcher.group(1), key -> new TreeSet<>())
-                        .add(path.substring(path.indexOf(DIRIGIBLE) + DIRIGIBLE.length()));
+                        .add(pagePath(path));
                 }
             }
         }

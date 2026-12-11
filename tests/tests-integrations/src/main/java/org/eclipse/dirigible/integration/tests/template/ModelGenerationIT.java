@@ -443,16 +443,17 @@ class ModelGenerationIT extends IntegrationTest {
     }
 
     /**
-     * Runs the rendered LIST page's column sort over a relation column and collects what is wrong with
-     * the order (dirigible #7721).
+     * Runs the rendered LIST page's column sort and search box and collects what is wrong with the
+     * requests they send (dirigible #9273).
      *
      * <p>
-     * The cell shows the referenced record's label, so that label is what the column sorts by; the
-     * foreign key behind it orders the rows the way the database happened to number them. The rows
-     * below are keyed so that the two orders disagree in both directions. The page is evaluated over
-     * the shipped {@code basePage.js}, so the ordering is the runtime's own collator.
+     * The list holds one page, so its sort and its search are the server's: a sort asks {@code /search}
+     * for the first page in that column's order ({@code $sort} / {@code $order}), and the search asks
+     * for the rows whose columns hold the typed text ({@code anyOf}) - a relation column by the keys
+     * whose label holds it, as the cell shows it (dirigible #8561), never by a key no cell shows. The
+     * page is evaluated over the shipped {@code basePage.js}, so the request is the runtime's own.
      *
-     * @return the problems found, empty when the column sorts by its label
+     * @return the problems found, empty when the requests are the server-paged ones
      * @throws IOException when the fixture or a template is missing, or rendering fails
      */
     private List<String> listSortProblems() throws IOException {
@@ -468,43 +469,27 @@ class ModelGenerationIT extends IntegrationTest {
             return List.of("[" + CATALOG + "] rendered no ItemListPage.js for its LIST entity: " + rendered.keySet());
         }
         List<String> problems = new ArrayList<>();
-        String categoryRows = "[{ Id: 10, Category: 1 }, { Id: 11, Category: 2 }, { Id: 12, Category: 3 }]";
-        String ascending = sortOrder(page, "Category", categoryRows, "asc");
-        if (!"12,11,10".equals(ascending)) {
-            problems.add("[" + CATALOG + "] sorting the Category column ascending must order the rows by the label the cell shows"
-                    + " (Books, garden, Tools -> 12,11,10), got " + ascending);
-        }
-        String descending = sortOrder(page, "Category", categoryRows, "desc");
-        if (!"10,11,12".equals(descending)) {
+        String ascending = listRequest(page, "page.cycleSort('Category');");
+        if (!"$sort Category asc | $limit 20 $offset 0".equals(ascending)) {
             problems.add(
-                    "[" + CATALOG + "] sorting the Category column descending must reverse the label order (10,11,12), got " + descending);
+                    "[" + CATALOG + "] sorting the Category column must ask the server for the first page in its order, got " + ascending);
         }
-        // A date column a controller serialised as LocalDate arrays (dirigible #8433) compared as the
-        // strings "2025,10,6", so the 6th of a month sorted after the 16th and July after December.
-        String chronological = sortOrder(page, "Released",
-                "[{ Id: 1, Released: [2025,10,16] }, { Id: 2, Released: [2025,10,6] }, { Id: 3, Released: [2025,12,6] },"
-                        + " { Id: 4, Released: [2025,7,16] }]",
-                "asc");
-        if (!"4,2,1,3".equals(chronological)) {
-            problems.add("[" + CATALOG + "] sorting a column of LocalDate arrays ascending must order the rows chronologically"
-                    + " (2025-07-16, 2025-10-06, 2025-10-16, 2025-12-06 -> 4,2,1,3), got " + chronological);
+        String descending = listRequest(page, "page.sortColumn = 'Category'; page.sortDirection = 'asc'; page.cycleSort('Category');");
+        if (!"$sort Category desc | $limit 20 $offset 0".equals(descending)) {
+            problems.add("[" + CATALOG + "] a second click on the Category column must ask for the descending order, got " + descending);
         }
-        // The search box matches what a relation column shows, not the key behind it (dirigible #8561):
-        // the label finds its rows, case-insensitively, and a key no cell shows finds nothing.
-        String searchRows = "[{ Id: 10, Name: 'Hammer', Category: 1 }, { Id: 11, Name: 'Rake', Category: 2 },"
-                + " { Id: 12, Name: 'Atlas', Category: 3 }]";
-        String byLabel = searchMatches(page, searchRows, "GARD");
-        if (!"11".equals(byLabel)) {
-            problems.add("[" + CATALOG + "] searching 'GARD' must find the row whose Category column shows 'garden' (11), got " + byLabel);
+        String byLabel = listRequest(page, "page.searchTerm = 'GARD'; page.onSearchChange();");
+        if (!byLabel.contains("{\"propertyName\":\"Category\",\"operator\":\"IN\",\"value\":[2]}")) {
+            problems.add("[" + CATALOG + "] searching 'GARD' must look for the rows whose Category column shows 'garden' (key 2), got "
+                    + byLabel);
         }
-        String byKey = searchMatches(page, searchRows, "2");
-        if (!byKey.isEmpty()) {
-            problems.add("[" + CATALOG + "] searching '2' must find no row - no cell shows it, it is only Category's key and an"
-                    + " unlisted Id - got " + byKey);
+        String byKey = listRequest(page, "page.searchTerm = '2'; page.onSearchChange();");
+        if (byKey.contains("\"propertyName\":\"Category\"")) {
+            problems.add("[" + CATALOG + "] searching '2' must not look for Category's key - no cell shows it - got " + byKey);
         }
-        String byName = searchMatches(page, searchRows, "atl");
-        if (!"12".equals(byName)) {
-            problems.add("[" + CATALOG + "] searching 'atl' must still find the row whose Name shows 'Atlas' (12), got " + byName);
+        String byName = listRequest(page, "page.searchTerm = 'atl'; page.onSearchChange();");
+        if (!byName.contains("{\"propertyName\":\"Name\",\"operator\":\"CONTAINS\",\"value\":\"atl\"}")) {
+            problems.add("[" + CATALOG + "] searching 'atl' must look for it in the Name column, got " + byName);
         }
         return problems;
     }
@@ -547,46 +532,16 @@ class ModelGenerationIT extends IntegrationTest {
     }
 
     /**
-     * Sorts Item rows by one column on the rendered list page, with the Category relation's labels
-     * loaded.
+     * Runs an action on the rendered list page, with the Category relation's labels loaded, against a
+     * stubbed REST client, and describes the last {@code /search} it posted.
      *
      * @param page the rendered ItemListPage.js
-     * @param column the property sorted by
-     * @param rows the rows, as a JavaScript array literal
-     * @param direction {@code asc} or {@code desc}
-     * @return the rows' ids, comma-joined, in the order the page lists them
+     * @param action the script run against {@code page}
+     * @return {@code $sort <column> <order> | } when sorted, {@code anyOf <json> | } when searched,
+     *         then {@code $limit <n> $offset <n>}
      * @throws IOException when the shipped basePage.js is missing
      */
-    private static String sortOrder(String page, String column, String rows, String direction) throws IOException {
-        return runListPage(page, rows, "page.sortColumn = '" + column + "'; page.sortDirection = '" + direction + "';"
-                + " return page.sortedItems.map(row => row.Id).join(',');");
-    }
-
-    /**
-     * Types a search term into the rendered list page's search box, with the Category relation's labels
-     * loaded.
-     *
-     * @param page the rendered ItemListPage.js
-     * @param rows the rows, as a JavaScript array literal
-     * @param term the search term
-     * @return the ids of the rows the search keeps, comma-joined
-     * @throws IOException when the shipped basePage.js is missing
-     */
-    private static String searchMatches(String page, String rows, String term) throws IOException {
-        return runListPage(page, rows, "page.searchTerm = '" + term + "'; return page.filteredItems.map(row => row.Id).join(',');");
-    }
-
-    /**
-     * Evaluates the rendered list page over the shipped {@code basePage.js}, loads the Category
-     * relation's labels and the rows into it, and runs a script against it.
-     *
-     * @param page the rendered ItemListPage.js
-     * @param rows the rows, as a JavaScript array literal
-     * @param script the body run against {@code page}, returning a string
-     * @return what the script returns
-     * @throws IOException when the shipped basePage.js is missing
-     */
-    private static String runListPage(String page, String rows, String script) throws IOException {
+    private static String listRequest(String page, String action) throws IOException {
         String basePage;
         try (InputStream in = ModelGenerationIT.class.getResourceAsStream(BASE_PAGE)) {
             if (in == null) {
@@ -603,13 +558,27 @@ class ModelGenerationIT extends IntegrationTest {
                     "var pages = {}; var window = this; var localStorage = { getItem: () => null };"
                             + " var document = { addEventListener: (event, callback) => callback() };"
                             + " var Alpine = { data: (name, factory) => { pages[name] = factory; }, store: () => undefined };"
-                            + " window.HarmoniaFormat = { value: (v) => String(v) };");
+                            + " var T = (key, fallback) => fallback; var __search = null;"
+                            + " var __seed = { Category: { 1: 'Tools', 2: 'garden', 3: 'Books' } };"
+                            // A search without $offset is a relation's label search (#8358), answered
+                            // from the seeded labels of the relation whose controller it names.
+                            + " var App = { services: { api: { post: (url, body) => {"
+                            + "   if (/\\/search/.test(url) && body.$offset === undefined) {"
+                            + "     var rel = Object.entries(page.relations || {}).find(e => url.indexOf(e[1].url) === 0);"
+                            + "     if (!rel) return Promise.resolve([]);"
+                            + "     var map = __seed[rel[0]] || {}; var c = body.conditions[body.conditions.length - 1];"
+                            + "     var t = String(c.value).replace(/%/g, '').toLowerCase();"
+                            + "     return Promise.resolve(Object.keys(map).filter(k => String(map[k]).toLowerCase().includes(t))"
+                            + "       .map(k => ({ [rel[1].key]: Number(k), [rel[1].text]: map[k] })));" + "   }"
+                            + "   if (/\\/search/.test(url)) { __search = body; return Promise.resolve([]); }"
+                            + "   return Promise.resolve({ count: 0 }); } } } };");
             context.eval("js", basePage);
             context.eval("js", page);
+            context.eval("js", "var page = pages['ItemListPage'](); page.lookups = JSON.parse(JSON.stringify(__seed)); " + action);
             return context.eval("js",
-                    "(() => { const page = pages['ItemListPage']();"
-                            + " page.lookups = { Category: { 1: 'Tools', 2: 'garden', 3: 'Books' } };" + " page.items = " + rows + ";"
-                            + script + " })()")
+                    "!__search ? 'no request' : (__search.$sort ? '$sort ' + __search.$sort + ' ' + __search.$order + ' | ' : '')"
+                            + " + (__search.anyOf ? 'anyOf ' + JSON.stringify(__search.anyOf) + ' | ' : '')"
+                            + " + '$limit ' + __search.$limit + ' $offset ' + __search.$offset")
                           .asString();
         }
     }

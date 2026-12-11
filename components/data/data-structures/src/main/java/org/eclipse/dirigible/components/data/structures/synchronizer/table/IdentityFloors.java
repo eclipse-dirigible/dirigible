@@ -1,0 +1,134 @@
+/*
+ * Copyright (c) 2010-2026 Eclipse Dirigible contributors
+ *
+ * All rights reserved. This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v2.0 which accompanies this distribution, and is available at
+ * http://www.eclipse.org/legal/epl-v20.html
+ *
+ * SPDX-FileCopyrightText: Eclipse Dirigible contributors SPDX-License-Identifier: EPL-2.0
+ */
+package org.eclipse.dirigible.components.data.structures.synchronizer.table;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+
+import org.eclipse.dirigible.components.data.structures.domain.Table;
+import org.eclipse.dirigible.components.data.structures.domain.TableColumn;
+import org.eclipse.dirigible.components.database.DatabaseSystemDeterminer;
+import org.eclipse.dirigible.components.database.DatabaseSystem;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * The floor of an identity column's generated values (dirigible #9275). The floor is the identity's
+ * START value in the database itself: a create emits it ({@code START WITH}), an alter brings a
+ * live table's identity to the start its definition declares, and a seed import - which writes keys
+ * of its own and then restarts the counter past them - reads it back and never restarts the counter
+ * below it. Keeping the floor in the database makes it the one source every writer reads, whichever
+ * module imported the rows.
+ *
+ * <p>
+ * H2 and PostgreSQL carry a start value. MSSQL tables get no identity at all (see
+ * {@link TableCreateProcessor}), so there is no floor to keep; any other database refuses a
+ * declared floor rather than create a counter that starts somewhere else.
+ */
+public final class IdentityFloors {
+
+    private static final Logger logger = LoggerFactory.getLogger(IdentityFloors.class);
+
+    private static final String START_SQL =
+            "SELECT IDENTITY_START FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?";
+
+    private IdentityFloors() {}
+
+    /**
+     * The start value of a live identity column - the floor its generated values never go below.
+     *
+     * @param connection the connection
+     * @param schema the table's schema, or null for the connection's current one
+     * @param table the table name as the database stores it
+     * @param column the column name as the database stores it
+     * @return the start value, or null when the column is not an identity or the database keeps no
+     *         start value the platform reads
+     * @throws SQLException when the catalog cannot be read
+     */
+    public static Long liveStart(Connection connection, String schema, String table, String column) throws SQLException {
+        DatabaseSystem databaseSystem = DatabaseSystemDeterminer.determine(connection);
+        if (!databaseSystem.isH2() && !databaseSystem.isPostgreSQL()) {
+            return null;
+        }
+        try (PreparedStatement statement = connection.prepareStatement(START_SQL)) {
+            statement.setString(1, schema != null ? schema : connection.getSchema());
+            statement.setString(2, table);
+            statement.setString(3, column);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                if (!resultSet.next()) {
+                    return null;
+                }
+                // PostgreSQL reports it as character data, H2 as a number
+                String start = resultSet.getString(1);
+                return start == null || start.isBlank() ? null : Long.valueOf(start.trim());
+            }
+        }
+    }
+
+    /**
+     * Brings the identity of a live table to the floor its definition declares - a floor added to a
+     * table that already exists. The start value is changed, and the counter restarted at
+     * {@code max(MAX(column) + 1, floor)}, so the next generated value is at or above the floor without
+     * meeting a row already there. A column whose start already is the floor is left alone.
+     *
+     * @param connection the connection
+     * @param quotedTableName the table name, quoted
+     * @param tableModel the definition
+     * @throws SQLException when the database refuses the change, or keeps no start value for a column
+     *         that declares a floor
+     */
+    static void reconcile(Connection connection, String quotedTableName, Table tableModel) throws SQLException {
+        DatabaseSystem databaseSystem = null;
+        for (TableColumn column : tableModel.getColumns()) {
+            Long floor = column.getIdentityStart();
+            if (floor == null || !column.isAutoincrement()) {
+                continue;
+            }
+            if (databaseSystem == null) {
+                databaseSystem = DatabaseSystemDeterminer.determine(connection);
+            }
+            if (databaseSystem.isMSSQL()) {
+                return;
+            }
+            Long live = liveStart(connection, null, tableModel.getName(), column.getName());
+            if (live == null) {
+                throw new SQLException("Column [" + column.getName() + "] of table " + quotedTableName + " declares identityStart [" + floor
+                        + "] but the database keeps no identity start for it on " + databaseSystem);
+            }
+            if (live.equals(floor)) {
+                continue;
+            }
+            String quotedColumn = "\"" + column.getName() + "\"";
+            String setStart = databaseSystem.isH2() ? " SET GENERATED BY DEFAULT START WITH " : " SET START WITH ";
+            execute(connection, "ALTER TABLE " + quotedTableName + " ALTER COLUMN " + quotedColumn + setStart + floor);
+            long next = Math.max(nextAfterRows(connection, quotedTableName, quotedColumn), floor);
+            execute(connection, "ALTER TABLE " + quotedTableName + " ALTER COLUMN " + quotedColumn + " RESTART WITH " + next);
+            logger.info("Identity [{}] of table {} starts at [{}] (was [{}]); its counter is at [{}]", column.getName(), quotedTableName,
+                    floor, live, next);
+        }
+    }
+
+    private static long nextAfterRows(Connection connection, String quotedTableName, String quotedColumn) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("SELECT MAX(" + quotedColumn + ") FROM " + quotedTableName);
+                ResultSet resultSet = statement.executeQuery()) {
+            resultSet.next();
+            long max = resultSet.getLong(1);
+            return resultSet.wasNull() ? 1L : max + 1L;
+        }
+    }
+
+    private static void execute(Connection connection, String sql) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.execute();
+        }
+    }
+}

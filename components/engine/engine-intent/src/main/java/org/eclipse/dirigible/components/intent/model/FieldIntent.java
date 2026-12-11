@@ -57,6 +57,14 @@ public class FieldIntent {
     private boolean primaryKey;
     private boolean generated;
     /**
+     * The floor of a generated primary key ({@code generated: { from: 1000000000000 }}, dirigible
+     * #9275): the first value the database generates, and the value a seed import never moves the
+     * counter below, so keys a seed takes from a lower range never meet a key a user's create gets.
+     * Null when the key is generated from the database's default start. Transient: the parser lifts it
+     * off the raw {@code generated} mapping, so it is never a key an author spells on its own.
+     */
+    private transient Long generatedFrom;
+    /**
      * {@code unique: true} or {@code unique: { ignoreCase: true }} (dirigible #8095), null when the
      * field is not a key. See {@link FieldUniqueIntent}.
      */
@@ -407,6 +415,14 @@ public class FieldIntent {
 
     public void setGenerated(boolean generated) {
         this.generated = generated;
+    }
+
+    public Long getGeneratedFrom() {
+        return generatedFrom;
+    }
+
+    public void setGeneratedFrom(Long generatedFrom) {
+        this.generatedFrom = generatedFrom;
     }
 
     public boolean isUnique() {

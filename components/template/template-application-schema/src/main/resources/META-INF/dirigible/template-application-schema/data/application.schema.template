@@ -1,4 +1,15 @@
 #set ($foreignKeysCount = 0)
+## The type of the column a sibling table (<TABLE>_HISTORY, <TABLE>_LANG) points back at the base row
+## with: the base key's own type when it is BIGINT, so a long key past the INTEGER range has its
+## history and its translations (#9280), INTEGER otherwise, as it always was.
+#macro(rowKeyType $keyedModel)
+#set ($rowKeyType = "INTEGER")
+#foreach ($keyProperty in $keyedModel.properties)
+#if($keyProperty.dataPrimaryKey && $keyProperty.dataType == "BIGINT")
+#set ($rowKeyType = "BIGINT")
+#end
+#end
+#end
 #foreach ($model in $models)
 #if($model.type != "REPORT" && $model.type != "FILTER" && $model.type != "PROJECTION")
 #foreach ($property in $model.properties)
@@ -18,6 +29,7 @@
 ## before the base tables so each entry is always comma-terminated (at least the base table follows).
 #foreach ($model in $models)
 #if($model.history == "true" && $model.type != "REPORT" && $model.type != "FILTER" && $model.type != "PROJECTION")
+#rowKeyType($model)
             {
                 "name": "${tablePrefix}${model.dataName}_HISTORY",
                 "type": "TABLE",
@@ -29,7 +41,7 @@
                         "name": "GUID"
                     },
                     {
-                        "type": "INTEGER",
+                        "type": "${rowKeyType}",
                         "name": "Id"
                     },
                     {
@@ -237,6 +249,7 @@
 ## is always comma-terminated (at least the base table itself follows).
 #foreach ($model in $models)
 #if($model.multilingual == "true" && $model.type != "REPORT" && $model.type != "FILTER" && $model.type != "PROJECTION")
+#rowKeyType($model)
             {
                 "name": "${tablePrefix}${model.dataName}_LANG",
                 "type": "TABLE",
@@ -248,7 +261,7 @@
                         "name": "GUID"
                     },
                     {
-                        "type": "INTEGER",
+                        "type": "${rowKeyType}",
                         "name": "Id"
                     },
 #foreach ($property in $model.properties)
@@ -315,6 +328,11 @@
 #end
 #if($property.dataAutoIncrement)
                         "identity": true,
+## The floor of the generated keys (#9275): the identity starts there, and a seed import never
+## moves it lower.
+#if($property.dataIdentityStart)
+                        "identityStart": ${property.dataIdentityStart},
+#end
 #end
 #if($property.dataPrecision)
                         "precision": "${property.dataPrecision}",

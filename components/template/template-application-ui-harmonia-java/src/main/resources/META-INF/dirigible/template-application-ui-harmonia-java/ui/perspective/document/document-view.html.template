@@ -1053,7 +1053,7 @@
                   <div x-h-select :data-clearable="col.required ? null : 'true'">
                     <input x-h-select-input x-model="draft[col.name]" :aria-invalid="draftFieldError === col.name" :placeholder="T('$projectName:${tprefix}.messages.inputSelectAny', 'Select...')" />
                     <div x-h-select-content>
-                      <div x-h-select-search :aria-label="T('$projectName:${tprefix}.defaults.search', 'Search')" data-filter="contains"></div>
+                      <div x-h-select-search :aria-label="T('$projectName:${tprefix}.defaults.search', 'Search')" data-filter="contains" @input.debounce.300ms="searchItemOptions(col, $event.target.value)"></div>
                       <div x-h-select-list>
                         <!-- dialogOptionsFor: the Depends-On-filtered set when active, else the full set. -->
                         <template x-for="opt in dialogOptionsFor(col.name)" :key="opt.value">
@@ -1076,7 +1076,7 @@
                 <div x-h-select>
                   <input x-h-select-input x-model="draft[col.name]" :aria-invalid="draftFieldError === col.name" :placeholder="T('$projectName:${tprefix}.messages.inputSelectAny', 'Select...')" />
                   <div x-h-select-content>
-                    <div x-h-select-search :aria-label="T('$projectName:${tprefix}.defaults.search', 'Search')" data-filter="contains"></div>
+                    <div x-h-select-search :aria-label="T('$projectName:${tprefix}.defaults.search', 'Search')" data-filter="contains" @input.debounce.300ms="searchItemOptions(col, $event.target.value)"></div>
                     <div x-h-select-list>
                       <template x-for="opt in dialogOptionsFor(col.name)" :key="opt.value">
                         <div x-h-select-option="opt.text" :data-value="String(opt.value)"></div>

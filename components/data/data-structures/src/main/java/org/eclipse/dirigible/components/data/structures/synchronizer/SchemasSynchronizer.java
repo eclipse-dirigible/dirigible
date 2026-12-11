@@ -507,6 +507,9 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
             identityElement = column.get("autoincrement");
         }
         columnModel.setAutoincrement(identityElement != null && !identityElement.isJsonNull() && identityElement.getAsBoolean());
+        JsonElement identityStartElement = column.get("identityStart");
+        columnModel.setIdentityStart(
+                identityStartElement == null || identityStartElement.isJsonNull() ? null : identityStartElement.getAsLong());
 
         String defaultValue = getJsonElementValue(column, "defaultValue", null);
         columnModel.setDefaultValue(defaultValue);

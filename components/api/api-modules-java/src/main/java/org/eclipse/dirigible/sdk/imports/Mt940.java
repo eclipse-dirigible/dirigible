@@ -101,7 +101,7 @@ public final class Mt940 {
             }
         }
         if (records.isEmpty()) {
-            throw new IllegalArgumentException("the file holds no MT940 statement line (:61:)");
+            throw ImportMessages.noMt940Line();
         }
         return records;
     }
@@ -117,7 +117,7 @@ public final class Mt940 {
         }
         Matcher matcher = STATEMENT_LINE.matcher(first.strip());
         if (!matcher.matches()) {
-            throw new IllegalArgumentException("statement line " + number + " is not a valid :61: field [" + first.strip() + "]");
+            throw ImportMessages.mt940LineInvalid(number, first.strip());
         }
         LocalDate valueDate = date(matcher.group(1), number);
         record.put("valueDate", valueDate.toString());
@@ -163,7 +163,8 @@ public final class Mt940 {
             return LocalDate.of(year < 80 ? 2000 + year : 1900 + year, Integer.parseInt(yymmdd.substring(2, 4)),
                     Integer.parseInt(yymmdd.substring(4, 6)));
         } catch (DateTimeException e) {
-            throw new IllegalArgumentException("statement line " + number + " has an invalid value date [" + yymmdd + "]", e);
+            throw ImportMessages.mt940ValueDate(number, yymmdd)
+                                .causedBy(e);
         }
     }
 
@@ -182,7 +183,8 @@ public final class Mt940 {
         try {
             return LocalDate.of(year, month, Integer.parseInt(mmdd.substring(2, 4)));
         } catch (DateTimeException e) {
-            throw new IllegalArgumentException("statement line " + number + " has an invalid entry date [" + mmdd + "]", e);
+            throw ImportMessages.mt940EntryDate(number, mmdd)
+                                .causedBy(e);
         }
     }
 

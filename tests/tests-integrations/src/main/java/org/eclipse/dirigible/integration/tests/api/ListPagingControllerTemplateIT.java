@@ -66,8 +66,7 @@ class ListPagingControllerTemplateIT {
         assertTrue(rendered.contains("repository.countWhere(filterWhere(filter, params), params)"),
                 "the filtered count must be a count query: " + rendered);
         assertFalse(rendered.contains("runFilter(filter).size()"), "the filtered count must not load every match: " + rendered);
-        assertTrue(rendered.contains("String orderBy = \"e.Id\";"),
-                "without a declared order the search pages by primary key: " + rendered);
+        assertTrue(rendered.contains("orderBy = \"e.Id\";"), "without a declared order the search pages by primary key: " + rendered);
     }
 
     private String render(String templateName) throws Exception {

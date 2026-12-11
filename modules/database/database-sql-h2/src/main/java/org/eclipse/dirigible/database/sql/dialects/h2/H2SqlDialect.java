@@ -163,4 +163,15 @@ public class H2SqlDialect extends
         }
     }
 
+    /**
+     * H2's autoincrement with its first value: {@code AUTO_INCREMENT(n)}.
+     *
+     * @param startWith the first value the column generates
+     * @return the autoincrement argument
+     */
+    @Override
+    public String getAutoincrementArgument(long startWith) {
+        return getAutoincrementArgument() + "(" + startWith + ")";
+    }
+
 }

@@ -35,7 +35,7 @@ class ImportSupportTest {
                 fields:
                   - { name: id,          type: integer, primaryKey: true, generated: true }
                   - { name: statementId, type: string,  required: true }
-                  - { name: lineNumber,  type: integer, required: true }
+                  - { name: lineNumber,  type: integer, required: true, label: Line No. }
                   - { name: bookedOn,    type: date }
                   - { name: amount,      type: decimal, precision: 18, scale: 2 }
                   - { name: details,     type: string,  length: 500 }
@@ -94,8 +94,12 @@ class ImportSupportTest {
                 field("BookedOn", "record.get(\"Дата\")", "date"), field("Amount", "record.get(\"Сума\")", "decimal"),
                 field("Details", "record.get(\"Основание\")", "text")), csv.get("mapFields"));
         assertEquals(Boolean.TRUE, csv.get("hasDuplicateKey"));
+        // A refused duplicate names the key's fields by their labels - the authored one, else the
+        // humanized name - and the catalog key each is translated under (#9239).
         assertEquals(
-                List.of(Map.of("property", "StatementId", "label", "statementId"), Map.of("property", "LineNumber", "label", "lineNumber")),
+                List.of(Map.of("property", "StatementId", "label", "Statement Id", "labelKey",
+                        "proj:bank-model.t.STATEMENT_LINE_STATEMENT_ID"),
+                        Map.of("property", "LineNumber", "label", "Line No.", "labelKey", "proj:bank-model.t.STATEMENT_LINE_LINE_NUMBER")),
                 csv.get("duplicateKey"));
     }
 

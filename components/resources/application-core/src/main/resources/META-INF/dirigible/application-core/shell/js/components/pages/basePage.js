@@ -732,6 +732,208 @@ function basePage() {
       return window.HarmoniaFormat.number(value, pattern);
     },
 
+    // Relation pickers over a large table (#8343). A picker lists a bounded first page of its target,
+    // and a target holding more than that is searched on the server as the user types, so opening a
+    // record never waits on, transfers or renders the whole referenced table (1,393 customers held a
+    // sales invoice's page for 20 s). Per field: where its rows come from and whether that first page
+    // was all of them.
+    pickers: {},
+    pickerPageSize: 100,
+
+    /**
+     * The first page of a picker's target rows matching `conditions`, remembered for searchPicker. A
+     * page that comes back larger than asked for is from a controller that ignores `$limit` - it is
+     * the whole set, which needs no search either.
+     */
+    async pickerRows(field, url, { conditions = [], text, ordered, merge } = {}) {
+      const limit = this.pickerPageSize;
+      const rows = await App.services.api.post(url + '/search', { conditions, $limit: limit + 1 }, { baseUrl: '' });
+      const list = Array.isArray(rows) ? rows : [];
+      const complete = list.length !== limit + 1;
+      this.pickers[field] = { url, conditions, text, ordered, merge, complete, sequence: 0 };
+      return complete ? list : list.slice(0, limit);
+    },
+
+    /**
+     * Bound to the picker's search box: a picker whose first page was not all of its target asks the
+     * server for the rows whose label contains the typed text, and adds them to the options, where the
+     * select's own `contains` filter shows them beside the matches already listed. The page maps rows
+     * to options with its `optionsFrom<Field>`, the same way as the first page - or, for a picker whose
+     * options live elsewhere (a line dialog's column, the `my` / `partner` pages' option map, a list's
+     * Filter menu, #8358), hands them to the `merge(rows)` its pickerRows named.
+     */
+    async searchPicker(field, term) {
+      const picker = this.pickers[field];
+      const typed = String(term || '').trim();
+      if (!picker || picker.complete || !picker.text || !typed) return;
+      const sequence = ++picker.sequence;
+      let rows;
+      try {
+        rows = await this.pickerMatches(picker, typed);
+      } catch (e) {
+        console.error('[basePage] picker search failed for ' + field, e);
+        return;
+      }
+      // A newer keystroke, or a reload of the list, has superseded this answer.
+      if (sequence !== picker.sequence || this.pickers[field] !== picker) return;
+      if (picker.merge) {
+        picker.merge(rows);
+        return;
+      }
+      const options = this['options' + field] || [];
+      const listed = new Set(options.map(o => String(o.value)));
+      const found = this['optionsFrom' + field](rows).filter(o => !listed.has(String(o.value)));
+      if (found.length) this['options' + field] = this.sortOptions(options.concat(found), picker.ordered);
+    },
+
+    // CONTAINS is case-insensitive; a controller generated before it existed refuses it with a 400,
+    // and is asked again with a plain LIKE.
+    pickerMatches(picker, typed) {
+      return this.labelMatches(picker.url, picker.text, typed, picker.conditions);
+    },
+
+    /**
+     * The first page of a target's rows whose label (`text`) contains `typed`, under `conditions`:
+     * what a picker's search and a list's search over a relation column ask for. CONTAINS is
+     * case-insensitive; a controller generated before it existed refuses it with a 400, and is asked
+     * again with a plain LIKE.
+     */
+    async labelMatches(url, text, typed, conditions = []) {
+      const body = (condition) => ({ conditions: conditions.concat([condition]), $limit: this.pickerPageSize });
+      try {
+        return await App.services.api.post(url + '/search', body({ propertyName: text, operator: 'CONTAINS', value: typed }), { baseUrl: '' });
+      } catch (e) {
+        if (!e || e.httpStatus !== 400) throw e;
+        return App.services.api.post(url + '/search', body({ propertyName: text, operator: 'LIKE', value: '%' + typed + '%' }), { baseUrl: '' });
+      }
+    },
+
+    /**
+     * The rows of a relation's target holding `keys` (#8358): what a list cell, a detail row, a
+     * calendar title or a picker's held value shows is read for the keys on screen, never by loading
+     * the target table. One `/search` with IN per 500 keys, all in flight together.
+     */
+    async rowsByKeys(url, key, keys) {
+      const wanted = [...new Set((keys || []).filter(k => k !== null && k !== undefined && k !== '').map(String))];
+      const chunks = [];
+      for (let i = 0; i < wanted.length; i += 500) chunks.push(wanted.slice(i, i + 500));
+      const pages = await Promise.all(chunks.map(chunk => App.services.api.post(url + '/search', {
+        conditions: [{ propertyName: key, operator: 'IN', value: chunk.map(k => (isNaN(Number(k)) ? k : Number(k))) }],
+      }, { baseUrl: '' })));
+      return pages.flatMap(rows => (Array.isArray(rows) ? rows : []));
+    },
+
+    /**
+     * A line or child dialog's options for one relation column (#8358): the rows of its target that
+     * the shown `lines` hold - so the table resolves its labels and an edited line lists its value -
+     * and, under a picker `field`, the first page of the target (its search reaches beyond it). Never
+     * the target table. `toOptions(rows)` maps rows the column's way; `get()` / `set(options)` read and
+     * store the list, which keeps what it already holds and is only ever extended.
+     */
+    async lineOptions({ field, col, lines, conditions = [], toOptions, get, set }) {
+      const lookup = col.lookup;
+      const merge = (rows) => {
+        const current = get() || [];
+        const seen = new Set(current.map(o => String(o.value)));
+        const added = toOptions(rows || []).filter(o => !seen.has(String(o.value)));
+        if (added.length || !get()) set(this.sortOptions(current.concat(added), col.ordered));
+      };
+      const held = new Set((get() || []).map(o => String(o.value)));
+      const missing = this.keysOf(lines, col.name, col.widget === 'MULTISELECT').filter(k => !held.has(String(k)));
+      const [shown, first] = await Promise.all([
+        missing.length ? this.rowsByKeys(lookup.url, lookup.key, missing) : [],
+        field && !this.pickers[field] ? this.pickerRows(field, lookup.url, { conditions, text: lookup.text, ordered: col.ordered, merge }) : [],
+      ]);
+      merge(shown.concat(first));
+    },
+
+    /** The keys a column holds on `rows` - each key of a subset column's list ("1,3") on its own. */
+    keysOf(rows, name, multi) {
+      const keys = [];
+      for (const row of rows || []) {
+        const v = row ? row[name] : null;
+        if (v === null || v === undefined || v === '') continue;
+        if (multi) String(v).split(',').forEach(k => { if (k.trim() !== '') keys.push(k.trim()); });
+        else keys.push(v);
+      }
+      return keys;
+    },
+
+    /**
+     * One page of a generated list and the count it is a page of (#9273). A list never reads its
+     * whole table: it asks its controller's `/search` for the rows of `page` under `filter` (its
+     * `conditions` and `anyOf`), in the order of the `sort` column when one is chosen, and `/count`
+     * for every row the same filter leaves - the two requests run together. `query` is the
+     * controller's own query string (`?mine=true`), kept on both.
+     */
+    async readListPage(url, filter, { page, pageSize, sort, order, query = '' }) {
+      const body = { ...filter, $limit: pageSize, $offset: (Math.max(1, page) - 1) * pageSize };
+      if (sort) {
+        body.$sort = sort;
+        body.$order = order === 'desc' ? 'desc' : 'asc';
+      }
+      const [rows, counted] = await Promise.all([
+        App.services.api.post(url + '/search' + query, body),
+        App.services.api.post(url + '/count' + query, filter),
+      ]);
+      return { rows: Array.isArray(rows) ? rows : [], total: Number(counted && counted.count) || 0 };
+    },
+
+    /**
+     * Every row of a generated list under `filter`, in the order of its `sort` column - what Export
+     * and Print of "All records" hand on, read when they are asked for (#9273), never when the list
+     * opens.
+     */
+    async readListRows(url, filter, { sort, order, query = '' } = {}) {
+      const body = { ...filter };
+      if (sort) {
+        body.$sort = sort;
+        body.$order = order === 'desc' ? 'desc' : 'asc';
+      }
+      const rows = await App.services.api.post(url + '/search' + query, body);
+      return Array.isArray(rows) ? rows : [];
+    },
+
+    /**
+     * One page of a personal (`my` / `partner`) list and the count it is a page of (#9273): those
+     * controllers scope their rows to the caller and offer no search, so the page is the GET's
+     * `$limit` / `$offset` and the count their GET `/count`.
+     */
+    async readOwnListPage(url, { page, pageSize }) {
+      const offset = (Math.max(1, page) - 1) * pageSize;
+      const [rows, counted] = await Promise.all([
+        App.services.api.get(url + '?$limit=' + pageSize + '&$offset=' + offset),
+        App.services.api.get(url + '/count'),
+      ]);
+      return { rows: Array.isArray(rows) ? rows : [], total: Number(counted && counted.count) || 0 };
+    },
+
+    /**
+     * The search box of a server-paged list as `anyOf` conditions (#9273): the typed text in any
+     * column the list shows. A text column matches it as a case-insensitive CONTAINS, a number column
+     * equals a typed whole number, and a relation column holds one of the keys whose label
+     * `labelKeys(column, text)` finds. Answers null when no column can hold the text, so the list
+     * shows no rows without asking. `columns` carry the list's type flags: `fk` / `multi` / `list` /
+     * `number` / `date` / `bool`, a text column none of them.
+     */
+    async searchConditions(term, columns, labelKeys) {
+      const text = String(term || '').trim();
+      if (!text) return [];
+      const anyOf = [];
+      for (const col of columns) {
+        if (col.multi || col.list || col.date || col.bool) continue;
+        if (col.fk) {
+          const keys = await labelKeys(col, text);
+          if (keys.length) anyOf.push({ propertyName: col.name, operator: 'IN', value: keys });
+        } else if (col.number) {
+          if (/^-?\d+$/.test(text)) anyOf.push({ propertyName: col.name, operator: 'EQ', value: text });
+        } else {
+          anyOf.push({ propertyName: col.name, operator: 'CONTAINS', value: text });
+        }
+      }
+      return anyOf.length ? anyOf : null;
+    },
+
     /**
      * Translate a column header: columns carry an optional i18next key (tkey) next to the
      * design-time label, exactly like the table headers render them.

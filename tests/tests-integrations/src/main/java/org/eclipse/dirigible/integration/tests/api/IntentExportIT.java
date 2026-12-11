@@ -11,6 +11,7 @@ package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -278,9 +279,10 @@ class IntentExportIT extends IntegrationTest {
         restAssuredExecutor.execute(() -> given().when()
                                                  .get(EXPORTS + "/SupplierDeclarationExport/download?vat=BG222")
                                                  .then()
-                                                 .statusCode(422)
-                                                 .body(containsString("record 1 [line]"))
-                                                 .body(containsString("[Beta] would be written as []")),
+                                                 .statusCode(409)
+                                                 .body("messageKey", equalTo("application-core:generated.checks.exportFailed"))
+                                                 .body("message", containsString("Record 1 [line]"))
+                                                 .body("message", containsString("[Beta] would be written as []")),
                 90);
         List<Map<String, Object>> declarationRuns = ledgerRuns();
         Map<String, Object> refusedDeclaration = declarationRuns.get(declarationRuns.size() - 1);
@@ -290,6 +292,26 @@ class IntentExportIT extends IntegrationTest {
         // A required parameter left out is refused before anything runs, and records nothing.
         int recorded = ledgerRuns().size();
         download(EXPORTS + "/VatPurchaseLedgerExport/download", 400);
+        // Both parameter refusals are catalog sentences in the reader's language, carrying their key
+        // (#9239).
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", "bg")
+                                                 .when()
+                                                 .get(EXPORTS + "/VatPurchaseLedgerExport/download")
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("messageKey", equalTo("application-core:generated.checks.exportParameterRequired"))
+                                                 .body("messageParams.parameter", equalTo("fromDate"))
+                                                 .body("message", equalTo("Параметърът [fromDate] е задължителен.")),
+                90);
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", "bg")
+                                                 .when()
+                                                 .get(EXPORTS + "/VatPurchaseLedgerExport/download?fromDate=abc")
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("messageKey", equalTo("application-core:generated.checks.exportParameterInvalid"))
+                                                 .body("message",
+                                                         equalTo("Стойността [abc] на параметъра [fromDate] не може да бъде прочетена.")),
+                90);
         assertEquals(recorded, ledgerRuns().size(), "a refused parameter must not record a run");
 
         // A value wider than its positional field fails the run, which is recorded with the reason.
@@ -298,7 +320,7 @@ class IntentExportIT extends IntegrationTest {
         restAssuredExecutor.execute(() -> given().when()
                                                  .get(EXPORTS + "/VatPurchaseLedgerExport/download?fromDate=2026-04-01")
                                                  .then()
-                                                 .statusCode(422)
+                                                 .statusCode(409)
                                                  .body(containsString("wider than its 6")),
                 90);
         List<Map<String, Object>> runs = ledgerRuns();
@@ -308,6 +330,25 @@ class IntentExportIT extends IntegrationTest {
                          .contains("[INVOICE-LONG] is 12 characters, wider than its 6"),
                 String.valueOf(failed.get("ErrorMessage")));
         assertNull(failed.get("StoragePath"), "a failed run stores no file");
+        // The whole sentence - the run's, the record's and the field's - reads in the reader's language
+        // (#9276),
+        // and the run records the reason as its caller read it.
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", "bg")
+                                                 .when()
+                                                 .get(EXPORTS + "/VatPurchaseLedgerExport/download?fromDate=2026-04-01")
+                                                 .then()
+                                                 .statusCode(409)
+                                                 .body("messageKey", equalTo("application-core:generated.checks.exportFailed"))
+                                                 .body("message",
+                                                         equalTo("Експортът не можа да бъде записан: Запис 2 [line]: Поле [number]:"
+                                                                 + " [INVOICE-LONG] е 12 знака, по-широко от неговите 6.")),
+                90);
+        List<Map<String, Object>> bgRuns = ledgerRuns();
+        assertTrue(String.valueOf(bgRuns.get(bgRuns.size() - 1)
+                                        .get("ErrorMessage"))
+                         .contains("[INVOICE-LONG] е 12 знака"),
+                String.valueOf(bgRuns.get(bgRuns.size() - 1)
+                                     .get("ErrorMessage")));
 
         // A report parameter is read as its type before the report runs: a value that is not one, or an
         // integer beyond its type, is a 400 naming the parameter and the type - on the report and on the
