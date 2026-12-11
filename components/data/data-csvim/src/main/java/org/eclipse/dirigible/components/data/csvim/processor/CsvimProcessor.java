@@ -851,14 +851,7 @@ public class CsvimProcessor {
                                   .where(pkNameForCSVRecord + " = ?")
                                   .build();
         try (PreparedStatement pstmt = connection.prepareCall(sql)) {
-            ResultSet rs;
-            try {
-                pstmt.setString(1, pkValueForCSVRecord);
-                rs = pstmt.executeQuery();
-            } catch (Throwable e) {
-                pstmt.setInt(1, Integer.parseInt(pkValueForCSVRecord));
-                rs = pstmt.executeQuery();
-            }
+            ResultSet rs = queryByKey(pstmt, pkValueForCSVRecord);
             if (rs.next()) {
                 try {
                     exists = "1".equals(rs.getString(1));
@@ -868,6 +861,27 @@ public class CsvimProcessor {
             }
         }
         return exists;
+    }
+
+    /**
+     * Runs a lookup by key: bound as text, or - where the database refuses text for a numeric key
+     * column, as PostgreSQL does - as a {@code long}, so a key beyond the {@code int} range is found as
+     * well (#9303).
+     *
+     * @param statement the lookup, its key the first parameter
+     * @param key the key, as the CSV holds it
+     * @return the rows found
+     * @throws SQLException the SQL exception
+     */
+    static ResultSet queryByKey(PreparedStatement statement, String key) throws SQLException {
+        try {
+            statement.setString(1, key);
+            return statement.executeQuery();
+        } catch (SQLException ex) {
+            logger.debug("Lookup by the text key [{}] refused, retrying it as a number", key, ex);
+            statement.setLong(1, Long.parseLong(key));
+            return statement.executeQuery();
+        }
     }
 
     /**
