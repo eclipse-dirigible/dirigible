@@ -84,7 +84,7 @@ class BpmInboxEndpointQueryCountTest {
         for (int i = 0; i < 300; i++) {
             found.add(task("t" + i, "instance-" + i));
         }
-        when(bpmService.findTasksWithProcessVariables(PrincipalType.CANDIDATE_GROUPS)).thenReturn(found);
+        when(bpmService.findTasksWithProcessVariables(PrincipalType.CANDIDATE_GROUPS, 0, BpmInboxEndpoint.MAX_PAGE_SIZE)).thenReturn(found);
 
         List<TaskDTO> tasks = endpoint.getTasks("groups")
                                       .getBody();
@@ -101,7 +101,7 @@ class BpmInboxEndpointQueryCountTest {
     @Test
     void aListedTasksIdentityLinksCostNoReadOfTheirOwn() {
         List<Task> found = List.of(task("t1", "instance-1"), task("t2", "instance-2"));
-        when(bpmService.findTasksWithProcessVariables(PrincipalType.ASSIGNEE)).thenReturn(found);
+        when(bpmService.findTasksWithProcessVariables(PrincipalType.ASSIGNEE, 0, BpmInboxEndpoint.MAX_PAGE_SIZE)).thenReturn(found);
 
         endpoint.getTasks("assignee");
 
@@ -138,6 +138,39 @@ class BpmInboxEndpointQueryCountTest {
         assertEquals("2940", response.getHeaders()
                                      .getFirst(BpmInboxEndpoint.TOTAL_COUNT_HEADER));
         verify(bpmService, never()).findTasksWithProcessVariables(PrincipalType.CANDIDATE_GROUPS);
+    }
+
+    /**
+     * A listing without a limit is the largest page, never every task (issue #8799): an absent limit
+     * used to load the whole inbox with every task's variables and identity links in one query, and at
+     * ~19 000 open tasks that one request exhausted the heap. The total still travels in the header, so
+     * the caller can page for the rest.
+     */
+    @Test
+    void aListingWithoutALimitIsCappedAtTheLargestPageAndCountsTheRest() {
+        List<Task> page = List.of(task("t1", "instance-1"));
+        when(bpmService.findTasksWithProcessVariables(PrincipalType.CANDIDATE_GROUPS, 0, BpmInboxEndpoint.MAX_PAGE_SIZE)).thenReturn(page);
+        when(bpmService.countTasks(PrincipalType.CANDIDATE_GROUPS)).thenReturn(19_007L);
+
+        ResponseEntity<List<TaskDTO>> response = endpoint.getTasks("groups", null, null);
+
+        assertEquals(1, response.getBody()
+                                .size());
+        assertEquals("19007", response.getHeaders()
+                                      .getFirst(BpmInboxEndpoint.TOTAL_COUNT_HEADER));
+        verify(bpmService, never()).findTasksWithProcessVariables(any(PrincipalType.class));
+    }
+
+    /** Without a limit, an offset still pages on through the rest. */
+    @Test
+    void anOffsetWithoutALimitPagesOnByTheLargestPage() {
+        when(bpmService.findTasksWithProcessVariables(any(PrincipalType.class), any(Integer.class), any(Integer.class))).thenReturn(
+                List.of());
+
+        endpoint.getTasks("groups", null, 1000);
+
+        verify(bpmService).findTasksWithProcessVariables(PrincipalType.CANDIDATE_GROUPS, 1000, BpmInboxEndpoint.MAX_PAGE_SIZE);
+        verify(bpmService, never()).findTasksWithProcessVariables(any(PrincipalType.class));
     }
 
     /** A page beyond the cap is clamped, and an offset is passed through. */

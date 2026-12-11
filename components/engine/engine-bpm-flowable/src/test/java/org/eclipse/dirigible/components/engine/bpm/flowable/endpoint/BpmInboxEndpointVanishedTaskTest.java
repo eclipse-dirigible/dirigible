@@ -86,7 +86,7 @@ class BpmInboxEndpointVanishedTaskTest {
     void aTaskWhoseProcessEndedBeforeItWasReadIsOmitted() {
         List<Task> found = List.of(task("t1"), task("t2"), task("t3"));
         completedMeanwhile("t2");
-        when(bpmService.findTasksWithProcessVariables(PrincipalType.CANDIDATE_GROUPS)).thenReturn(found);
+        when(bpmService.findTasksWithProcessVariables(PrincipalType.CANDIDATE_GROUPS, 0, BpmInboxEndpoint.MAX_PAGE_SIZE)).thenReturn(found);
 
         List<TaskDTO> tasks = endpoint.getTasks("groups")
                                       .getBody();
@@ -114,7 +114,7 @@ class BpmInboxEndpointVanishedTaskTest {
         ended.add("instance-t1");
         IllegalStateException failure = new IllegalStateException("database unavailable");
         when(bpmService.getProcessInstanceById("instance-t1")).thenThrow(failure);
-        when(bpmService.findTasksWithProcessVariables(PrincipalType.ASSIGNEE)).thenReturn(found);
+        when(bpmService.findTasksWithProcessVariables(PrincipalType.ASSIGNEE, 0, BpmInboxEndpoint.MAX_PAGE_SIZE)).thenReturn(found);
 
         IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> endpoint.getTasks("assignee"));
 

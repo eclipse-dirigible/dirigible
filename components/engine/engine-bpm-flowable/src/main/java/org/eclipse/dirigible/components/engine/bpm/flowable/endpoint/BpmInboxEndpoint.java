@@ -188,8 +188,8 @@ public class BpmInboxEndpoint extends BaseEndpoint {
     }
 
     /**
-     * The tasks addressed to the caller, every one of them - the unpaged form, for a caller that sends
-     * no {@code limit}.
+     * The tasks addressed to the caller, for a caller that sends no {@code limit}: the first
+     * {@value #MAX_PAGE_SIZE}, newest first (issue #8799).
      *
      * @param type the principal type
      * @return the tasks
@@ -203,9 +203,15 @@ public class BpmInboxEndpoint extends BaseEndpoint {
      * {@value #TOTAL_COUNT_HEADER} header carries the size of the whole inbox (issue #7977): both shell
      * clients have always asked for {@code limit=100}, and the endpoint ignored it - at a few thousand
      * open tasks the full listing outlived the load balancer's timeout and the Inbox showed nothing.
+     * <p>
+     * Without {@code limit} it is the largest page, {@value #MAX_PAGE_SIZE} tasks, with the same header
+     * (issue #8799). An absent limit used to mean every task, each with all its process variables and
+     * identity links in one query: at ~19 000 open tasks and ~600 000 variables that one request
+     * exhausted the heap and took the whole JVM down with it. A caller that needs more pages on with
+     * {@code offset}, using the total from the header.
      *
      * @param type the principal type ({@code assignee} or {@code groups})
-     * @param limit the page size, capped at {@value #MAX_PAGE_SIZE}; absent = every task
+     * @param limit the page size, capped at {@value #MAX_PAGE_SIZE}; absent = {@value #MAX_PAGE_SIZE}
      * @param offset the number of tasks to skip, newest first
      * @return the tasks
      */
@@ -214,10 +220,7 @@ public class BpmInboxEndpoint extends BaseEndpoint {
             @RequestParam(value = "limit", required = false) Integer limit,
             @RequestParam(value = "offset", required = false) Integer offset) {
         PrincipalType principalType = TaskListingType.callerScoped(type);
-        if (limit == null) {
-            return ResponseEntity.ok(mapToDTOs(bpmService.findTasksWithProcessVariables(principalType)));
-        }
-        int pageSize = Math.max(1, Math.min(MAX_PAGE_SIZE, limit));
+        int pageSize = limit == null ? MAX_PAGE_SIZE : Math.max(1, Math.min(MAX_PAGE_SIZE, limit));
         int skip = offset == null ? 0 : Math.max(0, offset);
         List<TaskDTO> page = mapToDTOs(bpmService.findTasksWithProcessVariables(principalType, skip, pageSize));
         return ResponseEntity.ok()
@@ -226,10 +229,12 @@ public class BpmInboxEndpoint extends BaseEndpoint {
                              .body(page);
     }
 
-    /** The response header carrying the number of tasks the whole inbox holds, on a paged listing. */
+    /** The response header carrying the number of tasks the whole inbox holds. */
     public static final String TOTAL_COUNT_HEADER = "X-Total-Count";
 
-    /** The largest page a listing serves, whatever limit is asked for. */
+    /**
+     * The largest page a listing serves, whatever limit is asked for, and the page served without one.
+     */
     static final int MAX_PAGE_SIZE = 1000;
 
     @GetMapping(value = "/tasks/{taskId}/variables")
