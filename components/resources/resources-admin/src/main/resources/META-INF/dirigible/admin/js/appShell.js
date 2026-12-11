@@ -783,6 +783,8 @@ document.addEventListener('alpine:init', () => {
       if (!group) return [];
       const item = group.items.find(i => i.id === id);
       const crumbs = [{ label: this.itemLabel(group) }];
+      const adminPage = this.adminPageTrail(item, match[2] || '');
+      if (adminPage) return crumbs.concat(adminPage);
       const page = this.hostedPageLabel(item, match[2] || '');
       if (!page) {
         crumbs.push({ label: this.itemLabel(item) });
@@ -790,6 +792,26 @@ document.addEventListener('alpine:init', () => {
       }
       crumbs.push({ label: this.itemLabel(item), open: () => this.showHostedLanding(item) }, { label: page });
       return crumbs;
+    },
+
+    /** App [> Entity [> Create | Edit]] for a generated Administration page, whose routes are
+     *  /<Entity>, /<Entity>/create and /<Entity>/<id>/edit; the entity's label is the one the page
+     *  bakes into its window.AdminConfig. Null for any other hosted app, or before the page has loaded. */
+    adminPageTrail(item, inner) {
+      let config = null;
+      try {
+        const win = this.$refs.hostedFrame && this.$refs.hostedFrame.contentWindow;
+        config = win && win.AdminConfig;
+      } catch (e) { return null; } // cross-origin guard
+      if (!config || !Array.isArray(config.entities)) return null;
+      const segments = inner.split('/').filter(Boolean).map(decodeURIComponent);
+      const entity = segments.length ? config.entities.find(e => e.name === segments[0]) : null;
+      if (!entity) return [{ label: this.itemLabel(item) }];
+      const crumbs = [{ label: this.itemLabel(item), open: () => this.routeEmbedded(false, '') }];
+      const page = segments[1] === 'create' ? T('application-core:shell.nav.create', 'Create')
+        : (segments[2] === 'edit' ? T('application-core:shell.nav.edit', 'Edit') : '');
+      if (!page) return crumbs.concat({ label: entity.label });
+      return crumbs.concat({ label: entity.label, open: () => this.routeEmbedded(false, encodeURIComponent(entity.name)) }, { label: page });
     },
 
     /** The page an embedded app shows beyond its landing list, or '' for the list itself. A record

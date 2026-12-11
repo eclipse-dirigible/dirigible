@@ -5,6 +5,15 @@
   editor. Writes go through the generated REST controllers, so repository events, checks, numbering
   and audit fire exactly like any application write (an immutable record answers 409 here too).
   Hosted by the Administration shell (/services/web/admin/), which is ADMINISTRATOR-gated.
+
+  The page takes the Harmonia 3 shape of the shell's Settings (#7390): the entities and the selected
+  one share a split, and below 1024px they take turns. Every place is a hash route the shell mirrors
+  into its own address and names in its breadcrumb, so each action is one Back step and a reload
+  keeps the place:
+    #/                     the entity list (nothing selected)
+    #/<Entity>             its records
+    #/<Entity>/create      a new record
+    #/<Entity>/<id>/edit   one record
 -->
 <html lang="en">
 <head>
@@ -17,153 +26,324 @@
         .admin-cell { max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     </style>
 </head>
-<body x-data="adminApp" x-cloak class="hbox size-full">
+<body x-data="adminApp" x-cloak class="vbox size-full bg-background">
 
-    <!-- Entity navigation: every entity of the module, no grouping, no opinions. -->
-    <aside class="vbox gap-1 p-3 border-r overflow-y-auto shrink-0" style="width: 15rem;">
-        <div class="hbox items-center gap-2 pb-2">
-            <svg x-h-lucide role="presentation" data-lucide="wrench" class="size-4"></svg>
-            <span class="font-semibold" x-text="config.title"></span>
-        </div>
-        <ul x-h-list :aria-label="t('shell.nav.entities', 'Entities')">
-            <template x-for="e in config.entities" :key="e.name">
-                <li x-h-list-item>
-                    <button type="button" x-h-list-item-button :aria-current="selected && selected.name === e.name" @click="select(e)">
-                        <span x-text="e.label"></span>
-                    </button>
-                </li>
-            </template>
-        </ul>
-    </aside>
+    <!-- The routes: template-less, the page reads the address itself on every route change (applyRoute). -->
+    <template x-route="/"></template>
+    <template x-route="/:entity"></template>
+    <template x-route="/:entity/create"></template>
+    <template x-route="/:entity/:id/edit"></template>
+    <template x-route="notfound"></template>
 
-    <!-- The selected entity: flat table + record editor. -->
-    <main class="vbox flex-1 overflow-hidden" x-show="selected">
-        <div x-h-toolbar>
-            <span x-h-toolbar-title x-text="selected ? selected.label : ''"></span>
-            <span class="text-sm opacity-75" x-text="t('shell.admin.records', '{{count}} record(s)', { count: total })"></span>
-            <span class="flex-1"></span>
-            <button type="button" x-h-button data-variant="transparent" @click="load()" :aria-label="t('shell.admin.refresh', 'Refresh')">
-                <svg x-h-lucide role="presentation" data-lucide="refresh-cw" class="size-4"></svg>
-            </button>
-            <button type="button" x-h-button data-variant="primary" @click="startCreate()">
-                <svg x-h-lucide role="presentation" data-lucide="plus" class="size-4"></svg> <span x-text="t('shell.admin.new', 'New')"></span>
-            </button>
-        </div>
+    <div x-h-split class="flex-1 min-h-0" data-orientation="horizontal" data-variant="border" data-key="dirigible-admin-page-split">
 
-        <div x-show="error" x-h-alert data-variant="negative" role="alert" class="m-3">
-            <span x-text="error"></span>
-        </div>
-
-        <!-- Every column, raw. Row click opens the editor. -->
-        <div class="flex-1 overflow-auto p-3" x-show="!editing">
-            <div x-h-table-container>
-            <table x-h-table>
-                <thead x-h-table-header>
-                    <tr x-h-table-row>
-                        <template x-for="p in (selected ? selected.properties : [])" :key="p.name">
-                            <th x-h-table-head scope="col"><span x-text="p.name"></span></th>
-                        </template>
-                        <th x-h-table-head scope="col"></th>
-                    </tr>
-                </thead>
-                <tbody x-h-table-body>
-                    <template x-for="row in rows" :key="rowKey(row)">
-                        <tr x-h-table-row data-hoverable="true" @click="rowClicked($event, row)">
-                            <template x-for="p in selected.properties" :key="p.name">
-                                <td x-h-table-cell><span class="admin-cell inline-block" x-text="display(p, row[p.name])"></span></td>
-                            </template>
-                            <td x-h-table-cell class="text-right" data-row-control>
-                                <button type="button" x-h-button data-variant="transparent" :aria-label="t('shell.admin.delete', 'Delete')" @click="remove(row)">
-                                    <svg x-h-lucide role="presentation" data-lucide="trash-2" class="size-4"></svg>
-                                </button>
-                            </td>
-                        </tr>
+        <!-- Every entity of the module, no grouping, no opinions. The list scrolls in its own panel. -->
+        <div x-h-split-panel data-size="25%" data-min="15%" :data-hidden="isSmallScreen && !!entity">
+            <div class="vbox size-full min-w-0 min-h-0">
+                <ul x-h-list class="flex-1 overflow-auto" :aria-label="t('shell.nav.entities', 'Entities')">
+                    <li x-h-list-header x-text="config.title"></li>
+                    <template x-for="e in config.entities" :key="e.name">
+                        <li x-h-list-item>
+                            <button type="button" x-h-list-item-button class="gap-3 px-4 py-3" :aria-current="!!entity && entity.name === e.name" @click="pick(e)">
+                                <svg role="presentation" x-h-lucide data-lucide="table-2"></svg>
+                                <span class="flex-1 truncate text-left" x-text="e.label"></span>
+                            </button>
+                        </li>
                     </template>
-                </tbody>
-            </table>
-            </div>
-            <div class="hbox items-center gap-2 pt-3" x-show="total > limit">
-                <button type="button" x-h-button data-variant="outline" :disabled="offset === 0" @click="page(-1)" x-text="t('shell.admin.previous', 'Previous')"></button>
-                <span class="text-sm" x-text="t('shell.admin.range', '{{from}} - {{to}} of {{total}}', { from: offset + 1, to: Math.min(offset + limit, total), total: total })"></span>
-                <button type="button" x-h-button data-variant="outline" :disabled="offset + limit >= total" @click="page(1)" x-text="t('shell.admin.next', 'Next')"></button>
+                </ul>
             </div>
         </div>
 
-        <!-- The flat record editor: every column an input; read-only/system columns visible but disabled. -->
-        <div class="flex-1 overflow-auto p-4" x-show="editing">
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4" style="max-width: 60rem;">
-                <template x-for="p in (selected ? selected.properties : [])" :key="p.name">
-                    <div x-h-field x-show="!(isNew && p.pk)">
-                        <label x-h-label :for="'a_' + p.name">
-                            <span x-text="p.name"></span>
-                            <span class="text-negative" x-show="p.required && !p.readonly">*</span>
-                            <span class="opacity-50 text-xs" x-show="p.fk" x-text="'-> ' + p.fk"></span>
-                        </label>
-                        <template x-if="p.lookup">
-                            <!-- An optional column's picker is cleared by re-clicking its selected option (#8658). -->
-                            <div x-h-select :data-clearable="p.required ? null : 'true'">
-                                <input x-h-select-input :id="'a_' + p.name" x-model="draft[p.name]" :disabled="p.readonly" :placeholder="t('shell.admin.select', 'Select {{name}}...', { name: p.name })" />
-                                <div x-h-select-content>
-                                    <div x-h-select-search :aria-label="T('application-core:generated.defaults.search', 'Search')" data-filter="contains"></div>
-                                    <div x-h-select-list>
-                                        <template x-for="opt in (options[p.name] || [])" :key="opt.value">
-                                            <div x-h-select-option="opt.text" :data-value="String(opt.value)"></div>
-                                        </template>
-                                    </div>
-                                </div>
-                            </div>
-                        </template>
-                        <template x-if="!p.lookup && p.type === 'boolean'">
-                            <div class="hbox items-center"><span x-h-checkbox><input type="checkbox" :id="'a_' + p.name" x-model="draft[p.name]" :disabled="p.readonly || (p.pk && !isNew)" /></span></div>
-                        </template>
-                        <template x-if="!p.lookup && p.type === 'number'">
-                            <div x-h-input-number><input type="number" step="any" :id="'a_' + p.name" x-model.number="draft[p.name]" :disabled="p.readonly || (p.pk && !isNew)" /></div>
-                        </template>
-                        <template x-if="!p.lookup && p.type !== 'boolean' && p.type !== 'number'">
-                            <input autocomplete="off" x-h-input type="text" :id="'a_' + p.name" x-model="draft[p.name]" :maxlength="p.maxLength" :disabled="p.readonly || (p.pk && !isNew)" />
-                        </template>
-                        <p x-h-field-description x-show="p.maxLength && !p.lookup && p.type === 'string' && String(draft[p.name] ?? '').length >= p.maxLength" x-text="t('shell.admin.maxLength', 'Maximum {{count}} characters', { count: p.maxLength })"></p>
+        <div x-h-split-panel data-min="40%" :data-hidden="isSmallScreen && !entity">
+            <div class="vbox size-full min-w-0">
+
+                <!-- Compact only: the list is hidden while an entity is open, so the way back is here - and
+                     with it the name of what is open. -->
+                <div x-h-toolbar data-size="sm" data-variant="transparent" x-show="isSmallScreen && !!entity" x-cloak>
+                    <button type="button" x-h-button data-variant="transparent" data-size="icon-sm"
+                            :aria-label="t('shell.admin.backToList', 'Back to the entity list')" @click="navigate('/')">
+                        <svg role="presentation" x-h-lucide data-lucide="arrow-left"></svg>
+                    </button>
+                    <span x-h-toolbar-title class="truncate" x-text="entity ? entity.label : ''"></span>
+                </div>
+
+                <!-- Nothing selected yet. -->
+                <div class="hbox flex-1 items-center justify-center p-4" x-show="!entity" x-cloak>
+                    <div x-h-info-page>
+                        <div x-h-info-page-header>
+                            <div x-h-info-page-media.icon><svg role="presentation" x-h-lucide data-lucide="table-2"></svg></div>
+                            <div x-h-info-page-title x-text="t('shell.admin.selectEntity', 'Select an entity')"></div>
+                            <div x-h-info-page-description x-text="t('shell.admin.selectEntityHint', 'Choose an entity on the left to see and correct its records.')"></div>
+                        </div>
                     </div>
-                </template>
-            </div>
-            <div class="hbox gap-2 pt-4">
-                <button type="button" x-h-button data-variant="primary" @click="save()" :disabled="saving">
-                    <span x-show="saving" x-h-spinner></span>
-                    <span x-text="isNew ? t('shell.admin.create', 'Create') : t('shell.admin.save', 'Save')"></span>
-                </button>
-                <button type="button" x-h-button data-variant="transparent" @click="cancel()" x-text="t('shell.admin.cancel', 'Cancel')"></button>
+                </div>
+
+                <!-- The selected entity's records: every column, raw. A row click opens its editor. -->
+                <div class="vbox flex-1 min-h-0 gap-4 overflow-auto p-4" x-show="!!entity && mode === 'table'" x-cloak>
+                    <div class="hbox flex-wrap items-center gap-2">
+                        <h1 class="truncate text-xl font-semibold tracking-tight" x-text="entity ? entity.label : ''"></h1>
+                        <span x-h-badge data-variant="outline" x-show="state === 'default'" x-text="t('shell.admin.records', '{{count}} record(s)', { count: total })"></span>
+                        <div class="flex-1"></div>
+                        <span x-show="lastUpdated" x-h-text.muted x-text="T('application-core:shell.inbox.updated', 'Updated {{time}}', { time: updatedTime() })"></span>
+                        <button type="button" x-h-button data-variant="outline" @click="load(true)">
+                            <svg role="presentation" x-h-lucide data-lucide="refresh-cw"></svg>
+                            <span x-text="t('shell.admin.refresh', 'Refresh')"></span>
+                        </button>
+                        <button type="button" x-h-button data-variant="primary" @click="openCreate()">
+                            <svg role="presentation" x-h-lucide data-lucide="plus"></svg>
+                            <span x-text="t('shell.admin.new', 'New')"></span>
+                        </button>
+                    </div>
+
+                    <!-- A refused or failed delete: the rows stay, the reason sits above them. -->
+                    <div x-show="actionError" x-h-alert data-variant="negative" role="alert">
+                        <svg x-h-lucide role="presentation" data-lucide="circle-x"></svg>
+                        <div x-h-alert-title x-text="T('application-core:generated.messages.error.deleteRecord', 'Could not delete the record.')"></div>
+                        <div x-h-alert-description x-text="actionError"></div>
+                    </div>
+
+                    <!-- Loading (the first load only - a refresh keeps the rows on screen) -->
+                    <div x-show="state === 'loading'"><div x-h-spinner></div></div>
+
+                    <div x-show="state === 'error'" x-h-info-page>
+                        <div x-h-info-page-header>
+                            <div x-h-info-page-media.icon><svg role="presentation" x-h-lucide data-lucide="circle-x"></svg></div>
+                            <div x-h-info-page-title x-text="T('application-core:generated.messages.error.loading', 'Could not load')"></div>
+                            <div x-h-info-page-description x-text="error"></div>
+                        </div>
+                        <div x-h-info-page-content>
+                            <button type="button" x-h-button data-variant="primary" @click="load()" x-text="T('application-core:generated.defaults.retry', 'Retry')"></button>
+                        </div>
+                    </div>
+
+                    <div x-show="state === 'empty'" x-h-info-page>
+                        <div x-h-info-page-header>
+                            <div x-h-info-page-media.icon><svg role="presentation" x-h-lucide data-lucide="inbox"></svg></div>
+                            <div x-h-info-page-title x-text="T('application-core:generated.messages.noDataYet', 'No {{name}} yet', { name: entity ? entity.label : '' })"></div>
+                            <div x-h-info-page-description x-text="T('application-core:generated.messages.getStarted', 'Get started by creating the first record.')"></div>
+                        </div>
+                        <div x-h-info-page-content>
+                            <button type="button" x-h-button data-variant="primary" @click="openCreate()" x-text="T('application-core:generated.defaults.newEntity', 'New {{name}}', { name: entity ? entity.label : '' })"></button>
+                        </div>
+                    </div>
+
+                    <!-- Only the row actions are pinned: an administrator reads every column alike. -->
+                    <div x-show="state === 'default'" x-h-table-container data-border="true">
+                        <table x-h-table data-borders="rows">
+                            <thead x-h-table-header>
+                                <tr x-h-table-row>
+                                    <template x-for="p in (entity ? entity.properties : [])" :key="p.name">
+                                        <th x-h-table-head scope="col"><span x-text="p.name"></span></th>
+                                    </template>
+                                    <th x-h-table-head scope="col" class="w-12" data-col-actions data-sticky="end"><span class="sr-only" x-text="t('shell.admin.delete', 'Delete')"></span></th>
+                                </tr>
+                            </thead>
+                            <tbody x-h-table-body>
+                                <template x-for="row in rows" :key="rowKey(row)">
+                                    <tr x-h-table-row data-hoverable="true" class="cursor-pointer" @click="rowClicked($event, row)">
+                                        <template x-for="p in entity.properties" :key="p.name">
+                                            <td x-h-table-cell><span class="admin-cell inline-block" x-text="display(p, row[p.name])"></span></td>
+                                        </template>
+                                        <td x-h-table-cell class="text-right" data-row-actions data-sticky="end">
+                                            <button type="button" x-h-button data-variant="transparent" data-size="icon-sm" :aria-label="t('shell.admin.delete', 'Delete')" @click="askDelete(row)">
+                                                <svg x-h-lucide role="presentation" data-lucide="trash-2"></svg>
+                                            </button>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <!-- Pager: first / last / the current page's neighbours with an ellipsis over each gap
+                         (pageWindow); every page change re-queries the server. -->
+                    <nav x-h-pagination class="w-fit!" x-show="state === 'default' && totalPages > 1">
+                        <ul x-h-pagination-content>
+                            <li x-h-pagination-item>
+                                <a x-h-pagination-link.previous href="#" :aria-label="t('shell.admin.previous', 'Previous')" :aria-disabled="page <= 1" :tabindex="page <= 1 ? -1 : 0" @click.prevent="if (page > 1) goPage(page - 1)">
+                                    <svg x-h-lucide role="presentation" data-lucide="chevron-left"></svg>
+                                    <span x-h-pagination-link-label x-text="t('shell.admin.previous', 'Previous')"></span>
+                                </a>
+                            </li>
+                            <template x-for="(p, i) in pageWindow()" :key="i">
+                                <li x-h-pagination-item>
+                                    <template x-if="p === '...'"><span x-h-pagination-ellipsis></span></template>
+                                    <template x-if="p !== '...'"><a x-h-pagination-link="page === p" href="#" @click.prevent="goPage(p)" x-text="p"></a></template>
+                                </li>
+                            </template>
+                            <li x-h-pagination-item>
+                                <a x-h-pagination-link.next href="#" :aria-label="t('shell.admin.next', 'Next')" :aria-disabled="page >= totalPages" :tabindex="page >= totalPages ? -1 : 0" @click.prevent="if (page < totalPages) goPage(page + 1)">
+                                    <span x-h-pagination-link-label x-text="t('shell.admin.next', 'Next')"></span>
+                                    <svg x-h-lucide role="presentation" data-lucide="chevron-right"></svg>
+                                </a>
+                            </li>
+                        </ul>
+                    </nav>
+                </div>
+
+                <!-- The flat record editor: every column an input; read-only/system columns visible but disabled.
+                     A record opened by its address waits for it (recordLoading). -->
+                <div class="vbox flex-1 min-h-0 overflow-auto" x-show="!!entity && mode !== 'table'" x-cloak>
+                    <div x-h-toolbar class="sticky top-0 z-10 bg-background">
+                        <span x-h-toolbar-title class="truncate" x-text="editorTitle()"></span>
+                        <span class="flex-1"></span>
+                        <!-- Unsaved-changes marker, the generated forms' (#7359): a note about the form. -->
+                        <div class="hbox shrink-0 items-center gap-2 text-sm text-warning" x-show="isDirty()" data-unsaved-changes>
+                            <span class="size-2 shrink-0 rounded-full bg-warning"></span>
+                            <span x-text="T('application-core:generated.messages.unsavedChanges', 'Unsaved changes')"></span>
+                        </div>
+                        <!-- Dismiss says what leaving will cost; discarding changes is confirmed first. -->
+                        <button type="button" x-h-button data-variant="transparent" @click="cancelEditor()" :disabled="saving"
+                                x-text="isDirty() ? T('application-core:generated.defaults.discard', 'Discard') : t('shell.admin.cancel', 'Cancel')"></button>
+                        <button type="button" x-h-button data-variant="primary" @click="save()" :disabled="saving || recordLoading || !!recordError">
+                            <span x-show="saving" x-h-spinner></span>
+                            <span x-text="mode === 'create' ? t('shell.admin.create', 'Create') : t('shell.admin.save', 'Save')"></span>
+                        </button>
+                    </div>
+                    <div class="vbox gap-4 p-4">
+                        <div x-show="saveError" x-h-alert data-variant="negative" role="alert">
+                            <svg x-h-lucide role="presentation" data-lucide="circle-x"></svg>
+                            <div x-h-alert-title x-text="T('application-core:generated.messages.error.saving', 'Could not save')"></div>
+                            <div x-h-alert-description x-text="saveError"></div>
+                        </div>
+                        <div x-show="recordLoading"><div x-h-spinner></div></div>
+                        <div x-show="recordError" x-h-info-page>
+                            <div x-h-info-page-header>
+                                <div x-h-info-page-media.icon><svg role="presentation" x-h-lucide data-lucide="circle-x"></svg></div>
+                                <div x-h-info-page-title x-text="T('application-core:generated.messages.error.loadRecord', 'Could not load the record.')"></div>
+                                <div x-h-info-page-description x-text="recordError"></div>
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4" style="max-width: 60rem;" x-show="!recordLoading && !recordError">
+                            <template x-for="p in (entity ? entity.properties : [])" :key="p.name">
+                                <div x-h-field x-show="!(mode === 'create' && p.pk)">
+                                    <label x-h-label :for="'a_' + p.name">
+                                        <span x-text="p.name"></span>
+                                        <span class="text-negative" x-show="p.required && !p.readonly">*</span>
+                                        <span x-h-text.muted class="text-xs" x-show="p.fk" x-text="'-> ' + p.fk"></span>
+                                    </label>
+                                    <template x-if="p.lookup">
+                                        <!-- An optional column's picker is cleared by re-clicking its selected option (#8658). -->
+                                        <div x-h-select :data-clearable="p.required ? null : 'true'">
+                                            <input x-h-select-input :id="'a_' + p.name" x-model="draft[p.name]" :disabled="p.readonly" :placeholder="t('shell.admin.select', 'Select {{name}}...', { name: p.name })" />
+                                            <div x-h-select-content>
+                                                <div x-h-select-search :aria-label="T('application-core:generated.defaults.search', 'Search')" data-filter="contains"></div>
+                                                <div x-h-select-list>
+                                                    <template x-for="opt in (options[p.name] || [])" :key="opt.value">
+                                                        <div x-h-select-option="opt.text" :data-value="String(opt.value)"></div>
+                                                    </template>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </template>
+                                    <template x-if="!p.lookup && p.type === 'boolean'">
+                                        <div class="hbox items-center"><span x-h-checkbox><input type="checkbox" :id="'a_' + p.name" x-model="draft[p.name]" :disabled="p.readonly || (p.pk && mode !== 'create')" /></span></div>
+                                    </template>
+                                    <template x-if="!p.lookup && p.type === 'number'">
+                                        <div x-h-input-number><input type="number" step="any" :id="'a_' + p.name" x-model.number="draft[p.name]" :disabled="p.readonly || (p.pk && mode !== 'create')" /></div>
+                                    </template>
+                                    <template x-if="!p.lookup && p.type !== 'boolean' && p.type !== 'number'">
+                                        <input autocomplete="off" x-h-input type="text" :id="'a_' + p.name" x-model="draft[p.name]" :maxlength="p.maxLength" :disabled="p.readonly || (p.pk && mode !== 'create')" />
+                                    </template>
+                                    <p x-h-field-description x-show="p.maxLength && !p.lookup && p.type === 'string' && String(draft[p.name] ?? '').length >= p.maxLength" x-text="t('shell.admin.maxLength', 'Maximum {{count}} characters', { count: p.maxLength })"></p>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                </div>
             </div>
         </div>
-    </main>
+    </div>
+
+    <!-- Discarding unsaved changes is confirmed first. -->
+    <div x-h-dialog-overlay :data-open="discardOpen" @keydown.escape.window="if (discardOpen) discardOpen = false">
+        <div x-h-dialog data-discard-dialog>
+            <div x-h-dialog-header>
+                <h2 x-h-dialog-title x-text="T('application-core:generated.messages.unsavedChanges', 'Unsaved changes')"></h2>
+                <button type="button" x-h-dialog-close @click="discardOpen = false" :aria-label="T('application-core:generated.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
+            </div>
+            <div x-h-dialog-content>
+                <p x-text="T('application-core:generated.messages.unsavedChangesConfirm', 'This form has changes that have not been saved yet.')"></p>
+            </div>
+            <div x-h-dialog-footer>
+                <button type="button" x-h-button data-variant="outline" @click="discardOpen = false" x-text="T('application-core:generated.defaults.keepEditing', 'Keep editing')"></button>
+                <button type="button" x-h-button data-variant="negative" @click="discardOpen = false; leaveEditor()" x-text="T('application-core:generated.defaults.discard', 'Discard')"></button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Delete is confirmed first. -->
+    <div x-h-dialog-overlay :data-open="deleteOpen" @keydown.escape.window="if (deleteOpen && !deleteBusy) deleteOpen = false">
+        <div x-h-dialog role="alertdialog" data-delete-dialog>
+            <div x-h-dialog-header>
+                <h2 x-h-dialog-title x-text="deleteTarget ? T('application-core:generated.defaults.deleteTitle', 'Delete {{name}}?', { name: deleteName() }) : ''"></h2>
+                <button type="button" x-h-dialog-close @click="deleteOpen = false" :disabled="deleteBusy" :aria-label="T('application-core:generated.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
+            </div>
+            <div x-h-dialog-content><p x-h-text.muted x-text="deleteTarget ? T('application-core:generated.messages.deleteConfirm', 'Are you sure you want to delete {{name}}? This action cannot be undone.', { name: deleteName() }) : ''"></p></div>
+            <div x-h-dialog-footer>
+                <button type="button" x-h-button data-variant="transparent" @click="deleteOpen = false" :disabled="deleteBusy" x-text="t('shell.admin.cancel', 'Cancel')"></button>
+                <button type="button" x-h-button data-variant="negative" @click="confirmDelete()" :disabled="deleteBusy">
+                    <span x-show="deleteBusy" x-h-spinner></span>
+                    <span x-text="t('shell.admin.delete', 'Delete')"></span>
+                </button>
+            </div>
+        </div>
+    </div>
 
     <!-- The shared refusal gate (application-core): the ONLY path from a REST error body to the banner. -->
     <script src="/services/web/application-core/shell/js/services/apiError.js"></script>
+    <!-- The Updated stamp's time of day (window.HarmoniaFormat), in the user's Region & Language pattern. -->
+    <script src="/services/web/application-core/shell/js/services/format.js"></script>
     <!-- i18n (#8778): this page renders only the shell's own words, so the 'application-core' catalog
          i18n.js always loads is all it needs; the column names are the schema's, shown as they are. -->
     <script>window.App = window.App || { config: {} }; App.config = App.config || {};</script>
     <script src="/services/web/application-core/shell/js/stores/locale.js"></script>
     <script src="/services/web/application-core/shell/js/services/i18n.js"></script>
+    <!-- The router first: the page's alpine:init below configures it. -->
+    <script src="/webjars/pinecone-router/dist/router.min.js"></script>
     <script>
         // Generated metadata: every non-projection, non-report entity of this module with its full
-        // column list and its power REST controller (the same API the application pages use).
+        // column list and its power REST controller (the same API the application pages use). The
+        // Administration shell reads it too, to name the entity in its breadcrumb.
         window.AdminConfig = {
             title: '${appTitle}',
             entities: ${adminEntitiesJson}
         };
 
         document.addEventListener('alpine:init', () => {
+            window.PineconeRouter.settings({ hash: true });
+
             Alpine.data('adminApp', () => ({
                 config: window.AdminConfig,
-                selected: null,
+                // Narrow viewport (below the 1024px breakpoint): the list and the entity take turns.
+                isSmallScreen: false,
+                // The selected entity and what is shown of it: 'table', 'create' or 'edit'.
+                entity: null,
+                mode: 'table',
                 rows: [],
                 total: 0,
                 limit: 50,
-                offset: 0,
+                page: 1,
+                // The table's state: 'loading' (first load only), 'error', 'empty' or 'default'.
+                state: 'loading',
                 error: '',
-                editing: false,
-                isNew: false,
-                saving: false,
+                actionError: '',
+                lastUpdated: null,
+                // The editor: the record as typed, whether its row is still being read, and why a save failed.
                 draft: {},
+                // The record as the editor opened it: what isDirty() compares the draft with.
+                pristine: {},
+                discardOpen: false,
+                recordId: null,
+                recordLoading: false,
+                recordError: '',
+                saveError: '',
+                saving: false,
+                // The editor was opened from the table on screen, so leaving it is a step Back, not a new entry.
+                openedFromTable: false,
+                deleteOpen: false,
+                deleteBusy: false,
+                deleteTarget: null,
                 // Per relation column: the option list for the combobox and the id -> label map the
                 // table renders through. Loaded once per selected entity.
                 options: {},
@@ -175,26 +355,68 @@
 
                 init() {
                     document.title = this.t('shell.admin.title', '{{app}} - Administration', { app: this.config.title });
-                    if (this.config.entities.length) this.select(this.config.entities[0]);
+                    // Pinecone signals every route change - also a template-less one, before its context is
+                    // assigned - so the address itself is read; popstate covers Back and Forward.
+                    document.addEventListener('pinecone:end', () => this.applyRoute());
+                    window.addEventListener('popstate', () => this.applyRoute());
+                    this._bp = Harmonia.getBreakpointListener((isNarrow) => { this.isSmallScreen = isNarrow; }, 1024);
+                    this.applyRoute();
                 },
+
+                destroy() { if (this._bp) this._bp.remove(); },
 
                 /** A shell catalog word, in the selected language. */
                 t(key, fallback, options) { return window.T('application-core:' + key, fallback, options); },
 
-                async select(entity) {
-                    this.selected = entity;
-                    this.offset = 0;
-                    this.editing = false;
+                navigate(path) { window.PineconeRouter.navigate(path); },
+
+                path(entity, rest) { return '/' + encodeURIComponent(entity.name) + (rest ? '/' + rest : ''); },
+
+                /** Bring the page in line with its address: the entity it names, then the table or the editor. */
+                applyRoute() {
+                    const hash = window.location.hash || '';
+                    const segments = hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+                    const entity = segments.length ? this.config.entities.find(e => e.name === segments[0]) || null : null;
+                    if (entity !== this.entity) this.select(entity);
+                    if (!entity) {
+                        this.mode = 'table';
+                        return;
+                    }
+                    if (segments[1] === 'create' && segments.length === 2) {
+                        if (this.mode !== 'create') this.startCreate();
+                    } else if (segments.length === 3 && segments[2] === 'edit') {
+                        if (this.mode !== 'edit' || String(this.recordId) !== segments[1]) this.startEdit(segments[1]);
+                    } else {
+                        if (this.mode !== 'table') this.load(true);
+                        this.mode = 'table';
+                        this.openedFromTable = false;
+                    }
+                },
+
+                select(entity) {
+                    this.entity = entity;
+                    this.mode = 'table';
+                    this.page = 1;
+                    this.rows = [];
+                    this.total = 0;
+                    this.state = 'loading';
+                    this.actionError = '';
+                    this.lastUpdated = null;
                     this.options = {};
                     this.labels = {};
+                    if (!entity) return;
                     this.lookupsReady = this.loadLookups();
-                    await Promise.all([this.load(), this.lookupsReady]);
+                    this.load();
+                },
+
+                pick(entity) {
+                    if (!this.entity || this.entity.name !== entity.name || this.mode !== 'table') this.navigate(this.path(entity));
                 },
 
                 /** Load every relation column's options: the same controller the business dropdowns use.
                  *  A failing lookup degrades to the raw id - never to a broken page. */
                 async loadLookups() {
-                    const relations = (this.selected.properties || []).filter(p => p.lookup);
+                    const relations = (this.entity.properties || []).filter(p => p.lookup);
                     await Promise.all(relations.map(async (p) => {
                         try {
                             const res = await fetch(p.lookup.url + '?$limit=1000&$offset=0',
@@ -214,8 +436,6 @@
                     }));
                 },
 
-                /** Table rendering: a relation shows "Label (id)" when resolvable, the raw id otherwise -
-                 *  an administrator needs to see the actual foreign key, not only its label. */
                 /**
                  * A temporal column arrives as the JSON array the Java serializer emits
                  * ([y,m,d] / [y,m,d,h,mi,s]). Render it as ISO for BOTH the table and the editor -
@@ -229,6 +449,8 @@
                     return value.length === 5 ? date + ' ' + pad(value[3]) + ':' + pad(value[4]) : date;
                 },
 
+                /** Table rendering: a relation shows "Label (id)" when resolvable, the raw id otherwise -
+                 *  an administrator needs to see the actual foreign key, not only its label. */
                 display(property, value) {
                     if (value === null || value === undefined) return '';
                     const map = this.labels[property.name];
@@ -264,61 +486,126 @@
                     return fallback;
                 },
 
-                async load() {
-                    if (!this.selected) return;
+                /** Read the current page of rows. A quiet load (Refresh, coming back from the editor) keeps
+                 *  the rows on screen while it reads. */
+                async load(quiet) {
+                    const entity = this.entity;
+                    if (!entity) return;
+                    if (!quiet || this.state !== 'default') this.state = 'loading';
                     this.error = '';
                     try {
                         // The generated controller answers {"count": n}.
-                        const count = await fetch(this.selected.api + '/count',
+                        const count = await fetch(entity.api + '/count',
                             { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
-                        this.total = count.ok ? ((await count.json()).count || 0) : 0;
+                        const total = count.ok ? ((await count.json()).count || 0) : 0;
                         // $limit/$offset are the generated controller's paging parameters.
-                        const res = await fetch(this.selected.api + '?$limit=' + this.limit + '&$offset=' + this.offset,
+                        const res = await fetch(entity.api + '?$limit=' + this.limit + '&$offset=' + ((this.page - 1) * this.limit),
                             { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
                         if (!res.ok) throw await this.apiError(res);
-                        this.rows = await res.json();
+                        const rows = await res.json();
+                        if (entity !== this.entity) return; // another entity was picked meanwhile
+                        this.total = total;
+                        this.rows = rows;
+                        this.lastUpdated = new Date();
+                        this.state = rows.length ? 'default' : (this.page > 1 ? this.lastPage() : 'empty');
                     } catch (e) {
+                        if (entity !== this.entity) return;
                         this.rows = [];
                         this.error = this.banner(e, this.t('shell.admin.loadFailed', 'Could not load the records.'));
+                        this.state = 'error';
                     }
                 },
 
-                page(direction) {
-                    this.offset = Math.max(0, this.offset + direction * this.limit);
-                    this.load();
+                /** A page that emptied (its last rows deleted) steps back to the last page that has rows. */
+                lastPage() {
+                    this.page = Math.max(1, Math.ceil(this.total / this.limit));
+                    this.load(true);
+                    return 'loading';
                 },
 
-                rowKey(row) { return row[this.selected.pk]; },
-                cell(value) { return value === null || value === undefined ? '' : String(value); },
+                updatedTime() { return this.lastUpdated ? HarmoniaFormat.time(this.lastUpdated) : ''; },
 
-                async startCreate() {
-                    this.isNew = true;
-                    this.draft = {};
-                    this.error = '';
-                    await this.lookupsReady;
-                    this.editing = true;
+                get totalPages() { return Math.max(1, Math.ceil(this.total / this.limit)); },
+
+                pageWindow() {
+                    const total = this.totalPages, current = this.page;
+                    if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+                    const start = Math.max(2, current - 1), end = Math.min(total - 1, current + 1);
+                    const pages = [1];
+                    if (start > 2) pages.push('...');
+                    for (let p = start; p <= end; p++) pages.push(p);
+                    if (end < total - 1) pages.push('...');
+                    pages.push(total);
+                    return pages;
                 },
+
+                goPage(page) {
+                    this.page = page;
+                    this.load(true);
+                },
+
+                rowKey(row) { return row[this.entity.pk]; },
 
                 // A click on a row edits it - except one in the row's Delete cell, which acts on its own.
                 // The guard used to be @click.stop on the cell, which also kept the click from the
                 // document, where Harmonia closes an open menu (#8259).
                 rowClicked(event, row) {
-                    if (event.target.closest('[data-row-control]')) return;
-                    this.startEdit(row);
+                    if (event.target.closest('[data-row-actions]')) return;
+                    this.openedFromTable = true;
+                    this.navigate(this.path(this.entity, encodeURIComponent(row[this.entity.pk]) + '/edit'));
                 },
 
-                async startEdit(row) {
-                    this.isNew = false;
+                openCreate() {
+                    this.openedFromTable = true;
+                    this.navigate(this.path(this.entity, 'create'));
+                },
+
+                async startCreate() {
+                    this.mode = 'create';
+                    this.recordId = null;
                     this.draft = {};
-                    Object.keys(row).forEach(key => { this.draft[key] = this.temporal(row[key]) || row[key]; });
-                    this.error = '';
+                    this.pristine = {};
+                    this.saveError = '';
+                    this.recordError = '';
+                    this.recordLoading = true;
                     await this.lookupsReady;
-                    this.editing = true;
+                    this.recordLoading = false;
+                },
+
+                /** Open one record: the row on screen when the table has it, else read by its id (an address
+                 *  typed, reloaded or reached through Back). */
+                async startEdit(id) {
+                    const entity = this.entity;
+                    this.mode = 'edit';
+                    this.recordId = id;
+                    this.draft = {};
+                    this.saveError = '';
+                    this.recordError = '';
+                    this.recordLoading = true;
+                    let row = this.rows.find(r => String(r[entity.pk]) === String(id));
+                    try {
+                        if (!row) {
+                            const res = await fetch(entity.api + '/' + encodeURIComponent(id),
+                                { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
+                            if (!res.ok) throw await this.apiError(res);
+                            row = await res.json();
+                        }
+                        await this.lookupsReady;
+                    } catch (e) {
+                        if (entity !== this.entity || String(this.recordId) !== String(id)) return;
+                        this.recordError = this.banner(e, this.t('shell.admin.loadFailed', 'Could not load the records.'));
+                        this.recordLoading = false;
+                        return;
+                    }
+                    if (entity !== this.entity || String(this.recordId) !== String(id)) return;
+                    Object.keys(row).forEach(key => { this.draft[key] = this.temporal(row[key]) || row[key]; });
+                    this.pristine = Object.assign({}, this.draft);
+                    this.recordLoading = false;
                     // The option elements carry String(value); re-assign each relation value AFTER the
                     // options are rendered so the select finds its option and shows the label instead
                     // of an empty box over a bound id.
                     this.$nextTick(() => {
-                        (this.selected.properties || []).filter(p => p.lookup).forEach(p => {
+                        (entity.properties || []).filter(p => p.lookup).forEach(p => {
                             const value = this.draft[p.name];
                             if (value === null || value === undefined || value === '') return;
                             this.draft[p.name] = '';
@@ -327,15 +614,52 @@
                     });
                 },
 
-                cancel() { this.editing = false; this.draft = {}; this.error = ''; },
+                /** The editor names the record by its entity's name, the schema's word like the column
+                 *  names around it (the label is the plural the list is titled with). */
+                editorTitle() {
+                    if (!this.entity) return '';
+                    return this.mode === 'create'
+                        ? T('application-core:generated.defaults.newEntity', 'New {{name}}', { name: this.entity.name })
+                        : this.entity.name + (this.recordId == null ? '' : ' #' + this.recordId);
+                },
+
+                /** Whether a column holds another value than the editor opened with. Empty is one value
+                 *  (null, undefined and '' alike, and an unticked box for a new record), and a relation
+                 *  compares as text, since the picker binds the option's string value. */
+                isDirty() {
+                    if (!this.entity || this.mode === 'table' || this.recordLoading || this.recordError) return false;
+                    const norm = (p, v) => {
+                        if (p.type === 'boolean') return v ? 'true' : (v === false && this.mode === 'edit' ? 'false' : '');
+                        return v === null || v === undefined ? '' : String(v);
+                    };
+                    return this.entity.properties.some(p => norm(p, this.draft[p.name]) !== norm(p, this.pristine[p.name]));
+                },
+
+                /** Cancel, or Discard while there are changes: those are confirmed first. */
+                cancelEditor() {
+                    if (this.isDirty()) this.discardOpen = true;
+                    else this.leaveEditor();
+                },
+
+                /** Back to the table: one step Back when the editor was opened from it, else to its address. */
+                leaveEditor() {
+                    this.saveError = '';
+                    if (this.openedFromTable) {
+                        this.openedFromTable = false;
+                        window.history.back();
+                    } else {
+                        this.navigate(this.path(this.entity));
+                    }
+                },
 
                 async save() {
                     this.saving = true;
-                    this.error = '';
+                    this.saveError = '';
                     try {
                         const payload = {};
-                        for (const p of this.selected.properties) {
-                            if (this.isNew && p.pk) continue;
+                        const isNew = this.mode === 'create';
+                        for (const p of this.entity.properties) {
+                            if (isNew && p.pk) continue;
                             let v = this.draft[p.name];
                             if (v === '' || v === undefined) v = null;
                             // A relation is bound as the option's string value; send the id as the
@@ -343,34 +667,46 @@
                             if (v !== null && p.lookup && /^-?\d+$/.test(String(v))) v = Number(v);
                             payload[p.name] = v;
                         }
-                        const id = this.draft[this.selected.pk];
-                        const res = await fetch(this.isNew ? this.selected.api : this.selected.api + '/' + encodeURIComponent(id), {
-                            method: this.isNew ? 'POST' : 'PUT',
+                        const id = this.draft[this.entity.pk];
+                        const res = await fetch(isNew ? this.entity.api : this.entity.api + '/' + encodeURIComponent(id), {
+                            method: isNew ? 'POST' : 'PUT',
                             credentials: 'same-origin',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify(payload)
                         });
                         if (!res.ok) throw await this.apiError(res);
-                        this.editing = false;
-                        await this.load();
+                        this.leaveEditor();
                     } catch (e) {
-                        this.error = this.banner(e, this.t('shell.admin.saveFailed', 'Could not save the record.'));
+                        this.saveError = this.banner(e, this.t('shell.admin.saveFailed', 'Could not save the record.'));
                     } finally {
                         this.saving = false;
                     }
                 },
 
-                async remove(row) {
-                    if (!window.confirm(this.t('shell.admin.deleteConfirm', 'Delete {{name}} {{id}}?', { name: this.selected.name, id: row[this.selected.pk] }))) return;
-                    this.error = '';
+                askDelete(row) {
+                    this.actionError = '';
+                    this.deleteTarget = row;
+                    this.deleteOpen = true;
+                },
+
+                /** The record a delete names: its entity's name and its key, as the editor names it. */
+                deleteName() { return this.entity && this.deleteTarget ? this.entity.name + ' #' + this.deleteTarget[this.entity.pk] : ''; },
+
+                async confirmDelete() {
+                    const row = this.deleteTarget;
+                    this.deleteBusy = true;
                     try {
-                        const res = await fetch(this.selected.api + '/' + encodeURIComponent(row[this.selected.pk]), {
+                        const res = await fetch(this.entity.api + '/' + encodeURIComponent(row[this.entity.pk]), {
                             method: 'DELETE', credentials: 'same-origin'
                         });
                         if (!res.ok && res.status !== 204) throw await this.apiError(res);
-                        await this.load();
+                        await this.load(true);
                     } catch (e) {
-                        this.error = this.banner(e, this.t('shell.admin.deleteFailed', 'Could not delete the record.'));
+                        this.actionError = this.banner(e, this.t('shell.admin.deleteFailed', 'Could not delete the record.'));
+                    } finally {
+                        this.deleteBusy = false;
+                        this.deleteOpen = false;
+                        this.deleteTarget = null;
                     }
                 }
             }));
