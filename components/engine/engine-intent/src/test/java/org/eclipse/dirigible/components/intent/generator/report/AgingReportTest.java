@@ -75,11 +75,13 @@ class AgingReportTest {
                     "CREATE TABLE \"BILLING_INVOICE\" (\"INVOICE_ID\" INT PRIMARY KEY, \"INVOICE_ISSUED_ON\" DATE, \"INVOICE_DUE\" DATE,"
                             + " \"INVOICE_TOTAL\" DECIMAL(19,2), \"INVOICE_PAID\" DECIMAL(19,2), \"INVOICE_CUSTOMER\" INT)",
                     "INSERT INTO \"BILLING_CUSTOMER\" VALUES (1, 'Acme'), (2, 'Settled Ltd')", "INSERT INTO \"BILLING_INVOICE\" VALUES"
-                            // Acme: due tomorrow -> not yet due, never 0-30 (base-sales-invoices#27).
+                            // Acme: due tomorrow -> not yet due, never overdue (base-sales-invoices#27).
                             + " (1, DATE '2026-06-01', DATE '2026-07-01', 100, 0, 1),"
-                            // due today, partially paid -> 0 days past due, its REMAINING 150 in 0-30.
+                            // due today, partially paid -> not late yet: its REMAINING 150 is not yet due (#9108).
                             + " (2, DATE '2026-06-01', DATE '2026-06-30', 200, 50, 1),"
-                            // exactly 30 days past due -> still 0-30; 31 days -> 31-60.
+                            // due yesterday -> one day past due, the first day of 1-30.
+                            + " (11, DATE '2026-06-01', DATE '2026-06-29', 5, 0, 1),"
+                            // exactly 30 days past due -> still 1-30; 31 days -> 31-60.
                             + " (3, DATE '2026-05-01', DATE '2026-05-31', 10, NULL, 1),"
                             + " (4, DATE '2026-05-01', DATE '2026-05-30', 20, 0, 1),"
                             // 61 days -> 61-90; well past 90 -> 90+.
@@ -110,12 +112,12 @@ class AgingReportTest {
 
         assertEquals(List.of("Acme"), List.copyOf(report.keySet()), "a counterparty with nothing open must not list as a row of zeros");
         Map<String, BigDecimal> acme = report.get("Acme");
-        assertAmount("107.00", acme, "Not Yet Due"); // due tomorrow (100) + no due date (7)
-        assertAmount("160.00", acme, "Overdue 0-30"); // due today, partially paid (150) + exactly 30 days (10)
+        assertAmount("257.00", acme, "Not Yet Due"); // due tomorrow (100) + due today (150) + no due date (7)
+        assertAmount("15.00", acme, "Overdue 1-30"); // due yesterday (5) + exactly 30 days (10)
         assertAmount("20.00", acme, "Overdue 31-60");
         assertAmount("30.00", acme, "Overdue 61-90");
         assertAmount("40.00", acme, "Overdue 90+");
-        assertAmount("357.00", acme, "Open Amount");
+        assertAmount("362.00", acme, "Open Amount");
 
         BigDecimal buckets = acme.entrySet()
                                  .stream()
@@ -131,11 +133,11 @@ class AgingReportTest {
         Map<String, BigDecimal> acme = run(document(AGED_RECEIVABLES), "DATE '2026-07-31'").get("Acme");
 
         assertAmount("1006.00", acme, "Not Yet Due"); // 999 due 2026-08-05 + no due date (7)
-        assertAmount("100.00", acme, "Overdue 0-30"); // due 2026-07-01, 30 days
-        assertAmount("150.00", acme, "Overdue 31-60"); // due 2026-06-30, 31 days
+        assertAmount("100.00", acme, "Overdue 1-30"); // due 2026-07-01, 30 days
+        assertAmount("155.00", acme, "Overdue 31-60"); // due 2026-06-30, 31 days (150) + due 2026-06-29 (5)
         assertAmount("30.00", acme, "Overdue 61-90"); // 61 and 62 days
         assertAmount("70.00", acme, "Overdue 90+");
-        assertAmount("1356.00", acme, "Open Amount");
+        assertAmount("1361.00", acme, "Open Amount");
     }
 
     @Test
@@ -153,7 +155,7 @@ class AgingReportTest {
                 "the as-of date defaults to today, resolved per request by the generated repository");
 
         assertEquals(
-                List.of("Customer Name", "Not Yet Due", "Overdue 0-30", "Overdue 31-60", "Overdue 61-90", "Overdue 90+", "Open Amount"),
+                List.of("Customer Name", "Not Yet Due", "Overdue 1-30", "Overdue 31-60", "Overdue 61-90", "Overdue 90+", "Open Amount"),
                 rows(document, "columns").stream()
                                          .map(column -> column.get("alias"))
                                          .toList());
@@ -178,10 +180,10 @@ class AgingReportTest {
         assertEquals("reportDate", rows(document, "parameters").get(0)
                                                                .get("name"));
         String query = (String) document.get("query");
-        assertTrue(query.contains("CAST(Invoice.\"INVOICE_DUE\" AS DATE) > CAST(:reportDate AS DATE)"),
+        assertTrue(query.contains("CAST(Invoice.\"INVOICE_DUE\" AS DATE) >= CAST(:reportDate AS DATE)"),
                 "a timestamp due is aged by its date: " + query);
         assertFalse(query.contains(":asOf"), query);
-        assertEquals(List.of("Customer Name", "Not Yet Due", "Overdue 0-30", "Overdue 30+", "Open Amount"),
+        assertEquals(List.of("Customer Name", "Not Yet Due", "Overdue 1-30", "Overdue 30+", "Open Amount"),
                 rows(document, "columns").stream()
                                          .map(column -> column.get("alias"))
                                          .toList());

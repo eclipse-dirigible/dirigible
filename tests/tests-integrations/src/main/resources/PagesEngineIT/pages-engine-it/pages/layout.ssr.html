@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="{{ page.language }}">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!--ssr:note The page fills this slot with its own title, description and structured data. -->
+    <!--ssr:slot head-->
+    <title>{{ t('pages-engine-it:site.title', 'Demo Shop') }}</title>
+    <!--ssr:end-->
+    <link rel="canonical" href="{{ page.canonical }}" />
+    <!--ssr:if not page.indexable-->
+    <meta name="robots" content="noindex" />
+    <!--ssr:end-->
+    <script src="/webjars/codbex__harmonia/dist/harmonia.min.js"></script>
+    <link href="/webjars/codbex__harmonia/dist/harmonia.css" rel="stylesheet" />
+    <link href="{{ asset('assets/css/site.css') }}" rel="stylesheet" />
+    <script defer src="/webjars/alpinejs/dist/cdn.min.js"></script>
+  </head>
+  <!--ssr:note Alpine starts only inside an x-data root, so the body is one: without it nothing on the page is enhanced. -->
+  <body x-data>
+    <header class="hbox items-center justify-between border-b p-4">
+      <div class="vbox">
+        <a class="text-xl font-semibold" href="{{ url('/') }}">{{ t('pages-engine-it:site.title', 'Demo Shop') }}</a>
+        <span class="text-sm text-muted-foreground">{{ t('pages-engine-it:site.tagline', 'Tagline') }}</span>
+      </div>
+      <nav class="hbox gap-2">
+        <a x-h-button data-variant="link" href="{{ url('/products') }}">{{ t('pages-engine-it:nav.products', 'Products') }}</a>
+        <a x-h-button data-variant="link" href="{{ url('/faq') }}">{{ t('pages-engine-it:nav.faq', 'Questions') }}</a>
+      </nav>
+    </header>
+    <main class="vbox mx-auto w-full max-w-5xl gap-6 p-6">
+      <!--ssr:slot content-->
+      <!--ssr:end-->
+    </main>
+  </body>
+</html>

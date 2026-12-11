@@ -65,7 +65,7 @@
   <!-- Error -->
   <div x-show="state === 'error'" x-h-info-page>
     <div x-h-info-page-header>
-      <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-error" role="img" aria-label="error"></svg></div>
+      <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-error" role="presentation" aria-hidden="true"></svg></div>
       <div x-h-info-page-title x-text="T('$projectName:${tprefix}.messages.error.loading', 'Could not load')"></div>
       <div x-h-info-page-description x-text="error"></div>
     </div>
@@ -108,7 +108,8 @@
             <template x-for="(col, ci) in columns" :key="col.name">
               <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''">
                 <template x-if="col.status"><span x-h-badge :data-variant="statusVariant(statusText(row), row[col.name])" x-text="statusText(row)"></span></template>
-                <template x-if="!col.status"><span x-text="display(row, col)"></span></template>
+                <template x-if="!col.status &amp;&amp; col.link &amp;&amp; linkHref(row[col.name])"><a :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" data-row-control x-text="linkHref(row[col.name])"></a></template>
+                <template x-if="!col.status &amp;&amp; !(col.link &amp;&amp; linkHref(row[col.name]))"><span x-text="display(row, col)"></span></template>
               </td>
             </template>
             <!-- The row's own actions on the personal surface (#8406) - a transition its owner runs on
@@ -140,5 +141,32 @@
         </template>
       </tbody>
     </table>
+  </div>
+## Pager (#9273): the list holds one page of the caller's rows; first / last / the current page's
+## neighbours with an ellipsis over each gap (pageWindow).
+  <div class="hbox items-center justify-between gap-2" x-show="state === 'default' &amp;&amp; listTotal > 0">
+    <span class="text-sm text-muted-foreground" x-text="showingRange()"></span>
+    <nav x-h-pagination class="w-fit!" x-show="totalPages > 1">
+      <ul x-h-pagination-content>
+        <li x-h-pagination-item>
+          <a x-h-pagination-link.previous href="#" :aria-label="T('$projectName:${tprefix}.defaults.previous', 'Previous')" :aria-disabled="currentPage <= 1" :tabindex="currentPage <= 1 ? -1 : 0" @click.prevent="if (currentPage > 1) goPage(currentPage - 1)">
+            <svg x-h-lucide role="presentation" data-lucide="chevron-left"></svg>
+            <span x-h-pagination-link-label x-text="T('$projectName:${tprefix}.defaults.previous', 'Previous')"></span>
+          </a>
+        </li>
+        <template x-for="(p, i) in pageWindow()" :key="i">
+          <li x-h-pagination-item>
+            <template x-if="p === '...'"><span x-h-pagination-ellipsis></span></template>
+            <template x-if="p !== '...'"><a x-h-pagination-link="currentPage === p" href="#" @click.prevent="goPage(p)" x-text="p"></a></template>
+          </li>
+        </template>
+        <li x-h-pagination-item>
+          <a x-h-pagination-link.next href="#" :aria-label="T('$projectName:${tprefix}.defaults.next', 'Next')" :aria-disabled="currentPage >= totalPages" :tabindex="currentPage >= totalPages ? -1 : 0" @click.prevent="if (currentPage < totalPages) goPage(currentPage + 1)">
+            <span x-h-pagination-link-label x-text="T('$projectName:${tprefix}.defaults.next', 'Next')"></span>
+            <svg x-h-lucide role="presentation" data-lucide="chevron-right"></svg>
+          </a>
+        </li>
+      </ul>
+    </nav>
   </div>
 </div>

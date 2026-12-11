@@ -66,7 +66,7 @@
       <div class="vbox size-full" style="position: relative;" @dragover="onDragOver($event)" @dragleave="onDragLeave()" @drop="onDrop($event)">
         <div x-show="showDropZone" x-h-info-page class="size-full" style="position:absolute; inset:0; z-index:5; background:var(--background); opacity:0.96;">
           <div x-h-info-page-header>
-            <div x-h-info-page-media.icon><svg x-h-icon data-icon="import" role="img" aria-label="upload"></svg></div>
+            <div x-h-info-page-media.icon><svg x-h-icon data-icon="import" role="presentation" aria-hidden="true"></svg></div>
             <div x-h-info-page-title x-text="T('application-core:shell.documents.dropFiles', 'Drop files here')"></div>
           </div>
         </div>
@@ -144,7 +144,7 @@
         <!-- Empty / not previewable -->
         <div x-show="!selectedFile || !canPreview" x-h-info-page class="p-4">
           <div x-h-info-page-header>
-            <div x-h-info-page-media.icon><svg x-h-lucide data-lucide="eye" role="img" aria-label="preview"></svg></div>
+            <div x-h-info-page-media.icon><svg x-h-lucide data-lucide="eye" role="presentation" aria-hidden="true"></svg></div>
             <div x-h-info-page-title x-text="T('application-core:shell.documents.filePreview', 'File Preview')"></div>
             <div x-h-info-page-description x-text="(selectedFile && !canPreview) ? T('application-core:shell.documents.cannotPreview', 'This file cannot be previewed.') : T('application-core:shell.documents.previewHint', 'Click on a file to see its preview.')"></div>
           </div>

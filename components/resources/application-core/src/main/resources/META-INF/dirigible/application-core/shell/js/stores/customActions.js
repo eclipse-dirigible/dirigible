@@ -34,6 +34,8 @@
  * MULTISELECT of declared `options`, sent as a JSON array in options order. An EMAIL input refuses an
  * address the forms' `email` rule refuses, a DROPDOWN may choose from declared `options` without a
  * request, and a lookup's key is sent typed by its `keyType` (issue #8366).
+ * A create-from's dialog carries the same `description`, `submit` and per-entry `help` (issue #9197),
+ * with `texts.key`: the catalog entry its texts are translated under before the dialog opens.
  *
  * It is a global Alpine store so every generated view reads it the same way:
  *   $store.customActions.getActions(view, 'page')            -> the view's toolbar actions
@@ -75,6 +77,7 @@ document.addEventListener('alpine:init', () => {
     confirmBusy: false,
     confirmText: '',      // a call's `confirm`, its {property} placeholders filled from the record
     dialogDescription: '', // a call's `description`, filled the same way - shown in both dialogs
+    translatedAction: null, // the action a dialog is open for, its texts in the user's language (#9197)
     // Prompt-before-run state (issue #6685): a generate action may declare a small input form
     // (`prompt` on the descriptor) - the values the target needs that cannot be derived from the
     // source (which payment, how much). The dialog's controls are resolved AT RUNTIME from the
@@ -314,6 +317,17 @@ document.addEventListener('alpine:init', () => {
     //     endpoint (issue #8090) - see runCall.
     trigger(action, id, record) {
       if (!action) return;
+      // A dialog whose texts are in a catalog (issue #9197) opens once they are read in the user's
+      // language; the copy it opens with carries no `texts`, so this runs once.
+      if (action.texts && action.texts.key && (action.endpoint || action.call)) {
+        this.inLanguage(action).then((translated) => {
+          // Read back through the store: the dialogs compare the action they hold with the one they
+          // were opened for, and what the store holds is its reactive twin, not the object put in.
+          this.translatedAction = translated;
+          this.trigger(this.translatedAction, id, record);
+        });
+        return;
+      }
       if (action.endpoint || action.call) {
         // A declared input form (issue #6685) opens the prompt dialog instead of the plain
         // confirm; when the target's detail registration is unavailable (e.g. the shared shell,
@@ -339,6 +353,24 @@ document.addEventListener('alpine:init', () => {
       this.dialogUrl = url;
       this.dialogTitle = action.label || this.t('shell.customActions.action', 'Action');
       this.dialogOpen = true;
+    },
+
+    // An action with its dialog texts in the user's language (issue #9197): `description`, `submit` and
+    // each prompt entry's `help` are the default-language texts, and `texts.key` is where the catalog
+    // of the model that declares the action carries them - `description`, `submit`, `help.<input>`.
+    // That catalog is loaded first: a cross-model source's view hosts the action in a shell that need
+    // not have it. The {property} placeholders stay as authored; the dialog fills them afterwards.
+    async inLanguage(action) {
+      const key = action.texts.key;
+      const translate = (path, text) => (text && typeof window.T === 'function') ? window.T(key + '.' + path, text) : text;
+      if (window.AppI18nAddNamespaces && key.indexOf(':') > 0) await AppI18nAddNamespaces([key.split(':')[0]]);
+      const translated = { ...action, texts: null };
+      if (action.description) translated.description = translate('description', action.description);
+      if (action.submit) translated.submit = translate('submit', action.submit);
+      if (Array.isArray(action.prompt)) {
+        translated.prompt = action.prompt.map((p) => (p && p.help ? { ...p, help: translate('help.' + p.name, p.help) } : p));
+      }
+      return translated;
     },
 
     // The confirm dialog's Run/Cancel pair. Run stays disabled while the POST is in flight so a
@@ -392,7 +424,10 @@ document.addEventListener('alpine:init', () => {
                           : { name: p.name, label: p.name, widget: 'TEXT', required: !!p.required };
         // The SOURCE property the input defaults to (issue #7748): the controller applies it to an
         // input left empty, so a defaulted input is never missing.
-        return p.default ? { ...typed, sourceDefault: p.default } : typed;
+        // A create-from input's help line (issue #9197), on its prompt entry: its control is the
+        // target's own, which carries none.
+        const helped = p.help ? { ...typed, help: p.help } : typed;
+        return p.default ? { ...helped, sourceDefault: p.default } : helped;
       });
       // A caption is keyed in the catalog of the model declaring its property (#7820): a cross-model
       // target's in its owner's, which this shell need not have loaded (nor its own, where a cross-model
@@ -508,7 +543,8 @@ document.addEventListener('alpine:init', () => {
       });
     },
 
-    // A call dialog's two texts, filled from the record it was opened on.
+    // A dialog's two texts, filled from the record it was opened on: a call's, and a create-from's
+    // description (issue #9197).
     async describe(action, record) {
       return {
         description: await this.fillText(action, record, action.description),

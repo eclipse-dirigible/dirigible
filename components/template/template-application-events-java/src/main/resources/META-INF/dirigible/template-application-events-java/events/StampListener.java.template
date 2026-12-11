@@ -1,0 +1,99 @@
+package gen.events.${javaGenFolderName};
+
+#if($byRecord || !$stampsAt)
+import org.eclipse.dirigible.sdk.log.Logger;
+import org.eclipse.dirigible.sdk.log.Logging;
+#end
+import org.flowable.engine.delegate.TaskListener;
+import org.flowable.task.service.delegate.DelegateTask;
+
+import gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository;
+
+/**
+#if($byLogin)
+ * Stamps who completed the ${userTask} task of the ${process} process (their login, into
+ * ${entity}.${byField})#if($stampsAt) and when (into ${entity}.${atField})#end on the ${entity} it decided -
+#elseif($byRecord)
+ * Stamps who completed the ${userTask} task of the ${process} process (their ${byTargetEntity}
+ * record, into ${entity}.${byFkProperty})#if($stampsAt) and when (into ${entity}.${atField})#end on the ${entity} it decided -
+#else
+ * Stamps when the ${userTask} task of the ${process} process was completed (into
+ * ${entity}.${atField}) on the ${entity} it decided -
+#end
+ * the user task's stamp. Generated from the intent .glue file - do not edit; it is re-generated with
+ * the application.
+ * <p>
+ * Runs as the task's "complete" listener, inside the completion itself, so whatever completes the task
+ * (the Inbox, the record page, the REST API) stamps the record, and a stamp that cannot be written
+ * fails the completion. The write is ONE targeted write of the stamped columns and the record's
+ * update-audit columns, made by the platform rather than through a form, so the stamped fields can
+ * stay read-only for people. It publishes no "-updated" event: it records the decision, it is not an
+ * edit that onUpdate reactions should see.
+ */
+public class ${className} implements TaskListener {
+#if($byLogin || $byRecord)
+
+    /** The variable the platform records the user of a completion in, for this task. */
+    private static final String COMPLETED_BY = "__completedBy_${userTask}";
+#end
+#if($byRecord || !$stampsAt)
+
+    private static final Logger LOG = Logging.getLogger("gen.events.${javaGenFolderName}.${className}");
+#end
+
+    private final ${entity}Repository repository = new ${entity}Repository();
+
+    @Override
+    public void notify(DelegateTask task) {
+        Object key = task.getVariable("${keyProperty}");
+        if (!(key instanceof Number)) {
+            return;
+        }
+        java.util.Map<String, Object> values = new java.util.LinkedHashMap<>();
+#if($byLogin)
+        String completedBy = completedBy(task);
+        if (completedBy != null) {
+            values.put("${byField}", completedBy);
+        }
+#elseif($byRecord)
+        String completedBy = completedBy(task);
+        Object completer = completedBy == null ? null
+                : new ${byIdentityRepositoryClass}().findByIdentity("${byIdentityProperty}", completedBy)
+                                                    .map(identity -> (Object) identity.${byTargetKey})
+                                                    .orElse(null);
+        if (completer != null) {
+            values.put("${byFkProperty}", completer);
+        } else if (completedBy != null) {
+            // The completer has no ${byTargetEntity} record (an administrator, a technical user): the
+            // decision still stands, and its moment is still stamped.
+            LOG.warn("Process [{}] task [{}]: no ${byTargetEntity} maps to the completer [{}] - ${entity} [{}] ${byFkProperty} left as it is",
+                    "${process}", task.getTaskDefinitionKey(), completedBy, key);
+        }
+#end
+#if($stampsAt)
+        values.put("${atField}", java.time.Instant.now());
+#else
+        if (values.isEmpty()) {
+            LOG.warn("Process [{}] task [{}]: the completer is not known - ${entity} [{}] left as it is", "${process}",
+                    task.getTaskDefinitionKey(), key);
+            return;
+        }
+#end
+        repository.updateAuthored(((Number) key).${keyAccessor}(), values);
+    }
+#if($byLogin || $byRecord)
+
+    /**
+     * Who completed the task: the user the platform recorded for the completion, else the task's
+     * assignee (a completion that did not go through the platform's task service).
+     */
+    private static String completedBy(DelegateTask task) {
+        Object recorded = task.getVariable(COMPLETED_BY);
+        if (recorded != null && !recorded.toString()
+                                         .isBlank()) {
+            return recorded.toString();
+        }
+        return task.getAssignee();
+    }
+#end
+}

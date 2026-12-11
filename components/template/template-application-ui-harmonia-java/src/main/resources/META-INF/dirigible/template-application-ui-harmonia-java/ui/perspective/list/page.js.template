@@ -7,7 +7,8 @@
 /*
  * List page component for ${name} — the athena list state machine
  * (loading | error | empty | no-results | default) on the fetch entity client,
- * with search, tri-state column sort and client-side pagination.
+ * with search, tri-state column sort and pagination - all three asked of the server, which answers
+ * one page and the count it is a page of (#9273).
  */
 ## A boolean's words (#8564): its own intent `labels:`, else the shared Yes / No - [key, word] per value,
 ## resolved by the shared basePage.booleanText.
@@ -32,6 +33,12 @@ document.addEventListener('alpine:init', () => {
     sortDirection: null,
     currentPage: 1,
     pageSize: 20,
+    // The rows the search leaves in all, as the controller counts them: `items` holds only the page
+    // on screen (#9273). A read in flight keeps the settled rows on screen; readSeq drops an answer a
+    // newer change has superseded.
+    listTotal: 0,
+    reading: false,
+    readSeq: 0,
     selected: null,   // the row shown in the right-hand details pane
 
     // Controller path for ${name}, relative to App.config.restBase
@@ -70,19 +77,70 @@ document.addEventListener('alpine:init', () => {
       }
       this.error = null;
       try {
-        // TODO (Phase 2): use the controller's $limit/$offset + /count for server-side paging.
-        this.items = await App.services.api.getAll(this.apiPath);
-        this.state = this.items.length === 0 ? 'empty' : 'default';
-        // A quiet re-read keeps the page, unless the rows it stood on are gone.
-        this.currentPage = Math.min(this.currentPage, this.totalPages);
+        await this.readPage();
+        this.state = this.listTotal === 0 ? 'empty' : 'default';
         this.lastUpdated = new Date();
-        // Keep the current selection if it still exists, else clear it.
-        if (this.selected) {
-          this.selected = this.items.find(it => it.${primaryKeysString} === this.selected.${primaryKeysString}) || null;
-        }
       } catch (e) {
         this.error = App.services.apiErrors.messageFor(e, T('$projectName:${tprefix}.messages.error.loadList', 'Could not load the list.'));
         this.state = 'error';
+      }
+      this.refreshIcons();
+    },
+
+    // The rows of the current page under the search and the sort in force, and how many rows the
+    // search leaves in all (#9273) - one bounded read and one count, whatever the table holds. A page
+    // the rows no longer reach (rows deleted meanwhile) gives way to the last page there is.
+    async readPage() {
+      let page = await this.queryPage();
+      if (!page.rows.length && page.total > 0) {
+        this.currentPage = Math.ceil(page.total / this.pageSize);
+        page = await this.queryPage();
+      }
+      this.items = page.rows;
+      this.listTotal = page.total;
+      this.loadLookups();
+      // The selected record stays in the panel; on this page it shows the row as just read.
+      if (this.selected) {
+        this.selected = this.items.find(it => it.${primaryKeysString} === this.selected.${primaryKeysString}) || this.selected;
+      }
+    },
+    async queryPage() {
+      const filter = await this.listFilter();
+      if (!filter) return { rows: [], total: 0 };
+      return this.readListPage(this.apiPath, filter, { page: this.currentPage, pageSize: this.pageSize,
+        sort: this.sortColumn, order: this.sortDirection });
+    },
+    // The search box as one search body (anyOf); null when no column can hold the typed text.
+    async listFilter() {
+      const anyOf = await this.searchConditions(this.searchTerm, this.exportColumns, (col, text) => this.searchLabelKeys(col, text));
+      if (anyOf === null) return null;
+      return anyOf.length ? { anyOf } : {};
+    },
+    // The keys of a relation column whose label holds the typed text, as the column shows it: the
+    // first page of its target's matches, found on the server (#8358).
+    async searchLabelKeys(col, text) {
+      const rel = this.relations[col.name];
+      if (!rel || rel.multi) return [];
+      const rows = await this.labelMatches(rel.url, rel.text, text);
+      this.rememberLabels(col.name, rows);
+      return (rows || []).map(e => e[rel.key]);
+    },
+    // Re-read the page on screen under what the user just changed - the search, the sort, the page -
+    // keeping the settled rows until the answer arrives.
+    async showPage() {
+      const seq = ++this.readSeq;
+      this.reading = true;
+      this.error = null;
+      try {
+        await this.readPage();
+        if (seq !== this.readSeq) return;   // a newer change already superseded this response
+        this.state = this.listTotal === 0 ? 'empty' : 'default';
+      } catch (e) {
+        if (seq !== this.readSeq) return;
+        this.error = App.services.apiErrors.messageFor(e, T('$projectName:${tprefix}.messages.error.loadList', 'Could not load the list.'));
+        this.state = 'error';
+      } finally {
+        if (seq === this.readSeq) this.reading = false;
       }
       this.refreshIcons();
     },
@@ -97,6 +155,12 @@ document.addEventListener('alpine:init', () => {
     get selectedId() { return this.selected ? this.selected.${primaryKeysString} : null; },
     isSelected(row)  { return this.selected && row.${primaryKeysString} === this.selected.${primaryKeysString}; },
     selectRow(row)   { this.selected = row; this.refreshIcons(); },
+    // A click on a row selects it - except one on a link in a cell (a URL field, #9249), which opens
+    // its own address.
+    rowClicked(event, row) {
+      if (event.target.closest('[data-row-control]')) return;
+      this.selectRow(row);
+    },
     // Dismiss the detail panel: drop the selection so the list returns to full width and the row
     // highlight clears (issue #7463).
     closeDetails()   { this.selected = null; this.refreshIcons(); },
@@ -115,24 +179,47 @@ document.addEventListener('alpine:init', () => {
       return window.HarmoniaFormat.value(v, isDate);
     },
 
-    lookups: {},   // relationship property name -> { fkValue: label }
-    // Fetch the referenced rows for each relationship (DROPDOWN) and MULTISELECT property once,
-    // mapping key -> label.
-    async loadLookups() {
-      const all = {};
+    lookups: {},   // relationship property name -> { fkValue: label }, for the keys read so far
+    // Where each relationship (DROPDOWN, EntityStatus) and MULTISELECT column's labels come from.
+    relations: {
 #foreach($property in $properties)
 #if($property.widgetType == "DROPDOWN" || $property.widgetType == "DOCUMENT_STATUS" || $property.widgetType == "MULTISELECT")
+      '${property.name}': { url: '${property.widgetDropdownControllerUrl}', key: '${property.widgetDropDownKey}', text: '${property.widgetDropDownValue}'#if($property.widgetType == "MULTISELECT"), multi: true#end#if($property.widgetDropDownDocumentNumber), documentNumber: true#end },
+#end
+#end
+    },
+    rememberLabels(name, rows) {
+      const rel = this.relations[name];
+      const map = { ...(this.lookups[name] || {}) };
+      (rows || []).forEach(e => { map[e[rel.key]] = rel.documentNumber ? window.HarmoniaFormat.documentNumber(e[rel.text]) : e[rel.text]; });
+      this.lookups = { ...this.lookups, [name]: map };
+    },
+    // The labels of the relation keys on screen (#8358): the keys the page's rows hold, read with one
+    // IN per relation - never the target table. Keys already known are not asked for again, and a call
+    // made while one runs is folded into one more run after it.
+    lookupsLoading: false,
+    lookupsAgain: false,
+    async loadLookups() {
+      if (this.lookupsLoading) { this.lookupsAgain = true; return; }
+      this.lookupsLoading = true;
       try {
-        const opt${property.name} = await App.services.api.getAll('${property.widgetDropdownControllerUrl}', { baseUrl: '' });
-        const map${property.name} = {};
-        (opt${property.name} || []).forEach(e => { map${property.name}[e.${property.widgetDropDownKey}] = #labelOf($property "e"); });
-        all['${property.name}'] = map${property.name};
-      } catch (e) {
-        console.error('[${name}ListPage] failed to load lookup for ${property.name}', e);
+        do {
+          this.lookupsAgain = false;
+          await Promise.all(Object.keys(this.relations).map(async (name) => {
+            const rel = this.relations[name];
+            const known = this.lookups[name] || {};
+            const missing = this.keysOf(this.items, name, rel.multi).filter(k => !Object.prototype.hasOwnProperty.call(known, String(k)));
+            if (!missing.length) return;
+            try {
+              this.rememberLabels(name, await this.rowsByKeys(rel.url, rel.key, missing));
+            } catch (e) {
+              console.error('[${name}ListPage] failed to load the labels of ' + name, e);
+            }
+          }));
+        } while (this.lookupsAgain);
+      } finally {
+        this.lookupsLoading = false;
       }
-#end
-#end
-      this.lookups = all;
       this.refreshIcons();
     },
     // A relationship FK shows its referenced label; otherwise fall back to the formatted value.
@@ -176,51 +263,30 @@ document.addEventListener('alpine:init', () => {
     get displayState() {
       if (this.state === 'loading') return 'loading';
       if (this.state === 'error')   return 'error';
-      if (this.items.length === 0)  return 'empty';
-      if (this.searchTerm && this.filteredItems.length === 0) return 'no-results';
+      // While a read is in flight the settled rows stay on screen (only a spinner if there are none).
+      if (this.reading) return this.items.length ? 'default' : 'loading';
+      if (this.items.length === 0)  return this.searchTerm ? 'no-results' : 'empty';
       return 'default';
     },
 
-    get filteredItems() {
-      if (!this.searchTerm) return this.items;
-      const q = this.searchTerm.toLowerCase();
-      // The search matches what each column shows, not the row's raw values: a relation column holds
-      // only the key and shows the referenced record's label (issue #8561) - resolved exactly as the
-      // cell, the sort and the export resolve it.
-      return this.items.filter(it => this.exportColumns.some(c =>
-        String(this.exportCell(it, c)).toLowerCase().includes(q)));
-    },
+    // The page on screen, in the order the server read it (#9273): the search and the sort are the
+    // server's, so the rows are already the ones to show.
+    get filteredItems() { return this.items; },
+    get sortedItems() { return this.items; },
+    get paginatedItems() { return this.items; },
+    get totalPages() { return Math.max(1, Math.ceil(this.listTotal / this.pageSize)); },
 
-    get sortedItems() {
-      if (!this.sortColumn) return this.filteredItems;
-      const col = this.sortColumn;
-      const dir = this.sortDirection;
-      // A relation column shows the referenced record's label, not its key, so it sorts by that label
-      // (issue #7721) - resolved exactly as the cell and the export resolve it.
-      const relation = this.exportColumns.find(c => c.name === col && (c.fk || c.multi));
-      if (relation) {
-        const collator = this.textCollator();
-        const sign = dir === 'asc' ? 1 : -1;
-        return [...this.filteredItems].sort((a, b) =>
-          sign * collator.compare(this.exportCell(a, relation), this.exportCell(b, relation)));
-      }
-      // A date column sorts chronologically however the controller serialised it (issue #8433).
-      return [...this.filteredItems].sort((a, b) => this.compareSortValues(a[col], b[col], dir));
-    },
+    // The search box asks the server, from the first page (the view debounces the typing).
+    onSearchChange() { this.currentPage = 1; this.showPage(); },
+    clearSearch()    { this.searchTerm = ''; this.currentPage = 1; this.showPage(); },
 
-    get totalPages() {
-      return Math.max(1, Math.ceil(this.sortedItems.length / this.pageSize));
-    },
-
-    get paginatedItems() {
-      const start = (this.currentPage - 1) * this.pageSize;
-      return this.sortedItems.slice(start, start + this.pageSize);
-    },
-
-    onSearchChange() { this.currentPage = 1; this.refreshIcons(); },
-    clearSearch()    { this.searchTerm = ''; this.currentPage = 1; this.refreshIcons(); },
-
+    // The sort is the server's: a column orders the rows by the value it holds - a relation column by
+    // the key it holds, which keeps each related record's rows together, since the label it shows
+    // lives in another table. A collection column (intent `list:` path) is computed per page, so the
+    // server cannot sort by it at all.
+    isSortable(column) { return !this.exportColumns.some(c => c.name === column && c.list); },
     cycleSort(column) {
+      if (!this.isSortable(column)) return;
       if (this.sortColumn !== column) {
         this.sortColumn = column;
         this.sortDirection = 'asc';
@@ -231,7 +297,7 @@ document.addEventListener('alpine:init', () => {
         this.sortDirection = null;
       }
       this.currentPage = 1;
-      this.refreshIcons();
+      this.showPage();
     },
 
     // The header's aria-sort: the sort state a screen reader announces with the column (#7645).
@@ -243,9 +309,10 @@ document.addEventListener('alpine:init', () => {
     isSortedDesc(col) { return this.sortColumn === col && this.sortDirection === 'desc'; },
     isUnsorted(col)   { return this.sortColumn !== col; },
 
+    // A page turn reads the page it turns to (#9273).
     goPage(n) {
       this.currentPage = Math.max(1, Math.min(n, this.totalPages));
-      this.refreshIcons();
+      this.showPage();
     },
 
     // The page numbers the pager shows: first, last and the current page's neighbours, '...' over
@@ -267,29 +334,43 @@ document.addEventListener('alpine:init', () => {
     exportColumns: [
 #foreach($property in $listProperties)
 #if(!$property.dataAutoIncrement && $property.widgetIsMajor)
-      { name: '${property.name}', label: '#if($property.widgetLabel)${property.widgetLabelJs}#else${property.name}#end', tkey: '$projectName:${tprefix}.t.${property.dataName}'#if($property.widgetType == "MULTISELECT"), multi: true#elseif($property.widgetType == "DROPDOWN" || $property.widgetType == "DOCUMENT_STATUS"), fk: true#elseif($property.isNumberType), number: true#end#if($property.isDateType), date: true#end#if($property.numberStampOnIssue), documentNumber: true#end#if($property.booleanTrueKey), bool: #booleanWords($property)#end },
+      { name: '${property.name}', label: '#if($property.widgetLabel)${property.widgetLabelJs}#else${property.name}#end', tkey: '$projectName:${tprefix}.t.${property.dataName}'#if($property.collectionColumn), list: true#elseif($property.widgetType == "MULTISELECT"), multi: true#elseif($property.widgetType == "DROPDOWN" || $property.widgetType == "DOCUMENT_STATUS"), fk: true#elseif($property.isNumberType), number: true#end#if($property.isDateType), date: true#end#if($property.numberStampOnIssue), documentNumber: true#end#if($property.booleanTrueKey), bool: #booleanWords($property)#end },
 #end
 #end
     ],
     exportCell(row, col) {
       const v = row[col.name];
       if (v == null || v === '') return '';
+      if (col.list) return v.join(', ');
       if (col.multi) return this.multiLookupText(col.name, v);
       if (col.documentNumber) return String(window.HarmoniaFormat.documentNumber(v));
       if (col.bool) return this.booleanText(v, col.bool);
       return col.fk ? this.lookupText(col.name, v) : this.displayValue(v, !!col.date);
     },
-    // Export / Print take a scope (#8434): 'all' (the default) is the full filtered and sorted set,
-    // 'page' is the page the table shows right now.
-    exportScopeRows(scope) {
-      return scope === 'page' ? this.paginatedItems : this.sortedItems;
+    // Export / Print take a scope (#8434): 'page' is the page on screen, 'all' (the default) every row
+    // the search leaves, in the list's order - read from the server when asked for, since the list
+    // holds one page (#9273).
+    async exportScopeRows(scope) {
+      if (scope === 'page') return this.items;
+      const filter = await this.listFilter();
+      return filter ? this.readListRows(this.apiPath, filter, { sort: this.sortColumn, order: this.sortDirection }) : [];
     },
-    exportCsv(scope) {
-      this.exportRowsCsv(this.exportScopeRows(scope), this.exportColumns, (r, c) => this.exportCell(r, c), '${name}.csv');
+    async exportCsv(scope) {
+      try {
+        this.exportRowsCsv(await this.exportScopeRows(scope), this.exportColumns, (r, c) => this.exportCell(r, c), '${name}.csv');
+      } catch (e) {
+        this.error = App.services.apiErrors.messageFor(e, T('$projectName:${tprefix}.messages.error.loadList', 'Could not load the list.'));
+        this.state = 'error';
+      }
     },
-    printList(scope) {
-      this.printRows(this.exportScopeRows(scope), this.exportColumns, (r, c) => this.exportCell(r, c),
-        T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}'));
+    async printList(scope) {
+      try {
+        this.printRows(await this.exportScopeRows(scope), this.exportColumns, (r, c) => this.exportCell(r, c),
+          T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}'));
+      } catch (e) {
+        this.error = App.services.apiErrors.messageFor(e, T('$projectName:${tprefix}.messages.error.loadList', 'Could not load the list.'));
+        this.state = 'error';
+      }
     },
 #if($calendarView)
 

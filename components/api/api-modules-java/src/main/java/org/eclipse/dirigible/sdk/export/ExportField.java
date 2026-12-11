@@ -353,8 +353,7 @@ public final class ExportField {
         }
         if (text.length() > width) {
             if (!truncate) {
-                throw new IllegalArgumentException(
-                        "field [" + name + "]: [" + text + "] is " + text.length() + " characters, wider than its " + width);
+                throw ExportMessages.tooWide(name, text, text.length(), width);
             }
             return text.substring(0, width);
         }
@@ -391,7 +390,8 @@ public final class ExportField {
             return new BigDecimal(String.valueOf(value)
                                         .trim());
         } catch (NumberFormatException ex) {
-            throw new IllegalArgumentException("field [" + name + "]: [" + value + "] is not a number", ex);
+            throw ExportMessages.notNumber(name, value)
+                                .causedBy(ex);
         }
     }
 
@@ -436,7 +436,8 @@ public final class ExportField {
             return OffsetDateTime.parse(text)
                                  .atZoneSameInstant(ZoneId.systemDefault());
         } catch (DateTimeParseException ex) {
-            throw new IllegalArgumentException("field [" + name + "]: [" + text + "] is not a date", ex);
+            throw ExportMessages.notDate(name, text)
+                                .causedBy(ex);
         }
     }
 
@@ -495,8 +496,7 @@ public final class ExportField {
                                  .replaceAll("(?U)\\s+", " ");
             }
             if (failOnLoss && !essence(value).equals(essence(written))) {
-                throw new IllegalArgumentException("field [" + field + "]: [" + value + "] would be written as [" + written
-                        + "], which changes more than case, punctuation and whitespace");
+                throw ExportMessages.loss(field, value, written);
             }
             return written;
         }
@@ -512,8 +512,7 @@ public final class ExportField {
                 } else if (disallowed == Disallowed.SPACE) {
                     kept.append(' ');
                 } else if (disallowed == Disallowed.FAIL) {
-                    throw new IllegalArgumentException(
-                            "field [" + field + "]: [" + value + "] carries [" + character + "], which the field does not allow");
+                    throw ExportMessages.disallowed(field, value, character);
                 }
             }
             return kept.toString();

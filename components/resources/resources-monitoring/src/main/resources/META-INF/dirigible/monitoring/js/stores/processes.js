@@ -138,8 +138,9 @@ document.addEventListener('alpine:init', () => {
       } catch (e) {
         console.error('monitoring: ' + action + ' failed for instance ' + this.selectedId, e);
         this.actionResult = { variant: 'negative',
-          // the server's sentence for a refusal (400/409), else the page's own (#8856)
-          text: App.services.apiErrors.refusalMessageFor(e, T('monitoring:processes.actionFailed', 'The action failed.')) };
+          // the server's sentence for a refusal (400/409), else the page's own - with the failure's
+          // message beside it on a fault (#8856, #9125)
+          text: window.MonitoringOps.failureMessage(e, T('monitoring:processes.actionFailed', 'The action failed.')) };
       } finally {
         this.acting = false;
       }

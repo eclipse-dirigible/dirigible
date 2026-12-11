@@ -57,6 +57,14 @@ public class FieldIntent {
     private boolean primaryKey;
     private boolean generated;
     /**
+     * The floor of a generated primary key ({@code generated: { from: 1000000000000 }}, dirigible
+     * #9275): the first value the database generates, and the value a seed import never moves the
+     * counter below, so keys a seed takes from a lower range never meet a key a user's create gets.
+     * Null when the key is generated from the database's default start. Transient: the parser lifts it
+     * off the raw {@code generated} mapping, so it is never a key an author spells on its own.
+     */
+    private transient Long generatedFrom;
+    /**
      * {@code unique: true} or {@code unique: { ignoreCase: true }} (dirigible #8095), null when the
      * field is not a key. See {@link FieldUniqueIntent}.
      */
@@ -236,11 +244,14 @@ public class FieldIntent {
     private String emptyText;
 
     /**
-     * Optional named input format for a {@code string} field - a preset over {@link #pattern}. Today
-     * the only value is {@code email}, which selects the EMAIL widget in the generated UI (so the input
-     * is a {@code type="email"} control) and supplies the canonical address regex, giving the same
-     * server-side 400 and client-side feedback an authored {@code pattern} would. Mutually exclusive
-     * with {@code pattern}: declaring both would leave which one wins ambiguous.
+     * Optional named input format for a {@code string} field - a preset over {@link #pattern}.
+     * {@code email} selects the EMAIL widget in the generated UI (so the input is a
+     * {@code type="email"} control) and supplies the canonical address regex, giving the same
+     * server-side 400 and client-side feedback an authored {@code pattern} would. {@code iban} (#8302)
+     * also checks the check digits. {@code url} (#9249) accepts an absolute {@code http(s)} address
+     * only and selects the URL widget: a {@code type="url"} input, and a link that opens in a new tab
+     * wherever the value is shown (forms in preview, record pages, lists, task forms). Mutually
+     * exclusive with {@code pattern}: declaring both would leave which one wins ambiguous.
      */
     private String format;
 
@@ -292,6 +303,16 @@ public class FieldIntent {
      * {@link DependsOnIntent}.
      */
     private DependsOnIntent dependsOn;
+
+    /**
+     * A date that follows another date plus a number of days until the user edits it
+     * ({@code follows: addDays(Date, Customer.DueDays)}, dirigible #9210): the first operand is a date
+     * field of the same entity, the second the days - an integer field of the entity, or of the record
+     * one of its to-one relations points at. The generated form recomputes the field when an input
+     * changes, while it is empty or still holds the value the form computed; the generated repository
+     * fills it only when it arrives empty, and a missing input leaves it as it is.
+     */
+    private String follows;
 
     /**
      * Optional first-class document numbering: the platform maintains a per-series counter and stamps
@@ -394,6 +415,14 @@ public class FieldIntent {
 
     public void setGenerated(boolean generated) {
         this.generated = generated;
+    }
+
+    public Long getGeneratedFrom() {
+        return generatedFrom;
+    }
+
+    public void setGeneratedFrom(Long generatedFrom) {
+        this.generatedFrom = generatedFrom;
     }
 
     public boolean isUnique() {
@@ -706,6 +735,14 @@ public class FieldIntent {
 
     public void setSize(Integer size) {
         this.size = size;
+    }
+
+    public String getFollows() {
+        return follows;
+    }
+
+    public void setFollows(String follows) {
+        this.follows = follows;
     }
 
     public DependsOnIntent getDependsOn() {

@@ -32,6 +32,13 @@
             "collection": "claimListeners"
         },
         {
+            "location": "/template-application-events-java/events/StampListener.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{className}}.java",
+            "engine": "velocity",
+            "collection": "stampListeners"
+        },
+        {
             "location": "/template-application-events-java/events/Members.java.template",
             "action": "generate",
             "rename": "gen/events/{{javaGenFolderName}}/{{className}}.java",
@@ -67,6 +74,13 @@
             "collection": "waits"
         },
         {
+            "location": "/template-application-events-java/events/TaskEnd.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{className}}End.java",
+            "engine": "velocity",
+            "collection": "taskEnds"
+        },
+        {
             "location": "/template-application-events-java/events/Abort.java.template",
             "action": "generate",
             "rename": "gen/events/{{javaGenFolderName}}/{{process}}Abort.java",
@@ -100,6 +114,13 @@
             "rename": "gen/events/{{javaGenFolderName}}/{{className}}Job.java",
             "engine": "velocity",
             "collection": "schedules"
+        },
+        {
+            "location": "/template-application-events-java/events/JobDelegate.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{className}}Job.java",
+            "engine": "velocity",
+            "collection": "scheduleDelegates"
         },
         {
             "location": "/template-application-events-java/events/Integration.java.template",
@@ -268,6 +289,13 @@
             "rename": "gen/events/{{javaGenFolderName}}/{{className}}GenerateLineRelease.java",
             "engine": "velocity",
             "collection": "generateLineReleases"
+        },
+        {
+            "location": "/template-application-events-java/events/CreateItems.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{className}}.java",
+            "engine": "velocity",
+            "collection": "createItems"
         },
         {
             "location": "/template-application-events-java/events/Transition.java.template",

@@ -67,20 +67,18 @@ document.addEventListener('alpine:init', () => {
       // a record) through its own endpoint, not this page's editing path. Re-read on every action so
       // what is on screen agrees with the server (issue #7073) - quietly, keeping the picker up.
       this.onActionDone(() => this.load(true));
-#if($titleRelation)
-      // Read once, beside the first range: the picker paints at once and the booked slots re-label as
-      // the map arrives.
-      this.loadTitleLookup();
-#end
     },
 #if($titleRelation)
 
     titleLookup: {},   // title relation FK -> referenced label
     async loadTitleLookup() {
       try {
-        const rows = await App.services.api.getAll('${titleRelation.widgetDropdownControllerUrl}', { baseUrl: '' });
-        const map = {};
-        (rows || []).forEach((r) => { map[r.${titleRelation.widgetDropDownKey}] = #labelOf($titleRelation "r"); });
+        // Only the keys the shown records hold (#8358) - never the target table.
+        const missing = this.keysOf(this.items, '${titleRelation.name}').filter(k => !Object.prototype.hasOwnProperty.call(this.titleLookup, String(k)));
+        if (!missing.length) return;
+        const rows = await this.rowsByKeys('${titleRelation.widgetDropdownControllerUrl}', '${titleRelation.widgetDropDownKey}', missing);
+        const map = { ...this.titleLookup };
+        rows.forEach((r) => { map[r.${titleRelation.widgetDropDownKey}] = #labelOf($titleRelation "r"); });
         this.titleLookup = map;
         this.slotCfg = { ...this.slotCfg, slots: this.bookedSlots() };
       } catch (e) {
@@ -131,6 +129,9 @@ document.addEventListener('alpine:init', () => {
         this.items = items || [];
         this.slotCfg = { ...this.slotCfg, slots: this.bookedSlots() };
         this.state = 'default';
+#if($titleRelation)
+        this.loadTitleLookup();
+#end
       } catch (e) {
         if (range !== this.range) return;
         this.error = App.services.apiErrors.messageFor(e, T('$projectName:${tprefix}.messages.error.loadList', 'Could not load the list.'));

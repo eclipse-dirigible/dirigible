@@ -119,7 +119,10 @@ final class UnknownKeyValidator {
             Map.entry("FieldIntent#labels", Set.of("true", "false")),
             // The object form of a to-one relation's init (#8683): the target's single: flag it defaults
             // from. The scalar form (a seed id or name) falls straight through this check.
-            Map.entry("RelationIntent#init", Set.of("flag")));
+            Map.entry("RelationIntent#init", Set.of("flag")),
+            // The object form of a primary key's generated (#9275): the floor the generated values start
+            // from. The boolean form falls straight through this check.
+            Map.entry("FieldIntent#generated", Set.of("from")));
 
     private UnknownKeyValidator() {}
 

@@ -237,6 +237,17 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
     /** The report types a parameter binds as a number. */
     private static final Set<String> NUMERIC_TYPES = Set.of("INTEGER", "BIGINT", "DECIMAL");
 
+    /**
+     * An owner model's JDBC {@code dataType} as the report type of a column read from it. The intent
+     * pipeline writes the first seven; the rest are what a hand-modelled owner may carry.
+     */
+    private static final Map<String, String> CROSS_MODEL_REPORT_TYPES = Map.ofEntries(Map.entry("INTEGER", "INTEGER"),
+            Map.entry("BIGINT", "BIGINT"), Map.entry("DECIMAL", "DECIMAL"), Map.entry("BOOLEAN", "BOOLEAN"), Map.entry("DATE", DATE_TYPE),
+            Map.entry("TIMESTAMP", "TIMESTAMP"), Map.entry("VARCHAR", "CHARACTER VARYING"), Map.entry("CHAR", "CHARACTER VARYING"),
+            Map.entry("NVARCHAR", "CHARACTER VARYING"), Map.entry("SMALLINT", "INTEGER"), Map.entry("TINYINT", "INTEGER"),
+            Map.entry("NUMERIC", "DECIMAL"), Map.entry("DOUBLE", "DECIMAL"), Map.entry("REAL", "DECIMAL"), Map.entry("FLOAT", "DECIMAL"),
+            Map.entry("CLOB", "CHARACTER LARGE OBJECT"));
+
     /** An authored parameter's {@code op} as its SQL operator. */
     private static final Map<String, String> SQL_OPERATIONS = Map.of("ge", ">=", "le", "<=", "eq", "=", "like", LIKE_OPERATION);
 
@@ -732,9 +743,12 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * columns: [{ alias, property, by }] }}, from which a row links to the source's list, filtered by
      * the row's dimension values. Only where that list can repeat exactly what the row counts:
      * <ul>
-     * <li>a plain aggregation - no {@code kind:}, no {@code aging:} - with no {@code filter:}, no
-     * {@code parameters:} and no lifecycle scope in force, since the list cannot repeat a narrowing it
-     * does not know, and a link must never show more rows than the row counts;</li>
+     * <li>a plain aggregation - no {@code kind:}, no {@code aging:} - with no {@code filter:} and no
+     * lifecycle scope in force, since the list cannot repeat a narrowing it does not know, and a link
+     * must never show more rows than the row counts;</li>
+     * <li>whose {@code parameters:} - a {@code period:} is two of them - are nothing but one date
+     * window the list can repeat (#9080, see {@link #drillWindow}); the block then carries it as
+     * {@code window}, and the link names the window's dates beside the row's dimensions;</li>
      * <li>over a same-model source with a browse route of its own (not a composition child, not an
      * extension);</li>
      * <li>with at least one dimension, every one a column of the source's list and either a bare
@@ -751,10 +765,14 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                                                            .isBlank())
                 && !report.isAging() && report.isAggregated();
         boolean narrowed = scoped || report.getNotExists() != null || (report.getFilter() != null && !report.getFilter()
-                                                                                                            .isBlank())
-                || (report.getParameters() != null && !report.getParameters()
-                                                             .isEmpty());
+                                                                                                            .isBlank());
         if (!plain || narrowed || source == null || dimensions.isEmpty() || context == null) {
+            return null;
+        }
+        boolean parameterized = report.getParameters() != null && !report.getParameters()
+                                                                         .isEmpty();
+        Map<String, Object> window = parameterized ? drillWindow(source, report.getParameters()) : null;
+        if (parameterized && window == null) {
             return null;
         }
         String route = EdmIntentGenerator.browseRoute(model, source);
@@ -779,7 +797,76 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         drill.put("app", IntentNaming.appShellUrl(context));
         drill.put("route", route);
         drill.put("columns", columns);
+        if (window != null) {
+            drill.put("window", window);
+        }
         return drill;
+    }
+
+    /** A parameter name a generated page can carry as written - what the query's named marker takes. */
+    private static final Pattern DRILL_PARAMETER_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*+");
+
+    /** A literal day, the one fixed {@code initial} a drill link can repeat. */
+    private static final Pattern ISO_DAY = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
+
+    /**
+     * The date window a drilling report's parameters narrow it to (#9080): {@code { property, from, to,
+     * fromInitial, toInitial }} - the list's date column, the names of the lower ({@code ge}) and upper
+     * ({@code le}) bound parameters, and the {@code initial} each binds when its input is empty (a
+     * relative moment or a literal day; absent for the neutral all-time bound). The source's list
+     * repeats exactly that window with its date-range filter, whose bounds are whole days as the
+     * parameters' are.
+     *
+     * <p>
+     * Only when EVERY parameter is such a bound over one {@code date}/{@code timestamp} field of the
+     * source that is a column of its list, at most one per side. Any other parameter - an {@code eq} or
+     * {@code like}, a {@code relation.field} target, a date the list does not show - is a narrowing the
+     * list cannot repeat.
+     *
+     * @return the window, or {@code null} when the parameters are not one repeatable window
+     */
+    private static Map<String, Object> drillWindow(EntityIntent source, List<ReportParameterIntent> parameters) {
+        String target = null;
+        Map<String, Object> bounds = new LinkedHashMap<>();
+        for (ReportParameterIntent parameter : parameters) {
+            String operation = parameter.getNormalizedOp();
+            String name = parameter.getName() == null ? ""
+                    : parameter.getName()
+                               .trim();
+            String side = "ge".equals(operation) ? "from" : ("le".equals(operation) ? "to" : null);
+            if (side == null || bounds.containsKey(side) || parameter.getNormalizedTarget() == null || !DRILL_PARAMETER_NAME.matcher(name)
+                                                                                                                            .matches()) {
+                return null;
+            }
+            if (target != null && !target.equals(parameter.getNormalizedTarget())) {
+                return null;
+            }
+            target = parameter.getNormalizedTarget();
+            bounds.put(side, name);
+            String initial = parameter.getInitial() == null ? ""
+                    : parameter.getInitial()
+                               .trim();
+            if (ReportMoments.isMoment(initial)) {
+                bounds.put(side + "Initial", ReportMoments.canonical(initial));
+            } else if (ISO_DAY.matcher(initial)
+                              .matches()) {
+                bounds.put(side + "Initial", initial);
+            } else if (!initial.isEmpty()) {
+                return null;
+            }
+        }
+        FieldIntent field = target == null ? null : fieldByName(source, target);
+        String type = field == null || field.getType() == null ? ""
+                : field.getType()
+                       .trim()
+                       .toLowerCase(Locale.ROOT);
+        if (!("date".equals(type) || "timestamp".equals(type)) || !EdmIntentGenerator.isListColumn(source, target)) {
+            return null;
+        }
+        Map<String, Object> window = new LinkedHashMap<>();
+        window.put("property", IntentNaming.pascalCase(target));
+        window.putAll(bounds);
+        return window;
     }
 
     /**
@@ -1137,10 +1224,11 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * the {@code :asOf} date, then the {@code Open Amount} they add up to. Every document lands in
      * exactly one bucket, so the buckets of each row reconcile with its open amount:
      * <ul>
-     * <li>{@code Not Yet Due} - due AFTER the as-of date, or with no due date at all (it cannot be past
-     * one). A document due tomorrow is never {@code 0-30} (base-sales-invoices#27).</li>
-     * <li>{@code Overdue a-b} - {@code a} to {@code b} days past due, inclusive; due ON the as-of date
-     * is zero days past due.</li>
+     * <li>{@code Not Yet Due} - due ON or after the as-of date, or with no due date at all (it cannot
+     * be past one). The day a document falls due it is not late yet (dirigible #9108), as in a
+     * {@code due < CURRENT_DATE} overdue list.</li>
+     * <li>{@code Overdue a-b} - {@code a} to {@code b} days past due, inclusive; the first bucket
+     * starts at ONE day, the day after the due date ({@code Overdue 1-30}).</li>
      * <li>{@code Overdue n+} - more than the last threshold.</li>
      * </ul>
      * The day arithmetic is expressed as DATE BOUNDARIES ({@code due >= asOf - INTERVAL 'n' DAY}), like
@@ -1181,9 +1269,9 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         String asOf = "CAST(:" + asOfName + " AS DATE)";
         String dueDate = "TIMESTAMP".equals(due.reportType) ? "CAST(" + due.qualified() + " AS DATE)" : due.qualified();
 
-        addAgingColumn(columns, amountColumn, AGING_NOT_YET_DUE, dueDate + " IS NULL OR " + dueDate + " > " + asOf, open);
-        int previous = -1;
-        String newerBound = dueDate + " <= " + asOf;
+        addAgingColumn(columns, amountColumn, AGING_NOT_YET_DUE, dueDate + " IS NULL OR " + dueDate + " >= " + asOf, open);
+        int previous = 0;
+        String newerBound = dueDate + " < " + asOf;
         for (Integer threshold : aging.getThresholds()) {
             String olderBound = dueDate + " >= " + asOf + " - INTERVAL '" + threshold + "' DAY";
             addAgingColumn(columns, amountColumn, AGING_OVERDUE + " " + (previous + 1) + "-" + threshold, newerBound + " AND " + olderBound,
@@ -1781,7 +1869,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 LOGGER.warn("Skipping incomplete parameter [{}] of report [{}]", LoggedValue.of(name), LoggedValue.of(report.getName()));
                 continue;
             }
-            ColumnRef ref = resolve(context, model, source, baseAlias, target);
+            ColumnRef ref = parameterTarget(context, model, source, baseAlias, report, parameter);
             // Only the entity join: the comparison reads the base value, like parameterConditions.
             if (ref.join != null) {
                 viewJoins.putIfAbsent(ref.join.alias, ref.join);
@@ -1985,7 +2073,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 LOGGER.warn("Skipping incomplete parameter [{}] of report [{}]", LoggedValue.of(name), LoggedValue.of(report.getName()));
                 continue;
             }
-            ColumnRef ref = resolve(context, model, source, baseAlias, target);
+            ColumnRef ref = parameterTarget(context, model, source, baseAlias, report, parameter);
             registerJoin(joins, ref);
             boolean timestamp = "TIMESTAMP".equals(ref.reportType);
             String type = timestamp ? DATE_TYPE : ref.reportType;
@@ -3249,13 +3337,21 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 ref.tableAlias = targetAlias;
                 ref.physicalColumn = column(targetName, fieldName);
                 FieldIntent targetField = fieldByName(target, fieldName);
-                // A cross-model target's fields are not in this model; string is the safe display type.
-                ref.reportType = targetField == null ? "CHARACTER VARYING" : reportType(targetField.getType());
+                CrossModelSupport.TargetInfo info = crossModelInfo(context, model, relation);
+                if (info != null) {
+                    // A cross-model target's fields are not in this model: the owner's .model types them.
+                    ref.crossModel = true;
+                    String type = crossModelReportType(info, relation, reference, fieldName);
+                    ref.typeUnknown = type == null;
+                    ref.reportType = type == null ? "CHARACTER VARYING" : type;
+                } else {
+                    ref.reportType = targetField == null ? "CHARACTER VARYING" : reportType(targetField.getType());
+                }
                 // The column is empty when the target field is, AND when the (left-joined) relation is.
                 ref.nullable = targetField == null || !targetField.isRequired() || !mandatory(source, relation);
                 ref.displayAlias = humanize(reference.replace('.', ' '));
                 ref.join = join(context, model, source, relation, target, targetName, targetAlias, baseAlias, joinType);
-                translate(context, ref, target, crossModelInfo(context, model, relation), fieldName);
+                translate(context, ref, target, info, fieldName);
                 return ref;
             }
         }
@@ -3308,6 +3404,98 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         ref.physicalColumn = column(source == null ? baseAlias : source.getName(), reference);
         ref.reportType = "CHARACTER VARYING";
         ref.displayAlias = humanize(reference);
+        return ref;
+    }
+
+    /**
+     * The report type of a property of a cross-model relation's target, read from the owner's
+     * {@code .model} (dirigible #9076). The type used to default to text, so a parameter or a
+     * {@code period:} over another model's date bound a text value against a date column and the report
+     * failed on every read. A property the owner does not declare is refused by name - the column would
+     * not exist. Null is the answer only when nothing says the type: no repository to read the owner
+     * from, or a property recorded without a type a report knows; a parameter then refuses the target,
+     * while a column that is only shown keeps the text display type.
+     *
+     * @param info the resolved owner-model facts
+     * @param relation the cross-model relation the reference crosses
+     * @param reference the authored {@code relation.field} reference
+     * @param fieldName the field it names on the target
+     * @return the report type, or null when the owner does not say it
+     */
+    private static String crossModelReportType(CrossModelSupport.TargetInfo info, RelationIntent relation, String reference,
+            String fieldName) {
+        String property = IntentNaming.pascalCase(fieldName);
+        if (info.propertyNames() != null && !info.propertyNames()
+                                                 .contains(property)) {
+            throw new IntentValidationException(
+                    List.of("report reference [" + reference + "] names [" + fieldName + "], which is not a property of ["
+                            + relation.getTo() + "] in model [" + relation.getModel() + "] - its properties are " + info.propertyNames()));
+        }
+        String dataType = info.propertyTypes() == null ? null
+                : info.propertyTypes()
+                      .get(property);
+        return dataType == null ? null : CROSS_MODEL_REPORT_TYPES.get(dataType.toUpperCase(Locale.ROOT));
+    }
+
+    /**
+     * A parameter's target with the type the parameter binds - refusing, by name, a target whose type
+     * the owner model does not say, and the authoring mistakes the parser could not see through a
+     * cross-model hop (dirigible #9076): a {@code period:} over a column that is no date, a
+     * {@code like} over one that is no text, a moment or a non-date {@code initial} on the wrong kind
+     * of column, and a bound with neither an initial nor a neutral default.
+     */
+    private static ColumnRef parameterTarget(IntentGenerationContext context, IntentModel model, EntityIntent source, String baseAlias,
+            ReportIntent report, ReportParameterIntent parameter) {
+        String target = parameter.getNormalizedTarget();
+        ColumnRef ref = resolve(context, model, source, baseAlias, target);
+        if (!ref.crossModel) {
+            return ref; // the parser checked a target of this model against its own field
+        }
+        String name = parameter.getName()
+                               .trim();
+        ReportPeriodIntent period = report.getPeriod();
+        boolean bound = period != null && (name.equals(period.getFromName()) || name.equals(period.getToName()));
+        String subject = "report [" + report.getName() + "] " + (bound ? "period" : "parameter [" + name + "]");
+        if (ref.typeUnknown) {
+            throw new IntentValidationException(List.of(subject + " target [" + target
+                    + "] crosses into another model, whose .model does not say a type a report can compare for it - generate the owner"
+                    + " model first, or target a field of this model"));
+        }
+        boolean dated = DATE_TYPE.equals(ref.reportType) || "TIMESTAMP".equals(ref.reportType);
+        if (bound && !dated) {
+            throw new IntentValidationException(List.of(subject + " target [" + target + "] is a [" + ref.reportType
+                    + "] column of its owner model - a period filters a date or timestamp"));
+        }
+        String operation = SQL_OPERATIONS.get(parameter.getNormalizedOp());
+        boolean text = "CHARACTER VARYING".equals(ref.reportType);
+        if (LIKE_OPERATION.equals(operation) && !text) {
+            throw new IntentValidationException(List.of(
+                    subject + " compares with op: like, which matches text - [" + target + "] is a [" + ref.reportType + "] column"));
+        }
+        if (!dated && !text && !NUMERIC_TYPES.contains(ref.reportType)) {
+            throw new IntentValidationException(List.of(subject + " filters [" + target + "], a [" + ref.reportType
+                    + "] column - a parameter binds a date, timestamp, number or string"));
+        }
+        String initial = parameter.getInitial() == null ? ""
+                : parameter.getInitial()
+                           .trim();
+        if (initial.isEmpty()) {
+            boolean neutral = LIKE_OPERATION.equals(operation) || dated && !"=".equals(operation);
+            if (!neutral) {
+                throw new IntentValidationException(List.of(subject + " needs an initial value - it is bound on every call and ["
+                        + parameter.getNormalizedOp() + "] has no neutral default"));
+            }
+        } else if (dated && !ReportMoments.isMoment(initial)) {
+            try {
+                java.time.LocalDate.parse(initial);
+            } catch (java.time.format.DateTimeParseException notADate) {
+                throw new IntentValidationException(List.of(subject + " has initial [" + initial
+                        + "], which is neither a date (yyyy-MM-dd) nor a relative moment such as CURRENT_DATE-P30D"));
+            }
+        } else if (!dated && ReportMoments.isMoment(initial)) {
+            throw new IntentValidationException(List.of(subject + " has the moment initial [" + initial + "] but filters a ["
+                    + ref.reportType + "] column - a moment names a day, so only a date or timestamp parameter takes one"));
+        }
         return ref;
     }
 
@@ -4300,6 +4488,13 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         private String tableAlias;
         private String physicalColumn;
         private String reportType;
+        /** Whether the column belongs to another model's entity, reached through a cross-model relation. */
+        private boolean crossModel;
+        /**
+         * Whether nothing says a cross-model column's type, so {@link #reportType} is only a display
+         * default.
+         */
+        private boolean typeUnknown;
         private String displayAlias;
         /** Whether the column may hold no value - what makes a parameter predicate coalesce it. */
         private boolean nullable = true;

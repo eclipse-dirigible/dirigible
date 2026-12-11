@@ -44,13 +44,17 @@ public class H2CreateTableBuilder extends CreateTableBuilder<H2CreateTableBuilde
      * @param isPrimaryKey the is primary key
      * @param isNullable the is nullable
      * @param isUnique the is unique
+     * @param isAutoincrement the is autoincrement
+     * @param autoincrementStart the first value an autoincrement column generates, or null for the
+     *        database's default start
      * @param isIdentity the is identity
      * @param isFuzzyIndexEnabled the is fuzzy index enabled
      * @param args the args
      * @return the h 2 create table builder
      */
+    @Override
     public H2CreateTableBuilder column(String name, DataType type, Boolean isPrimaryKey, Boolean isNullable, Boolean isUnique,
-            Boolean isAutoincrement, Boolean isIdentity, Boolean isFuzzyIndexEnabled, String... args) {
+            Boolean isAutoincrement, Long autoincrementStart, Boolean isIdentity, Boolean isFuzzyIndexEnabled, String... args) {
         if (logger.isTraceEnabled()) {
             logger.trace("column: " + name + ", type: " + (type != null ? type.name() : null) + ", isPrimaryKey: " + isPrimaryKey
                     + ", isNullable: " + isNullable + ", isUnique: " + isUnique + ", isIdentity: " + isIdentity + ", args: "
@@ -79,7 +83,7 @@ public class H2CreateTableBuilder extends CreateTableBuilder<H2CreateTableBuilde
         }
 
         if (isAutoincrement) {
-            column = Stream.of(column, new String[] {getDialect().getAutoincrementArgument()})
+            column = Stream.of(column, new String[] {autoincrementArgument(autoincrementStart)})
                            .flatMap(Stream::of)
                            .toArray(String[]::new);
         }

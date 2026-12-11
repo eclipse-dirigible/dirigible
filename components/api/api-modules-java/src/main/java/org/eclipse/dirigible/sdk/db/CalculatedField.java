@@ -30,6 +30,12 @@ package org.eclipse.dirigible.sdk.db;
  * write).
  *
  * <p>
+ * An action that derives the field whatever the caller sent does not hide the caller's value from
+ * the model's checks: a value the request carries for the field, and that is not the derived one,
+ * is judged by the checks as well, so a check on the field still refuses it. A value no check
+ * refuses is replaced by the derived one.
+ *
+ * <p>
  * The implementation is a {@link org.eclipse.dirigible.sdk.component.Component @Component} resolved
  * by the generated repository through {@link org.eclipse.dirigible.sdk.component.Beans Beans}, so
  * it can inject other beans; the generated entity type is referenced from the entity-level

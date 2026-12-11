@@ -55,6 +55,20 @@ public class TableAlterProcessor {
     private static final String INCOMPATIBLE_CHANGE_OF_TABLE = "Incompatible change of table [%s] by adding a column [%s] which is [%s]";
 
     /**
+     * A declared type narrower than the live one (#9274): the column, the table, both types, the
+     * artefact.
+     */
+    private static final String NARROWING_REFUSED = "Column [%s] of table [%s] is %s in the database and is declared %s by [%s] - a"
+            + " narrower type is never applied, it could cut or refuse the values the column holds. Declare %3$s or wider again,"
+            + " or change the column and its values with a migration";
+
+    /**
+     * A widening the database cannot apply in place: the column, the table, both types, the artefact.
+     */
+    private static final String WIDENING_UNSUPPORTED = "Column [%s] of table [%s] is %s in the database and is declared %s by [%s] -"
+            + " this database cannot widen a column in place; widen it with a migration";
+
+    /**
      * The tables, by {@link #tableIdentity}, whose declared unique keys and checks this process saw
      * holding - the ones {@link #retryConstraints} has nothing to attempt on (#8317, #8794).
      */
@@ -71,7 +85,9 @@ public class TableAlterProcessor {
      *
      * @param connection the connection
      * @param tableModel the table model
-     * @throws SQLException the SQL exception
+     * @throws SQLException when the database refuses a change, or naming every column whose declared
+     *         type is narrower than the live one - those are refused after the table's other changes
+     *         were applied (#9274)
      */
     public static void execute(Connection connection, Table tableModel) throws SQLException {
         String tableName = "\"" + tableModel.getName() + "\"";
@@ -83,6 +99,8 @@ public class TableAlterProcessor {
         // keyed by the canonical (upper-case) name every comparison below uses
         Map<String, String> liveNames = new HashMap<>();
         Set<String> notNullColumns = new HashSet<>();
+        // the live columns' length, or precision, and scale - what a widening is measured against
+        Map<String, ColumnSize> liveSizes = new HashMap<>();
         DatabaseMetaData dmd = connection.getMetaData();
         String schema = connection.getSchema();
         ResultSet rsColumns = dmd.getColumns(null, schema, DatabaseNameNormalizer.normalizeTableName(tableName), null);
@@ -95,6 +113,7 @@ public class TableAlterProcessor {
                 String canonicalName = DatabaseNameNormalizer.normalizeColumnName(columnName);
                 columnDefinitions.put(canonicalName, typeName);
                 liveNames.put(canonicalName, liveName);
+                liveSizes.put(canonicalName, new ColumnSize(rsColumns.getInt(7), rsColumns.getInt(9)));
                 if (rsColumns.getInt(11) == DatabaseMetaData.columnNoNulls) {
                     notNullColumns.add(canonicalName);
                 }
@@ -104,9 +123,10 @@ public class TableAlterProcessor {
             }
         }
 
-        renameColumns(connection, tableModel, columnDefinitions, liveNames, notNullColumns);
+        renameColumns(connection, tableModel, columnDefinitions, liveNames, notNullColumns, liveSizes);
 
         List<String> modelColumnNames = new ArrayList<>();
+        List<String> refusedTypeChanges = new ArrayList<>();
 
         // ADD iteration
         for (TableColumn columnModel : tableModel.getColumns()) {
@@ -177,6 +197,16 @@ public class TableAlterProcessor {
 
             } else {
                 String typeFromMetadata = columnDefinitions.get(nameOriginalCanonical);
+                ColumnSize liveSize = liveSizes.get(nameOriginalCanonical);
+                ColumnTypeChange typeChange = ColumnTypeChange.of(typeFromMetadata, liveSize.size(), liveSize.scale(), type, length,
+                        columnModel.getPrecision(), scale);
+                if (typeChange.kind() != ColumnTypeChange.Kind.NONE) {
+                    String refusal = changeColumnType(connection, tableModel, liveNames.get(nameOriginalCanonical), type, typeChange);
+                    if (refusal != null) {
+                        refusedTypeChanges.add(refusal);
+                    }
+                    continue;
+                }
                 String typeFromDefinition = type.toString();
                 String unifiedTypeFromMetadata = DataTypeUtils.getUnifiedDatabaseType(typeFromMetadata);
                 String unifiedTypeFromDefinition = DataTypeUtils.getUnifiedDatabaseType(typeFromDefinition);
@@ -198,9 +228,50 @@ public class TableAlterProcessor {
         }
 
         reconcileUndeclaredColumns(connection, tableName, tableModel, modelColumnNames, liveNames, notNullColumns);
+        IdentityFloors.reconcile(connection, tableName, tableModel);
         boolean declaredConstraintsHold = reconcileUniqueConstraints(connection, tableName, tableModel);
         declaredConstraintsHold &= reconcileCheckConstraints(connection, tableName, tableModel);
         rememberWhetherDeclaredConstraintsHold(connection, tableName, declaredConstraintsHold);
+        if (!refusedTypeChanges.isEmpty()) {
+            throw new SQLException(String.join("; ", refusedTypeChanges));
+        }
+    }
+
+    /**
+     * Widens a live column to the type the model declares, or refuses the change (#9274). A wider type
+     * holds every value the column holds, so it is applied in place - the column keeps its values,
+     * nullability, default and identity with its counter - before the seed import and the migrations of
+     * the same publish run (their synchronizers come after the tables'). A foreign key column in
+     * another table, or another project, is widened by that table's own declaration, which names the
+     * wider type too. A narrower type is never applied: it could cut or refuse values the column holds.
+     *
+     * @param connection the connection
+     * @param tableModel the model
+     * @param column the live column name
+     * @param type the declared type
+     * @param change how the declared type relates to the live one
+     * @return the refusal, naming the table and the column, or {@code null} when the column was widened
+     * @throws SQLException when the database refuses the widening
+     */
+    private static String changeColumnType(Connection connection, Table tableModel, String column, DataType type, ColumnTypeChange change)
+            throws SQLException {
+        String table = DatabaseNameNormalizer.normalizeTableName(tableModel.getName());
+        if (change.kind() == ColumnTypeChange.Kind.NARROWING) {
+            return String.format(NARROWING_REFUSED, column, table, change.live(), change.declared(), tableModel.getLocation());
+        }
+        ISqlDialect dialect = SqlFactory.deriveDialect(connection);
+        String sql = dialect.alterColumnType(table, column, dialect.getDataTypeName(type) + change.arguments());
+        if (sql == null) {
+            return String.format(WIDENING_UNSUPPORTED, column, table, change.live(), change.declared(), tableModel.getLocation());
+        }
+        logger.info("Widening column [{}] of table [{}] from [{}] to [{}], declared by [{}]", column, table, change.live(),
+                change.declared(), tableModel.getLocation());
+        executeStatement(connection, sql);
+        return null;
+    }
+
+    /** A live column's length, or precision, and scale, as the database catalog reports them. */
+    private record ColumnSize(int size, int scale) {
     }
 
     /**
@@ -241,11 +312,12 @@ public class TableAlterProcessor {
      * @param columnDefinitions the live column types, by canonical name
      * @param liveNames the live column names as the database spells them, by canonical name
      * @param notNullColumns the canonical names of the live NOT NULL columns
+     * @param liveSizes the live column sizes, by canonical name
      * @throws SQLException when the database refuses the rename - the data must not be split across two
      *         columns, so the table fails rather than falling through to the ADD
      */
     private static void renameColumns(Connection connection, Table tableModel, Map<String, String> columnDefinitions,
-            Map<String, String> liveNames, Set<String> notNullColumns) throws SQLException {
+            Map<String, String> liveNames, Set<String> notNullColumns, Map<String, ColumnSize> liveSizes) throws SQLException {
         ISqlDialect dialect = SqlFactory.deriveDialect(connection);
         String table = DatabaseNameNormalizer.normalizeTableName(tableModel.getName());
         for (TableColumn columnModel : tableModel.getColumns()) {
@@ -263,6 +335,7 @@ public class TableAlterProcessor {
             String fromKey = canonical(from);
             String toKey = canonical(to);
             columnDefinitions.put(toKey, columnDefinitions.remove(fromKey));
+            liveSizes.put(toKey, liveSizes.remove(fromKey));
             liveNames.remove(fromKey);
             liveNames.put(toKey, to);
             if (notNullColumns.remove(fromKey)) {

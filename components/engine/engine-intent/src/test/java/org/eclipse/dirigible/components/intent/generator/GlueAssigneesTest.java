@@ -138,6 +138,14 @@ class GlueAssigneesTest {
         assertTrue(bpmn.contains("flowable:candidateGroups=\"Manager,ADMINISTRATOR\""), bpmn);
     }
 
+    /** Every group of a fallback list keeps an unresolved task claimable (#9250). */
+    @Test
+    void everyGroupOfAFallbackListIsACandidate() {
+        String bpmn = bpmn(YAML.replace("fallback: manager", "fallback: [manager, moduleAdmin]"));
+        assertTrue(bpmn.contains("flowable:assignee=\"${__assignee_approve}\""), bpmn);
+        assertTrue(bpmn.contains("flowable:candidateGroups=\"Manager,ModuleAdmin,ADMINISTRATOR\""), bpmn);
+    }
+
     @Test
     void theResolverRunsRightBeforeTheTask() {
         String bpmn = bpmn(YAML);

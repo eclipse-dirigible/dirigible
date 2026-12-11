@@ -51,12 +51,12 @@ public final class DelimitedText {
         List<String> names;
         if (header) {
             if (rows.isEmpty()) {
-                throw new IllegalArgumentException("the file has no header line");
+                throw ImportMessages.noHeader();
             }
             names = rows.remove(0);
             for (String column : columns) {
                 if (!names.contains(column)) {
-                    throw new IllegalArgumentException("the file has no column [" + column + "] - its columns are " + names);
+                    throw ImportMessages.noColumn(column, names);
                 }
             }
         } else {
@@ -75,8 +75,7 @@ public final class DelimitedText {
             for (String column : columns) {
                 int position = position(column);
                 if (position > values.size()) {
-                    throw new IllegalArgumentException(
-                            "record " + number + " has " + values.size() + " columns, so it has no column " + position);
+                    throw ImportMessages.recordTooShort(number, values.size(), position);
                 }
             }
             for (int i = 0; i < values.size(); i++) {
@@ -86,8 +85,7 @@ public final class DelimitedText {
         }
         for (String column : columns) {
             if (names.indexOf(column) >= values.size()) {
-                throw new IllegalArgumentException(
-                        "record " + number + " has " + values.size() + " columns, so it has no value for [" + column + "]");
+                throw ImportMessages.recordNoValue(number, values.size(), column);
             }
         }
         // A repeated column name keeps its first occurrence - the one the header check found.
@@ -169,7 +167,7 @@ public final class DelimitedText {
             }
         }
         if (quoted) {
-            throw new IllegalArgumentException("a quote opened on line " + quoteLine + " is never closed");
+            throw ImportMessages.quoteOpen(quoteLine);
         }
         if (skipped >= skipLines) {
             endRow(rows, row, field, fieldStarted);

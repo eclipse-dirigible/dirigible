@@ -208,10 +208,11 @@ public class ControllerInvoker {
             if (cause instanceof DuplicateKeyException) {
                 // A write that collided with a business key (#8661): well-formed, refused only because
                 // another record holds the same key right now - a conflict with current state, answered
-                // with the key's authored message, whichever endpoint made the write.
+                // with the key's authored message, whichever endpoint made the write. Its cause is the
+                // driver's violation, which quotes the refused value: it stays out of the log (#9198).
                 LOGGER.debug("Controller [{}#{}] collided with a business key: {}", match.entry()
                                                                                          .fqn(),
-                        method.getName(), cause.getMessage(), cause);
+                        method.getName(), cause.getMessage());
                 throw new ResponseStatusException(HttpStatus.CONFLICT, cause.getMessage(), cause);
             }
             if (cause instanceof ConflictException) {

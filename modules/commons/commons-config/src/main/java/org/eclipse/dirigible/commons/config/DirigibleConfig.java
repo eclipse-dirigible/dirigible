@@ -125,6 +125,16 @@ public enum DirigibleConfig {
                                                      .tenant(12)), //
 
     /**
+     * The public addresses of the server-rendered sites, comma-separated {@code <project>=<address>}
+     * pairs (e.g. {@code shop=https://shop.example.com}): the address a reverse proxy maps onto
+     * {@code /public/pages/<project>/}. The links, the canonical addresses and the sitemap of a site
+     * are written for its address. Per tenant, because each tenant's site has its own domain. A site
+     * without an address is served under the platform's prefix and kept out of search engines.
+     */
+    PAGES_SITES("DIRIGIBLE_PAGES_SITES", "", meta().type(ConfigType.LIST)
+                                                   .tenant(17)), //
+
+    /**
      * The languages the Region &amp; Language picker offers, comma-separated (e.g. {@code en,bg,fr}),
      * the first one the default. Per tenant: each tenant decides which languages its users see; the
      * modules carry whatever translations they ship and fall back to the default language for anything
@@ -219,6 +229,14 @@ public enum DirigibleConfig {
     DOCUMENTS_SHARE_RATE_LIMIT_PER_MINUTE("DIRIGIBLE_DOCUMENTS_SHARE_RATE_LIMIT_PER_MINUTE", "60"),
 
     /**
+     * How many seconds a browser or a CDN may keep a public file of a site
+     * ({@code /public/files/<project>/<path>}, #9266) before asking again: the {@code max-age} of its
+     * {@code Cache-Control: public}. A file replaced in place is seen by visitors once that time has
+     * passed.
+     */
+    DOCUMENTS_PUBLIC_FILES_MAX_AGE_SECONDS("DIRIGIBLE_DOCUMENTS_PUBLIC_FILES_MAX_AGE_SECONDS", "3600", meta().type(ConfigType.INT)),
+
+    /**
      * How many unknown, expired or revoked links one remote address may ask the public share route for
      * within ten minutes before every further one is answered 429 for the rest of them. A link that
      * answers is served whatever the address has missed.
@@ -266,6 +284,14 @@ public enum DirigibleConfig {
      * {@code <tenantId>.<appId>.<role>}), which lets one host serve every tenant of the application.
      */
     TENANT_RESOLUTION_STRATEGY("DIRIGIBLE_TENANT_RESOLUTION_STRATEGY", "SUBDOMAIN", meta().type(ConfigType.ENUM)),
+
+    /**
+     * Whether an anonymous request on a public prefix ({@code /public/pages/}, {@code /public/java/},
+     * {@code /public/web/}) whose host names a subdomain of no provisioned tenant is answered with 404
+     * instead of running in the default tenant. A host that does not match
+     * {@link #TENANT_SUBDOMAIN_REGEX} is the instance's own and keeps serving the default tenant.
+     */
+    TENANT_PUBLIC_HOST_REQUIRED("DIRIGIBLE_TENANT_PUBLIC_HOST_REQUIRED", Boolean.FALSE.toString()),
 
     /**
      * The id of the application this deployment runs, as it appears in the identity provider group

@@ -9,6 +9,10 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 #set($preservedOnUpdate = [])
 #set($reportedOnUpdate = [])
 #set($keptWhenOmitted = [])
+## The fields an action derives that a caller may also send (#9079): the request's own value for one is
+## judged by the checks beside the derived one. A readOnly field is not a caller's to send.
+#set($actionDerivedOnCreate = [])
+#set($actionDerivedOnUpdate = [])
 ## The document's status (the `function: EntityStatus` relation, rendered as DOCUMENT_STATUS): the
 ## property every status-gated rule is keyed on, and what checkFor() asks about (#7577).
 #set($entityStatusProperty = "")
@@ -74,9 +78,19 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
     #if($property.isCalculatedProperty && ($property.calculatedActionOnCreate || $property.calculatedActionOnUpdate))
         #set($haveCalculatedPropertyAction = "true")
     #end
+    #if(!$property.dataPrimaryKey && !$property.isReadOnlyProperty && $property.isCalculatedProperty && $property.calculatedActionOnCreate)
+        #set($ignore = $actionDerivedOnCreate.add($property))
+    #end
+    #if(!$property.dataPrimaryKey && !$property.isReadOnlyProperty && $property.isCalculatedProperty && $property.calculatedActionOnUpdate)
+        #set($ignore = $actionDerivedOnUpdate.add($property))
+    #end
 ## The defaults a create applies (applyDefaults) - the checks' candidate row carries them too (#8910).
     #if($property.dataDefaultValueJavaLiteral || ($property.relationshipInitFlag && $property.targetRepositoryClass))
         #set($haveCreateDefaults = "true")
+    #end
+## A date that follows another date plus a number of days until a caller sets it (intent follows:, #9210).
+    #if($property.followsDate)
+        #set($haveFollows = "true")
     #end
     #if($property.widgetType == "MULTISELECT")
         #set($haveSubsets = "true")
@@ -121,7 +135,9 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## caller PUTs the fields its form edits, so an omitted one is not a clear. Defaults apply on create
 ## only, so without this the update wrote NULL - and a 500 quoting the statement when the column is also
 ## NOT NULL.
-    #if(!$property.dataPrimaryKey && ($property.dataDefaultValue || $property.relationshipInitFlag) && !$preservedOnUpdate.contains($property))
+## A following date (intent follows:, #9210) is kept the same way: an update that leaves it out keeps the
+## date the row holds - a user's own above all - and the formula fills only a row that holds none.
+    #if(!$property.dataPrimaryKey && ($property.dataDefaultValue || $property.relationshipInitFlag || $property.followsDate) && !$preservedOnUpdate.contains($property))
         #set($ignore = $keptWhenOmitted.add($property))
     #end
 #end
@@ -356,6 +372,14 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
                     .orElse(null);
         }
 #end
+#end
+#end
+## A date that follows another date plus a number of days (intent follows:, #9210) is filled where it
+## arrives empty and its inputs are known - never over a value the caller sent. It runs once the
+## record's defaults and copied values are in place, since the date or the days may be one of them.
+#macro(applyFollows)
+#if($haveFollows)
+        applyFollows(entity);
 #end
 #end
 ## Text input is trimmed on every write, before anything reads it (#7719): leading and trailing
@@ -788,6 +812,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($hasResolveCopies)
         resolveCopies(entity, "onCreate");
 #end
+#applyFollows()
 #if($lifecycleInitialStatus)
         enforceLifecycleStart(entity.${lifecycleStatusProperty});
 #end
@@ -1005,6 +1030,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($hasResolveCopies)
         resolveCopies(entity, "onUpdate");
 #end
+#applyFollows()
 #if($lifecycleEdges)
         enforceLifecycle(entity);
 #end
@@ -2252,6 +2278,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         return false;
     }
 
+## The values a duplicate leaves out of its comparison (intent `except:`, #9195): a record carrying
+## one of them repeats nothing, like one with the field unset. Compared as the lookup compares the
+## field - ignoring case and surrounding spaces. The parser allows it on a check over one text field.
+#macro(duplicateNotExcepted $check)#if($check.exceptJavaLiterals)#foreach($excepted in $check.exceptJavaLiterals) && !entity.${check.fields.get(0)}.trim().equalsIgnoreCase("${excepted}")#end#end#end
 ## The values a gated duplicate compares (#7750), as a fresh Criteria per call - the builder is mutable.
 #macro(duplicateCriteria $check)org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()#foreach($field in $check.fields)#if($check.normalizedFields && $check.normalizedFields.contains($field)).eqNormalized("${field}", entity.${field})#else.eq("${field}", entity.${field})#end#end#end
     /**
@@ -2312,7 +2342,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
             // holds one of the `among` statuses - two draft bills with one supplier invoice number may
             // coexist, the second may not be approved. The values compare as the warning compares them
             // (#7524), and an unset value repeats nothing.
-            if (#foreach($field in $check.fields)entity.${field} != null#if($foreach.hasNext) && #end#end) {
+            if (#foreach($field in $check.fields)entity.${field} != null#if($foreach.hasNext) && #end#end#duplicateNotExcepted($check)) {
                 if (store().isInUnitOfWork()) {
                     // Two such moves at once would both count before either committed. The rows carrying
                     // these values take turns on ONE lock - the oldest of them, this row included - held
@@ -2636,7 +2666,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($haveScaledDecimals)
         roundDecimals(submitted);
 #end
-#if($haveCalculatedPropertyOnCreate || $haveCreateDefaults || $hasResolveCopies)
+#if($haveCalculatedPropertyOnCreate || $haveCreateDefaults || $hasResolveCopies || $haveFollows)
         ${name}Entity entity = copyOf(submitted);
 #applyDefaults()
 #if($hasResolveCopies)
@@ -2644,6 +2674,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // required price the lookup fills is not missing.
         resolveCopies(entity, "onCreate");
 #end
+#applyFollows()
 #roundToMinorUnits()
 #foreach ($property in $properties)
 #if($property.isCalculatedProperty && $property.calculatedActionOnCreate)
@@ -2690,6 +2721,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($hasResolveCopies)
         resolveCopies(entity, "onUpdate");
 #end
+#applyFollows()
 #if($preservedOnUpdate.size() > 0)
         ${name}Entity stored = entity.${pkPropertyName} == null ? null : findById(entity.${pkPropertyName});
         if (stored != null) {
@@ -2717,6 +2749,86 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         return submitted;
 #end
     }
+#if($actionDerivedOnCreate.size() > 0)
+
+    /**
+     * The row a create's checks judge a second time: the candidate row with the request's OWN value
+     * for every field a calculated action derives (#9079). The checks read the derived value, as the
+     * row will be stored (#8000) - so where an action derives a field whatever the caller sent, a
+     * check on that field never saw the request's value, and a value the check exists to refuse (a
+     * customer that is not the project's, a rate out of its bounds) was replaced without a word: a
+     * 200 storing something other than what was sent. A value the request carries that is not the
+     * derived one is therefore judged as well, in the row it was sent for; an omitted field, and one
+     * that already is the derived value, need no second look.
+     *
+     * @param submitted the record about to be created, as the request sent it
+     * @param checked the candidate row, from calculatedForCreate
+     * @return the candidate row carrying the request's own values, or null when it sent none
+     */
+    public ${name}Entity submittedForCreate(${name}Entity submitted, ${name}Entity checked) {
+        ${name}Entity row = null;
+#foreach($property in $actionDerivedOnCreate)
+        if (isOwnValue(submitted.${property.name}, checked.${property.name})) {
+            row = row == null ? copyOf(checked) : row;
+            row.${property.name} = submitted.${property.name};
+        }
+#end
+        return row;
+    }
+#end
+#if($actionDerivedOnUpdate.size() > 0)
+
+    /**
+     * The row an update's checks judge a second time: the candidate row with the request's OWN value
+     * for every field a calculated action derives (#9079), see submittedForCreate. On an update a value
+     * is the request's own only when it is neither the derived one nor the STORED one: a form sends
+     * the whole row back, so the value of the previous save says nothing about what the caller asked
+     * for, and the derived value alone is judged for it (#8000).
+     *
+     * @param submitted the record about to be updated, carrying its id
+     * @param checked the candidate row, from calculatedForUpdate
+     * @return the candidate row carrying the request's own values, or null when it sent none
+     */
+    public ${name}Entity submittedForUpdate(${name}Entity submitted, ${name}Entity checked) {
+        boolean sentOwn = false;
+#foreach($property in $actionDerivedOnUpdate)
+        sentOwn |= isOwnValue(submitted.${property.name}, checked.${property.name});
+#end
+        if (!sentOwn) {
+            return null;
+        }
+        // Read through the BASE find, as update() reads the stored row: the overlaid read of a
+        // multilingual entity answers a translation, which no payload is compared with.
+        ${name}Entity stored = submitted.${pkPropertyName} == null ? null : super.findById(submitted.${pkPropertyName});
+        ${name}Entity row = null;
+#foreach($property in $actionDerivedOnUpdate)
+        if (isOwnValue(submitted.${property.name}, checked.${property.name})
+                && (stored == null || isOwnValue(submitted.${property.name}, stored.${property.name}))) {
+            row = row == null ? copyOf(checked) : row;
+            row.${property.name} = submitted.${property.name};
+        }
+#end
+        return row;
+    }
+#end
+#if($actionDerivedOnCreate.size() > 0 || $actionDerivedOnUpdate.size() > 0)
+
+    /**
+     * Whether a request carries a value of its own for a field: one that is present and is not the
+     * other. A number is compared by amount, not by representation - {@code 20} and {@code 20.00} are
+     * the same rate, and a JSON round-trip routinely changes the scale.
+     */
+    private static boolean isOwnValue(Object sent, Object other) {
+        if (sent == null || java.util.Objects.deepEquals(sent, other)) {
+            return false;
+        }
+        if (sent instanceof Number sentNumber && other instanceof Number otherNumber) {
+            return new java.math.BigDecimal(String.valueOf(sentNumber))
+                    .compareTo(new java.math.BigDecimal(String.valueOf(otherNumber))) != 0;
+        }
+        return true;
+    }
+#end
 #if($haveText)
 
     /**
@@ -2831,6 +2943,41 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
     }
 #end
+#if($haveFollows)
+
+    /**
+     * Fills the dates of a ${name} that follow another date plus a number of days (intent follows:,
+     * #9210): only a date that arrives empty, and only when the date it follows and the days are both
+     * known - a value the caller sent is never replaced, and a missing input leaves the field as it is.
+     * A related record is loaded once, and only when a date is actually waiting for it.
+     *
+     * @param entity the record about to be written, completed in place
+     */
+    private static void applyFollows(${name}Entity entity) {
+        boolean pending = false;
+#foreach($property in $properties)
+#if($property.followsDate)
+        pending |= entity.${property.name} == null && entity.${property.followsDate} != null;
+#end
+#end
+        if (!pending) {
+            return;
+        }
+#foreach($load in $followsLoads)
+        Object ${load.local}Fk = ${load.sourceExpression};
+        ${load.entityClass} ${load.local} = ${load.local}Fk == null ? null : new ${load.repositoryClass}().findById(${load.local}Fk);
+#end
+#foreach($property in $properties)
+#if($property.followsDate)
+        // ${property.name} = ${property.follows}
+        Object days${property.name} = ${property.followsDaysExpression};
+        if (entity.${property.name} == null && entity.${property.followsDate} != null && days${property.name} instanceof Number number) {
+            entity.${property.name} = entity.${property.followsDate}.plusDays(number.longValue());
+        }
+#end
+#end
+    }
+#end
 #if($haveCalculatedPropertyOnCreate || $haveCreateDefaults || $haveCalculatedPropertyOnUpdate || $preservedOnUpdate.size() > 0 || $keptWhenOmitted.size() > 0 || $hasResolveCopies)
 
     private static ${name}Entity copyOf(${name}Entity source) {
@@ -2849,7 +2996,8 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * field it leaves out is not a clear - and the default applies on create only, so without this the
      * update erased it, or failed on the NOT NULL column with a 500 quoting the statement. The stored row
      * is read only when such a field is actually null, through the base find, so a translated read never
-     * stands in for the stored value.
+     * stands in for the stored value. A following date ({@code follows:}, #9210) is kept the same way,
+     * so the formula fills only a row that holds none.
      *
      * @param entity the record about to be updated, completed in place
      */
@@ -2904,7 +3052,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // value repeats whatever differs from it only in case or surrounding spaces. A create is always
         // asked; an update only when it changes one of the fields, compared as the lookup compares them,
         // so a duplicate confirmed once is not asked again on every later save of the record (#8568).
-        if (#foreach($field in $check.fields)entity.${field} != null && #end(duplicateStored == null#foreach($field in $check.fields)
+        if (#foreach($field in $check.fields)entity.${field} != null#duplicateNotExcepted($check) && #end(duplicateStored == null#foreach($field in $check.fields)
 #if($check.normalizedFields && $check.normalizedFields.contains($field))
                 || duplicateStored.${field} == null || !entity.${field}.trim().equalsIgnoreCase(duplicateStored.${field}.trim())#else
                 || !java.util.Objects.equals(entity.${field}, duplicateStored.${field})#end#end)) {

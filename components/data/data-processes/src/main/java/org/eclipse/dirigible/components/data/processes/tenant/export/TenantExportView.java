@@ -22,10 +22,9 @@ import java.time.Instant;
  * @param expiresAt when it is deleted
  * @param sizeBytes the archive's size
  * @param archiveName the archive's file name, which says whose data it is and from when
- * @param error why it failed
  */
 record TenantExportView(long id, TenantExportStatus status, String requestedBy, Instant requestedAt, Instant completedAt, Instant expiresAt,
-        Long sizeBytes, String archiveName, String error) {
+        Long sizeBytes, String archiveName) {
 
     /**
      * The view of an export.
@@ -35,8 +34,7 @@ record TenantExportView(long id, TenantExportStatus status, String requestedBy, 
      */
     static TenantExportView of(TenantExport export) {
         return new TenantExportView(export.getId(), export.getStatus(), export.getRequestedBy(), export.getRequestedAt(),
-                export.getCompletedAt(), export.getExpiresAt(), export.getSizeBytes(), archiveName(export.getArchivePath()),
-                export.getError());
+                export.getCompletedAt(), export.getExpiresAt(), export.getSizeBytes(), archiveName(export.getArchivePath()));
     }
 
     private static String archiveName(String archivePath) {

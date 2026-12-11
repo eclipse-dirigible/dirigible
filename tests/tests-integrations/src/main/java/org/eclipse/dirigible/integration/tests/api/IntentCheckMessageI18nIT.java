@@ -10,9 +10,12 @@
 package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -588,7 +591,7 @@ class IntentCheckMessageI18nIT extends IntegrationTest {
                                                       .body("warnings[0].messageParams.match", equalTo("Acme"));
         warned(CUSTOMERS, "{\"Name\":\"Acme\"}", "en").body("warnings[0].message", equalTo("A customer named Acme already exists"));
 
-        // An explicit id names the key; {count} lands where the translation put it.
+        // An explicit id names the key and the code (#9126); {count} lands where the translation put it.
         int invoice = create(INVOICES, "{\"Note\":\"October\"}", null, "en");
         create(ITEMS, "{\"Invoice\":" + invoice + ",\"Price\":0}", null, "en");
         create(ITEMS, "{\"Invoice\":" + invoice + ",\"Price\":0}", null, "en");
@@ -600,7 +603,7 @@ class IntentCheckMessageI18nIT extends IntegrationTest {
                                                                           .statusCode(428)),
                 TIMEOUT_SECONDS);
         response.get()
-                .body("warnings[0].code", equalTo("Invoice.itemsCompare.0"))
+                .body("warnings[0].code", equalTo("Invoice_zeroLines"))
                 .body("warnings[0].message", equalTo("Редове с нулева цена: 2"))
                 .body("warnings[0].messageKey", equalTo(CATALOG + "Invoice_zeroLines"))
                 .body("warnings[0].messageParams.count", equalTo(2));
@@ -721,6 +724,9 @@ class IntentCheckMessageI18nIT extends IntegrationTest {
                                                                   + PROJECT + "&path=app.intent")
                                                           .then()
                                                           .statusCode(200)
+                                                          // Every attribute the model sets is read by a template or claimed by a stage
+                                                          // (#9123).
+                                                          .body("warnings", not(hasItem(containsString("no generation stage claims it"))))
                                                           .extract()
                                                           .jsonPath()
                                                           .getList("codeGenerations")));

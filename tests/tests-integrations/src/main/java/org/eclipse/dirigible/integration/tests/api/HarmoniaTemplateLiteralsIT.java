@@ -42,20 +42,33 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
  * <p>
  * The shells a generated application runs in carry the same words, so their pages are read too
  * (#8941, #8942): the shared views of {@code application-core}, and the index and views of the
- * Harmonia platform shells and of Home (#9153). A page's own {@code <title>} is exempt there:
- * {@code branding.js} replaces it with the brand name ({@code data-brand-title}), and a page opened
- * in a dialog's frame is named by its host's {@code <iframe title>}, which is bound.
+ * Harmonia platform shells, of Home (#9153) and of the tenant picker (#9154). A page's own
+ * {@code <title>} is exempt there: {@code branding.js} replaces it with the brand name
+ * ({@code data-brand-title}), and a page opened in a dialog's frame is named by its host's
+ * {@code <iframe title>}, which is bound.
+ *
+ * <p>
+ * A screen reader reads what nobody sees, so three shapes are refused too (#9149): a static
+ * {@code aria-label} in lower case (an icon announced "image, error" before a Bulgarian message - a
+ * decorative icon is {@code role="presentation" aria-hidden="true"}), a select's search input
+ * without a name of its own (Harmonia then names it "Search"), and an English literal beside the
+ * translator in a bound label ({@code $store.currentUser.name || 'Account'}).
  */
 class HarmoniaTemplateLiteralsIT {
 
-    private static final String TEMPLATES = "classpath*:META-INF/dirigible/template-application-ui-harmonia-java/**/*.template";
+    private static final List<String> TEMPLATES =
+            List.of("classpath*:META-INF/dirigible/template-application-ui-harmonia-java/**/*.template",
+                    "classpath*:META-INF/dirigible/template-form-builder-harmonia/**/*.template");
 
-    /** The shells' pages: the shared views, every Harmonia platform shell and Home. */
+    /**
+     * The shells' pages: the shared views, every Harmonia platform shell, Home and the tenant picker.
+     */
     private static final List<String> SHELL_PAGES = List.of("classpath*:META-INF/dirigible/application-core/shell/views/*.html",
             "classpath*:META-INF/dirigible/application/**/*.html", "classpath*:META-INF/dirigible/admin/**/*.html",
             "classpath*:META-INF/dirigible/partner/**/*.html", "classpath*:META-INF/dirigible/personal/**/*.html",
             "classpath*:META-INF/dirigible/builder/**/*.html", "classpath*:META-INF/dirigible/database/**/*.html",
-            "classpath*:META-INF/dirigible/monitoring/**/*.html", "classpath*:META-INF/dirigible/home/**/*.html");
+            "classpath*:META-INF/dirigible/monitoring/**/*.html", "classpath*:META-INF/dirigible/home/**/*.html",
+            "classpath*:static/tenant-selection.html");
 
     /** A static attribute a screen reader speaks or a tooltip shows; a bound one is preceded by ':'. */
     static final Pattern STATIC_ATTRIBUTE = Pattern.compile("(?<![:\\w.-])(aria-label|title|placeholder)=\"([A-Z][^\"]*)\"");
@@ -63,20 +76,50 @@ class HarmoniaTemplateLiteralsIT {
     /** English words written between two tags of a page. */
     static final Pattern VISIBLE_TEXT = Pattern.compile(">\\s*([A-Z][A-Za-z]*(?:[ ',.:!?-]+[A-Za-z]+)*[.!?]?)\\s*</");
 
+    /** A static {@code aria-label} in lower case, which a screen reader speaks as written (#9149). */
+    static final Pattern STATIC_LOWERCASE_LABEL = Pattern.compile("(?<![:\\w.-])aria-label=\"([a-z][^\"]*)\"");
+
+    /**
+     * A select's search input without an {@code aria-label} of its own in its tag, which Harmonia then
+     * names "Search" (#9149). The tag is read up to the next {@code <}, which no attribute here
+     * carries.
+     */
+    static final Pattern UNLABELLED_SELECT_SEARCH =
+            Pattern.compile("<[a-zA-Z][\\w-]*\\s(?:[^<>]*?\\s)?(x-h-select-search)\\b(?![^<]*?aria-label)");
+
+    /**
+     * A bound label, title or placeholder, whose expression may hold a literal only inside the
+     * translator.
+     */
+    static final Pattern BOUND_ATTRIBUTE = Pattern.compile("(?<![\\w.-]):(?:aria-label|title|placeholder)=\"([^\"]*)\"");
+
+    /**
+     * A translator call's key and English fallback - the one place a literal belongs in a bound label.
+     */
+    static final Pattern TRANSLATOR_CALL =
+            Pattern.compile("\\b(?:T|t|shellT)\\(\\s*'(?:[^'\\\\]|\\\\.)*'\\s*(?:,\\s*'(?:[^'\\\\]|\\\\.)*')?");
+
+    /** An English word in quotes. */
+    static final Pattern QUOTED_WORDS = Pattern.compile("'([A-Z][a-z][^']*)'");
+
     /** A page's own title element, which no one reads in a shell (see the class comment). */
     private static final Pattern PAGE_TITLE = Pattern.compile("<title>[^<]*</title>");
 
     @Test
     void noTemplateCarriesAnUntranslatedLiteral() {
         List<String> problems = new ArrayList<>();
-        List<Resource> templates = resources(TEMPLATES);
-        assertFalse(templates.isEmpty(), "no Harmonia template found on the classpath: " + TEMPLATES);
-        for (Resource template : templates) {
-            String path = template.getFilename();
-            String content = read(template);
-            collect(problems, path, content, STATIC_ATTRIBUTE, 2);
-            if (path != null && path.endsWith(".html.template")) {
-                collect(problems, path, content, VISIBLE_TEXT, 1);
+        for (String location : TEMPLATES) {
+            List<Resource> templates = resources(location);
+            assertFalse(templates.isEmpty(), "no Harmonia template found on the classpath: " + location);
+            for (Resource template : templates) {
+                String path = template.getFilename();
+                String content = read(template);
+                collect(problems, path, content, STATIC_ATTRIBUTE, 2);
+                collect(problems, path, content, STATIC_LOWERCASE_LABEL, 1);
+                if (path != null && path.endsWith(".html.template")) {
+                    collect(problems, path, content, VISIBLE_TEXT, 1);
+                    collectScreenReaderShapes(problems, path, content);
+                }
             }
         }
         if (!problems.isEmpty()) {
@@ -97,6 +140,8 @@ class HarmoniaTemplateLiteralsIT {
                                            .replaceAll("");
                 collect(problems, path, content, STATIC_ATTRIBUTE, 2);
                 collect(problems, path, content, VISIBLE_TEXT, 1);
+                collect(problems, path, content, STATIC_LOWERCASE_LABEL, 1);
+                collectScreenReaderShapes(problems, path, content);
             }
         }
         if (!problems.isEmpty()) {
@@ -118,6 +163,51 @@ class HarmoniaTemplateLiteralsIT {
                 """, STATIC_ATTRIBUTE, 2);
         collect(problems, "sample", "<button type=\"button\">Cancel</button>\n<span x-text=\"T('k', 'Fine')\"></span>", VISIBLE_TEXT, 1);
         assertEquals(List.of("sample:1 Choose date", "sample:2 Report preview", "sample:6 Language", "sample:1 Cancel"), problems);
+    }
+
+    /**
+     * The screen reader's shapes a page carries: an unnamed select search, a literal in a bound label.
+     */
+    @Test
+    void aScreenReadersEnglishIsCaught() {
+        List<String> problems = new ArrayList<>();
+        String sample = """
+                <svg x-h-icon data-icon="circle-error" role="img" aria-label="error"></svg>
+                <svg x-h-icon data-icon="circle-error" aria-hidden="true"></svg>
+                <div x-h-select-search data-filter="contains"></div>
+                <div x-h-select-search :aria-label="T('app:defaults.search', 'Search')" data-filter="contains"></div>
+                <!-- x-h-select-search adds the search input -->
+                <button :aria-label="$store.currentUser.name || 'Account'"></button>
+                <button :aria-label="on ? 'Pause auto-refresh' : 'Resume auto-refresh'"></button>
+                <button :aria-label="on ? T('app:pause', 'Pause') : T('app:resume', 'Resume')"></button>
+                <button :title="$store.currentUser.name || T('application-core:shell.user.menu', 'User menu')"></button>
+                """;
+        collect(problems, "sample", sample, STATIC_LOWERCASE_LABEL, 1);
+        collectScreenReaderShapes(problems, "sample", sample);
+        assertEquals(List.of("sample:1 error", "sample:3 x-h-select-search", "sample:6 Account", "sample:7 Pause auto-refresh",
+                "sample:7 Resume auto-refresh"), problems);
+    }
+
+    private static void collectScreenReaderShapes(List<String> problems, String path, String content) {
+        collect(problems, path, content, UNLABELLED_SELECT_SEARCH, 1);
+        Matcher bound = BOUND_ATTRIBUTE.matcher(content);
+        while (bound.find()) {
+            Matcher literal = QUOTED_WORDS.matcher(TRANSLATOR_CALL.matcher(bound.group(1))
+                                                                  .replaceAll(""));
+            while (literal.find()) {
+                problems.add(path + ":" + lineOf(content, bound.start()) + " " + literal.group(1));
+            }
+        }
+    }
+
+    private static int lineOf(String content, int offset) {
+        int line = 1;
+        for (int index = 0; index < offset; index++) {
+            if (content.charAt(index) == '\n') {
+                line++;
+            }
+        }
+        return line;
     }
 
     private static void collect(List<String> problems, String path, String content, Pattern pattern, int group) {

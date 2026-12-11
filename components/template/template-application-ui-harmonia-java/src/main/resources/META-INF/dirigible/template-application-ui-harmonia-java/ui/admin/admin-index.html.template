@@ -227,7 +227,7 @@
                                         <div x-h-select :data-clearable="p.required ? null : 'true'">
                                             <input x-h-select-input :id="'a_' + p.name" x-model="draft[p.name]" :disabled="p.readonly" :placeholder="t('shell.admin.select', 'Select {{name}}...', { name: p.name })" />
                                             <div x-h-select-content>
-                                                <div x-h-select-search data-filter="contains"></div>
+                                                <div x-h-select-search :aria-label="T('application-core:generated.defaults.search', 'Search')" data-filter="contains"></div>
                                                 <div x-h-select-list>
                                                     <template x-for="opt in (options[p.name] || [])" :key="opt.value">
                                                         <div x-h-select-option="opt.text" :data-value="String(opt.value)"></div>

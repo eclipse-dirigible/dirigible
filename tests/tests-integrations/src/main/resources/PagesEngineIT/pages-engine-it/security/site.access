@@ -1,0 +1,12 @@
+{
+    "constraints": [
+        {
+            "path": "/public/web/pages-engine-it/assets/**",
+            "method": "GET",
+            "scope": "HTTP",
+            "roles": [
+                "Public"
+            ]
+        }
+    ]
+}

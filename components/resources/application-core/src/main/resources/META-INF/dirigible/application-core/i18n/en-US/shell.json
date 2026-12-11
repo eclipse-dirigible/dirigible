@@ -102,7 +102,9 @@
       "actAsServing": "Acting as {{person}} — this Inbox serves their tasks, not yours",
       "noTasksActAsHint": "You are acting as {{person}} and this list is theirs. Exit to see your own tasks.",
       "task": "Task",
-      "claimFailed": "The task could not be claimed."
+      "claimFailed": "The task could not be claimed.",
+      "pauseAutoRefresh": "Pause auto-refresh",
+      "resumeAutoRefresh": "Resume auto-refresh"
     },
     "documents": {
       "newFolder": "New folder",
@@ -777,6 +779,21 @@
         "label": "Workbench",
         "description": "The development workbench for building on the platform."
       }
+    },
+    "tenantSelection": {
+      "prompt": "Where are you working today",
+      "title": "Select a tenant",
+      "noAccessTitle": "No access to this application",
+      "intro": "Your account belongs to more than one tenant of this application. Everything you see and change afterwards belongs to the one you pick.",
+      "loading": "Loading your tenants...",
+      "current": "Current",
+      "suspendedBadge": "Suspended",
+      "suspended": "This tenant is suspended. Contact its owner.",
+      "noAccess": "Your account is not assigned to any tenant of this application yet. Ask an administrator to invite you.",
+      "loadFailed": "Could not load your tenants.",
+      "unreachableReload": "Could not reach the server. Check your connection and reload.",
+      "unreachableRetry": "Could not reach the server. Check your connection and try again.",
+      "enterFailed": "Could not enter {{tenant}}."
     }
   }
 }
