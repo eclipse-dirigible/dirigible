@@ -66,16 +66,11 @@ public class ${entity}NumberStamp implements JavaDelegate {
             repository.checkFor(entity, statusAfter);
         }
 #end
-#if($per && $per != "")
+#if($partitionJava)
 ## A null partition FK resolves to the relation's init: default (the value the row carries by
 ## construction), never to the series' base row - the default company is a partition like any other.
-#if($perDefault && $perDefault != "")
-        String number = org.eclipse.dirigible.sdk.numbering.DocumentNumbers.next("${seriesJavaLiteral}",
-                entity.${per} == null ? "${perDefaultJavaLiteral}" : String.valueOf(entity.${per}));
-#else
-        String number = org.eclipse.dirigible.sdk.numbering.DocumentNumbers.next("${seriesJavaLiteral}",
-                entity.${per} == null ? null : String.valueOf(entity.${per}));
-#end
+## The repository draws, so a partition new to the series continues from its own stored numbers (#9322).
+        String number = repository.next${field}Number(${partitionJava});
 #else
         String number = org.eclipse.dirigible.sdk.numbering.DocumentNumbers.next("${seriesJavaLiteral}");
 #end

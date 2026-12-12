@@ -93,6 +93,23 @@ class EdmPartitionedNumberUniqueTest {
         assertTrue(!xml.contains("dataUnique=\"true\""), "and the number property carries no single-column UNIQUE: " + xml);
     }
 
+    /** One range per desk AND kind: the key is every partitioning relation, then the number (#9322). */
+    @Test
+    void aNumberPartitionedByTwoRelationsGetsOneKeyOverBothAndTheirColumns() {
+        String yaml = BILLING.replace("per: Company,", "per: [Company, Branch],")
+                             .replace("  - name: SalesInvoice\n", "  - name: Branch\n    fields:\n"
+                                     + "      - { name: id, type: integer, primaryKey: true, generated: true }\n  - name: SalesInvoice\n")
+                             .replace("    relations:\n      - { name: Company", "    relations:\n"
+                                     + "      - { name: Branch, kind: manyToOne, to: Branch, required: true }\n      - { name: Company");
+        Map<String, Object> number = property(yaml, "SalesInvoice", "Number");
+        assertEquals("Company,Branch", number.get("numberPer"));
+        assertEquals("SALES_INVOICE_COMPANY,SALES_INVOICE_BRANCH", number.get("numberPartitionColumns"));
+        Map<String, Object> constraint = onlyConstraint(yaml, "SalesInvoice");
+        assertEquals("SalesInvoice_Company_Branch_Number", constraint.get("name"));
+        assertEquals(List.of("SALES_INVOICE_COMPANY", "SALES_INVOICE_BRANCH", "SALES_INVOICE_NUMBER"), columnNames(constraint));
+        assertEquals("A sales invoice with the same company, branch and number already exists", constraint.get("message"));
+    }
+
     private static Map<String, Object> onlyConstraint(String yaml, String entityName) {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> constraints = (List<Map<String, Object>>) entity(yaml, entityName).get("uniqueConstraints");

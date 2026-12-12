@@ -501,6 +501,35 @@ class TableAlterProcessorTest {
     }
 
     /**
+     * #9322: a composite key the table was born with as a UNIQUE INDEX, and that the model replaces by
+     * one over other columns, is dropped - it kept refusing rows the new key admits.
+     */
+    @Test
+    void aUniqueIndexTheModelNoLongerDeclaresIsDropped() throws SQLException {
+        try (Connection connection = connect("alter_unique_index_dropped")) {
+            createTable(connection, "\"COMPANY\" INTEGER, \"KIND\" INTEGER, \"NUMBER\" VARCHAR(100)");
+            insert(connection, "CREATE UNIQUE INDEX \"Notes_Company_Number\" ON \"T_NOTES\" (\"COMPANY\", \"NUMBER\")");
+            insert(connection, "INSERT INTO \"T_NOTES\" VALUES (1, 1, 1, 'N3')");
+            Table tableModel = new Table("T_NOTES");
+            new TableColumn("ID", "INTEGER", null, tableModel);
+            new TableColumn("COMPANY", "INTEGER", null, tableModel);
+            new TableColumn("KIND", "INTEGER", null, tableModel);
+            new TableColumn("NUMBER", "VARCHAR", "100", tableModel);
+            TableConstraints constraints = new TableConstraints(tableModel);
+            tableModel.setConstraints(constraints);
+            constraints.getUniqueIndexes()
+                       .add(new TableConstraintUnique("Notes_Company_Kind_Number", null, new String[] {"COMPANY", "KIND", "NUMBER"},
+                               constraints, null, null));
+
+            TableAlterProcessor.execute(connection, tableModel);
+
+            insert(connection, "INSERT INTO \"T_NOTES\" VALUES (2, 1, 2, 'N3')");
+            assertThrows(SQLException.class, () -> insert(connection, "INSERT INTO \"T_NOTES\" VALUES (3, 1, 2, 'N3')"),
+                    "the new key still refuses a duplicate");
+        }
+    }
+
+    /**
      * #8498: PostgreSQL's "relation already exists" is a name clash, not a refusal of the key - it is
      * logged as such, apart from the duplicate-rows refusals the retry of #8317 waits on.
      */

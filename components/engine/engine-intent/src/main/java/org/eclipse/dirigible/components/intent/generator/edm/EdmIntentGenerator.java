@@ -2144,9 +2144,21 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         if (field.getNumber() != null) {
             NumberIntent number = field.getNumber();
             p.put("numberSeries", number.getSeries() == null ? entityName : number.getSeries());
-            // `per` names the to-one whose value partitions the series; the generated code reads that FK
-            // property off the entity. Empty = one sequence for the whole tenant.
-            p.put("numberPer", notBlank(number.getPer()) ? IntentNaming.pascalCase(number.getPer()) : "");
+            // `per` names the to-ones whose values partition the series; the generated code reads those FK
+            // properties off the entity, comma-joined in the order of `per:`, and - for a partition new to
+            // the series - the columns where the numbers of that partition are already stored (#9322).
+            // Empty = one sequence for the whole tenant.
+            p.put("numberPer", number.getPer()
+                                     .stream()
+                                     .map(IntentNaming::pascalCase)
+                                     .collect(Collectors.joining(",")));
+            if (!number.getPer()
+                       .isEmpty()) {
+                p.put("numberPartitionColumns", number.getPer()
+                                                      .stream()
+                                                      .map(per -> IntentNaming.upperSnake(entityName) + "_" + IntentNaming.upperSnake(per))
+                                                      .collect(Collectors.joining(",")));
+            }
             p.put("isReadOnlyProperty", "true");
             // Only the marker a generated artefact READS is emitted: `generatedUuid` for the
             // placeholder path, `numberStampOnCreate` for the stamp-on-insert path. The documentary
@@ -3394,9 +3406,9 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             if (!isPartitionedNumber(field)) {
                 continue;
             }
-            List<String> names = List.of(field.getNumber()
-                                              .getPer(),
-                    field.getName());
+            List<String> names = new ArrayList<>(field.getNumber()
+                                                      .getPer());
+            names.add(field.getName());
             if (declared.add(keyOf(names))) {
                 constraints.add(uniqueConstraint(entity, names, null));
             }
@@ -3406,8 +3418,9 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
 
     /** A {@code number:} field whose series is partitioned by a to-one ({@code per:}). */
     private static boolean isPartitionedNumber(FieldIntent field) {
-        return field.getNumber() != null && notBlank(field.getNumber()
-                                                          .getPer());
+        return field.getNumber() != null && !field.getNumber()
+                                                  .getPer()
+                                                  .isEmpty();
     }
 
     /**

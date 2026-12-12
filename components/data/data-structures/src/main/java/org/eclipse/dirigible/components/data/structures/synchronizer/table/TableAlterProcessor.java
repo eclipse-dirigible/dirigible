@@ -636,6 +636,12 @@ public class TableAlterProcessor {
                                                        .toArray(new String[0]));
             executeConstraintChange(connection, drop, tableName, constraint.getKey());
         }
+        if (dropUndeclared) {
+            Set<Set<String>> keep = new HashSet<>(desired.keySet());
+            existing.values()
+                    .forEach(columns -> keep.add(new HashSet<>(columns)));
+            dropUndeclaredUniqueIndexes(connection, tableName, keep);
+        }
         boolean declaredKeysHold = true;
         Set<Set<String>> indexed = desired.size() > present.size() ? uniqueIndexes(connection, tableName) : Set.of();
         for (Map.Entry<Set<String>, DesiredUnique> key : desired.entrySet()) {
@@ -809,6 +815,62 @@ public class TableAlterProcessor {
             return Set.of();
         }
         return new HashSet<>(indexes.values());
+    }
+
+    /**
+     * Drops the UNIQUE INDEXES the model no longer declares. A table is born with a composite key as a
+     * unique index, which the catalog of constraints does not list, so the drop above never saw it: a
+     * key whose columns changed - a number series partitioned by one more relation, the key
+     * {@code (CashDesk, number)} becoming {@code (CashDesk, Kind, number)} (#9322) - kept refusing rows
+     * the new key admits. An index is left alone when its column set is declared, enforced by a
+     * constraint (a constraint's backing index) or the primary key. Fails soft like the constraint
+     * drops.
+     *
+     * @param connection the connection
+     * @param tableName the (unquoted) table
+     * @param keep the column sets that stay: the declared keys and the ones a constraint enforces
+     */
+    private static void dropUndeclaredUniqueIndexes(Connection connection, String tableName, Set<Set<String>> keep) {
+        Map<String, Set<String>> indexes = new LinkedHashMap<>();
+        Set<String> primaryKey = new HashSet<>();
+        try (ResultSet rs = connection.getMetaData()
+                                      .getIndexInfo(null, connection.getSchema(), tableName, true, false)) {
+            while (rs.next()) {
+                String index = rs.getString("INDEX_NAME");
+                String column = rs.getString("COLUMN_NAME");
+                if (index != null && column != null) {
+                    indexes.computeIfAbsent(index, name -> new HashSet<>())
+                           .add(column.toUpperCase());
+                }
+            }
+        } catch (SQLException e) {
+            logger.warn("Unique indexes of table [{}] could not be read - an index the model no longer declares stays", tableName, e);
+            return;
+        }
+        try (ResultSet rs = connection.getMetaData()
+                                      .getPrimaryKeys(null, connection.getSchema(), tableName)) {
+            while (rs.next()) {
+                primaryKey.add(rs.getString("COLUMN_NAME")
+                                 .toUpperCase());
+            }
+        } catch (SQLException e) {
+            logger.warn("The primary key of table [{}] could not be read - its unique indexes are left alone", tableName, e);
+            return;
+        }
+        for (Map.Entry<String, Set<String>> index : indexes.entrySet()) {
+            if (keep.contains(index.getValue()) || index.getValue()
+                                                        .equals(primaryKey)) {
+                continue;
+            }
+            logger.warn("Dropping unique index [{}] on table [{}] over {} - the model no longer declares it", index.getKey(), tableName,
+                    index.getValue());
+            try {
+                executeStatement(connection, "DROP INDEX \"" + index.getKey() + "\"");
+            } catch (SQLException e) {
+                logger.error("Unique index [{}] on table [{}] could not be dropped - the table's other changes stand, and it is"
+                        + " attempted again on the next pass", index.getKey(), tableName, e);
+            }
+        }
     }
 
     /** A key the model wants: its constraint name and its columns in the declared order. */

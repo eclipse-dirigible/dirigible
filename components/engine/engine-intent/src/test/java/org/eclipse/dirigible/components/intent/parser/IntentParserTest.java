@@ -103,6 +103,51 @@ class IntentParserTest {
                 "an unknown field type should still be rejected, got: " + ex.getIssues());
     }
 
+    /** A series is partitioned by a LIST of to-one relations: one range per combination (#9322). */
+    @Test
+    void aNumberSeriesMayBePartitionedByAListOfRelations() {
+        String yaml = """
+                name: cash
+                entities:
+                  - name: CashDesk
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string }
+                  - name: Kind
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string }
+                  - name: CashOrder
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: number, type: string, number: { series: Cash Order, per: [CashDesk, Kind], stampOn: create } }
+                    relations:
+                      - { name: CashDesk, kind: manyToOne, to: CashDesk, required: true }
+                      - { name: Kind, kind: manyToOne, to: Kind, required: true }
+                """;
+        assertEquals(List.of("CashDesk", "Kind"), numberOf(yaml).getPer());
+        assertEquals(List.of(), numberOf(yaml.replace("per: [CashDesk, Kind], ", "")).getPer(), "no per is no partition");
+        assertEquals(List.of(), numberOf(yaml.replace("per: [CashDesk, Kind]", "per: ''")).getPer(), "a blank per is no partition either");
+
+        List<String> issues = assertThrows(IntentValidationException.class,
+                () -> IntentParser.parse(yaml.replace("per: [CashDesk, Kind]", "per: [CashDesk, Missing, CashDesk]"))).getIssues();
+        assertTrue(issues.stream()
+                         .anyMatch(i -> i.contains("number `per` [Missing] is not a to-one relation")),
+                "every entry is checked: " + issues);
+        assertTrue(issues.stream()
+                         .anyMatch(i -> i.contains("names [CashDesk] twice")),
+                "a relation partitions once: " + issues);
+    }
+
+    private static NumberIntent numberOf(String yaml) {
+        return IntentParser.parse(yaml)
+                           .getEntities()
+                           .get(2)
+                           .getFields()
+                           .get(1)
+                           .getNumber();
+    }
+
     @Test
     void firstClassNumberingParsesAndValidates() {
         String ok = """
@@ -128,7 +173,7 @@ class IntentParserTest {
                                           .getNumber();
         // The intent references a series and (optionally) what partitions it - never how it looks.
         assertEquals("Sales Invoice", number.getSeries());
-        assertEquals("Company", number.getPer());
+        assertEquals(List.of("Company"), number.getPer());
         assertEquals("issue", number.getStampOn());
 
         // number on a non-string field is rejected.

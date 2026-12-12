@@ -1403,6 +1403,16 @@ final class ModelParameterProcessor {
         if (numberSeries != null) {
             property.put("numberSeriesJavaLiteral", JavaLiterals.escape(numberSeries));
         }
+        // The partition the number is drawn in (#9322): one expression over the entity's relation values
+        // and the columns where the partition's numbers are already stored, for the repository's draw.
+        String numberPartition = NumberPartitions.expression("entity", str(property, "numberPer"), null);
+        if (numberPartition != null) {
+            property.put("numberPartitionJava", numberPartition);
+            String columns = NumberPartitions.columnLiterals(str(property, "numberPartitionColumns"));
+            if (columns != null) {
+                property.put("numberPartitionColumnsJava", columns);
+            }
+        }
 
         String name = str(property, "name");
         if ("ProcessId".equals(name)) {

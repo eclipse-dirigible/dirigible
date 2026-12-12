@@ -434,6 +434,7 @@ public final class IntentParser {
             return new IntentModel();
         }
         rejectRemovedNumberKeys(tree);
+        wrapScalarNumberPer(tree);
         rejectRemovedReportDashboard(tree);
         rejectEmptyVisibleTo(tree);
         rejectLifecycleOn(tree);
@@ -9906,6 +9907,39 @@ public final class IntentParser {
                 + " (the key the generated en-US catalog writes it under), like a label";
     }
 
+    /**
+     * A number's {@code per:} is a list of to-one relations, and one relation may be written without
+     * the list ({@code per: Company}, #9322). The scalar form is wrapped on the raw tree here, before
+     * the typed mapping, where Gson would refuse anything but a list; a blank scalar is dropped, as a
+     * blank {@code per} always meant none.
+     *
+     * @param tree the SnakeYAML-loaded raw tree
+     */
+    @SuppressWarnings("unchecked")
+    private static void wrapScalarNumberPer(Object tree) {
+        if (!(tree instanceof Map<?, ?> root) || !(root.get("entities") instanceof List<?> entities)) {
+            return;
+        }
+        for (Object entityNode : entities) {
+            if (!(entityNode instanceof Map<?, ?> entity) || !(entity.get("fields") instanceof List<?> fields)) {
+                continue;
+            }
+            for (Object fieldNode : fields) {
+                if (!(fieldNode instanceof Map<?, ?> field) || !(field.get("number") instanceof Map<?, ?> number)
+                        || !number.containsKey("per")) {
+                    continue;
+                }
+                Object declared = number.get("per");
+                Map<Object, Object> writable = (Map<Object, Object>) number;
+                if (declared == null || (declared instanceof String text && text.isBlank())) {
+                    writable.remove("per");
+                } else if (!(declared instanceof List)) {
+                    writable.put("per", new ArrayList<>(List.of(declared)));
+                }
+            }
+        }
+    }
+
     private static void rejectRemovedNumberKeys(Object tree) {
         if (!(tree instanceof Map<?, ?> root)) {
             return;
@@ -10058,17 +10092,20 @@ public final class IntentParser {
         if (!isBlank(stampOn) && !"create".equals(stampOn) && !"issue".equals(stampOn)) {
             issues.add(subject + " number `stampOn` must be `create` or `issue`, got [" + stampOn + "]");
         }
-        // `per` partitions the series - each value of the named to-one gets its own sequence. It must be a
-        // relation, not a field: the partition identifies a RECORD (the company that owes the range), and a
-        // scalar would silently change the partition when someone edits it.
-        if (!isBlank(number.getPer())) {
-            RelationIntent partition = toOneRelationByName(entity, number.getPer());
+        // `per` partitions the series - each combination of values of the named to-ones gets its own
+        // sequence. Each must be a relation, not a field: the partition identifies a RECORD (the company
+        // that owes the range), and a scalar would silently change the partition when someone edits it.
+        Set<String> partitions = new HashSet<>();
+        for (String per : number.getPer()) {
+            RelationIntent partition = isBlank(per) ? null : toOneRelationByName(entity, per);
             if (partition == null) {
-                issues.add(subject + " number `per` [" + number.getPer() + "] is not a to-one relation of [" + entity.getName()
-                        + "] - it names the relation whose value partitions the series (e.g. `per: Company`)");
+                issues.add(subject + " number `per` [" + per + "] is not a to-one relation of [" + entity.getName()
+                        + "] - it names the relations whose values partition the series (e.g. `per: Company` or `per: [CashDesk, Kind]`)");
             } else if (partition.isEntityStatus()) {
-                issues.add(subject + " number `per` [" + number.getPer() + "] is an EntityStatus - a status must not partition a number"
+                issues.add(subject + " number `per` [" + per + "] is an EntityStatus - a status must not partition a number"
                         + " series, or the number would depend on the document's state");
+            } else if (!partitions.add(IntentNaming.pascalCase(per))) {
+                issues.add(subject + " number `per` names [" + per + "] twice - a relation partitions the series once");
             }
         }
     }

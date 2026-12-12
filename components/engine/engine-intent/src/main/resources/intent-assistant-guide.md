@@ -1346,6 +1346,12 @@ gives the field a platform-allocated, gap-free document number. The intent decla
   UNIQUE (which would make the second company's first document collide with the first company's).
   A hand-declared entity-level `unique: [{ fields: [Company, number] }]` is honoured as-is, never
   doubled. Never an `EntityStatus` relation.
+  `per:` may be a LIST of to-one relations, `per: [CashDesk, Kind]` - one sequence per combination
+  (a desk's receipt and payment orders are two ranges of one entity); the unique key is every listed
+  relation then the number, and the `.numbers` `partitions` is then a list of sources, one per
+  relation in the same order. A series that is re-partitioned while it holds numbers (`per: CashDesk`
+  to `per: [CashDesk, Kind]`) keeps every issued number: each new partition continues from the
+  highest number its own rows already hold, never from the series' base counter.
   A `per:` relation carrying `init:` (the default company - `{ name: Company, to: Company, init: 1 }`)
   is a partition like any other: a document that leaves the FK unset numbers in the default
   company's own sequence, starting at 1 like every other company's, never on the series' base row.

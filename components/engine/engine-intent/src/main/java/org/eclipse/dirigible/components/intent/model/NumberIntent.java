@@ -9,6 +9,8 @@
  */
 package org.eclipse.dirigible.components.intent.model;
 
+import java.util.List;
+
 /**
  * First-class document numbering on a string field: the platform stamps a gap-free number onto it,
  * either at insert ({@code stampOn: create}) or at a modeled issue step ({@code stampOn: issue},
@@ -33,13 +35,14 @@ public class NumberIntent {
     private String series;
 
     /**
-     * Optional name of a to-one relation of the same entity whose value PARTITIONS the series: each
-     * distinct value gets its own sequence, prefix and width. The canonical use is {@code per: Company}
-     * - two legal entities in one tenant each owe their own sequential range, so they must not share a
-     * counter. The value never appears IN the number; it only selects which sequence to draw from.
-     * Absent = a single sequence for the whole tenant.
+     * Optional names of to-one relations of the same entity whose values PARTITION the series: each
+     * distinct combination of values gets its own sequence, prefix and width. The canonical use is
+     * {@code per: Company} - two legal entities in one tenant each owe their own sequential range, so
+     * they must not share a counter - and {@code per: [CashDesk, Kind]} keeps one range per desk AND
+     * kind (#9322). The values never appear IN the number; they only select which sequence to draw
+     * from. A single name is written as a scalar. Absent = a single sequence for the whole tenant.
      */
-    private String per;
+    private List<String> per;
 
     /**
      * When the number is stamped: {@code create} (at insert, by the generated repository) or
@@ -55,11 +58,16 @@ public class NumberIntent {
         this.series = series;
     }
 
-    public String getPer() {
-        return per;
+    /**
+     * The partitioning relations, in the order they were declared.
+     *
+     * @return the relation names, empty when the series is not partitioned
+     */
+    public List<String> getPer() {
+        return per == null ? List.of() : per;
     }
 
-    public void setPer(String per) {
+    public void setPer(List<String> per) {
         this.per = per;
     }
 
