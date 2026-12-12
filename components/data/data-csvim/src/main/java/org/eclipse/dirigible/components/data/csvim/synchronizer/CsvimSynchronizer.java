@@ -32,6 +32,7 @@ import org.eclipse.dirigible.components.base.synchronizer.SynchronizerCallback;
 import org.eclipse.dirigible.components.base.synchronizer.SynchronizersOrder;
 import org.eclipse.dirigible.components.data.csvim.domain.CsvFile;
 import org.eclipse.dirigible.components.data.csvim.domain.Csvim;
+import org.eclipse.dirigible.components.data.csvim.guard.CsvimImportGuard;
 import org.eclipse.dirigible.components.data.csvim.pack.SeedPackImportService;
 import org.eclipse.dirigible.components.data.csvim.processor.CsvRecordsRefusedException;
 import org.eclipse.dirigible.components.data.csvim.processor.CsvimProcessor;
@@ -82,6 +83,9 @@ public class CsvimSynchronizer extends MultitenantBaseSynchronizer<Csvim, Long> 
     /** The tenants' choices of optional seed packs. */
     private final SeedPackImportService seedPacks;
 
+    /** The guard of the csvim files that reach only a tenant with empty tables. */
+    private final CsvimImportGuard importGuard;
+
     /** The callback. */
     private SynchronizerCallback callback;
 
@@ -94,10 +98,13 @@ public class CsvimSynchronizer extends MultitenantBaseSynchronizer<Csvim, Long> 
      * @param systemDataSourceName the system data source name
      * @param csvFileService the csv file service
      * @param seedPacks the tenants' choices of optional seed packs
+     * @param importGuard the guard of the csvim files that reach only a tenant with empty tables
      */
     @Autowired
     public CsvimSynchronizer(CsvimService csvimService, DataSourcesManager datasourcesManager, CsvimProcessor csvimProcessor,
-            @SystemDataSourceName String systemDataSourceName, CsvFileService csvFileService, SeedPackImportService seedPacks) {
+            @SystemDataSourceName String systemDataSourceName, CsvFileService csvFileService, SeedPackImportService seedPacks,
+            CsvimImportGuard importGuard) {
+        this.importGuard = importGuard;
         this.seedPacks = seedPacks;
         this.csvimService = csvimService;
         this.csvFileService = csvFileService;
@@ -128,6 +135,7 @@ public class CsvimSynchronizer extends MultitenantBaseSynchronizer<Csvim, Long> 
     @Override
     protected List<Csvim> parseImpl(String location, byte[] content) throws ParseException {
         Csvim csvim = JsonHelper.fromJson(new String(content, StandardCharsets.UTF_8), Csvim.class);
+        validateImportInto(csvim);
         validateCSVFiles(csvim);
         Configuration.configureObject(csvim);
         csvim.setLocation(location);
@@ -198,6 +206,14 @@ public class CsvimSynchronizer extends MultitenantBaseSynchronizer<Csvim, Long> 
         } catch (Exception e) {
             logger.warn("Failed to extend the checksum of CSVIM [{}] with its referenced CSV files", location, e);
             return content;
+        }
+    }
+
+    private static void validateImportInto(Csvim csvim) throws ParseException {
+        String importInto = csvim.getImportInto();
+        if (importInto != null && !CsvimImportGuard.EMPTY_TABLES.equals(importInto)) {
+            throw new ParseException(
+                    "CSVIM importInto [" + importInto + "] is not known - the only value is \"" + CsvimImportGuard.EMPTY_TABLES + "\"", 0);
         }
     }
 
@@ -332,6 +348,10 @@ public class CsvimSynchronizer extends MultitenantBaseSynchronizer<Csvim, Long> 
 
         if (csvFiles == null) {
             logger.warn("There are no files in [{}]. Nothing will be imported.", csvim);
+            return;
+        }
+        if (!importGuard.admits(csvim)) {
+            // a demo seed reaches only a tenant with empty tables (#9323); the decision is logged once
             return;
         }
         List<Exception> errors = new ArrayList<>();
