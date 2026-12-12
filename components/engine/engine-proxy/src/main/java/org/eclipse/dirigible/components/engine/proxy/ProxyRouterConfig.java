@@ -10,6 +10,9 @@
  */
 package org.eclipse.dirigible.components.engine.proxy;
 
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.cloud.gateway.server.mvc.filter.FormFilter;
 import org.springframework.cloud.gateway.server.mvc.handler.GatewayRouterFunctions;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -44,5 +47,26 @@ class ProxyRouterConfig {
                                      .route(path(BASE_PATH_PATTERN), http())
 
                                      .build();
+    }
+
+    /**
+     * The gateway's {@link FormFilter} on the proxy path only (#9313). As a plain filter bean, Spring
+     * Boot registers it on every path: a form post then shows only its query string to
+     * {@code getParameter}, the form fields being moved back into the body for the proxied request, so
+     * a Java controller or a script service never saw the fields of a form posted to it. A registration
+     * of the bean keeps it out of that catch-all one. When the gateway declares no such bean - it, or
+     * its form filter, is switched off - the registration is disabled.
+     */
+    @Bean
+    FilterRegistrationBean<FormFilter> proxyFormFilter(ObjectProvider<FormFilter> formFilter) {
+        FormFilter gatewayFilter = formFilter.getIfAvailable();
+        // a registration needs a filter even when it is disabled
+        FormFilter filter = gatewayFilter != null ? gatewayFilter : new FormFilter();
+        FilterRegistrationBean<FormFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setName("proxyFormFilter");
+        registration.addUrlPatterns(ABSOLUTE_BASE_PATH + "/*");
+        registration.setOrder(filter.getOrder());
+        registration.setEnabled(gatewayFilter != null);
+        return registration;
     }
 }
