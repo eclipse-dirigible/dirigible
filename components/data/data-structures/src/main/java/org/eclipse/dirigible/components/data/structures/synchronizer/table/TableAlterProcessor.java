@@ -14,6 +14,7 @@ import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -140,7 +141,10 @@ public class TableAlterProcessor {
             String defaultValue = columnModel.getDefaultValue();
             String scale = columnModel.getScale();
             String args = "";
-            if (length != null) {
+            if (type.equals(DataType.DECIMAL) && columnModel.getPrecision() != null && !"0".equals(columnModel.getPrecision())
+                    && scale != null) {
+                args = ISqlKeywords.OPEN + columnModel.getPrecision() + "," + scale + ISqlKeywords.CLOSE;
+            } else if (length != null) {
                 if (type.equals(DataType.VARCHAR) || type.equals(DataType.CHAR) || type.equals(DataType.NVARCHAR)
                         || type.equals(DataType.CHARACTER_VARYING) || type.equals(DataType.CHARACTER)) {
                     args = ISqlKeywords.OPEN + length + ISqlKeywords.CLOSE;
@@ -256,7 +260,8 @@ public class TableAlterProcessor {
     private static String changeColumnType(Connection connection, Table tableModel, String column, DataType type, ColumnTypeChange change)
             throws SQLException {
         String table = DatabaseNameNormalizer.normalizeTableName(tableModel.getName());
-        if (change.kind() == ColumnTypeChange.Kind.NARROWING) {
+        if (change.kind() == ColumnTypeChange.Kind.NARROWING
+                || (change.kind() == ColumnTypeChange.Kind.FRACTION_NARROWING && holdsFractions(connection, table, column, change))) {
             return String.format(NARROWING_REFUSED, column, table, change.live(), change.declared(), tableModel.getLocation());
         }
         ISqlDialect dialect = SqlFactory.deriveDialect(connection);
@@ -268,6 +273,29 @@ public class TableAlterProcessor {
                 change.declared(), tableModel.getLocation());
         executeStatement(connection, sql);
         return null;
+    }
+
+    /**
+     * Whether a decimal column holds a value with a fraction its narrower declared scale would cut
+     * (#9329). A column created with the database's default scale where the model declares scale 0
+     * holds only whole numbers, and takes the declared scale without losing a value.
+     *
+     * @param connection the connection
+     * @param table the table name
+     * @param column the live column name
+     * @param change the declared change, whose scale is the narrower one
+     * @return whether at least one value has digits the declared scale would drop
+     * @throws SQLException when the check fails
+     */
+    private static boolean holdsFractions(Connection connection, String table, String column, ColumnTypeChange change) throws SQLException {
+        String declaredScale = change.arguments()
+                                     .replaceAll("[()]", "")
+                                     .split(",")[1];
+        String quoted = "\"" + column + "\"";
+        String sql = "SELECT COUNT(*) FROM \"" + table + "\" WHERE " + quoted + " <> ROUND(" + quoted + ", " + declaredScale + ")";
+        try (Statement statement = connection.createStatement(); ResultSet rs = statement.executeQuery(sql)) {
+            return rs.next() && rs.getLong(1) > 0;
+        }
     }
 
     /** A live column's length, or precision, and scale, as the database catalog reports them. */

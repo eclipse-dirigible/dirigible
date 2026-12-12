@@ -322,6 +322,79 @@ class TableAlterProcessorTest {
     }
 
     /**
+     * #9329: a column created as DECIMAL(5,2) where the model declares (5,0) is brought to (5,0) while
+     * it holds whole numbers only, and refused naming the table while a value has a fraction.
+     */
+    @Test
+    void aDecimalCreatedWithTheDefaultScaleTakesTheDeclaredScaleWhileItHoldsNoFractions() throws SQLException {
+        try (Connection connection = connect("alter_decimal_scale_zero")) {
+            createTable(connection, "\"UNITS\" DECIMAL(5,2)");
+            insert(connection, "INSERT INTO \"T_NOTES\" (\"ID\", \"UNITS\") VALUES (1, 12.00)");
+            Table tableModel = new Table("T_NOTES");
+            tableModel.setLocation("/fixed/fixed.schema");
+            new TableColumn("ID", "INTEGER", null, tableModel);
+            new TableColumn("UNITS", "DECIMAL", null, true, false, null, "5", "0", false, tableModel);
+
+            TableAlterProcessor.execute(connection, tableModel);
+            assertDoesNotThrow(() -> TableAlterProcessor.execute(connection, tableModel), "a second run changes nothing");
+
+            assertEquals(5, columnSize(connection, "T_NOTES", "UNITS"));
+            try (Statement statement = connection.createStatement();
+                    ResultSet rs = statement.executeQuery("SELECT \"UNITS\" FROM \"T_NOTES\"")) {
+                assertTrue(rs.next());
+                assertEquals(12, rs.getInt(1), "the value is kept");
+                assertEquals(0, rs.getMetaData()
+                                  .getScale(1));
+            }
+        }
+    }
+
+    @Test
+    void aDecimalHoldingAFractionIsNeverNarrowedToAWholeNumber() throws SQLException {
+        try (Connection connection = connect("alter_decimal_scale_zero_fraction")) {
+            createTable(connection, "\"UNITS\" DECIMAL(5,2)");
+            insert(connection, "INSERT INTO \"T_NOTES\" (\"ID\", \"UNITS\") VALUES (1, 12.50)");
+            Table tableModel = new Table("T_NOTES");
+            tableModel.setLocation("/fixed/fixed.schema");
+            new TableColumn("ID", "INTEGER", null, tableModel);
+            new TableColumn("UNITS", "DECIMAL", null, true, false, null, "5", "0", false, tableModel);
+
+            SQLException exception = assertThrows(SQLException.class, () -> TableAlterProcessor.execute(connection, tableModel));
+
+            assertTrue(exception.getMessage()
+                                .contains("Column [UNITS] of table [T_NOTES] is DECIMAL(5,2) in the database and is declared DECIMAL(5,0)"),
+                    exception.getMessage());
+            try (Statement statement = connection.createStatement();
+                    ResultSet rs = statement.executeQuery("SELECT \"UNITS\" FROM \"T_NOTES\"")) {
+                assertTrue(rs.next());
+                assertEquals("12.50", rs.getBigDecimal(1)
+                                        .toPlainString());
+            }
+        }
+    }
+
+    /** #9329: a DECIMAL column added to an existing table takes the declared precision and scale. */
+    @Test
+    void anAddedDecimalColumnTakesTheDeclaredPrecisionAndScale() throws SQLException {
+        try (Connection connection = connect("alter_add_decimal")) {
+            createTable(connection, "\"NAME\" VARCHAR(20)");
+            Table tableModel = new Table("T_NOTES");
+            new TableColumn("ID", "INTEGER", null, tableModel);
+            new TableColumn("NAME", "VARCHAR", "20", tableModel);
+            new TableColumn("UNITS", "DECIMAL", null, true, false, null, "5", "0", false, tableModel);
+
+            TableAlterProcessor.execute(connection, tableModel);
+
+            try (ResultSet columns = connection.getMetaData()
+                                               .getColumns(null, null, "T_NOTES", "UNITS")) {
+                assertTrue(columns.next());
+                assertEquals(5, columns.getInt("COLUMN_SIZE"));
+                assertEquals(0, columns.getInt("DECIMAL_DIGITS"));
+            }
+        }
+    }
+
+    /**
      * #9274: a narrower declared type is never applied - the table fails naming the table and the
      * column, the column keeps its type and values, and the table's other changes still stand.
      */

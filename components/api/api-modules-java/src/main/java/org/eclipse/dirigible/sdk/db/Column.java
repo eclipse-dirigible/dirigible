@@ -35,7 +35,11 @@ public @interface Column {
 
     int precision() default 0;
 
-    int scale() default 0;
+    /**
+     * The scale of a decimal column; the default {@code -1} leaves it to the database, an explicit
+     * {@code 0} declares none.
+     */
+    int scale() default -1;
 
     String columnDefinition() default "";
 
