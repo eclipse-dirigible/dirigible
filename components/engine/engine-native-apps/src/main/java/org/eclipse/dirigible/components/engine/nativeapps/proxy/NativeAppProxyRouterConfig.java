@@ -9,7 +9,7 @@
  */
 package org.eclipse.dirigible.components.engine.nativeapps.proxy;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.cloud.gateway.server.mvc.filter.FormFilter;
 import org.springframework.cloud.gateway.server.mvc.handler.GatewayRouterFunctions;
@@ -65,15 +65,19 @@ class NativeAppProxyRouterConfig {
 
     /**
      * The gateway's {@link FormFilter} on this proxy's path, which it needs to forward a form post
-     * (#9313); every other path keeps the form fields of a post as request parameters.
+     * (#9313); every other path keeps the form fields of a post as request parameters. When the gateway
+     * declares no such bean - it, or its form filter, is switched off - the registration is disabled.
      */
     @Bean
-    @ConditionalOnProperty(prefix = "spring.cloud.gateway.server.webmvc", name = {"enabled", "form-filter.enabled"}, matchIfMissing = true)
-    FilterRegistrationBean<FormFilter> nativeAppProxyFormFilter(FormFilter formFilter) {
-        FilterRegistrationBean<FormFilter> registration = new FilterRegistrationBean<>(formFilter);
+    FilterRegistrationBean<FormFilter> nativeAppProxyFormFilter(ObjectProvider<FormFilter> formFilter) {
+        FormFilter gatewayFilter = formFilter.getIfAvailable();
+        // a registration needs a filter even when it is disabled
+        FormFilter filter = gatewayFilter != null ? gatewayFilter : new FormFilter();
+        FilterRegistrationBean<FormFilter> registration = new FilterRegistrationBean<>(filter);
         registration.setName("nativeAppProxyFormFilter");
         registration.addUrlPatterns(ABSOLUTE_BASE_PATH + "/*");
-        registration.setOrder(formFilter.getOrder());
+        registration.setOrder(filter.getOrder());
+        registration.setEnabled(gatewayFilter != null);
         return registration;
     }
 }

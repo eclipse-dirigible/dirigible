@@ -21,6 +21,8 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
+import org.eclipse.dirigible.components.engine.proxy.domain.Proxy;
+import org.eclipse.dirigible.components.engine.proxy.service.ProxyService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
@@ -49,7 +51,8 @@ import jakarta.servlet.http.HttpServletRequest;
 
 /**
  * The gateway's form filter stays on the proxy path (#9313): a form posted anywhere else - a Java
- * controller, a script service - keeps its fields as request parameters.
+ * controller, a script service - keeps its fields as request parameters, and a form posted through
+ * a proxy still reaches the target with its fields in the body.
  */
 @SpringBootTest(classes = ProxyFormFilterTest.App.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class ProxyFormFilterTest {
@@ -59,6 +62,19 @@ class ProxyFormFilterTest {
 
     @Autowired
     private ApplicationContext context;
+
+    @Autowired
+    private ProxyRegistry proxyRegistry;
+
+    @Test
+    void aFormPostedThroughAProxyReachesTheTargetWithItsFields() throws Exception {
+        Proxy proxy = new Proxy();
+        proxy.setName("shop");
+        proxy.setUrl("http://localhost:" + environment.getProperty("local.server.port"));
+        proxyRegistry.register(proxy);
+
+        assertEquals("application/x-www-form-urlencoded name=Ann", post("/services/proxy/shop/target/form", "name=Ann"));
+    }
 
     @Test
     void theFieldsOfAFormPostedToAnotherEndpointAreRequestParameters() throws Exception {
@@ -104,13 +120,18 @@ class ProxyFormFilterTest {
     static class App {
 
         @Bean
-        ProxyFilter proxyFilter() {
-            return mock(ProxyFilter.class);
+        ProxyRegistry proxyRegistry() {
+            return new ProxyRegistry(mock(ProxyService.class));
+        }
+
+        @Bean
+        ProxyFilter proxyFilter(ProxyRegistry proxyRegistry) {
+            return new ProxyFilter(proxyRegistry);
         }
 
         @Bean
         ProxyDispatcher proxyDispatcher() {
-            return mock(ProxyDispatcher.class);
+            return new ProxyDispatcher();
         }
 
         @Bean
@@ -132,6 +153,12 @@ class ProxyFormFilterTest {
             return new String(request.getInputStream()
                                      .readAllBytes(),
                     StandardCharsets.UTF_8);
+        }
+
+        /** The server a proxy forwards to: what it was sent. */
+        @PostMapping("/target/form")
+        String target(HttpServletRequest request) throws IOException {
+            return request.getContentType() + " " + raw(request);
         }
     }
 }

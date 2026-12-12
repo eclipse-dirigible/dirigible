@@ -10,11 +10,13 @@
 package org.eclipse.dirigible.components.engine.nativeapps.proxy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.cloud.gateway.server.mvc.filter.FormFilter;
 
@@ -27,11 +29,22 @@ class NativeAppProxyRouterConfigTest {
     @Test
     void theGatewayFormFilterIsRegisteredOnTheProxyPathOnly() {
         FormFilter formFilter = new FormFilter();
+        StaticListableBeanFactory beans = new StaticListableBeanFactory();
+        beans.addBean("formFilter", formFilter);
 
-        FilterRegistrationBean<FormFilter> registration = new NativeAppProxyRouterConfig().nativeAppProxyFormFilter(formFilter);
+        FilterRegistrationBean<FormFilter> registration =
+                new NativeAppProxyRouterConfig().nativeAppProxyFormFilter(beans.getBeanProvider(FormFilter.class));
 
         assertSame(formFilter, registration.getFilter());
         assertEquals(List.of("/services/native-apps-proxy/v1/*"), List.copyOf(registration.getUrlPatterns()));
         assertEquals(formFilter.getOrder(), registration.getOrder());
+    }
+
+    @Test
+    void withoutTheGatewayFormFilterTheRegistrationIsDisabled() {
+        FilterRegistrationBean<FormFilter> registration = new NativeAppProxyRouterConfig().nativeAppProxyFormFilter(
+                new StaticListableBeanFactory().getBeanProvider(FormFilter.class));
+
+        assertFalse(registration.isEnabled());
     }
 }
