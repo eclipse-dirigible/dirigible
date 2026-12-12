@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.commons.logging;
 
 import org.eclipse.dirigible.components.base.http.request.RequestIds;
+import org.eclipse.dirigible.components.base.logging.JdbcErrorThrowableConverter;
 
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.AppenderBase;
@@ -28,8 +29,9 @@ public class ConsoleLoggingAppender extends AppenderBase<ILoggingEvent> {
     protected void append(ILoggingEvent event) {
         ConsoleLogRecord record = new ConsoleLogRecord(event.getLevel()
                                                             .toString(),
-                event.getFormattedMessage(), event.getTimeStamp(), event.getMDCPropertyMap()
-                                                                        .get(RequestIds.MDC_KEY));
+                JdbcErrorThrowableConverter.withoutDriverMessages(event.getFormattedMessage(), event.getThrowableProxy()),
+                event.getTimeStamp(), event.getMDCPropertyMap()
+                                           .get(RequestIds.MDC_KEY));
         ConsoleWebsocketHandler.distribute(record);
     }
 

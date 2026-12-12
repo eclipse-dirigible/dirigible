@@ -1,7 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <configuration packagingData="true">
     <conversionRule conversionWord="tenant"
-                    converterClass="org.eclipse.dirigible.components.base.logging.TenantConverter"/>
+                    class="org.eclipse.dirigible.components.base.logging.TenantConverter"/>
+
+    <!-- A logged throwable, and a message that quotes it, carry the error code, SQLState and constraint
+         of an integrity or data error instead of the driver's message, which quotes the refused value
+         (#9219): use these two words, not %msg and the implicit stack trace -->
+    <conversionRule conversionWord="redactedMsg"
+                    class="org.eclipse.dirigible.components.base.logging.JdbcErrorMessageConverter"/>
+    <conversionRule conversionWord="redactedEx"
+                    class="org.eclipse.dirigible.components.base.logging.JdbcErrorThrowableConverter"/>
 
     <!-- A failed statement is logged with its error code, SQLState and violated constraint, never with
          the driver's message for a refused write, which quotes the refused value (#9198) -->
@@ -26,28 +34,28 @@
     <!-- Send messages to System.out -->
     <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
         <encoder>
-            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%-5level] [%thread{8}] [%tenant] [%X{requestId}] %logger{36} - %msg%n</pattern>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%-5level] [%thread{8}] [%tenant] [%X{requestId}] %logger{36} - %redactedMsg%n%redactedEx</pattern>
         </encoder>
     </appender>
 
     <appender name="FILE_CORE" class="ch.qos.logback.core.FileAppender">
         <file>${LOGS_DIR}/dirigible-core-${date}.log</file>
         <encoder>
-            <pattern>%date %level [%thread] [%tenant] [%X{requestId}] %logger{10} [%file:%line] %msg%n</pattern>
+            <pattern>%date %level [%thread] [%tenant] [%X{requestId}] %logger{10} [%file:%line] %redactedMsg%n%redactedEx</pattern>
         </encoder>
     </appender>
 
     <appender name="FILE_APPS" class="ch.qos.logback.core.FileAppender">
         <file>${LOGS_DIR}/dirigible-apps-${date}.log</file>
         <encoder>
-            <pattern>%date %level [%thread] [%tenant] [%X{requestId}] %logger{10} [%file:%line] %msg%n</pattern>
+            <pattern>%date %level [%thread] [%tenant] [%X{requestId}] %logger{10} [%file:%line] %redactedMsg%n%redactedEx</pattern>
         </encoder>
     </appender>
 
     <appender name="FILE_BASE" class="ch.qos.logback.core.FileAppender">
         <file>${LOGS_DIR}/dirigible-base-${date}.log</file>
         <encoder>
-            <pattern>%date %level [%thread] [%tenant] [%X{requestId}] %logger{10} [%file:%line] %msg%n</pattern>
+            <pattern>%date %level [%thread] [%tenant] [%X{requestId}] %logger{10} [%file:%line] %redactedMsg%n%redactedEx</pattern>
         </encoder>
     </appender>
 
