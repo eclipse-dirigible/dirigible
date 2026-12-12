@@ -345,6 +345,11 @@ document.addEventListener('alpine:init', () => {
       const ids = new Set(this.items.map(it => it.${primaryKeysString}));
       return this.items.some(it => it.${hierarchyProperty} != null && ids.has(it.${hierarchyProperty}));
     },
+    // The Tree / Table choice only changes the view while nothing narrows it: a search or a column
+    // filter shows the flat table in either mode (#9319), so the group is hidden then.
+    get viewChoiceVisible() {
+      return this.hasHierarchy && !this.searchTerm && !this.hasActiveColumnFilters;
+    },
     get treeVisible() {
       return this.viewMode === 'tree' && this.hasHierarchy && !this.searchTerm && !this.hasActiveColumnFilters;
     },
