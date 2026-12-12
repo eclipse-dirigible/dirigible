@@ -462,6 +462,27 @@ document.addEventListener('alpine:init', () => {
       await this.applyFollows${property.name}(true);
 #end
 #end
+#foreach($property in $properties)
+#if(($property.followsKind == "longestPrefix" || $property.followsKind == "lookup") && $property.widgetType == "DROPDOWN" && $property.widgetDropdownControllerUrl || $property.followsKind == "path" && $property.widgetType == "DROPDOWN" && $property.followsPathControllerUrl)
+      // Follows (#9326): ${property.name} = ${property.follows} while the field is empty or still holds
+      // the record this page computed. Same rules as a following date: the watchers come after the
+      // record, the defaults and the URL prefills are in the form, so only a change the user makes
+      // moves the value, and the first pass decides whether what the form holds is the computed record
+      // or the user's own pick.
+      this.follows${property.name} = { on: true, value: null, pass: 0 };
+      this.${dollar}watch('form.${property.name}', (v) => {
+        const follows = this.follows${property.name};
+        if (v == null || v === '') follows.on = true;
+        else if (String(v) !== follows.value) follows.on = false;
+      });
+#if($property.followsKind == "path")
+      this.${dollar}watch('form.${property.followsPathRelation}', () => this.applyFollows${property.name}(false));
+#else
+      this.${dollar}watch('form.${property.followsInput}', () => this.applyFollows${property.name}(false));
+#end
+      await this.applyFollows${property.name}(true);
+#end
+#end
 #if($hasCalculated)
       // Live calculated-field preview: recompute on every form change (guarded assignment, so the
       // recompute itself does not re-trigger the deep watch in a loop).
@@ -948,6 +969,80 @@ document.addEventListener('alpine:init', () => {
       if (first) follows.on = current == null || current === '' || current === next;
       follows.value = next;
       if (follows.on && !this.isPreview && current !== next) this.form.${property.name} = next;
+    },
+#end
+#end
+#foreach($property in $properties)
+#if(($property.followsKind == "longestPrefix" || $property.followsKind == "lookup") && $property.widgetType == "DROPDOWN" && $property.widgetDropdownControllerUrl || $property.followsKind == "path" && $property.widgetType == "DROPDOWN" && $property.followsPathControllerUrl)
+
+    // Follows (#9326): the key of the ${property.relationshipEntityName} ${property.follows} gives for what
+    // the form holds now - or null while its input is missing or nothing matches, which leaves
+    // ${property.name} as it is.
+    async followed${property.name}() {
+#if($property.followsKind == "path")
+      const picked = this.form.${property.followsPathRelation};
+      if (picked == null || picked === '') return null;
+      const rec = await App.services.api.get('${property.followsPathControllerUrl}/' + encodeURIComponent(picked), { baseUrl: '' });
+      const next = rec == null ? null : rec.${property.followsPathProperty};
+      return next == null || next === '' ? null : next;
+#else
+      const typed = this.form.${property.followsInput};
+      if (typed == null || String(typed).trim() === '') return null;
+      const text = String(typed).trim();
+#if($property.followsKind == "longestPrefix")
+      const prefixes = [];
+      for (let length = text.length - 1; length >= 1; length--) prefixes.push(text.slice(0, length));
+      if (!prefixes.length) return null;
+      const rows = await App.services.api.post('${property.widgetDropdownControllerUrl}/search',
+        { conditions: [{ propertyName: '${property.followsTargetProperty}', operator: 'IN', value: prefixes }] }, { baseUrl: '' });
+      let found = null;
+      for (const row of rows || []) {
+        const candidate = row.${property.followsTargetProperty};
+        if (candidate != null && (found == null || String(candidate).length > String(found.${property.followsTargetProperty}).length)) found = row;
+      }
+      return found == null ? null : found.${property.widgetDropDownKey};
+#else
+#if($property.followsFrom)
+      if (text.length < ${property.followsFrom} - 1 + ${property.followsLength}) return null;
+      const part = text.substring(${property.followsFrom} - 1, ${property.followsFrom} - 1 + ${property.followsLength});
+#else
+      const part = text;
+#end
+#if($property.followsTargetJavaClass == "String")
+      const value = part;
+#else
+      const value = Number(part.trim());
+      if (!Number.isInteger(value)) return null;
+#end
+      const rows = await App.services.api.post('${property.widgetDropdownControllerUrl}/search',
+        { equals: { ${property.followsTargetProperty}: value } }, { baseUrl: '' });
+      return rows && rows.length === 1 ? rows[0].${property.widgetDropDownKey} : null;
+#end
+#end
+    },
+
+    // Recomputes ${property.name} after an input changed: a pick the user made stays (the field's own
+    // watcher switched the following off); the first pass, over the form as it was loaded, takes a
+    // value equal to the computed one for a followed one. Only the latest pass writes, and the picker
+    // lists the record it was given even when its first page does not.
+    async applyFollows${property.name}(first) {
+      const follows = this.follows${property.name};
+      const pass = ++follows.pass;
+      let next = null;
+      try {
+        next = await this.followed${property.name}();
+      } catch (e) {
+        console.error('[${name}FormPage] follows refresh failed for ${property.name}', e);
+      }
+      if (next == null || pass !== follows.pass) return;
+      const current = this.form.${property.name};
+      const computed = String(next);
+      if (first) follows.on = current == null || current === '' || String(current) === computed;
+      follows.value = computed;
+      if (follows.on && !this.isPreview && String(current ?? '') !== computed) {
+        this.form.${property.name} = computed;
+        await this.ensureHeldOptions();
+      }
     },
 #end
 #end

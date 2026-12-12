@@ -5773,6 +5773,140 @@ public final class IntentParser {
     }
 
     /**
+     * A to-one that follows a lookup until the user picks one ({@code follows: longestPrefix(number)},
+     * {@code lookup(id, substring(number, 1, 1))} or {@code Parent.SettlementClass}, #9326): a plain
+     * same-model {@code manyToOne}/{@code oneToOne} the user may still pick, over a text field of the
+     * entity and a text (or, for a {@code lookup}, integer) field of the relation's target, or over two
+     * to-one relations that end at the same target.
+     */
+    private static void validateRelationFollows(EntityIntent entity, RelationIntent relation, java.util.Map<String, EntityIntent> byName,
+            String subject, List<String> issues) {
+        boolean toOne = "manyToOne".equals(relation.getKind()) || "oneToOne".equals(relation.getKind());
+        if (!toOne) {
+            issues.add(subject + " declares follows but only a manyToOne/oneToOne relation has an FK to fill");
+            return;
+        }
+        String owned = relationFollowsOwner(relation);
+        if (owned != null) {
+            issues.add(subject + " declares follows but " + owned + " - a following relation is one the user may still pick");
+            return;
+        }
+        EntityIntent target = byName.get(relation.getTo());
+        FollowsSupport.RelationFollows follows = FollowsSupport.parseRelation(relation.getFollows());
+        if (follows == null) {
+            issues.add(subject + " follows [" + relation.getFollows() + "] must be `longestPrefix(<text field>)`, `lookup(<target field>,"
+                    + " <text field>)`, `lookup(<target field>, substring(<text field>, <from>, <length>))` or `<to-one>.<to-one>`"
+                    + " (e.g. `longestPrefix(number)`)");
+            return;
+        }
+        if (target == null) {
+            return; // an unknown target is reported with the relation itself
+        }
+        if (FollowsSupport.PATH.equals(follows.kind())) {
+            validateFollowsPath(entity, relation, follows, byName, subject, issues);
+            return;
+        }
+        FieldIntent input = fieldNamed(entity, follows.input());
+        if (input == null) {
+            issues.add(subject + " follows [" + follows.input() + "] is not a field of [" + entity.getName() + "]");
+        } else if (!"string".equalsIgnoreCase(input.getType())) {
+            issues.add(subject + " follows [" + follows.input() + "] must be a string field - got type [" + input.getType() + "]");
+        }
+        FieldIntent compared = fieldNamed(target, follows.targetField());
+        if (compared == null) {
+            issues.add(subject + " follows [" + follows.targetField() + "] is not a field of its target [" + target.getName() + "]");
+            return;
+        }
+        boolean text = "string".equalsIgnoreCase(compared.getType());
+        boolean number = Set.of("integer", "int", "long")
+                            .contains(compared.getType() == null ? ""
+                                    : compared.getType()
+                                              .toLowerCase(java.util.Locale.ROOT));
+        if (FollowsSupport.LONGEST_PREFIX.equals(follows.kind()) ? !text : !(text || number)) {
+            issues.add(subject + " follows compares [" + target.getName() + "." + follows.targetField() + "], which must be a string"
+                    + (FollowsSupport.LOOKUP.equals(follows.kind()) ? " or integer" : "") + " field - got type [" + compared.getType()
+                    + "]");
+        }
+        if (follows.partial() && (follows.from() < 1 || follows.length() < 1)) {
+            issues.add(subject + " follows substring(<field>, <from>, <length>) counts characters from 1 and takes at least one");
+        }
+    }
+
+    /**
+     * The {@code <to-one>.<to-one>} form: both hops are this model's, and the last ends where the
+     * relation does.
+     */
+    private static void validateFollowsPath(EntityIntent entity, RelationIntent relation, FollowsSupport.RelationFollows follows,
+            java.util.Map<String, EntityIntent> byName, String subject, List<String> issues) {
+        RelationIntent first = toOneNamed(entity, follows.relation());
+        if (first == null || first == relation) {
+            issues.add(subject + " follows [" + relation.getFollows() + "]: [" + follows.relation()
+                    + "] is not another to-one relation of [" + entity.getName() + "]");
+            return;
+        }
+        EntityIntent middle = first.isCrossModel() ? null : byName.get(first.getTo());
+        if (middle == null) {
+            issues.add(subject + " follows [" + relation.getFollows() + "]: [" + follows.relation()
+                    + "] must point at an entity of this model, a cross-model record has no relations to follow");
+            return;
+        }
+        RelationIntent last = toOneNamed(middle, follows.through());
+        if (last == null) {
+            issues.add(subject + " follows [" + relation.getFollows() + "]: [" + middle.getName() + "] has no to-one relation ["
+                    + follows.through() + "]");
+        } else if (last.isCrossModel() || !relation.getTo()
+                                                   .equals(last.getTo())) {
+            issues.add(subject + " follows [" + relation.getFollows() + "]: [" + follows.through() + "] points at [" + last.getTo()
+                    + "] but this relation points at [" + relation.getTo() + "]");
+        }
+    }
+
+    private static RelationIntent toOneNamed(EntityIntent entity, String name) {
+        for (RelationIntent candidate : entity.getRelations()) {
+            boolean toOne = "manyToOne".equals(candidate.getKind()) || "oneToOne".equals(candidate.getKind());
+            if (toOne && name.equals(candidate.getName())) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Why the platform, not the user, owns a relation's value - or {@code null} when the user may pick
+     * it.
+     */
+    private static String relationFollowsOwner(RelationIntent relation) {
+        if (relation.isCrossModel()) {
+            return "a cross-model target is not known here";
+        }
+        if (relation.isEntityStatus()) {
+            return "an EntityStatus is moved by its workflow";
+        }
+        if (relation.isComposition()) {
+            return "a composition parent is set by the master's detail panel";
+        }
+        if (relation.isReadOnly()) {
+            return "a readOnly relation is never written by a caller";
+        }
+        if (relation.isPersonal() || relation.isPersonalReadOnly() || relation.isPartner() || relation.isOwner()) {
+            return "a personal, partner or owner relation is filled from the caller";
+        }
+        if (relation.isCalculated()) {
+            return "a calculated relation is computed by its action";
+        }
+        if (relation.getDependsOn() != null) {
+            return "a dependsOn relation is filtered or copied from another";
+        }
+        if (relation.isFixedAfterCreate() || relation.isFixedWhenReferenced()) {
+            return "a fixed relation is never changed by an update, so it would not follow";
+        }
+        if (!isBlank(relation.getInit()) || relation.getInitFlag() != null || !isBlank(relation.getFunction())) {
+            return "its init / function fills it first";
+        }
+        return null;
+    }
+
+    /**
      * Why the platform, not the user, owns a field's value - or {@code null} when the user may set it.
      */
     private static String followsOwner(FieldIntent field) {
@@ -6156,6 +6290,10 @@ public final class IntentParser {
                         validateDependsOn(entity, subject, relation.getDependsOn(), relation, byName, issues);
                     }
                 }
+                if (relation.getFollows() != null) {
+                    validateRelationFollows(entity, relation, byName,
+                            "entity [" + entity.getName() + "] relation [" + relation.getName() + "]", issues);
+                }
                 // The picker's caption (#7650) - a to-one FK property or a subset's multiselect column.
                 // A collection relation emits no property at all (the FK lives on the child), so a label
                 // authored there would be carried nowhere: refused rather than silently dropped - unless
@@ -6437,6 +6575,9 @@ public final class IntentParser {
         }
         if (relation.getDependsOn() != null) {
             unsupported.add("dependsOn");
+        }
+        if (relation.getFollows() != null) {
+            unsupported.add("follows");
         }
         if (!isBlank(relation.getThrough())) {
             unsupported.add("through");

@@ -1219,7 +1219,7 @@ final class ModelParameterProcessor {
     private static void resolveFollows(Map<String, Object> entity, Map<String, Object> parameters) {
         boolean follows = false;
         for (Map<String, Object> property : asMaps(entity.get("properties"))) {
-            follows |= str(property, "followsDate") != null;
+            follows |= str(property, "followsKind") != null;
         }
         if (!follows) {
             return;
@@ -2992,7 +2992,8 @@ final class ModelParameterProcessor {
 
     /**
      * Resolves where the form of a following date (intent {@code follows:}, issue #9210) reads its days
-     * when they are on the record a to-one points at: that relation's lookup URL.
+     * when they are on the record a to-one points at, and where the form of a to-one following another
+     * to-one's target (#9326) reads it: that relation's lookup URL.
      *
      * @param property the property
      * @param entity the owning entity
@@ -3002,6 +3003,11 @@ final class ModelParameterProcessor {
         Map<String, Object> source = relation == null ? null : findProperty(entity, relation);
         if (source != null && truthy(source, "widgetDropdownControllerUrl")) {
             property.put("followsDaysControllerUrl", source.get("widgetDropdownControllerUrl"));
+        }
+        String through = str(property, "followsPathRelation");
+        Map<String, Object> pathSource = through == null ? null : findProperty(entity, through);
+        if (pathSource != null && truthy(pathSource, "widgetDropdownControllerUrl")) {
+            property.put("followsPathControllerUrl", pathSource.get("widgetDropdownControllerUrl"));
         }
     }
 
