@@ -80,18 +80,18 @@ class IntentDecimalScaleZeroIT extends IntegrationTest {
         synchronizationProcessor.forceProcessSynchronizers();
 
         assertThat(scaleOf("%DISPOSAL%UNITS")).as("scale 0 as declared")
-                                             .isEqualTo(0);
+                                              .isEqualTo(0);
         assertThat(scaleOf("%COST")).as("an explicit scale 2 is unchanged")
-                                   .isEqualTo(2);
+                                    .isEqualTo(2);
 
         generateProject(INTENT_YAML_WITH_A_COLUMN);
         publishProject();
         synchronizationProcessor.forceProcessSynchronizers();
 
         assertThat(scaleOf("%DISPOSAL%UNITS")).as("still 0 after the alter that adds a column")
-                                             .isEqualTo(0);
+                                              .isEqualTo(0);
         assertThat(scaleOf("%NOTE")).as("the added column exists (the table was not refused)")
-                                   .isEqualTo(0);
+                                    .isEqualTo(0);
     }
 
     private int scaleOf(String columnPattern) throws Exception {
