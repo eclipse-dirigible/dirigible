@@ -13,6 +13,9 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 
 import org.eclipse.dirigible.components.data.structures.domain.Table;
 import org.eclipse.dirigible.components.data.structures.domain.TableColumn;
@@ -40,6 +43,13 @@ public final class IdentityFloors {
 
     private static final String START_SQL =
             "SELECT IDENTITY_START FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?";
+
+    private static final String MAXIMUM_SQL =
+            "SELECT COLUMN_NAME, DATA_TYPE, IDENTITY_MAXIMUM FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND IDENTITY_MAXIMUM IS NOT NULL";
+
+    /** The largest value of the H2 types an identity counts in, by the name the catalog reports. */
+    private static final Map<String, Long> TYPE_MAXIMUM = Map.of("TINYINT", (long) Byte.MAX_VALUE, "SMALLINT", (long) Short.MAX_VALUE,
+            "INTEGER", (long) Integer.MAX_VALUE, "BIGINT", Long.MAX_VALUE);
 
     private IdentityFloors() {}
 
@@ -114,6 +124,43 @@ public final class IdentityFloors {
             execute(connection, "ALTER TABLE " + quotedTableName + " ALTER COLUMN " + quotedColumn + " RESTART WITH " + next);
             logger.info("Identity [{}] of table {} starts at [{}] (was [{}]); its counter is at [{}]", column.getName(), quotedTableName,
                     floor, live, next);
+        }
+    }
+
+    /**
+     * Gives the identities of a live table the range of their columns' types (#9312). H2 keeps the
+     * bounds an identity was created with when its column is widened - an INTEGER identity widened to
+     * BIGINT still ends at 2147483647 - and refuses a start or a restart past them, a floor included.
+     * An identity that ends below its type's maximum is one widened this way, by this alter or by a
+     * release that left the bounds behind, and is given the full range whether or not it declares a
+     * floor. One that ends where its type does is left alone, so the change is made once. PostgreSQL
+     * widens the identity's sequence with the column.
+     *
+     * @param connection the connection
+     * @param table the table name as the database stores it
+     * @throws SQLException when the catalog cannot be read or the database refuses the change
+     */
+    static void widen(Connection connection, String table) throws SQLException {
+        if (!DatabaseSystemDeterminer.determine(connection)
+                                     .isH2()) {
+            return;
+        }
+        List<String> columns = new ArrayList<>();
+        try (PreparedStatement statement = connection.prepareStatement(MAXIMUM_SQL)) {
+            statement.setString(1, connection.getSchema());
+            statement.setString(2, table);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                while (resultSet.next()) {
+                    Long typeMaximum = TYPE_MAXIMUM.get(resultSet.getString(2));
+                    if (typeMaximum != null && resultSet.getLong(3) < typeMaximum) {
+                        columns.add(resultSet.getString(1));
+                    }
+                }
+            }
+        }
+        for (String column : columns) {
+            execute(connection, "ALTER TABLE \"" + table + "\" ALTER COLUMN \"" + column + "\" SET NO MAXVALUE");
+            logger.info("Identity [{}] of table [{}] has the range of its type", column, table);
         }
     }
 

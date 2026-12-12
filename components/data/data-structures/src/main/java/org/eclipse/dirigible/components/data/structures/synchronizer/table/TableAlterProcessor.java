@@ -228,6 +228,7 @@ public class TableAlterProcessor {
         }
 
         reconcileUndeclaredColumns(connection, tableName, tableModel, modelColumnNames, liveNames, notNullColumns);
+        IdentityFloors.widen(connection, tableModel.getName());
         IdentityFloors.reconcile(connection, tableName, tableModel);
         boolean declaredConstraintsHold = reconcileUniqueConstraints(connection, tableName, tableModel);
         declaredConstraintsHold &= reconcileCheckConstraints(connection, tableName, tableModel);
@@ -240,10 +241,11 @@ public class TableAlterProcessor {
     /**
      * Widens a live column to the type the model declares, or refuses the change (#9274). A wider type
      * holds every value the column holds, so it is applied in place - the column keeps its values,
-     * nullability, default and identity with its counter - before the seed import and the migrations of
-     * the same publish run (their synchronizers come after the tables'). A foreign key column in
-     * another table, or another project, is widened by that table's own declaration, which names the
-     * wider type too. A narrower type is never applied: it could cut or refuse values the column holds.
+     * nullability, default and identity with its counter, the identity taking the bounds of the wider
+     * type (#9312) - before the seed import and the migrations of the same publish run (their
+     * synchronizers come after the tables'). A foreign key column in another table, or another project,
+     * is widened by that table's own declaration, which names the wider type too. A narrower type is
+     * never applied: it could cut or refuse values the column holds.
      *
      * @param connection the connection
      * @param tableModel the model

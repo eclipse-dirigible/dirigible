@@ -99,10 +99,52 @@ class IdentityFloorsTest {
         }
     }
 
+    /**
+     * #9312: an INTEGER identity holding rows, re-declared {@code long} with a floor past the INTEGER
+     * range, is widened and brought to the floor by the same alter - the widening does not leave the
+     * identity at the INTEGER bounds, where the floor would be refused.
+     */
+    @Test
+    void aWidenedIdentityTakesAFloorPastItsFormerRange() throws SQLException {
+        try (Connection connection = connect("floor_widen")) {
+            TableCreateProcessor.execute(connection, cities("INTEGER", null));
+            insert(connection, "Sofia");
+            insert(connection, "Plovdiv");
+
+            TableAlterProcessor.execute(connection, cities("BIGINT", FLOOR));
+
+            assertEquals(FLOOR, IdentityFloors.liveStart(connection, null, "T_CITY", "ID"));
+            assertEquals(FLOOR, insert(connection, "Varna"));
+        }
+    }
+
+    /**
+     * #9312: an identity widened before it took its bounds along - still ending at the INTEGER maximum
+     * - is brought to its floor all the same.
+     */
+    @Test
+    void anIdentityWidenedEarlierTakesAFloorPastItsFormerRange() throws SQLException {
+        try (Connection connection = connect("floor_widened")) {
+            TableCreateProcessor.execute(connection, cities("INTEGER", null));
+            insert(connection, "Sofia");
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("ALTER TABLE \"T_CITY\" ALTER COLUMN \"ID\" SET DATA TYPE BIGINT");
+            }
+
+            TableAlterProcessor.execute(connection, cities("BIGINT", FLOOR));
+
+            assertEquals(FLOOR, insert(connection, "Varna"));
+        }
+    }
+
     private static Table cities(Long floor) {
+        return cities("BIGINT", floor);
+    }
+
+    private static Table cities(String keyType, Long floor) {
         Table table = new Table("T_CITY");
         table.setSchema(null);
-        TableColumn id = new TableColumn("ID", "BIGINT", null, false, true, null, "0", "0", false, true, table);
+        TableColumn id = new TableColumn("ID", keyType, null, false, true, null, "0", "0", false, true, table);
         id.setIdentityStart(floor);
         new TableColumn("NAME", "VARCHAR", "40", true, false, null, "0", "0", false, table);
         return table;
