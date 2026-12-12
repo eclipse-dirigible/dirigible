@@ -1658,7 +1658,8 @@ class GlueGenerator {
         List<Map<String, Object>> stampNumbers = new ArrayList<>();
         for (Map<String, Object> number : asMaps(item.get("stampNumbers"))) {
             Map<String, Object> bound = new LinkedHashMap<>(number);
-            copyJavaLiterals(bound, number, "series", "perDefault");
+            copyJavaLiterals(bound, number, "series");
+            bound.put("partitionJava", NumberPartitions.expression("issued", str(number, "per"), str(number, "perDefault")));
             stampNumbers.add(bound);
         }
         context.put("stampNumbers", stampNumbers);
@@ -2056,7 +2057,8 @@ class GlueGenerator {
         // an event topic is built from the raw perspective (the sanitized form is the Java package).
         // perDefault: the partition a null FK falls back to (the relation's init:, #7101).
         copy(context, item, "entity", "masterPk", "field", "series", "per", "perDefault", "perspective");
-        copyJavaLiterals(context, item, "series", "perDefault");
+        copyJavaLiterals(context, item, "series");
+        context.put("partitionJava", NumberPartitions.expression("entity", str(item, "per"), str(item, "perDefault")));
         context.put("javaPerspective", sanitize(item, "perspective"));
         // The status each stamp step precedes (#7577), keyed the way the running stamp finds itself:
         // the process definition's key and the activity id. A .glue written before the key carries no

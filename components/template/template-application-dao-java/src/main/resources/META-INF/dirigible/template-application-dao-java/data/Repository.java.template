@@ -956,7 +956,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         }
         if (entity.${property.name} == null || entity.${property.name}.isBlank()) {
 #if($property.numberPer && $property.numberPer != "")
-            entity.${property.name} = org.eclipse.dirigible.sdk.numbering.DocumentNumbers.next("${property.numberSeriesJavaLiteral}", entity.${property.numberPer} == null ? null : String.valueOf(entity.${property.numberPer}));
+            entity.${property.name} = next${property.name}Number(${property.numberPartitionJava});
 #else
             entity.${property.name} = org.eclipse.dirigible.sdk.numbering.DocumentNumbers.next("${property.numberSeriesJavaLiteral}");
 #end
@@ -3839,6 +3839,29 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
     public TranslationCoverage translationCoverage() {
         return Translator.coverage("${tablePrefix}${dataName}", "#foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataName}#end#end");
     }
+#end
+#foreach($property in $properties)
+#if($property.numberPer && $property.numberPer != "")
+
+    /**
+     * Draws the next ${property.name} of the series "${property.numberSeriesJavaLiteral}" within a partition - the one
+     * way this entity's numbers are drawn, by the create and by the issue stamps alike. A partition the
+     * series has not allocated from yet continues from the highest number this table already holds for
+     * it, so a series partitioned differently before keeps its issued numbers (#9322).
+     *
+     * @param partition the partition value, built by DocumentNumbers.partition from the values of the
+     *        relations the series is partitioned by
+     * @return the allocated number
+     */
+    public String next${property.name}Number(String partition) {
+#if($property.numberPartitionColumnsJava)
+        return org.eclipse.dirigible.sdk.numbering.DocumentNumbers.next("${property.numberSeriesJavaLiteral}", partition,
+                "${tablePrefix}${dataName}", "${property.dataName}", ${property.numberPartitionColumnsJava});
+#else
+        return org.eclipse.dirigible.sdk.numbering.DocumentNumbers.next("${property.numberSeriesJavaLiteral}", partition);
+#end
+    }
+#end
 #end
 #if($documentMaster)
 

@@ -40,6 +40,12 @@ public class DocumentNumberService {
     /** Widest renderable number; the stored column is VARCHAR(100) and no series needs more. */
     static final int MAX_SIZE = 40;
 
+    /**
+     * Joins the components of a partition value when a series is partitioned by several relations
+     * ({@code per: [CashDesk, Kind]} is {@code 3/1}); a component that is unset is empty.
+     */
+    public static final String PARTITION_SEPARATOR = "/";
+
     private final DocumentNumberStore store;
 
     DocumentNumberService(DocumentNumberStore store) {
@@ -67,7 +73,24 @@ public class DocumentNumberService {
      * @throws IllegalStateException if the series is not declared for this tenant
      */
     public String next(String series, String partition) throws SQLException {
-        DocumentNumberStore.Allocation allocation = store.allocate(series, partition == null ? "" : partition);
+        return next(series, partition, null);
+    }
+
+    /**
+     * Allocate and render the next number of a series, within a partition, telling where the
+     * partition's numbers may already be stored (#9322): a partition row born by this allocation
+     * continues from the highest of them instead of from the series' base counter.
+     *
+     * @param series the series identity
+     * @param partition the partition value - the {@code per} relations' values joined by
+     *        {@link #PARTITION_SEPARATOR} - or null for an unpartitioned series
+     * @param rows where the partition's numbers are stored, or null when unknown
+     * @return the rendered number
+     * @throws SQLException if the allocation fails
+     * @throws IllegalStateException if the series is not declared for this tenant
+     */
+    public String next(String series, String partition, NumberedRows rows) throws SQLException {
+        DocumentNumberStore.Allocation allocation = store.allocate(series, partition == null ? "" : partition, rows);
         return render(allocation.prefix(), allocation.size(), allocation.value());
     }
 
