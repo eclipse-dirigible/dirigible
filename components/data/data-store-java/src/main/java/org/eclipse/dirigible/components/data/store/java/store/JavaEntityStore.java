@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.data.store.java.store;
 
 import java.lang.reflect.Field;
+import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.sql.Savepoint;
 import java.sql.Timestamp;
@@ -27,6 +28,7 @@ import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 
 import org.eclipse.dirigible.components.api.security.UserFacade;
@@ -36,6 +38,7 @@ import org.eclipse.dirigible.components.data.store.java.outbox.EventOutbox;
 import org.eclipse.dirigible.components.data.store.java.repository.Criteria;
 import org.eclipse.dirigible.components.data.store.java.repository.DerivedWrite;
 import org.eclipse.dirigible.components.data.store.java.repository.DomainEvent;
+import org.eclipse.dirigible.components.data.store.java.repository.Totals;
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.RecordsUnitOfWork;
 import org.eclipse.dirigible.components.engine.numbering.WriteTransaction;
 import org.eclipse.dirigible.sdk.db.ConcurrentWriteException;
@@ -1345,6 +1348,53 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
             Long result = query.getSingleResult();
             return result == null ? 0L : result;
         });
+    }
+
+    /**
+     * The count of the rows matching a {@link Criteria} and the sum of the given properties over them,
+     * in one statement, in a language - a condition on a translatable property applies to its
+     * translation, as in {@link #count(Class, Criteria, String)} (dirigible #9309).
+     *
+     * @param <T> the entity type
+     * @param type the entity class
+     * @param criteria the query criteria
+     * @param sumProperties the numeric properties to sum; may be empty
+     * @param language the language code to read in, or {@code null} for the base values
+     * @return the count and the sums, a sum of no value being zero
+     */
+    public <T> Totals totals(Class<T> type, Criteria criteria, List<String> sumProperties, String language) {
+        RegisteredEntity meta = resolve(type);
+        return read(session -> {
+            boolean translated = translates(meta, language);
+            TranslatedRead read = translated ? new TranslatedRead(meta, language, null) : null;
+            UnaryOperator<String> expression = translated ? read::expression : property -> TranslatedRead.ALIAS + "." + property;
+            StringBuilder select = new StringBuilder("select count(*)");
+            for (String property : sumProperties) {
+                select.append(", sum(")
+                      .append(expression.apply(property))
+                      .append(')');
+            }
+            String from = translated ? read.from() : "from " + meta.entityName() + " " + TranslatedRead.ALIAS;
+            Query<?> query = session.createQuery(criteria.appendConditions(select + " " + from, expression));
+            Map<String, Object> parameters = translated ? read.parameters(criteria.parameters()) : criteria.parameters();
+            parameters.forEach(query::setParameter);
+            Object result = query.getSingleResult();
+            Object[] columns = result instanceof Object[] row ? row : new Object[] {result};
+            Map<String, BigDecimal> sums = new LinkedHashMap<>();
+            for (int i = 0; i < sumProperties.size(); i++) {
+                sums.put(sumProperties.get(i), toDecimal(columns[i + 1]));
+            }
+            return new Totals(((Number) columns[0]).longValue(), sums);
+        });
+    }
+
+    private static BigDecimal toDecimal(Object sum) {
+        return switch (sum) {
+            case null -> BigDecimal.ZERO;
+            case BigDecimal decimal -> decimal;
+            case Number number -> new BigDecimal(number.toString());
+            default -> throw new IllegalStateException("A sum of [" + sum.getClass() + "] is not numeric");
+        };
     }
 
     /**

@@ -1076,6 +1076,18 @@ public abstract class JavaRepository<T> {
     }
 
     /**
+     * The count of the entities matching a {@link Criteria} and the sum of the given numeric properties
+     * over them, in one database statement - without loading a row. Any ordering is ignored.
+     *
+     * @param criteria the query criteria
+     * @param sumProperties the numeric properties to sum; may be empty
+     * @return the count and the sums, a sum of no value being zero
+     */
+    public Totals totals(Criteria criteria, java.util.List<String> sumProperties) {
+        return store().totals(entityClass, criteria, sumProperties, readLanguage());
+    }
+
+    /**
      * @return the number of stored entities of this repository's type
      */
     public long count() {

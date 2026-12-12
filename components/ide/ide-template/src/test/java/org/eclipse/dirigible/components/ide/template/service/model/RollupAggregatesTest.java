@@ -51,7 +51,7 @@ class RollupAggregatesTest {
 
     @Test
     void emptyOptionalsEmitNoCapacityBlockAtAll() {
-        String rendered = RollupAggregates.render(sumRollup("", "", ""), "rows");
+        String rendered = RollupAggregates.render(sumRollup("", "", ""), "totals", "Criteria.create()");
 
         assertThat(rendered).as("the sum itself is always emitted")
                             .contains("parent.Total = sum;");
@@ -69,7 +69,7 @@ class RollupAggregatesTest {
         rollup.put("statusWhenFull", "3");
         rollup.put("statusWhenPartial", "2");
 
-        String rendered = RollupAggregates.render(rollup, "rows");
+        String rendered = RollupAggregates.render(rollup, "totals", "Criteria.create()");
 
         assertThat(rendered).contains("parent.Capacity")
                             .contains("parent.Available = capacity.subtract(sum);")
@@ -84,7 +84,7 @@ class RollupAggregatesTest {
         Map<String, Object> rollup = sumRollup("Budget", "Remaining", "");
         rollup.put("enforce", false);
 
-        assertThat(RollupAggregates.render(rollup, "rows")).contains(
+        assertThat(RollupAggregates.render(rollup, "totals", "Criteria.create()")).contains(
                 "parent.Remaining = parent.Budget == null ? null : capacity.subtract(sum);");
     }
 
@@ -99,7 +99,7 @@ class RollupAggregatesTest {
         rollup.put("statusWhenFull", "3");
         rollup.put("statusWhenPartial", "2");
 
-        String rendered = RollupAggregates.render(rollup, "rows");
+        String rendered = RollupAggregates.render(rollup, "totals", "Criteria.create()");
 
         String owned = "java.util.Objects.equals(parent.Status, 3) || java.util.Objects.equals(parent.Status, 2)";
         assertThat(rendered).as("the first move INTO a roll-up-owned status snapshots the status it displaces")
@@ -129,7 +129,7 @@ class RollupAggregatesTest {
         rollup.put("countField", "Total");
         rollup.put("sumField", "Amount");
 
-        String rendered = RollupAggregates.render(rollup, "rows");
+        String rendered = RollupAggregates.render(rollup, "totals", "Criteria.create()");
 
         assertThat(rendered).doesNotContain("capacity")
                             .doesNotContain("parent. ");
@@ -146,7 +146,7 @@ class RollupAggregatesTest {
         Map<String, Object> rollup = sumRollup("Capacity", "Available", "Status");
         rollup.put("statusWhenFull", "3");
 
-        String rendered = RollupAggregates.render(rollup, "rows");
+        String rendered = RollupAggregates.render(rollup, "totals", "Criteria.create()");
 
         assertThat(rendered).as("no seed id may be left empty")
                             .doesNotContain(", )")
@@ -170,7 +170,7 @@ class RollupAggregatesTest {
         Map<String, Object> rollup = sumRollup("Capacity", "", "Status");
         rollup.put("statusWhenPartial", "2");
 
-        String rendered = RollupAggregates.render(rollup, "rows");
+        String rendered = RollupAggregates.render(rollup, "totals", "Criteria.create()");
 
         assertThat(rendered).doesNotContain(", )")
                             .doesNotContain(": ;")
@@ -186,7 +186,7 @@ class RollupAggregatesTest {
      */
     @Test
     void aStatusWithNoSeedEmitsNoStatusBlock() {
-        String rendered = RollupAggregates.render(sumRollup("Capacity", "Available", "Status"), "rows");
+        String rendered = RollupAggregates.render(sumRollup("Capacity", "Available", "Status"), "totals", "Criteria.create()");
 
         assertThat(rendered).contains("parent.Available = capacity.subtract(sum);")
                             .doesNotContain("parent.Status")
@@ -206,9 +206,9 @@ class RollupAggregatesTest {
         rollup.put("capacityFieldType", "Long");
         rollup.put("balanceFieldType", "Long");
 
-        String rendered = RollupAggregates.render(rollup, "rows");
+        String rendered = RollupAggregates.render(rollup, "totals", "Criteria.create()");
 
-        assertThat(rendered).contains("sum = sum.add(java.math.BigDecimal.valueOf(row.Amount));")
+        assertThat(rendered).contains("java.math.BigDecimal sum = totals.sum(\"Amount\");")
                             .contains("Integer total = sum.intValue();")
                             .as("an integral total is compared narrowed, or a fractional sum would rewrite it for ever")
                             .contains("if (!total.equals(parent.Total)) {")
@@ -222,11 +222,35 @@ class RollupAggregatesTest {
     /** A decimal roll-up carries no type key and renders exactly as before. */
     @Test
     void decimalColumnsAreReadAndWrittenAsTheyAre() {
-        String rendered = RollupAggregates.render(sumRollup("Capacity", "Available", ""), "rows");
+        String rendered = RollupAggregates.render(sumRollup("Capacity", "Available", ""), "totals", "Criteria.create()");
 
-        assertThat(rendered).contains("sum = sum.add(row.Amount);")
+        assertThat(rendered).contains("java.math.BigDecimal sum = totals.sum(\"Amount\");")
                             .contains("parent.Total = sum;")
                             .contains("parent.Available = capacity.subtract(sum);")
-                            .doesNotContain("valueOf");
+                            .doesNotContain("valueOf", "for (var row");
+    }
+
+    /**
+     * A "latest" roll-up reads the one newest row from the database, and a count reads the aggregate
+     * (#9309).
+     */
+    @Test
+    void latestAndCountReadOneRowAndOneAggregateNotTheSiblings() {
+        Map<String, Object> latest = new LinkedHashMap<>();
+        latest.put("op", "latest");
+        latest.put("childEntity", "SalesOrderItem");
+        latest.put("countField", "LastAmount");
+        latest.put("byField", "Date");
+        latest.put("ofField", "Amount");
+
+        assertThat(RollupAggregates.render(latest, "totals",
+                "Criteria.create().eq(\"SalesOrder\", entity.SalesOrder)")).contains(
+                        "new SalesOrderItemRepository().findAll(Criteria.create().eq(\"SalesOrder\", entity.SalesOrder)"
+                                + ".isNotNull(\"Date\").orderByDesc(\"Date\"), 1, 0)")
+                                                                           .doesNotContain("for (var row");
+        Map<String, Object> count = new LinkedHashMap<>();
+        count.put("op", "count");
+        count.put("countField", "Items");
+        assertThat(RollupAggregates.render(count, "totals", "Criteria.create()")).contains("int count = (int) totals.count();");
     }
 }

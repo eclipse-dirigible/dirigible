@@ -830,14 +830,15 @@ class GlueGeneratorTest {
 
         Map<String, Object> context = boundRollups(List.of(credited, open));
 
-        assertThat(context).containsEntry("criteriaExpression",
-                "Criteria.create().eq(\"SalesInvoice\", entity.SalesInvoice).ne(\"Status\", 1)");
         String block = (String) context.get("aggregateBlock");
-        assertThat(block).contains("for (var row : rows) {")
-                         .contains("java.util.List<CreditNoteEntity> rows2 = new CreditNoteRepository().findAll("
-                                 + "Criteria.create().eq(\"SalesInvoice\", entity.SalesInvoice).ne(\"Status\", 3));")
-                         .contains("int count = rows2.size();");
-        assertThat(block.indexOf("rows2 =")).isGreaterThan(block.indexOf("parent.Credited = sum;"));
+        assertThat(block).contains("Totals totals = new CreditNoteRepository().totals("
+                + "Criteria.create().eq(\"SalesInvoice\", entity.SalesInvoice).ne(\"Status\", 1), java.util.List.of(\"Total\"));")
+                         .contains("java.math.BigDecimal sum = totals.sum(\"Total\");")
+                         .contains("Totals totals2 = new CreditNoteRepository().totals("
+                                 + "Criteria.create().eq(\"SalesInvoice\", entity.SalesInvoice).ne(\"Status\", 3), java.util.List.of());")
+                         .contains("int count = (int) totals2.count();")
+                         .doesNotContain("findAll");
+        assertThat(block.indexOf("totals2 =")).isGreaterThan(block.indexOf("parent.Credited = sum;"));
     }
 
     /**
@@ -851,8 +852,10 @@ class GlueGeneratorTest {
 
         String block = (String) boundRollups(List.of(credited, creditNoteRollup("CreditNotes", "count", filter))).get("aggregateBlock");
 
-        assertThat(block).doesNotContain("findAll")
-                         .contains("int count = rows.size();");
+        assertThat(block).doesNotContain("findAll", "totals2")
+                         .contains("totals(Criteria.create().eq(\"SalesInvoice\", entity.SalesInvoice).ne(\"Status\", 1), "
+                                 + "java.util.List.of(\"Total\"))")
+                         .contains("int count = (int) totals.count();");
     }
 
     private static Map<String, Object> creditNoteRollup(String countField, String op, List<Map<String, Object>> filter) {

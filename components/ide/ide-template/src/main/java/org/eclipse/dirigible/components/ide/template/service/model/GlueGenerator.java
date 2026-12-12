@@ -2205,19 +2205,14 @@ class GlueGenerator {
             int rowSets = 0;
             for (Map.Entry<String, List<Map<String, Object>>> rowSet : byCriteria.entrySet()) {
                 rowSets++;
-                String rows = rowSets == 1 ? "rows" : "rows" + rowSets;
-                if (rowSets > 1) {
-                    aggregateBlock.append(RollupAggregates.renderRows(str(first, "childEntity"), rows, rowSet.getKey()));
-                }
+                String totals = rowSets == 1 ? "totals" : "totals" + rowSets;
+                aggregateBlock.append(RollupAggregates.renderTotals(str(first, "childEntity"), totals, rowSet.getKey(), rowSet.getValue()));
                 for (Map<String, Object> rollup : rowSet.getValue()) {
-                    aggregateBlock.append(RollupAggregates.render(rollup, rows));
+                    aggregateBlock.append(RollupAggregates.render(rollup, totals, rowSet.getKey()));
                 }
             }
             Map<String, Object> context = ModelValues.copy(parameters);
             copy(context, first, "className", "childEntity", "childPerspective", "parentEntity", "fkProperty");
-            context.put("criteriaExpression", byCriteria.keySet()
-                                                        .iterator()
-                                                        .next());
             context.put("javaChildPerspective", sanitize(first, "childPerspective"));
             context.put("javaParentPerspective", sanitize(first, "parentPerspective"));
             // A cross-model roll-up writes into the owner model's generated package.
