@@ -73,6 +73,28 @@ class TableCreateProcessorTest {
     }
 
     /**
+     * A DECIMAL declared with scale 0 is created with scale 0, not the database's default (#9329).
+     */
+    @Test
+    void aDecimalDeclaredWithScaleZeroIsCreatedWithScaleZero() throws SQLException {
+        try (Connection connection = connect("create_decimal_scale_zero")) {
+            Table tableModel = new Table("T_UNITS");
+            tableModel.setSchema(null);
+            new TableColumn("ID", "INTEGER", null, false, true, tableModel);
+            new TableColumn("UNITS", "DECIMAL", null, true, false, null, "5", "0", false, tableModel);
+
+            TableCreateProcessor.execute(connection, tableModel);
+
+            try (ResultSet columns = connection.getMetaData()
+                                               .getColumns(null, null, "T_UNITS", "UNITS")) {
+                assertTrue(columns.next());
+                assertEquals(5, columns.getInt("COLUMN_SIZE"));
+                assertEquals(0, columns.getInt("DECIMAL_DIGITS"));
+            }
+        }
+    }
+
+    /**
      * A composite unique index is the key the model declares, also when one of its columns is unique on
      * its own: built without that column it refuses a second row sharing only the other one (dirigible
      * #8730).
