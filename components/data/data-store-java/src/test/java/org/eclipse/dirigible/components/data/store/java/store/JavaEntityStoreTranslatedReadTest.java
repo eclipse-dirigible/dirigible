@@ -16,6 +16,7 @@ import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -30,6 +31,7 @@ import org.eclipse.dirigible.components.data.store.config.MultiTenantConnectionP
 import org.eclipse.dirigible.components.data.store.java.manager.JavaEntityManager;
 import org.eclipse.dirigible.components.data.store.java.outbox.EventOutbox;
 import org.eclipse.dirigible.components.data.store.java.repository.Criteria;
+import org.eclipse.dirigible.components.data.store.java.repository.Totals;
 import org.eclipse.dirigible.components.database.DirigibleConnection;
 import org.eclipse.dirigible.components.database.DirigibleDataSource;
 import org.eclipse.dirigible.sdk.db.Column;
@@ -146,6 +148,30 @@ class JavaEntityStoreTranslatedReadTest {
         assertEquals(List.of(2), ids(store.findAll(Country.class, Criteria.create()
                                                                           .eq("Name", "Албания"),
                 -1, -1, "bg")));
+    }
+
+    @Test
+    void totalsAreComputedByTheDatabaseOverTheCriteria() {
+        // ids 1..5: the count and the sum of one statement, with and without a language
+        Totals all = store.totals(Country.class, Criteria.create(), List.of("Id"), null);
+        assertEquals(5, all.count());
+        assertEquals(0, new BigDecimal(15).compareTo(all.sum("Id")));
+
+        Criteria translated = Criteria.create()
+                                      .like("Name", "%ан%");
+        Totals matching = store.totals(Country.class, translated, List.of("Id"), "bg");
+        assertEquals(2, matching.count());
+        assertEquals(0, new BigDecimal(3).compareTo(matching.sum("Id")));
+
+        // no row: a count of zero and a sum of zero, not null
+        Totals none = store.totals(Country.class, Criteria.create()
+                                                          .eq("Code", "XX"),
+                List.of("Id"), null);
+        assertEquals(0, none.count());
+        assertEquals(0, BigDecimal.ZERO.compareTo(none.sum("Id")));
+
+        assertEquals(5, store.totals(Country.class, Criteria.create(), List.of(), null)
+                             .count());
     }
 
     @Test
