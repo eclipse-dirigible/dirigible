@@ -15,11 +15,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import java.util.List;
 
 import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.BpmService;
-import org.eclipse.dirigible.components.engine.bpm.flowable.service.PrincipalType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -38,8 +36,7 @@ class TaskRefusalsAccessTest {
 
     @BeforeEach
     void theCallerHasNoTasks() {
-        when(bpmService.findTasks(PrincipalType.CANDIDATE_GROUPS)).thenReturn(List.of());
-        when(bpmService.findTasks(PrincipalType.ASSIGNEE)).thenReturn(List.of());
+        when(bpmService.isTaskAddressedToCaller(TASK_ID)).thenReturn(false);
     }
 
     @Test
