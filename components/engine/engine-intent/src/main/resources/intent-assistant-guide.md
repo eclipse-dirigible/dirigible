@@ -499,6 +499,20 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   `calculatedActionOnCreate` (fills once, never follows a later change of the date) and of
   `calculatedOnUpdate` (follows, but makes the field read-only); not beside `readOnly`, a `calculated*`
   key, `dependsOn`, `defaultValue`, `stampOn`, `aggregate` or `fixedAfterCreate`.
+- `follows` (on a `manyToOne` / `oneToOne` relation, #9326) - the to-one follows a lookup by a value
+  the user types until they pick a record of their own: `follows: "longestPrefix(<text field>)"`
+  (the target whose same-named field holds the longest PROPER prefix of the typed text - an account's
+  parent by its number; a second operand names another target field), `follows: "lookup(<target
+  field>, <text field>)"` or `lookup(<target field>, substring(<text field>, <from>, <length>))` (the
+  ONE target whose field equals the text or a 1-based part of it - a category keyed by the first
+  digit; none or several is no match), or `follows: "<to-one>.<to-one>"` (the record another to-one of
+  the entity points at - a class that follows the parent's; unlike `dependsOn` on a relation it keeps
+  the whole option list). The entity form and the document header select the record while the user
+  types, before save; the server fills it only where it arrives empty, an update that leaves it out
+  keeps the stored one, and a following relation cannot be cleared (it follows again). Not on a
+  cross-model, EntityStatus, composition, `readOnly`, personal/partner/owner, calculated, `dependsOn`,
+  `fixedAfterCreate`, `init` or subset relation. Use it instead of `calculatedActionOnCreate` when the
+  user should see the value before save.
 - `roundTo` (on a `decimal` field, #8307 / #8327) - round a money amount to the minor units of the
   currency the record is stated in: a path of to-one relations ending in the currency's integer
   digits column, e.g. `roundTo: Currency.rounding` on a document header, `roundTo:
@@ -6665,6 +6679,7 @@ or a seeded name.
 | relation `fixedAfterCreate` | `true` - a plain `manyToOne`/`oneToOne` (not an `EntityStatus`, not with `calculatedActionOnUpdate`): editable on create, read-only on edit, a changed value in an update answered 409. A `composition: true` relation is fixed this way by default (#8306) |
 | field `fixedAfterCreate` | `true` - a caller-written field (not the key, `generated`, `uuid`, `number:`, `stampOn:`, `readOnly`, derived, `aggregate`, `dependsOn`, a `timestamp`, nor a translatable string of a `multilingual` entity): editable on create, read-only on edit, a changed value in an update answered 409 |
 | field `follows` | `addDays(<date field>, <days>)` on a `date` field the user may set (not `readOnly`, calculated, `dependsOn`, defaulted, stamped, an aggregate or `fixedAfterCreate`): `<date field>` a date field of the same entity, `<days>` an integer field of the entity or `<to-one relation>.<integer field>`. Previewed in the form until the user edits the field; the server fills it only when it arrives empty |
+| relation `follows` | `longestPrefix(<text field>[, <target field>])`, `lookup(<target field>, <text field>)`, `lookup(<target field>, substring(<text field>, <from>, <length>))` or `<to-one>.<to-one>` on a same-model `manyToOne`/`oneToOne` the user may pick (not EntityStatus, composition, `readOnly`, personal/partner/owner, calculated, `dependsOn`, fixed, `init`, subset). Text fields are strings, a `lookup` target field a string or integer, a path ends at the relation's own target. Previewed in the form until the user picks one; the server fills it only when it arrives empty |
 | field `roundTo` | a path of to-one relations off the record ending in an integer field (`Currency.rounding`, `SalesInvoice.Currency.rounding`; a cross-model relation only as the last hop), on a `decimal` field that is not the key: the value is rounded half up to that many decimals, at most the column's `scale`, the `scale` when the path reaches nothing |
 | field `fixedWhenReferenced` | `true` - a caller-written field (the same refusals as field `fixedAfterCreate`, and not beside it): editable while no record references the row, a changed value in an update answered 409 once one does |
 | relation `fixedWhenReferenced` | `true` - a plain `manyToOne`/`oneToOne` (the same refusals as relation `fixedAfterCreate`, and not beside it): re-pickable while no record references the row, a changed FK in an update answered 409 once one does |

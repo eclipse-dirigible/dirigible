@@ -131,6 +131,17 @@ public class RelationIntent {
     private DependsOnIntent dependsOn;
 
     /**
+     * A to-one that follows a value until the user picks one of their own (dirigible #9326): the record
+     * whose field holds the longest proper prefix of a typed text ({@code longestPrefix(number)}), the
+     * one record whose field equals a typed text or a part of it
+     * ({@code lookup(id, substring(number, 1,
+     * 1))}), or the record another to-one of the entity points at ({@code Parent.SettlementClass}). The
+     * generated form previews it while the field is empty or still holds the value it computed; the
+     * generated repository fills it only when it arrives empty, and no match leaves it empty.
+     */
+    private String follows;
+
+    /**
      * Optional static option filter: a single {@code <target property>: <literal>} pair that narrows
      * this dropdown's option list to the target rows matching it (e.g. a stock line's Product picker
      * showing only {@code Type: 1} = real products, never services). Unlike {@code dependsOn} (which
@@ -461,6 +472,14 @@ public class RelationIntent {
 
     public void setDependsOn(DependsOnIntent dependsOn) {
         this.dependsOn = dependsOn;
+    }
+
+    public String getFollows() {
+        return follows;
+    }
+
+    public void setFollows(String follows) {
+        this.follows = follows;
     }
 
     public Map<String, Object> getWhere() {

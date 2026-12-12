@@ -89,7 +89,7 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
         #set($haveCreateDefaults = "true")
     #end
 ## A date that follows another date plus a number of days until a caller sets it (intent follows:, #9210).
-    #if($property.followsDate)
+    #if($property.followsKind)
         #set($haveFollows = "true")
     #end
     #if($property.widgetType == "MULTISELECT")
@@ -137,7 +137,7 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## NOT NULL.
 ## A following date (intent follows:, #9210) is kept the same way: an update that leaves it out keeps the
 ## date the row holds - a user's own above all - and the formula fills only a row that holds none.
-    #if(!$property.dataPrimaryKey && ($property.dataDefaultValue || $property.relationshipInitFlag || $property.followsDate) && !$preservedOnUpdate.contains($property))
+    #if(!$property.dataPrimaryKey && ($property.dataDefaultValue || $property.relationshipInitFlag || $property.followsKind) && !$preservedOnUpdate.contains($property))
         #set($ignore = $keptWhenOmitted.add($property))
     #end
 #end
@@ -2944,17 +2944,29 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 
     /**
      * Fills the dates of a ${name} that follow another date plus a number of days (intent follows:,
-     * #9210): only a date that arrives empty, and only when the date it follows and the days are both
-     * known - a value the caller sent is never replaced, and a missing input leaves the field as it is.
-     * A related record is loaded once, and only when a date is actually waiting for it.
+     * #9210) and the to-one relations that follow a lookup (#9326): only a value that arrives empty,
+     * and only when what it follows is known - a value the caller sent is never replaced, and a
+     * missing input or match leaves the field as it is. A related record is loaded once, and only when
+     * a value is actually waiting for it. The relations that look a record up by a typed text come
+     * first: another value may follow the record they pick.
      *
      * @param entity the record about to be written, completed in place
      */
     private static void applyFollows(${name}Entity entity) {
+#foreach($property in $properties)
+#if($property.followsKind == "longestPrefix" || $property.followsKind == "lookup")
+        // ${property.name} = ${property.follows}
+        if (entity.${property.name} == null) {
+            entity.${property.name} = followed${property.name}(entity.${property.followsInput});
+        }
+#end
+#end
         boolean pending = false;
 #foreach($property in $properties)
-#if($property.followsDate)
+#if($property.followsKind == "addDays")
         pending |= entity.${property.name} == null && entity.${property.followsDate} != null;
+#elseif($property.followsKind == "path")
+        pending |= entity.${property.name} == null && entity.${property.followsPathRelation} != null;
 #end
 #end
         if (!pending) {
@@ -2965,15 +2977,83 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         ${load.entityClass} ${load.local} = ${load.local}Fk == null ? null : new ${load.repositoryClass}().findById(${load.local}Fk);
 #end
 #foreach($property in $properties)
-#if($property.followsDate)
+#if($property.followsKind == "addDays")
         // ${property.name} = ${property.follows}
         Object days${property.name} = ${property.followsDaysExpression};
         if (entity.${property.name} == null && entity.${property.followsDate} != null && days${property.name} instanceof Number number) {
             entity.${property.name} = entity.${property.followsDate}.plusDays(number.longValue());
         }
+#elseif($property.followsKind == "path")
+        // ${property.name} = ${property.follows}
+        if (entity.${property.name} == null) {
+            entity.${property.name} = ${property.followsPathExpression};
+        }
 #end
 #end
     }
+#foreach($property in $properties)
+#if($property.followsKind == "longestPrefix")
+
+    /**
+     * The ${property.relationshipEntityName} whose ${property.followsTargetProperty} is the longest proper
+     * prefix of the typed text (intent follows: ${property.follows}, #9326), or {@code null} when the
+     * text is blank, has no proper prefix or none is a ${property.followsTargetProperty}.
+     */
+    private static ${property.dataTypeJavaClass} followed${property.name}(String typed) {
+        if (typed == null || typed.length() < 2) {
+            return null;
+        }
+        java.util.List<String> prefixes = new java.util.ArrayList<>();
+        for (int length = typed.length() - 1; length >= 1; length--) {
+            prefixes.add(typed.substring(0, length));
+        }
+        ${property.dataTypeJavaClass} found = null;
+        int foundLength = 0;
+        for (var row : new ${property.targetRepositoryClass}().findAll(
+                org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().in("${property.followsTargetProperty}", prefixes))) {
+            String candidate = row.${property.followsTargetProperty};
+            if (candidate != null && candidate.length() > foundLength) {
+                found = row.${property.widgetDropDownKey};
+                foundLength = candidate.length();
+            }
+        }
+        return found;
+    }
+#elseif($property.followsKind == "lookup")
+
+    /**
+     * The one ${property.relationshipEntityName} whose ${property.followsTargetProperty} equals the typed
+     * text#if($property.followsFrom) from character ${property.followsFrom}, ${property.followsLength} long#end
+     * (intent follows: ${property.follows}, #9326), or {@code null} when there is none or several.
+     */
+    private static ${property.dataTypeJavaClass} followed${property.name}(String typed) {
+#if($property.followsFrom)
+        if (typed == null || typed.length() < ${property.followsFrom} - 1 + ${property.followsLength}) {
+            return null;
+        }
+        String text = typed.substring(${property.followsFrom} - 1, ${property.followsFrom} - 1 + ${property.followsLength});
+#else
+        if (typed == null || typed.isEmpty()) {
+            return null;
+        }
+        String text = typed;
+#end
+        Object value;
+#if($property.followsTargetJavaClass == "String")
+        value = text;
+#else
+        try {
+            value = ${property.followsTargetJavaClass}.valueOf(text.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+#end
+        var rows = new ${property.targetRepositoryClass}().findAll(
+                org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().eq("${property.followsTargetProperty}", value), 2, 0);
+        return rows.size() == 1 ? rows.get(0).${property.widgetDropDownKey} : null;
+    }
+#end
+#end
 #end
 #if($haveCalculatedPropertyOnCreate || $haveCreateDefaults || $haveCalculatedPropertyOnUpdate || $preservedOnUpdate.size() > 0 || $keptWhenOmitted.size() > 0 || $hasResolveCopies)
 
@@ -3538,7 +3618,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #set($refusalField = '"' + $property.name + '", "' + $property.name + '", null')
 #if($property.refusalFieldArgsJava)#set($refusalField = $property.refusalFieldArgsJava)#end
         if (stored == null || !java.util.Objects.equals(stored.${property.name}, entity.${property.name})) {
-            requireReferenceExists(${catalogJava}, ${refusalField}, "${property.targetEntityClass}", entity.${property.name});
+            requireReferenceExists(${catalogJava}, ${refusalField}, "${property.relationshipEntityName}", entity.${property.name});
 #if($property.widgetLeafOnly && $property.leafOnlyRepositoryClass && $property.widgetHierarchyProperty)
             // leafOnly (#7826): counted under the share lock the check above took on the referenced
             // ${property.relationshipEntityName}, so a child being given to it either committed first and is
@@ -3642,11 +3722,11 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         long restricting = 0;
 #foreach($property in $properties)
 #if($property.whenTargetDeleted == "restrict" && $property.targetEntityClass)
-        if ("${property.targetEntityClass}".equals(targetEntity)) {
+        if ("${property.relationshipEntityName}".equals(targetEntity)) {
             restricting += count(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().eq("${property.name}", targetId));
         }
 #elseif($property.whenTargetDeleted == "cascade" && $property.targetEntityClass && $hasDeleteRefusals)
-        if ("${property.targetEntityClass}".equals(targetEntity)) {
+        if ("${property.relationshipEntityName}".equals(targetEntity)) {
             for (${name}Entity cascaded : findAll(
                     org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().eq("${property.name}", targetId))) {
                 requireDeleteAllowed(cascaded);
@@ -3667,14 +3747,14 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
     public void release(String targetEntity, Object targetId) {
 #foreach($property in $properties)
 #if($property.whenTargetDeleted == "nullify" && $property.targetEntityClass)
-        if ("${property.targetEntityClass}".equals(targetEntity)) {
+        if ("${property.relationshipEntityName}".equals(targetEntity)) {
             for (${name}Entity referencing : findAll(
                     org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().eq("${property.name}", targetId))) {
                 updateProperty(referencing.${pkPropertyName}, "${property.name}", null);
             }
         }
 #elseif($property.whenTargetDeleted == "cascade" && $property.targetEntityClass)
-        if ("${property.targetEntityClass}".equals(targetEntity)) {
+        if ("${property.relationshipEntityName}".equals(targetEntity)) {
             for (${name}Entity referencing : findAll(
                     org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().eq("${property.name}", targetId))) {
                 delete(referencing);
@@ -3701,7 +3781,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         long referencing = 0;
 #foreach($property in $properties)
 #if($property.widgetLeafOnly && $property.widgetHierarchyProperty && $property.targetEntityClass)
-        if ("${property.targetEntityClass}".equals(targetEntity)) {
+        if ("${property.relationshipEntityName}".equals(targetEntity)) {
             referencing += count(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().eq("${property.name}", targetId));
         }
 #end
@@ -3729,7 +3809,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
     public boolean references(String targetEntity, Object targetId) {
 #foreach($property in $properties)
 #if($property.whenTargetDeleted && $property.targetEntityClass)
-        if ("${property.targetEntityClass}".equals(targetEntity)
+        if ("${property.relationshipEntityName}".equals(targetEntity)
                 && count(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().eq("${property.name}", targetId)) > 0) {
             return true;
         }

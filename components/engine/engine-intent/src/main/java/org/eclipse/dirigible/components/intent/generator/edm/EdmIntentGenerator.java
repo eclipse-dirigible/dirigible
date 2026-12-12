@@ -4304,7 +4304,14 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
      * them ({@code followsDaysProperty}) and the to-one they are read through
      * ({@code followsDaysRelation}, absent for a field of the record itself). The entity carries the
      * records to load for the days ({@code followsLoads}), resolved by one walker, so two dates reading
-     * the same customer load it once. A model without the key emits nothing.
+     * the same customer load it once. A to-one that follows a lookup (#9326) carries
+     * {@code followsKind} ({@code longestPrefix}, {@code lookup} or {@code path}) and what the
+     * repository and the form read it by - the typed text field ({@code followsInput}), the target
+     * field compared with it ({@code followsTargetProperty} and its Java class), the part of the text
+     * taken ({@code followsFrom}, {@code followsLength}, as text so the model keeps them whole numbers)
+     * - or, for a path, the null-guarded read of the other to-one's target
+     * ({@code followsPathExpression}) and where the form reads it. A model without the key emits
+     * nothing.
      */
     private static void buildFollows(EntityIntent entity, Map<String, Object> entityMap, List<Map<String, Object>> properties,
             Map<String, EntityIntent> byName, Map<String, String> compositionParents, NotificationSupport.CrossModelLookup crossModel) {
@@ -4326,6 +4333,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             for (Map<String, Object> property : properties) {
                 if (propertyName.equals(property.get("name"))) {
                     property.put("follows", FollowsSupport.ADD_DAYS + "(" + date + ", " + days.label() + ")");
+                    property.put("followsKind", FollowsSupport.ADD_DAYS);
                     property.put("followsDate", date);
                     property.put("followsDaysExpression", days.expression());
                     property.put("followsDaysProperty", days.property());
@@ -4335,10 +4343,72 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 }
             }
         }
+        for (RelationIntent relation : entity.getRelations()) {
+            FollowsSupport.RelationFollows follows = FollowsSupport.parseRelation(relation.getFollows());
+            if (follows == null || relation.getName() == null) {
+                continue; // absent, or the parser already reported it
+            }
+            Map<String, Object> property = propertyNamed(properties, IntentNaming.pascalCase(relation.getName()));
+            EntityIntent target = byName.get(relation.getTo());
+            if (property == null || target == null) {
+                continue;
+            }
+            property.put("followsKind", follows.kind());
+            if (FollowsSupport.PATH.equals(follows.kind())) {
+                if (walker == null) {
+                    walker = ResolvePathSupport.walker(entity, byName, compositionParents, crossModel);
+                }
+                ResolvePathSupport.Path path = walker.resolve(follows.relation() + "." + follows.through());
+                if (!path.resolved()) {
+                    property.remove("followsKind");
+                    continue; // the parser already reported it
+                }
+                property.put("follows", path.label());
+                property.put("followsPathExpression", path.expression());
+                property.put("followsPathRelation", IntentNaming.pascalCase(follows.relation()));
+                property.put("followsPathProperty", path.property());
+                continue;
+            }
+            FieldIntent compared = target.getFields()
+                                         .stream()
+                                         .filter(field -> follows.targetField()
+                                                                 .equalsIgnoreCase(field.getName()))
+                                         .findFirst()
+                                         .orElse(null);
+            if (compared == null) {
+                property.remove("followsKind");
+                continue; // the parser already reported it
+            }
+            property.put("follows",
+                    FollowsSupport.LONGEST_PREFIX.equals(follows.kind())
+                            ? FollowsSupport.LONGEST_PREFIX + "(" + IntentNaming.pascalCase(follows.input()) + ")"
+                            : FollowsSupport.LOOKUP + "(" + IntentNaming.pascalCase(follows.targetField()) + ", "
+                                    + (follows.partial()
+                                            ? "substring(" + IntentNaming.pascalCase(follows.input()) + ", " + follows.from() + ", "
+                                                    + follows.length() + ")"
+                                            : IntentNaming.pascalCase(follows.input()))
+                                    + ")");
+            property.put("followsInput", IntentNaming.pascalCase(follows.input()));
+            property.put("followsTargetProperty", IntentNaming.pascalCase(follows.targetField()));
+            property.put("followsTargetJavaClass", followsJavaClass(compared.getType()));
+            if (follows.partial()) {
+                property.put("followsFrom", String.valueOf(follows.from()));
+                property.put("followsLength", String.valueOf(follows.length()));
+            }
+        }
         if (walker != null && !walker.hops()
                                      .isEmpty()) {
             entityMap.put("followsLoads", pathLoadsOf(walker));
         }
+    }
+
+    /** The Java type a target field compared by a following to-one holds: a text, or a whole number. */
+    private static String followsJavaClass(String type) {
+        return switch (type == null ? "" : type.toLowerCase(java.util.Locale.ROOT)) {
+            case "integer", "int" -> "Integer";
+            case "long" -> "Long";
+            default -> "String";
+        };
     }
 
     /**
