@@ -12,6 +12,7 @@ package org.eclipse.dirigible.components.base.logging;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.orm.jpa.vendor.HibernateJpaDialect;
@@ -40,9 +42,12 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.joran.JoranConfigurator;
+import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.classic.spi.LoggingEvent;
 import ch.qos.logback.classic.util.LogbackMDCAdapter;
+import ch.qos.logback.core.Appender;
 import ch.qos.logback.core.joran.spi.JoranException;
+import ch.qos.logback.core.read.ListAppender;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
@@ -202,6 +207,48 @@ class JdbcErrorThrowableConverterTest {
         assertFalse(kept.contains(REFUSED), kept);
         assertTrue(kept.startsWith("Saving a member failed: could not execute statement [JDBC error [0], SQLState [23505]"), kept);
         assertTrue(kept.contains("\nCaused by: java.sql.SQLException: JDBC error [0], SQLState [23505]"), kept);
+    }
+
+    /**
+     * dirigible #9317: a refused {@code DatabaseFacade} call is logged with its throwable, so the line
+     * and its trace are written as any other fault's - without the driver's message.
+     */
+    @Test
+    void aRefusedCallOfTheLoggingExecutorIsLoggedWithItsThrowableAndWithoutTheRefusedValue() throws IOException {
+        ConstraintViolationException failure = refusedInsert();
+        Logger executor = (Logger) LoggerFactory.getLogger(LoggingExecutor.class);
+        ListAppender<ILoggingEvent> logged = new ListAppender<>();
+        logged.start();
+        executor.addAppender(logged);
+        try {
+            assertSame(failure,
+                    assertThrows(ConstraintViolationException.class, () -> LoggingExecutor.executeNoResultWithException(null, () -> {
+                        throw failure;
+                    })));
+            assertSame(failure, assertThrows(ConstraintViolationException.class, () -> LoggingExecutor.executeWithException(null, () -> {
+                throw failure;
+            })));
+            assertSame(failure, assertThrows(ConstraintViolationException.class, () -> LoggingExecutor.executeWithoutException(() -> {
+                throw failure;
+            })));
+        } finally {
+            executor.detachAppender(logged);
+        }
+        assertEquals(3, logged.list.size(), logged.list.toString());
+
+        // written as logback.xml writes them
+        Appender<ILoggingEvent> file = context.getLogger(Logger.ROOT_LOGGER_NAME)
+                                              .getAppender("FILE");
+        logged.list.forEach(file::doAppend);
+
+        String written = written();
+        assertFalse(written.contains(REFUSED), "the refused value reached the log:\n" + written);
+        assertEquals(3, written.split("Failed to execute a code \\[", -1).length - 1, written);
+        assertEquals(3, written.split(
+                "Caused by: org\\.h2\\.jdbc\\.JdbcSQLIntegrityConstraintViolationException: JDBC error \\[23505\\], SQLState \\[23505\\]",
+                -1).length - 1, written);
+        assertTrue(written.contains("\tat org.eclipse.dirigible.components.base.logging.JdbcErrorThrowableConverterTest.insert("),
+                "the stack trace is logged:\n" + written);
     }
 
     private String written() throws IOException {

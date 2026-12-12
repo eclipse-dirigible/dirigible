@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <configuration packagingData="true">
     <conversionRule conversionWord="tenant"
-                    converterClass="org.eclipse.dirigible.components.base.logging.TenantConverter"/>
+                    class="org.eclipse.dirigible.components.base.logging.TenantConverter"/>
 
     <!-- A logged throwable, and a message that quotes it, carry the error code, SQLState and constraint
          of an integrity or data error instead of the driver's message, which quotes the refused value
