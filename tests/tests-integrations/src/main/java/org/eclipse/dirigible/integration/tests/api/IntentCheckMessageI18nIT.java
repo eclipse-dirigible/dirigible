@@ -246,8 +246,8 @@ class IntentCheckMessageI18nIT extends IntegrationTest {
         JsonObject checks = generated.getAsJsonObject("checks");
         assertEquals("The '{label}' property is required", checks.get("fieldRequired")
                                                                  .getAsString());
-        assertEquals("A {entity} with this '{label}' already exists", checks.get("fieldDuplicate")
-                                                                            .getAsString());
+        assertEquals("{entity} with this '{label}' already exists", checks.get("fieldDuplicate")
+                                                                          .getAsString());
         assertEquals("The value of '{label}' is not a valid IBAN", checks.get("fieldIban")
                                                                          .getAsString());
         String sapKey = textKey(generated, "SAP Code");
@@ -301,7 +301,7 @@ class IntentCheckMessageI18nIT extends IntegrationTest {
                                                                     .body("messageKey", equalTo(CATALOG + "fieldDuplicate"))
                                                                     .body("field", equalTo("Sap"));
         refused(UOMS, "{\"Sap\":\"KG\",\"Numerator\":1}", "en", 409).body("message",
-                equalTo("A " + uomLabel + " with this 'SAP Code' already exists"));
+                equalTo(uomLabel + " with this 'SAP Code' already exists"));
     }
 
     /**

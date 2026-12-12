@@ -792,12 +792,12 @@
       <div x-h-dialog-content>
         <p x-text="T('$projectName:${tprefix}.messages.deleteConfirm', 'Are you sure you want to delete {{name}}? This action cannot be undone.', { name: T('$projectName:${tprefix}.defaults.entityRecord', '{{entity}} {{record}}', { entity: T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}'), record: recordLabel(deleteTarget) }).trim() })"></p>
         <div x-show="deleteError" x-h-alert data-variant="negative" role="alert" class="mt-2">
-          <div x-h-alert-description x-text="deleteError"></div>
+          <div x-h-alert-description class="whitespace-pre-line" x-text="deleteError"></div>
         </div>
       </div>
       <div x-h-dialog-footer>
         <button x-h-button data-variant="outline" @click="deleteOpen = false" :disabled="deleteBusy" x-text="T('$projectName:${tprefix}.defaults.cancel', 'Cancel')"></button>
-        <button x-h-button data-variant="negative" x-show="canWrite()" @click="confirmDelete()" :disabled="deleteBusy">
+        <button x-h-button data-variant="negative" x-show="canWrite()" @click="confirmDelete()" :disabled="deleteBusy || deleteRefused">
           <span x-show="deleteBusy" x-h-spinner></span>
           <span x-text="T('$projectName:${tprefix}.defaults.delete', 'Delete')"></span>
         </button>
