@@ -228,6 +228,7 @@ public class TableAlterProcessor {
         }
 
         reconcileUndeclaredColumns(connection, tableName, tableModel, modelColumnNames, liveNames, notNullColumns);
+        IdentityFloors.widen(connection, tableModel.getName());
         IdentityFloors.reconcile(connection, tableName, tableModel);
         boolean declaredConstraintsHold = reconcileUniqueConstraints(connection, tableName, tableModel);
         declaredConstraintsHold &= reconcileCheckConstraints(connection, tableName, tableModel);
@@ -268,7 +269,6 @@ public class TableAlterProcessor {
         logger.info("Widening column [{}] of table [{}] from [{}] to [{}], declared by [{}]", column, table, change.live(),
                 change.declared(), tableModel.getLocation());
         executeStatement(connection, sql);
-        IdentityFloors.widen(connection, table, column);
         return null;
     }
 
