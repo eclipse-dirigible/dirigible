@@ -1474,17 +1474,38 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             columns.add(unionColumn(union, column, expression));
         }
         if (ReportUnion.declares(report, ReportUnionMemberIntent::getDate)) {
-            columns.add(unionColumn(union, ReportUnion.DATE, "CAST(" + qualify.apply(member.getDate()
-                                                                                           .trim())
-                    + " AS DATE)"));
+            columns.add(unionColumn(union, ReportUnion.DATE, dateExpression(member.getDate(), qualify)));
         }
         if (ReportUnion.declares(report, ReportUnionMemberIntent::getDue)) {
             columns.add(unionColumn(union, ReportUnion.DUE, "CAST(" + qualify.apply(member.getDue()
                                                                                           .trim())
                     + " AS DATE)"));
         }
+        if (report.isLedgerKind()) {
+            columns.add(unionColumn(union, ReportUnion.DEBIT, signedSum(member.getDebit(), qualify)));
+            columns.add(unionColumn(union, ReportUnion.CREDIT, signedSum(member.getCredit(), qualify)));
+        } else {
+            columns.add(unionColumn(union, ReportUnion.AMOUNT, signedSum(member.getAmount(), qualify)));
+        }
+        return columns;
+    }
+
+    /**
+     * A member's {@code date:} as a date column: a date field, or {@code startOfYear(<year field>)}
+     * (dirigible #8298) - the first day of the year a register keyed by fiscal year opens the books on.
+     */
+    private static String dateExpression(String date, Function<String, String> qualify) {
+        String column = qualify.apply(ReportUnion.datePath(date));
+        if (ReportUnion.isStartOfYear(date)) {
+            return "CAST(CAST(CAST(" + column + " AS INTEGER) AS VARCHAR(4)) || '-01-01' AS DATE)";
+        }
+        return "CAST(" + column + " AS DATE)";
+    }
+
+    /** A member's signed amount ({@code "total - paid"}) as one SQL expression, each term null-safe. */
+    private static String signedSum(String amountTerms, Function<String, String> qualify) {
         StringBuilder amount = new StringBuilder();
-        for (ReportAgingIntent.AmountTerm term : ReportAgingIntent.amountTerms(member.getAmount())) {
+        for (ReportAgingIntent.AmountTerm term : ReportAgingIntent.amountTerms(amountTerms)) {
             if (amount.isEmpty()) {
                 amount.append(term.sign() < 0 ? "-" : "");
             } else {
@@ -1494,8 +1515,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                   .append(qualify.apply(term.path()))
                   .append(", 0)");
         }
-        columns.add(unionColumn(union, ReportUnion.AMOUNT, amount.toString()));
-        return columns;
+        return amount.toString();
     }
 
     /** One selected column of a union arm - what {@link #buildQuery} reads of a column row. */
