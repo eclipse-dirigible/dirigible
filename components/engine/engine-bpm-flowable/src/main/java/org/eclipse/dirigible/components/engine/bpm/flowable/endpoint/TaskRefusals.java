@@ -10,15 +10,10 @@
 package org.eclipse.dirigible.components.engine.bpm.flowable.endpoint;
 
 import java.util.List;
-import java.util.Set;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.BpmService;
-import org.eclipse.dirigible.components.engine.bpm.flowable.service.PrincipalType;
-import org.flowable.task.api.Task;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -114,7 +109,8 @@ final class TaskRefusals {
      * @throws ResponseStatusException 404 or 403, without a reason
      */
     static void verifyAddressedToCaller(String taskId, BpmService bpmService) {
-        if (callerTaskIds(bpmService).contains(taskId)) {
+        // one task asked about, not every task of the caller listed (issue #9241)
+        if (bpmService.isTaskAddressedToCaller(taskId)) {
             return;
         }
         if (bpmService.isTaskClaimedByAnotherCandidate(taskId)) {
@@ -129,14 +125,5 @@ final class TaskRefusals {
         }
         LOGGER.debug("Task [{}] is not addressed to the current user", LogSanitizer.sanitize(taskId));
         throw new ResponseStatusException(HttpStatus.FORBIDDEN);
-    }
-
-    private static Set<String> callerTaskIds(BpmService bpmService) {
-        return Stream.concat(bpmService.findTasks(PrincipalType.CANDIDATE_GROUPS)
-                                       .stream(),
-                bpmService.findTasks(PrincipalType.ASSIGNEE)
-                          .stream())
-                     .map(Task::getId)
-                     .collect(Collectors.toUnmodifiableSet());
     }
 }

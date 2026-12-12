@@ -248,6 +248,25 @@ class TaskServiceImpl implements TaskService {
     }
 
     @Override
+    public boolean isTaskAddressedToCaller(String taskId) {
+        if (taskId == null || UserFacade.getUserRoles()
+                                        .isEmpty()) {
+            // findTasks lists nothing for a caller without roles - the same answer here
+            return false;
+        }
+        return isAddressed(PrincipalType.CANDIDATE_GROUPS, taskId) || isAddressed(PrincipalType.ASSIGNEE, taskId);
+    }
+
+    /**
+     * The listing's own query for {@code type}, restricted to the one task and counted (issue #9241).
+     */
+    private boolean isAddressed(PrincipalType type, String taskId) {
+        TaskInfoQuery<TaskQuery, Task> taskQuery = prepareQuery(type);
+        taskQuery.taskId(taskId);
+        return taskQuery.count() > 0;
+    }
+
+    @Override
     public List<Task> findTasksWithProcessVariables(PrincipalType type) {
         return findTasks(type, true);
     }
