@@ -187,7 +187,7 @@
       "deleteNamed": "Delete {{name}}"
     },
     "checks": {
-      "deleteReferenced": "This {entity} is referenced by {references} and cannot be deleted",
+      "deleteReferenced": "This {entity} is referenced by these records and cannot be deleted:\n{references}\nRemove or change the links in these records, then try deleting again.",
       "deleteReference": "{count} {label} records",
       "deleteReference_one": "{count} {label} record",
       "deleteReference_other": "{count} {label} records",
@@ -202,7 +202,7 @@
       "fieldIban": "The value of '{label}' is not a valid IBAN",
       "fieldMonth": "The value of '{label}' is not a month of the form YYYY-MM",
       "fieldWeek": "The value of '{label}' is not a week of the form YYYY-Www",
-      "fieldDuplicate": "A {entity} with this '{label}' already exists",
+      "fieldDuplicate": "{entity} with this '{label}' already exists",
       "fieldSingleRequired": "One {entity} must stay '{label}' - mark another one '{label}' first",
       "fieldSingleTaken": "Another {entity} is already '{label}'",
       "fieldSingleTakenInScope": "Another {entity} is already '{label}' for this {scope}",

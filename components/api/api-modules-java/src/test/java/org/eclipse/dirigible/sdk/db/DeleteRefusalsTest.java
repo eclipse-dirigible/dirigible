@@ -46,10 +46,10 @@ class DeleteRefusalsTest {
     void everyReferencingEntityIsListedWithItsCount() {
         DeleteRestrictionException refusal = DeleteRefusals.referenced(null, CATALOGS, CATALOG, "Product", PRODUCT_LABEL_KEY, REFERENCES);
 
-        assertEquals("This Product is referenced by 1 Product Cost record, 2 Stock Movement records and cannot be deleted",
-                refusal.getMessage());
+        assertEquals("This Product is referenced by these records and cannot be deleted:\n1 Product Cost record\n2 Stock Movement records\n"
+                + "Remove or change the links in these records, then try deleting again.", refusal.getMessage());
         assertEquals(CATALOG + ".checks.deleteReferenced", refusal.getMessageKey());
-        assertEquals(Map.of("entity", "Product", "references", "1 Product Cost record, 2 Stock Movement records"),
+        assertEquals(Map.of("entity", "Product", "references", "1 Product Cost record\n2 Stock Movement records"),
                 refusal.getMessageParams());
     }
 
@@ -58,8 +58,8 @@ class DeleteRefusalsTest {
     void theRefusalIsTranslatedWithTheEntitiesTranslatedLabels() {
         DeleteRestrictionException refusal = DeleteRefusals.referenced("bg", CATALOGS, CATALOG, "Product", PRODUCT_LABEL_KEY, REFERENCES);
 
-        assertEquals("Продукт не може да бъде изтрит: използва се в 1 Product Cost, 2 Складови движения.", refusal.getMessage());
-        assertEquals(Map.of("entity", "Продукт", "references", "1 Product Cost, 2 Складови движения"), refusal.getMessageParams());
+        assertEquals("Продукт не може да бъде изтрит: използва се в 1 Product Cost\n2 Складови движения.", refusal.getMessage());
+        assertEquals(Map.of("entity", "Продукт", "references", "1 Product Cost\n2 Складови движения"), refusal.getMessageParams());
     }
 
     /**
@@ -70,7 +70,8 @@ class DeleteRefusalsTest {
         DeleteRestrictionException refusal = DeleteRefusals.referenced("bg", CATALOGS, null, "Product", null,
                 List.of(new DeleteRefusals.Reference("Product Cost", null, 1)));
 
-        assertEquals("This Product is referenced by 1 Product Cost record and cannot be deleted", refusal.getMessage());
+        assertEquals("This Product is referenced by these records and cannot be deleted:\n1 Product Cost record\n"
+                + "Remove or change the links in these records, then try deleting again.", refusal.getMessage());
         assertNull(refusal.getMessageKey());
     }
 
@@ -129,7 +130,7 @@ class DeleteRefusalsTest {
                 List.of(new DeleteRefusals.Reference("Stock Movement", "inventory:inventory-model.t.STOCK_MOVEMENT", 1),
                         new DeleteRefusals.Reference("Stock Movement", "inventory:inventory-model.t.STOCK_MOVEMENT", 5)));
 
-        assertEquals("Продукт не може да бъде изтрит: използва се в 1 запис в складови движения, 5 записа в складови движения.",
+        assertEquals("Продукт не може да бъде изтрит: използва се в 1 запис в складови движения\n5 записа в складови движения.",
                 refusal.getMessage());
     }
 

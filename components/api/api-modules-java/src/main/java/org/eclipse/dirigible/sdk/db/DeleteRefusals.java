@@ -45,9 +45,12 @@ public final class DeleteRefusals {
 
     /**
      * The default-language sentence refusing a referenced record: {@code {entity}} is its label,
-     * {@code {references}} the referencing kinds, each written as {@link #REFERENCE_TEXT}.
+     * {@code {references}} the referencing kinds, one per line, each written as
+     * {@link #REFERENCE_TEXT}; the sentence ends with the next step, because the person reading it sees
+     * records of several modules and cannot tell what to do (dirigible #9318).
      */
-    public static final String REFERENCED_TEXT = "This {entity} is referenced by {references} and cannot be deleted";
+    public static final String REFERENCED_TEXT =
+            "This {entity} is referenced by these records and cannot be deleted:\n{references}\nRemove or change the links in these records, then try deleting again.";
 
     /** The key, under a catalog's {@code checks}, of one kind of reference inside the sentence. */
     public static final String REFERENCE_KEY = "deleteReference";
@@ -104,8 +107,11 @@ public final class DeleteRefusals {
     /** The singular form of {@link #HAS_CHILDREN_COUNT_TEXT}, {@code deleteHasChildren_one}. */
     public static final String HAS_CHILDREN_COUNT_ONE_TEXT = "This {entity} still has {count} {children} record - delete it first";
 
-    /** How the kinds of reference are joined inside the sentence. */
-    private static final String SEPARATOR = ", ";
+    /** How the kinds of reference are joined inside an inline sentence. */
+    private static final String INLINE_SEPARATOR = ", ";
+
+    /** How the kinds of reference are joined inside a sentence that lists them, one per line. */
+    private static final String LINE_SEPARATOR = "\n";
 
     /**
      * One kind of record referencing the record being deleted.
@@ -188,7 +194,7 @@ public final class DeleteRefusals {
     static ValidationException leafReferenced(String language, CheckMessages.CatalogReader catalogs, String catalog, String entityLabel,
             String entityLabelKey, List<Reference> references) {
         Map<String, Object> params = CheckMessages.params("entity", label(language, catalogs, entityLabelKey, entityLabel), "references",
-                listReferences(language, catalogs, catalog, references));
+                listReferences(language, catalogs, catalog, references, INLINE_SEPARATOR));
         String messageKey = checkKey(catalog, LEAF_REFERENCED_KEY);
         return new ValidationException(CheckMessages.resolve(language, catalogs, messageKey, LEAF_REFERENCED_TEXT, params), messageKey,
                 params);
@@ -217,7 +223,7 @@ public final class DeleteRefusals {
     static DeleteRestrictionException referenced(String language, CheckMessages.CatalogReader catalogs, String catalog, String entityLabel,
             String entityLabelKey, List<Reference> references) {
         Map<String, Object> params = CheckMessages.params("entity", label(language, catalogs, entityLabelKey, entityLabel), "references",
-                listReferences(language, catalogs, catalog, references));
+                listReferences(language, catalogs, catalog, references, LINE_SEPARATOR));
         return refusal(language, catalogs, checkKey(catalog, REFERENCED_KEY), REFERENCED_TEXT, params);
     }
 
@@ -253,10 +259,11 @@ public final class DeleteRefusals {
 
     /**
      * The referencing kinds, each written in the plural form its count takes
-     * ({@link #REFERENCE_ONE_TEXT} / {@link #REFERENCE_TEXT}), joined for the sentence.
+     * ({@link #REFERENCE_ONE_TEXT} / {@link #REFERENCE_TEXT}), joined by {@code separator} for the
+     * sentence.
      */
-    private static String listReferences(String language, CheckMessages.CatalogReader catalogs, String catalog,
-            List<Reference> references) {
+    private static String listReferences(String language, CheckMessages.CatalogReader catalogs, String catalog, List<Reference> references,
+            String separator) {
         String referenceKey = checkKey(catalog, REFERENCE_KEY);
         List<String> listed = new ArrayList<>(references.size());
         for (Reference reference : references) {
@@ -264,7 +271,7 @@ public final class DeleteRefusals {
             listed.add(CheckMessages.resolve(language, catalogs, referenceKey, plural(REFERENCE_ONE_TEXT, REFERENCE_TEXT),
                     CheckMessages.params("count", reference.count(), "label", label)));
         }
-        return String.join(SEPARATOR, listed);
+        return String.join(separator, listed);
     }
 
     private static String label(String language, CheckMessages.CatalogReader catalogs, String labelKey, String label) {

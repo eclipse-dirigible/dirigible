@@ -83,10 +83,10 @@ class JavaRepositoryDeleteRefusalTest {
 
         DeleteRestrictionException refusal = assertThrows(DeleteRestrictionException.class, () -> repository.deleteById(2));
 
-        assertEquals("This Product is referenced by 1 Product Cost record, 2 Stock Movement records and cannot be deleted",
-                refusal.getMessage());
+        assertEquals("This Product is referenced by these records and cannot be deleted:\n1 Product Cost record\n2 Stock Movement records\n"
+                + "Remove or change the links in these records, then try deleting again.", refusal.getMessage());
         assertEquals("products:products-model.checks.deleteReferenced", refusal.getMessageKey());
-        assertEquals(Map.of("entity", "Product", "references", "1 Product Cost record, 2 Stock Movement records"),
+        assertEquals(Map.of("entity", "Product", "references", "1 Product Cost record\n2 Stock Movement records"),
                 refusal.getMessageParams());
         for (TargetDeleteRule rule : List.of(costs, unrelated, movements)) {
             verify(rule).countRestricting(TARGET, 2);
@@ -102,8 +102,8 @@ class JavaRepositoryDeleteRefusalTest {
 
         DeleteRestrictionException refusal = assertThrows(DeleteRestrictionException.class, () -> repository.deleteById(2));
 
-        assertEquals("This Product is referenced by 1 Product Cost record, 2 Stock Movement records and cannot be deleted",
-                refusal.getMessage());
+        assertEquals("This Product is referenced by these records and cannot be deleted:\n1 Product Cost record\n2 Stock Movement records\n"
+                + "Remove or change the links in these records, then try deleting again.", refusal.getMessage());
         assertNull(refusal.getMessageKey());
     }
 
