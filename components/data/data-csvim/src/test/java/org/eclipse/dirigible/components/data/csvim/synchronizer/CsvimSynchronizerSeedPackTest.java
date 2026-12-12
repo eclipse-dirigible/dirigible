@@ -31,6 +31,7 @@ import org.eclipse.dirigible.components.base.artefact.topology.TopologyWrapper;
 import org.eclipse.dirigible.components.base.synchronizer.SynchronizerCallback;
 import org.eclipse.dirigible.components.data.csvim.domain.CsvFile;
 import org.eclipse.dirigible.components.data.csvim.domain.Csvim;
+import org.eclipse.dirigible.components.data.csvim.guard.CsvimImportGuard;
 import org.eclipse.dirigible.components.data.csvim.pack.SeedPackImportService;
 import org.eclipse.dirigible.components.data.csvim.processor.CsvimProcessor;
 import org.eclipse.dirigible.components.data.csvim.service.CsvFileService;
@@ -48,13 +49,15 @@ class CsvimSynchronizerSeedPackTest {
     private final CsvimService csvimService = mock(CsvimService.class);
     private final CsvimProcessor processor = mock(CsvimProcessor.class);
     private final SeedPackImportService seedPacks = mock(SeedPackImportService.class);
+    private final CsvimImportGuard importGuard = mock(CsvimImportGuard.class);
     private CsvimSynchronizer synchronizer;
 
     @BeforeEach
-    void setUp() {
+    void setUp() throws Exception {
+        when(importGuard.admits(any(Csvim.class))).thenReturn(true);
         when(csvimService.save(any(Csvim.class))).thenAnswer(invocation -> invocation.getArgument(0));
         synchronizer = new CsvimSynchronizer(csvimService, mock(DataSourcesManager.class), processor, "SystemDB",
-                mock(CsvFileService.class), seedPacks);
+                mock(CsvFileService.class), seedPacks, importGuard);
         SynchronizerCallback callback = mock(SynchronizerCallback.class);
         doAnswer(invocation -> {
             TopologyWrapper<?> wrapper = invocation.getArgument(1);
@@ -116,6 +119,45 @@ class CsvimSynchronizerSeedPackTest {
         verify(seedPacks).isChosenByCurrentTenant("cities-de");
         verify(processor, never()).process(any(CsvFile.class), any(byte[].class), anyString());
         assertEquals(ArtefactLifecycle.CREATED, csvim.getLifecycle());
+    }
+
+    @Test
+    void aCsvimNamesTheTenantsItReaches() throws ParseException {
+        Csvim csvim = synchronizer.parseImpl("/project/demo.csvim", csvimInto("\"importInto\": \"emptyTables\","))
+                                  .get(0);
+
+        assertEquals("emptyTables", csvim.getImportInto());
+    }
+
+    @Test
+    void aCsvimReachesEveryTenantByDefault() throws ParseException {
+        assertEquals(null, synchronizer.parseImpl("/project/demo.csvim", csvim("\"upsert\": false"))
+                                       .get(0)
+                                       .getImportInto());
+    }
+
+    @Test
+    void anUnknownImportIntoIsRefused() {
+        assertThrows(ParseException.class, () -> synchronizer.parseImpl("/project/demo.csvim", csvimInto("\"importInto\": \"never\",")));
+    }
+
+    @Test
+    void aCsvimTheGuardSkipsImportsNothing() throws Exception {
+        when(importGuard.admits(any(Csvim.class))).thenReturn(false);
+        Csvim csvim = synchronizer.parseImpl("/project/demo.csvim", csvimInto("\"importInto\": \"emptyTables\","))
+                                  .get(0);
+        csvim.setLifecycle(ArtefactLifecycle.NEW);
+        TopologyWrapper<Csvim> wrapper = new TopologyWrapper<>(csvim, new HashMap<>(), synchronizer);
+
+        assertTrue(synchronizer.completeImpl(wrapper, ArtefactPhase.CREATE));
+
+        verify(processor, never()).process(any(CsvFile.class), any(byte[].class), anyString());
+        assertEquals(ArtefactLifecycle.CREATED, csvim.getLifecycle());
+    }
+
+    private static byte[] csvimInto(String csvimAttributes) {
+        return new String(csvim("\"upsert\": false"), StandardCharsets.UTF_8).replaceFirst("\\{", "{ " + csvimAttributes)
+                                                                             .getBytes(StandardCharsets.UTF_8);
     }
 
     private static byte[] csvim(String fileAttributes) {
