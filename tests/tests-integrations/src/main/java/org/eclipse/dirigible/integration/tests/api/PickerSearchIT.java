@@ -83,6 +83,16 @@ class PickerSearchIT extends IntegrationTest {
                   - { name: text, type: string,  length: 200 }
                 relations:
                   - { name: SalesInvoice, kind: manyToOne, to: SalesInvoice, composition: true, required: true }
+              - name: FiscalYear
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: year, type: integer, required: true }
+              - name: OpeningBalance
+                fields:
+                  - { name: id,     type: integer, primaryKey: true, generated: true }
+                  - { name: amount, type: decimal }
+                relations:
+                  - { name: Year, kind: manyToOne, to: FiscalYear, required: true, show: [year] }
             """;
 
     @Autowired
@@ -129,6 +139,35 @@ class PickerSearchIT extends IntegrationTest {
                 contentOf("gen/picker/views/Visit/Visit-form.html"));
         assertPicker(contentOf("gen/picker/js/components/pages/SalesInvoice/SalesInvoiceDocumentPage.js"),
                 contentOf("gen/picker/views/SalesInvoice/SalesInvoice-document.html"));
+    }
+
+    /**
+     * A target with no name is offered by the field the relation's show: names, never by its database
+     * id (#9320).
+     */
+    @Test
+    void a_pickers_text_is_the_field_its_relation_shows() {
+        writeIntent();
+        generateProject();
+        publishProject();
+        synchronizationProcessor.forceProcessSynchronizers();
+
+        String controller = "/services/java/" + PROJECT + "/gen/picker/api/fiscalyear/FiscalYearController";
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .contentType(ContentType.JSON)
+                                                 .body("{\"Year\":2026}")
+                                                 .post(controller)
+                                                 .then()
+                                                 .statusCode(both(greaterThanOrEqualTo(200)).and(lessThan(300))),
+                TIMEOUT_SECONDS);
+
+        String form = contentOf("gen/picker/js/components/pages/OpeningBalance/OpeningBalanceFormPage.js");
+        assertTrue(form.contains("this.pickerRows('Year', '" + controller + "', {\n          text: 'Year'"),
+                "the Year picker reads the year: " + form);
+        assertTrue(form.contains("text: e.Year"), "an option's text is the year, not the id");
+        assertTrue(form.contains("Year: { url: '" + controller + "', key: 'Id', text: 'Year' }"),
+                "the list column and filter resolve the year too");
+        assertFalse(form.contains("text: e.Id"), "no option of this form is labelled by a database id");
     }
 
     private static void assertPicker(String page, String view) {

@@ -81,6 +81,45 @@ class EdmPickerLabelTest {
         assertEquals("Name", manifestLabel(yaml));
     }
 
+    private static final String YEARS = """
+            name: books
+            entities:
+              - name: FiscalYear
+                fields:
+                  - { name: id, type: integer, primaryKey: true, generated: true }
+                  - { name: year, type: integer }
+              - name: OpeningBalance
+                fields:
+                  - { name: id, type: integer, primaryKey: true, generated: true }
+                  - { name: amount, type: decimal }
+                relations:
+                  - { name: Year, kind: manyToOne, to: FiscalYear, required: true, show: [year] }
+            """;
+
+    /** Issue #9320: the relation's own show: names the label of a target that has no name. */
+    @Test
+    void aRelationsShowLabelsATargetWithoutAName() {
+        assertEquals("Year", property(edm(YEARS), "OpeningBalance", "Year").get("widgetDropDownValue"),
+                "the shown year, not the database id");
+    }
+
+    @Test
+    void withoutShowTheTargetsIdIsStillTheLastResort() {
+        assertEquals("Id", property(edm(YEARS.replace(", show: [year]", "")), "OpeningBalance", "Year").get("widgetDropDownValue"));
+    }
+
+    @Test
+    void aNameFieldStillWinsOverShow() {
+        String yaml = YEARS.replace("{ name: year, type: integer }", "{ name: year, type: integer }\n      - { name: name, type: string }");
+        assertEquals("Name", property(edm(yaml), "OpeningBalance", "Year").get("widgetDropDownValue"));
+    }
+
+    @Test
+    void aShowThatIsNotAFieldOfTheTargetFallsBackToTheUsualLabel() {
+        assertEquals("Id",
+                property(edm(YEARS.replace("show: [year]", "show: [nothing]")), "OpeningBalance", "Year").get("widgetDropDownValue"));
+    }
+
     @SuppressWarnings("unchecked")
     private static String manifestLabel(String yaml) {
         IntentModel model = IntentParser.parse(yaml);
