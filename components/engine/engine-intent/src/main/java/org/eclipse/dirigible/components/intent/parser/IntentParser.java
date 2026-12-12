@@ -16361,10 +16361,9 @@ public final class IntentParser {
         if (!isBlank(report.getSource())) {
             issues.add(subject + " replaces source: - declare one or the other");
         }
-        if (report.isLedgerKind()) {
-            issues.add(subject + " cannot be combined with kind [" + report.getKind()
-                                                                           .trim()
-                    + "] - a ledger kind reads one ledger source");
+        boolean ledger = report.isLedgerKind();
+        if (ledger) {
+            validateLedgerUnion(report, subject, issues);
         }
         Set<String> aliases = new HashSet<>();
         for (org.eclipse.dirigible.components.intent.model.UsesIntent uses : model.getUses()) {
@@ -16404,8 +16403,13 @@ public final class IntentParser {
             String name = member.getSource()
                                 .trim();
             String memberSubject = subject + " member [" + name + "]";
-            List<ReportAgingIntent.AmountTerm> terms = ReportAgingIntent.amountTerms(member.getAmount());
-            if (isBlank(member.getAmount())) {
+            List<ReportAgingIntent.AmountTerm> terms = ledger ? null : ReportAgingIntent.amountTerms(member.getAmount());
+            if (ledger) {
+                validateLedgerUnionMember(member, memberSubject, issues);
+            } else if (!isBlank(member.getDebit()) || !isBlank(member.getCredit())) {
+                issues.add(memberSubject + " maps debit/credit, which belong to a union under kind: balance or statement - name its signed"
+                        + " amount instead");
+            } else if (isBlank(member.getAmount())) {
                 issues.add(memberSubject + " has no amount - name its signed amount, e.g. \"total - paid\"");
             } else if (terms == null) {
                 issues.add(memberSubject + " amount [" + member.getAmount()
@@ -16434,9 +16438,16 @@ public final class IntentParser {
             }
             EntityIntent entity = entityByName(model, name);
             if (!isBlank(member.getDate())) {
-                validateAgingDate(model, entity, memberSubject + " date", member.getDate()
-                                                                                .trim(),
-                        issues);
+                if (ReportUnion.isStartOfYear(member.getDate())) {
+                    validateYearField(model, entity, memberSubject + " date", ReportUnion.datePath(member.getDate()), issues);
+                } else {
+                    validateAgingDate(model, entity, memberSubject + " date", member.getDate()
+                                                                                    .trim(),
+                            issues);
+                }
+            }
+            if (ledger) {
+                validateLedgerUnionAmounts(model, entity, member, memberSubject, issues);
             }
             if (!isBlank(member.getDue())) {
                 validateAgingDate(model, entity, memberSubject + " due", member.getDue()
@@ -16473,6 +16484,87 @@ public final class IntentParser {
         }
     }
 
+    /**
+     * A union under a ledger kind (dirigible #8298): the rows of an opening-balance register beside the
+     * posted lines, so the opening columns read both. The report's own {@code date}/{@code debit}/
+     * {@code credit} are the union's logical columns and default to them; a statement's cash basis and
+     * a balance's correspondence read one document's sibling lines, and an account analysis needs a key
+     * to run its balance in - none of which a union has.
+     */
+    private static void validateLedgerUnion(ReportIntent report, String subject, List<String> issues) {
+        if (report.isLedger()) {
+            issues.add(subject + " cannot be combined with kind [ledger] - an account analysis runs its balance in the key order of"
+                    + " one source's lines; use kind: balance or statement");
+        }
+        if (report.hasCorrespondence() || !isBlank(report.getCashAccounts())) {
+            issues.add(subject + " cannot be combined with correspondence/cashAccounts - those read the sibling lines of one source's"
+                    + " document");
+        }
+        if (isBlank(report.getDate())) {
+            report.setDate(ReportUnion.DATE);
+        }
+        if (isBlank(report.getDebit())) {
+            report.setDebit(ReportUnion.DEBIT);
+        }
+        if (isBlank(report.getCredit())) {
+            report.setCredit(ReportUnion.CREDIT);
+        }
+        for (String[] declared : new String[][] {{"date", report.getDate(), ReportUnion.DATE},
+                {"debit", report.getDebit(), ReportUnion.DEBIT}, {"credit", report.getCredit(), ReportUnion.CREDIT}}) {
+            if (!declared[2].equals(declared[1].trim())) {
+                issues.add(subject + " reads each member's " + declared[0] + " - leave " + declared[0] + ": out of the report (it is ["
+                        + declared[2] + "]) and map it on the members");
+            }
+        }
+        if (!ReportUnion.declares(report, ReportUnionMemberIntent::getDate)) {
+            issues.add(subject + " needs every member to map its date (date:) - the opening columns are the rows dated before the window");
+        }
+    }
+
+    /** One member of a union under a ledger kind names its debit and credit, and no signed amount. */
+    private static void validateLedgerUnionMember(ReportUnionMemberIntent member, String memberSubject, List<String> issues) {
+        if (!isBlank(member.getAmount())) {
+            issues.add(memberSubject + " maps amount, but under kind: balance or statement a member maps debit and credit");
+        }
+        for (String[] side : new String[][] {{"debit", member.getDebit()}, {"credit", member.getCredit()}}) {
+            if (isBlank(side[1])) {
+                issues.add(memberSubject + " has no " + side[0] + " - name its " + side[0] + " field, or a sum such as \"a + b\"");
+            } else if (ReportAgingIntent.amountTerms(side[1]) == null) {
+                issues.add(memberSubject + " " + side[0] + " [" + side[1]
+                        + "] must be a numeric field or numeric fields joined by + and - (e.g. \"a + b\")");
+            }
+        }
+    }
+
+    /** The debit and credit fields a same-model member of a ledger-kind union names are numeric. */
+    private static void validateLedgerUnionAmounts(IntentModel model, EntityIntent entity, ReportUnionMemberIntent member,
+            String memberSubject, List<String> issues) {
+        for (String[] side : new String[][] {{"debit", member.getDebit()}, {"credit", member.getCredit()}}) {
+            List<ReportAgingIntent.AmountTerm> terms = isBlank(side[1]) ? null : ReportAgingIntent.amountTerms(side[1]);
+            if (terms == null) {
+                continue; // reported by validateLedgerUnionMember
+            }
+            for (ReportAgingIntent.AmountTerm term : terms) {
+                FieldIntent field = reportPathField(model, entity, memberSubject + " " + side[0], term.path(), issues);
+                if (field != null && !AGING_AMOUNT_TYPES.contains(fieldType(field))) {
+                    issues.add(memberSubject + " " + side[0] + " sums [" + term.path() + "], a [" + field.getType()
+                            + "] field - it must be numeric");
+                }
+            }
+        }
+    }
+
+    /**
+     * {@code startOfYear(<path>)} reads a whole-number field: the year the register's row belongs to.
+     */
+    private static void validateYearField(IntentModel model, EntityIntent source, String subject, String path, List<String> issues) {
+        FieldIntent field = reportPathField(model, source, subject, path, issues);
+        if (field != null && !"integer".equals(fieldType(field))) {
+            issues.add(subject + " startOfYear(" + path + ") reads a year number, so [" + path + "] must be an integer field - got ["
+                    + field.getType() + "]");
+        }
+    }
+
     /** The logical columns of a union a pass-through {@code columns:} entry may not be named after. */
     private static final Set<String> UNION_LOGICAL_COLUMNS =
             Set.of(ReportUnion.SOURCE, ReportUnion.COUNTERPARTY, ReportUnion.DATE, ReportUnion.DUE, ReportUnion.AMOUNT);
@@ -16491,9 +16583,16 @@ public final class IntentParser {
     /** Every field path a member names - its dates, its amount's terms and its counterparty. */
     private static List<String> unionMemberPaths(ReportUnionMemberIntent member, List<ReportAgingIntent.AmountTerm> terms) {
         List<String> paths = new ArrayList<>();
-        for (String path : new String[] {member.getCounterparty(), member.getDate(), member.getDue()}) {
+        for (String path : new String[] {member.getCounterparty(),
+                isBlank(member.getDate()) ? null : ReportUnion.datePath(member.getDate()), member.getDue()}) {
             if (!isBlank(path)) {
                 paths.add(path.trim());
+            }
+        }
+        for (String amount : new String[] {member.getDebit(), member.getCredit()}) {
+            List<ReportAgingIntent.AmountTerm> sides = isBlank(amount) ? null : ReportAgingIntent.amountTerms(amount);
+            if (sides != null) {
+                sides.forEach(term -> paths.add(term.path()));
             }
         }
         for (String path : member.getColumns()
@@ -17029,13 +17128,7 @@ public final class IntentParser {
                 issues.add(prefix + " declares account/lines/cashAccounts - those belong to kind: statement");
             }
         }
-        EntityIntent source = null;
-        for (EntityIntent entity : model.getEntities()) {
-            if (entity.getName() != null && entity.getName()
-                                                  .equals(report.getSource())) {
-                source = entity;
-            }
-        }
+        EntityIntent source = reportSource(model, report);
         if (source == null) {
             return; // the missing/unknown source is already reported
         }

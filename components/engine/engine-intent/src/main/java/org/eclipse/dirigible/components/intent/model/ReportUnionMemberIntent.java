@@ -51,6 +51,17 @@ public class ReportUnionMemberIntent {
      * its fields the other way round ({@code allocated - total}) or negated ({@code -total}).
      */
     private String amount;
+    /**
+     * Under a ledger {@code kind:} (dirigible #8298), in place of {@link #amount}: the member's debit
+     * side, read as {@code debit} - one numeric field, or numeric fields joined by {@code +} and
+     * {@code -}. An opening-balance register keeps it beside the posted lines' own debit.
+     */
+    private String debit;
+    /**
+     * Under a ledger {@code kind:}, in place of {@link #amount}: the member's credit side, read as
+     * {@code credit}.
+     */
+    private String credit;
     /** An optional predicate over the member's own fields, narrowing the rows it contributes. */
     private String filter;
     /**
@@ -112,6 +123,22 @@ public class ReportUnionMemberIntent {
 
     public void setAmount(String amount) {
         this.amount = amount;
+    }
+
+    public String getDebit() {
+        return debit;
+    }
+
+    public void setDebit(String debit) {
+        this.debit = debit;
+    }
+
+    public String getCredit() {
+        return credit;
+    }
+
+    public void setCredit(String credit) {
+        this.credit = credit;
     }
 
     public String getFilter() {
