@@ -964,13 +964,53 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 dimensions.add(new ResolvedDimension(dimension, ageingColumn, ageingRef, "ageing"));
                 continue;
             }
-            ColumnRef ref = resolve(context, model, source, baseAlias, dimension.trim());
+            ColumnRef ref = resolveDimension(context, model, source, baseAlias, dimension.trim());
             registerJoin(joins, ref);
             Map<String, Object> dimensionColumn = column(ref.tableAlias, ref.displayAlias, ref.physicalColumn, ref.reportType, "NONE",
                     aggregated, ref.translationExpression());
+            if (ref.leafLabel != null) {
+                dimensionColumn.put("label", ref.leafLabel);
+            }
             dimensions.add(new ResolvedDimension(dimension, dimensionColumn, ref, null));
         }
         return dimensions;
+    }
+
+    /**
+     * Resolve a plain dimension. A {@code relation.relation} path - a to-one relation reached through
+     * another, whichever model owns the last one - shows the last target's label like a bare relation
+     * does, and still groups by the target's key (#9321). It used to read the intermediate entity's
+     * foreign-key column, so the report showed a raw id under a column titled with the path. The
+     * emitted alias stays the humanized path (what {@link #outputAliases(ReportIntent)} names), the
+     * shown header is the relation's own name.
+     */
+    private static ColumnRef resolveDimension(IntentGenerationContext context, IntentModel model, EntityIntent source, String baseAlias,
+            String path) {
+        ColumnRef first = resolve(context, model, source, baseAlias, path);
+        int dot = path.indexOf('.');
+        RelationIntent through = dot > 0 && source != null ? relationByName(source, path.substring(0, dot)) : null;
+        String leaf = dot > 0 ? path.substring(dot + 1) : null;
+        if (through == null || through.isCrossModel() || leaf.contains(".") || first.join == null) {
+            return first;
+        }
+        EntityIntent intermediate = entityByName(model, through.getTo());
+        RelationIntent last = intermediate == null || fieldByName(intermediate, leaf) != null ? null : relationByName(intermediate, leaf);
+        if (last == null || !isToOne(last)) {
+            return first;
+        }
+        // Aliased by the entity it hangs off, so the same target reached through two paths stays two joins.
+        String suffix = "_" + first.join.alias;
+        String type = REQUIRED_JOIN_TYPE.equals(first.join.type) ? null : OPTIONAL_JOIN_TYPE;
+        ColumnRef ref = resolve(context, model, intermediate, first.join.alias, leaf, suffix, type);
+        ref.via = first.join;
+        ref.leafLabel = ref.displayAlias;
+        ref.displayAlias = humanize(path.replace('.', ' '));
+        if (ref.key != null) {
+            String keyAlias = humanize(path.replace('.', ' ')) + ((String) ref.key.get("alias")).substring(ref.leafLabel.length());
+            ref.key.put("alias", keyAlias);
+            ref.key.put("tId", translationId(keyAlias));
+        }
+        return ref;
     }
 
     private static void addMeasure(IntentGenerationContext context, IntentModel model, EntityIntent source, String baseAlias,
@@ -3751,6 +3791,9 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
     }
 
     private static void registerJoin(Map<String, Join> joins, ColumnRef ref) {
+        if (ref.via != null) {
+            joins.putIfAbsent(ref.via.alias, ref.via);
+        }
         if (ref.join != null) {
             joins.putIfAbsent(ref.join.alias, ref.join);
         }
@@ -4499,6 +4542,12 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         /** Whether the column may hold no value - what makes a parameter predicate coalesce it. */
         private boolean nullable = true;
         private Join join;
+        /**
+         * The join of the intermediate entity a to-one relation path crosses before {@link #join} (#9321).
+         */
+        private Join via;
+        /** The header a column reached through a relation path shows, when it is not the path's alias. */
+        private String leafLabel;
         private Join languageJoin;
         private String languageColumn;
         /**
