@@ -52,11 +52,11 @@ class GlueGenerator {
     /** The names of the collections this generator handles. */
     private static final List<String> COLLECTIONS = List.of("triggers", "resolvers", "fieldLoaders", "assignees", "timerLoaders", "waits",
             "taskEnds", "aborts", "deleteAborts", "setters", "claimListeners", "stampListeners", "writers", "notifications", "schedules",
-            "scheduleDelegates", "integrations", "inbound", "inboundMessages", "inboundFiles", "imports", "captures", "outbound", "exports",
-            "stepEvents", "rollups", "expansions", "expansionCleanups", "settlements", "settlementListeners", "settlementCleanups",
-            "generates", "generateEvents", "generateReopens", "generateLineReleases", "createItems", "transitions", "personalTransitions",
-            "sends", "posts", "aggregates", "postings", "postingReopens", "postReopens", "periodReopenNotices", "printFeeders", "snapshots",
-            "numbering", "resolves", "members");
+            "scheduleDelegates", "scheduleContinuations", "integrations", "inbound", "inboundMessages", "inboundFiles", "imports",
+            "captures", "outbound", "exports", "stepEvents", "rollups", "expansions", "expansionCleanups", "settlements",
+            "settlementListeners", "settlementCleanups", "generates", "generateEvents", "generateReopens", "generateLineReleases",
+            "createItems", "transitions", "personalTransitions", "sends", "posts", "aggregates", "postings", "postingReopens",
+            "postReopens", "periodReopenNotices", "printFeeders", "snapshots", "numbering", "resolves", "members");
 
     /** The renderer. */
     private final ModelTemplateRenderer renderer;
@@ -110,6 +110,7 @@ class GlueGenerator {
             case "notifications" -> each(collection, source, content, model, parameters, GlueGenerator::bindNotification);
             case "schedules" -> each(collection, source, content, model, parameters, GlueGenerator::bindSchedule);
             case "scheduleDelegates" -> each(collection, source, content, model, parameters, GlueGenerator::bindScheduleDelegate);
+            case "scheduleContinuations" -> each(collection, source, content, model, parameters, GlueGenerator::bindScheduleContinuation);
             case "integrations" -> each(collection, source, content, model, parameters, GlueGenerator::bindIntegration);
             case "inbound" -> each(collection, source, content, model, parameters, GlueGenerator::bindInbound);
             case "inboundMessages" -> each(collection, source, content, model, parameters, GlueGenerator::bindInboundMessage);
@@ -667,6 +668,9 @@ class GlueGenerator {
                 "hasEscalation", "escalationEntity", "escalationLocal", "escalationKeyProperty", "escalationAfterProperty",
                 "escalationSinceProperty", "escalationIntoProperty");
         bindCriteria(context, item);
+        // The tick's bound (issue #9327) as the digits the Java source needs: a JSON number reaches here
+        // as a Double, and "50.0" is not an int literal. Empty = unbounded, as every .glue written before.
+        context.put("batchSize", item.get("batch") instanceof Number batch && batch.intValue() > 0 ? String.valueOf(batch.intValue()) : "");
         if (item.containsKey("genUnique")) {
             context.put("genUnique", uniqueTerms(item.get("genUnique")));
         }
@@ -700,6 +704,18 @@ class GlueGenerator {
                 generates ? (truthy(item, "genCrossModel") ? sanitize(item, "genToModel") : str(parameters, "javaGenFolderName")) : "");
         context.put("genToJavaPerspective", generates ? sanitize(item, "genToPerspective") : "");
         context.put("genChildren", scheduleChildren(item.get("genChildren"), parameters));
+    }
+
+    /**
+     * Binds the continuation of a bounded schedule (issue #9327) - the job that resumes its tick from
+     * where the previous one stopped.
+     *
+     * @param item the descriptor
+     * @param context the template context
+     * @param parameters the generation parameters
+     */
+    private static void bindScheduleContinuation(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
+        copy(context, item, "name", "className");
     }
 
     /**

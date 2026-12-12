@@ -1,0 +1,31 @@
+package gen.events.${javaGenFolderName};
+
+import org.eclipse.dirigible.sdk.component.Component;
+import org.eclipse.dirigible.sdk.job.JobHandler;
+
+/**
+ * Resumes the ${name} schedule (issue #9327): its `batch:` bounds one tick, so a tick that filled its
+ * batch leaves the rest of the selection to this job, which runs every minute in every tenant and does
+ * nothing for a tenant whose last tick selected fewer rows than the batch.
+ *
+ * Generated from the intent schedules block - do not edit; it is re-generated with the application.
+ */
+@Component("${javaGenFolderName}_${className}ContinueJob")
+public class ${className}ContinueJob implements JobHandler {
+
+    private final ${className}Job job;
+
+    public ${className}ContinueJob(${className}Job job) {
+        this.job = job;
+    }
+
+    @Override
+    public String cron() {
+        return "0 * * * * ?";
+    }
+
+    @Override
+    public void run() {
+        job.resume();
+    }
+}

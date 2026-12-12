@@ -5167,6 +5167,14 @@ schedules:
         Period: now
 ```
 
+**`batch:` - bound one tick (#9327).** A `notify` / `generate` schedule handles EVERY row its `where:`
+selects in one tick, on one scheduler thread, for every tenant. When the selection grows with the data
+(dunning, recurring invoices, a reminder per open document) declare `batch: <n>` on the schedule: a tick
+then handles at most n rows in ascending key order, and a generated continuation job runs every minute
+until a tick selects fewer than n, so the length of a tick is bounded by n, not by the data. Pair it
+with `generate.unique:` - the cron tick starts each pass at the first key, and the natural key makes a
+row met again a no-op. It is refused with a `delegate:` (the delegate pages itself).
+
 **`generate.unique:` - the natural key that makes a re-run a no-op. Declare it on every scheduled
 generation.** Without it a tick creates unconditionally, so running the job a second time - a failed
 deploy replayed, a Quartz misfire recovery, an admin pressing Run in Monitoring - mints a SECOND
