@@ -44,6 +44,12 @@ public final class ReportUnion {
     public static final String DUE = "due";
     /** The signed amount. */
     public static final String AMOUNT = "amount";
+    /** The debit side, of a union under a ledger kind (dirigible #8298). */
+    public static final String DEBIT = "debit";
+    /** The credit side, of a union under a ledger kind (dirigible #8298). */
+    public static final String CREDIT = "credit";
+    /** The date function that reads a year number as the first day of that year. */
+    public static final String START_OF_YEAR = "startOfYear";
 
     private ReportUnion() {}
 
@@ -219,7 +225,12 @@ public final class ReportUnion {
         if (declares(report, ReportUnionMemberIntent::getDue)) {
             fields.add(field(DUE, "date", false));
         }
-        fields.add(field(AMOUNT, "decimal", false));
+        if (report.isLedgerKind()) {
+            fields.add(field(DEBIT, "decimal", false));
+            fields.add(field(CREDIT, "decimal", false));
+        } else {
+            fields.add(field(AMOUNT, "decimal", false));
+        }
         entity.setFields(fields);
         List<RelationIntent> relations = new ArrayList<>();
         for (String column : toOneColumns(report)) {
@@ -263,6 +274,32 @@ public final class ReportUnion {
             }
         }
         return null;
+    }
+
+    /**
+     * The field path a member's {@code date:} reads: the path itself, or - for
+     * {@code startOfYear(<path>)}, an opening register keyed by fiscal year - the path inside.
+     *
+     * @param date the member's date mapping
+     * @return the path, trimmed
+     */
+    public static String datePath(String date) {
+        String text = date.trim();
+        return isStartOfYear(text) ? text.substring(START_OF_YEAR.length() + 1, text.length() - 1)
+                                         .trim()
+                : text;
+    }
+
+    /**
+     * Whether a member's {@code date:} is {@code startOfYear(<path>)}: the first day of the year the
+     * path's number names, so a row keyed by a year opens the books on 1 January of it.
+     *
+     * @param date the member's date mapping
+     * @return whether it is the function form
+     */
+    public static boolean isStartOfYear(String date) {
+        String text = date.trim();
+        return text.startsWith(START_OF_YEAR + "(") && text.endsWith(")");
     }
 
     private static boolean isBlank(String value) {
