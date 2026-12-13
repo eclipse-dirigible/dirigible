@@ -1219,6 +1219,10 @@ final class ModelParameterProcessor {
     private static void resolveFollows(Map<String, Object> entity, Map<String, Object> parameters) {
         boolean follows = false;
         for (Map<String, Object> property : asMaps(entity.get("properties"))) {
+            // a model generated before #9326 names a following date by followsDate alone
+            if (str(property, "followsKind") == null && str(property, "followsDate") != null) {
+                property.put("followsKind", "addDays");
+            }
             follows |= str(property, "followsKind") != null;
         }
         if (!follows) {
