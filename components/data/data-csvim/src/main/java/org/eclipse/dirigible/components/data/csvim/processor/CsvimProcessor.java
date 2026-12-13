@@ -178,26 +178,7 @@ public class CsvimProcessor {
                 defaultDataSource ? datasourcesManager.getDefaultDataSource() : datasourcesManager.getDataSource(dataSourceName);
         try (Connection connection = dataSource.getConnection()) {
 
-            String fileSchema = csvFile.getSchema();
-            String targetSchema = fileSchema;
-            if (defaultDataSource) {
-                if (("PUBLIC".equals(fileSchema) && dataSource.isOfType(DatabaseSystem.H2))//
-                        || ("public".equals(fileSchema) && dataSource.isOfType(DatabaseSystem.POSTGRESQL))//
-                        || ("dbo".equals(fileSchema) && dataSource.isOfType(DatabaseSystem.MSSQL))//
-                        || (dataSourceName == null && "public".equalsIgnoreCase(fileSchema))) {
-                    // 1. needed for the multitenancy logic - change the schema to the default db schema for this tenant
-                    // 2. when datasource is not specified but the import is for default schema - import into defaultdb
-                    // schema
-                    logger.debug("Changing target schema from [{}] to default data source schema [{}]", targetSchema,
-                            connection.getSchema());
-                    targetSchema = connection.getSchema();
-                }
-            }
-
-            if (null != targetSchema) {
-                logger.debug("Updating connection schema to [{}]", targetSchema);
-                connection.setSchema(targetSchema);
-            }
+            String targetSchema = selectTargetSchema(csvFile, dataSource, dataSourceName, connection);
             String tableName = csvFile.getTable();
             CSVParser csvParser = getCsvParser(csvFile, content);
             TableMetadata tableMetadata = CsvimUtils.getTableMetadata(tableName, targetSchema, connection);
@@ -529,6 +510,57 @@ public class CsvimProcessor {
         return value == null ? null
                 : value.replaceAll("\\R", "_")
                        .replace('\t', '_');
+    }
+
+    /**
+     * Points the connection at the schema the file's table is in - the tenant's own for the default
+     * schema of the default data source - and returns it.
+     */
+    private String selectTargetSchema(CsvFile csvFile, DirigibleDataSource dataSource, String dataSourceName, Connection connection)
+            throws SQLException {
+        boolean defaultDataSource = isDefaultDataSource(dataSourceName);
+        String fileSchema = csvFile.getSchema();
+        String targetSchema = fileSchema;
+        if (defaultDataSource) {
+            if (("PUBLIC".equals(fileSchema) && dataSource.isOfType(DatabaseSystem.H2))//
+                    || ("public".equals(fileSchema) && dataSource.isOfType(DatabaseSystem.POSTGRESQL))//
+                    || ("dbo".equals(fileSchema) && dataSource.isOfType(DatabaseSystem.MSSQL))//
+                    || (dataSourceName == null && "public".equalsIgnoreCase(fileSchema))) {
+                // 1. needed for the multitenancy logic - change the schema to the default db schema for this tenant
+                // 2. when datasource is not specified but the import is for default schema - import into defaultdb
+                // schema
+                logger.debug("Changing target schema from [{}] to default data source schema [{}]", targetSchema, connection.getSchema());
+                targetSchema = connection.getSchema();
+            }
+        }
+
+        if (null != targetSchema) {
+            logger.debug("Updating connection schema to [{}]", targetSchema);
+            connection.setSchema(targetSchema);
+        }
+        return targetSchema;
+    }
+
+    /**
+     * Whether every table the files import into holds no rows (#9323).
+     *
+     * @param csvFiles the files
+     * @param dataSourceName the csvim's data source, or null for the default one
+     * @return true when none of the tables holds a row
+     * @throws Exception when a table cannot be looked into
+     */
+    public boolean allTablesEmpty(List<CsvFile> csvFiles, String dataSourceName) throws Exception {
+        DirigibleDataSource dataSource = isDefaultDataSource(dataSourceName) ? datasourcesManager.getDefaultDataSource()
+                : datasourcesManager.getDataSource(dataSourceName);
+        for (CsvFile csvFile : csvFiles) {
+            try (Connection connection = dataSource.getConnection()) {
+                String schema = selectTargetSchema(csvFile, dataSource, dataSourceName, connection);
+                if (!isEmptyTable(schema, csvFile.getTable(), connection)) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private boolean isDefaultDataSource(String dataSourceName) {

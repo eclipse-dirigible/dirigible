@@ -64,6 +64,14 @@ public class Csvim extends Artefact {
     private String datasource;
 
     /**
+     * Which tenants the csvim reaches: absent for every one, {@code emptyTables} for a tenant whose
+     * target tables hold no rows yet (#9323).
+     */
+    @Column(name = "CSVIM_IMPORT_INTO", columnDefinition = "VARCHAR")
+    @Expose
+    private String importInto;
+
+    /**
      * The csv file definitions.
      */
     @OneToMany(mappedBy = "csvim", fetch = FetchType.EAGER, cascade = CascadeType.ALL)
@@ -143,6 +151,24 @@ public class Csvim extends Artefact {
      */
     public void setDatasource(String datasource) {
         this.datasource = datasource;
+    }
+
+    /**
+     * Gets which tenants the csvim reaches.
+     *
+     * @return {@code emptyTables}, or null for every tenant
+     */
+    public String getImportInto() {
+        return importInto;
+    }
+
+    /**
+     * Sets which tenants the csvim reaches.
+     *
+     * @param importInto {@code emptyTables}, or null for every tenant
+     */
+    public void setImportInto(String importInto) {
+        this.importInto = importInto;
     }
 
     /**
