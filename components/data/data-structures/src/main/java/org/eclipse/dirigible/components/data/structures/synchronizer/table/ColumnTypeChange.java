@@ -23,8 +23,9 @@ import org.eclipse.dirigible.database.sql.ISqlKeywords;
  * ({@code SMALLINT} &lt; {@code INTEGER} &lt; {@code BIGINT}), {@code VARCHAR} by length and
  * {@code DECIMAL} by precision and scale. A declared type that holds every value the live one can
  * hold, and more, is a {@link Kind#WIDENING}; one that cannot hold every live value is a
- * {@link Kind#NARROWING}. Anything else - the same capacity, a capacity the model does not declare,
- * types of different families - is {@link Kind#NONE}, left to the rest of the alter path.
+ * {@link Kind#NARROWING} (or a {@link Kind#FRACTION_NARROWING} when it drops only fraction digits).
+ * Anything else - the same capacity, a capacity the model does not declare, types of different
+ * families - is {@link Kind#NONE}, left to the rest of the alter path.
  *
  * @param kind the relation
  * @param live the live type, as a person reads it ({@code VARCHAR(20)})
@@ -40,7 +41,12 @@ record ColumnTypeChange(Kind kind, String live, String declared, String argument
         /** The declared type holds every live value and more. */
         WIDENING,
         /** The declared type cannot hold every value the live one can. */
-        NARROWING
+        NARROWING,
+        /**
+         * The declared decimal keeps every digit left of the decimal point and drops only fraction digits:
+         * it holds every live value that has no fraction beyond the declared scale.
+         */
+        FRACTION_NARROWING
     }
 
     /** The integer types by capacity, as {@link DataTypeUtils#getUnifiedDatabaseType} names them. */
@@ -98,11 +104,12 @@ record ColumnTypeChange(Kind kind, String live, String declared, String argument
                 return UNCHANGED;
             }
             // every live value fits when neither the fraction nor the whole part loses a digit
-            boolean holdsEveryValue = declaredScale >= liveScale && declaredPrecision - declaredScale >= liveSize - liveScale;
+            boolean wholePartHolds = declaredPrecision - declaredScale >= liveSize - liveScale;
+            boolean holdsEveryValue = declaredScale >= liveScale && wholePartHolds;
+            Kind kind = holdsEveryValue ? Kind.WIDENING : wholePartHolds ? Kind.FRACTION_NARROWING : Kind.NARROWING;
             String arguments = ISqlKeywords.OPEN + declaredPrecision + "," + declaredScale + ISqlKeywords.CLOSE;
-            return new ColumnTypeChange(holdsEveryValue ? Kind.WIDENING : Kind.NARROWING,
-                    DataType.DECIMAL + ISqlKeywords.OPEN + liveSize + "," + liveScale + ISqlKeywords.CLOSE, DataType.DECIMAL + arguments,
-                    arguments);
+            return new ColumnTypeChange(kind, DataType.DECIMAL + ISqlKeywords.OPEN + liveSize + "," + liveScale + ISqlKeywords.CLOSE,
+                    DataType.DECIMAL + arguments, arguments);
         }
         return UNCHANGED;
     }
