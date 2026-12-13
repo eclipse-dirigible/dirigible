@@ -13836,6 +13836,151 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "add-DIRIGIBLE_CSVIM_CSVIM_IMPORT_INTO",
+        "author": "dirigible",
+        "comment": "Which tenants a csvim reaches: emptyTables limits a demo seed to a tenant with no rows yet (#9323).",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "columnExists": {
+                  "tableName": "DIRIGIBLE_CSVIM",
+                  "columnName": "CSVIM_IMPORT_INTO"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "addColumn": {
+              "tableName": "DIRIGIBLE_CSVIM",
+              "columns": [
+                {
+                  "column": {
+                    "name": "CSVIM_IMPORT_INTO",
+                    "type": "VARCHAR(255)"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "create-DIRIGIBLE_CSVIM_IMPORT_GUARDS",
+        "author": "dirigible",
+        "comment": "A tenant's decision on a csvim limited to empty tables (#9323).",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "tableExists": {
+                  "tableName": "DIRIGIBLE_CSVIM_IMPORT_GUARDS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "createTable": {
+              "columns": [
+                {
+                  "column": {
+                    "autoIncrement": true,
+                    "name": "CSVGUARD_ID",
+                    "type": "BIGINT",
+                    "constraints": {
+                      "nullable": false,
+                      "primaryKey": true,
+                      "primaryKeyName": "PK_DIRIGIBLE_CSVIM_IMPORT_GUARDS"
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "CSVGUARD_TENANT_ID",
+                    "type": "VARCHAR(255)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "CSVGUARD_CSVIM_KEY",
+                    "type": "VARCHAR(255)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "CSVGUARD_DECISION",
+                    "type": "VARCHAR(50)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "CSVGUARD_DECIDED_AT",
+                    "type": "TIMESTAMP",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                }
+              ],
+              "tableName": "DIRIGIBLE_CSVIM_IMPORT_GUARDS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "UK_DIRIGIBLE_CSVIM_IMPORT_GUARDS_TENANT_CSVIM",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "uniqueConstraintExists": {
+                  "constraintName": "UK_DIRIGIBLE_CSVIM_IMPORT_GUARDS_TENANT_CSVIM",
+                  "tableName": "DIRIGIBLE_CSVIM_IMPORT_GUARDS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "addUniqueConstraint": {
+              "columnNames": "CSVGUARD_TENANT_ID, CSVGUARD_CSVIM_KEY",
+              "constraintName": "UK_DIRIGIBLE_CSVIM_IMPORT_GUARDS_TENANT_CSVIM",
+              "tableName": "DIRIGIBLE_CSVIM_IMPORT_GUARDS"
+            }
+          }
+        ]
+      }
     }
   ]
 }

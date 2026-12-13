@@ -785,6 +785,18 @@ public class BpmService {
     }
 
     /**
+     * Whether the task is addressed to the caller - see
+     * {@link org.eclipse.dirigible.components.engine.bpm.flowable.TaskService#isTaskAddressedToCaller}.
+     *
+     * @param taskId the task acted on
+     * @return true when the task is offered or assigned to the caller
+     */
+    public boolean isTaskAddressedToCaller(String taskId) {
+        return bpmProviderFlowable.getTaskService()
+                                  .isTaskAddressedToCaller(taskId);
+    }
+
+    /**
      * The same tasks as {@link #findTasks(String, PrincipalType)}, each carrying its process variables.
      *
      * @param processInstanceId the process instance to list the tasks of

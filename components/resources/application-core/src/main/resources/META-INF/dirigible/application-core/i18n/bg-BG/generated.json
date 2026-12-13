@@ -187,7 +187,7 @@
       "deleteNamed": "Изтриване на {{name, lowercase}}"
     },
     "checks": {
-      "deleteReferenced": "Записът „{entity}“ се използва от {references} и не може да бъде изтрит",
+      "deleteReferenced": "Записът „{entity}“ се използва от следните записи и не може да бъде изтрит:\n{references}\nПремахнете или променете връзките в тези записи и опитайте да изтриете отново.",
       "deleteReference": "{label}: {count} запис(а)",
       "deleteReference_one": "{label}: {count} запис",
       "deleteReference_other": "{label}: {count} записа",

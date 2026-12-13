@@ -153,6 +153,30 @@ class HarmoniaLocaleStoreIT {
     }
 
     /**
+     * A module renames a chrome label in the default language too (#9325): its own en-US entry for a
+     * {@code defaults}/{@code aria}/{@code state}/{@code messages} key wins over the baked literal,
+     * while every other label keeps the baked literal and no i18next is loaded.
+     */
+    @Test
+    void aModuleOverridesAChromeLabelInTheDefaultLanguage() {
+        try (Context context = loadForProject("en", "accounts", "stores/locale.js", "services/i18n.js")) {
+            assertEquals("Add child", eval(context, "T('accounts:accounts-model.defaults.addChild', 'Add child')"));
+
+            eval(context, "__releaseLanguages(['en']);");
+
+            assertEquals(1, catalogRequests(context));
+            String url = eval(context, "__catalogUrl");
+            assertTrue(url.contains("namespaces=accounts") && !url.contains("application-core"),
+                    "only the app's own namespace is read: " + url);
+            assertEquals("Add sub-account", eval(context, "T('accounts:accounts-model.defaults.addChild', 'Add child')"));
+            assertEquals("Account", eval(context, "T('accounts:accounts-model.t.ACCOUNTS_ACCOUNT', 'Account')"),
+                    "a label that is not chrome keeps the baked literal");
+            assertEquals("Delete", eval(context, "T('accounts:other-model.defaults.delete', 'Delete')"));
+            assertEquals("false", eval(context, "Alpine.store('i18n').ready"));
+        }
+    }
+
+    /**
      * Every page that renders its labels through {@code i18n.js} also loads the locale store before
      * Alpine starts (#8632): without the store {@code i18n.js} can only take the saved code, and the
      * standalone pages (builder, capture, report file, form) rendered a language the instance no longer
@@ -207,6 +231,10 @@ class HarmoniaLocaleStoreIT {
      * then fire {@code alpine:init}.
      */
     private static Context load(String savedLanguage, String... scripts) {
+        return loadForProject(savedLanguage, null, scripts);
+    }
+
+    private static Context loadForProject(String savedLanguage, String project, String... scripts) {
         Context context = Context.newBuilder("js")
                                  .allowAllAccess(true)
                                  // See HarmoniaDateFormatIT: the interpreter-only notice corrupts the forked JVM's channel.
@@ -236,7 +264,7 @@ class HarmoniaLocaleStoreIT {
                           },
                           reactive: function (target) { return target; }
                         };
-                        var App = { services: {}, config: { restBase: '/api' } };
+                        var App = { services: {}, config: { restBase: '/api'%s } };
                         var i18next = {
                           init: function (options) { i18next.language = options.lng; i18next.catalogs = options.resources; return Promise.resolve(); },
                           lookup: function (key) {
@@ -257,7 +285,16 @@ class HarmoniaLocaleStoreIT {
                             __catalogRequests++;
                             __catalogUrl = url;
                             var catalogs = { locales: [{ id: 'en-US' }, { id: 'bg-BG' }],
-                              translations: { 'bg-BG': { 'application-core': { 'shell.nav.create': 'Създаване' } } } };
+                              translations: {
+                              'bg-BG': { 'application-core': { 'shell.nav.create': 'Създаване' } },
+                              'en-US': { 'accounts': { 'accounts-model': {
+                                defaults: { addChild: 'Add sub-account' }, t: { ACCOUNTS_ACCOUNT: 'Raw account' } } } } } };
+                            var asked = /[?&]langs=([^&]+)/.exec(url);
+                            if (asked) {
+                              var only = {};
+                              Object.keys(catalogs.translations).forEach(function (id) { if (id.indexOf(asked[1] + '-') === 0) only[id] = catalogs.translations[id]; });
+                              catalogs.translations = only;
+                            }
                             return Promise.resolve({ ok: true, json: function () { return Promise.resolve(catalogs); } });
                           }
                           if (url.indexOf('/services/platform/languages') >= 0) {
@@ -270,7 +307,7 @@ class HarmoniaLocaleStoreIT {
                           return Promise.resolve({ ok: true, status: 200, text: function () { return Promise.resolve('[]'); } });
                         };
                         """.formatted(
-                        savedLanguage));
+                        savedLanguage, project == null ? "" : ", projectName: '" + project + "'"));
         for (String script : scripts) {
             evalResource(context, SHELL_JS + script);
         }

@@ -74,7 +74,7 @@ class FieldRefusalsTest {
         assertEquals("Вече съществува мерна единица с това 'САП код'", refusal.getMessage());
         assertEquals(CATALOG + ".checks.fieldDuplicate", refusal.getMessageKey());
         assertEquals("Sap", refusal.getField());
-        assertEquals("A UoM with this 'SAP Code' already exists",
+        assertEquals("UoM with this 'SAP Code' already exists",
                 FieldRefusals.duplicate(null, CATALOGS, CATALOG, "UoM", UOM_LABEL_KEY, "Sap", "SAP Code", SAP_LABEL_KEY)
                              .getMessage());
     }

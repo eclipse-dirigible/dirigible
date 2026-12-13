@@ -261,8 +261,8 @@ not as an apology.
 - **`whenTargetDeleted: restrict | nullify | cascade | keep` on a plain (non-composition) `manyToOne`/
   `oneToOne` = what deleting the record it points at does to the records pointing at it** (#7547).
   - `restrict` is the DEFAULT, also when the key is absent: the delete is refused with ONE 409 naming
-    every kind of referencing record with its count ("This Employee is referenced by 2 Expense Claim
-    records, 1 Advance record and cannot be deleted"), in the reader's language: the sentence is
+    every kind of referencing record with its count ("This Employee is referenced by these records and
+    cannot be deleted:", then one line per kind, "2 Expense Claim records", "1 Advance record", then the next step), in the reader's language: the sentence is
     `checks.deleteReferenced` / `checks.deleteReference_one` / `_other` of the deleted entity's model
     catalog, the entities are named by their `t.<TABLE>` labels (#8569, #8777).
   - `nullify` deletes the target and clears this relation. It is refused on a `required` relation.
@@ -646,7 +646,20 @@ a `required` text field is refused when it is blank after that trim - spaces alo
     aging: { buckets: [30, 60, 90] }
   ```
   Also for a netted total: revenue = `{ source: Invoice, date: date, amount: total }` + `{ source: CreditNote, date:
-  date, amount: "-total" }` with `dimensions: [source]`, `measures: ["sum(amount)"]`. Not with a ledger `kind:`.
+  date, amount: "-total" }` with `dimensions: [source]`, `measures: ["sum(amount)"]`. Not with `kind: ledger`; `kind: balance`
+  and `statement` take it for an opening-balance register - see below.
+  Under `kind: balance` or `statement` the members map `debit:`/`credit:` (numeric fields, `+`/`-` allowed) instead of
+  `amount:`, and every member maps `date:`; the report's own `date`/`debit`/`credit` are left out. A register keyed by
+  fiscal year uses `date: "startOfYear(year)"` (an integer field) so its rows open the books on 1 January. Pass the
+  account through as `columns: { account: account }`, then `dimensions: [account.code]`:
+  ```yaml
+  - name: TrialBalance
+    kind: balance
+    union:
+      - { source: JournalEntryItem, date: journalEntry.entryDate, debit: debit, credit: credit, columns: { account: account } }
+      - { source: OpeningBalance, date: "startOfYear(year)", debit: debit, credit: credit, columns: { account: account } }
+    dimensions: [account.code]
+  ```
   A member's `counterparty` may be one hop away (`counterparty: SalesInvoice.Customer` on an allocation row), and
   `columns: { currency: Currency }` passes further to-one columns through (mapped by every member or none, same
   target entity), read like `counterparty` - e.g. `dimensions: [counterparty.name, currency.code]`. An aging AS OF a

@@ -59,6 +59,20 @@ class JavaEntityToHbmMapperTest {
                     .contains("name=\"Name\" column=\"`NAME`\""));
     }
 
+    /** A declared scale of 0 reaches the mapping; an undeclared one stays the database's (#9329). */
+    @Test
+    void a_decimal_declared_with_scale_zero_keeps_its_scale() {
+        String xml = JavaEntityToHbmMapper.map("p::Units", Units.class)
+                                          .descriptor()
+                                          .serialize();
+
+        assertTrue(xml.contains("column=\"`WHOLE`\" type=\"big_decimal\" length=\"255\" nullable=\"true\" precision=\"5\" scale=\"0\""),
+                xml);
+        assertTrue(xml.contains("column=\"`MONEY`\" type=\"big_decimal\" length=\"255\" nullable=\"true\" precision=\"10\" scale=\"2\""),
+                xml);
+        assertFalse(xml.contains("column=\"`UNSET`\" type=\"big_decimal\" length=\"255\" nullable=\"true\" precision=\"10\" scale"), xml);
+    }
+
     @Test
     void an_entity_that_is_not_multilingual_has_no_language_table() {
         JavaEntityToHbmMapper.Result r = JavaEntityToHbmMapper.map("p::Basic", Basic.class);
@@ -266,5 +280,20 @@ class JavaEntityToHbmMapperTest {
 
         @Translatable
         public Integer Rank;
+    }
+
+    @Entity
+    static class Units {
+        @Id
+        public Long Id;
+
+        @Column(name = "WHOLE", precision = 5, scale = 0)
+        public java.math.BigDecimal Whole;
+
+        @Column(name = "MONEY", precision = 10, scale = 2)
+        public java.math.BigDecimal Money;
+
+        @Column(name = "UNSET", precision = 10)
+        public java.math.BigDecimal Unset;
     }
 }

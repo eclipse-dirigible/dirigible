@@ -161,7 +161,7 @@ public final class JavaEntityToHbmMapper {
             }
             boolean nullable = col == null || col.nullable();
             Integer precision = (col != null && col.precision() > 0) ? col.precision() : null;
-            Integer scale = (col != null && col.scale() > 0) ? col.scale() : null;
+            Integer scale = (col != null && col.scale() >= 0) ? col.scale() : null;
 
             boolean createdAt = field.isAnnotationPresent(CreatedAt.class);
             boolean updatedAt = field.isAnnotationPresent(UpdatedAt.class);

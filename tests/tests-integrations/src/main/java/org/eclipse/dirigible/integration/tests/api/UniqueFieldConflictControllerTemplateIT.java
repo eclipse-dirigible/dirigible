@@ -130,9 +130,9 @@ class UniqueFieldConflictControllerTemplateIT {
     void aUniqueFieldsCollisionIsAnsweredWithAConflictThatNamesTheField() throws Exception {
         Mapping mapping = mapping(context());
 
-        assertEquals("A PublicHoliday with this 'Day' already exists", mapping.answerFor(POSTGRES_DUPLICATE, UNIQUE_VIOLATION),
+        assertEquals("PublicHoliday with this 'Day' already exists", mapping.answerFor(POSTGRES_DUPLICATE, UNIQUE_VIOLATION),
                 "the PostgreSQL duplicate must map to the message naming the field");
-        assertEquals("A PublicHoliday with this 'Day' already exists", mapping.answerFor(H2_DUPLICATE, UNIQUE_VIOLATION),
+        assertEquals("PublicHoliday with this 'Day' already exists", mapping.answerFor(H2_DUPLICATE, UNIQUE_VIOLATION),
                 "and so must the H2 one, which names the index instead of the constraint");
     }
 
@@ -147,10 +147,10 @@ class UniqueFieldConflictControllerTemplateIT {
         context.put("properties", List.of(primaryKey(), uniqueDay(), unique("DayOfNotice", "PUBLIC_HOLIDAY_DAY_OF_NOTICE")));
         Mapping mapping = mapping(context);
 
-        assertEquals("A PublicHoliday with this 'Day' already exists",
+        assertEquals("PublicHoliday with this 'Day' already exists",
                 mapping.answerFor(POSTGRES_DUPLICATE + HIBERNATE_INSERT, POSTGRES_DUPLICATE, UNIQUE_VIOLATION),
                 "the statement's column list must not decide which field the collision is reported on");
-        assertEquals("A PublicHoliday with this 'DayOfNotice' already exists", mapping.answerFor(
+        assertEquals("PublicHoliday with this 'DayOfNotice' already exists", mapping.answerFor(
                 "ERROR: duplicate key value violates unique constraint \"VACATIONS_PUBLIC_HOLIDAY_PUBLIC_HOLIDAY_DAY_OF_NOTICE_key\""
                         + HIBERNATE_INSERT,
                 "ERROR: duplicate key value violates unique constraint \"VACATIONS_PUBLIC_HOLIDAY_PUBLIC_HOLIDAY_DAY_OF_NOTICE_key\"",
@@ -179,7 +179,7 @@ class UniqueFieldConflictControllerTemplateIT {
         Mapping mapping = mapping(context());
         String wordless = "constraint violation on VACATIONS_PUBLIC_HOLIDAY_PUBLIC_HOLIDAY_DAY_key";
 
-        assertEquals("A PublicHoliday with this 'Day' already exists", mapping.answerFor(wordless, UNIQUE_VIOLATION),
+        assertEquals("PublicHoliday with this 'Day' already exists", mapping.answerFor(wordless, UNIQUE_VIOLATION),
                 "SQLSTATE 23505 alone must be enough to recognise the duplicate");
         assertNull(mapping.answerFor(wordless, "23000"),
                 "and a violation that neither reports 23505 nor says so in words is not a duplicate");
@@ -211,7 +211,7 @@ class UniqueFieldConflictControllerTemplateIT {
         context.put("properties", List.of(primaryKey(), uniqueDay(), unique("DayOfNotice", "PUBLIC_HOLIDAY_DAY_OF_NOTICE")));
         Mapping mapping = mapping(context);
 
-        assertEquals("A PublicHoliday with this 'DayOfNotice' already exists",
+        assertEquals("PublicHoliday with this 'DayOfNotice' already exists",
                 mapping.answerFor(
                         "duplicate key value violates unique constraint \"VACATIONS_PUBLIC_HOLIDAY_PUBLIC_HOLIDAY_DAY_OF_NOTICE_key\"",
                         UNIQUE_VIOLATION),

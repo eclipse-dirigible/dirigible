@@ -75,9 +75,9 @@ class JavaRepositoryDuplicateKeyTest {
 
     private static final String COMPOSITE_MESSAGE = "This day is already a holiday of the company";
 
-    private static final String DAY_MESSAGE = "A PublicHoliday with this 'Day' already exists";
+    private static final String DAY_MESSAGE = "PublicHoliday with this 'Day' already exists";
 
-    private static final String DAY_OF_NOTICE_MESSAGE = "A PublicHoliday with this 'DayOfNotice' already exists";
+    private static final String DAY_OF_NOTICE_MESSAGE = "PublicHoliday with this 'DayOfNotice' already exists";
 
     private JavaEntityStore store;
 

@@ -490,8 +490,8 @@ class IntentTargetDeleteRulesIT extends IntegrationTest {
         int travel = create(categories, "{\"Name\":\"Travel\"}");
         int claim = create(claims, "{\"Employee\":" + ada + ",\"Category\":" + travel + ",\"Amount\":12.5}");
 
-        assertRefused(employees + "/" + ada, "This Employee is referenced by 1 Expense Claim record and cannot be deleted");
-        assertRefused(categories + "/" + travel, "This Expense Category is referenced by 1 Expense Claim record and cannot be deleted");
+        assertRefused(employees + "/" + ada, referencedText("Employee", "1 Expense Claim record"));
+        assertRefused(categories + "/" + travel, referencedText("Expense Category", "1 Expense Claim record"));
 
         // With the claim gone, nothing restricts either delete any more.
         assertDeleted(claims + "/" + claim);
@@ -509,8 +509,11 @@ class IntentTargetDeleteRulesIT extends IntegrationTest {
                                      .getAsJsonObject()
                                      .getAsJsonObject("staff-model");
         JsonObject checks = owner.getAsJsonObject("checks");
-        assertEquals("This {entity} is referenced by {references} and cannot be deleted", checks.get("deleteReferenced")
-                                                                                                .getAsString());
+        assertEquals(
+                "This {entity} is referenced by these records and cannot be deleted:\n{references}\n"
+                        + "Remove or change the links in these records, then try deleting again.",
+                checks.get("deleteReferenced")
+                      .getAsString());
         // #8777: the way one kind is written has its plural forms, as i18next names them.
         assertEquals("{count} {label} record", checks.get("deleteReference_one")
                                                      .getAsString());
@@ -542,8 +545,8 @@ class IntentTargetDeleteRulesIT extends IntegrationTest {
         String ivyUrl = employees + "/" + ivy;
 
         Map<String, Object> english = refusalOf(ivyUrl, null);
-        assertRefusalLists(english, "This Employee is referenced by ", " and cannot be deleted", "1 Expense Claim record",
-                "2 Advance records");
+        assertRefusalLists(english, "This Employee is referenced by these records and cannot be deleted:\n",
+                "\nRemove or change the links in these records, then try deleting again.", "1 Expense Claim record", "2 Advance records");
         assertEquals(OWNER + ":staff-model.checks.deleteReferenced", english.get("messageKey"), english.toString());
         assertEquals("Employee", ((Map<?, ?>) english.get("messageParams")).get("entity"), english.toString());
 
@@ -566,7 +569,7 @@ class IntentTargetDeleteRulesIT extends IntegrationTest {
         String message = String.valueOf(body.get("message"));
         assertTrue(message.startsWith(prefix) && message.endsWith(suffix), "unexpected refusal: " + body);
         List<String> listed = List.of(message.substring(prefix.length(), message.length() - suffix.length())
-                                             .split(", "));
+                                             .split("\n"));
         assertEquals(references.length, listed.size(), "every referencing entity must be listed once: " + body);
         for (String reference : references) {
             assertTrue(listed.contains(reference), "the refusal must list [" + reference + "]: " + body);
@@ -626,7 +629,7 @@ class IntentTargetDeleteRulesIT extends IntegrationTest {
         int dee = create(employees, "{\"Name\":\"Dee\"}");
         int claim = create(claims, "{\"Employee\":" + dee + ",\"Reviewer\":" + dee + ",\"Amount\":3}");
 
-        assertRefused(employees + "/" + dee, "This Employee is referenced by 1 Expense Claim record and cannot be deleted");
+        assertRefused(employees + "/" + dee, referencedText("Employee", "1 Expense Claim record"));
         restAssuredExecutor.execute(() -> given().when()
                                                  .get(claims + "/" + claim)
                                                  .then()
@@ -672,6 +675,12 @@ class IntentTargetDeleteRulesIT extends IntegrationTest {
                                                  .statusCode(200));
     }
 
+    /** The refusal of a referenced record: the sentence, the references one per line, the next step. */
+    private static String referencedText(String entity, String... references) {
+        return "This " + entity + " is referenced by these records and cannot be deleted:\n" + String.join("\n", references)
+                + "\nRemove or change the links in these records, then try deleting again.";
+    }
+
     private void assertRefused(String record, String message) {
         restAssuredExecutor.execute(() -> {
             String body = given().when()
@@ -680,7 +689,10 @@ class IntentTargetDeleteRulesIT extends IntegrationTest {
                                  .statusCode(409)
                                  .extract()
                                  .asString();
-            assertTrue(body.contains(message), "the 409 must say why the delete is refused; got: " + body);
+            assertTrue(io.restassured.path.json.JsonPath.from(body)
+                                                        .getString("message")
+                                                        .contains(message),
+                    "the 409 must say why the delete is refused; got: " + body);
         });
         assertFound(record);
     }

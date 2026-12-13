@@ -3287,12 +3287,11 @@ class IntentEmissionCoverageIT extends IntegrationTest {
      */
     private void assertUniqueIgnoringCaseRuntime() {
         String logins = "/login/LoginController";
-        String usernameTaken = "A Login with this 'Username' already exists";
+        String usernameTaken = "Login with this 'Username' already exists";
         int first = createRecord(logins, "{\"Username\":\"qalt1\",\"Email\":\"qalt1@example.com\"}");
 
         assertConflict(logins, null, "{\"Username\":\"QALT1\",\"Email\":\"qalt2@example.com\"}", usernameTaken);
-        assertConflict(logins, null, "{\"Username\":\"qalt2\",\"Email\":\"QALT1@EXAMPLE.COM\"}",
-                "A Login with this 'Email' already exists");
+        assertConflict(logins, null, "{\"Username\":\"qalt2\",\"Email\":\"QALT1@EXAMPLE.COM\"}", "Login with this 'Email' already exists");
         assertConflict(logins, null, "{\"Username\":\"qalt1\",\"Email\":\"qalt2@example.com\"}", usernameTaken);
 
         int second = createRecord(logins, "{\"Username\":\"QAlt2\",\"Email\":\"qalt2@example.com\"}");
@@ -3323,7 +3322,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         int real = createRecord(registrants, "{\"VatNumber\":\" BG123456789 \"}");
         assertEquals("BG123456789", readRecord(registrants, real).get("VatNumber"));
         // The installation's default language reads the field by its label (#9162), as a person does.
-        assertConflict(registrants, null, "{\"VatNumber\":\"BG123456789\"}", "A Registrant with this 'Vat Number' already exists");
+        assertConflict(registrants, null, "{\"VatNumber\":\"BG123456789\"}", "Registrant with this 'Vat Number' already exists");
         restAssuredExecutor.execute(() -> given().contentType("application/json")
                                                  .body("{\"VatNumber\":\"not a vat\"}")
                                                  .when()

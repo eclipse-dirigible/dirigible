@@ -126,7 +126,8 @@ final class ModelTranslations {
      * (dirigible #8777): a language that has more forms adds its own ({@code _few}, {@code _many}).
      */
     static final List<Map.Entry<String, String>> DELETE_REFUSAL_MESSAGES = List.of( //
-            Map.entry("deleteReferenced", "This {entity} is referenced by {references} and cannot be deleted"), //
+            Map.entry("deleteReferenced",
+                    "This {entity} is referenced by these records and cannot be deleted:\n{references}\nRemove or change the links in these records, then try deleting again."), //
             Map.entry("deleteReference_one", "{count} {label} record"), //
             Map.entry("deleteReference_other", "{count} {label} records"), //
             Map.entry("deleteReferencedByOthers", "This {entity} is referenced by other records and cannot be deleted"), //
@@ -145,7 +146,7 @@ final class ModelTranslations {
             Map.entry("fieldRequired", "The '{label}' property is required"), //
             Map.entry("fieldTooLong", "The '{label}' exceeds the maximum length of {length}"), //
             Map.entry("fieldPattern", "The value of '{label}' does not match the required pattern '{pattern}'"), //
-            Map.entry("fieldDuplicate", "A {entity} with this '{label}' already exists"), //
+            Map.entry("fieldDuplicate", "{entity} with this '{label}' already exists"), //
             Map.entry("fieldReferenceMissing", "{label} {id} does not exist"));
 
     /**

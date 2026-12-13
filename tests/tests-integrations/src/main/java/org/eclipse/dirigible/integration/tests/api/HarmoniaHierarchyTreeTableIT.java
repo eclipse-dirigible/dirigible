@@ -122,7 +122,9 @@ class HarmoniaHierarchyTreeTableIT extends IntegrationTest {
             assertEquals(10, rows(context).split(",").length, "the table is paged again");
             eval(context, "page.viewChoice = 'tree'; page.searchTerm = 'Dee';");
             assertEquals("4:0", rows(context));
+            assertEquals("false", eval(context, "String(page.viewChoiceVisible)"), "a search hides the Tree / Table choice");
             eval(context, "page.searchTerm = '';");
+            assertEquals("true", eval(context, "String(page.viewChoiceVisible)"), "clearing the search brings it back");
 
             // A parent cycle in the data renders every record once instead of looping or vanishing.
             set(context, "[e(1, 'Ada', 2), e(2, 'Bob', 1), e(3, 'Cy', null)]");
@@ -237,6 +239,8 @@ class HarmoniaHierarchyTreeTableIT extends IntegrationTest {
         assertTrue(view.contains("x-for=\"{ row, depth, hasChildren } in visibleRows\""), "one table body for both modes");
         assertTrue(view.contains("x-h-button-group x-model=\"viewChoice\"") && view.contains("x-h-button-group-radio=\"'tree'\"")
                 && view.contains("x-h-button-group-radio=\"'table'\""), "the Tree / Table toggle");
+        assertTrue(view.contains("x-model=\"viewChoice\"") && view.contains("x-show=\"viewChoiceVisible\""),
+                "the toggle hides while a search narrows");
         assertTrue(view.contains("data-lucide=\"users\""), "the node icon is the entity's icon, not a generic file");
         // The chevron is the row's own control: the row ignores it rather than the chevron stopping the
         // click, which kept an open menu from closing (#8259).
