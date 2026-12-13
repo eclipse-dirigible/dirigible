@@ -271,6 +271,9 @@ document.addEventListener('alpine:init', () => {
     deleteOpen: false,
     deleteBusy: false,
     deleteError: '',
+    // True once the server has refused this delete (a 400/409 with its reason): asking again fails
+    // the same way until the person changes the records it names, so Delete stays disabled (#9318).
+    deleteRefused: false,
 #if($hasPrint == "true")
 
     // Print (document master rendered through this shared form): renders the tenant's active .print
@@ -1528,6 +1531,7 @@ document.addEventListener('alpine:init', () => {
 
     askDelete() {
       this.deleteError = '';
+      this.deleteRefused = false;
       this.deleteOpen = true;
     },
 
@@ -1542,6 +1546,7 @@ document.addEventListener('alpine:init', () => {
         if (this.isDialog) { this.emitClose(); return; }
         this.navigateBack('/${name}');
       } catch (e) {
+        this.deleteRefused = !!App.services.apiErrors.refusalText(e);
         this.deleteError = App.services.apiErrors.refusalMessageFor(e, T('$projectName:${tprefix}.messages.error.deleteRecord', 'Could not delete the record.'));
       } finally {
         this.deleteBusy = false;

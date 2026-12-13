@@ -91,6 +91,9 @@ document.addEventListener('alpine:init', () => {
     deleteTarget: null,
     deleteBusy: false,
     deleteError: '',
+    // True once the server has refused this delete (a 400/409 with its reason): asking again fails
+    // the same way until the person changes the records it names, so Delete stays disabled (#9318).
+    deleteRefused: false,
 
 #if($ownerProperty)
     // All / Mine (intent `owner: true`, #8499): Mine asks the controller for the caller's own rows, so
@@ -1373,6 +1376,7 @@ document.addEventListener('alpine:init', () => {
     askDelete(row) {
       this.deleteTarget = row;
       this.deleteError = '';
+      this.deleteRefused = false;
       this.deleteOpen = true;
     },
 
@@ -1390,6 +1394,7 @@ document.addEventListener('alpine:init', () => {
         this.deleteTarget = null;
         await this.load();
       } catch (e) {
+        this.deleteRefused = !!App.services.apiErrors.refusalText(e);
         this.deleteError = App.services.apiErrors.refusalMessageFor(e, T('$projectName:${tprefix}.messages.error.deleteRecord', 'Could not delete the record.'));
       } finally {
         this.deleteBusy = false;

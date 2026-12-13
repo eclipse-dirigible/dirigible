@@ -75,7 +75,7 @@ public final class FieldRefusals {
     /**
      * The default-language sentence refusing a repeated unique value: {@code {entity}} is the entity's.
      */
-    public static final String DUPLICATE_TEXT = "A {entity} with this '{label}' already exists";
+    public static final String DUPLICATE_TEXT = "{entity} with this '{label}' already exists";
 
     /**
      * The key, under a catalog's {@code checks}, of the sentence refusing to leave a {@code single: {

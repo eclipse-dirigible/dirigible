@@ -261,8 +261,8 @@ not as an apology.
 - **`whenTargetDeleted: restrict | nullify | cascade | keep` on a plain (non-composition) `manyToOne`/
   `oneToOne` = what deleting the record it points at does to the records pointing at it** (#7547).
   - `restrict` is the DEFAULT, also when the key is absent: the delete is refused with ONE 409 naming
-    every kind of referencing record with its count ("This Employee is referenced by 2 Expense Claim
-    records, 1 Advance record and cannot be deleted"), in the reader's language: the sentence is
+    every kind of referencing record with its count ("This Employee is referenced by these records and
+    cannot be deleted:", then one line per kind, "2 Expense Claim records", "1 Advance record", then the next step), in the reader's language: the sentence is
     `checks.deleteReferenced` / `checks.deleteReference_one` / `_other` of the deleted entity's model
     catalog, the entities are named by their `t.<TABLE>` labels (#8569, #8777).
   - `nullify` deletes the target and clears this relation. It is refused on a `required` relation.
