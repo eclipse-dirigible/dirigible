@@ -240,7 +240,7 @@ public final class ScheduleCursor implements AutoCloseable {
                                .build();
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.executeUpdate();
-            LOGGER.info("Created the schedule cursor table using sql [{}]", sql);
+            LOGGER.info("Created the schedule cursor table [{}]", TABLE_NAME);
         } catch (SQLException ex) {
             // Another instance's first tick may have created the table in the meantime; tolerate it.
             if (SqlFactory.getNative(connection)
