@@ -18,14 +18,11 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.util.List;
 import java.util.Map;
 
 import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.bpm.flowable.dto.TaskActionData;
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.BpmService;
-import org.eclipse.dirigible.components.engine.bpm.flowable.service.PrincipalType;
-import org.flowable.task.api.Task;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -45,10 +42,7 @@ class BpmInboxEndpointRecordGoneTest {
 
     @BeforeEach
     void theCallerMayActOnTheTask() {
-        Task task = mock(Task.class);
-        when(task.getId()).thenReturn(TASK_ID);
-        when(bpmService.findTasks(PrincipalType.CANDIDATE_GROUPS)).thenReturn(List.of(task));
-        when(bpmService.findTasks(PrincipalType.ASSIGNEE)).thenReturn(List.of());
+        when(bpmService.isTaskAddressedToCaller(TASK_ID)).thenReturn(true);
     }
 
     @Test

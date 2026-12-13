@@ -173,6 +173,18 @@ public interface TaskService {
     List<Task> findTasks(PrincipalType type);
 
     /**
+     * Whether one task is among {@link #findTasks(PrincipalType)} for {@code CANDIDATE_GROUPS} or for
+     * {@code ASSIGNEE} - asked of the engine for that task alone (issue #9241): two count statements
+     * restricted by the task id, whatever the number of open tasks addressed to the caller. A task
+     * action used to list all of them to look one id up.
+     *
+     * @param taskId the task acted on
+     * @return true when the task is offered to the caller (a role or the user as candidate, unclaimed)
+     *         or assigned to the caller's effective identity
+     */
+    boolean isTaskAddressedToCaller(String taskId);
+
+    /**
      * The same tasks as {@link #findTasks(String, PrincipalType)}, with every task's process variables
      * already loaded - see {@link #findTasksWithProcessVariables(PrincipalType)}.
      *
