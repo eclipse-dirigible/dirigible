@@ -648,7 +648,37 @@ class GlueGeneratorTest {
                 "ExportField.named(\"Tax\\\"Base\").width(12).alignRight().pad('\\'').scale(2).decimalSeparator(\",\")");
         assertThat(bound.get("valueExpression")).isEqualTo("row.get(\"Sum Tax Base\")");
         assertThat(bound).doesNotContainKey("withheldCondition");
-        assertThat(context).containsEntry("hasWithheld", Boolean.FALSE);
+        assertThat(context).containsEntry("hasWithheld", Boolean.FALSE)
+                           .containsEntry("hasLanguages", Boolean.FALSE)
+                           .containsEntry("translates", Boolean.FALSE);
+    }
+
+    /**
+     * An export reading a translated value is bound to read in its run's language - one of its file's
+     * languages, as a Java list - or, declaring none, without a language (#9159).
+     */
+    @Test
+    void anExportReadingATranslatedValueIsBoundToReadInItsRunsLanguage() throws IOException {
+        Map<String, Object> export = new LinkedHashMap<>();
+        export.put("name", "Suppliers");
+        export.put("className", "Suppliers");
+        export.put("format", "delimited");
+        export.put("ledger", "ExportRun");
+        export.put("ledgerPerspective", "ExportRun");
+        export.put("sourceKind", "entity");
+        export.put("entity", "Supplier");
+        export.put("perspective", "Supplier");
+        export.put("fileNameReading", Map.of("kind", "string", "text", "suppliers.csv"));
+        export.put("translates", Boolean.TRUE);
+
+        assertThat(boundArrival("exports", export)).containsEntry("translates", Boolean.TRUE)
+                                                   .containsEntry("hasLanguages", Boolean.FALSE)
+                                                   .containsEntry("readLanguage", "null");
+
+        export.put("languages", List.of("bg", "en"));
+        assertThat(boundArrival("exports", export)).containsEntry("hasLanguages", Boolean.TRUE)
+                                                   .containsEntry("languagesJava", "\"bg\", \"en\"")
+                                                   .containsEntry("readLanguage", "paramLanguage");
     }
 
     /**

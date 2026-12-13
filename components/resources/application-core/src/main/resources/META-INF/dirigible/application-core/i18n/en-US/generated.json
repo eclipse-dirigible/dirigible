@@ -265,6 +265,7 @@
       "importHookFailed": "A step after the import failed - the imported records stay saved.",
       "exportParameterRequired": "The parameter [{parameter}] is required.",
       "exportParameterInvalid": "The value [{value}] of the parameter [{parameter}] cannot be read.",
+      "exportLanguageNotOffered": "The file is not written in [{language}] - choose one of {languages}.",
       "importNoHeader": "The file has no header line.",
       "importNoColumn": "The file has no column [{column}] - its columns are {columns}.",
       "importRecordTooShort": "Record {record} has {found} columns, so it has no column {position}.",

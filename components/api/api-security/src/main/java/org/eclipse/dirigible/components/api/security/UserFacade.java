@@ -455,6 +455,17 @@ public class UserFacade {
         return ThreadLanguage.bind(language);
     }
 
+    /**
+     * Binds no language for the scope of a try-with-resources block - not even the request's - and
+     * restores what was bound before it when the block ends (#9159) - see
+     * {@link ThreadLanguage#bindNone()}.
+     *
+     * @return the scope, whose {@code close} restores the previous language
+     */
+    public static ThreadLanguage.Scope bindNoLanguage() {
+        return ThreadLanguage.bindNone();
+    }
+
     public static Collection<String> getUserRoles() {
         Authentication authentication = SecurityContextHolder.getContext()
                                                              .getAuthentication();

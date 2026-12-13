@@ -21,10 +21,18 @@ import java.util.Optional;
  * by generated code ({@code User.setLanguage}), and the handler of an event, which is bound - with
  * its {@link OriginatingUser} - to the language of the write that raised the event (#8776). It is
  * attribution for message and data resolution only and grants nothing.
+ *
+ * <p>
+ * A thread may also be bound to NO language ({@link #bindNone()}): its reads take the base values
+ * even inside a request whose {@code Accept-Language} names one - what an export file holds must
+ * not depend on who runs it (#9159).
  */
 public final class ThreadLanguage {
 
     private static final ThreadLocal<String> CURRENT = new ThreadLocal<>();
+
+    /** What {@link #CURRENT} holds while no language is bound on purpose - never a language tag. */
+    private static final String NONE = "";
 
     private ThreadLanguage() {}
 
@@ -34,7 +42,18 @@ public final class ThreadLanguage {
      * @return the language, or empty when none is bound
      */
     public static Optional<String> get() {
-        return Optional.ofNullable(CURRENT.get());
+        String language = CURRENT.get();
+        return language == null || language.isEmpty() ? Optional.empty() : Optional.of(language);
+    }
+
+    /**
+     * Whether the current thread is bound to no language on purpose ({@link #bindNone()}) - then the
+     * request's language does not apply either.
+     *
+     * @return whether no language is bound on purpose
+     */
+    public static boolean isBoundToNone() {
+        return NONE.equals(CURRENT.get());
     }
 
     /**
@@ -71,7 +90,23 @@ public final class ThreadLanguage {
         return scope;
     }
 
-    /** A language bound by {@link #bind(String)}; closing it restores the language bound before. */
+    /**
+     * Binds no language for the scope of a try-with-resources block - not even the request's: the
+     * multilingual overlay reads the base values - and, when the block ends, restores what was bound
+     * before it.
+     *
+     * @return the scope, whose {@code close} restores the previous language
+     */
+    public static Scope bindNone() {
+        Scope scope = new Scope(CURRENT.get());
+        CURRENT.set(NONE);
+        return scope;
+    }
+
+    /**
+     * A language bound by {@link #bind(String)} or {@link #bindNone()}; closing it restores what was
+     * bound before.
+     */
     public static final class Scope implements AutoCloseable {
 
         private final String previous;
@@ -83,7 +118,11 @@ public final class ThreadLanguage {
         /** Restores the language bound before the scope. */
         @Override
         public void close() {
-            set(previous);
+            if (previous == null) {
+                CURRENT.remove();
+            } else {
+                CURRENT.set(previous);
+            }
         }
     }
 }

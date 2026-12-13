@@ -279,6 +279,37 @@ class GlueExportsTest {
         }
     }
 
+    /**
+     * An export reading a translated value is read in its run's language - its file's languages when it
+     * declares them, none otherwise - and never in the caller's (#9159).
+     */
+    @Test
+    void anExportReadingATranslatedValueCarriesItsLanguagesAndIsReadUnderThem() {
+        String multilingual = INTENT.replace("name: vat\n", "name: vat\nlanguages: [en, bg]\n")
+                                    .replace("  - name: Supplier\n    fields:", "  - name: Supplier\n    multilingual: true\n    fields:");
+        Map<String, Object> declared = GlueIntentGenerator.buildExportsForTest(
+                IntentParser.parse(multilingual.replace("    ledger: ExportRun\n    fileName: \"VAT-{fromDate}.txt\"",
+                        "    ledger: ExportRun\n    languages: [bg, en]\n    fileName: \"VAT-{fromDate}.txt\"")))
+                                                          .get(0);
+        assertEquals(List.of("bg", "en"), declared.get("languages"));
+        assertEquals(Boolean.TRUE, declared.get("translates"));
+
+        Map<String, Object> undeclared = GlueIntentGenerator.buildExportsForTest(IntentParser.parse(multilingual))
+                                                            .get(0);
+        assertFalse(undeclared.containsKey("languages"));
+        assertEquals(Boolean.TRUE, undeclared.get("translates"), "read without a language - the base values - not in the caller's");
+    }
+
+    /** An export reading nothing translated has the glue it always had (#9159). */
+    @Test
+    void anExportReadingNothingTranslatedCarriesNoLanguageKeys() {
+        Map<String, Object> export = GlueIntentGenerator.buildExportsForTest(IntentParser.parse(INTENT))
+                                                        .get(0);
+
+        assertFalse(export.containsKey("languages"));
+        assertFalse(export.containsKey("translates"));
+    }
+
     @Test
     void anOptedOutExportIsNotGenerated() {
         IntentModel model = IntentParser.parse(INTENT);

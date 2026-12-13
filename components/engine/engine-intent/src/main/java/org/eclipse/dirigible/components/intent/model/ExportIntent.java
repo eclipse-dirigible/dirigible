@@ -86,6 +86,13 @@ public class ExportIntent {
     /** The signed-submission step - reserved: declaring it is refused until the step ships. */
     private Object submit;
 
+    /**
+     * The languages the file may be written in (#9159), each one of the intent's top-level
+     * {@code languages:}: a run picks one - the first when it names none - and its rows are read
+     * translated into it. Empty: every run reads the base values, whoever runs it.
+     */
+    private List<String> languages = new ArrayList<>();
+
     public String getName() {
         return name;
     }
@@ -204,5 +211,13 @@ public class ExportIntent {
 
     public void setSubmit(Object submit) {
         this.submit = submit;
+    }
+
+    public List<String> getLanguages() {
+        return languages;
+    }
+
+    public void setLanguages(List<String> languages) {
+        this.languages = languages == null ? new ArrayList<>() : languages;
     }
 }

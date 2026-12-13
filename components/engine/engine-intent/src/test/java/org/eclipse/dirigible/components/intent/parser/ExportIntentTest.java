@@ -226,6 +226,51 @@ class ExportIntentTest {
                 "normalises its text, but it writes a number");
     }
 
+    @Test
+    void anExportReadingATranslatedValueMayDeclareTheLanguagesItsFileIsWrittenIn() {
+        IntentModel model = IntentParser.parse(multilingual("    ledger: ExportRun\n    fileName: \"VAT-{fromDate}.txt\"",
+                "    ledger: ExportRun\n    languages: [bg, en]\n    fileName: \"VAT-{fromDate}-{language}.txt\""));
+
+        assertEquals(java.util.List.of("bg", "en"), model.getExports()
+                                                         .get(0)
+                                                         .getLanguages());
+    }
+
+    @Test
+    void anExportLanguageMustBeOneOfTheIntentsOnceAndNotShadowAParameter() {
+        String ledger = "    ledger: ExportRun\n    fileName: \"VAT-{fromDate}.txt\"";
+        assertRefused(multilingual(ledger, "    ledger: ExportRun\n    languages: [bg, de]\n    fileName: \"VAT-{fromDate}.txt\""),
+                "language [de] is not one of the intent's languages [en, bg]");
+        assertRefused(multilingual(ledger, "    ledger: ExportRun\n    languages: [bg, bg]\n    fileName: \"VAT-{fromDate}.txt\""),
+                "declares language [bg] twice");
+        assertRefused(
+                multilingual(ledger, "    ledger: ExportRun\n    languages: [bg]\n    fileName: \"VAT-{fromDate}.txt\"").replace(
+                        "{ name: supplier }", "{ name: language, field: supplier }"),
+                "declares parameter [language], which names the run's language");
+    }
+
+    @Test
+    void languagesOnAnExportThatReadsNothingTranslatedAreRefused() {
+        assertRefused(
+                multilingual("    quoting: all\n    ledger: ExportRun", "    quoting: all\n    ledger: ExportRun\n    languages: [bg]"),
+                "export [Notes] declares languages:, but nothing it writes is translated");
+    }
+
+    @Test
+    void theLanguageTokenNeedsDeclaredLanguages() {
+        assertRefused(replace("VAT-{fromDate}.txt", "VAT-{language}.txt"), "token {language} is not a declared parameter of the export");
+    }
+
+    /**
+     * The fixture with a multilingual supplier, in an intent offering English and Bulgarian (#9159).
+     */
+    private static String multilingual(String target, String replacement) {
+        String yaml = replace(target, replacement);
+        assertTrue(yaml.contains("  - name: Supplier\n    fields:"), "the fixture must declare the supplier");
+        return yaml.replace("name: vat\n", "name: vat\nlanguages: [en, bg]\n")
+                   .replace("  - name: Supplier\n    fields:", "  - name: Supplier\n    multilingual: true\n    fields:");
+    }
+
     private static String replace(String target, String replacement) {
         assertTrue(VALID.contains(target), "the fixture must contain [" + target + "]");
         return VALID.replace(target, replacement);

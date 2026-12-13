@@ -127,7 +127,26 @@ public final class User {
     }
 
     /**
-     * A language bound by {@link #bindLanguage(String)}; closing it restores the language bound before.
+     * Binds no language for the scope of a try-with-resources block - not even the request's
+     * {@code Accept-Language}: a multilingual read inside it returns the base values - and restores
+     * what was bound before it when the block ends. It is what a file for another system reads its rows
+     * under, whose content must not depend on who produces it (#9159).
+     *
+     * <pre>{@code
+     * try (User.LanguageBinding binding = User.bindNoLanguage()) {
+     *     // read the base values
+     * }
+     * }</pre>
+     *
+     * @return the binding; closing it restores the previous language
+     */
+    public static LanguageBinding bindNoLanguage() {
+        return UserFacade.bindNoLanguage()::close;
+    }
+
+    /**
+     * A language bound by {@link #bindLanguage(String)} or {@link #bindNoLanguage()}; closing it
+     * restores the language bound before.
      */
     @FunctionalInterface
     public interface LanguageBinding extends AutoCloseable {

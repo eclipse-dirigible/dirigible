@@ -55,4 +55,31 @@ class ThreadLanguageTest {
 
         assertThat(ThreadLanguage.get()).contains("bg");
     }
+
+    @Test
+    void a_block_bound_to_no_language_has_none_and_restores_the_one_before_it() {
+        ThreadLanguage.set("bg");
+
+        try (ThreadLanguage.Scope scope = ThreadLanguage.bindNone()) {
+            assertThat(ThreadLanguage.get()).isEmpty();
+            assertThat(ThreadLanguage.isBoundToNone()).isTrue();
+        }
+
+        assertThat(ThreadLanguage.get()).contains("bg");
+        assertThat(ThreadLanguage.isBoundToNone()).isFalse();
+    }
+
+    @Test
+    void a_language_bound_inside_no_language_gives_way_to_no_language_again() {
+        try (ThreadLanguage.Scope none = ThreadLanguage.bindNone()) {
+            try (ThreadLanguage.Scope scope = ThreadLanguage.bind("de")) {
+                assertThat(ThreadLanguage.get()).contains("de");
+                assertThat(ThreadLanguage.isBoundToNone()).isFalse();
+            }
+            assertThat(ThreadLanguage.isBoundToNone()).isTrue();
+        }
+
+        assertThat(ThreadLanguage.isBoundToNone()).isFalse();
+        assertThat(ThreadLanguage.get()).isEmpty();
+    }
 }
