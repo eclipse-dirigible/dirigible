@@ -70,54 +70,67 @@ public class ${className}Job implements JobHandler {
     /** The most rows one tick selects (the schedule's `batch:`, issue #9327). */
     private static final int BATCH = ${batchSize};
 
-    /** Per tenant, the key the next tick continues after: present only while a pass has rows left. */
-    private final java.util.Map<String, Object> cursors = new java.util.concurrent.ConcurrentHashMap<>();
-
-    /** The tenants whose tick is running, so the cron tick and its continuation never overlap. */
+    /**
+     * The tenants whose tick is running on this instance, so the cron tick and its continuation never
+     * wait for each other's lock here.
+     */
     private final java.util.Set<String> ticking = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     @Override
     public void run() {
         // The cron starts a new pass from the first key; the continuation job carries it on.
-        cursors.remove(String.valueOf(org.eclipse.dirigible.sdk.core.Tenant.getId()));
-        guardedTick(null);
+        guardedTick(true);
     }
 
     /** Runs the next batch of a pass the previous tick left unfinished, if there is one. */
     void resume() {
-        Object after = cursors.get(String.valueOf(org.eclipse.dirigible.sdk.core.Tenant.getId()));
-        if (after != null) {
-            guardedTick(after);
-        }
+        guardedTick(false);
     }
 
-    private void guardedTick(Object after) {
+    private void guardedTick(boolean fresh) {
         String tenant = String.valueOf(org.eclipse.dirigible.sdk.core.Tenant.getId());
         if (!ticking.add(tenant)) {
             return;
         }
         try {
-            tick(tenant, after);
+            tick(fresh);
         } finally {
             ticking.remove(tenant);
         }
     }
 
-    private void tick(String tenant, Object after) {
-        // A bounded, key-ordered page of the selection: the rows a pass has already handled stay selected
-        // (an overdue invoice is still overdue), so the continuation resumes AFTER the last key instead of
-        // re-selecting the same first batch.
-        Criteria criteria = ${criteriaExpression}.orderByAsc("${attachKeyProperty}");
-        if (after != null) {
-            criteria.gt("${attachKeyProperty}", after);
+    private void tick(boolean fresh) {
+        // Where the pass stands is kept in the tenant's database (issue #9344), so a restart resumes it
+        // and every instance continues the same pass. The cursor stays locked until this batch is
+        // handled: a tick on another instance waits for it and then continues after the key stored here.
+        try (org.eclipse.dirigible.components.data.store.java.repository.ScheduleCursor cursor =
+                org.eclipse.dirigible.components.data.store.java.repository.ScheduleCursor.lock(
+                        "gen.events.${javaGenFolderName}.${className}Job", ${entity}Entity.class, "${attachKeyProperty}")) {
+            Object after = fresh ? null : cursor.after();
+            if (!fresh && after == null) {
+                return;
+            }
+            // A bounded, key-ordered page of the selection: the rows a pass has already handled stay
+            // selected (an overdue invoice is still overdue), so the continuation resumes AFTER the last
+            // key instead of re-selecting the same first batch.
+            Criteria criteria = ${criteriaExpression}.orderByAsc("${attachKeyProperty}");
+            if (after != null) {
+                criteria.gt("${attachKeyProperty}", after);
+            }
+            List<${entity}Entity> rows = new ${entity}Repository().findAll(criteria, BATCH, 0);
+            if (rows.size() == BATCH) {
+                LOG.info("Schedule ${name}: batch of [{}] ${entity} row(s) selected, the rest follows in the next tick", BATCH);
+            }
+            handle(rows);
+            if (rows.size() < BATCH) {
+                cursor.clear();
+            } else {
+                cursor.advance(rows.get(rows.size() - 1).${attachKeyProperty});
+            }
         }
-        List<${entity}Entity> rows = new ${entity}Repository().findAll(criteria, BATCH, 0);
-        if (rows.size() < BATCH) {
-            cursors.remove(tenant);
-        } else {
-            cursors.put(tenant, rows.get(rows.size() - 1).${attachKeyProperty});
-            LOG.info("Schedule ${name}: batch of [{}] ${entity} row(s) selected, the rest follows in the next tick", BATCH);
-        }
+    }
+
+    private void handle(List<${entity}Entity> rows) {
 #else
     @Override
     public void run() {
