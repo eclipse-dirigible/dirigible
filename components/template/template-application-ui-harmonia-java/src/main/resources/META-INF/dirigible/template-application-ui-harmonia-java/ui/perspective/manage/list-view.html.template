@@ -185,7 +185,7 @@
          for a `hierarchy:` list (#7613), the Tree / Table modes of this page; Tree shows once the
          records form a hierarchy (and a group of Tree / Table alone only then). viewChoice routes the
          pick (list-page.js). -->
-    <div x-h-button-group x-model="viewChoice" :aria-label="T('$projectName:${tprefix}.defaults.listView', 'View')"#if(!$calendarView && !$slotsView) x-show="hasHierarchy" x-cloak#end>
+    <div x-h-button-group x-model="viewChoice" :aria-label="T('$projectName:${tprefix}.defaults.listView', 'View')"#if(!$calendarView && !$slotsView) x-show="viewChoiceVisible" x-cloak#end>
 #if($calendarView)
       <button type="button" x-h-button data-variant="outline" data-size="icon" x-h-button-group-radio="'calendar'"
               :aria-label="T('$projectName:${tprefix}.defaults.calendar', 'Calendar')" :title="T('$projectName:${tprefix}.defaults.calendar', 'Calendar')">
