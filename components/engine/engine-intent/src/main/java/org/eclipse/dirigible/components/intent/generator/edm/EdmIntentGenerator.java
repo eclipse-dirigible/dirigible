@@ -824,10 +824,10 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 putTree(fkProperty, entity, relation);
                 putPersonal(fkProperty, relation,
                         target == null || target.getIdentity() == null ? null : IntentNaming.pascalCase(target.getIdentity()),
-                        target == null ? null : labelFieldName(target), true);
+                        target == null ? null : labelFieldName(target, relation), true);
                 putPartner(fkProperty, relation,
                         target == null || target.getIdentity() == null ? null : IntentNaming.pascalCase(target.getIdentity()),
-                        target == null ? null : labelFieldName(target), true);
+                        target == null ? null : labelFieldName(target, relation), true);
                 putOwner(fkProperty, relation,
                         target == null || target.getIdentity() == null ? null : IntentNaming.pascalCase(target.getIdentity()), true);
                 putInheritedPersonalReadOnly(fkProperty, relation, composition);
@@ -2650,8 +2650,8 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         p.put("widgetLength", "20");
         p.put("widgetIsMajor", relation.isMajor() ? "true" : "false");
         p.put("widgetDropDownKey", keyFieldName(target));
-        p.put("widgetDropDownValue", labelFieldName(target));
-        putDraftNumberLabel(p, labelIsDraftNumber(target));
+        p.put("widgetDropDownValue", labelFieldName(target, relation));
+        putDraftNumberLabel(p, labelIsDraftNumber(target, relation));
         putCalculatedAction(p, relation);
         putFixedRelation(p, ownerEntity, relation);
         putLookupColumns(p, relation, draftNumberProperties(target));
@@ -2706,8 +2706,8 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         p.put("widgetOptionsEntityName", relation.getTo());
         p.put("widgetOptionsEntityPerspectiveName", targetPerspective);
         p.put("widgetDropDownKey", keyFieldName(target));
-        p.put("widgetDropDownValue", labelFieldName(target));
-        putDraftNumberLabel(p, labelIsDraftNumber(target));
+        p.put("widgetDropDownValue", labelFieldName(target, relation));
+        putDraftNumberLabel(p, labelIsDraftNumber(target, relation));
         p.put("widgetPattern", "^\\d+(,\\d+)*$");
         return p;
     }
@@ -2758,9 +2758,10 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         p.put("widgetLength", "20");
         p.put("widgetIsMajor", relation.isMajor() ? "true" : "false");
         p.put("widgetDropDownKey", info.keyField());
-        p.put("widgetDropDownValue", info.labelField());
+        String label = crossModelLabelField(info, relation);
+        p.put("widgetDropDownValue", label);
         putDraftNumberLabel(p, info.draftNumberProperties()
-                                   .contains(info.labelField()));
+                                   .contains(label));
         putTargetDeleteRule(p, relation);
         putCalculatedAction(p, relation);
         putFixedRelation(p, ownerEntity, relation);
@@ -5882,8 +5883,8 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     }
 
     /** Whether the target's label field is a {@code number: { stampOn: issue }} field. */
-    private static boolean labelIsDraftNumber(EntityIntent target) {
-        return target != null && draftNumberProperties(target).contains(labelFieldName(target));
+    private static boolean labelIsDraftNumber(EntityIntent target, RelationIntent relation) {
+        return target != null && draftNumberProperties(target).contains(labelFieldName(target, relation));
     }
 
     /**
@@ -5902,6 +5903,71 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             }
         }
         return names;
+    }
+
+    /**
+     * The dropdown label of a relation's picker: the target's own label (see
+     * {@link #labelFieldName(EntityIntent)}) when it has a {@code Name}, else the first property the
+     * relation's {@code show:} names on the target (#9320), else the rest of that chain. A target
+     * without a name is otherwise offered by its {@code documentTitle} field, its first string field or
+     * its database id, none of which the author chose.
+     */
+    private static String labelFieldName(EntityIntent target, RelationIntent relation) {
+        if (target != null && !hasNameLabel(target)) {
+            String shown = shownLabelField(target, relation.getShow());
+            if (shown != null) {
+                return shown;
+            }
+        }
+        return labelFieldName(target);
+    }
+
+    /** The first {@code show:} entry that is a field of the target, as its property name, else null. */
+    private static String shownLabelField(EntityIntent target, List<String> show) {
+        if (show == null) {
+            return null;
+        }
+        for (String name : show) {
+            for (FieldIntent field : target.getFields()) {
+                if (name != null && field.getName() != null && field.getName()
+                                                                    .equalsIgnoreCase(name.trim())) {
+                    return IntentNaming.pascalCase(field.getName());
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether the target is labelled by a {@code Name}: a {@code label:} expression or a {@code name}
+     * field.
+     */
+    private static boolean hasNameLabel(EntityIntent target) {
+        return (target.getLabel() != null && !target.getLabel()
+                                                    .isBlank())
+                || target.getFields()
+                         .stream()
+                         .anyMatch(field -> field.getName() != null && "name".equalsIgnoreCase(field.getName()));
+    }
+
+    /**
+     * The label of a cross-model relation's picker: the resolved target's own label, but for a target
+     * without a {@code Name} the first {@code show:} entry that is one of its properties (#9320).
+     */
+    private static String crossModelLabelField(CrossModelSupport.TargetInfo info, RelationIntent relation) {
+        Set<String> properties = info.propertyNames();
+        if (properties == null || relation.getShow() == null || properties.stream()
+                                                                          .anyMatch("Name"::equalsIgnoreCase)) {
+            return info.labelField();
+        }
+        for (String name : relation.getShow()) {
+            for (String property : properties) {
+                if (name != null && property.equalsIgnoreCase(IntentNaming.pascalCase(name.trim()))) {
+                    return property;
+                }
+            }
+        }
+        return info.labelField();
     }
 
     /**
