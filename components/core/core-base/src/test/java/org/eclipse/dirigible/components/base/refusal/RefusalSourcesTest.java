@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.base.refusal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -38,19 +39,11 @@ import com.google.gson.JsonParser;
 /**
  * Holds the platform's refusals to the rule of dirigible #8856, over the source tree (the precedent
  * is {@code MethodSecurityConfigTest}): every sentence a {@link Refusal} names is in the platform
- * catalog in every language, word for word in the default one, and a module whose refusals moved to
- * the catalog answers none with an English literal or an exception's message.
+ * catalog in every language, word for word in the default one, and no module answers a refusal with
+ * an English literal or an exception's message - every module and Java template, what is left out
+ * of the rule listed with its reason (#9157).
  */
 class RefusalSourcesTest {
-
-    /**
-     * The modules whose refusals a person reads were moved to the catalog - each module's own issue of
-     * #8856 adds it here.
-     */
-    private static final List<String> MIGRATED_MODULES = List.of("engine/engine-java", "engine/engine-cms", "engine/engine-bpm-flowable",
-            "engine/engine-issues", "engine/engine-numbering", "engine/engine-document", "engine/engine-jobs", "engine/engine-native-apps",
-            "data/data-import", "data/data-export", "data/data-management", "data/data-migrations", "core/core-tenants-users",
-            "core/core-configurations", "security/security-oauth2", "data/data-processes");
 
     /**
      * The modules of a staff shell, whose 500s carry the failure's message for the staff to
@@ -66,14 +59,62 @@ class RefusalSourcesTest {
      */
     private static final List<String> STAFF_SOURCES = List.of("ProcessTriggerRestartEndpoint.java");
 
-    /** Files still answering literals, each with the issue that migrates them. */
-    private static final Map<String, String> PENDING = Map.of(
-            // the SDK's refusals of a generated application: their message IS the sentence the SDK
-            // resolved from the catalog (#7611, #8775), not a fault's text
-            "ControllerInvoker.java", "SDK refusals",
-            // the provisioning system's sync (TenantUserSnapshotEndpoint) - machine-facing, no person
-            // reads its answers; the one refusal an Owner's list can meet there is a Refusal
-            "TenantUserReplicaService.java", "machine-facing sync");
+    /**
+     * Out of the rule by decision (conventions.md, "A refusal a person reads"), each with its reason: a
+     * path prefix or a file name. An addition here is a reviewed decision, not silence (#9157).
+     */
+    private static final Map<String, String> OUT_OF_SCOPE =
+            Map.ofEntries(Map.entry("components/ide/", "the IDE is English by decision and shows a failure's real cause (#8793, #9121)"),
+                    Map.entry("components/core/core-tenants-provisioning/", "machine-facing: the tenant provisioning API"),
+                    Map.entry("components/core/core-tenants-clients/", "machine-facing: the integration clients API"),
+                    Map.entry("components/core/core-tenants-webhooks/", "machine-facing: webhooks"),
+                    Map.entry("TenantUserReplicaService.java", "machine-facing: the provisioning system's user snapshot sync"),
+                    Map.entry("TenantEndpoint.java", "the IDE's Security perspective - its tenants view (view-security)"),
+                    Map.entry("UserService.java", "the IDE's Security perspective - its users dialog (view-security)"),
+                    Map.entry("ClientRegistrationEndpoint.java",
+                            "the IDE's Security perspective - its client registrations view (view-security)"),
+                    Map.entry("DependenciesEndpoint.java", "the IDE's Dependencies view (view-dependencies)"),
+                    Map.entry("DataSourceEndpoint.java", "the IDE's Databases view (view-databases)"),
+                    Map.entry("RequiredFields.java", "the IDE endpoints' required-field check - the four above are its only callers"),
+                    Map.entry("ExtensionModuleScriptEndpoint.java", "a module script request a page's loader makes - developer-facing"));
+
+    /**
+     * An IDE endpoint, English by decision wherever its module lives: mapped under
+     * {@code /services/ide/} or as an IDE view's backend ({@code /services/js/view-...}).
+     */
+    private static final Pattern IDE_MAPPING =
+            Pattern.compile("@RequestMapping\\(\\s*(?:BaseEndpoint\\.PREFIX_ENDPOINT_IDE|\"/services/ide/|\"/services/js/view-)");
+
+    /** Developer-facing, by conventions.md: the generated controller's filter syntax and multipart. */
+    private static final String DEVELOPER_FACING =
+            "developer-facing: the generated controller's filter syntax and multipart (conventions.md)";
+
+    /** Out of the rule by decision, one form of one file each, with the reason. */
+    private static final List<OutOfScopeForm> OUT_OF_SCOPE_FORMS = List.of(
+            new OutOfScopeForm("ControllerInvoker.java", "cause.getMessage()",
+                    "the SDK's refusals of a generated application: their message IS the catalog sentence the SDK resolved (#7611, #8775)"),
+            new OutOfScopeForm("TenantUsersExceptionHandler.java", "ex.getMessage(), ex.reason()",
+                    "the tenant users endpoints' statuses that are no refusal (403, 404, 5xx): the Owner's page shows a sentence of its"
+                            + " own and reads only the reason (#9093)"),
+            new OutOfScopeForm("ShellBootstrapEndpoint.java", "NOT_FOUND, e.getMessage()",
+                    "the shells' locale loader asked for a language no locale stands for (#8159) - read by code, not by a person"),
+            new OutOfScopeForm("EntityController.java.template", "multipart/form-data", DEVELOPER_FACING),
+            new OutOfScopeForm("EntityController.java.template", "\"Invalid \" + key", DEVELOPER_FACING),
+            new OutOfScopeForm("EntityController.java.template", "Invalid filter condition", DEVELOPER_FACING),
+            new OutOfScopeForm("EntityController.java.template", "IN value must be a list", DEVELOPER_FACING),
+            new OutOfScopeForm("EntityController.java.template", "Unsupported operator", DEVELOPER_FACING),
+            new OutOfScopeForm("EntityController.java.template", "CONTAINS needs a text field", DEVELOPER_FACING),
+            new OutOfScopeForm("EntityController.java.template", "Unknown filter field", DEVELOPER_FACING),
+            new OutOfScopeForm("reportFileEntity.java.template", "e.getMessage()",
+                    "developer-facing: a report parameter's syntax (conventions.md)"),
+            new OutOfScopeForm("Export.java.template", "ex.getMessage()",
+                    "developer-facing: a report source's parameter, refused by the report's own repository (conventions.md)"));
+
+    /**
+     * Files still answering a refusal in English, each with the issue that moves it to the catalog. An
+     * entry whose file answers none any more fails the test, so the set can only shrink (#9157).
+     */
+    private static final Map<String, String> PENDING = Map.of();
 
     private static final String CATALOG =
             "components/resources/application-core/src/main/resources/META-INF/dirigible/application-core/i18n/";
@@ -90,7 +131,29 @@ class RefusalSourcesTest {
      * {@link Refusal}), or any whose reason reads an exception's {@code getMessage()}. A 403 / 404 /
      * 500 with a fixed sentence for a developer is not a refusal, and no person reads it.
      */
-    private static final Pattern LITERAL_REASON = Pattern.compile("new\\s+ResponseStatusException\\(([^;]*?)\\)\\s*;", Pattern.DOTALL);
+    private static final Pattern LITERAL_REASON =
+            Pattern.compile("new\\s+(?:[\\w.]+\\.)?ResponseStatusException\\(([^;]*?)\\)\\s*;", Pattern.DOTALL);
+
+    /**
+     * A refusal answered as a body of its own: {@code ResponseEntity.badRequest()} or a
+     * {@code status(...)} of 400 / 409, then {@code .body(...)} - group 1 is the body.
+     */
+    private static final Pattern REFUSAL_BODY =
+            Pattern.compile("ResponseEntity\\s*\\.\\s*(?:badRequest\\(\\s*\\)|status\\(\\s*(?:HttpStatus\\.)?"
+                    + "(?:BAD_REQUEST|CONFLICT|400|409)\\s*\\))[^;]*?\\.body\\(([^;]*)\\)\\s*;", Pattern.DOTALL);
+
+    /** Any body built from an exception's {@code getMessage()} - group 1 is the body. */
+    private static final Pattern MESSAGE_BODY = Pattern.compile("\\.body\\(([^;]*?getMessage\\(\\)[^;]*)\\)\\s*;", Pattern.DOTALL);
+
+    /** A refusal exception of the SDK built from text - group 1 is its arguments. */
+    private static final Pattern REFUSAL_EXCEPTION =
+            Pattern.compile("new\\s+(?:[\\w.]+\\.)?(?:Validation|Conflict)Exception\\(([^;]*)\\)\\s*;", Pattern.DOTALL);
+
+    /**
+     * A string literal that is a sentence for a person - capitalised, or words with a space between -
+     * rather than a key, a map entry's name or punctuation ({@code "field"}, {@code " ("}).
+     */
+    private static final Pattern SENTENCE = Pattern.compile("\"(?:[A-Z][^\"\\\\]*|[^\"\\\\]*[A-Za-z]\\s+[A-Za-z][^\"\\\\]*)\"");
 
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{\\{?\\s*([\\w.]+)");
 
@@ -123,36 +186,178 @@ class RefusalSourcesTest {
     }
 
     @Test
-    void aMigratedModuleAnswersNoRefusalWithALiteralOrAnExceptionsText() {
+    void noModuleAnswersARefusalWithALiteralOrAnExceptionsText() {
         Path root = repositoryRoot();
         List<String> problems = new ArrayList<>();
-        for (String module : MIGRATED_MODULES) {
-            for (Path source : mainSources(root.resolve("components/" + module))) {
-                if (PENDING.containsKey(source.getFileName()
-                                              .toString())) {
+        Set<String> pendingSeen = new TreeSet<>();
+        int scanned = 0;
+        for (String tree : List.of("components", "modules")) {
+            for (Path source : refusalSources(root.resolve(tree))) {
+                String relative = root.relativize(source)
+                                      .toString()
+                                      .replace('\\', '/');
+                String file = source.getFileName()
+                                    .toString();
+                String content = read(source);
+                if (outOfScope(relative, file) || IDE_MAPPING.matcher(content)
+                                                             .find()) {
                     continue;
                 }
-                String content = read(source);
-                Matcher matcher = LITERAL_REASON.matcher(content);
-                while (matcher.find()) {
-                    String arguments = matcher.group(1);
-                    String[] parts = arguments.split(",", 2);
-                    String reason = parts.length > 1 ? parts[1].trim() : "";
-                    boolean refusalStatus = parts[0].contains("BAD_REQUEST") || parts[0].contains("CONFLICT");
-                    boolean literal = reason.startsWith("\"") || reason.contains("+ \"");
-                    boolean staffFailure = (STAFF_MODULES.contains(module) || STAFF_SOURCES.contains(source.getFileName()
-                                                                                                           .toString()))
-                            && parts[0].contains("INTERNAL_SERVER_ERROR");
-                    if (refusalStatus && literal || arguments.contains("getMessage()") && !staffFailure) {
-                        problems.add(
-                                root.relativize(source) + ":" + line(content, matcher.start()) + " " + arguments.replaceAll("\\s+", " "));
+                scanned++;
+                for (Violation violation : violations(content, isStaff(relative, file))) {
+                    if (PENDING.containsKey(file)) {
+                        pendingSeen.add(file);
+                    } else if (OUT_OF_SCOPE_FORMS.stream()
+                                                 .noneMatch(form -> form.covers(file, violation.text()))) {
+                        problems.add(relative + ":" + violation.line() + " " + violation.text());
                     }
                 }
             }
         }
+        assertTrue(scanned > 500, "only " + scanned + " sources scanned - the source walk stopped matching");
+        PENDING.keySet()
+               .stream()
+               .filter(file -> !pendingSeen.contains(file))
+               .forEach(file -> problems.add(
+                       file + " answers no refusal in English any more - remove it from PENDING (" + PENDING.get(file) + ")"));
         assertEquals(List.of(), problems,
                 "a refusal a person reads is a Refusal with a catalog key, and an exception's text reaches the body only in a staff"
-                        + " shell's 500 (#8856, #9124, #9125)");
+                        + " shell's 500 (#8856, #9124, #9125, #9157)");
+    }
+
+    @Test
+    void aSentenceInARefusalsBodyIsCaught() {
+        assertCaught("ResponseEntity.badRequest()\n        .body(\"The name is required\");");
+        assertCaught(
+                "ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(\"error\", \"Required '\" + input + \"'\", \"field\", input));");
+        assertEquals(List.of(), violations("ResponseEntity.badRequest().body(Map.of(\"field\", input));", false),
+                "a map entry's name is no sentence");
+    }
+
+    @Test
+    void anExceptionsTextInABodyIsCaughtButARefusalsKeyedMessageIsNot() {
+        assertCaught("return ResponseEntity.ok().body(Map.of(\"error\", e.getMessage()));");
+        assertEquals(List.of(),
+                violations(
+                        "return ResponseEntity.status(409).body(RefusalBody.of(HttpStatus.CONFLICT, ex.getMessage(), ex.getMessageKey()));",
+                        false));
+        assertEquals(List.of(),
+                violations("return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(\"Export failed: \" + e.getMessage());",
+                        true),
+                "a staff shell's 500 carries the failure's text");
+    }
+
+    @Test
+    void aStatusExceptionSpanningLinesIsCaught() {
+        assertCaught("throw new ResponseStatusException(\n        HttpStatus.BAD_REQUEST,\n        \"Unknown tenant [\" + id + \"]\");");
+        assertCaught("throw new ResponseStatusException(HttpStatus.NOT_FOUND, ex.getMessage(), ex);");
+        assertCaught("throw new org.springframework.web.server.ResponseStatusException(HttpStatus.CONFLICT, \"Locked \" + id);");
+        assertEquals(List.of(), violations("throw new ResponseStatusException(HttpStatus.NOT_FOUND, \"No such file\");", false),
+                "a 404 is no refusal");
+    }
+
+    @Test
+    void aJavaTemplatesRefusalIsCaught() {
+        assertEquals(1, violations("throw new ValidationException(\"The name of a ${entity} is required\");", false).size());
+        assertEquals(1, violations("throw new ConflictException(\n    \"Locked: \" + ${name});", false).size());
+        assertEquals(1,
+                violations("throw new org.eclipse.dirigible.sdk.db.ValidationException(\"The ${property} is required\");", false).size(),
+                "a fully qualified exception, as the templates write it");
+        assertEquals(List.of(), violations("throw new ValidationException(refusal + \" (\" + rows + \")\", key, params);", false),
+                "punctuation glued to a catalog sentence is no sentence");
+    }
+
+    private static void assertCaught(String code) {
+        assertEquals(1, violations(code, false).size(), "not caught: " + code);
+    }
+
+    /** A refusal in English, or an exception's text in a body, found in one source. */
+    record Violation(int line, String text) {
+    }
+
+    /** One form of one file the rule leaves alone, with the reason. */
+    record OutOfScopeForm(String file, String fragment, String reason) {
+
+        boolean covers(String name, String text) {
+            return file.equals(name) && text.contains(fragment);
+        }
+    }
+
+    /**
+     * The refusals of one source that a person would read in English or with an exception's text:
+     * <ul>
+     * <li>a {@code ResponseStatusException} of 400 / 409 whose reason is a literal or concatenation, or
+     * any whose reason reads {@code getMessage()} - but a staff shell's 500;</li>
+     * <li>a 400 / 409 {@code ResponseEntity} body carrying a sentence or an exception's text;</li>
+     * <li>any body built from {@code getMessage()} - but a keyed refusal's or a staff shell's 500;</li>
+     * <li>an SDK {@code ValidationException} / {@code ConflictException} built from a sentence.</li>
+     * </ul>
+     *
+     * @param content the source
+     * @param staff whether the source serves a staff shell, whose 500s carry the failure's text
+     * @return the violations, one per line
+     */
+    static List<Violation> violations(String content, boolean staff) {
+        Map<Integer, String> found = new TreeMap<>();
+        Matcher status = LITERAL_REASON.matcher(content);
+        while (status.find()) {
+            String arguments = status.group(1);
+            String[] parts = arguments.split(",", 2);
+            String reason = parts.length > 1 ? parts[1].trim() : "";
+            boolean refusalStatus = parts[0].contains("BAD_REQUEST") || parts[0].contains("CONFLICT");
+            boolean literal = reason.startsWith("\"") || reason.contains("+ \"");
+            boolean staffFailure = staff && parts[0].contains("INTERNAL_SERVER_ERROR");
+            if (refusalStatus && literal || arguments.contains("getMessage()") && !staffFailure) {
+                found.putIfAbsent(line(content, status.start()), compact(arguments));
+            }
+        }
+        Matcher body = REFUSAL_BODY.matcher(content);
+        while (body.find()) {
+            String text = body.group(1);
+            if (SENTENCE.matcher(text)
+                        .find()
+                    || text.contains("getMessage()") && !text.contains("getMessageKey()")) {
+                found.putIfAbsent(line(content, body.start()), compact(text));
+            }
+        }
+        Matcher message = MESSAGE_BODY.matcher(content);
+        while (message.find()) {
+            String text = message.group(1);
+            String statement = content.substring(Math.max(0, content.lastIndexOf(';', message.start()) + 1), message.end());
+            boolean staffFailure = staff && statement.contains("INTERNAL_SERVER_ERROR");
+            if (!text.contains("getMessageKey()") && !staffFailure) {
+                found.putIfAbsent(line(content, message.start()), compact(text));
+            }
+        }
+        Matcher exception = REFUSAL_EXCEPTION.matcher(content);
+        while (exception.find()) {
+            String first = exception.group(1)
+                                    .split(",", 2)[0];
+            if (SENTENCE.matcher(first)
+                        .find()) {
+                found.putIfAbsent(line(content, exception.start()), compact(exception.group(1)));
+            }
+        }
+        List<Violation> violations = new ArrayList<>();
+        found.forEach((line, text) -> violations.add(new Violation(line, text)));
+        return violations;
+    }
+
+    private static boolean outOfScope(String relative, String file) {
+        return OUT_OF_SCOPE.keySet()
+                           .stream()
+                           .anyMatch(scope -> scope.endsWith("/") ? relative.startsWith(scope) : scope.equals(file));
+    }
+
+    private static boolean isStaff(String relative, String file) {
+        return STAFF_MODULES.stream()
+                            .anyMatch(module -> relative.startsWith("components/" + module + "/"))
+                || STAFF_SOURCES.contains(file);
+    }
+
+    private static String compact(String text) {
+        return text.replaceAll("\\s+", " ")
+                   .trim();
     }
 
     /** Every refusal key the sources name, with the English text the code passes. */
@@ -218,6 +423,26 @@ class RefusalSourcesTest {
         return literal.replace("\\\"", "\"")
                       .replace("\\'", "'")
                       .replace("\\\\", "\\");
+    }
+
+    /** Production Java sources and the Java templates generated code is rendered from. */
+    private static List<Path> refusalSources(Path tree) {
+        if (!Files.isDirectory(tree)) {
+            return List.of();
+        }
+        try (Stream<Path> files = Files.walk(tree)) {
+            return files.filter(Files::isRegularFile)
+                        .filter(path -> {
+                            String normalized = path.toString()
+                                                    .replace('\\', '/');
+                            return !normalized.contains("/target/")
+                                    && (normalized.endsWith(".java") && normalized.contains("/src/main/java/")
+                                            || normalized.endsWith(".java.template") && normalized.contains("/src/main/resources/"));
+                        })
+                        .toList();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     private static List<Path> mainSources(Path tree) {
