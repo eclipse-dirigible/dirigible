@@ -64,6 +64,30 @@
     return match && match[1] !== 'application-core' ? 'application-core:generated.' + match[2] : null;
   };
 
+  // The default language renders from the baked English literals and loads no i18next, yet a module
+  // may rename a chrome label in it too (#9325: 'Add child' -> 'Add sub-account'). Its own catalog
+  // entries for the chrome sections are collected here, flat, keyed '<ns>:<path>': the generator
+  // never writes those sections into a module's catalog, so any entry there is a deliberate override
+  // and wins over the baked literal. Every other entry of the catalog is dropped - the pretty baked
+  // literal stays the authority for the rest of the page.
+  const CHROME_PATH = /^[^.]+\.(?:aria|state|messages|defaults)\..+/;
+  let defaultLanguage = false;
+  const overrides = {};
+
+  const collectOverrides = (namespace, node, path) => {
+    Object.keys(node || {}).forEach((name) => {
+      const child = node[name];
+      const next = path ? path + '.' + name : name;
+      if (child !== null && typeof child === 'object') collectOverrides(namespace, child, next);
+      else if (typeof child === 'string' && CHROME_PATH.test(next)) overrides[namespace + ':' + next] = child;
+    });
+  };
+
+  const collectAllOverrides = (data, namespaces) => {
+    const catalogs = Object.values((data && data.translations) || {})[0] || {};
+    namespaces.filter(ns => ns !== 'application-core').forEach(ns => collectOverrides(ns, catalogs[ns], ''));
+  };
+
   const markReady = () => {
     catalogsReady = true;
     if (window.Alpine && Alpine.store('i18n')) Alpine.store('i18n').ready = true;
@@ -84,6 +108,7 @@
         if (!key) return fallback !== undefined ? interpolate(fallback, options) : '';
         const local = countryLabel(key);
         if (local !== undefined) return interpolate(local, options);
+        if (overrides[key] !== undefined) return interpolate(overrides[key], options);
         if (this.ready && window.i18next) {
           const strict = Object.assign({ fallbackLng: false }, options);
           if (i18next.exists(key, strict)) return i18next.t(key, options);
@@ -167,8 +192,21 @@
   const init = async () => {
     try {
       const code = await currentLanguage();
-      // The default language renders entirely from the baked-in literals - no catalogs needed.
-      if (DEFAULT_LOCALE.indexOf(code + '-') === 0) return false;
+      // The default language renders from the baked-in literals - no i18next. Only the hosting app's
+      // own catalog is read, for the chrome labels it overrides (#9325); the shared shell has no
+      // project and needs no request.
+      if (DEFAULT_LOCALE.indexOf(code + '-') === 0) {
+        defaultLanguage = code;
+        if (project) {
+          try {
+            collectAllOverrides(await fetchCatalogs([project], code), [project]);
+            Alpine.store('i18n').version++;
+          } catch (e) {
+            console.error('i18n: catalog overrides unavailable, using built-in labels', e);
+          }
+        }
+        return false;
+      }
       // Only the active language's catalogs: the service resolves the 2-letter code to its locale
       // (bg -> bg-BG) and keys the translations by that locale's id (#8159, #8784).
       const [data] = await Promise.all([fetchCatalogs(namespaces, code), loadScript(I18NEXT_WEBJAR)]);
@@ -234,15 +272,20 @@
 
   // Load additional catalog namespaces AFTER init - the shared application shell calls this with
   // the projects of the perspectives it aggregates (their generated entity/label keys live in each
-  // project's own namespace). No-op in the default language (baked literals) and for namespaces
+  // project's own namespace). In the default language only the chrome overrides of the namespaces are read (#9325); no-op for namespaces
   // already loaded; already-rendered T() bindings re-evaluate through the store's version bump.
   window.AppI18nAddNamespaces = async (extra) => {
     try {
       const active = await initPromise;
-      if (!active) return;
+      if (!active && !defaultLanguage) return;
       const missing = (extra || []).filter(ns => ns && !loadedNamespaces.has(ns));
       if (!missing.length) return;
       missing.forEach(ns => loadedNamespaces.add(ns));
+      if (!active) {
+        collectAllOverrides(await fetchCatalogs(missing, defaultLanguage), missing);
+        Alpine.store('i18n').version++;
+        return;
+      }
       const data = await fetchCatalogs(missing, i18next.language);
       const translations = data.translations || {};
       for (const lng of Object.keys(translations)) {
