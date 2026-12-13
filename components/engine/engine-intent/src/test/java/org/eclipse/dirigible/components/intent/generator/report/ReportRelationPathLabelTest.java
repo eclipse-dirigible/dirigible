@@ -133,4 +133,92 @@ class ReportRelationPathLabelTest {
                         .contains("Account_JournalEntry.\"ACCOUNT_ID\""),
                 query);
     }
+
+    private static final String YEAR_CLOSE = """
+            name: ledger
+            entities:
+              - name: Account
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: code, type: string, required: true }
+                relations:
+                  - { name: ClosingAccount, kind: manyToOne, to: Account }
+              - name: FiscalYear
+                fields:
+                  - { name: id,        type: integer, primaryKey: true, generated: true }
+                  - { name: startDate, type: date }
+                  - { name: endDate,   type: date }
+              - name: Journal
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: date, type: date }
+                relations:
+                  - { name: Year, kind: manyToOne, to: FiscalYear }
+              - name: JournalLine
+                fields:
+                  - { name: id,     type: integer, primaryKey: true, generated: true }
+                  - { name: debit,  type: decimal }
+                  - { name: credit, type: decimal }
+                relations:
+                  - { name: Journal, kind: manyToOne, to: Journal, composition: true, required: true }
+                  - { name: Account, kind: manyToOne, to: Account }
+            reports:
+              - name: YearBalance
+                kind: balance
+                source: JournalLine
+                date: Journal.date
+                debit: debit
+                credit: credit
+                dimensions: [Account.id, Account.ClosingAccount]
+              - name: ClosingBalance
+                kind: balance
+                source: JournalLine
+                date: Journal.date
+                debit: debit
+                credit: credit
+                dimensions: [Account.ClosingAccount]
+            generates:
+              - name: closeYear
+                from: FiscalYear
+                to: Journal
+                map: { Year: id, date: endDate }
+                items:
+                  fromReport: YearBalance
+                  parameters: { fromDate: startDate, toDate: endDate }
+                  to: JournalLine
+                  where:
+                    - { field: Account.ClosingAccount, op: ne, value: null }
+                  map: { Account: Account.id, debit: closingCredit, credit: closingDebit }
+                  counter: { Account: Account.ClosingAccount, debit: closingDebit, credit: closingCredit }
+            """;
+
+    /**
+     * A generation reading a balance report's rows books a relation path into a to-one relation, so it
+     * needs the target's key, not the label the path's alias now shows: the report selects the key
+     * under its own alias. A report no generation reads only groups by it.
+     */
+    @Test
+    void aReportAGenerationReadsSelectsTheRelationPathsKey() {
+        IntentModel model = IntentParser.parse(YEAR_CLOSE);
+        IntentGenerationContext context = TestContexts.context(model);
+        String read = String.valueOf(ReportIntentGenerator.buildForTest(context, model.getReports()
+                                                                                      .get(0))
+                                                          .get("query"));
+        assertTrue(read.contains("Account_Account_.\"ACCOUNT_CODE\" as \"Account Closing Account\""), read);
+        assertTrue(read.contains("Account_Account_.\"ACCOUNT_ID\" as \"Account Closing Account Id\""), read);
+        assertEquals("Account Closing Account Id", ReportIntentGenerator.relationPathKeyAlias(model, model.getReports()
+                                                                                                          .get(0),
+                "Account.ClosingAccount"));
+        assertEquals(null, ReportIntentGenerator.relationPathKeyAlias(model, model.getReports()
+                                                                                  .get(0),
+                "Account.id"));
+
+        String unread = String.valueOf(ReportIntentGenerator.buildForTest(context, model.getReports()
+                                                                                        .get(1))
+                                                            .get("query"));
+        assertFalse(unread.contains("\"Account Closing Account Id\""), unread);
+        assertTrue(unread.substring(unread.indexOf("GROUP BY"))
+                         .contains("Account_Account_.\"ACCOUNT_ID\""),
+                unread);
+    }
 }

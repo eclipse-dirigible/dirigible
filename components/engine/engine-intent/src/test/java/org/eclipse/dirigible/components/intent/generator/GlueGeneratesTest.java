@@ -294,8 +294,9 @@ class GlueGeneratesTest {
         assertEquals(Map.of("targetProp", "Account", "alias", "Account Id", "kind", "integer", "scale", 2, "sourceScale", 2), cells.get(0));
         assertEquals(Map.of("targetProp", "Debit", "alias", "Closing Credit", "kind", "decimal", "scale", 2, "sourceScale", 2),
                 cells.get(1));
-        assertEquals("Account Closing Account", ((Map<?, ?>) ((List<?>) g.get("counterCells")).get(0)).get("alias"));
-        assertEquals(List.of(Map.of("alias", "Account Closing Account", "op", "ne", "value", "", "isNull", true, "sourceScale", 2)),
+        // A relation reached through a relation shows its target's label; the run reads its key (#9321).
+        assertEquals("Account Closing Account Id", ((Map<?, ?>) ((List<?>) g.get("counterCells")).get(0)).get("alias"));
+        assertEquals(List.of(Map.of("alias", "Account Closing Account Id", "op", "ne", "value", "", "isNull", true, "sourceScale", 2)),
                 g.get("reportWhere"));
         // The back-reference a second run is refused over, and the reversal the undo books.
         assertEquals("Year", g.get("backRefProperty"));
