@@ -5390,19 +5390,27 @@ class IntentEngineIT extends IntegrationTest {
 
         String repository = codeOf("gen/vacations/data/vacationrequest/VacationRequestRepository.java");
         int defaulted = repository.indexOf("entity.Company = Integer.valueOf(\"1\");");
-        int allocation = repository.indexOf("DocumentNumbers.next(\"Vacation Request\", ");
+        int allocation = repository.indexOf("entity.Number = nextNumberNumber(");
         assertTrue(defaulted >= 0, "save() must assign the relation's init default before anything reads the FK: " + repository);
         assertTrue(allocation > defaulted,
                 "the create-time allocator must partition by a Company the write has already defaulted, never by the base row: "
                         + repository);
+        // The repository's next<Field>Number is the one draw (#9322); the create path hands it the
+        // partition of the FK as save() left it.
+        assertTrue(repository.contains("DocumentNumbers.next(\"Vacation Request\", partition,"),
+                "the repository's draw must allocate from the declared series: " + repository);
         assertTrue(
                 repository.contains(
-                        "DocumentNumbers.next(\"Vacation Request\", entity.Company == null ? null : String.valueOf(entity.Company))"),
+                        "entity.Number = nextNumberNumber(org.eclipse.dirigible.sdk.numbering.DocumentNumbers.partition(entity.Company));"),
                 "one mechanism owns the default - the allocator carries no second copy of the init value: " + repository);
 
         String stamp = codeOf("gen/events/vacations/PurchaseInvoiceNumberStamp.java");
-        assertTrue(stamp.contains("DocumentNumbers.next(\"Purchase Invoice\","), "the stamp must allocate from the declared series");
-        assertTrue(stamp.contains("entity.Company == null ? \"1\" : String.valueOf(entity.Company)"),
+        String invoiceRepository = codeOf("gen/vacations/data/purchaseinvoice/PurchaseInvoiceRepository.java");
+        assertTrue(invoiceRepository.contains("DocumentNumbers.next(\"Purchase Invoice\", partition,"),
+                "the stamp's draw must allocate from the declared series: " + invoiceRepository);
+        assertTrue(
+                stamp.contains("repository.nextNumberNumber(org.eclipse.dirigible.sdk.numbering.DocumentNumbers.partition("
+                        + "(entity.Company == null ? \"1\" : entity.Company)))"),
                 "the issue-time stamp must resolve the partition exactly as the create-time allocator does: " + stamp);
     }
 
