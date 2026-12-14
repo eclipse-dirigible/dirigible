@@ -1969,8 +1969,28 @@ public final class IntentParser {
                         + " - the key is what makes one (row, level) send once; without it every tick re-mails every matched ["
                         + schedule.getEntity() + "] and writes another record beside it");
             }
+            validateScheduleBatch(schedule, hasDelegate, issues);
             validateScheduleEscalate(schedule, source, byName, crossModelSource, issues);
             validateEscalationPlaceholders(schedule, byName, issues);
+        }
+    }
+
+    /**
+     * A schedule's {@code batch:} (issue #9327): a positive row count, and only for a schedule whose
+     * generated job does the per-row work - a delegate owns its loop, so a bound the generator cannot
+     * apply would be silently ignored.
+     */
+    private static void validateScheduleBatch(ScheduleIntent schedule, boolean hasDelegate, List<String> issues) {
+        Integer batch = schedule.getBatch();
+        if (batch == null) {
+            return;
+        }
+        if (batch < 1) {
+            issues.add("schedule [" + schedule.getName() + "] batch [" + batch + "] must be a positive number of rows");
+        }
+        if (hasDelegate) {
+            issues.add("schedule [" + schedule.getName() + "] batch cannot be combined with delegate - the delegate owns its own loop,"
+                    + " so it pages itself");
         }
     }
 

@@ -66,9 +66,76 @@ public class ${className}Job implements JobHandler {
 #end
     }
 
+#if($batchSize != "")
+    /** The most rows one tick selects (the schedule's `batch:`, issue #9327). */
+    private static final int BATCH = ${batchSize};
+
+    /**
+     * The tenants whose tick is running on this instance, so the cron tick and its continuation never
+     * wait for each other's lock here.
+     */
+    private final java.util.Set<String> ticking = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    @Override
+    public void run() {
+        // The cron starts a new pass from the first key; the continuation job carries it on.
+        guardedTick(true);
+    }
+
+    /** Runs the next batch of a pass the previous tick left unfinished, if there is one. */
+    void resume() {
+        guardedTick(false);
+    }
+
+    private void guardedTick(boolean fresh) {
+        String tenant = String.valueOf(org.eclipse.dirigible.sdk.core.Tenant.getId());
+        if (!ticking.add(tenant)) {
+            return;
+        }
+        try {
+            tick(fresh);
+        } finally {
+            ticking.remove(tenant);
+        }
+    }
+
+    private void tick(boolean fresh) {
+        // Where the pass stands is kept in the tenant's database (issue #9344), so a restart resumes it
+        // and every instance continues the same pass. The cursor stays locked until this batch is
+        // handled: a tick on another instance waits for it and then continues after the key stored here.
+        try (org.eclipse.dirigible.components.data.store.java.repository.ScheduleCursor cursor =
+                org.eclipse.dirigible.components.data.store.java.repository.ScheduleCursor.lock(
+                        "gen.events.${javaGenFolderName}.${className}Job", ${entity}Entity.class, "${attachKeyProperty}")) {
+            Object after = fresh ? null : cursor.after();
+            if (!fresh && after == null) {
+                return;
+            }
+            // A bounded, key-ordered page of the selection: the rows a pass has already handled stay
+            // selected (an overdue invoice is still overdue), so the continuation resumes AFTER the last
+            // key instead of re-selecting the same first batch.
+            Criteria criteria = ${criteriaExpression}.orderByAsc("${attachKeyProperty}");
+            if (after != null) {
+                criteria.gt("${attachKeyProperty}", after);
+            }
+            List<${entity}Entity> rows = new ${entity}Repository().findAll(criteria, BATCH, 0);
+            if (rows.size() == BATCH) {
+                LOG.info("Schedule ${name}: batch of [{}] ${entity} row(s) selected, the rest follows in the next tick", BATCH);
+            }
+            handle(rows);
+            if (rows.size() < BATCH) {
+                cursor.clear();
+            } else {
+                cursor.advance(rows.get(rows.size() - 1).${attachKeyProperty});
+            }
+        }
+    }
+
+    private void handle(List<${entity}Entity> rows) {
+#else
     @Override
     public void run() {
         List<${entity}Entity> rows = new ${entity}Repository().findAll(${criteriaExpression});
+#end
         int failed = 0;
 #if($notifies)
 #if(!$generates)

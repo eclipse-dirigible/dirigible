@@ -123,6 +123,13 @@
             "collection": "scheduleDelegates"
         },
         {
+            "location": "/template-application-events-java/events/JobContinuation.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{className}}ContinueJob.java",
+            "engine": "velocity",
+            "collection": "scheduleContinuations"
+        },
+        {
             "location": "/template-application-events-java/events/Integration.java.template",
             "action": "generate",
             "rename": "gen/events/{{javaGenFolderName}}/{{className}}Integration.java",

@@ -94,6 +94,12 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
     /** The glue collection of the delegate schedules (#9253), rendered by their own job template. */
     static final String SCHEDULE_DELEGATES = "scheduleDelegates";
 
+    /**
+     * The glue collection of the continuation jobs of the schedules that declare a {@code batch:}
+     * (#9327).
+     */
+    static final String SCHEDULE_CONTINUATIONS = "scheduleContinuations";
+
     /** The key of a schedule entry naming the hand-written class its job hands the work to (#9253). */
     static final String SCHEDULE_DELEGATE_CLASS = "delegateClass";
 
@@ -140,8 +146,16 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         // the notify/generate job always does - so it travels in a collection of its own.
         List<Map<String, Object>> schedules = new ArrayList<>();
         List<Map<String, Object>> scheduleDelegates = new ArrayList<>();
+        // A bounded schedule (#9327) also gets the job that resumes its tick after the first batch.
+        List<Map<String, Object>> scheduleContinuations = new ArrayList<>();
         for (Map<String, Object> entry : scheduled) {
             (entry.containsKey(SCHEDULE_DELEGATE_CLASS) ? scheduleDelegates : schedules).add(entry);
+            if (entry.get("batch") instanceof Integer) {
+                Map<String, Object> continuation = new LinkedHashMap<>();
+                continuation.put("name", entry.get("name"));
+                continuation.put("className", entry.get("className"));
+                scheduleContinuations.add(continuation);
+            }
         }
         List<Map<String, Object>> integrations = buildIntegrations(model, byName, compositionParents, settings, context);
         List<Map<String, Object>> inbound = buildInbound(model, byName, compositionParents, settings, context);
@@ -220,6 +234,9 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         // Emitted only when used, so every other intent's descriptor stays byte-identical.
         if (!scheduleDelegates.isEmpty()) {
             glue.put(SCHEDULE_DELEGATES, scheduleDelegates);
+        }
+        if (!scheduleContinuations.isEmpty()) {
+            glue.put(SCHEDULE_CONTINUATIONS, scheduleContinuations);
         }
         glue.put("integrations", integrations);
         glue.put("inbound", inbound);
@@ -5940,6 +5957,10 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             // from them by the template layer, so the process description carries no builder call and no
             // java.time.
             entry.put("criteria", ScheduleSupport.criteria(schedule));
+            // The tick's bound (#9327); absent for an unbounded schedule so its glue stays byte-identical.
+            if (schedule.getBatch() != null) {
+                entry.put("batch", schedule.getBatch());
+            }
             // The attachment and deep-link keys are always present (empty for a generate schedule): an
             // undefined Velocity variable renders as its own name, so a template must never rely on
             // absence.

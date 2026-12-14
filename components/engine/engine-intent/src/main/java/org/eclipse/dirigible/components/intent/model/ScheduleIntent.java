@@ -78,6 +78,16 @@ public class ScheduleIntent {
      */
     private String delegate;
 
+    /**
+     * The most rows one tick selects (issue #9327), in ascending key order; a positive number, or
+     * {@code null} for the unbounded tick every schedule had before. A tick that fills the batch is
+     * followed by a continuation tick, about a minute later and in the same tenant, that selects the
+     * next batch after the last key it handled, until a tick selects fewer rows than the batch. Only a
+     * schedule that does its work itself ({@link #notify} and/or {@link #generate}) can be bounded: a
+     * {@link #delegate} owns its own loop.
+     */
+    private Integer batch;
+
     public String getName() {
         return name;
     }
@@ -148,5 +158,13 @@ public class ScheduleIntent {
 
     public void setDelegate(String delegate) {
         this.delegate = delegate;
+    }
+
+    public Integer getBatch() {
+        return batch;
+    }
+
+    public void setBatch(Integer batch) {
+        this.batch = batch;
     }
 }
