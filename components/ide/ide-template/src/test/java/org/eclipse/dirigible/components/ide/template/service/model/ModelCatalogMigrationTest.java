@@ -105,7 +105,7 @@ class ModelCatalogMigrationTest {
 
     private static Map<String, Object> linked(String... keysAndValues) {
         Map<String, Object> map = new LinkedHashMap<>();
-        for (int index = 0; index < keysAndValues.length; index += 2) {
+        for (int index = 0; index + 1 < keysAndValues.length; index += 2) {
             map.put(keysAndValues[index], keysAndValues[index + 1]);
         }
         return map;
