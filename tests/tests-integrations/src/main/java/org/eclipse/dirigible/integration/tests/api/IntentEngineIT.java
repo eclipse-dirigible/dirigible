@@ -1029,8 +1029,9 @@ class IntentEngineIT extends IntegrationTest {
         String rollupCreate = codeOf("gen/events/orders/OrderCustomerRollupOnCreate.java");
         assertTrue(
                 rollupCreate.contains("@Component") && rollupCreate.contains("return \"intent-test-Order-Order\"")
-                        && rollupCreate.contains("new OrderRepository().findAll(Criteria.create().eq(\"Customer\", entity.Customer))")
-                        && rollupCreate.contains("int count = rows.size();") && rollupCreate.contains("parent.OrderCount = count"),
+                        && rollupCreate.contains(
+                                "new OrderRepository().totals(Criteria.create().eq(\"Customer\", entity.Customer), java.util.List.of())")
+                        && rollupCreate.contains("int count = (int) totals.count();") && rollupCreate.contains("parent.OrderCount = count"),
                 "the rollup create-listener should recompute the parent count via Criteria");
         assertTrue(codeOf("gen/events/orders/OrderCustomerRollupOnDelete.java").contains("intent-test-Order-Order-deleted"),
                 "the rollup delete-listener should bind the child's -deleted topic");
@@ -2882,8 +2883,8 @@ class IntentEngineIT extends IntegrationTest {
         assertTrue(onCreate.contains("MemberEntity parent = parents.findById(entity.Member)"),
                 "it should load the parent via the child's FK");
         assertTrue(
-                onCreate.contains("new LoanRepository().findAll(Criteria.create().eq(\"Member\", entity.Member))")
-                        && onCreate.contains("int count = rows.size();") && onCreate.contains("parent.LoanCount = count"),
+                onCreate.contains("new LoanRepository().totals(Criteria.create().eq(\"Member\", entity.Member), java.util.List.of())")
+                        && onCreate.contains("int count = (int) totals.count();") && onCreate.contains("parent.LoanCount = count"),
                 "it should recompute the count via a typed Criteria and write it to the parent counter");
 
         String onDelete = codeOf("gen/events/library/LoanMemberRollupOnDelete.java");
@@ -2896,8 +2897,8 @@ class IntentEngineIT extends IntegrationTest {
         assertTrue(onUpdate.contains("@Component") && onUpdate.contains("return \"intent-test-Loan-Loan-updated\""),
                 "a count roll-up must also bind the child's -updated topic, so re-parenting recomputes the new parent");
         assertTrue(
-                onUpdate.contains("new LoanRepository().findAll(Criteria.create().eq(\"Member\", entity.Member))")
-                        && onUpdate.contains("int count = rows.size();") && onUpdate.contains("parent.LoanCount = count"),
+                onUpdate.contains("new LoanRepository().totals(Criteria.create().eq(\"Member\", entity.Member), java.util.List.of())")
+                        && onUpdate.contains("int count = (int) totals.count();") && onUpdate.contains("parent.LoanCount = count"),
                 "the update listener recomputes exactly like the create one");
     }
 

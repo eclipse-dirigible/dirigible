@@ -9,7 +9,10 @@
  */
 package org.eclipse.dirigible.components.ide.template.service.model;
 
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -21,12 +24,13 @@ import static org.eclipse.dirigible.components.ide.template.service.model.ModelV
  *
  * <p>
  * The emitted code references the {@code parent}, {@code derived} and {@code changed} names the
- * roll-up handler template provides, and the child rows under the variable it is handed: the
- * template's {@code rows} for the first filter of a coalesced handler, a query of its own for every
- * other one (see {@link #renderRows}). Every aggregate is wrapped in its own block so that locals
- * never collide when several are coalesced into one handler, and every one is guarded so it writes
- * the parent - and so raises the parent's update event - only when the value actually moves.
- * Without that guard the cascade a parent update triggers would not terminate.
+ * roll-up handler template provides, and the totals under the variable it is handed: one database
+ * aggregate (the count and the sums) per distinct filter of a coalesced handler (see
+ * {@link #renderTotals}) - never the child rows themselves, whose number grows with the data
+ * (#9309). Every aggregate is wrapped in its own block so that locals never collide when several
+ * are coalesced into one handler, and every one is guarded so it writes the parent - and so raises
+ * the parent's update event - only when the value actually moves. Without that guard the cascade a
+ * parent update triggers would not terminate.
  */
 final class RollupAggregates {
 
@@ -39,44 +43,57 @@ final class RollupAggregates {
      * Renders one aggregate.
      *
      * @param rollup the roll-up descriptor
-     * @param rows the variable holding the child rows this roll-up's own filter selects
+     * @param totals the variable holding the totals of the rows this roll-up's own filter selects
+     * @param criteriaExpression the query selecting those rows
      * @return the Java source of the compute block
      */
-    static String render(Map<String, Object> rollup, String rows) {
+    static String render(Map<String, Object> rollup, String totals, String criteriaExpression) {
         String countField = str(rollup, "countField");
         return switch (strOrEmpty(rollup, "op")) {
-            case "latest" -> renderLatest(rollup, countField, rows);
-            case "sum" -> renderSum(rollup, countField, rows);
-            default -> renderCount(countField, rows);
+            case "latest" -> renderLatest(rollup, countField, criteriaExpression);
+            case "sum" -> renderSum(rollup, countField, totals);
+            default -> renderCount(countField, totals);
         };
     }
 
     /**
-     * Declares a further row set of a coalesced handler: the child rows one more distinct filter
-     * selects (#8330). Roll-ups sharing a child and a relation share one handler, but not necessarily
-     * one {@code where:} - each must be computed over the rows its own filter selects.
+     * Declares the totals of one row set of a coalesced handler: the count of the child rows one
+     * distinct filter selects and the sum of every field its roll-ups add up, read from the database in
+     * a single statement (#8330, #9309). Roll-ups sharing a child and a relation share one handler, but
+     * not necessarily one {@code where:} - each must be computed over the rows its own filter selects.
      *
      * @param childEntity the child entity
-     * @param rows the variable to declare
+     * @param totals the variable to declare
      * @param criteriaExpression the query selecting the rows
+     * @param rollups the roll-ups reading this row set
      * @return the Java source of the declaration
      */
-    static String renderRows(String childEntity, String rows, String criteriaExpression) {
-        return "        java.util.List<" + childEntity + "Entity> " + rows + " = new " + childEntity + "Repository().findAll("
-                + criteriaExpression + ");\n";
+    static String renderTotals(String childEntity, String totals, String criteriaExpression, List<Map<String, Object>> rollups) {
+        Set<String> sumFields = new LinkedHashSet<>();
+        for (Map<String, Object> rollup : rollups) {
+            if ("sum".equals(strOrEmpty(rollup, "op"))) {
+                sumFields.add(str(rollup, "sumField"));
+            }
+        }
+        return "        org.eclipse.dirigible.components.data.store.java.repository.Totals " + totals + " = new " + childEntity
+                + "Repository().totals(" + criteriaExpression + ", java.util.List.of(" + sumFields.stream()
+                                                                                                  .map(field -> "\"" + field + "\"")
+                                                                                                  .collect(Collectors.joining(", "))
+                + "));\n";
     }
 
     /**
-     * Copies the value of the child row with the greatest ordering date onto the parent. Tracking the
-     * row rather than the value keeps this independent of the copied field's Java type; a parent left
-     * with no rows resets to null.
+     * Copies the value of the child row with the greatest ordering date onto the parent. The row is the
+     * first of the filter's rows in descending order of the ordering date, read as one row from the
+     * database; reading the row rather than the value keeps this independent of the copied field's Java
+     * type, and a parent left with no rows resets to null.
      *
      * @param rollup the roll-up descriptor
      * @param countField the parent field to write
-     * @param rows the variable holding the child rows
+     * @param criteriaExpression the query selecting the child rows
      * @return the Java source
      */
-    private static String renderLatest(Map<String, Object> rollup, String countField, String rows) {
+    private static String renderLatest(Map<String, Object> rollup, String countField, String criteriaExpression) {
         String childEntity = str(rollup, "childEntity");
         String byField = str(rollup, "byField");
         String ofField = str(rollup, "ofField");
@@ -84,22 +101,15 @@ final class RollupAggregates {
         out.append("        {\n");
         out.append("            ")
            .append(childEntity)
-           .append("Entity latestRow = null;\n");
-        out.append("            for (var row : ")
-           .append(rows)
-           .append(") {\n");
-        out.append("                if (row.")
+           .append("Entity latestRow = new ")
+           .append(childEntity)
+           .append("Repository().findAll(")
+           .append(criteriaExpression)
+           .append(".isNotNull(\"")
            .append(byField)
-           .append(" != null && (latestRow == null || latestRow.")
+           .append("\").orderByDesc(\"")
            .append(byField)
-           .append(" == null || row.")
-           .append(byField)
-           .append(".compareTo(latestRow.")
-           .append(byField)
-           .append(") > 0)) {\n");
-        out.append("                    latestRow = row;\n");
-        out.append("                }\n");
-        out.append("            }\n");
+           .append("\"), 1, 0).stream().findFirst().orElse(null);\n");
         out.append("            var latestValue = latestRow == null ? null : latestRow.")
            .append(ofField)
            .append(";\n");
@@ -126,10 +136,10 @@ final class RollupAggregates {
      *
      * @param rollup the roll-up descriptor
      * @param countField the parent field to write
-     * @param rows the variable holding the child rows
+     * @param totals the variable holding the totals of the child rows
      * @return the Java source
      */
-    private static String renderSum(Map<String, Object> rollup, String countField, String rows) {
+    private static String renderSum(Map<String, Object> rollup, String countField, String totals) {
         String sumField = str(rollup, "sumField");
         // Emptiness, not nullness: the intent glue writes "" for an unused optional field
         // (GlueIntentGenerator), and the JavaScript this was ported from tested truthiness - so a null
@@ -141,18 +151,11 @@ final class RollupAggregates {
         String statusField = strOrEmpty(rollup, "statusField");
         StringBuilder out = new StringBuilder(512);
         out.append("        {\n");
-        out.append("            java.math.BigDecimal sum = java.math.BigDecimal.ZERO;\n");
-        out.append("            for (var row : ")
-           .append(rows)
-           .append(") {\n");
-        out.append("                if (row.")
+        out.append("            java.math.BigDecimal sum = ")
+           .append(totals)
+           .append(".sum(\"")
            .append(sumField)
-           .append(" != null) {\n");
-        out.append("                    sum = sum.add(")
-           .append(decimal(rollup, "sumFieldType", "row." + sumField))
-           .append(");\n");
-        out.append("                }\n");
-        out.append("            }\n");
+           .append("\");\n");
         String countType = strOrEmpty(rollup, "countFieldType");
         if (countType.isEmpty()) {
             out.append("            if (parent.")
@@ -378,15 +381,15 @@ final class RollupAggregates {
      * Counts the child rows into the parent.
      *
      * @param countField the parent field to write
-     * @param rows the variable holding the child rows
+     * @param totals the variable holding the totals of the child rows
      * @return the Java source
      */
-    private static String renderCount(String countField, String rows) {
+    private static String renderCount(String countField, String totals) {
         StringBuilder out = new StringBuilder(256);
         out.append("        {\n");
-        out.append("            int count = ")
-           .append(rows)
-           .append(".size();\n");
+        out.append("            int count = (int) ")
+           .append(totals)
+           .append(".count();\n");
         out.append("            if (parent.")
            .append(countField)
            .append(" == null || parent.")

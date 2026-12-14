@@ -23,8 +23,9 @@ import gen.${parentGenFolder}.data.${javaParentPerspective}.${parentEntity}Repos
  * roll-up that shares this child entity + parent relation is COALESCED into this single handler, so one
  * child event does exactly ONE read-modify-write of the parent - separate handlers writing the whole
  * parent row would otherwise clobber each other's fields (lost update). The affected parent's totals are
- * recomputed from the store on each event (self-healing); the write + the "-updated" event fire only when
- * a value actually changes, which bounds the transitive cascade so it terminates at rest.
+ * recomputed from the store on each event (self-healing) - by the database, as one aggregate statement
+ * per distinct filter, so the cost of an event does not grow with the number of sibling rows; the write +
+ * the "-updated" event fire only when a value actually changes, which bounds the transitive cascade so it terminates at rest.
  *
  * The parent recomputed is always the one the INCOMING payload names, which is what lets the same handler
  * repair a re-parented child: the create/update/delete events carry the parent the child belongs to now,
@@ -61,7 +62,6 @@ public class ${className} implements MessageHandler {
         if (parent == null) {
             return;
         }
-        java.util.List<${childEntity}Entity> rows = new ${childEntity}Repository().findAll(${criteriaExpression});
         boolean changed = false;
         java.util.Map<String, Object> derived = new java.util.LinkedHashMap<>();
 ${aggregateBlock}
