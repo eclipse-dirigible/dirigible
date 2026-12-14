@@ -43,9 +43,9 @@ public interface TargetAgreementRule {
 
     /**
      * Whether a change of {@code property} on the given record is refused: a record of this
-     * contribution references it and relies on that property. The refusal of a contribution generated
-     * before dirigible #9359, read only through the default {@link #refuse}; a contribution generated
-     * since overrides {@link #refuse} instead.
+     * contribution references it and relies on that property. A contribution implements this method or
+     * {@link #refuse}, and each one's default answers through the other: one generated before dirigible
+     * #9359 implements this, one generated since implements {@link #refuse}.
      *
      * @param targetEntity the fully qualified class name of the entity being updated
      * @param targetId the primary key of the record being updated
@@ -53,14 +53,16 @@ public interface TargetAgreementRule {
      * @return the refusal message, or {@code null} when nothing referencing the record relies on it
      */
     default String refusal(String targetEntity, Object targetId, String property) {
-        return null;
+        ValidationException refusal = refuse(targetEntity, targetId, property);
+        return refusal == null ? null : refusal.getMessage();
     }
 
     /**
      * The refusal of a change of {@code property} on the given record, when a record of this
      * contribution references it and relies on that property (dirigible #9359): the check's message
      * from its catalog, in the request's language, naming {@code property} as the refused one - see
-     * {@link CheckMessages#fieldRefusal}.
+     * {@link CheckMessages#fieldRefusal}. Its default wraps {@link #refusal} for a contribution that
+     * implements that one instead.
      *
      * @param targetEntity the fully qualified class name of the entity being updated
      * @param targetId the primary key of the record being updated
