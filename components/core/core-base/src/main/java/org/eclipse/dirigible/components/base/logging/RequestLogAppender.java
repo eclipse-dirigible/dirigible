@@ -80,11 +80,13 @@ public class RequestLogAppender extends AppenderBase<ILoggingEvent> {
     }
 
     private static String message(ILoggingEvent event) {
-        IThrowableProxy throwable = event.getThrowableProxy();
-        if (throwable == null) {
+        IThrowableProxy logged = event.getThrowableProxy();
+        if (logged == null) {
             return event.getFormattedMessage();
         }
-        StringBuilder message = new StringBuilder(event.getFormattedMessage());
+        // read by whoever an issue report reaches: no refused data in it either (#9219)
+        IThrowableProxy throwable = JdbcErrorThrowableConverter.withoutDriverMessages(logged);
+        StringBuilder message = new StringBuilder(JdbcErrorThrowableConverter.withoutDriverMessages(event.getFormattedMessage(), logged));
         for (IThrowableProxy cause = throwable; cause != null; cause = cause.getCause()) {
             message.append(cause == throwable ? "\n" : "\nCaused by: ")
                    .append(cause.getClassName())

@@ -51,7 +51,8 @@ import ch.qos.logback.core.spi.FilterReply;
  *
  * <p>
  * Registered as a {@code turboFilter} in the logback configuration, so it covers every session
- * factory of the process: the system one and the ones of the entity stores.
+ * factory of the process: the system one and the ones of the entity stores. The same error caught
+ * and logged with its throwable later on is rendered by {@link JdbcErrorThrowableConverter}.
  */
 public class JdbcErrorLogFilter extends TurboFilter {
 
@@ -93,20 +94,31 @@ public class JdbcErrorLogFilter extends TurboFilter {
 
     private static void report(SQLException failure) {
         for (SQLException error = failure; error != null; error = error.getNextException()) {
-            String state = error.getSQLState();
-            if (quotesData(state)) {
-                String constraint = constraintOf(error.getMessage(), state);
-                if (constraint == null) {
-                    LOGGER.warn("JDBC error [{}], SQLState [{}]: {} - the driver's message is not logged, it quotes the refused data",
-                            error.getErrorCode(), state, kindOf(state));
-                } else {
-                    LOGGER.warn("JDBC error [{}], SQLState [{}]: {} [{}] - the driver's message is not logged, it quotes the refused data",
-                            error.getErrorCode(), state, kindOf(state), constraint);
-                }
+            String summary = summaryOf(error);
+            if (summary == null) {
+                LOGGER.warn("JDBC error [{}], SQLState [{}]: {}", error.getErrorCode(), error.getSQLState(), error.getMessage());
             } else {
-                LOGGER.warn("JDBC error [{}], SQLState [{}]: {}", error.getErrorCode(), state, error.getMessage());
+                LOGGER.warn("{}", summary);
             }
         }
+    }
+
+    /**
+     * What is logged in place of the driver's message of an error about the data of its statement.
+     *
+     * @param error the error
+     * @return the error code, the SQLState and, where it can be read apart from the data, the
+     *         constraint - or {@code null} for an error outside SQLState classes 23 and 22, whose
+     *         message is logged as it is
+     */
+    static String summaryOf(SQLException error) {
+        String state = error.getSQLState();
+        if (!quotesData(state)) {
+            return null;
+        }
+        String constraint = constraintOf(error.getMessage(), state);
+        return "JDBC error [" + error.getErrorCode() + "], SQLState [" + state + "]: " + kindOf(state)
+                + (constraint == null ? "" : " [" + constraint + "]") + " - the driver's message is not logged, it quotes the refused data";
     }
 
     private static boolean quotesData(String state) {

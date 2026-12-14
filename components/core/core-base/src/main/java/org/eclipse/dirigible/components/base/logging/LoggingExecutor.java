@@ -24,7 +24,7 @@ public class LoggingExecutor {
         try {
             callable.call();
         } catch (Throwable ex) {
-            LOGGER.error("Failed to execute a code [{}] for data source [{}] with message [{}]", callable, dataSource, ex.getMessage());
+            LOGGER.error("Failed to execute a code [{}] for data source [{}]", callable, dataSource, ex);
             throw ex;
         }
     }
@@ -34,7 +34,7 @@ public class LoggingExecutor {
         try {
             return callable.call();
         } catch (Throwable ex) {
-            LOGGER.error("Failed to execute a code [{}] for data source [{}] with message [{}]", callable, dataSource, ex.getMessage());
+            LOGGER.error("Failed to execute a code [{}] for data source [{}]", callable, dataSource, ex);
             throw ex;
         }
     }
@@ -43,7 +43,7 @@ public class LoggingExecutor {
         try {
             return callable.call();
         } catch (RuntimeException ex) {
-            LOGGER.error("Failed to execute a code [{}] with message [{}]", callable, ex.getMessage());
+            LOGGER.error("Failed to execute a code [{}]", callable, ex);
             throw ex;
         }
     }
