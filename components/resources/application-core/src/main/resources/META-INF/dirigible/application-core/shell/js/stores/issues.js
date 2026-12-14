@@ -323,7 +323,7 @@ document.addEventListener('alpine:init', () => {
       this.error = '';
       try {
         const isForm = body instanceof FormData;
-        const response = await fetch(url, {
+        const response = await App.services.api.fetch(url, {
           method: method,
           headers: isForm || body === undefined ? HEADERS : Object.assign({ 'Content-Type': 'application/json' }, HEADERS),
           credentials: 'same-origin',

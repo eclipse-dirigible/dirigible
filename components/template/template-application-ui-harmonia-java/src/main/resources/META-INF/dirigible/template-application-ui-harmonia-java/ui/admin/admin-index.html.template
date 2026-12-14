@@ -292,6 +292,8 @@
 
     <!-- The shared refusal gate (application-core): the ONLY path from a REST error body to the banner. -->
     <script src="/services/web/application-core/shell/js/services/apiError.js"></script>
+    <!-- The shell's client: App.services.api.fetch sends the language chosen in Settings (#9357). -->
+    <script src="/services/web/application-core/shell/js/services/api.js"></script>
     <!-- The Updated stamp's time of day (window.HarmoniaFormat), in the user's Region & Language pattern. -->
     <script src="/services/web/application-core/shell/js/services/format.js"></script>
     <!-- i18n (#8778): this page renders only the shell's own words, so the 'application-core' catalog
@@ -419,7 +421,7 @@
                     const relations = (this.entity.properties || []).filter(p => p.lookup);
                     await Promise.all(relations.map(async (p) => {
                         try {
-                            const res = await fetch(p.lookup.url + '?$limit=1000&$offset=0',
+                            const res = await App.services.api.fetch(p.lookup.url + '?$limit=1000&$offset=0',
                                 { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
                             if (!res.ok) return;
                             const rows = await res.json();
@@ -495,11 +497,11 @@
                     this.error = '';
                     try {
                         // The generated controller answers {"count": n}.
-                        const count = await fetch(entity.api + '/count',
+                        const count = await App.services.api.fetch(entity.api + '/count',
                             { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
                         const total = count.ok ? ((await count.json()).count || 0) : 0;
                         // $limit/$offset are the generated controller's paging parameters.
-                        const res = await fetch(entity.api + '?$limit=' + this.limit + '&$offset=' + ((this.page - 1) * this.limit),
+                        const res = await App.services.api.fetch(entity.api + '?$limit=' + this.limit + '&$offset=' + ((this.page - 1) * this.limit),
                             { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
                         if (!res.ok) throw await this.apiError(res);
                         const rows = await res.json();
@@ -585,7 +587,7 @@
                     let row = this.rows.find(r => String(r[entity.pk]) === String(id));
                     try {
                         if (!row) {
-                            const res = await fetch(entity.api + '/' + encodeURIComponent(id),
+                            const res = await App.services.api.fetch(entity.api + '/' + encodeURIComponent(id),
                                 { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
                             if (!res.ok) throw await this.apiError(res);
                             row = await res.json();
@@ -668,7 +670,7 @@
                             payload[p.name] = v;
                         }
                         const id = this.draft[this.entity.pk];
-                        const res = await fetch(isNew ? this.entity.api : this.entity.api + '/' + encodeURIComponent(id), {
+                        const res = await App.services.api.fetch(isNew ? this.entity.api : this.entity.api + '/' + encodeURIComponent(id), {
                             method: isNew ? 'POST' : 'PUT',
                             credentials: 'same-origin',
                             headers: { 'Content-Type': 'application/json' },
@@ -696,7 +698,7 @@
                     const row = this.deleteTarget;
                     this.deleteBusy = true;
                     try {
-                        const res = await fetch(this.entity.api + '/' + encodeURIComponent(row[this.entity.pk]), {
+                        const res = await App.services.api.fetch(this.entity.api + '/' + encodeURIComponent(row[this.entity.pk]), {
                             method: 'DELETE', credentials: 'same-origin'
                         });
                         if (!res.ok && res.status !== 204) throw await this.apiError(res);

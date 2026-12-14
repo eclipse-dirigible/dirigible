@@ -7,41 +7,12 @@
 
 /*
  * Standalone report page for ${name}. Queries the generated Java report controller
- * (reportFileEntity): GET / (rows, with limit/offset), GET /count, POST /export (all rows). Carries
- * its own minimal fetch client so the page is self-contained (not part of the SPA shell).
+ * (reportFileEntity): GET / (rows, with limit/offset), GET /count, POST /export (all rows). The page
+ * is standalone (not part of the SPA shell) but calls through the shell's App.services.api, so the
+ * rows come in the language chosen in Settings, not the browser's (#9357), and a failure is the
+ * ApiError the shared apiErrors gate reads: a 400/409 refusal is quoted, anything else keeps the
+ * neutral fallback (#7151, #7263).
  */
-const reportHttp = {
-  // A failure carries the status and the server's text the way the shell's ApiError does, so the
-  // shared apiErrors gate decides what the page may show: a 400/409 refusal (a parameter the report
-  // controller rejected) is quoted, anything else keeps the neutral fallback (#7151, #7263).
-  async failure(r) {
-    const text = await r.text().catch(() => '');
-    let reason = '';
-    // The body's one sentence, read as every client reads it (#8856); a non-JSON body carries none.
-    try { reason = App.services.apiErrors.messageOf(JSON.parse(text)); } catch (_) { /* non-JSON */ }
-    const err = new Error('HTTP ' + r.status);
-    err.httpStatus = r.status;
-    err.errorMessage = reason;
-    return err;
-  },
-  async get(url) {
-    const r = await fetch(url, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' });
-    if (!r.ok) throw await this.failure(r);
-    const t = await r.text();
-    return t ? JSON.parse(t) : null;
-  },
-  async post(url, body) {
-    const r = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-      body: JSON.stringify(body || {}),
-      credentials: 'same-origin',
-    });
-    if (!r.ok) throw await this.failure(r);
-    const t = await r.text();
-    return t ? JSON.parse(t) : null;
-  },
-};
 
 document.addEventListener('alpine:init', () => {
   Alpine.data('reportPage', () => ({
@@ -414,8 +385,8 @@ document.addEventListener('alpine:init', () => {
         // the most recent records in the report's natural order - rather than the first ones.
         try {
           const c = filtered
-            ? await reportHttp.post(this.apiBase + '/count', { conditions, ...params })
-            : await reportHttp.get(this.apiBase + '/count');
+            ? await App.services.api.post(this.apiBase + '/count', { conditions, ...params })
+            : await App.services.api.get(this.apiBase + '/count');
           this.count = (c && c.count != null) ? c.count : 0;
         } catch (e) { this.count = 0; }
         const offset = this.preview
@@ -423,9 +394,9 @@ document.addEventListener('alpine:init', () => {
           : (this.page - 1) * this.limit;
         let rows;
         if (filtered) {
-          rows = await reportHttp.post(this.apiBase + '/search', { ${dollar}limit: this.limit, ${dollar}offset: offset, conditions, ...params });
+          rows = await App.services.api.post(this.apiBase + '/search', { ${dollar}limit: this.limit, ${dollar}offset: offset, conditions, ...params });
         } else {
-          rows = await reportHttp.get(this.apiBase + '?${dollar}limit=' + this.limit + '&${dollar}offset=' + offset);
+          rows = await App.services.api.get(this.apiBase + '?${dollar}limit=' + this.limit + '&${dollar}offset=' + offset);
         }
         this.rows = rows || [];
         // Columns come from the row keys (the report's result-set aliases, e.g. "Member Name"),
@@ -623,7 +594,7 @@ document.addEventListener('alpine:init', () => {
     // filters and parameters in force; 'page' is the page of rows on screen.
     async exportScopeRows(scope) {
       if (scope === 'page') return (this.rows || []).slice();
-      const data = await reportHttp.post(this.apiBase + '/export', { conditions: this.conditions(), ...this.paramValues() });
+      const data = await App.services.api.post(this.apiBase + '/export', { conditions: this.conditions(), ...this.paramValues() });
       return Array.isArray(data) ? data : [];
     },
     // Export the rows in scope as CSV.

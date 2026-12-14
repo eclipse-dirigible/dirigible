@@ -212,7 +212,7 @@ document.addEventListener('alpine:init', () => {
       this.error = '';
       try {
         const url = PRINT_URL + '/' + encodeURIComponent(this.entity) + '?' + this.lang() + '&template=' + encodeURIComponent(template.name);
-        const response = await fetch(url, {
+        const response = await App.services.api.fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Accept': 'application/pdf', 'X-Requested-With': 'XMLHttpRequest' },
           credentials: 'same-origin',
@@ -244,7 +244,7 @@ document.addEventListener('alpine:init', () => {
 
     /** Makes the template the one that prints: the selection is a tenant configuration. */
     async setActive(template) {
-      await this.command(() => fetch(CONFIGURATION_URL, {
+      await this.command(() => App.services.api.fetch(CONFIGURATION_URL, {
         method: 'PUT',
         headers: { ...HEADERS, 'Content-Type': 'application/json' },
         credentials: 'same-origin',
@@ -254,7 +254,7 @@ document.addEventListener('alpine:init', () => {
 
     /** Clears the selection: the newest shipped version prints, and every release switches to its own. */
     async useDefault() {
-      await this.command(() => fetch(CONFIGURATION_URL + '?key=' + encodeURIComponent(this.selectionKey), {
+      await this.command(() => App.services.api.fetch(CONFIGURATION_URL + '?key=' + encodeURIComponent(this.selectionKey), {
         method: 'DELETE',
         headers: HEADERS,
         credentials: 'same-origin',
@@ -282,7 +282,7 @@ document.addEventListener('alpine:init', () => {
       const name = this.duplicateName.trim();
       if (!source || !this.duplicateNameValid) return;
       const url = this.templatesUrl(source.name) + '/duplicate?' + this.lang() + '&as=' + encodeURIComponent(name);
-      const done = await this.command(() => fetch(url, { method: 'POST', headers: HEADERS, credentials: 'same-origin' }),
+      const done = await this.command(() => App.services.api.fetch(url, { method: 'POST', headers: HEADERS, credentials: 'same-origin' }),
           this.t('shell.printTemplates.duplicated', '{{name}} created', { name: name }));
       if (done) this.closeDuplicate();
     },
@@ -304,7 +304,7 @@ document.addEventListener('alpine:init', () => {
     async save() {
       const editor = this.editor;
       if (!editor) return;
-      const done = await this.command(() => fetch(this.templatesUrl(editor.name) + '?' + this.lang(), {
+      const done = await this.command(() => App.services.api.fetch(this.templatesUrl(editor.name) + '?' + this.lang(), {
         method: 'PUT',
         headers: { ...HEADERS, 'Content-Type': 'text/plain' },
         credentials: 'same-origin',
@@ -326,7 +326,7 @@ document.addEventListener('alpine:init', () => {
     async remove() {
       const target = this.removeTarget;
       if (!target) return;
-      const done = await this.command(() => fetch(this.templatesUrl(target.name) + '?' + this.lang(), {
+      const done = await this.command(() => App.services.api.fetch(this.templatesUrl(target.name) + '?' + this.lang(), {
         method: 'DELETE',
         headers: HEADERS,
         credentials: 'same-origin',
@@ -408,7 +408,7 @@ document.addEventListener('alpine:init', () => {
     /** A JSON read; a refusal is shown and null returned. */
     async read(url) {
       try {
-        const response = await fetch(url, { headers: HEADERS, credentials: 'same-origin' });
+        const response = await App.services.api.fetch(url, { headers: HEADERS, credentials: 'same-origin' });
         if (!response.ok) {
           this.error = this.messageFor(response.status, await this.refusalOf(response));
           return null;
@@ -424,7 +424,7 @@ document.addEventListener('alpine:init', () => {
     /** A plain-text read (a template's source); a refusal is shown and null returned. */
     async readText(url) {
       try {
-        const response = await fetch(url, { headers: { 'Accept': 'text/plain', 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' });
+        const response = await App.services.api.fetch(url, { headers: { 'Accept': 'text/plain', 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' });
         if (!response.ok) {
           this.error = this.messageFor(response.status, await this.refusalOf(response));
           return null;

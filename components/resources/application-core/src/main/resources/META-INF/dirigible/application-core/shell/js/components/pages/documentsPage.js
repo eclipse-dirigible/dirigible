@@ -328,7 +328,7 @@ document.addEventListener('alpine:init', () => {
           const url = (this.unpackZips && f.name.toLowerCase().endsWith('.zip'))
             ? this.base + '/zip?path=' + this.pathParam(this.folder.path)
             : this.base + '?path=' + this.pathParam(this.folder.path);
-          const r = await fetch(url, { method: 'POST', body: fd, credentials: 'same-origin', headers: { 'X-Requested-With': 'Fetch' } });
+          const r = await App.services.api.fetch(url, { method: 'POST', body: fd, credentials: 'same-origin', headers: { 'X-Requested-With': 'Fetch' } });
           if (!r.ok) {
             // a refusal (a name taken, a protected document, a broken archive) is quoted, anything else is not (#8856)
             const body = await r.json().catch(() => null);
