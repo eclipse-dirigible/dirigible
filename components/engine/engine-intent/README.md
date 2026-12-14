@@ -639,6 +639,19 @@ never replaces a value sent. The days are an integer field of the record or of a
 - { name: due, type: date, follows: "addDays(date, Customer.dueDays)" }
 ```
 
+A to-one follows a lookup by a typed value with `follows:` on the relation (#9326) - an account's
+Parent is the account whose number is the longest proper prefix of its own Number, its Category the
+category keyed by the number's first digit, its Settlement Class its Parent's. Typing the number
+selects them in the form before save; a record the user picks stays, and the server fills only a
+relation that arrives empty. No match (or, for `lookup`, several) leaves it empty:
+
+```yaml
+relations:
+  - { name: Parent,          kind: manyToOne, to: Account,         follows: "longestPrefix(number)" }
+  - { name: Category,        kind: manyToOne, to: Category,        follows: "lookup(id, substring(number, 1, 1))" }
+  - { name: SettlementClass, kind: manyToOne, to: SettlementClass, follows: "Parent.SettlementClass" }
+```
+
 ## view - calendar, range, slots
 
 ```yaml
