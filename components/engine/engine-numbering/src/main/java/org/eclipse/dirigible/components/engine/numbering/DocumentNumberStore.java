@@ -18,7 +18,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.database.sql.DataType;
@@ -120,11 +122,12 @@ class DocumentNumberStore {
      *
      * @param series the series identity
      * @param partition the partition value ({@code ""} when unpartitioned)
+     * @param rows where the numbers of this partition may already be stored, or {@code null}
      * @return the allocation
      * @throws SQLException if the allocation fails
      * @throws IllegalStateException if the series is not declared for this tenant
      */
-    Allocation allocate(String series, String partition) throws SQLException {
+    Allocation allocate(String series, String partition, NumberedRows rows) throws SQLException {
         try (Connection connection = dataSourcesManager.getDefaultDataSource()
                                                        .getConnection()) {
             ensureTableExists(connection);
@@ -134,7 +137,7 @@ class DocumentNumberStore {
             // transaction on any failed statement); rows are never deleted, so exists-then-increment
             // cannot un-happen.
             if (!partition.isEmpty() && !exists(connection, series, partition)) {
-                materializePartition(connection, series, partition);
+                materializePartition(connection, series, partition, rows);
             }
             // Inside the write the number is for, when one is open (#8113): a create the database refuses
             // after the number was drawn - a duplicate key, a value its column cannot hold - then rolls
@@ -241,19 +244,102 @@ class DocumentNumberStore {
      * seed and the first document rendered ...0001. Partition values are data, so this is the only
      * place a partition row can be born.
      *
+     * <p>
+     * A partition whose numbers are already stored - the series was partitioned differently until now
+     * (#9322) - starts from the highest of them instead: the base counter says nothing about THIS
+     * partition's rows, and a restart there would issue a number the partition already holds.
+     *
      * @param connection the connection (autocommit)
      * @param series the series identity
      * @param partition the new partition value
+     * @param rows where the partition's numbers may already be stored, or {@code null} when unknown
      * @throws SQLException if the reads or the insert fail
      * @throws IllegalStateException if the series has no base row - it was never declared
      */
-    private void materializePartition(Connection connection, String series, String partition) throws SQLException {
+    private void materializePartition(Connection connection, String series, String partition, NumberedRows rows) throws SQLException {
         if (!exists(connection, series, "")) {
             throw new IllegalStateException("Document-number series [" + series + "] partition [" + partition
                     + "] is not declared for this tenant - declare it in a .numbers artefact");
         }
         Allocation base = read(connection, series, "");
-        insertRow(connection, series, partition, base.prefix(), base.size(), base.value());
+        long counter = rows == null ? base.value() : highestStored(connection, rows, partition, base.prefix()).orElse(base.value());
+        insertRow(connection, series, partition, base.prefix(), base.size(), counter);
+    }
+
+    /**
+     * The highest number the partition's stored rows carry: the digits after the series' prefix, read
+     * from every row whose partition columns hold the partition's components. A value that is not the
+     * prefix followed by digits only - a placeholder a number issued later will replace, a number of an
+     * earlier prefix - does not count.
+     *
+     * @param connection the connection
+     * @param rows where the numbers are stored
+     * @param partition the partition value, its components joined by
+     *        {@link DocumentNumberService#PARTITION_SEPARATOR}
+     * @param prefix the series' prefix
+     * @return the highest number, empty when the table is absent or holds none for the partition
+     * @throws SQLException if the read fails
+     */
+    private static OptionalLong highestStored(Connection connection, NumberedRows rows, String partition, String prefix)
+            throws SQLException {
+        String[] components = partition.split(Pattern.quote(DocumentNumberService.PARTITION_SEPARATOR), -1);
+        if (components.length != rows.partitionColumns()
+                                     .size()
+                || !SqlFactory.getNative(connection)
+                              .existsTable(connection, rows.table())) {
+            return OptionalLong.empty();
+        }
+        StringBuilder where = new StringBuilder();
+        for (int i = 0; i < components.length; i++) {
+            where.append(i == 0 ? "" : " AND ")
+                 .append(rows.partitionColumns()
+                             .get(i))
+                 .append(components[i].isEmpty() ? " IS NULL" : " = ?");
+        }
+        String sql = SqlFactory.getNative(connection)
+                               .select()
+                               .column(rows.numberColumn())
+                               .from(rows.table())
+                               .where(where.toString())
+                               .build();
+        String safePrefix = prefix == null ? "" : prefix;
+        long highest = -1;
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            int parameter = 1;
+            for (String component : components) {
+                if (!component.isEmpty()) {
+                    bindComponent(statement, parameter++, component);
+                }
+            }
+            try (ResultSet resultSet = statement.executeQuery()) {
+                while (resultSet.next()) {
+                    highest = Math.max(highest, sequenceOf(resultSet.getString(1), safePrefix));
+                }
+            }
+        }
+        return highest < 0 ? OptionalLong.empty() : OptionalLong.of(highest);
+    }
+
+    /**
+     * A numeric component binds as a number - PostgreSQL does not compare an integer column to text.
+     */
+    private static void bindComponent(PreparedStatement statement, int index, String component) throws SQLException {
+        if (component.matches("-?\\d{1,18}")) {
+            statement.setLong(index, Long.parseLong(component));
+        } else {
+            statement.setString(index, component);
+        }
+    }
+
+    /**
+     * The sequence of a rendered number: the digits after the prefix, or -1 when it is anything else.
+     */
+    private static long sequenceOf(String number, String prefix) {
+        if (number == null || !number.startsWith(prefix)) {
+            return -1;
+        }
+        String digits = number.substring(prefix.length());
+        return digits.matches("\\d{1,18}") ? Long.parseLong(digits) : -1;
     }
 
     /** Inserts one series row with the given counter, tolerating a concurrent identical insert. */
@@ -350,7 +436,7 @@ class DocumentNumberStore {
                                                        .getConnection()) {
             ensureTableExists(connection);
             if (!exists(connection, series, partition)) {
-                materializePartition(connection, series, partition);
+                materializePartition(connection, series, partition, null);
             }
         }
     }

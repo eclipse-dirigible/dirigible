@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.LinkedHashMap;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.FieldIntent;
@@ -40,6 +41,10 @@ import org.eclipse.dirigible.components.intent.model.StepIntent;
  * like any other.
  */
 final class NumberingSupport {
+
+    /** Joins the names (and defaults) of the relations partitioning one series in a descriptor. */
+    private static final String PARTITION_LIST_SEPARATOR = ",";
+
 
     private NumberingSupport() {}
 
@@ -97,14 +102,15 @@ final class NumberingSupport {
         Map<String, Object> coordinates = new LinkedHashMap<>();
         coordinates.put("field", IntentNaming.pascalCase(field.getName()));
         coordinates.put("series", number.getSeries() == null ? entity.getName() : number.getSeries());
-        // The partition FK property the stamp reads off the entity ("" = tenant-wide series).
-        String per = number.getPer() == null || number.getPer()
-                                                      .isBlank() ? "" : IntentNaming.pascalCase(number.getPer());
+        // The partition FK properties the stamp reads off the entity, comma-joined in the order of
+        // `per:` ("" = tenant-wide series).
+        String per = partitionProperties(number);
         coordinates.put("per", per);
-        // The partition the stamp falls back to when the FK is null on the loaded row: the
+        // The partition each relation falls back to when its FK is null on the loaded row: the
         // relation's `init:` default (#7101) - the same value the create-time allocator uses,
         // so both stamp paths resolve the default company to ITS partition, never the base row.
-        coordinates.put("perDefault", partitionDefault(entity, per));
+        // Comma-joined like `per`, an empty entry for a relation that carries none.
+        coordinates.put("perDefault", partitionDefaults(entity, number));
         return coordinates;
     }
 
@@ -223,13 +229,10 @@ final class NumberingSupport {
      * accepts is a parse error on a relation (#7147).
      *
      * @param entity the entity declaring the numbered field
-     * @param per the pascal-cased partition relation name ("" when the series is tenant-wide)
+     * @param per the pascal-cased partition relation name
      * @return the relation's init value, or "" when it declares none
      */
     private static String partitionDefault(EntityIntent entity, String per) {
-        if (per.isEmpty()) {
-            return "";
-        }
         for (RelationIntent relation : entity.getRelations()) {
             if (relation.getName() != null && per.equals(IntentNaming.pascalCase(relation.getName()))) {
                 return relation.getInit() == null ? ""
@@ -238,5 +241,30 @@ final class NumberingSupport {
             }
         }
         return "";
+    }
+
+    /**
+     * The pascal-cased names of the relations partitioning the number's series, comma-joined in the
+     * order of {@code per:} ({@code "CashDesk,Kind"}); "" when the series is tenant-wide.
+     *
+     * @param number the number declaration
+     * @return the joined property names
+     */
+    private static String partitionProperties(NumberIntent number) {
+        return number.getPer()
+                     .stream()
+                     .map(IntentNaming::pascalCase)
+                     .collect(Collectors.joining(PARTITION_LIST_SEPARATOR));
+    }
+
+    /** The {@code init:} default of each partitioning relation, comma-joined like the properties. */
+    private static String partitionDefaults(EntityIntent entity, NumberIntent number) {
+        String defaults = number.getPer()
+                                .stream()
+                                .map(per -> partitionDefault(entity, IntentNaming.pascalCase(per)))
+                                .collect(Collectors.joining(PARTITION_LIST_SEPARATOR));
+        // Several relations none of which declares a default read as "no default", exactly as one does.
+        return defaults.chars()
+                       .allMatch(c -> c == PARTITION_LIST_SEPARATOR.charAt(0)) ? "" : defaults;
     }
 }

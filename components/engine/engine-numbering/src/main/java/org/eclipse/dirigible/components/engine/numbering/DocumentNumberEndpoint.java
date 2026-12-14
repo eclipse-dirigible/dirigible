@@ -55,6 +55,8 @@ public class DocumentNumberEndpoint extends BaseEndpoint {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(DocumentNumberEndpoint.class);
 
+    private static final String LABEL_SEPARATOR = " / ";
+
     private final DocumentNumberService service;
     private final NumberSeriesDeclarationService declarationService;
 
@@ -74,22 +76,15 @@ public class DocumentNumberEndpoint extends BaseEndpoint {
             // operator can seed a company's starting number before its first document.
             Map<String, NumberSeriesDeclaration> partitionSources = new LinkedHashMap<>();
             for (NumberSeriesDeclaration declaration : declarationService.getAll()) {
-                if (declaration.getPartitionTable() != null && !declaration.getPartitionTable()
-                                                                           .isBlank()) {
+                if (!declaration.getPartitionSources()
+                                .isEmpty()) {
                     partitionSources.putIfAbsent(declaration.getName(), declaration);
                 }
             }
             Map<String, Map<String, String>> labelsBySeries = new LinkedHashMap<>();
             for (Map.Entry<String, NumberSeriesDeclaration> source : partitionSources.entrySet()) {
-                Map<String, String> labels = new LinkedHashMap<>();
-                for (DocumentNumberStore.PartitionValue value : service.partitionSource(source.getValue()
-                                                                                              .getPartitionTable(),
-                        source.getValue()
-                              .getPartitionKey(),
-                        source.getValue()
-                              .getPartitionLabel())) {
-                    labels.put(value.value(), value.label());
-                }
+                Map<String, String> labels = partitionLabels(source.getValue()
+                                                                   .getPartitionSources());
                 labelsBySeries.put(source.getKey(), labels);
             }
 
@@ -141,6 +136,31 @@ public class DocumentNumberEndpoint extends BaseEndpoint {
             LOGGER.error("Failed to list the document-number series", ex);
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
         }
+    }
+
+    /**
+     * Every partition value a series can be partitioned by, with its label. A series partitioned by
+     * several relations (#9322) has one value per combination of the sources' values, keyed by the
+     * components joined the way an allocation joins them and labelled by the components' labels joined
+     * with a slash - "Main desk / Cash receipt order".
+     */
+    private Map<String, String> partitionLabels(List<NumberSeriesDeclaration.PartitionSource> sources) throws SQLException {
+        Map<String, String> combined = null;
+        for (NumberSeriesDeclaration.PartitionSource source : sources) {
+            Map<String, String> next = new LinkedHashMap<>();
+            for (DocumentNumberStore.PartitionValue value : service.partitionSource(source.table(), source.key(), source.label())) {
+                if (combined == null) {
+                    next.put(value.value(), value.label());
+                    continue;
+                }
+                for (Map.Entry<String, String> prefix : combined.entrySet()) {
+                    next.put(prefix.getKey() + DocumentNumberService.PARTITION_SEPARATOR + value.value(),
+                            prefix.getValue() + LABEL_SEPARATOR + value.label());
+                }
+            }
+            combined = next;
+        }
+        return combined;
     }
 
     /** Set the next value a series will allocate. */

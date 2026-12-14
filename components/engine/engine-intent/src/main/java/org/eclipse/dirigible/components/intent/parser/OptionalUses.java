@@ -118,9 +118,9 @@ final class OptionalUses {
                     }
                 }
                 for (FieldIntent field : entity.getFields()) {
-                    if (field.getNumber() != null && relation.getName()
-                                                             .equals(field.getNumber()
-                                                                          .getPer())) {
+                    if (field.getNumber() != null && field.getNumber()
+                                                          .getPer()
+                                                          .contains(relation.getName())) {
                         issues.add(subject + " and partitions the number series of [" + field.getName()
                                 + "] - a series cannot be partitioned by a value that may be absent");
                     }

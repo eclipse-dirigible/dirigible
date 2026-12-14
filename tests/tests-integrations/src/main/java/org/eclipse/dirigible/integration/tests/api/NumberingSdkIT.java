@@ -66,10 +66,22 @@ class NumberingSdkIT extends IntegrationTest {
     private static final String PARTITIONED_SERIES = "NumberingPartIT";
     private static final String PARTITION_TABLE = "NUMBERING_IT_COMPANY";
 
+    /**
+     * A series partitioned by two relations (#9322): its two partition sources and the table holding
+     * its numbers.
+     */
+    private static final String ROWS_SERIES = "NumberingRowsIT";
+    private static final String DESK_TABLE = "NUMBERING_IT_DESK";
+    private static final String KIND_TABLE = "NUMBERING_IT_KIND";
+    private static final String ORDER_TABLE = "NUMBERING_IT_ORDER";
+
     /** Declared shape: prefix {@code T-} in a total width of 6 → {@code T-0001}. */
     private static final String NUMBERS_CONTENT = "{\"series\": [{\"name\": \"" + SERIES + "\", \"prefix\": \"T-\", \"size\": 6},"
             + " {\"name\": \"" + PARTITIONED_SERIES + "\", \"prefix\": \"P-\", \"size\": 6," + " \"partitions\": {\"table\": \""
-            + PARTITION_TABLE + "\", \"key\": \"COMPANY_ID\", \"label\": \"COMPANY_NAME\"}}]}";
+            + PARTITION_TABLE + "\", \"key\": \"COMPANY_ID\", \"label\": \"COMPANY_NAME\"}}," + " {\"name\": \"" + ROWS_SERIES
+            + "\", \"prefix\": \"R-\", \"size\": 6, \"partitions\": [" + "{\"table\": \"" + DESK_TABLE
+            + "\", \"key\": \"DESK_ID\", \"label\": \"DESK_NAME\"}," + " {\"table\": \"" + KIND_TABLE
+            + "\", \"key\": \"KIND_ID\", \"label\": \"KIND_NAME\"}]}]}";
     /** The same series declared DIFFERENTLY by another module - must fail that artefact. */
     private static final String RIVAL_NUMBERS_CONTENT = "{\"series\": [{\"name\": \"" + SERIES + "\", \"prefix\": \"X-\", \"size\": 8}]}";
 
@@ -273,6 +285,46 @@ class NumberingSdkIT extends IntegrationTest {
         }, ASSERTION_TIMEOUT_SECONDS);
     }
 
+    /**
+     * A series partitioned by two relations (#9322): its partition value joins both components, a
+     * partition NEW to the series continues from the highest number its own rows already hold - the
+     * digits after the prefix, never a placeholder or a number of another partition - and the settings
+     * surface labels it by both relations' labels.
+     */
+    @Test
+    void aSeriesPartitionedByTwoRelationsContinuesFromTheNumbersItsPartitionAlreadyHolds() throws Exception {
+        try (java.sql.Connection connection = dataSourcesManager.getDefaultDataSource()
+                                                                .getConnection();
+                java.sql.Statement statement = connection.createStatement()) {
+            statement.executeUpdate("CREATE TABLE \"" + DESK_TABLE + "\" (\"DESK_ID\" INTEGER PRIMARY KEY, \"DESK_NAME\" VARCHAR(100))");
+            statement.executeUpdate("INSERT INTO \"" + DESK_TABLE + "\" VALUES (1, 'Main desk'), (2, 'Second desk')");
+            statement.executeUpdate("CREATE TABLE \"" + KIND_TABLE + "\" (\"KIND_ID\" INTEGER PRIMARY KEY, \"KIND_NAME\" VARCHAR(100))");
+            statement.executeUpdate("INSERT INTO \"" + KIND_TABLE + "\" VALUES (1, 'Cash receipt order'), (2, 'Cash payment order')");
+            statement.executeUpdate("CREATE TABLE \"" + ORDER_TABLE + "\" (\"DESK\" INTEGER, \"KIND\" INTEGER, \"NUM\" VARCHAR(100))");
+            statement.executeUpdate("INSERT INTO \"" + ORDER_TABLE + "\" VALUES (1, 1, 'R-0001'), (1, 2, 'R-0002'), (1, 1, 'R-0003'),"
+                    + " (1, 2, '1f0e9a3c-5b7d-4e21-8c6a-0123456789ab'), (2, 1, 'R-0099')");
+        }
+        publishDeclarationAndController();
+
+        restAssuredExecutor.execute(() -> {
+            assertEquals("R-0004", allocate("/nextRows/1/1"), "receipts 1 and 3 are held: the next one is 4");
+            assertEquals("R-0003", allocate("/nextRows/1/2"),
+                    "the placeholder of a number not issued yet does not count: payment 2 is held");
+            assertEquals("R-0100", allocate("/nextRows/2/1"), "another desk's rows are its own partition");
+            assertEquals("R-0001", allocate("/nextRows/2/2"), "a partition holding nothing starts from the base counter");
+            assertEquals("R-0005", allocate("/nextRows/1/1"), "and a partition that exists continues from its counter, not its rows");
+
+            given().when()
+                   .get("/services/core/numbering")
+                   .then()
+                   .statusCode(200)
+                   .body("find { it.series == '" + ROWS_SERIES + "' && it.partition == '1/2' }.partitionLabel",
+                           equalTo("Main desk / Cash payment order"))
+                   .body("find { it.series == '" + ROWS_SERIES + "' && it.partition == '2/2' }.partitionLabel",
+                           equalTo("Second desk / Cash payment order"));
+        }, ASSERTION_TIMEOUT_SECONDS);
+    }
+
     @Test
     void aFreshPartitionInheritsTheBaseRowsSeededCounter() {
         publishDeclarationAndController();
@@ -330,6 +382,9 @@ class NumberingSdkIT extends IntegrationTest {
                                                                 .getConnection();
                 java.sql.Statement statement = connection.createStatement()) {
             statement.executeUpdate("DROP TABLE IF EXISTS \"" + PARTITION_TABLE + "\"");
+            for (String table : new String[] {DESK_TABLE, KIND_TABLE, ORDER_TABLE}) {
+                statement.executeUpdate("DROP TABLE IF EXISTS \"" + table + "\"");
+            }
         }
         boolean cleaned = false;
         for (String path : new String[] {CONTROLLER_PATH, NUMBERS_PATH, RIVAL_NUMBERS_PATH}) {
@@ -388,6 +443,12 @@ class NumberingSdkIT extends IntegrationTest {
                     @Get("/nextPartitioned/{partition}")
                     public String nextPartitioned(@PathParam("partition") String partition) {
                         return DocumentNumbers.next("NumberingPartIT", partition);
+                    }
+
+                    @Get("/nextRows/{desk}/{kind}")
+                    public String nextRows(@PathParam("desk") String desk, @PathParam("kind") String kind) {
+                        return DocumentNumbers.next("NumberingRowsIT", DocumentNumbers.partition(desk, kind), "NUMBERING_IT_ORDER", "NUM",
+                                "DESK", "KIND");
                     }
 
                     @Get("/undeclared")

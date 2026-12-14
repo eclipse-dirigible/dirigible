@@ -30,6 +30,8 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonSyntaxException;
 
 /**
@@ -114,11 +116,7 @@ public class NumberSeriesSynchronizer extends MultitenantBaseSynchronizer<Number
             validate(location, entry, seen);
             NumberSeriesDeclaration declaration =
                     new NumberSeriesDeclaration(location, entry.name, entry.prefix == null ? "" : entry.prefix, entry.size);
-            if (entry.partitions != null) {
-                declaration.setPartitionTable(entry.partitions.table);
-                declaration.setPartitionKey(entry.partitions.key);
-                declaration.setPartitionLabel(entry.partitions.label);
-            }
+            declaration.setPartitionSources(partitionSources(entry));
             declaration.updateKey();
             try {
                 NumberSeriesDeclaration existing = getService().findByKey(declaration.getKey());
@@ -146,11 +144,35 @@ public class NumberSeriesSynchronizer extends MultitenantBaseSynchronizer<Number
         } catch (IllegalArgumentException ex) {
             throw new ParseException("Series [" + entry.name + "] in [" + location + "]: " + ex.getMessage(), 0);
         }
-        if (entry.partitions != null) {
-            validateIdentifier(location, entry.name, "partitions.table", entry.partitions.table);
-            validateIdentifier(location, entry.name, "partitions.key", entry.partitions.key);
-            validateIdentifier(location, entry.name, "partitions.label", entry.partitions.label);
+        for (NumberSeriesDeclaration.PartitionSource source : partitionSources(entry)) {
+            validateIdentifier(location, entry.name, "partitions.table", source.table());
+            validateIdentifier(location, entry.name, "partitions.key", source.key());
+            validateIdentifier(location, entry.name, "partitions.label", source.label());
         }
+    }
+
+    /**
+     * The partition sources of an entry: {@code "partitions"} is one source for a series partitioned by
+     * one relation, or a list of them - one per relation, in the order of the intent's {@code per:} -
+     * for a series partitioned by several (#9322).
+     */
+    private static List<NumberSeriesDeclaration.PartitionSource> partitionSources(SeriesEntry entry) throws ParseException {
+        if (entry.partitions == null || entry.partitions.isJsonNull()) {
+            return List.of();
+        }
+        JsonArray declared = entry.partitions.isJsonArray() ? entry.partitions.getAsJsonArray() : new JsonArray();
+        if (!entry.partitions.isJsonArray()) {
+            declared.add(entry.partitions);
+        }
+        List<NumberSeriesDeclaration.PartitionSource> sources = new ArrayList<>();
+        for (JsonElement element : declared) {
+            if (!element.isJsonObject()) {
+                throw new ParseException("Series [" + entry.name + "]: `partitions` must be {table, key, label} or a list of them", 0);
+            }
+            PartitionsEntry source = GSON.fromJson(element, PartitionsEntry.class);
+            sources.add(new NumberSeriesDeclaration.PartitionSource(source.table, source.key, source.label));
+        }
+        return sources;
     }
 
     /**
@@ -348,13 +370,14 @@ public class NumberSeriesSynchronizer extends MultitenantBaseSynchronizer<Number
         String name;
         String prefix;
         int size;
-        PartitionsEntry partitions;
+        JsonElement partitions;
     }
 
     /**
      * The optional partition source of a partitioned series: the physical table whose rows are the
      * partition values ({@code key} column) with their display labels ({@code label} column) - what
-     * lets the settings page label partition rows and list every value before its first allocation.
+     * lets the settings page label partition rows and list every value before its first allocation. A
+     * series partitioned by several relations lists one such source per relation.
      */
     private static class PartitionsEntry {
         String table;

@@ -9,6 +9,11 @@
  */
 package org.eclipse.dirigible.components.engine.numbering;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
 import org.eclipse.dirigible.components.base.artefact.Artefact;
 
 import com.google.gson.annotations.Expose;
@@ -35,6 +40,21 @@ public class NumberSeriesDeclaration extends Artefact {
     /** The Constant ARTEFACT_TYPE. */
     public static final String ARTEFACT_TYPE = "numbers";
 
+    /**
+     * Joins the coordinates of several partition sources in one column; an identifier never holds it.
+     */
+    public static final String SOURCE_SEPARATOR = ",";
+
+    /**
+     * One partition source: where the values of one partitioning relation, with their labels, are read.
+     *
+     * @param table the table whose rows are the values
+     * @param key the column holding the value
+     * @param label the column holding its display label
+     */
+    public record PartitionSource(String table, String key, String label) {
+    }
+
     /** The id. */
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -56,7 +76,10 @@ public class NumberSeriesDeclaration extends Artefact {
      * are the partition values, so the management surface can label a partition row by the entity's
      * display name and list a (virtual) row for every value BEFORE its first allocation - an operator
      * seeds a company's starting number before its first document. Authored physical coordinates,
-     * exactly like a {@code .csvim}'s table/columns. Empty for an unpartitioned series.
+     * exactly like a {@code .csvim}'s table/columns. Empty for an unpartitioned series. A series
+     * partitioned by several relations (#9322) names one source per relation, in the order of the
+     * intent's {@code per:}; the three coordinate columns then hold the sources' values joined by
+     * {@link #SOURCE_SEPARATOR}.
      */
     @Column(name = "DECLARATION_PARTITION_TABLE", columnDefinition = "VARCHAR", nullable = true, length = 255)
     @Expose
@@ -199,6 +222,44 @@ public class NumberSeriesDeclaration extends Artefact {
      */
     public void setPartitionLabel(String partitionLabel) {
         this.partitionLabel = partitionLabel;
+    }
+
+    /**
+     * The partition sources, one per partitioning relation in the order of the intent's {@code per:}.
+     *
+     * @return the sources, empty for an unpartitioned series
+     */
+    public List<PartitionSource> getPartitionSources() {
+        if (partitionTable == null || partitionTable.isBlank()) {
+            return List.of();
+        }
+        String[] tables = partitionTable.split(SOURCE_SEPARATOR);
+        String[] keys = partitionKey.split(SOURCE_SEPARATOR);
+        String[] labels = partitionLabel.split(SOURCE_SEPARATOR);
+        List<PartitionSource> sources = new ArrayList<>(tables.length);
+        for (int i = 0; i < tables.length; i++) {
+            sources.add(new PartitionSource(tables[i], keys[i], labels[i]));
+        }
+        return sources;
+    }
+
+    /**
+     * Sets the partition sources, one per partitioning relation in the order of the intent's
+     * {@code per:}.
+     *
+     * @param sources the sources, empty for an unpartitioned series
+     */
+    public void setPartitionSources(List<PartitionSource> sources) {
+        this.partitionTable = join(sources, PartitionSource::table);
+        this.partitionKey = join(sources, PartitionSource::key);
+        this.partitionLabel = join(sources, PartitionSource::label);
+    }
+
+    private static String join(List<PartitionSource> sources, Function<PartitionSource, String> coordinate) {
+        return sources.isEmpty() ? null
+                : sources.stream()
+                         .map(coordinate)
+                         .collect(Collectors.joining(SOURCE_SEPARATOR));
     }
 
     /**

@@ -222,14 +222,8 @@ public class ${controllerClass} {
 #end
 #foreach($number in $stampNumbers)
                 if (unnumbered(issued.${number.field})) {
-#if($number.per && $number.per != "")
-#if($number.perDefault && $number.perDefault != "")
-                    values.put("${number.field}", org.eclipse.dirigible.sdk.numbering.DocumentNumbers.next("${number.seriesJavaLiteral}",
-                            issued.${number.per} == null ? "${number.perDefaultJavaLiteral}" : String.valueOf(issued.${number.per})));
-#else
-                    values.put("${number.field}", org.eclipse.dirigible.sdk.numbering.DocumentNumbers.next("${number.seriesJavaLiteral}",
-                            issued.${number.per} == null ? null : String.valueOf(issued.${number.per})));
-#end
+#if($number.partitionJava)
+                    values.put("${number.field}", repository.next${number.field}Number(${number.partitionJava}));
 #else
                     values.put("${number.field}", org.eclipse.dirigible.sdk.numbering.DocumentNumbers.next("${number.seriesJavaLiteral}"));
 #end
