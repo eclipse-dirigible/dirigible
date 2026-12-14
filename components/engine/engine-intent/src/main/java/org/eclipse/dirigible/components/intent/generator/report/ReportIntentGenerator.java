@@ -39,6 +39,7 @@ import org.eclipse.dirigible.components.intent.generator.print.ReportPrintTempla
 import org.eclipse.dirigible.components.intent.generator.IntentTargetGenerator;
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.FieldIntent;
+import org.eclipse.dirigible.components.intent.model.GeneratesIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
 import org.eclipse.dirigible.components.intent.model.LifecycleStages;
 import org.eclipse.dirigible.components.intent.model.RelationIntent;
@@ -529,10 +530,21 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 }
             }
             AgingQuery aging = report.isAging() ? addAgingMeasures(context, model, source, baseAlias, report, joins, columns) : null;
-            // Last, so every output column keeps its place: the keys are grouped by, never selected.
+            // Last, so every output column keeps its place: the keys are grouped by, and selected only
+            // where a generation reads one.
+            boolean readKeys = readByGeneration(model, report);
             for (ResolvedDimension dimension : plainDimensions) {
-                if (aggregated && dimension.bucket() == null && dimension.ref().key != null) {
-                    columns.add(dimension.ref().key);
+                ColumnRef ref = dimension.ref();
+                if (readKeys && ref.via != null) {
+                    // A generation reads a relation path's key, not the label shown under its alias (#9321).
+                    Map<String, Object> key = ref.key != null ? ref.key
+                            : column(ref.tableAlias, relationPathKeyAlias(dimension.declared()
+                                                                                   .trim()),
+                                    ref.physicalColumn, ref.reportType, "NONE", aggregated);
+                    key.put("select", Boolean.TRUE);
+                    columns.add(key);
+                } else if (aggregated && dimension.bucket() == null && ref.key != null) {
+                    columns.add(ref.key);
                 }
             }
 
@@ -964,13 +976,104 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 dimensions.add(new ResolvedDimension(dimension, ageingColumn, ageingRef, "ageing"));
                 continue;
             }
-            ColumnRef ref = resolve(context, model, source, baseAlias, dimension.trim());
+            ColumnRef ref = resolveDimension(context, model, source, baseAlias, dimension.trim());
             registerJoin(joins, ref);
             Map<String, Object> dimensionColumn = column(ref.tableAlias, ref.displayAlias, ref.physicalColumn, ref.reportType, "NONE",
                     aggregated, ref.translationExpression());
+            if (ref.leafLabel != null) {
+                dimensionColumn.put("label", ref.leafLabel);
+            }
             dimensions.add(new ResolvedDimension(dimension, dimensionColumn, ref, null));
         }
         return dimensions;
+    }
+
+    /**
+     * Resolve a plain dimension. A {@code relation.relation} path - a to-one relation reached through
+     * another, whichever model owns the last one - shows the last target's label like a bare relation
+     * does, and still groups by the target's key (#9321). It used to read the intermediate entity's
+     * foreign-key column, so the report showed a raw id under a column titled with the path. The
+     * emitted alias stays the humanized path (what {@link #outputAliases(ReportIntent)} names), the
+     * shown header is the relation's own name, and the key is grouped by under
+     * {@link #relationPathKeyAlias(String)} - selected when a generation reads the report's rows, so it
+     * reads the key rather than the label.
+     */
+    private static ColumnRef resolveDimension(IntentGenerationContext context, IntentModel model, EntityIntent source, String baseAlias,
+            String path) {
+        ColumnRef first = resolve(context, model, source, baseAlias, path);
+        RelationIntent last = relationPathLeaf(model, source, path);
+        if (last == null || first.join == null) {
+            return first;
+        }
+        EntityIntent intermediate = entityByName(model, relationByName(source, path.substring(0, path.indexOf('.'))).getTo());
+        // Aliased by the entity it hangs off, so the same target reached through two paths stays two joins.
+        String suffix = "_" + first.join.alias;
+        String type = REQUIRED_JOIN_TYPE.equals(first.join.type) ? null : OPTIONAL_JOIN_TYPE;
+        ColumnRef ref = resolve(context, model, intermediate, first.join.alias, last.getName(), suffix, type);
+        ref.via = first.join;
+        ref.leafLabel = ref.displayAlias;
+        ref.displayAlias = humanize(path.replace('.', ' '));
+        if (ref.key != null) {
+            String keyAlias = relationPathKeyAlias(path);
+            ref.key.put("alias", keyAlias);
+            ref.key.put("tId", translationId(keyAlias));
+        }
+        return ref;
+    }
+
+    /**
+     * The to-one relation a {@code relation.relation} dimension ends in (#9321): the second segment
+     * names a to-one relation, not a field, of the local entity the first segment's local relation
+     * reaches. Null for any other dimension.
+     */
+    private static RelationIntent relationPathLeaf(IntentModel model, EntityIntent source, String path) {
+        int dot = path.indexOf('.');
+        if (dot <= 0 || source == null) {
+            return null;
+        }
+        String leaf = path.substring(dot + 1);
+        RelationIntent through = relationByName(source, path.substring(0, dot));
+        if (through == null || through.getTo() == null || through.isCrossModel() || leaf.contains(".")) {
+            return null;
+        }
+        EntityIntent intermediate = entityByName(model, through.getTo());
+        RelationIntent last = intermediate == null || fieldByName(intermediate, leaf) != null ? null : relationByName(intermediate, leaf);
+        return last != null && isToOne(last) ? last : null;
+    }
+
+    /** The alias of the key a {@code relation.relation} dimension groups by (#9321). */
+    private static String relationPathKeyAlias(String path) {
+        return humanize(path.replace('.', ' ') + " id");
+    }
+
+    /**
+     * The column a generation reading the report's rows takes a dimension's value from (#9321): a
+     * {@code relation.relation} dimension shows its target's label under the dimension's alias, so the
+     * generation reads the target's key under its own alias, which the report then selects. Null for
+     * any other dimension, whose alias carries the value it reads.
+     *
+     * @param model the model
+     * @param report the report
+     * @param dimension the authored dimension
+     * @return the key alias, or null
+     */
+    public static String relationPathKeyAlias(IntentModel model, ReportIntent report, String dimension) {
+        if (dimension == null || relationPathLeaf(model, entityByName(model, report.getSource()), dimension.trim()) == null) {
+            return null;
+        }
+        return relationPathKeyAlias(dimension.trim());
+    }
+
+    /** Whether a generation of the model reads the report's rows ({@code fromReport}). */
+    private static boolean readByGeneration(IntentModel model, ReportIntent report) {
+        return model.getGenerates()
+                    .stream()
+                    .filter(GeneratesIntent::readsReport)
+                    .map(g -> g.hasReportRows() ? g.getFromReport()
+                            : g.getItems()
+                               .getFromReport())
+                    .anyMatch(name -> report.getName()
+                                            .equals(name));
     }
 
     private static void addMeasure(IntentGenerationContext context, IntentModel model, EntityIntent source, String baseAlias,
@@ -3787,6 +3890,9 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
     }
 
     private static void registerJoin(Map<String, Join> joins, ColumnRef ref) {
+        if (ref.via != null) {
+            joins.putIfAbsent(ref.via.alias, ref.via);
+        }
         if (ref.join != null) {
             joins.putIfAbsent(ref.join.alias, ref.join);
         }
@@ -4535,6 +4641,12 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         /** Whether the column may hold no value - what makes a parameter predicate coalesce it. */
         private boolean nullable = true;
         private Join join;
+        /**
+         * The join of the intermediate entity a to-one relation path crosses before {@link #join} (#9321).
+         */
+        private Join via;
+        /** The header a column reached through a relation path shows, when it is not the path's alias. */
+        private String leafLabel;
         private Join languageJoin;
         private String languageColumn;
         /**

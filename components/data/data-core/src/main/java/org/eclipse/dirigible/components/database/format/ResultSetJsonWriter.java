@@ -83,7 +83,9 @@ public class ResultSetJsonWriter extends AbstractResultSetWriter<String> {
             for (int i = 1; i <= resultSetMetaData.getColumnCount(); i++) {
                 String name = resultSetMetaData.getColumnName(i);
                 String label = resultSetMetaData.getColumnLabel(i);
-                Object value = resultSet.getObject(name);
+                // By position: two columns may share a name under different labels (a report reading two
+                // tables' ID columns), and a read by name answers the first of them for both.
+                Object value = resultSet.getObject(i);
                 if (value == null && stringify) {
                     value = "[NULL]";
                 }

@@ -74,6 +74,35 @@ class ResultSetJsonWriterTest {
         assertEquals("[{\"BL\":\"[BINARY]\"}]", json);
     }
 
+    /**
+     * Two columns of one physical name under two labels - a report selecting the ID of a table and of
+     * the same table joined again - each carry their own value (#9321). Read by name, both answered the
+     * first column's.
+     */
+    @Test
+    void columnsSharingANameAreReadByPosition() throws Exception {
+        ResultSetMetaData metaData = mock(ResultSetMetaData.class);
+        when(metaData.getColumnCount()).thenReturn(2);
+        when(metaData.getColumnName(1)).thenReturn("ACCOUNT_ID");
+        when(metaData.getColumnLabel(1)).thenReturn("Account Id");
+        when(metaData.getColumnName(2)).thenReturn("ACCOUNT_ID");
+        when(metaData.getColumnLabel(2)).thenReturn("Account Closing Account Id");
+
+        ResultSet resultSet = mock(ResultSet.class);
+        when(resultSet.next()).thenReturn(true, false);
+        when(resultSet.getMetaData()).thenReturn(metaData);
+        when(resultSet.getObject("ACCOUNT_ID")).thenReturn(2);
+        when(resultSet.getObject(1)).thenReturn(2);
+        when(resultSet.getObject(2)).thenReturn(4);
+
+        ResultSetJsonWriter writer = new ResultSetJsonWriter();
+        writer.setStringified(false);
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        writer.write(resultSet, output, Optional.empty());
+
+        assertEquals("[{\"Account Id\":2,\"Account Closing Account Id\":4}]", output.toString(StandardCharsets.UTF_8));
+    }
+
     private static String write(String column, Object value) throws Exception {
         ResultSetJsonWriter writer = new ResultSetJsonWriter();
         writer.setStringified(false);
@@ -89,7 +118,7 @@ class ResultSetJsonWriterTest {
         ResultSet resultSet = mock(ResultSet.class);
         when(resultSet.next()).thenReturn(true, false);
         when(resultSet.getMetaData()).thenReturn(metaData);
-        when(resultSet.getObject(column)).thenReturn(value);
+        when(resultSet.getObject(1)).thenReturn(value);
 
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         writer.write(resultSet, output, Optional.empty());

@@ -295,12 +295,12 @@ public final class ReportItemsSupport {
         (rows ? g.getParameters() : items.getParameters()).forEach(
                 (name, property) -> parameters.add(Map.of("name", name, "property", IntentNaming.pascalCase(property))));
         e.put("reportParameters", parameters);
-        e.put("reportCells", cells(rows ? g.getMap() : items.getMap(), written, byName, report, amountScale));
+        e.put("reportCells", cells(rows ? g.getMap() : items.getMap(), written, byName, model, report, amountScale));
         List<Map<String, Object>> where = new ArrayList<>();
         List<ScheduleConditionIntent> conditions = rows ? g.getWhere() : items.getWhere();
         if (conditions != null) {
             for (ScheduleConditionIntent condition : conditions) {
-                Map<String, Object> term = reading(column(report, condition.getField()));
+                Map<String, Object> term = reading(rowColumn(model, report, condition.getField()));
                 term.put("op", condition.getOp());
                 // A missing value is the empty cell: eq / ne then ask whether the row holds one at all.
                 term.put("value", condition.getValue() == null ? "" : String.valueOf(condition.getValue()));
@@ -318,7 +318,7 @@ public final class ReportItemsSupport {
             }
             return;
         }
-        e.put("counterCells", cells(items.getCounter(), written, byName, report, amountScale));
+        e.put("counterCells", cells(items.getCounter(), written, byName, model, report, amountScale));
         e.put("toItemEntity", items.getTo());
         e.put("toFkProperty", IntentEntities.itemsBackReference(written, g.getTo()));
         e.put("backRefProperty", backReference(g, source));
@@ -368,14 +368,14 @@ public final class ReportItemsSupport {
 
     /** One row shape's cells, each with the conversion its target property takes. */
     private static List<Map<String, Object>> cells(Map<String, String> cells, EntityIntent written, Map<String, EntityIntent> byName,
-            ReportIntent report, int amountScale) {
+            IntentModel model, ReportIntent report, int amountScale) {
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map.Entry<String, String> cell : cells.entrySet()) {
             String kind = kind(written, byName, cell.getKey());
             FieldIntent field = field(written, cell.getKey());
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("targetProp", IntentNaming.pascalCase(cell.getKey()));
-            entry.putAll(reading(column(report, cell.getValue())));
+            entry.putAll(reading(rowColumn(model, report, cell.getValue())));
             entry.put("kind", kind);
             entry.put("scale", "decimal".equals(kind) && field.getScale() != null ? field.getScale() : 2);
             entry.put("sourceScale", amountScale);
@@ -417,6 +417,17 @@ public final class ReportItemsSupport {
         String alias = ReportIntentGenerator.balanceAliases(report)
                                             .get(ReportIntentGenerator.columnKey(name));
         return alias == null ? null : new Column(alias, null, null, ReportIntentGenerator.BALANCE_AMOUNT_ALIASES.containsValue(alias));
+    }
+
+    /**
+     * The column a run reads an authored name from: {@link #column}, except that a
+     * {@code relation.relation} dimension is read by its target's key, its own alias showing the
+     * target's label (#9321).
+     */
+    private static Column rowColumn(IntentModel model, ReportIntent report, String name) {
+        Column column = column(report, name);
+        String key = column == null || column.amount() ? null : ReportIntentGenerator.relationPathKeyAlias(model, report, name);
+        return key == null ? column : new Column(key, null, null, false);
     }
 
     /** The column names an author may use, for a refusal. */

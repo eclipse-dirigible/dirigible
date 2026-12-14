@@ -109,10 +109,9 @@ public class ResultSetCsvWriter extends AbstractResultSetWriter<String> {
                 List<Object> values = new ArrayList<>();
                 for (int i = 1; i <= resultSetMetaData.getColumnCount(); i++) {
                     Object value = null;
-                    String name = resultSetMetaData.getColumnName(i);
                     int dbt = resultSetMetaData.getColumnType(i);
                     if (dbt == Types.BLOB || dbt == Types.BINARY || dbt == Types.LONGVARBINARY || dbt == Types.VARBINARY) {
-                        InputStream is = resultSet.getBinaryStream(name);
+                        InputStream is = resultSet.getBinaryStream(i);
                         if (is == null && stringify) {
                             value = "[NULL]";
                         } else if (is != null) {
@@ -125,7 +124,7 @@ public class ResultSetCsvWriter extends AbstractResultSetWriter<String> {
                             }
                         }
                     } else if (dbt == Types.CLOB || dbt == Types.LONGVARCHAR) {
-                        Clob clob = resultSet.getClob(name);
+                        Clob clob = resultSet.getClob(i);
                         if (clob == null && stringify) {
                             value = "[NULL]";
                         } else if (clob != null) {
@@ -138,7 +137,7 @@ public class ResultSetCsvWriter extends AbstractResultSetWriter<String> {
                             }
                         }
                     } else if (dbt == Types.OTHER) {
-                        Object dataObject = resultSet.getObject(name);
+                        Object dataObject = resultSet.getObject(i);
                         if (dataObject instanceof PGobject) {
                             value = ((PGobject) dataObject).getValue();
                         }
@@ -146,7 +145,7 @@ public class ResultSetCsvWriter extends AbstractResultSetWriter<String> {
                             value = valueString;
                         }
                     } else {
-                        value = resultSet.getObject(name);
+                        value = resultSet.getObject(i);
                         if (value == null && stringify) {
                             value = "[NULL]";
                         }
