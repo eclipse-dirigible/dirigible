@@ -212,6 +212,7 @@
       "fieldReferenceMissing": "{label} {id} does not exist",
       "actionStatusNotAllowed": "{action} is allowed only from {allowed} - this {entity} is {status}",
       "actionConditionNotMet": "{action} requires {condition}",
+      "actionGuardNotMet": "{action} is not possible for this {entity} in its current state",
       "actionAlreadyGenerated": "{action} was already generated from this {entity}",
       "lifecycleNoStatus": "This {entity} is {status} and cannot be left without a status",
       "lifecycleMove": "This {entity} cannot move from {from} to {to} - that is not a step its lifecycle allows",

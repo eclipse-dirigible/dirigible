@@ -1667,7 +1667,7 @@ class ModelParameterProcessorTest {
      * The cross-model parent of a junction's {@code checks: agree} (#7701): the check names the
      * junction's foreign key and the parent's relied-on property, and this pass resolves the parent's
      * generated entity class in its OWNER model's package - what the parent's repository names itself
-     * by when it asks every {@code TargetAgreementRule} - plus the message's Java-literal twin. A
+     * by when it asks every {@code TargetAgreementRule} - plus the check's catalog key and message. A
      * warning contributes nothing, and a foreign key that resolved no repository is dropped.
      */
     @Test
@@ -1700,8 +1700,10 @@ class ModelParameterProcessorTest {
                                              .get("fkProperty"));
         assertEquals("Customer", rules.get(0)
                                       .get("property"));
-        assertEquals("The \\\"customer\\\" must match the invoice's", rules.get(0)
-                                                                           .get("messageJavaLiteral"));
+        // the junction check's own catalog entry, the one its own write is refused with (#9359)
+        String messageArgs = (String) rules.get(0)
+                                           .get("messageArgsJava");
+        assertTrue(messageArgs.endsWith("checks.InvoicePayment_agree_0\", \"The \\\"customer\\\" must match the invoice's\""), messageArgs);
         assertEquals(Boolean.TRUE, allocation.get("hasTargetAgreementRules"));
     }
 

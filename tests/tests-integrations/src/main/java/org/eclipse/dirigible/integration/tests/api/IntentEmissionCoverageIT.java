@@ -8336,7 +8336,18 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .post(transitionRun)
                                                  .then()
                                                  .statusCode(409)
-                                                 .body("messageKey", endsWith(".checks.actionConditionNotMet")));
+                                                 .body("messageKey", endsWith(".checks.actionGuardNotMet"))
+                                                 // the action and the record, never the guard's expression (#9359)
+                                                 .body("message", containsString(" is not possible for this "))
+                                                 .body("message", not(containsString("=="))));
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .header("Accept-Language", "bg-BG")
+                                                 .body("{\"id\":" + guarded.get() + "}")
+                                                 .when()
+                                                 .post(transitionRun)
+                                                 .then()
+                                                 .statusCode(409)
+                                                 .body("message", containsString(" не е възможно за този запис ")));
         restAssuredExecutor.execute(() -> given().when()
                                                  .get(API + "/entry/EntryController/" + guarded.get())
                                                  .then()
