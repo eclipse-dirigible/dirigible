@@ -118,6 +118,18 @@ class HarmoniaTemplateLiteralsIT {
      */
     private static final String LABEL_VALUE_SCRIPT = "about.js";
 
+    /**
+     * A check whether the translator exists - {@code window.T ?} (across a line break too) or
+     * {@code typeof window.T} - but not one quoted in a comment's backticks.
+     */
+    static final Pattern TRANSLATOR_CHECK = Pattern.compile("(?<!`)window\\.T\\s*\\?|typeof\\s+window\\.T\\b");
+
+    /**
+     * The one shell script that still checks for {@code T} (#8943): a task form and a report page
+     * generated before #6706 / #6531 load it without the translator until their next Generate.
+     */
+    private static final String TRANSLATOR_OPTIONAL_SCRIPT = "format.js";
+
     /** The catalogs of the Harmonia shells and of the generated applications' shared chrome. */
     private static final List<String> SHELL_CATALOGS = List.of("classpath*:META-INF/dirigible/application-core/i18n/**/*.json",
             "classpath*:META-INF/dirigible/application/i18n/**/*.json", "classpath*:META-INF/dirigible/admin/i18n/**/*.json",
@@ -224,6 +236,44 @@ class HarmoniaTemplateLiteralsIT {
         if (!problems.isEmpty()) {
             fail(problems.size() + " count text(s) with \"(s)\" - give the key _one / _other forms:\n  " + String.join("\n  ", problems));
         }
+    }
+
+    /**
+     * {@code T()} is always there in a shell and a generated page, so it is called directly (#8943,
+     * #9360): a {@code window.T ?} check only keeps an English fallback alive, and such fallbacks grew
+     * a sentence glued in English ("My " + a label).
+     */
+    @Test
+    void noScriptAsksWhetherTheTranslatorExists() {
+        List<String> problems = new ArrayList<>();
+        List<String> locations = new ArrayList<>(TEMPLATES);
+        locations.addAll(SHELL_PAGES);
+        locations.addAll(SHELL_SCRIPTS);
+        for (String location : locations) {
+            for (Resource source : resources(location)) {
+                String path = source.getFilename();
+                if (!TRANSLATOR_OPTIONAL_SCRIPT.equals(path)) {
+                    collect(problems, path, read(source), TRANSLATOR_CHECK, 0);
+                }
+            }
+        }
+        if (!problems.isEmpty()) {
+            fail(problems.size() + " check(s) whether T exists - call T() directly:\n  " + String.join("\n  ", problems));
+        }
+    }
+
+    /** The translator checks are caught in each shape #9360 found, across a line break too. */
+    @Test
+    void aTranslatorCheckIsCaught() {
+        List<String> problems = new ArrayList<>();
+        collect(problems, "sample", """
+                label: window.T ? T(key, fallback) : fallback,
+                const label = window.T
+                        ? T(key, 'My {{name}}') : 'My ' + name;
+                (text && typeof window.T === 'function') ? window.T(key, text) : text
+                // never behind a `window.T ?` check
+                """, TRANSLATOR_CHECK, 0);
+        assertEquals(List.of("sample:1 window.T ?", "sample:2 window.T\n        ?", "sample:4 typeof window.T"), problems);
     }
 
     /** The glue and the "(s)" are caught in each shape #9150 found. */

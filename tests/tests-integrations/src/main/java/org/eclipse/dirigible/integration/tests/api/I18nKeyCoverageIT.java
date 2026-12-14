@@ -123,6 +123,20 @@ class I18nKeyCoverageIT {
             List.of("classpath*:" + DIRIGIBLE + "home/**/*.js", "classpath*:" + DIRIGIBLE + "home/**/*.html", TENANT_PICKER);
 
     /**
+     * The shells that ask for shell keys with a literal fallback: the shared shell runtime and every
+     * Harmonia platform shell (#9360 - a settings hint had drifted in all four {@code _settings.html}).
+     */
+    private static final List<String> SHELLS =
+            List.of("classpath*:" + DIRIGIBLE + "application-core/**/*.js", "classpath*:" + DIRIGIBLE + "application-core/**/*.html",
+                    "classpath*:" + DIRIGIBLE + "application/**/*.js", "classpath*:" + DIRIGIBLE + "application/**/*.html",
+                    "classpath*:" + DIRIGIBLE + "admin/**/*.js", "classpath*:" + DIRIGIBLE + "admin/**/*.html",
+                    "classpath*:" + DIRIGIBLE + "partner/**/*.js", "classpath*:" + DIRIGIBLE + "partner/**/*.html",
+                    "classpath*:" + DIRIGIBLE + "personal/**/*.js", "classpath*:" + DIRIGIBLE + "personal/**/*.html",
+                    "classpath*:" + DIRIGIBLE + "builder/**/*.js", "classpath*:" + DIRIGIBLE + "builder/**/*.html",
+                    "classpath*:" + DIRIGIBLE + "database/**/*.js", "classpath*:" + DIRIGIBLE + "database/**/*.html",
+                    "classpath*:" + DIRIGIBLE + "monitoring/**/*.js", "classpath*:" + DIRIGIBLE + "monitoring/**/*.html");
+
+    /**
      * A generated page's own key: {@code T('$projectName:${tprefix}.<path>', ...)} with a literal path.
      */
     private static final Pattern GENERATED_KEY = Pattern.compile("\\bT\\(\\s*'\\$projectName:\\$\\{tprefix\\}\\.([A-Za-z0-9_.]+)'");
@@ -630,6 +644,7 @@ class I18nKeyCoverageIT {
                 fallbackDrift("application-core:", List.of(HARMONIA_TEMPLATES), "application-core:", coreCatalog("en-US"), MANY_KEYS));
         problems.addAll(fallbackDrift("application-core (standalone pages):", STANDALONE_PAGES, "application-core:", coreCatalog("en-US"),
                 MANY_KEYS));
+        problems.addAll(fallbackDrift("application-core (shells):", SHELLS, "application-core:", coreCatalog("en-US"), MANY_KEYS));
         Map<String, String> monitoring = new TreeMap<>();
         for (Resource resource : resources("classpath*:" + DIRIGIBLE + "monitoring/i18n/en-US/*.json")) {
             monitoring.putAll(flatten(json(resource)));

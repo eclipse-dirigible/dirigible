@@ -1078,11 +1078,9 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         }
         // BPM user-task labels (the processes' userTask steps), keyed by the authored step name -
         // the same convention as customActionLabels. The translate action folds this map into the
-        // generated en catalog's processes section, and the Harmonia template bakes the reverse
-        // (runtime task name -> step-name key) map into config.js, so an Approve/Issue/Send button
-        // localizes instead of always showing the English BPMN task name. Everything is known at
-        // generation time (the task names are part of the process definition) - no runtime key
-        // derivation anywhere.
+        // generated en catalog's processes section; the process declares that catalog, so a task's key
+        // is the catalog plus its BPMN id (ProcessLabelKeys), and an Approve/Issue/Send button
+        // localizes instead of always showing the English BPMN task name.
         Map<String, String> processTaskLabels = buildProcessTaskLabels(model);
         if (!processTaskLabels.isEmpty()) {
             body.put("processTaskLabels", processTaskLabels);
@@ -1279,10 +1277,11 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
 
     /**
      * The display labels of the processes' BPM user tasks, keyed by the authored step name (the
-     * {@code customActionLabels} convention). The value is the humanized task name - the exact
-     * {@code name} {@code BpmnIntentGenerator} emits into the BPMN and Flowable serves at runtime, so
-     * the reverse map baked into the generated app resolves an inbox task's {@code name} to its catalog
-     * key by exact match.
+     * {@code customActionLabels} convention), which is the task's BPMN id. The value is the humanized
+     * task name, the English the catalog falls back to. A generated process declares its module's
+     * catalog ({@code <project>:<model>-model.processes}), so the platform hands every task its key -
+     * the catalog plus the task's id ({@code ProcessLabelKeys}) - and the Inbox, the bell and the
+     * in-record buttons translate it by that key, whatever its runtime name.
      */
     private static Map<String, String> buildProcessTaskLabels(IntentModel model) {
         Map<String, String> labels = new LinkedHashMap<>();
