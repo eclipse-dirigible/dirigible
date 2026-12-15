@@ -105,7 +105,7 @@ consoleView.controller('ConsoleController', ($scope, uuid) => {
 
                     scrollToBottom();
 
-                    if (record.level === 'ERROR' || record.level === 'WARN') {
+                    if (record.level === 'ERROR') { // a WARN stays in the Console view: a library's note is not the IDE's error
                         if (record.message.length > 100) statusBarHub.showError(`${record.message.slice(0, 97)}...`);
                         else statusBarHub.showError(record.message);
                     }
