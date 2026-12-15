@@ -327,8 +327,8 @@ class McpEndpointIT extends IntegrationTest {
         String token = clerk();
         HttpClientStreamableHttpTransport transport = HttpClientStreamableHttpTransport.builder("http://localhost:" + port)
                                                                                        .endpoint(MCP)
-                                                                                       .httpRequestCustomizer((request, method, uri, body,
-                                                                                               context) -> request.setHeader(
+                                                                                       .addHttpRequestCustomizer((request, method, uri,
+                                                                                               body, context) -> request.setHeader(
                                                                                                        "Authorization", "Bearer " + token))
                                                                                        .build();
         try (io.modelcontextprotocol.client.McpSyncClient assistant = io.modelcontextprotocol.client.McpClient.sync(transport)
