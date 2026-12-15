@@ -70,11 +70,12 @@ class PrintEndpoint extends BaseEndpoint {
     private static final Logger logger = LoggerFactory.getLogger(PrintEndpoint.class);
 
     /**
-     * The template language a change - a write, a copy, a delete - names when it names none: English,
-     * as it always did. Not the request's language: which folder a change touches must not depend on
-     * the caller's {@code Accept-Language} (#9373).
+     * The template language the template management endpoints - list, read, write, copy, delete - take
+     * when the call names none: English, as they always did. Only a print follows the request's
+     * language (#9373): which folder a management call reads or changes must not depend on the caller's
+     * {@code Accept-Language}.
      */
-    private static final String CHANGE_LANGUAGE = "en";
+    private static final String DEFAULT_LANGUAGE = "en";
 
     /**
      * A plain Gson (no {@code @Expose} filtering) keeping JSON integers as longs — the data is
@@ -170,17 +171,15 @@ class PrintEndpoint extends BaseEndpoint {
      * Lists the entity's template catalogue for a language.
      *
      * @param entity the domain entity name
-     * @param lang the template language, defaults to the language the request is answered in
+     * @param language the template language
      * @param details whether to read each tenant template for the version it derives from - the
      *        Settings page asks for it, a print dialog does not need it
-     * @param request the request, whose language the template language defaults to
      * @return the shipped versions newest first, then the tenant templates
      */
     @GetMapping(value = "/{entity}/templates", produces = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<List<PrintTemplateCatalog.Entry>> listTemplates(@PathVariable("entity") String entity,
-            @RequestParam(name = "lang", required = false) String lang,
-            @RequestParam(name = "details", defaultValue = "false") boolean details, HttpServletRequest request) {
-        String language = templateLanguage(lang, request);
+            @RequestParam(name = "lang", defaultValue = DEFAULT_LANGUAGE) String language,
+            @RequestParam(name = "details", defaultValue = "false") boolean details) {
         try {
             return ResponseEntity.ok(catalog.list(entity, language, details));
         } catch (PrintTemplateException e) {
@@ -195,15 +194,14 @@ class PrintEndpoint extends BaseEndpoint {
      *
      * @param entity the domain entity name
      * @param name the template reference
-     * @param lang the template language, defaults to the language the request is answered in
+     * @param language the template language
      * @param request the request, for the CMS access grants
      * @return the source as plain text
      */
     @GetMapping(value = "/{entity}/templates/{name}", produces = MediaType.TEXT_PLAIN_VALUE)
     @RolesAllowed({ApplicationRoles.OWNER, Roles.RoleNames.ADMINISTRATOR, Roles.RoleNames.OPERATOR})
     ResponseEntity<String> readTemplate(@PathVariable("entity") String entity, @PathVariable("name") String name,
-            @RequestParam(name = "lang", required = false) String lang, HttpServletRequest request) {
-        String language = templateLanguage(lang, request);
+            @RequestParam(name = "lang", defaultValue = DEFAULT_LANGUAGE) String language, HttpServletRequest request) {
         try {
             return ResponseEntity.ok(catalog.read(entity, language, name, request));
         } catch (PrintTemplateException e) {
@@ -219,8 +217,7 @@ class PrintEndpoint extends BaseEndpoint {
      *
      * @param entity the domain entity name
      * @param name the tenant template name
-     * @param lang the template language, defaults to English - a change never follows the request's
-     *        language
+     * @param language the template language
      * @param source the template source
      * @param request the request, for the CMS access grants
      * @return an empty 204 response
@@ -228,9 +225,8 @@ class PrintEndpoint extends BaseEndpoint {
     @PutMapping(value = "/{entity}/templates/{name}", consumes = MediaType.TEXT_PLAIN_VALUE)
     @RolesAllowed({ApplicationRoles.OWNER, Roles.RoleNames.ADMINISTRATOR, Roles.RoleNames.OPERATOR})
     ResponseEntity<Void> writeTemplate(@PathVariable("entity") String entity, @PathVariable("name") String name,
-            @RequestParam(name = "lang", required = false) String lang, @RequestBody(required = false) String source,
+            @RequestParam(name = "lang", defaultValue = DEFAULT_LANGUAGE) String language, @RequestBody(required = false) String source,
             HttpServletRequest request) {
-        String language = changeLanguage(lang);
         try {
             catalog.write(entity, language, name, source == null ? "" : source, request);
             return ResponseEntity.noContent()
@@ -247,8 +243,7 @@ class PrintEndpoint extends BaseEndpoint {
      *
      * @param entity the domain entity name
      * @param name the template to copy
-     * @param lang the template language, defaults to English - a change never follows the request's
-     *        language
+     * @param language the template language
      * @param target the new tenant template's name
      * @param request the request, for the CMS access grants
      * @return 201 with {@code {"name": "<target>"}}
@@ -256,8 +251,8 @@ class PrintEndpoint extends BaseEndpoint {
     @PostMapping(value = "/{entity}/templates/{name}/duplicate", produces = MediaType.APPLICATION_JSON_VALUE)
     @RolesAllowed({ApplicationRoles.OWNER, Roles.RoleNames.ADMINISTRATOR, Roles.RoleNames.OPERATOR})
     ResponseEntity<Map<String, String>> duplicateTemplate(@PathVariable("entity") String entity, @PathVariable("name") String name,
-            @RequestParam(name = "lang", required = false) String lang, @RequestParam("as") String target, HttpServletRequest request) {
-        String language = changeLanguage(lang);
+            @RequestParam(name = "lang", defaultValue = DEFAULT_LANGUAGE) String language, @RequestParam("as") String target,
+            HttpServletRequest request) {
         try {
             PrintTemplateName copy = catalog.duplicate(entity, language, name, target, request);
             return ResponseEntity.status(HttpStatus.CREATED)
@@ -274,16 +269,14 @@ class PrintEndpoint extends BaseEndpoint {
      *
      * @param entity the domain entity name
      * @param name the tenant template name
-     * @param lang the template language, defaults to English - a change never follows the request's
-     *        language
+     * @param language the template language
      * @param request the request, for the CMS access grants
      * @return an empty 204 response
      */
     @DeleteMapping(value = "/{entity}/templates/{name}")
     @RolesAllowed({ApplicationRoles.OWNER, Roles.RoleNames.ADMINISTRATOR, Roles.RoleNames.OPERATOR})
     ResponseEntity<Void> deleteTemplate(@PathVariable("entity") String entity, @PathVariable("name") String name,
-            @RequestParam(name = "lang", required = false) String lang, HttpServletRequest request) {
-        String language = changeLanguage(lang);
+            @RequestParam(name = "lang", defaultValue = DEFAULT_LANGUAGE) String language, HttpServletRequest request) {
         try {
             catalog.delete(entity, language, name, request);
             return ResponseEntity.noContent()
@@ -296,16 +289,9 @@ class PrintEndpoint extends BaseEndpoint {
     }
 
     /**
-     * The requested template language of a change, else English (#9373).
-     */
-    private static String changeLanguage(String lang) {
-        return lang != null && !lang.isBlank() ? lang : CHANGE_LANGUAGE;
-    }
-
-    /**
      * The requested template language, else the language the request is answered in - its
      * {@code Accept-Language}, else the installation's default language - not English (#9373). For a
-     * render and a read only; a change takes {@link #changeLanguage(String)}.
+     * print only; the template management endpoints take {@link #DEFAULT_LANGUAGE}.
      */
     private static String templateLanguage(String lang, HttpServletRequest request) {
         if (lang != null && !lang.isBlank()) {

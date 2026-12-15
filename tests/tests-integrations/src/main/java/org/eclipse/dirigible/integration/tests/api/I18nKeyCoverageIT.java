@@ -1082,10 +1082,18 @@ class I18nKeyCoverageIT {
                 };
                 var App = { config: { projectName: 'orders' } };
                 var __requests = [];
+                // Answers as the locales service does: the translations of the locale it picks for the
+                // requested language (the primary subtag), keyed by that locale.
                 var fetch = function (url) {
                   __requests.push(url);
+                  var asked = /[?&]langs=([^&]+)/.exec(url);
+                  var all = JSON.parse(__translations);
+                  var translations = {};
+                  Object.keys(all).forEach(function (id) {
+                    if (!asked || id.split('-')[0] === decodeURIComponent(asked[1]).split('-')[0]) translations[id] = all[id];
+                  });
                   return Promise.resolve({ ok: true, json: function () {
-                    return Promise.resolve({ locales: [{ id: 'en-US' }, { id: 'bg-BG' }], translations: JSON.parse(__translations) });
+                    return Promise.resolve({ locales: [{ id: 'en-US' }, { id: 'bg-BG' }], translations: translations });
                   } });
                 };
                 """.formatted(savedLanguage));

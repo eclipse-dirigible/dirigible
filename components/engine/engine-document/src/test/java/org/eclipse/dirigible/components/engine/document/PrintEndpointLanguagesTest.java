@@ -10,16 +10,21 @@
 package org.eclipse.dirigible.components.engine.document;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
 import java.util.List;
 
 import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+
+import org.springframework.web.server.ResponseStatusException;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -61,31 +66,25 @@ class PrintEndpointLanguagesTest {
     }
 
     @Test
-    void withoutLangTheTemplateLanguageIsTheRequestOne() throws Exception {
+    void withoutLangAPrintIsInTheRequestLanguage() throws Exception {
         Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "bg,en");
 
-        endpoint.listTemplates("GoodsReceipt", null, false, request("en-US"));
-        verify(catalog).list("GoodsReceipt", "en", false);
+        assertThrows(ResponseStatusException.class, () -> print(request("en-US")));
+        verify(catalog).resolve("GoodsReceipt", "en", null);
     }
 
     @Test
-    void withoutLangAndUiLanguageTheTemplateLanguageIsTheDefaultOne() throws Exception {
+    void withoutLangAndUiLanguageAPrintIsInTheDefaultLanguage() throws Exception {
         Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "bg-BG,en");
 
-        endpoint.listTemplates("GoodsReceipt", null, false, request(null));
-        verify(catalog).list("GoodsReceipt", "bg", false);
+        assertThrows(ResponseStatusException.class, () -> print(request(null)));
+        verify(catalog).resolve("GoodsReceipt", "bg", null);
     }
 
-    @Test
-    void aChangeWithoutLangTouchesTheEnglishTemplateWhateverTheRequestLanguage() throws Exception {
-        Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "bg,en");
-        HttpServletRequest request = request("bg");
-
-        endpoint.writeTemplate("GoodsReceipt", "custom", null, "source", request);
-        verify(catalog).write("GoodsReceipt", "en", "custom", "source", request);
-
-        endpoint.deleteTemplate("GoodsReceipt", "custom", null, request);
-        verify(catalog).delete("GoodsReceipt", "en", "custom", request);
+    /** Prints without {@code lang}; the catalog stops the print once it is asked for the template. */
+    private void print(HttpServletRequest request) throws Exception {
+        when(catalog.resolve(any(), any(), any())).thenThrow(new IOException("stop"));
+        endpoint.print("GoodsReceipt", null, null, "{}", request);
     }
 
     private List<String> names(HttpServletRequest request) throws Exception {
