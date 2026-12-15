@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.base.i18n;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 
 import org.eclipse.dirigible.commons.config.AppLanguage;
@@ -45,6 +46,9 @@ public final class EffectiveLanguage {
     /** The range a request sends when any language will do - it names none. */
     private static final String ANY = "*";
 
+    /** The request attribute that keeps the request's negotiated language. */
+    private static final String NEGOTIATED = EffectiveLanguage.class.getName() + ".negotiated";
+
     private EffectiveLanguage() {}
 
     /**
@@ -71,7 +75,7 @@ public final class EffectiveLanguage {
         if (bound.isPresent() || request == null) {
             return bound;
         }
-        return negotiated(RequestLanguage.ranges(request.getHeader(RequestLanguage.HEADER)));
+        return negotiated(request, request.getHeader(RequestLanguage.HEADER));
     }
 
     /**
@@ -93,19 +97,46 @@ public final class EffectiveLanguage {
         return find(request).orElseGet(ApplicationLanguages::defaultLanguage);
     }
 
-    /** The first acceptable range an offered language matches, in that language's form. */
-    private static Optional<String> negotiated(List<Locale.LanguageRange> ranges) {
+    /**
+     * The request's negotiated language, kept on the request: every multilingual read, refusal and
+     * message of the request asks for it, and the header and the offered languages do not change while
+     * it is served. Reused only for the same header and the same offered languages.
+     */
+    private static Optional<String> negotiated(HttpServletRequest request, String header) {
         List<String> offered = ApplicationLanguages.get();
+        if (request.getAttribute(NEGOTIATED) instanceof Negotiation kept && kept.answers(header, offered)) {
+            return kept.language();
+        }
+        Optional<String> language = negotiated(RequestLanguage.ranges(header), offered);
+        request.setAttribute(NEGOTIATED, new Negotiation(header, offered, language));
+        return language;
+    }
+
+    /**
+     * The first acceptable range an offered language matches, in that language's form - the
+     * administrator's order deciding between offered languages of one primary subtag (#9376).
+     */
+    private static Optional<String> negotiated(List<Locale.LanguageRange> ranges, List<String> offered) {
         for (Locale.LanguageRange range : ranges) {
             if (range.getWeight() == 0 || ANY.equals(range.getRange())) {
                 continue;
             }
-            Optional<String> match = normalized(AppLanguage.pick(offered, range.getRange()));
+            Optional<String> match = normalized(AppLanguage.pickInOrder(offered, range.getRange()));
             if (match.isPresent()) {
                 return match;
             }
         }
         return Optional.empty();
+    }
+
+    /**
+     * A request's negotiated language, with the header and the offered languages it was negotiated for.
+     */
+    private record Negotiation(String header, List<String> offered, Optional<String> language) {
+
+        boolean answers(String otherHeader, List<String> otherOffered) {
+            return Objects.equals(header, otherHeader) && offered.equals(otherOffered);
+        }
     }
 
     private static Optional<String> normalized(Optional<String> language) {
