@@ -36,12 +36,13 @@ document.addEventListener('alpine:init', () => {
   // Kept outside the store: Alpine makes every store property reactive, and a promise is not state.
   let valueFinal = Promise.resolve();
 
-  // The platform's one rule by which a language finds an offered one (AppLanguage.pick, #9162): the
-  // candidate naming it exactly, ignoring case and _ / -, else the first sharing its primary subtag.
+  // The platform's one rule by which a language finds an offered one (AppLanguage.pickInOrder, #9162,
+  // #9376): the candidate naming it exactly, ignoring case and _ / -, else the first sharing its primary
+  // subtag in the offered order - the administrator's, the default first - as the server negotiates it.
   const tag = (code) => String(code || '').trim().replace(/_/g, '-').toLowerCase();
   const primarySubtag = (code) => tag(code).split('-')[0];
   const pick = (candidates, code) => candidates.find(candidate => tag(candidate) === tag(code))
-      || [...candidates].sort().find(candidate => primarySubtag(candidate) === primarySubtag(code));
+      || candidates.find(candidate => primarySubtag(candidate) === primarySubtag(code));
 
   Alpine.store('locale', {
     value: 'en',

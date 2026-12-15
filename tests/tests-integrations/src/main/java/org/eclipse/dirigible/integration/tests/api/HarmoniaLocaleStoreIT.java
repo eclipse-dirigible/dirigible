@@ -139,6 +139,19 @@ class HarmoniaLocaleStoreIT {
         }
     }
 
+    /**
+     * Between offered languages of one primary subtag the administrator's order decides, as on the
+     * server (#9376): {@code pt} saved on {@code pt-PT,pt-BR} is {@code pt-PT}, not the alphabetically
+     * first.
+     */
+    @Test
+    void aSavedLanguageFindsTheFirstOfferedOneOfItsSubtag() {
+        try (Context context = load("pt")) {
+            eval(context, "__releaseLanguages(['pt-PT', 'pt-BR']);");
+            assertEquals("pt-PT", eval(context, "Alpine.store('locale').value"));
+        }
+    }
+
     /** An instance whose languages cannot be read offers the server's default, English only (#9377). */
     @Test
     void anInstanceWhoseLanguagesCannotBeReadOffersEnglishOnly() {
