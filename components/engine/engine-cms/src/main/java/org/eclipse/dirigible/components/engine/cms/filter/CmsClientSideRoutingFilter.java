@@ -113,12 +113,4 @@ public class CmsClientSideRoutingFilter implements Filter {
         chain.doFilter(request, response);
     }
 
-    /**
-     * Destroy.
-     */
-    @Override
-    public void destroy() {
-        // Not Used
-    }
-
 }
