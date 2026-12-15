@@ -189,7 +189,12 @@
     return locale.value || 'en';
   };
 
-  const primarySubtag = (code) => String(code || '').split(/[-_]/)[0].toLowerCase();
+  // The locale store's rule (stores/locale.js), not a copy of it; the fallback only for a page without
+  // the store, which HarmoniaLocaleStoreIT holds no shipped page is.
+  const primarySubtag = (code) => {
+    const locale = window.Alpine && Alpine.store('locale');
+    return locale ? locale.primarySubtag(code) : String(code || '').trim().split(/[-_]/)[0].toLowerCase();
+  };
 
   const init = async () => {
     try {

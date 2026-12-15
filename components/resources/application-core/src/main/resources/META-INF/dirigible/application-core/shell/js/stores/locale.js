@@ -63,7 +63,11 @@ document.addEventListener('alpine:init', () => {
       valueFinal = fetch(LANGUAGES_URL, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
         .then((r) => r.ok ? r.json() : null)
         .then((codes) => {
-          if (Array.isArray(codes) && codes.length) this.supported = codes;
+          if (!Array.isArray(codes) || !codes.length) {
+            this.keepSaved(saved);
+            return;
+          }
+          this.supported = codes;
           const offered = saved ? pick(this.supported, this.value) : null;
           this.value = offered || this.supported[0];
           if (offered && offered !== saved) {
@@ -71,7 +75,25 @@ document.addEventListener('alpine:init', () => {
           }
           this.stamp();
         })
-        .catch(() => { /* platform default stands */ });
+        .catch(() => this.keepSaved(saved));
+    },
+
+    // The offered set could not be read (a failed answer, a network error): nothing says the saved
+    // language is no longer offered, so it stays chosen - and offered, so the picker shows it - rather
+    // than turning the page English for one load (#9377).
+    keepSaved(saved) {
+      if (saved && !pick(this.supported, saved)) this.supported = this.supported.concat([saved]);
+      this.stamp();
+    },
+
+    // The platform's one rule (AppLanguage.pick), for the other scripts of the shell to share instead of
+    // keeping copies of their own (#9377).
+    pick(candidates, code) {
+      return pick(candidates, code);
+    },
+
+    primarySubtag(code) {
+      return primarySubtag(code);
     },
 
     // Resolves once value is final - the supported set arrived (or could not be fetched). Never rejects.

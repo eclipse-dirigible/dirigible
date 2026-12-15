@@ -150,6 +150,24 @@ class HarmoniaLocaleStoreIT {
     }
 
     /**
+     * A saved language stays chosen - and offered - when the languages cannot be read (#9377): a failed
+     * answer during a deploy must not turn a Bulgarian user's page English for one load.
+     */
+    @Test
+    void aSavedLanguageStaysWhenTheLanguagesCannotBeRead() {
+        try (Context context = load("bg")) {
+            eval(context, "__refuseLanguages(500);");
+            assertEquals("bg", eval(context, "Alpine.store('locale').value"));
+            assertEquals("en,bg", eval(context, "Alpine.store('locale').languages().join(',')"));
+        }
+        try (Context context = load("bg")) {
+            eval(context, "__failLanguages();");
+            assertEquals("bg", eval(context, "Alpine.store('locale').value"));
+            assertEquals("en,bg", eval(context, "Alpine.store('locale').languages().join(',')"));
+        }
+    }
+
+    /**
      * A Settings picker shows the language once it is final (#9377): on a first visit to a
      * {@code bg,en} instance the page renders in Bulgarian, and a picker that copied the store's
      * initial {@code en} showed English - choosing English then changed nothing. Every Settings picker
@@ -390,6 +408,7 @@ class HarmoniaLocaleStoreIT {
                         var __requests = [];
                         var __releaseLanguages;
                         var __failLanguages;
+                        var __refuseLanguages;
                         var fetch = function (url, init) {
                           if (url.indexOf('/services/platform/extensions/locales') >= 0) {
                             __catalogRequests++;
@@ -415,6 +434,7 @@ class HarmoniaLocaleStoreIT {
                             return new Promise(function (resolve, reject) {
                               __releaseLanguages = function (codes) { resolve({ ok: true, json: function () { return Promise.resolve(codes); } }); };
                               __failLanguages = function () { reject(new TypeError('Failed to fetch')); };
+                              __refuseLanguages = function (status) { resolve({ ok: false, status: status, json: function () { return Promise.resolve(null); } }); };
                             });
                           }
                           __requests.push({ url: url, language: (init.headers || {})['Accept-Language'] || null });
