@@ -119,6 +119,17 @@ class DefaultLanguageFallbackIT extends IntegrationTest {
                 TIMEOUT_SECONDS);
     }
 
+    /**
+     * An English reader whose catalog lacks a key reads the authored English, never the Bulgarian
+     * default - the page renders English for it too.
+     */
+    @Test
+    void anEnglishUserReadsTheAuthoredTextNotTheDefaultLanguage() {
+        Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "bg,en,ro");
+
+        assertRefusal("bulgarian", "en", "Translated in Bulgarian only.");
+    }
+
     /** With an English default the authored text stands, as before. */
     @Test
     void anEnglishDefaultLanguageLeavesTheAuthoredText() {

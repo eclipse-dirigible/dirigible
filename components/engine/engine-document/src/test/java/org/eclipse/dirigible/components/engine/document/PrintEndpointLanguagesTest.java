@@ -41,6 +41,10 @@ class PrintEndpointLanguagesTest {
 
     @Test
     void aBulgarianUiNamesTheLanguagesInBulgarian() throws Exception {
+        // Bulgarian is offered: a request for a language the installation does not offer names none
+        // (#9376).
+        Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "en,bg");
+
         assertEquals(List.of("Български", "Английски", "xx"), names(request("bg-BG")));
     }
 
@@ -70,6 +74,18 @@ class PrintEndpointLanguagesTest {
 
         endpoint.listTemplates("GoodsReceipt", null, false, request(null));
         verify(catalog).list("GoodsReceipt", "bg", false);
+    }
+
+    @Test
+    void aChangeWithoutLangTouchesTheEnglishTemplateWhateverTheRequestLanguage() throws Exception {
+        Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "bg,en");
+        HttpServletRequest request = request("bg");
+
+        endpoint.writeTemplate("GoodsReceipt", "custom", null, "source", request);
+        verify(catalog).write("GoodsReceipt", "en", "custom", "source", request);
+
+        endpoint.deleteTemplate("GoodsReceipt", "custom", null, request);
+        verify(catalog).delete("GoodsReceipt", "en", "custom", request);
     }
 
     private List<String> names(HttpServletRequest request) throws Exception {

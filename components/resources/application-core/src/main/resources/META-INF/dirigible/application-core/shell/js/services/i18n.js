@@ -202,21 +202,14 @@
     return locale.value || 'en';
   };
 
-  // Resolve a platform code against the registered locale ids (en -> en-US).
-  const localeId = (locales, code) => {
-    const resolved = locales.find(l => l.id === code) || locales.find(l => (l.id || '').indexOf(code + '-') === 0);
-    return resolved ? resolved.id : null;
-  };
-
-  const primarySubtag = (code) => String(code || '').split(/[-_]/)[0].toLowerCase();
-
   // The installation's default language when a key the active language lacks reads it (#9373): the
   // locale store's first offered language, unless it is the active one or English. A standalone page
   // without the store does not know the offered languages and reads the English literal.
   const installationLanguageFor = (code) => {
+    const subtag = (language) => String(language || '').split(/[-_]/)[0].toLowerCase();
     const locale = Alpine.store('locale');
     const first = locale ? locale.languages()[0] : null;
-    return first && primarySubtag(first) !== primarySubtag(code) && primarySubtag(first) !== 'en' ? first : null;
+    return first && subtag(first) !== subtag(code) && subtag(first) !== 'en' ? first : null;
   };
 
   const init = async () => {
@@ -243,9 +236,12 @@
       const installation = installationLanguageFor(code);
       const languages = installation ? [code, installation] : [code];
       const [data] = await Promise.all([fetchCatalogs(namespaces, languages), loadScript(I18NEXT_WEBJAR)]);
-      const locales = Array.isArray(data.locales) ? data.locales : [];
-      const language = localeId(locales, code) || DEFAULT_LOCALE;
-      fallbackLanguage = installation ? localeId(locales, installation) : null;
+      // The service picks each requested language's locale by the platform's one rule and keys the
+      // translations by it, in the order asked: the active language's first, the default language's
+      // second - never a second match of our own, which could disagree with the service's (#9373).
+      const chosen = Object.keys(data.translations || {});
+      const language = chosen[0] || DEFAULT_LOCALE;
+      fallbackLanguage = installation ? chosen[1] || null : null;
       await i18next.init({
         lng: language,
         fallbackLng: DEFAULT_LOCALE,

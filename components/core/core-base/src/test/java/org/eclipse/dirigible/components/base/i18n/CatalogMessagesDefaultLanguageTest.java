@@ -78,6 +78,15 @@ class CatalogMessagesDefaultLanguageTest {
     }
 
     @Test
+    void an_english_request_reads_the_authored_text_not_the_default_language() {
+        offer("bg,en");
+
+        assertThat(resolve("en", KEY, Map.of())).isEqualTo("Saved");
+        assertThat(resolve("en-US", KEY, Map.of())).isEqualTo("Saved");
+        assertThat(asked).containsOnly("en", "en-US");
+    }
+
+    @Test
     void no_requested_language_reads_the_authored_text() {
         offer("bg,en");
 

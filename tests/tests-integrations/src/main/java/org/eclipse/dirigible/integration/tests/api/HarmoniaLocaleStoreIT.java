@@ -338,9 +338,15 @@ class HarmoniaLocaleStoreIT {
                             var asked = [];
                             url.replace(/[?&]langs=([^&]+)/g, function (match, code) { asked.push(code); });
                             if (asked.length) {
+                              // As the real service answers: each requested language's locale, picked by the
+                              // platform's one rule (exact, else the primary subtag), keyed in the order asked.
+                              var subtag = function (code) { return code.split(/[-_]/)[0].toLowerCase(); };
+                              var ids = Object.keys(catalogs.translations).sort();
                               var only = {};
-                              Object.keys(catalogs.translations).forEach(function (id) {
-                                if (asked.some(function (code) { return id === code || id.indexOf(code + '-') === 0; })) only[id] = catalogs.translations[id];
+                              asked.forEach(function (code) {
+                                var id = ids.filter(function (candidate) { return candidate.toLowerCase() === code.toLowerCase(); })[0]
+                                  || ids.filter(function (candidate) { return subtag(candidate) === subtag(code); })[0];
+                                if (id) only[id] = catalogs.translations[id];
                               });
                               catalogs.translations = only;
                             }

@@ -145,9 +145,16 @@ public final class CatalogMessages {
     /**
      * The installation's default language, when a text missing in the requested language is looked up
      * in it: not when it is the requested language, and not when it is English, whose text is the
-     * default text itself.
+     * default text itself. Not for an English request either: the default text is English, so an
+     * English reader whose catalog lacks a key reads it - as the browser does, which loads no second
+     * catalog for English - never the default language's (#9373).
      */
     private static String fallbackLanguage(String requested) {
+        if (AppLanguage.of(requested)
+                       .filter(language -> language.matches(DEFAULT_LANGUAGE))
+                       .isPresent()) {
+            return null;
+        }
         return AppLanguage.of(ApplicationLanguages.defaultLanguage())
                           .filter(fallback -> !fallback.matches(requested) && !fallback.matches(DEFAULT_LANGUAGE))
                           .map(AppLanguage::locale)
