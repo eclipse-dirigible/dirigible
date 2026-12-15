@@ -16,8 +16,9 @@ import java.lang.annotation.Target;
 
 /**
  * Offers a controller operation to AI assistants as a tool of the application, over the Model
- * Context Protocol endpoint {@code /services/mcp/<project>}. An operation without this annotation
- * is neither listed nor callable there.
+ * Context Protocol endpoint {@code /services/mcp/<project>}, and to the endpoint of every
+ * application, {@code /services/mcp}, as {@code <project>__<name>}. An operation without this
+ * annotation is neither listed nor callable there.
  *
  * <p>
  * Only an operation that reads is offered: the method also carries
@@ -46,7 +47,9 @@ public @interface Tool {
 
     /**
      * The name the tool is called by, unique in its project: 1 to 64 characters of letters, digits,
-     * {@code _} and {@code -}. Empty stands for {@code <ClassName>_<methodName>}.
+     * {@code _} and {@code -}. Empty stands for {@code <ClassName>_<methodName>}. At the endpoint of
+     * every application the name is preceded by the project's and {@code __}, and one that would pass
+     * 64 characters is shortened there with a digest that keeps it unique.
      *
      * @return the name of the tool
      */
