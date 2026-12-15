@@ -19,8 +19,8 @@
  * Generated views bind labels as `T('<project>:<tprefix>.t.<KEY>', 'English fallback')`. T() is
  * reactive through the Alpine `i18n` store: pages render the English fallback instantly and swap
  * to the translated labels the moment the catalogs finish loading. The current language is the
- * locale store's (stores/locale.js, a 2-letter code), resolved against the registered locale ids
- * (`en` -> `en-US`); anything a module has not translated falls back through i18next's
+ * locale store's (stores/locale.js), whose locale the locales service picks by the platform's one
+ * rule (`en` -> `en-US`); anything a module has not translated falls back through i18next's
  * `fallbackLng` to English, so partial catalogs degrade gracefully.
  */
 (() => {
@@ -189,13 +189,16 @@
     return locale.value || 'en';
   };
 
+  const primarySubtag = (code) => String(code || '').split(/[-_]/)[0].toLowerCase();
+
   const init = async () => {
     try {
       const code = await currentLanguage();
       // The default language renders from the baked-in literals - no i18next. Only the hosting app's
       // own catalog is read, for the chrome labels it overrides (#9325); the shared shell has no
       // project and needs no request.
-      if (DEFAULT_LOCALE.indexOf(code + '-') === 0) {
+      // English is recognized by its primary subtag, so en, en-US and en-GB alike (#9377).
+      if (primarySubtag(code) === primarySubtag(DEFAULT_LOCALE)) {
         defaultLanguage = code;
         if (project) {
           try {
@@ -207,13 +210,11 @@
         }
         return false;
       }
-      // Only the active language's catalogs: the service resolves the 2-letter code to its locale
-      // (bg -> bg-BG) and keys the translations by that locale's id (#8159, #8784).
+      // Only the active language's catalogs: the service picks the code's locale by the platform's one
+      // rule (bg -> bg-BG, de-AT -> de-DE) and keys the translations by that locale's id (#8159,
+      // #8784), which is the language i18next renders - never a second match of its own (#9377).
       const [data] = await Promise.all([fetchCatalogs(namespaces, code), loadScript(I18NEXT_WEBJAR)]);
-      const locales = Array.isArray(data.locales) ? data.locales : [];
-      // Resolve the 2-letter platform code against the registered locale ids (en -> en-US).
-      const resolved = locales.find(l => l.id === code) || locales.find(l => (l.id || '').indexOf(code + '-') === 0);
-      const language = resolved ? resolved.id : DEFAULT_LOCALE;
+      const language = Object.keys(data.translations || {})[0] || DEFAULT_LOCALE;
       await i18next.init({
         lng: language,
         fallbackLng: DEFAULT_LOCALE,

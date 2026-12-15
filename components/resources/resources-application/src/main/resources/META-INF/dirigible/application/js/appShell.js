@@ -474,10 +474,7 @@ document.addEventListener('alpine:init', () => {
       // Mirror the shared locale store so the Settings picker has a plain bindable property;
       // persisting goes through the store (the fetch client sends it as Accept-Language).
       const locale = Alpine.store('locale');
-      if (locale) {
-        this.language = locale.value;
-        this.$watch('language', (v) => locale.set(v));
-      }
+      if (locale) locale.mirror(this, 'language');
 
       // Reports are discovered asynchronously (the store walks the registry). Once its items arrive,
       // re-resolve a deep-linked /reports/<name> so a refresh on that URL lands on the right report
