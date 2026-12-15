@@ -9,6 +9,8 @@
  */
 package org.eclipse.dirigible.components.base.i18n;
 
+import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 import org.eclipse.dirigible.commons.config.AppLanguage;
@@ -26,6 +28,13 @@ import jakarta.servlet.http.HttpServletRequest;
  * tenant scope). Each answer is normalized ({@link AppLanguage#locale()}).
  *
  * <p>
+ * The request's language is negotiated against the languages the installation offers
+ * ({@link ApplicationLanguages#get()}, #9376): its ranges are walked by weight, {@code q=0} and
+ * {@code *} skipped, and the first one an offered language matches by {@link AppLanguage#pick}
+ * wins, answered in the offered language's form. A header that names no offered language names
+ * none: the installation answers in its own language rather than in one it does not offer.
+ *
+ * <p>
  * {@link #find()} is the "if any" variant, for what must stay without a language when no person is
  * behind the work: an event's originating language, the data overlay's base values. A thread bound
  * to no language on purpose ({@link ThreadLanguage#bindNone()}) has none, whatever its request says
@@ -33,12 +42,16 @@ import jakarta.servlet.http.HttpServletRequest;
  */
 public final class EffectiveLanguage {
 
+    /** The range a request sends when any language will do - it names none. */
+    private static final String ANY = "*";
+
     private EffectiveLanguage() {}
 
     /**
      * The language of the current thread's work, when a person's is known.
      *
-     * @return the bound language, else the current request's, else empty
+     * @return the bound language, else the current request's negotiated against the offered ones, else
+     *         empty
      */
     public static Optional<String> find() {
         return find(UserRequestVerifier.getRequest());
@@ -48,7 +61,7 @@ public final class EffectiveLanguage {
      * The language a request is answered in, when one is known.
      *
      * @param request the request, may be {@code null}
-     * @return the bound language, else the request's, else empty
+     * @return the bound language, else the request's negotiated against the offered ones, else empty
      */
     public static Optional<String> find(HttpServletRequest request) {
         if (ThreadLanguage.isBoundToNone()) {
@@ -58,7 +71,7 @@ public final class EffectiveLanguage {
         if (bound.isPresent() || request == null) {
             return bound;
         }
-        return normalized(RequestLanguage.firstRange(request.getHeader(RequestLanguage.HEADER)));
+        return negotiated(RequestLanguage.ranges(request.getHeader(RequestLanguage.HEADER)));
     }
 
     /**
@@ -78,6 +91,21 @@ public final class EffectiveLanguage {
      */
     public static String current(HttpServletRequest request) {
         return find(request).orElseGet(ApplicationLanguages::defaultLanguage);
+    }
+
+    /** The first acceptable range an offered language matches, in that language's form. */
+    private static Optional<String> negotiated(List<Locale.LanguageRange> ranges) {
+        List<String> offered = ApplicationLanguages.get();
+        for (Locale.LanguageRange range : ranges) {
+            if (range.getWeight() == 0 || ANY.equals(range.getRange())) {
+                continue;
+            }
+            Optional<String> match = normalized(AppLanguage.pick(offered, range.getRange()));
+            if (match.isPresent()) {
+                return match;
+            }
+        }
+        return Optional.empty();
     }
 
     private static Optional<String> normalized(Optional<String> language) {
