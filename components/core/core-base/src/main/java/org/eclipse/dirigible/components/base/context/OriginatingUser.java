@@ -64,10 +64,7 @@ public final class OriginatingUser {
      * @return the binding to close
      */
     public static Binding bind(String user) {
-        Binding binding = new Binding(CURRENT.get(), ThreadLanguage.get()
-                                                                   .orElse(null));
-        set(user);
-        return binding;
+        return bind(user, ThreadLanguage.keep());
     }
 
     /**
@@ -75,13 +72,23 @@ public final class OriginatingUser {
      * binding is closed, which restores the user and the {@link ThreadLanguage} bound before. See
      * {@link #bind(String)} for why it is a scope.
      *
+     * <p>
+     * A {@code null} or blank language binds no language ({@link ThreadLanguage#bindNone()}), not
+     * nothing: the user's language is unknown, and the request's {@code Accept-Language} belongs to
+     * whoever sent the request, not to the bound user (#9374).
+     *
      * @param user the originating user; {@code null} or blank binds no user
-     * @param language the originating user's language; {@code null} or blank binds no language
+     * @param language the originating user's language; {@code null} or blank binds no language, not
+     *        even the request's
      * @return the binding to close
      */
     public static Binding bind(String user, String language) {
-        Binding binding = bind(user);
-        ThreadLanguage.set(language);
+        return bind(user, language == null || language.isBlank() ? ThreadLanguage.bindNone() : ThreadLanguage.bind(language));
+    }
+
+    private static Binding bind(String user, ThreadLanguage.Scope language) {
+        Binding binding = new Binding(CURRENT.get(), language);
+        set(user);
         return binding;
     }
 
@@ -93,18 +100,22 @@ public final class OriginatingUser {
 
         private final String previousUser;
 
-        private final String previousLanguage;
+        /**
+         * The language scope, which restores exactly what was bound before - a {@code bindNone()} included,
+         * which a copy read through {@link ThreadLanguage#get()} cannot tell from nothing (#9374).
+         */
+        private final ThreadLanguage.Scope language;
 
-        private Binding(String previousUser, String previousLanguage) {
+        private Binding(String previousUser, ThreadLanguage.Scope language) {
             this.previousUser = previousUser;
-            this.previousLanguage = previousLanguage;
+            this.language = language;
         }
 
         /** Restores the user and the language bound before this binding. */
         @Override
         public void close() {
             set(previousUser);
-            ThreadLanguage.set(previousLanguage);
+            language.close();
         }
     }
 

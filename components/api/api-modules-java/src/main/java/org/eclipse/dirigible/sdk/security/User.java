@@ -67,6 +67,17 @@ public final class User {
         return UserFacade.getInvocationCount();
     }
 
+    /**
+     * The language of the current thread: the language bound to the thread, else the request's
+     * {@code Accept-Language}. A request that names no language answers {@code *}, and work without a
+     * request (a job, a route, a timer step) and without a bound language answers {@code null} and logs
+     * an error on every call.
+     *
+     * @return the language, {@code *} or {@code null}
+     * @deprecated use {@link #findLanguage()}, which answers empty when no language is known and logs
+     *             nothing (#9374)
+     */
+    @Deprecated
     public static String getLanguage() {
         return UserFacade.getLanguage();
     }
@@ -85,13 +96,14 @@ public final class User {
 
     /**
      * Binds a language to the current thread, preferred over the request's Accept-Language by every
-     * read that resolves the language through {@link #getLanguage()} - the multilingual translation
+     * read that resolves the language through {@link #findLanguage()} - the multilingual translation
      * overlay in particular. Intended for in-process renders that run outside an HTTP request (a
      * document snapshot, a mailed PDF attachment): the caller MUST clear it in a finally via
      * {@link #clearLanguage()}. Within an HTTP request the platform also clears it when the request
      * ends.
      *
-     * @param language the language to bind (a null or blank value leaves the override unset)
+     * @param language the language to bind; a null or blank value clears the binding - nothing is
+     *        bound, the request's language applies - which also ends a {@link #bindNoLanguage()}
      * @deprecated use {@link #bindLanguage(String)} in a try-with-resources block, which restores the
      *             language bound before it (#9162)
      */
@@ -101,8 +113,13 @@ public final class User {
     }
 
     /**
-     * Clears the thread-bound language override set by {@link #setLanguage(String)}.
+     * Clears the thread-bound language override set by {@link #setLanguage(String)}: nothing is bound,
+     * the request's language applies.
+     *
+     * @deprecated use {@link #bindLanguage(String)} in a try-with-resources block, whose {@code close}
+     *             restores the language bound before it instead of clearing it (#9374)
      */
+    @Deprecated
     public static void clearLanguage() {
         UserFacade.clearLanguage();
     }
@@ -119,7 +136,8 @@ public final class User {
      * }
      * }</pre>
      *
-     * @param language the language to bind (a null or blank value binds none for the scope)
+     * @param language the language to bind; a null or blank value binds nothing for the scope - the
+     *        request's language applies, unlike {@link #bindNoLanguage()}
      * @return the binding; closing it restores the previous language
      */
     public static LanguageBinding bindLanguage(String language) {

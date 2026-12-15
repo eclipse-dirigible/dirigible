@@ -11,8 +11,13 @@ package org.eclipse.dirigible.components.base.context;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import org.eclipse.dirigible.components.base.i18n.EffectiveLanguage;
 import org.junit.jupiter.api.Test;
+
+import jakarta.servlet.http.HttpServletRequest;
 
 /**
  * The originating user is bound for exactly one scope and never stays on the (pooled) thread
@@ -62,6 +67,7 @@ class OriginatingUserTest {
                 assertThat(ThreadLanguage.get()).contains("bg");
                 try (OriginatingUser.Binding none = OriginatingUser.bind("bob", null)) {
                     assertThat(ThreadLanguage.get()).isEmpty();
+                    assertThat(ThreadLanguage.isBoundToNone()).isTrue();
                 }
                 assertThat(ThreadLanguage.get()).contains("bg");
             }
@@ -95,5 +101,42 @@ class OriginatingUserTest {
 
         assertThat(OriginatingUser.get()).isEmpty();
         assertThat(ThreadLanguage.get()).isEmpty();
+    }
+
+    /** Closing a binding inside {@code bindNone()} leaves the thread bound to none (#9374). */
+    @Test
+    void closing_a_binding_restores_a_binding_of_no_language() {
+        try (ThreadLanguage.Scope export = ThreadLanguage.bindNone()) {
+            try (OriginatingUser.Binding binding = OriginatingUser.bind("alice", "bg")) {
+                assertThat(ThreadLanguage.get()).contains("bg");
+            }
+            assertThat(ThreadLanguage.isBoundToNone()).isTrue();
+
+            try (OriginatingUser.Binding binding = OriginatingUser.bind("alice")) {
+                assertThat(ThreadLanguage.isBoundToNone()).isTrue();
+            }
+            assertThat(ThreadLanguage.isBoundToNone()).isTrue();
+        }
+        assertThat(ThreadLanguage.isBoundToNone()).isFalse();
+        assertThat(ThreadLanguage.get()).isEmpty();
+    }
+
+    /**
+     * A user bound without a language is not lent the language of whoever sent the request (#9374).
+     */
+    @Test
+    void a_user_without_a_language_does_not_take_the_request_language() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getHeader("Accept-Language")).thenReturn("en");
+
+        try (OriginatingUser.Binding binding = OriginatingUser.bind("alice", null)) {
+            assertThat(EffectiveLanguage.find(request)).isEmpty();
+        }
+        assertThat(EffectiveLanguage.find(request)).isPresent();
+
+        try (OriginatingUser.Binding binding = OriginatingUser.bind("alice", " ")) {
+            assertThat(EffectiveLanguage.find(request)).isEmpty();
+        }
+        assertThat(ThreadLanguage.isBoundToNone()).isFalse();
     }
 }
