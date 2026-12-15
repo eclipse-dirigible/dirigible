@@ -11,35 +11,80 @@ package org.eclipse.dirigible.components.engine.document;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
-import java.util.Locale;
 
+import org.eclipse.dirigible.commons.config.Configuration;
+import org.eclipse.dirigible.commons.config.DirigibleConfig;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
-/** The print dialog's template languages are named in the caller's UI language (#8877). */
+import jakarta.servlet.http.HttpServletRequest;
+
+/**
+ * The print dialog's template languages are named in the caller's UI language (#8877), and without
+ * one in the installation's default language, which is also the template language a call without
+ * {@code lang} prints in (#9373).
+ */
 class PrintEndpointLanguagesTest {
+
+    private final PrintTemplateCatalog catalog = mock(PrintTemplateCatalog.class);
+
+    private final PrintEndpoint endpoint = new PrintEndpoint(catalog, mock(PrintImageResolver.class));
+
+    @AfterEach
+    void restoreLanguages() {
+        Configuration.remove(DirigibleConfig.APPLICATION_LANGUAGES.getKey());
+    }
 
     @Test
     void aBulgarianUiNamesTheLanguagesInBulgarian() throws Exception {
-        assertEquals(List.of("Български", "Английски", "xx"), names(Locale.forLanguageTag("bg-BG")));
+        assertEquals(List.of("Български", "Английски", "xx"), names(request("bg-BG")));
     }
 
     @Test
     void anEnglishUiNamesTheLanguagesInEnglish() throws Exception {
-        assertEquals(List.of("Bulgarian", "English", "xx"), names(Locale.forLanguageTag("en-US")));
+        assertEquals(List.of("Bulgarian", "English", "xx"), names(request("en-US")));
     }
 
-    private static List<String> names(Locale uiLocale) throws Exception {
-        PrintTemplateCatalog catalog = mock(PrintTemplateCatalog.class);
-        when(catalog.languages("GoodsReceipt")).thenReturn(List.of("bg", "en", "xx"));
-        PrintEndpoint endpoint = new PrintEndpoint(catalog, mock(PrintImageResolver.class));
+    @Test
+    void withoutAUiLanguageTheLanguagesAreNamedInTheDefaultLanguage() throws Exception {
+        Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "bg,en");
 
-        return endpoint.getLanguages("GoodsReceipt", uiLocale)
+        assertEquals(List.of("Български", "Английски", "xx"), names(request(null)));
+    }
+
+    @Test
+    void withoutLangTheTemplateLanguageIsTheRequestOne() throws Exception {
+        Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "bg,en");
+
+        endpoint.listTemplates("GoodsReceipt", null, false, request("en-US"));
+        verify(catalog).list("GoodsReceipt", "en", false);
+    }
+
+    @Test
+    void withoutLangAndUiLanguageTheTemplateLanguageIsTheDefaultOne() throws Exception {
+        Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "bg-BG,en");
+
+        endpoint.listTemplates("GoodsReceipt", null, false, request(null));
+        verify(catalog).list("GoodsReceipt", "bg", false);
+    }
+
+    private List<String> names(HttpServletRequest request) throws Exception {
+        when(catalog.languages("GoodsReceipt")).thenReturn(List.of("bg", "en", "xx"));
+
+        return endpoint.getLanguages("GoodsReceipt", request)
                        .getBody()
                        .stream()
                        .map(language -> language.get("name"))
                        .toList();
+    }
+
+    private static HttpServletRequest request(String acceptLanguage) {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getHeader("Accept-Language")).thenReturn(acceptLanguage);
+        return request;
     }
 }

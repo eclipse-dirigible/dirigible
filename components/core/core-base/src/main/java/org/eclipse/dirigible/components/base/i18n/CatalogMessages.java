@@ -21,6 +21,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.eclipse.dirigible.commons.config.AppLanguage;
+import org.eclipse.dirigible.commons.config.ApplicationLanguages;
 import org.eclipse.dirigible.repository.api.ICollection;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.repository.api.IResource;
@@ -39,11 +40,14 @@ import com.google.gson.JsonParser;
  * <p>
  * A message is a fully qualified key ({@code <project>:<path>}) and its default-language text. In
  * the requested language the first of the given keys a catalog of that language carries wins, else
- * the default text. Placeholders - {@code {name}}, its i18next spelling {@code {{name}}}, either
- * with an optional {@code , lowercase} format - are interpolated AFTER translation, so a
- * translation may move them. When the parameters carry a whole-number {@code count}, the catalog's
- * {@code <key>_one} / {@code _few} / {@code _many} / {@code _other} entry the language's CLDR rule
- * picks wins over the plain {@code <key>}, as i18next does in the browser.
+ * the same in the installation's default language ({@link ApplicationLanguages#defaultLanguage()},
+ * the language the administrator put first) when it is another language than the requested one and
+ * not English, else the default text (#9373). Placeholders - {@code {name}}, its i18next spelling
+ * {@code {{name}}}, either with an optional {@code , lowercase} format - are interpolated AFTER
+ * translation, so a translation may move them. When the parameters carry a whole-number
+ * {@code count}, the catalog's {@code <key>_one} / {@code _few} / {@code _many} / {@code _other}
+ * entry the language's CLDR rule picks wins over the plain {@code <key>}, as i18next does in the
+ * browser.
  *
  * <p>
  * Resolution never fails the message it serves: a catalog that cannot be read is skipped and the
@@ -104,20 +108,50 @@ public final class CatalogMessages {
         Long count = wholeCount(params);
         String normalized = normalize(language);
         if (normalized != null) {
-            String category = count == null ? null : PluralCategories.of(normalized, count);
-            for (String catalogKey : catalogKeys) {
-                if (catalogKey == null || catalogKey.indexOf(':') <= 0) {
-                    continue;
-                }
-                String resolved = readEntry(catalogs, normalized, catalogKey, category);
-                if (!isBlank(resolved)) {
-                    return interpolate(resolved, params, normalized);
-                }
+            String resolved = resolveIn(normalized, catalogs, catalogKeys, count, params);
+            if (resolved != null) {
+                return resolved;
+            }
+            String fallback = fallbackLanguage(normalized);
+            resolved = fallback == null ? null : resolveIn(fallback, catalogs, catalogKeys, count, params);
+            if (resolved != null) {
+                return resolved;
             }
         }
         String category = count == null ? null : PluralCategories.of(DEFAULT_LANGUAGE, count);
         String text = category == null ? null : texts.get(category);
         return interpolate(text == null ? texts.get(PluralCategories.OTHER) : text, params, DEFAULT_LANGUAGE);
+    }
+
+    /**
+     * The first of the keys one language's catalogs carry, interpolated in that language - the plural
+     * category picked by that language's rule - or {@code null} when none carries one.
+     */
+    private static String resolveIn(String language, CatalogReader catalogs, List<String> catalogKeys, Long count,
+            Map<String, Object> params) {
+        String category = count == null ? null : PluralCategories.of(language, count);
+        for (String catalogKey : catalogKeys) {
+            if (catalogKey == null || catalogKey.indexOf(':') <= 0) {
+                continue;
+            }
+            String resolved = readEntry(catalogs, language, catalogKey, category);
+            if (!isBlank(resolved)) {
+                return interpolate(resolved, params, language);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The installation's default language, when a text missing in the requested language is looked up
+     * in it: not when it is the requested language, and not when it is English, whose text is the
+     * default text itself.
+     */
+    private static String fallbackLanguage(String requested) {
+        return AppLanguage.of(ApplicationLanguages.defaultLanguage())
+                          .filter(fallback -> !fallback.matches(requested) && !fallback.matches(DEFAULT_LANGUAGE))
+                          .map(AppLanguage::locale)
+                          .orElse(null);
     }
 
     /** A key's entry of a plural category, else its plain entry. */
