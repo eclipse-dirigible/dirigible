@@ -11,7 +11,6 @@ package org.eclipse.dirigible.components.base.i18n;
 
 import java.util.List;
 import java.util.Locale;
-import java.util.Objects;
 import java.util.Optional;
 
 import org.eclipse.dirigible.commons.config.AppLanguage;
@@ -31,9 +30,10 @@ import jakarta.servlet.http.HttpServletRequest;
  * <p>
  * The request's language is negotiated against the languages the installation offers
  * ({@link ApplicationLanguages#get()}, #9376): its ranges are walked by weight, {@code q=0} and
- * {@code *} skipped, and the first one an offered language matches by {@link AppLanguage#pick}
- * wins, answered in the offered language's form. A header that names no offered language names
- * none: the installation answers in its own language rather than in one it does not offer.
+ * {@code *} skipped, and the first one an offered language matches by
+ * {@link AppLanguage#pickInOrder} wins, answered in the offered language's form. A header that
+ * names no offered language names none: the installation answers in its own language rather than in
+ * one it does not offer.
  *
  * <p>
  * {@link #find()} is the "if any" variant, for what must stay without a language when no person is
@@ -45,9 +45,6 @@ public final class EffectiveLanguage {
 
     /** The range a request sends when any language will do - it names none. */
     private static final String ANY = "*";
-
-    /** The request attribute that keeps the request's negotiated language. */
-    private static final String NEGOTIATED = EffectiveLanguage.class.getName() + ".negotiated";
 
     private EffectiveLanguage() {}
 
@@ -75,7 +72,7 @@ public final class EffectiveLanguage {
         if (bound.isPresent() || request == null) {
             return bound;
         }
-        return negotiated(request, request.getHeader(RequestLanguage.HEADER));
+        return negotiated(RequestLanguage.ranges(request.getHeader(RequestLanguage.HEADER)), ApplicationLanguages.get());
     }
 
     /**
@@ -98,21 +95,6 @@ public final class EffectiveLanguage {
     }
 
     /**
-     * The request's negotiated language, kept on the request: every multilingual read, refusal and
-     * message of the request asks for it, and the header and the offered languages do not change while
-     * it is served. Reused only for the same header and the same offered languages.
-     */
-    private static Optional<String> negotiated(HttpServletRequest request, String header) {
-        List<String> offered = ApplicationLanguages.get();
-        if (request.getAttribute(NEGOTIATED) instanceof Negotiation kept && kept.answers(header, offered)) {
-            return kept.language();
-        }
-        Optional<String> language = negotiated(RequestLanguage.ranges(header), offered);
-        request.setAttribute(NEGOTIATED, new Negotiation(header, offered, language));
-        return language;
-    }
-
-    /**
      * The first acceptable range an offered language matches, in that language's form - the
      * administrator's order deciding between offered languages of one primary subtag (#9376).
      */
@@ -127,16 +109,6 @@ public final class EffectiveLanguage {
             }
         }
         return Optional.empty();
-    }
-
-    /**
-     * A request's negotiated language, with the header and the offered languages it was negotiated for.
-     */
-    private record Negotiation(String header, List<String> offered, Optional<String> language) {
-
-        boolean answers(String otherHeader, List<String> otherOffered) {
-            return Objects.equals(header, otherHeader) && offered.equals(otherOffered);
-        }
     }
 
     private static Optional<String> normalized(Optional<String> language) {

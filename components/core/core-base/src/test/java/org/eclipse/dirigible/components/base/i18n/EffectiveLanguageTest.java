@@ -19,7 +19,6 @@ import org.eclipse.dirigible.components.base.context.ThreadLanguage;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.mock.web.MockHttpServletRequest;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -118,18 +117,6 @@ class EffectiveLanguageTest {
 
         Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "en-GB,en-US");
         assertThat(EffectiveLanguage.find(request("en"))).contains("en-GB");
-    }
-
-    @Test
-    void the_negotiation_is_kept_on_the_request_while_its_header_and_the_offered_languages_hold() {
-        MockHttpServletRequest request = new MockHttpServletRequest();
-        request.addHeader(RequestLanguage.HEADER, "de,bg;q=0.8");
-
-        assertThat(EffectiveLanguage.find(request)).contains("bg");
-        assertThat(EffectiveLanguage.find(request)).contains("bg");
-
-        Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "en,de");
-        assertThat(EffectiveLanguage.find(request)).contains("de");
     }
 
     private static HttpServletRequest request(String acceptLanguage) {
