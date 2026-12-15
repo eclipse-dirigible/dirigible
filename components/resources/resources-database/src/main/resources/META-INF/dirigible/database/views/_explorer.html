@@ -51,9 +51,9 @@
        data-orientation="horizontal" data-variant="border">
 
     <!-- The metadata tree -->
-    <div x-h-split-panel data-size="35%" data-min="260">
+    <div x-h-split-panel data-size="35%" data-min="260" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
       <div class="vbox size-full overflow-auto p-2">
-        <div x-show="state.loading" class="p-2"><div x-h-spinner></div></div>
+        <div x-show="state.loading" class="p-2"><div x-h-spinner :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></div></div>
 
         <div x-show="!state.loading && !state.schemas.length" class="p-2">
           <span x-h-text.muted x-text="T('database:explorer.noSchemas', 'No schemas in this datasource.')"></span>
@@ -163,7 +163,7 @@
     </div>
 
     <!-- Contents / DDL. Collapsed until something is selected. -->
-    <div x-h-split-panel data-size="65%" :data-hidden="!state.pane">
+    <div x-h-split-panel data-size="65%" :data-hidden="!state.pane" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
       <div class="vbox size-full">
         <div x-h-toolbar data-variant="transparent" data-size="sm" x-show="state.subject">
           <span x-h-toolbar-title class="shrink-0" x-text="qualifiedName(state.subject)"></span>
@@ -176,7 +176,7 @@
           </button>
         </div>
 
-        <div x-show="state.paneLoading" class="p-4"><div x-h-spinner></div></div>
+        <div x-show="state.paneLoading" class="p-4"><div x-h-spinner :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></div></div>
 
         <div x-show="state.paneError" x-h-alert data-variant="negative" role="alert" class="m-4">
           <div x-h-alert-description x-text="state.paneError"></div>

@@ -255,10 +255,6 @@ document.addEventListener('alpine:init', () => {
 
     showInvite() {
       this.inviteOpen = true;
-      setTimeout(() => {
-        const input = document.getElementById('tenant-users-email');
-        if (input) input.focus();
-      }, 50);
     },
 
     openEdit(user) {

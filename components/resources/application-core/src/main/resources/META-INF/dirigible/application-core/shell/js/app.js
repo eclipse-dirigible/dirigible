@@ -105,7 +105,7 @@ window.App = {
 
 /**
  * A transient message about something the user just did ("Saved"), through the notifications store's
- * toast() - the public $notifications magic the shell attached, never Harmonia's private store.
+ * toast() - Harmonia's public toast API (Harmonia.notifications), never Harmonia's private store.
  * Deliberately NOT announce(): that also writes an entry into the bell, which is right for the
  * outcome of an action the user launched and wrong for an ordinary save - the bell would fill up
  * with them. A missing store or overlay degrades to the console.
@@ -281,9 +281,8 @@ document.addEventListener('alpine:init', () => App.leaveGuard.install());
  * floor: at roughly 960 px or 150% zoom the list scrolls sideways instead of squeezing columns to
  * nothing. Once the user has dragged a column, the widths are theirs and stay put.
  *
- * Only the first header row sizes the table (the manage list's filter row below it is not truncated,
- * so its date pickers and dropdowns are never clipped); a cell marked `data-col-free` (the "no data"
- * message) and the row-actions cell keep their overflow.
+ * Only the first header row sizes the table; a cell marked `data-col-free` (the "no data" message)
+ * and the row-actions cell keep their overflow.
  *
  * Deliberately NOT Harmonia's `data-fixed`: its table reference declares it incompatible with the
  * scroll container (`x-h-table-container.scroll`) most lists sit in - Harmonia's table is `w-full`,
@@ -291,10 +290,11 @@ document.addEventListener('alpine:init', () => App.leaveGuard.install());
  * policy sets table-layout: fixed in css/app.css TOGETHER with an explicit table width (the sum of
  * the columns), which is what lets a fixed-layout list scroll sideways.
  *
- * The tooltip is the native `title`, not `x-h-tooltip`: Harmonia's tooltip is an absolutely
- * positioned sibling of its trigger, so inside a truncating (overflow: hidden) cell it is clipped,
- * and it has no "only while the text is cut" mode - it would need a trigger and a tooltip element
- * in every cell of every row. The full value also stays one click away in the record's own form.
+ * The tooltip is the native `title`, not `x-h-tooltip-trigger.truncated`. Harmonia's tooltip is an
+ * absolutely positioned sibling of its trigger, so in the header and first-column cells - sticky,
+ * hence positioned, and truncating (overflow: hidden) - it is clipped by its own cell; and it needs a
+ * trigger and a tooltip element in every cell of every row, each trigger a tab stop. The full value
+ * also stays one click away in the record's own form.
  */
 App.listColumns = {
   // Default and minimum widths per column kind, in rem so they follow the user's zoom/font size.

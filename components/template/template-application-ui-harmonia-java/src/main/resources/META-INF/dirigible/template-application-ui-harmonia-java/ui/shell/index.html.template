@@ -208,7 +208,7 @@
                     :aria-label="T('application-core:shell.nav.navigation', 'Navigation')" @click="openSideNav()" data-size="icon">
               <svg role="presentation" x-h-lucide data-lucide="menu"></svg>
             </button>
-            <nav x-h-breadcrumb data-overflow="scroll"
+            <nav x-h-breadcrumb data-overflow="scroll" :aria-label="T('application-core:shell.nav.breadcrumb', 'Breadcrumb')"
                  :data-variant="isSmallScreen ? 'outline' : 'default'" data-size="md">
               <ol x-h-breadcrumb-list>
                 <li x-h-breadcrumb-item>
@@ -374,7 +374,7 @@
         <div x-h-dialog-footer>
           <button x-h-button data-variant="transparent" @click="$store.customActions.cancelConfirm()" :disabled="$store.customActions.confirmBusy" x-text="T('application-core:shell.customActions.confirmCancel', 'Cancel')"></button>
           <button x-h-button :data-variant="($store.customActions.confirmAction && $store.customActions.confirmAction.destructive) ? 'negative' : 'primary'" @click="$store.customActions.confirmRun()" :disabled="$store.customActions.confirmBusy">
-            <span x-show="$store.customActions.confirmBusy" x-h-spinner></span>
+            <span x-show="$store.customActions.confirmBusy" x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></span>
             <span x-text="($store.customActions.confirmAction && $store.customActions.confirmAction.submit) || T('application-core:shell.customActions.confirmRun', 'Run')"></span>
           </button>
         </div>
@@ -422,7 +422,7 @@
                     </div>
                   </template>
                   <template x-if="col.widget === 'NUMBER'">
-                    <div x-h-input-number><input type="number" step="any" x-model.number="s.promptValues[col.name]" :data-prompt-field="col.name" /></div>
+                    <div x-h-input-number :data-decrease-label="T('$projectName:${tprefix}.defaults.decrease', 'Decrease')" :data-increase-label="T('$projectName:${tprefix}.defaults.increase', 'Increase')" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidDecimalSeparator', 'The decimal separator you typed was not recognized.')"><input type="number" step="any" x-model.number="s.promptValues[col.name]" :data-prompt-field="col.name" /></div>
                   </template>
                   <template x-if="col.widget === 'CHECKBOX'">
                     <div x-h-field data-orientation="horizontal">
@@ -450,7 +450,13 @@
                     <div x-h-date-picker.table>
                       <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" />
                       <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
-                      <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="s.promptValues[col.name]"></div>
+                      <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="s.promptValues[col.name]" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
+                           :data-aria-prev-year="T('$projectName:${tprefix}.defaults.previousYear', 'previous year')"
+                           :data-aria-prev-month="T('$projectName:${tprefix}.defaults.previousMonth', 'previous month')"
+                           :data-aria-next-month="T('$projectName:${tprefix}.defaults.nextMonth', 'next month')"
+                           :data-aria-next-year="T('$projectName:${tprefix}.defaults.nextYear', 'next year')"
+                           :data-aria-choose-month="T('$projectName:${tprefix}.defaults.chooseMonthHint', 'choose month')"
+                           :data-aria-choose-year="T('$projectName:${tprefix}.defaults.chooseYearHint', 'choose year')"></div>
                     </div>
                   </template>
                   <template x-if="col.widget === 'EMAIL'">
@@ -471,7 +477,7 @@
           <div x-h-dialog-footer>
             <button x-h-button data-variant="transparent" @click="s.cancelPrompt()" :disabled="s.promptBusy" x-text="T('application-core:shell.customActions.promptCancel', 'Cancel')"></button>
             <button x-h-button :data-variant="(s.promptAction && s.promptAction.destructive) ? 'negative' : 'primary'" @click="s.promptRun()" :disabled="s.promptBusy || s.promptHasInvalid">
-              <span x-show="s.promptBusy" x-h-spinner></span>
+              <span x-show="s.promptBusy" x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></span>
               <span x-text="(s.promptAction && s.promptAction.submit) || T('application-core:shell.customActions.promptRun', 'Run')"></span>
             </button>
           </div>

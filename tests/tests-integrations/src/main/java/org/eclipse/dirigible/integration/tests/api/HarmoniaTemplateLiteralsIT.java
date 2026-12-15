@@ -53,6 +53,13 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
  * decorative icon is {@code role="presentation" aria-hidden="true"}), a select's search input
  * without a name of its own (Harmonia then names it "Search"), and an English literal beside the
  * translator in a bound label ({@code $store.currentUser.name || 'Account'}).
+ *
+ * <p>
+ * Harmonia words more of its controls itself, in English, unless the page hands it the words: a
+ * number input's step buttons and refusal, the pickers' refusals, navigation and time fields, what
+ * a calendar and a slot picker tell a screen reader, the pagination and breadcrumb landmarks, a
+ * spinner, a split panel's resize handle, and a chart's empty message, table headers and name. Each
+ * such control, the select search among them, must carry its labels ({@link #LABELLED_CONTROLS}).
  */
 class HarmoniaTemplateLiteralsIT {
 
@@ -79,13 +86,71 @@ class HarmoniaTemplateLiteralsIT {
     /** A static {@code aria-label} in lower case, which a screen reader speaks as written (#9149). */
     static final Pattern STATIC_LOWERCASE_LABEL = Pattern.compile("(?<![:\\w.-])aria-label=\"([a-z][^\"]*)\"");
 
+    /** The labels of the month and year navigation a date dialog carries. */
+    private static final String NAVIGATION =
+            "data-aria-prev-year data-aria-prev-month data-aria-next-month data-aria-next-year data-aria-choose-month data-aria-choose-year";
+
     /**
-     * A select's search input without an {@code aria-label} of its own in its tag, which Harmonia then
-     * names "Search" (#9149). The tag is read up to the next {@code <}, which no attribute here
-     * carries.
+     * The controls Harmonia words in English unless the page hands it the words, each with the labels
+     * its own tag must carry. A select's search input is named "Search" (#9149); a number input's step
+     * buttons "Decrease" and "Increase"; the pickers refuse a typed value, name their navigation and
+     * their time fields, and the time picker labels its Now and OK buttons, in English; a calendar, a
+     * slot picker, a pagination, its ellipsis and a breadcrumb speak English to a screen reader; a
+     * spinner is a status named "Loading" (one hidden from screen readers by a static
+     * {@code aria-hidden="true"} needs no name); a split panel's handle is "Resize panel"; a chart says
+     * "No data", heads its hidden table "Category" and calls itself "Line chart". A label is an
+     * attribute of the tag ({@code :data-invalid-label="T(...)"}) or a key of the directive's
+     * configuration ({@code emptyLabel: T(...)}); {@code |} separates labels that serve alike; a report
+     * template writes its chart directive as {@code ${chartDirective}}.
      */
-    static final Pattern UNLABELLED_SELECT_SEARCH =
-            Pattern.compile("<[a-zA-Z][\\w-]*\\s(?:[^<>]*?\\s)?(x-h-select-search)\\b(?![^<]*?aria-label)");
+    private static final List<LabelledControl> LABELLED_CONTROLS = List.of(new LabelledControl("x-h-select-search", "aria-label"),
+            new LabelledControl("x-h-date-picker-popup", NAVIGATION + " data-invalid-label"),
+            new LabelledControl("x-h-datetime-picker-popup",
+                    NAVIGATION + " data-label-time data-label-hours data-label-minutes data-label-seconds data-label-meridiem"
+                            + " data-label-now data-label-empty"),
+            new LabelledControl("x-h-time-picker-popup",
+                    "data-label-hours data-label-minutes data-label-seconds data-label-meridiem data-label-now data-label-ok"),
+            new LabelledControl("x-h-month-picker-popup", "data-invalid-label data-aria-prev-year data-aria-next-year"),
+            new LabelledControl("x-h-week-picker-popup",
+                    "data-invalid-label data-aria-prev-month data-aria-next-month data-week-label data-week-column-label"),
+            new LabelledControl("x-h-input-number", "data-decrease-label data-increase-label data-invalid-label"),
+            new LabelledControl("x-h-calendar",
+                    "aria-label data-today-label data-day-label data-week-label data-month-label data-year-label data-aria-prev"
+                            + " data-aria-next data-aria-views data-more-label data-all-day-label data-time-range-label"
+                            + " data-unconfirmed-label data-rejected-label data-event-count-label data-has-events-label"),
+            new LabelledControl("x-h-slot-picker", "aria-label data-unavailable-label data-time-range-label data-tile-label " + NAVIGATION),
+            new LabelledControl("x-h-pagination|x-h-pagination-ellipsis|x-h-breadcrumb", "aria-label"),
+            new LabelledControl("x-h-spinner", "aria-label|aria-hidden=\"true\""),
+            new LabelledControl("x-h-split-panel", "data-gutter-label"),
+            new LabelledControl("x-h-chart-(?:line|bar|area|pie|doughnut|polar-area|radar|scatter)|\\$\\{chartDirective\\}",
+                    "emptyLabel tableLabels aria-label|aria-labelledby"));
+
+    /**
+     * What a page holds besides its markup - comments and script bodies - which may name a control
+     * without being one.
+     */
+    private static final Pattern NOT_MARKUP = Pattern.compile("(?s)<!--.*?-->|<script\\b.*?</script>");
+
+    /**
+     * An attribute's value, dropped where a control is looked for so that only attribute names are
+     * read.
+     */
+    private static final Pattern QUOTED_VALUE = Pattern.compile("\"[^\"]*\"");
+
+    /**
+     * A control Harmonia words in English unless it is handed the words, and the labels that hand them.
+     *
+     * @param directive the control's directive, as an attribute name of a tag
+     * @param labels the labels its tag must carry, each one name or several that serve alike
+     *        ({@code aria-label|aria-hidden="true"}); a name written with its value counts only as that
+     *        static attribute
+     */
+    private record LabelledControl(Pattern directive, List<String> labels) {
+
+        LabelledControl(String directives, String labels) {
+            this(Pattern.compile("(?<=\\s)(?:" + directives + ")(?=[\\s=./>]|$)"), List.of(labels.split(" ")));
+        }
+    }
 
     /**
      * A bound label, title or placeholder, whose expression may hold a literal only inside the
@@ -279,12 +344,47 @@ class HarmoniaTemplateLiteralsIT {
                 """;
         collect(problems, "sample", sample, STATIC_LOWERCASE_LABEL, 1);
         collectScreenReaderShapes(problems, "sample", sample);
-        assertEquals(List.of("sample:1 error", "sample:3 x-h-select-search", "sample:6 Account", "sample:7 Pause auto-refresh",
+        assertEquals(List.of("sample:1 error", "sample:3 x-h-select-search aria-label", "sample:6 Account", "sample:7 Pause auto-refresh",
                 "sample:7 Resume auto-refresh"), problems);
     }
 
+    /** A control left with Harmonia's English words is named, with each label its tag lacks. */
+    @Test
+    void anUnlabelledControlIsCaught() {
+        List<String> problems = new ArrayList<>();
+        collectUnlabelledControls(problems, "sample", """
+                <div x-h-input-number><input type="number" /></div>
+                <nav x-h-pagination class="w-fit!" x-show="totalPages > 1">
+                <span x-h-pagination-ellipsis :aria-label="T('k.morePages', 'More pages')"></span>
+                <div x-h-month-picker-popup x-model="form.Month"
+                     :data-invalid-label="T('k.invalidMonth', 'Enter a valid month.')"
+                     :data-aria-prev-year="T('k.previousYear', 'Previous year')"
+                     :data-aria-next-year="T('k.nextYear', 'Next year')"></div>
+                <div x-h-week-picker-popup x-model="form.Week" :data-invalid-label="T('k.invalidWeek', 'Enter a valid week.')"></div>
+                <!-- <div x-h-calendar="cfg"> draws its own toolbar -->
+                <div x-ref="chartEl" ${chartDirective}="chartConfig" class="size-full"></div>
+                <div x-h-chart-line="{ ...history, emptyLabel: T('k.noData', 'No data'), tableLabels: { category: T('k.time', 'Time') } }"
+                     aria-labelledby="heap-title"></div>
+                <span x-show="busy" x-h-spinner aria-hidden="true"></span>
+                <div x-h-spinner></div>
+                <div x-h-split-panel data-size="25%"></div>
+                <div x-h-time-picker-popup :data-label-now="T('k.now', 'Now')"></div>
+                <span x-h-spinner aria-hidden="false"></span>
+                <span x-h-spinner :aria-hidden="!busy"></span>
+                <div x-h-chart-scatter="points" aria-label="x"></div>
+                """);
+        assertEquals(List.of("sample:1 x-h-input-number data-decrease-label data-increase-label data-invalid-label",
+                "sample:2 x-h-pagination aria-label",
+                "sample:8 x-h-week-picker-popup data-aria-prev-month data-aria-next-month data-week-label data-week-column-label",
+                "sample:10 ${chartDirective} emptyLabel tableLabels aria-label|aria-labelledby",
+                "sample:14 x-h-spinner aria-label|aria-hidden=\"true\"", "sample:15 x-h-split-panel data-gutter-label",
+                "sample:16 x-h-time-picker-popup data-label-hours data-label-minutes data-label-seconds data-label-meridiem data-label-ok",
+                "sample:17 x-h-spinner aria-label|aria-hidden=\"true\"", "sample:18 x-h-spinner aria-label|aria-hidden=\"true\"",
+                "sample:19 x-h-chart-scatter emptyLabel tableLabels"), problems);
+    }
+
     private static void collectScreenReaderShapes(List<String> problems, String path, String content) {
-        collect(problems, path, content, UNLABELLED_SELECT_SEARCH, 1);
+        collectUnlabelledControls(problems, path, content);
         Matcher bound = BOUND_ATTRIBUTE.matcher(content);
         while (bound.find()) {
             Matcher literal = QUOTED_WORDS.matcher(TRANSLATOR_CALL.matcher(bound.group(1))
@@ -293,6 +393,82 @@ class HarmoniaTemplateLiteralsIT {
                 problems.add(path + ":" + lineOf(content, bound.start()) + " " + literal.group(1));
             }
         }
+    }
+
+    /**
+     * Every opening tag that carries a control of {@link #LABELLED_CONTROLS} without all of its labels.
+     * A tag is read to its first {@code >} outside a quoted value, since a bound expression may hold
+     * one ({@code x-show="totalPages > 1"}).
+     */
+    private static void collectUnlabelledControls(List<String> problems, String path, String content) {
+        String markup = blanked(content, NOT_MARKUP);
+        for (int start = markup.indexOf('<'); start >= 0; start = markup.indexOf('<', start + 1)) {
+            if (start + 1 == markup.length() || !Character.isLetter(markup.charAt(start + 1))) {
+                continue;
+            }
+            String tag = markup.substring(start, tagEnd(markup, start));
+            String attributeNames = QUOTED_VALUE.matcher(tag)
+                                                .replaceAll("\"\"");
+            for (LabelledControl control : LABELLED_CONTROLS) {
+                Matcher directive = control.directive()
+                                           .matcher(attributeNames);
+                if (!directive.find()) {
+                    continue;
+                }
+                List<String> missing = control.labels()
+                                              .stream()
+                                              .filter(label -> !handsLabel(tag, label))
+                                              .toList();
+                if (!missing.isEmpty()) {
+                    problems.add(path + ":" + lineOf(markup, start) + " " + directive.group() + " " + String.join(" ", missing));
+                }
+            }
+        }
+    }
+
+    /**
+     * Whether a tag hands its control a label, or one of the names that serve alike: as an attribute,
+     * or as a key of the directive's configuration.
+     */
+    private static boolean handsLabel(String tag, String label) {
+        for (String alike : label.split("\\|")) {
+            String name = Pattern.quote(alike);
+            Pattern handed = alike.contains("=") ? Pattern.compile("(?<=\\s)" + name)
+                    : Pattern.compile("(?<=[\\s:])" + name + "=|[{,]\\s*" + name + "\\s*:");
+            if (handed.matcher(tag)
+                      .find()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The offset just past a tag's closing {@code >}, read outside quoted values. */
+    private static int tagEnd(String markup, int start) {
+        boolean quoted = false;
+        for (int index = start + 1; index < markup.length(); index++) {
+            char character = markup.charAt(index);
+            if (character == '"') {
+                quoted = !quoted;
+            } else if (character == '>' && !quoted) {
+                return index + 1;
+            }
+        }
+        return markup.length();
+    }
+
+    /**
+     * The content with every match of the pattern turned into blanks, keeping its offsets and lines.
+     */
+    private static String blanked(String content, Pattern pattern) {
+        Matcher matcher = pattern.matcher(content);
+        StringBuilder result = new StringBuilder();
+        while (matcher.find()) {
+            matcher.appendReplacement(result, Matcher.quoteReplacement(matcher.group()
+                                                                              .replaceAll("[^\\n]", " ")));
+        }
+        matcher.appendTail(result);
+        return result.toString();
     }
 
     private static int lineOf(String content, int offset) {

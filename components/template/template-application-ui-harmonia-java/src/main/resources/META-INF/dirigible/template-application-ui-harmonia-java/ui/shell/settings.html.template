@@ -14,7 +14,7 @@
   <div x-h-split class="size-full" data-orientation="horizontal" data-variant="border" data-key="dirigible-settings-split">
 
     <!-- Master: every settings item, grouped -->
-    <div x-h-split-panel data-size="30%" data-min="20%" :data-hidden="isCompact && !!selected">
+    <div x-h-split-panel data-size="30%" data-min="20%" :data-hidden="isCompact && !!selected" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
       <div class="vbox size-full min-w-0">
         <ul x-h-list class="flex-1 overflow-auto" :aria-label="T('application-core:shell.nav.settings', 'Settings')">
 
@@ -88,7 +88,7 @@
     </div>
 
     <!-- Detail: the selected item's content -->
-    <div x-h-split-panel data-min="40%" :data-hidden="isCompact && !selected">
+    <div x-h-split-panel data-min="40%" :data-hidden="isCompact && !selected" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
       <div class="vbox size-full min-w-0">
 
         <!-- Compact only: the list is hidden while something is selected, so the way back is here -
@@ -207,7 +207,7 @@
              initialized, fragment:error with the status when the response was not 200 or a script in
              it failed. -->
         <div class="vbox flex-1 overflow-hidden" x-show="entityUrl" x-cloak>
-          <div class="p-4" x-show="loading"><div x-h-spinner></div></div>
+          <div class="p-4" x-show="loading"><div x-h-spinner :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></div></div>
           <div x-h-alert data-variant="negative" role="alert" class="m-4" x-show="error">
             <div x-h-alert-description x-text="error"></div>
           </div>

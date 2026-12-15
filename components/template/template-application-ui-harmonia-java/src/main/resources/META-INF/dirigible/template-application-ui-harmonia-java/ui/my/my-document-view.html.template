@@ -154,7 +154,7 @@
         <!-- Primary, in the editable modes: Save (Create on a new record). Nothing to save on an
              unchanged record. -->
         <button type="button" x-h-button data-variant="primary" class="shrink-0" x-show="!isPreview &amp;&amp; writable" :disabled="saving || (mode === 'edit' &amp;&amp; !isDirty())" @click="saveAndPreview()">
-          <span x-show="saving" x-h-spinner></span>
+          <span x-show="saving" x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></span>
           <svg x-h-lucide role="presentation" data-lucide="save" x-show="!saving"></svg><span x-text="mode === 'edit' ? T('$projectName:${tprefix}.defaults.save', 'Save') : T('$projectName:${tprefix}.defaults.create', 'Create')"></span>
         </button>
 #end
@@ -162,7 +162,7 @@
     </div>
   </div>
 
-  <div x-show="state === 'loading'" class="p-4"><div x-h-spinner></div></div>
+  <div x-show="state === 'loading'" class="p-4"><div x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></div></div>
   <!-- An alert is icon, title, description: the title names what failed, the description why. -->
   <div x-show="error" class="px-4 pt-4">
     <div x-h-alert data-variant="negative" role="alert">
@@ -246,12 +246,10 @@
           </div>
         </div>
 #elseif($property.widgetType == "NUMBER")
-        <div x-h-input-number><input type="number" step="any" x-model.number="form.${property.name}"#emptyPlaceholder($property) :aria-invalid="fieldError === '${property.name}'"${fixedRo} /></div>
+        <div x-h-input-number :data-decrease-label="T('$projectName:${tprefix}.defaults.decrease', 'Decrease')" :data-increase-label="T('$projectName:${tprefix}.defaults.increase', 'Increase')" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidDecimalSeparator', 'The decimal separator you typed was not recognized.')"><input type="number" step="any" x-model.number="form.${property.name}"#emptyPlaceholder($property) :aria-invalid="fieldError === '${property.name}'"${fixedRo} /></div>
 #elseif($property.widgetType == "CHECKBOX")
-        <!-- The checkbox goes beside its label, inside a plain box: x-h-field stretches every
-             direct child to full width, which turns the checkbox's own square into a full-width
-             bordered rectangle - indistinguishable from an empty text input (#7103). The wrapper
-             absorbs the stretch, and the layout is then the power form's. -->
+        <!-- The checkbox goes beside its label, in a row of its own, as on the power form: the
+             column around it would otherwise put the label under it. -->
         <div class="hbox items-center gap-3">
           <span x-h-checkbox><input type="checkbox" id="f_${property.name}" x-model="form.${property.name}" :aria-invalid="fieldError === '${property.name}'"${fixedDis} /></span>
 ## No required marker on a checkbox (#8563): unticked is a valid answer (false), so a NOT NULL boolean is always satisfied.
@@ -261,32 +259,62 @@
         <div x-h-date-picker>
           <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-invalid="fieldError === '${property.name}'"${fixedDis} />
           <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
-          <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="form.${property.name}"></div>
+          <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="form.${property.name}" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
+               :data-aria-prev-year="T('$projectName:${tprefix}.defaults.previousYear', 'previous year')"
+               :data-aria-prev-month="T('$projectName:${tprefix}.defaults.previousMonth', 'previous month')"
+               :data-aria-next-month="T('$projectName:${tprefix}.defaults.nextMonth', 'next month')"
+               :data-aria-next-year="T('$projectName:${tprefix}.defaults.nextYear', 'next year')"
+               :data-aria-choose-month="T('$projectName:${tprefix}.defaults.chooseMonthHint', 'choose month')"
+               :data-aria-choose-year="T('$projectName:${tprefix}.defaults.chooseYearHint', 'choose year')"></div>
         </div>
 #elseif($property.widgetType == "DATETIME-LOCAL")
         <div x-h-datetime-picker>
           <input autocomplete="off" type="text" :aria-invalid="fieldError === '${property.name}'"${fixedDis} />
           <button x-h-datetime-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDateTime', 'Choose date and time')"></button>
-          <div x-h-datetime-picker-popup="HarmoniaFormat.pickerConfig('dateTime')" x-model="form.${property.name}"></div>
+          <div x-h-datetime-picker-popup="HarmoniaFormat.pickerConfig('dateTime')" x-model="form.${property.name}" :data-label-empty="T('$projectName:${tprefix}.defaults.emptyValue', 'empty')"
+               :data-aria-prev-year="T('$projectName:${tprefix}.defaults.previousYear', 'previous year')"
+               :data-aria-prev-month="T('$projectName:${tprefix}.defaults.previousMonth', 'previous month')"
+               :data-aria-next-month="T('$projectName:${tprefix}.defaults.nextMonth', 'next month')"
+               :data-aria-next-year="T('$projectName:${tprefix}.defaults.nextYear', 'next year')"
+               :data-aria-choose-month="T('$projectName:${tprefix}.defaults.chooseMonthHint', 'choose month')"
+               :data-aria-choose-year="T('$projectName:${tprefix}.defaults.chooseYearHint', 'choose year')"
+               :data-label-time="T('$projectName:${tprefix}.defaults.timeOfDay', 'Time')"
+               :data-label-hours="T('$projectName:${tprefix}.defaults.hour', 'Hour')"
+               :data-label-minutes="T('$projectName:${tprefix}.defaults.minute', 'Minute')"
+               :data-label-seconds="T('$projectName:${tprefix}.defaults.second', 'Second')"
+               :data-label-meridiem="T('$projectName:${tprefix}.defaults.dayPeriod', 'AM/PM')"
+               :data-label-now="T('$projectName:${tprefix}.defaults.now', 'Now')"></div>
         </div>
 #elseif($property.widgetType == "TIME")
-        <div x-h-time-picker>
+        <div x-h-time-picker="HarmoniaFormat.timePickerConfig()">
           <input autocomplete="off" type="text" x-h-time-picker-input x-model="form.${property.name}" :aria-invalid="fieldError === '${property.name}'"${fixedDis} />
-          <div x-h-time-picker-popup></div>
+          <div x-h-time-picker-popup
+               :data-label-hours="T('$projectName:${tprefix}.defaults.selectHour', 'Select hour')"
+               :data-label-minutes="T('$projectName:${tprefix}.defaults.selectMinute', 'Select minute')"
+               :data-label-seconds="T('$projectName:${tprefix}.defaults.selectSecond', 'Select second')"
+               :data-label-meridiem="T('$projectName:${tprefix}.defaults.selectDayPeriod', 'Select AM or PM')"
+               :data-label-now="T('$projectName:${tprefix}.defaults.now', 'Now')"
+               :data-label-ok="T('$projectName:${tprefix}.defaults.ok', 'OK')"></div>
         </div>
 #elseif($property.widgetType == "MONTH")
         <!-- Harmonia month picker: model is a YYYY-MM string, so form.${property.name} round-trips unchanged. -->
         <div x-h-month-picker>
           <input autocomplete="off" type="text" :aria-invalid="fieldError === '${property.name}'"${fixedDis} />
           <button x-h-month-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseMonth', 'Choose month')"></button>
-          <div x-h-month-picker-popup x-model="form.${property.name}"></div>
+          <div x-h-month-picker-popup x-model="form.${property.name}" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidMonth', 'Enter a valid month.')"
+               :data-aria-prev-year="T('$projectName:${tprefix}.defaults.previousYear', 'previous year')"
+               :data-aria-next-year="T('$projectName:${tprefix}.defaults.nextYear', 'next year')"></div>
         </div>
 #elseif($property.widgetType == "WEEK")
         <!-- Harmonia week picker: model is a YYYY-Www ISO-week string, so form.${property.name} round-trips unchanged. -->
         <div x-h-week-picker>
           <input autocomplete="off" type="text" :aria-invalid="fieldError === '${property.name}'"${fixedDis} />
           <button x-h-week-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseWeek', 'Choose week')"></button>
-          <div x-h-week-picker-popup x-model="form.${property.name}"></div>
+          <div x-h-week-picker-popup x-model="form.${property.name}" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidWeek', 'Enter a valid week.')"
+               :data-aria-prev-month="T('$projectName:${tprefix}.defaults.previousMonth', 'previous month')"
+               :data-aria-next-month="T('$projectName:${tprefix}.defaults.nextMonth', 'next month')"
+               :data-week-label="T('$projectName:${tprefix}.defaults.weekNumberPrefix', 'Week')"
+               :data-week-column-label="T('$projectName:${tprefix}.defaults.weekNumber', 'Week number')"></div>
         </div>
 #else
         <input autocomplete="off" x-h-input type="text" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property) :aria-invalid="fieldError === '${property.name}'"${fixedRo}#if($property.widgetPattern) pattern="${property.widgetPattern}"#if($property.patternMessageTkey) :title="T('${property.patternMessageTkey}', '${property.widgetPatternMessageJs}')"#end#end#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end />
@@ -377,7 +405,24 @@
 #end
       </div>
       <div x-show="itemsError" x-h-alert data-variant="negative" role="alert"><div x-h-alert-description x-text="itemsError"></div></div>
-      <div x-h-calendar="itemsCalCfg" style="height: 420px" @event-click="onItemsEventClick" @date-click="onItemsDateClick"></div>
+      <div x-h-calendar="itemsCalCfg" style="height: 420px"
+           :aria-label="T('$projectName:${tprefix}.defaults.calendar', 'Calendar')"
+           :data-today-label="T('$projectName:${tprefix}.defaults.today', 'Today')"
+           :data-day-label="T('$projectName:${tprefix}.defaults.day', 'Day')"
+           :data-week-label="T('$projectName:${tprefix}.defaults.week', 'Week')"
+           :data-month-label="T('$projectName:${tprefix}.defaults.month', 'Month')"
+           :data-year-label="T('$projectName:${tprefix}.defaults.year', 'Year')"
+           :data-aria-prev="T('$projectName:${tprefix}.defaults.previousPeriod', 'Previous period')"
+           :data-aria-next="T('$projectName:${tprefix}.defaults.nextPeriod', 'Next period')"
+           :data-aria-views="T('$projectName:${tprefix}.defaults.changeView', 'Change view')"
+           :data-more-label="T('$projectName:${tprefix}.defaults.moreEvents', '+{count} more')"
+           :data-all-day-label="T('$projectName:${tprefix}.defaults.allDay', 'All day')"
+           :data-time-range-label="T('$projectName:${tprefix}.defaults.timeRange', '{start} to {end}')"
+           :data-unconfirmed-label="T('$projectName:${tprefix}.defaults.unconfirmed', 'unconfirmed')"
+           :data-rejected-label="T('$projectName:${tprefix}.defaults.rejected', 'rejected')"
+           :data-event-count-label="T('$projectName:${tprefix}.defaults.eventCount', 'Events: {count}')"
+           :data-has-events-label="T('$projectName:${tprefix}.defaults.hasEvents', 'has events')"
+           @event-click="onItemsEventClick" @date-click="onItemsDateClick"></div>
     </div>
 #else
     <!-- Line items (only once the document exists). Add/edit via a dialog; delete inline. -->
@@ -488,10 +533,26 @@
               </button>
 #end
             </div>
-            <div x-show="child.state === 'loading'"><div x-h-spinner></div></div>
+            <div x-show="child.state === 'loading'"><div x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></div></div>
             <template x-if="child.calendar">
               <div x-show="child.state === 'default'" style="min-height: 420px">
                 <div x-h-calendar="child.calCfg" style="height: 420px"
+                     :aria-label="T('$projectName:${tprefix}.defaults.calendar', 'Calendar')"
+                     :data-today-label="T('$projectName:${tprefix}.defaults.today', 'Today')"
+                     :data-day-label="T('$projectName:${tprefix}.defaults.day', 'Day')"
+                     :data-week-label="T('$projectName:${tprefix}.defaults.week', 'Week')"
+                     :data-month-label="T('$projectName:${tprefix}.defaults.month', 'Month')"
+                     :data-year-label="T('$projectName:${tprefix}.defaults.year', 'Year')"
+                     :data-aria-prev="T('$projectName:${tprefix}.defaults.previousPeriod', 'Previous period')"
+                     :data-aria-next="T('$projectName:${tprefix}.defaults.nextPeriod', 'Next period')"
+                     :data-aria-views="T('$projectName:${tprefix}.defaults.changeView', 'Change view')"
+                     :data-more-label="T('$projectName:${tprefix}.defaults.moreEvents', '+{count} more')"
+                     :data-all-day-label="T('$projectName:${tprefix}.defaults.allDay', 'All day')"
+                     :data-time-range-label="T('$projectName:${tprefix}.defaults.timeRange', '{start} to {end}')"
+                     :data-unconfirmed-label="T('$projectName:${tprefix}.defaults.unconfirmed', 'unconfirmed')"
+                     :data-rejected-label="T('$projectName:${tprefix}.defaults.rejected', 'rejected')"
+                     :data-event-count-label="T('$projectName:${tprefix}.defaults.eventCount', 'Events: {count}')"
+                     :data-has-events-label="T('$projectName:${tprefix}.defaults.hasEvents', 'has events')"
                      @event-click="onChildEventClick(child, $event)" @date-click="onChildDateClick(child, $event)"></div>
               </div>
             </template>
@@ -560,17 +621,25 @@
                 </div>
               </template>
               <template x-if="!col.readonly && !col.lookup && col.number">
-                <div x-h-input-number><input type="number" step="any" x-model.number="draft[col.name]" :aria-invalid="itemFieldError === col.name" /></div>
+                <div x-h-input-number :data-decrease-label="T('$projectName:${tprefix}.defaults.decrease', 'Decrease')" :data-increase-label="T('$projectName:${tprefix}.defaults.increase', 'Increase')" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidDecimalSeparator', 'The decimal separator you typed was not recognized.')"><input type="number" step="any" x-model.number="draft[col.name]" :aria-invalid="itemFieldError === col.name" /></div>
               </template>
               <template x-if="!col.readonly && !col.lookup && col.widget === 'CHECKBOX'">
                 <div class="hbox items-center"><span x-h-checkbox><input type="checkbox" x-model="draft[col.name]" :aria-invalid="itemFieldError === col.name" /></span></div>
               </template>
               <template x-if="!col.readonly && !col.lookup && col.date && !(itemMode === 'fill' && col.name === fillDateName())">
-                <div x-h-date-picker><input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-invalid="itemFieldError === col.name" /><button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button><div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="draft[col.name]"></div></div>
+                <div x-h-date-picker><input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-invalid="itemFieldError === col.name" /><button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button><div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="draft[col.name]" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
+                    :data-aria-prev-year="T('$projectName:${tprefix}.defaults.previousYear', 'previous year')"
+                    :data-aria-prev-month="T('$projectName:${tprefix}.defaults.previousMonth', 'previous month')"
+                    :data-aria-next-month="T('$projectName:${tprefix}.defaults.nextMonth', 'next month')"
+                    :data-aria-next-year="T('$projectName:${tprefix}.defaults.nextYear', 'next year')"
+                    :data-aria-choose-month="T('$projectName:${tprefix}.defaults.chooseMonthHint', 'choose month')"
+                    :data-aria-choose-year="T('$projectName:${tprefix}.defaults.chooseYearHint', 'choose year')"></div></div>
               </template>
               <!-- Fill Month: the fill-target date column picks the MONTH - every working day gets a line. -->
               <template x-if="!col.readonly && !col.lookup && col.date && itemMode === 'fill' && col.name === fillDateName()">
-                <div x-h-month-picker><input autocomplete="off" type="text" :aria-invalid="itemFieldError === col.name" /><button x-h-month-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseMonth', 'Choose month')"></button><div x-h-month-picker-popup x-model="draft[col.name]"></div></div>
+                <div x-h-month-picker><input autocomplete="off" type="text" :aria-invalid="itemFieldError === col.name" /><button x-h-month-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseMonth', 'Choose month')"></button><div x-h-month-picker-popup x-model="draft[col.name]" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidMonth', 'Enter a valid month.')"
+                    :data-aria-prev-year="T('$projectName:${tprefix}.defaults.previousYear', 'previous year')"
+                    :data-aria-next-year="T('$projectName:${tprefix}.defaults.nextYear', 'next year')"></div></div>
               </template>
               <template x-if="!col.readonly && !col.lookup && !col.date && !col.number && col.widget !== 'CHECKBOX'">
                 <input autocomplete="off" x-h-input type="text" x-model="draft[col.name]" :maxlength="col.maxLength" :pattern="col.pattern" :title="col.patternTkey ? T(col.patternTkey, col.patternMessage) : null" @blur="if (col.normalize) draft[col.name] = col.normalize(draft[col.name])" :aria-invalid="itemFieldError === col.name" />
@@ -613,7 +682,7 @@
       <div x-h-dialog-footer>
         <button x-h-button data-variant="transparent" @click="deleteOpen = false" :disabled="deleteBusy" x-text="T('$projectName:${tprefix}.defaults.cancel', 'Cancel')"></button>
         <button x-h-button data-variant="negative" @click="confirmDelete()" :disabled="deleteBusy">
-          <span x-show="deleteBusy" x-h-spinner></span>
+          <span x-show="deleteBusy" x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></span>
           <span x-text="T('$projectName:${tprefix}.defaults.delete', 'Delete')"></span>
         </button>
       </div>
@@ -636,7 +705,7 @@
         <button type="button" x-h-button data-variant="outline" @click="leaveKeepEditing()" :disabled="leaveBusy" x-text="T('$projectName:${tprefix}.defaults.keepEditing', 'Keep editing')"></button>
         <button type="button" x-h-button data-variant="negative" @click="leaveDiscard()" :disabled="leaveBusy" x-text="T('$projectName:${tprefix}.defaults.discard', 'Discard')"></button>
         <button type="button" x-h-button data-variant="primary" @click="leaveSave()" :disabled="leaveBusy">
-          <span x-show="leaveBusy" x-h-spinner></span>
+          <span x-show="leaveBusy" x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></span>
           <span x-text="leaveIntent === 'continue' ? T('$projectName:${tprefix}.defaults.saveAndContinue', 'Save and continue') : T('$projectName:${tprefix}.defaults.saveAndLeave', 'Save and leave')"></span>
         </button>
       </div>

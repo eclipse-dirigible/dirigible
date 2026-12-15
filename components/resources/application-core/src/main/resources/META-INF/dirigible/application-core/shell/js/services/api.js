@@ -371,7 +371,7 @@ App.services.confirmWarnings = function (warnings) {
     host.setAttribute('x-data', '{}');
     host.innerHTML = `
       <div x-h-dialog-overlay data-open="false">
-        <div x-h-dialog role="alertdialog" aria-modal="true">
+        <div x-h-dialog role="alertdialog">
           <div x-h-dialog-header>
             <h2 x-h-dialog-title></h2>
           </div>

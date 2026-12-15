@@ -45,18 +45,13 @@ document.addEventListener('alpine:init', () => {
     },
 
     /**
-     * Harmonia's `$notifications` magic, handed over by the page's root component (see
-     * attachToaster). It is the public toast API and it lives on an Alpine component scope, which a
-     * store never has - so the shell attaches it once at init, the way the Harmonia example apps do.
+     * Harmonia's public toast API, `Harmonia.notifications` - the object the `$notifications` magic
+     * returns, reachable from a store. Null on a page without Harmonia; a toast added before the
+     * page's overlay is on the page shows once it is.
      */
-    _toaster: null,
-
-    /**
-     * Attach the `$notifications` magic of the component that renders the toast overlay (the shared
-     * shell, the builder). Until a page attaches one, announce() only records the bell entry.
-     */
-    attachToaster(notifications) {
-      this._toaster = notifications && typeof notifications.add === 'function' ? notifications : null;
+    get toaster() {
+      const notifications = window.Harmonia && window.Harmonia.notifications;
+      return notifications && typeof notifications.add === 'function' ? notifications : null;
     },
 
     /**
@@ -72,7 +67,8 @@ document.addEventListener('alpine:init', () => {
     announce(n) {
       n = n || {};
       this.add(n);
-      if (!this._toaster) return;
+      const toaster = this.toaster;
+      if (!toaster) return;
       const variant = n.variant || 'information';
       const text = [n.title, n.description].filter(Boolean).join(' - ');
       try {
@@ -82,7 +78,7 @@ document.addEventListener('alpine:init', () => {
         // The title (one line, the action's label) and the description under it, which wraps, so a
         // message of any length is read whole (issue #8365). `message` is the joined text a page
         // generated before that layout renders on its one line.
-        this._toaster.add({ template: 'toast', position: 'top-right', timeout,
+        toaster.add({ template: 'toast', position: 'top-right', timeout,
           data: { title: n.title || '', description: n.description || '', message: text, variant } });
       } catch (e) {
         console.warn('notifications: could not raise the toast for "' + text + '"', e);
@@ -91,17 +87,18 @@ document.addEventListener('alpine:init', () => {
 
     /**
      * Show a transient toast WITHOUT a bell entry: an ordinary confirmation ("Saved") the bell must
-     * not fill up with. announce() stays for the outcome of an action the user launched. Same public
-     * $notifications magic, same `toast` template; degrades to the console until a toaster is attached.
+     * not fill up with. announce() stays for the outcome of an action the user launched. Same toast
+     * API, same `toast` template; degrades to the console on a page without Harmonia.
      */
     toast(message, variant) {
       variant = variant || 'information';
-      if (!this._toaster) {
+      const toaster = this.toaster;
+      if (!toaster) {
         console.log('[toast] ' + message);
         return;
       }
       try {
-        this._toaster.add({ template: 'toast', position: 'top-right', timeout: 4000, data: { title: '', description: '', message, variant } });
+        toaster.add({ template: 'toast', position: 'top-right', timeout: 4000, data: { title: '', description: '', message, variant } });
       } catch (e) {
         console.warn('notifications: could not raise the toast for "' + message + '"', e);
       }
