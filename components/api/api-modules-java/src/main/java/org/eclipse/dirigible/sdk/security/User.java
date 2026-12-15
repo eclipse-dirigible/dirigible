@@ -68,10 +68,10 @@ public final class User {
     }
 
     /**
-     * The language of the current thread: the language bound to the thread, else the request's
-     * {@code Accept-Language}. A request that names no language answers {@code *}, and work without a
-     * request (a job, a route, a timer step) and without a bound language answers {@code null} and logs
-     * an error on every call.
+     * The language of the current thread's work, as the platform decides it: the language bound to the
+     * thread, else the language of the request. A request that names no language answers {@code *}, and
+     * work without a request (a job, a route, a timer step) and without a bound language answers
+     * {@code null} and logs an error on every call.
      *
      * @return the language, {@code *} or {@code null}
      * @deprecated use {@link #findLanguage()}, which answers empty when no language is known and logs

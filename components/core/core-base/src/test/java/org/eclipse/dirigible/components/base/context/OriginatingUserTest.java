@@ -139,4 +139,23 @@ class OriginatingUserTest {
         }
         assertThat(ThreadLanguage.isBoundToNone()).isFalse();
     }
+
+    /**
+     * An unreadable language - the wildcard, or what an external producer stamped - is no language
+     * either: the user is not lent the request's (#9374).
+     */
+    @Test
+    void a_user_with_an_unreadable_language_does_not_take_the_request_language() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getHeader("Accept-Language")).thenReturn("en");
+
+        try (OriginatingUser.Binding binding = OriginatingUser.bind("alice", "*")) {
+            assertThat(ThreadLanguage.isBoundToNone()).isTrue();
+            assertThat(EffectiveLanguage.find(request)).isEmpty();
+        }
+        try (OriginatingUser.Binding binding = OriginatingUser.bind("alice", "!!")) {
+            assertThat(EffectiveLanguage.find(request)).isEmpty();
+        }
+        assertThat(ThreadLanguage.isBoundToNone()).isFalse();
+    }
 }

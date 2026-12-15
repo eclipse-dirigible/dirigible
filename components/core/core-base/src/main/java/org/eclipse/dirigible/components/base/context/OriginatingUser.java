@@ -11,6 +11,8 @@ package org.eclipse.dirigible.components.base.context;
 
 import java.util.Optional;
 
+import org.eclipse.dirigible.commons.config.AppLanguage;
+
 /**
  * The user whose action raised the event being handled on the current thread.
  *
@@ -73,17 +75,19 @@ public final class OriginatingUser {
      * {@link #bind(String)} for why it is a scope.
      *
      * <p>
-     * A {@code null} or blank language binds no language ({@link ThreadLanguage#bindNone()}), not
-     * nothing: the user's language is unknown, and the request's {@code Accept-Language} belongs to
-     * whoever sent the request, not to the bound user (#9374).
+     * A {@code null}, blank or unreadable language ({@code *}, a value no language tag reads) binds no
+     * language ({@link ThreadLanguage#bindNone()}), not nothing: the user's language is unknown, and
+     * the request's {@code Accept-Language} belongs to whoever sent the request, not to the bound user
+     * (#9374).
      *
      * @param user the originating user; {@code null} or blank binds no user
-     * @param language the originating user's language; {@code null} or blank binds no language, not
-     *        even the request's
+     * @param language the originating user's language; {@code null}, blank or unreadable binds no
+     *        language, not even the request's
      * @return the binding to close
      */
     public static Binding bind(String user, String language) {
-        return bind(user, language == null || language.isBlank() ? ThreadLanguage.bindNone() : ThreadLanguage.bind(language));
+        return bind(user, AppLanguage.of(language)
+                                     .isEmpty() ? ThreadLanguage.bindNone() : ThreadLanguage.bind(language));
     }
 
     private static Binding bind(String user, ThreadLanguage.Scope language) {
