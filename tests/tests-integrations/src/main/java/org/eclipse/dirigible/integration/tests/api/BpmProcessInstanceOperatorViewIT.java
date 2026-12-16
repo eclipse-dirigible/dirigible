@@ -79,7 +79,9 @@ class BpmProcessInstanceOperatorViewIT extends IntegrationTest {
                                                      .then()
                                                      .statusCode(200)
                                                      .body("name", contains("Approve"))
-                                                     .body("candidateGroups", contains("ADMINISTRATOR")),
+                                                     .body("candidateGroups", contains("ADMINISTRATOR"))
+                                                     .body("processInstanceBusinessKey", contains(WAITING_BUSINESS_KEY))
+                                                     .body("processDefinitionName", contains("Waiting")),
                     ASSERTION_TIMEOUT_SECONDS);
         }
         restAssuredExecutor.execute(() -> given().when()

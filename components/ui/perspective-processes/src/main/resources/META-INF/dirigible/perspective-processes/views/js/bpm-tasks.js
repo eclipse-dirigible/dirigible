@@ -95,6 +95,10 @@ tasksView.controller('TasksController', ($scope, $http, $window, Dialogs, Notifi
         }
     });
 
+    // A view opened after the selection was made (closed and shown again, restored late) missed the
+    // message that carried it: ask the lists, which own the selection, to say it again.
+    Dialogs.triggerEvent('bpm.instance.get-selection');
+
     $scope.selectionClaimChanged = (variable) => {
         if (variable) $scope.selectedClaimTask = variable;
     };

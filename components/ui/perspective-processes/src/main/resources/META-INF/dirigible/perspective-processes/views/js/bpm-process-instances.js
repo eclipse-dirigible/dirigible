@@ -343,6 +343,15 @@ processInstances.controller('BpmProcessInstancesView', ($scope, $http, Notificat
     });
 
     Dialogs.addMessageListener({
+        topic: 'bpm.instance.get-selection',
+        handler: () => {
+            if ($scope.selected.instanceId) {
+                Dialogs.postMessage({ topic: 'bpm.instance.selected', data: { instance: $scope.selected.instanceId } });
+            }
+        }
+    });
+
+    Dialogs.addMessageListener({
         topic: 'bpm.historic.instance.selected',
         handler: () => {
             $scope.$evalAsync(() => {

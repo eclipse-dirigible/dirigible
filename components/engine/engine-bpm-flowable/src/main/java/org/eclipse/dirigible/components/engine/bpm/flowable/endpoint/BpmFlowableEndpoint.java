@@ -352,15 +352,16 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
             @RequestParam(value = "type", required = false) String type, @RequestParam(value = "limit", required = false) Integer limit) {
         // One instance's open tasks are a handful; the limit is still honoured, before the per-task
         // mapping (dirigible #7982).
+        Map<String, ProcessInstanceData> instances = new HashMap<>();
         List<TaskDTO> taskDTOS = bpmService.findTasks(id, TaskListingType.operator(type))
                                            .stream()
                                            .limit(limit != null && limit > 0 ? limit : Long.MAX_VALUE)
-                                           .map(this::mapToDTO)
+                                           .map(task -> mapToDTO(task, instances))
                                            .collect(Collectors.toList());
         return ResponseEntity.ok(taskDTOS);
     }
 
-    private TaskDTO mapToDTO(Task task) {
+    private TaskDTO mapToDTO(Task task, Map<String, ProcessInstanceData> instances) {
         List<IdentityLink> identityLinks = bpmService.getTaskIdentityLinks(task.getId());
 
         TaskDTO dto = new TaskDTO();
@@ -371,6 +372,11 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
         dto.setCreateTime(task.getCreateTime());
         dto.setDueDate(task.getDueDate());
         dto.setProcessInstanceId(task.getProcessInstanceId());
+        // once per instance: the tasks of a listing mostly share one
+        ProcessInstanceData instance = instances.computeIfAbsent(task.getProcessInstanceId(), bpmService::getProcessInstanceById);
+        dto.setProcessInstanceBusinessKey(instance.getBusinessKey());
+        dto.setProcessDefinitionId(instance.getProcessDefinitionId());
+        dto.setProcessDefinitionName(instance.getProcessDefinitionName());
         dto.setCandidateUsers(identityLinks.stream()
                                            .map(IdentityLinkInfo::getUserId)
                                            .filter(Objects::nonNull)
@@ -384,9 +390,10 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
 
     @GetMapping(value = "/bpm-processes/tasks")
     public ResponseEntity<List<TaskDTO>> getTasks(@RequestParam(value = "type", required = false) String type) {
+        Map<String, ProcessInstanceData> instances = new HashMap<>();
         List<TaskDTO> taskDTOS = bpmService.findTasks(TaskListingType.operator(type))
                                            .stream()
-                                           .map(this::mapToDTO)
+                                           .map(task -> mapToDTO(task, instances))
                                            .collect(Collectors.toList());
         return ResponseEntity.ok(taskDTOS);
     }
