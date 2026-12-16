@@ -38,7 +38,7 @@
     <div x-h-split class="flex-1 min-h-0" data-orientation="horizontal" data-variant="border" data-key="dirigible-admin-page-split">
 
         <!-- Every entity of the module, no grouping, no opinions. The list scrolls in its own panel. -->
-        <div x-h-split-panel data-size="25%" data-min="15%" :data-hidden="isSmallScreen && !!entity">
+        <div x-h-split-panel data-size="25%" data-min="15%" :data-hidden="isSmallScreen && !!entity" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
             <div class="vbox size-full min-w-0 min-h-0">
                 <ul x-h-list class="flex-1 overflow-auto" :aria-label="t('shell.nav.entities', 'Entities')">
                     <li x-h-list-header x-text="config.title"></li>
@@ -54,7 +54,7 @@
             </div>
         </div>
 
-        <div x-h-split-panel data-min="40%" :data-hidden="isSmallScreen && !entity">
+        <div x-h-split-panel data-min="40%" :data-hidden="isSmallScreen && !entity" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
             <div class="vbox size-full min-w-0">
 
                 <!-- Compact only: the list is hidden while an entity is open, so the way back is here - and
@@ -103,7 +103,7 @@
                     </div>
 
                     <!-- Loading (the first load only - a refresh keeps the rows on screen) -->
-                    <div x-show="state === 'loading'"><div x-h-spinner></div></div>
+                    <div x-show="state === 'loading'"><div x-h-spinner :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></div></div>
 
                     <div x-show="state === 'error'" x-h-info-page>
                         <div x-h-info-page-header>
@@ -157,7 +157,7 @@
 
                     <!-- Pager: first / last / the current page's neighbours with an ellipsis over each gap
                          (pageWindow); every page change re-queries the server. -->
-                    <nav x-h-pagination class="w-fit!" x-show="state === 'default' && totalPages > 1">
+                    <nav x-h-pagination :aria-label="T('application-core:generated.defaults.pagination', 'Pagination')" class="w-fit!" x-show="state === 'default' && totalPages > 1">
                         <ul x-h-pagination-content>
                             <li x-h-pagination-item>
                                 <a x-h-pagination-link.previous href="#" :aria-label="t('shell.admin.previous', 'Previous')" :aria-disabled="page <= 1" :tabindex="page <= 1 ? -1 : 0" @click.prevent="if (page > 1) goPage(page - 1)">
@@ -167,7 +167,7 @@
                             </li>
                             <template x-for="(p, i) in pageWindow()" :key="i">
                                 <li x-h-pagination-item>
-                                    <template x-if="p === '...'"><span x-h-pagination-ellipsis></span></template>
+                                    <template x-if="p === '...'"><span x-h-pagination-ellipsis :aria-label="T('application-core:generated.defaults.morePages', 'More pages')"></span></template>
                                     <template x-if="p !== '...'"><a x-h-pagination-link="page === p" href="#" @click.prevent="goPage(p)" x-text="p"></a></template>
                                 </li>
                             </template>
@@ -196,7 +196,7 @@
                         <button type="button" x-h-button data-variant="transparent" @click="cancelEditor()" :disabled="saving"
                                 x-text="isDirty() ? T('application-core:generated.defaults.discard', 'Discard') : t('shell.admin.cancel', 'Cancel')"></button>
                         <button type="button" x-h-button data-variant="primary" @click="save()" :disabled="saving || recordLoading || !!recordError">
-                            <span x-show="saving" x-h-spinner></span>
+                            <span x-show="saving" x-h-spinner :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></span>
                             <span x-text="mode === 'create' ? t('shell.admin.create', 'Create') : t('shell.admin.save', 'Save')"></span>
                         </button>
                     </div>
@@ -206,7 +206,7 @@
                             <div x-h-alert-title x-text="T('application-core:generated.messages.error.saving', 'Could not save')"></div>
                             <div x-h-alert-description x-text="saveError"></div>
                         </div>
-                        <div x-show="recordLoading"><div x-h-spinner></div></div>
+                        <div x-show="recordLoading"><div x-h-spinner :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></div></div>
                         <div x-show="recordError" x-h-info-page>
                             <div x-h-info-page-header>
                                 <div x-h-info-page-media.icon><svg role="presentation" x-h-lucide data-lucide="circle-x"></svg></div>
@@ -240,7 +240,7 @@
                                         <div class="hbox items-center"><span x-h-checkbox><input type="checkbox" :id="'a_' + p.name" x-model="draft[p.name]" :disabled="p.readonly || (p.pk && mode !== 'create')" /></span></div>
                                     </template>
                                     <template x-if="!p.lookup && p.type === 'number'">
-                                        <div x-h-input-number><input type="number" step="any" :id="'a_' + p.name" x-model.number="draft[p.name]" :disabled="p.readonly || (p.pk && mode !== 'create')" /></div>
+                                        <div x-h-input-number :data-decrease-label="T('application-core:generated.defaults.decrease', 'Decrease')" :data-increase-label="T('application-core:generated.defaults.increase', 'Increase')" :data-invalid-label="T('application-core:generated.messages.invalidDecimalSeparator', 'The decimal separator you typed was not recognized.')"><input type="number" step="any" :id="'a_' + p.name" x-model.number="draft[p.name]" :disabled="p.readonly || (p.pk && mode !== 'create')" /></div>
                                     </template>
                                     <template x-if="!p.lookup && p.type !== 'boolean' && p.type !== 'number'">
                                         <input autocomplete="off" x-h-input type="text" :id="'a_' + p.name" x-model="draft[p.name]" :maxlength="p.maxLength" :disabled="p.readonly || (p.pk && mode !== 'create')" />
@@ -283,7 +283,7 @@
             <div x-h-dialog-footer>
                 <button type="button" x-h-button data-variant="transparent" @click="deleteOpen = false" :disabled="deleteBusy" x-text="t('shell.admin.cancel', 'Cancel')"></button>
                 <button type="button" x-h-button data-variant="negative" @click="confirmDelete()" :disabled="deleteBusy">
-                    <span x-show="deleteBusy" x-h-spinner></span>
+                    <span x-show="deleteBusy" x-h-spinner :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></span>
                     <span x-text="t('shell.admin.delete', 'Delete')"></span>
                 </button>
             </div>
@@ -292,6 +292,8 @@
 
     <!-- The shared refusal gate (application-core): the ONLY path from a REST error body to the banner. -->
     <script src="/services/web/application-core/shell/js/services/apiError.js"></script>
+    <!-- The shell's client: App.services.api.fetch sends the language chosen in Settings (#9357). -->
+    <script src="/services/web/application-core/shell/js/services/api.js"></script>
     <!-- The Updated stamp's time of day (window.HarmoniaFormat), in the user's Region & Language pattern. -->
     <script src="/services/web/application-core/shell/js/services/format.js"></script>
     <!-- i18n (#8778): this page renders only the shell's own words, so the 'application-core' catalog
@@ -419,7 +421,7 @@
                     const relations = (this.entity.properties || []).filter(p => p.lookup);
                     await Promise.all(relations.map(async (p) => {
                         try {
-                            const res = await fetch(p.lookup.url + '?$limit=1000&$offset=0',
+                            const res = await App.services.api.fetch(p.lookup.url + '?$limit=1000&$offset=0',
                                 { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
                             if (!res.ok) return;
                             const rows = await res.json();
@@ -495,11 +497,11 @@
                     this.error = '';
                     try {
                         // The generated controller answers {"count": n}.
-                        const count = await fetch(entity.api + '/count',
+                        const count = await App.services.api.fetch(entity.api + '/count',
                             { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
                         const total = count.ok ? ((await count.json()).count || 0) : 0;
                         // $limit/$offset are the generated controller's paging parameters.
-                        const res = await fetch(entity.api + '?$limit=' + this.limit + '&$offset=' + ((this.page - 1) * this.limit),
+                        const res = await App.services.api.fetch(entity.api + '?$limit=' + this.limit + '&$offset=' + ((this.page - 1) * this.limit),
                             { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
                         if (!res.ok) throw await this.apiError(res);
                         const rows = await res.json();
@@ -585,7 +587,7 @@
                     let row = this.rows.find(r => String(r[entity.pk]) === String(id));
                     try {
                         if (!row) {
-                            const res = await fetch(entity.api + '/' + encodeURIComponent(id),
+                            const res = await App.services.api.fetch(entity.api + '/' + encodeURIComponent(id),
                                 { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
                             if (!res.ok) throw await this.apiError(res);
                             row = await res.json();
@@ -601,17 +603,6 @@
                     Object.keys(row).forEach(key => { this.draft[key] = this.temporal(row[key]) || row[key]; });
                     this.pristine = Object.assign({}, this.draft);
                     this.recordLoading = false;
-                    // The option elements carry String(value); re-assign each relation value AFTER the
-                    // options are rendered so the select finds its option and shows the label instead
-                    // of an empty box over a bound id.
-                    this.$nextTick(() => {
-                        (entity.properties || []).filter(p => p.lookup).forEach(p => {
-                            const value = this.draft[p.name];
-                            if (value === null || value === undefined || value === '') return;
-                            this.draft[p.name] = '';
-                            this.$nextTick(() => { this.draft[p.name] = String(value); });
-                        });
-                    });
                 },
 
                 /** The editor names the record by its entity's name, the schema's word like the column
@@ -668,7 +659,7 @@
                             payload[p.name] = v;
                         }
                         const id = this.draft[this.entity.pk];
-                        const res = await fetch(isNew ? this.entity.api : this.entity.api + '/' + encodeURIComponent(id), {
+                        const res = await App.services.api.fetch(isNew ? this.entity.api : this.entity.api + '/' + encodeURIComponent(id), {
                             method: isNew ? 'POST' : 'PUT',
                             credentials: 'same-origin',
                             headers: { 'Content-Type': 'application/json' },
@@ -696,7 +687,7 @@
                     const row = this.deleteTarget;
                     this.deleteBusy = true;
                     try {
-                        const res = await fetch(this.entity.api + '/' + encodeURIComponent(row[this.entity.pk]), {
+                        const res = await App.services.api.fetch(this.entity.api + '/' + encodeURIComponent(row[this.entity.pk]), {
                             method: 'DELETE', credentials: 'same-origin'
                         });
                         if (!res.ok && res.status !== 204) throw await this.apiError(res);

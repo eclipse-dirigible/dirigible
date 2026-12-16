@@ -65,7 +65,13 @@
                   <div x-h-date-picker>
                     <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-label="T('application-core:shell.list.dateFrom', 'From')" />
                     <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
-                    <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="filterDraft.from"></div>
+                    <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="filterDraft.from" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
+                         :data-aria-prev-year="T('$projectName:${tprefix}.defaults.previousYear', 'previous year')"
+                         :data-aria-prev-month="T('$projectName:${tprefix}.defaults.previousMonth', 'previous month')"
+                         :data-aria-next-month="T('$projectName:${tprefix}.defaults.nextMonth', 'next month')"
+                         :data-aria-next-year="T('$projectName:${tprefix}.defaults.nextYear', 'next year')"
+                         :data-aria-choose-month="T('$projectName:${tprefix}.defaults.chooseMonthHint', 'choose month')"
+                         :data-aria-choose-year="T('$projectName:${tprefix}.defaults.chooseYearHint', 'choose year')"></div>
                   </div>
                 </div>
                 <div class="vbox gap-1">
@@ -73,7 +79,13 @@
                   <div x-h-date-picker>
                     <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-label="T('application-core:shell.list.dateTo', 'To')" />
                     <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
-                    <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="filterDraft.to"></div>
+                    <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="filterDraft.to" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
+                         :data-aria-prev-year="T('$projectName:${tprefix}.defaults.previousYear', 'previous year')"
+                         :data-aria-prev-month="T('$projectName:${tprefix}.defaults.previousMonth', 'previous month')"
+                         :data-aria-next-month="T('$projectName:${tprefix}.defaults.nextMonth', 'next month')"
+                         :data-aria-next-year="T('$projectName:${tprefix}.defaults.nextYear', 'next year')"
+                         :data-aria-choose-month="T('$projectName:${tprefix}.defaults.chooseMonthHint', 'choose month')"
+                         :data-aria-choose-year="T('$projectName:${tprefix}.defaults.chooseYearHint', 'choose year')"></div>
                   </div>
                 </div>
               </div>
@@ -131,7 +143,7 @@
           </template>
         </div>
 
-        <!-- Step two: the value. The controls are the ones the table's filter row carried. -->
+        <!-- Step two: the value, in the same controls a chip's popover shows (the filterValueEditor macro). -->
         <div class="vbox" x-show="filterEditing" x-cloak>
           <div x-h-toolbar data-variant="transparent" data-size="sm">
             <button x-h-button data-variant="transparent" data-size="icon-sm" @click="backToFilterMenu()"
@@ -268,11 +280,7 @@
            The trigger carries BOTH a bound state and an @click, which is how Harmonia hands over
            full manual control (auto: !(expression && ownClick)) - so this toggles `open` itself and
            restores the outside-click dismissal that goes with the automatic mode. -->
-      <!-- relative z-20: x-h-chip carries transform-gpu, which makes it a stacking context, so the
-           popover inside it cannot escape however high its own z-index is - and the scrolling table
-           below gives its sticky thead z-2, which would then paint over the open panel. Lifting the
-           CHIP above that row lifts the popover with it. -->
-      <div x-h-chip data-variant="information" class="relative z-20" x-data="{ open: false }" @click.outside="open = false">
+      <div x-h-chip data-variant="information" x-data="{ open: false }" @click.outside="open = false">
         <button x-h-chip-button x-h-popover-trigger="open" @click="open = !open; open &amp;&amp; openFilterEditor(chip.name)">
           <span class="text-muted-foreground" x-text="chip.label + ':'"></span>
           <span class="truncate" style="max-width: 14rem" x-text="chip.text"></span>
@@ -300,7 +308,7 @@
   </div>
 
   <!-- Loading -->
-  <div x-show="displayState === 'loading'"><div x-h-spinner></div></div>
+  <div x-show="displayState === 'loading'"><div x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></div></div>
 
   <!-- Error -->
   <div x-show="displayState === 'error'" x-h-info-page>
@@ -367,8 +375,9 @@
 ## A collection column (intent `list:` collection path, #8295) is not sortable: a plain header.
                 <th x-h-table-head scope="col"${stickyStart}#visibleGate($property)><span x-text="T('$projectName:${tprefix}.t.${property.dataName}', '${hlabel}')"></span></th>
 #else
-                <th x-h-table-head scope="col"${stickyStart}#if($property.isNumberType && $property.widgetType != "DROPDOWN" && $property.widgetType != "DOCUMENT_STATUS") class="text-right"#end#visibleGate($property) :aria-sort="ariaSort('${property.name}')">
-                  <button class="hbox #if($property.isNumberType && $property.widgetType != "DROPDOWN" && $property.widgetType != "DOCUMENT_STATUS")w-full justify-end #{end}cursor-pointer items-center gap-1" @click="cycleSort('${property.name}')">
+#set($numericHead = $property.isNumberType && $property.widgetType != "DROPDOWN" && $property.widgetType != "DOCUMENT_STATUS")
+                <th x-h-table-head scope="col"${stickyStart}#if($numericHead) class="text-right"#end#visibleGate($property) :aria-sort="ariaSort('${property.name}')">
+                  <button x-h-table-head-button @click="cycleSort('${property.name}')">
                     <span x-text="T('$projectName:${tprefix}.t.${property.dataName}', '${hlabel}')"></span>
                     <svg x-h-lucide role="presentation" class="size-4"
                          :data-lucide="isSortedAsc('${property.name}') ? 'arrow-up' : (isSortedDesc('${property.name}') ? 'arrow-down' : 'chevrons-up-down')"></svg>
@@ -512,7 +521,7 @@
 ## A hierarchical entity hides it while the (unpaged) tree is showing - one x-show, both conditions.
         <div class="hbox items-center justify-between gap-2" x-show="#if($hierarchyProperty)!treeVisible &amp;&amp; #{end}sortedItems.length > 0">
           <span class="text-sm text-muted-foreground" x-text="showingRange()"></span>
-        <nav x-h-pagination class="w-fit!" x-show="totalPages > 1">
+        <nav x-h-pagination :aria-label="T('$projectName:${tprefix}.defaults.pagination', 'Pagination')" class="w-fit!" x-show="totalPages > 1">
           <ul x-h-pagination-content>
             <li x-h-pagination-item>
               <a x-h-pagination-link.previous href="#" :aria-label="T('$projectName:${tprefix}.defaults.previous', 'Previous')" :aria-disabled="currentPage <= 1" :tabindex="currentPage <= 1 ? -1 : 0" @click.prevent="if (currentPage > 1) goPage(currentPage - 1)">
@@ -522,7 +531,7 @@
             </li>
             <template x-for="(p, i) in pageWindow()" :key="i">
               <li x-h-pagination-item>
-                <template x-if="p === '...'"><span x-h-pagination-ellipsis></span></template>
+                <template x-if="p === '...'"><span x-h-pagination-ellipsis :aria-label="T('$projectName:${tprefix}.defaults.morePages', 'More pages')"></span></template>
                 <template x-if="p !== '...'"><a x-h-pagination-link="currentPage === p" href="#" @click.prevent="goPage(p)" x-text="p"></a></template>
               </li>
             </template>
@@ -540,9 +549,10 @@
   <!-- The selected record's full property list + its actionable process tasks, in a sheet over the
        list rather than a panel beside it, so the table keeps the full width it is read in. The
        overlay owns detailsOpen two-way: dismissing it by the scrim goes through the same
-       closeDetails() the Close button calls (see the watcher in the page component). -->
+       closeDetails() the Close button calls (see the watcher in the page component). A side sheet
+       grows no wider than 24rem unless it carries a max-w- class, so max-w-dvw lets the width apply. -->
   <div x-h-sheet-overlay="detailsOpen">
-    <div x-h-sheet data-align="right" style="width: min(38rem, 100vw)">
+    <div x-h-sheet data-align="right" class="max-w-dvw" style="width: min(38rem, 100vw)">
       <div class="vbox size-full min-h-0">
 
         <!-- The header does not scroll with the record: one primary action, everything else behind
@@ -696,7 +706,7 @@
                 <span x-h-badge data-variant="outline" x-show="rows.length" x-text="rows.length"></span>
               </div>
               <div class="vbox gap-4">
-                <div x-show="state === 'loading'"><div x-h-spinner></div></div>
+                <div x-show="state === 'loading'"><div x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></div></div>
                 <div x-show="state === 'error'" x-h-text.muted x-text="error"></div>
                 <div x-show="state === 'empty'" x-h-text.muted x-text="T('$projectName:${tprefix}.messages.noRecordsYet', 'No records yet.')"></div>
                 <div x-show="state === 'default'" x-h-table-container.scroll style="max-height: 320px">
@@ -713,13 +723,13 @@
                       <template x-for="row in rows" :key="row[def.primaryKey]">
                         <tr x-h-table-row data-hoverable="true">
                           <template x-for="(col, ci) in def.columns" :key="col.name">
-                            <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''">
+                            <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : 'whitespace-normal'">
 #if($rendersCollectionColumns)
                               <template x-if="col.list"><div class="hbox flex-wrap gap-1"><template x-for="(text, i) in (row[col.name] || [])" :key="i"><span x-h-chip x-text="text"></span></template></div></template>
 #end
                               <template x-if="col.number"><span x-text="cellValue(col, row)"></span></template>
                               <template x-if="!col.number#if($rendersCollectionColumns) &amp;&amp; !col.list#end">
-                                <div style="white-space: normal; overflow-wrap: break-word; max-width: 28rem;"><a x-show="col.link &amp;&amp; linkHref(row[col.name])" :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" x-text="linkHref(row[col.name])"></a><span x-show="!(col.link &amp;&amp; linkHref(row[col.name]))" x-text="cellValue(col, row)"></span></div>
+                                <div style="overflow-wrap: break-word; max-width: 28rem;"><a x-show="col.link &amp;&amp; linkHref(row[col.name])" :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" x-text="linkHref(row[col.name])"></a><span x-show="!(col.link &amp;&amp; linkHref(row[col.name]))" x-text="cellValue(col, row)"></span></div>
                               </template>
                             </td>
                           </template>
@@ -798,7 +808,7 @@
       <div x-h-dialog-footer>
         <button x-h-button data-variant="outline" @click="deleteOpen = false" :disabled="deleteBusy" x-text="T('$projectName:${tprefix}.defaults.cancel', 'Cancel')"></button>
         <button x-h-button data-variant="negative" x-show="canWrite()" @click="confirmDelete()" :disabled="deleteBusy || deleteRefused">
-          <span x-show="deleteBusy" x-h-spinner></span>
+          <span x-show="deleteBusy" x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></span>
           <span x-text="T('$projectName:${tprefix}.defaults.delete', 'Delete')"></span>
         </button>
       </div>

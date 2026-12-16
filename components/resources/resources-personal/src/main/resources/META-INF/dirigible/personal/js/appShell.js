@@ -237,9 +237,6 @@ document.addEventListener('alpine:init', () => {
     },
 
     async init() {
-      // This component renders the toast overlay, so it lends its $notifications magic to the
-      // shared store (a store has no component scope of its own to reach the magic from).
-      Alpine.store('notifications').attachToaster(this.$notifications);
       this.loadActAs(); // fire-and-forget: the banner/menu appear when the state arrives
       // The arming expires server-side; re-read it when the tab comes back so the banner is not
       // still claiming an identity the platform has already dropped.
@@ -329,10 +326,7 @@ document.addEventListener('alpine:init', () => {
       // Mirror the shared locale store so the Settings picker has a plain bindable property;
       // persisting goes through the store (the fetch client sends it as Accept-Language).
       const locale = Alpine.store('locale');
-      if (locale) {
-        this.language = locale.value;
-        this.$watch('language', (v) => locale.set(v));
-      }
+      if (locale) locale.mirror(this, 'language');
 
       // Reports are discovered asynchronously (the store walks the registry). Once its items arrive,
       // re-resolve a deep-linked /reports/<name> so a refresh on that URL lands on the right report

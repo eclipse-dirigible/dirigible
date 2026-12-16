@@ -231,6 +231,9 @@ instantiate client classes.
   (`engine-websockets`) calls `JavaWebsocketRegistry.dispatch(...)` reflectively (keeps that module free
   of an `engine-java` dependency).
 - `HandlerClassConsumer` — `JavaHandler` (see below).
+- `ToolClassConsumer` (`engine-mcp`, `@Order(310)`) — registers nothing: it reports, once per publish, every `@Tool`
+  declaration that is not offered (not a `@Get`, a `@Body`, a blank description, a name outside the rule, a name declared
+  twice). The tools themselves are read from `ControllerRouter` on every request. See `.claude/docs/mcp.md`.
 - `PageClassConsumer` (`engine-pages`, `@Order(350)`) — `PageHandler` → the routes of the project's server-rendered site. It is
   a class consumer because only `LoadedClass` names the project a handler belongs to, and its `endGeneration()` drops the
   compiled page files and the expression context, which hold on to the classes of the generation they were built against.
@@ -374,7 +377,7 @@ Inject, Repository, Beans}`, `http.{Controller, Get, Post, Put, Patch, Delete, B
 QueryParam, Context}`, `db.{Entity, Table, Id, GeneratedValue, GenerationType, Column, Lob, Transient,
 CreatedAt/UpdatedAt/CreatedBy/UpdatedBy}`, `job.{Scheduled, JobHandler}`, `messaging.{Listener,
 ListenerKind, MessageHandler}`, `net.{Websocket, WebsocketHandler, OnOpen, OnMessage, OnError, OnClose}`,
-`extensions.Extensions`, `security.{Roles, User}`, `platform.Documentation`,
+`extensions.Extensions`, `security.{Roles, User}`, `platform.Documentation`, `mcp.Tool`,
 `pages.{PageHandler, PageRequest, PageResult, SitemapContributor, SitemapEntry}`. `engine-java` has
 `api-modules-java` on the compile classpath so client `.java` resolves them. The mirror of the TS
 `@aerokit/sdk` surface is documented in `api-modules-java/README.md`.

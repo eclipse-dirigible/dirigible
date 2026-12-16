@@ -152,7 +152,7 @@ document.addEventListener('alpine:init', () => {
       this.busy = true;
       this.error = '';
       try {
-        const response = await fetch(SELECTION_URL, {
+        const response = await App.services.api.fetch(SELECTION_URL, {
           method: 'POST',
           headers: { ...HEADERS, 'Content-Type': 'application/json' },
           credentials: 'same-origin',

@@ -27,7 +27,13 @@
                   <div x-h-date-picker>
                     <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-label="T('application-core:shell.list.dateFrom', 'From')" />
                     <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
-                    <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="filterDraft.from"></div>
+                    <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="filterDraft.from" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
+                         :data-aria-prev-year="T('$projectName:${tprefix}.defaults.previousYear', 'previous year')"
+                         :data-aria-prev-month="T('$projectName:${tprefix}.defaults.previousMonth', 'previous month')"
+                         :data-aria-next-month="T('$projectName:${tprefix}.defaults.nextMonth', 'next month')"
+                         :data-aria-next-year="T('$projectName:${tprefix}.defaults.nextYear', 'next year')"
+                         :data-aria-choose-month="T('$projectName:${tprefix}.defaults.chooseMonthHint', 'choose month')"
+                         :data-aria-choose-year="T('$projectName:${tprefix}.defaults.chooseYearHint', 'choose year')"></div>
                   </div>
                 </div>
                 <div class="vbox gap-1">
@@ -35,7 +41,13 @@
                   <div x-h-date-picker>
                     <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-label="T('application-core:shell.list.dateTo', 'To')" />
                     <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
-                    <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="filterDraft.to"></div>
+                    <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="filterDraft.to" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
+                         :data-aria-prev-year="T('$projectName:${tprefix}.defaults.previousYear', 'previous year')"
+                         :data-aria-prev-month="T('$projectName:${tprefix}.defaults.previousMonth', 'previous month')"
+                         :data-aria-next-month="T('$projectName:${tprefix}.defaults.nextMonth', 'next month')"
+                         :data-aria-next-year="T('$projectName:${tprefix}.defaults.nextYear', 'next year')"
+                         :data-aria-choose-month="T('$projectName:${tprefix}.defaults.chooseMonthHint', 'choose month')"
+                         :data-aria-choose-year="T('$projectName:${tprefix}.defaults.chooseYearHint', 'choose year')"></div>
                   </div>
                 </div>
               </div>
@@ -45,12 +57,12 @@
               <div class="vbox gap-3">
                 <div class="vbox gap-1">
                   <span class="text-xs text-muted-foreground" x-text="T('application-core:shell.report.minimum', 'Minimum')"></span>
-                  <div x-h-input-number><input type="number" step="any" :aria-label="T('application-core:shell.report.minimum', 'Minimum')"
+                  <div x-h-input-number :data-decrease-label="T('$projectName:${tprefix}.defaults.decrease', 'Decrease')" :data-increase-label="T('$projectName:${tprefix}.defaults.increase', 'Increase')" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidDecimalSeparator', 'The decimal separator you typed was not recognized.')"><input type="number" step="any" :aria-label="T('application-core:shell.report.minimum', 'Minimum')"
                                                x-model.number="filterDraft.min" @keydown.enter="${dismiss}applyFilterDraft()" /></div>
                 </div>
                 <div class="vbox gap-1">
                   <span class="text-xs text-muted-foreground" x-text="T('application-core:shell.report.maximum', 'Maximum')"></span>
-                  <div x-h-input-number><input type="number" step="any" :aria-label="T('application-core:shell.report.maximum', 'Maximum')"
+                  <div x-h-input-number :data-decrease-label="T('$projectName:${tprefix}.defaults.decrease', 'Decrease')" :data-increase-label="T('$projectName:${tprefix}.defaults.increase', 'Increase')" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidDecimalSeparator', 'The decimal separator you typed was not recognized.')"><input type="number" step="any" :aria-label="T('application-core:shell.report.maximum', 'Maximum')"
                                                x-model.number="filterDraft.max" @keydown.enter="${dismiss}applyFilterDraft()" /></div>
                 </div>
               </div>
@@ -230,11 +242,17 @@
                      A date is applied with Apply, as in the Filter menu. -->
                 <input autocomplete="off" type="text" :id="'report-param-' + pi" :placeholder="HarmoniaFormat.dateHint()" />
                 <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
-                <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="params[p.name]"></div>
+                <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="params[p.name]" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
+                     :data-aria-prev-year="T('$projectName:${tprefix}.defaults.previousYear', 'previous year')"
+                     :data-aria-prev-month="T('$projectName:${tprefix}.defaults.previousMonth', 'previous month')"
+                     :data-aria-next-month="T('$projectName:${tprefix}.defaults.nextMonth', 'next month')"
+                     :data-aria-next-year="T('$projectName:${tprefix}.defaults.nextYear', 'next year')"
+                     :data-aria-choose-month="T('$projectName:${tprefix}.defaults.chooseMonthHint', 'choose month')"
+                     :data-aria-choose-year="T('$projectName:${tprefix}.defaults.chooseYearHint', 'choose year')"></div>
               </div>
             </template>
             <template x-if="p.kind === 'number'">
-              <div x-h-input-number><input type="number" step="any" :id="'report-param-' + pi" x-model.number="params[p.name]" @keydown.enter="applyFilters()" /></div>
+              <div x-h-input-number :data-decrease-label="T('$projectName:${tprefix}.defaults.decrease', 'Decrease')" :data-increase-label="T('$projectName:${tprefix}.defaults.increase', 'Increase')" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidDecimalSeparator', 'The decimal separator you typed was not recognized.')"><input type="number" step="any" :id="'report-param-' + pi" x-model.number="params[p.name]" @keydown.enter="applyFilters()" /></div>
             </template>
             <template x-if="p.kind === 'text'">
               <input autocomplete="off" x-h-input type="text" :id="'report-param-' + pi" x-model="params[p.name]" @keydown.enter="applyFilters()" />
@@ -250,12 +268,11 @@
            then the popover, all inside the chip, which is what x-h-popover resolves against. The
            trigger carries BOTH a bound state and an @click, which hands Harmonia's popover over to
            full manual control, so this toggles `open` itself and restores the outside-click
-           dismissal. relative z-20: x-h-chip carries transform-gpu, a stacking context the popover
-           cannot escape, and the table's sticky header would otherwise paint over the open panel. -->
+           dismissal. -->
       <div x-show="!preview && activeFilterChips.length" class="hbox items-center gap-2 flex-wrap">
         <span class="text-xs font-medium text-muted-foreground" x-text="T('$projectName:${tprefix}.defaults.activeFilters', 'Active filters')"></span>
         <template x-for="chip in activeFilterChips" :key="chip.key">
-          <div x-h-chip data-variant="information" class="relative z-20" x-data="{ open: false }" @click.outside="open = false">
+          <div x-h-chip data-variant="information" x-data="{ open: false }" @click.outside="open = false">
             <button x-h-chip-button x-h-popover-trigger="open" @click="open = !open; open && openFilterEditor(chip.key)">
               <span class="text-muted-foreground" x-text="columnLabel(chip.key) + ':'"></span>
               <span class="truncate" style="max-width: 14rem" x-text="chip.text"></span>
@@ -294,7 +311,7 @@
         </div>
       </div>
 
-      <div x-show="state === 'loading'"><div x-h-spinner></div></div>
+      <div x-show="state === 'loading'"><div x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></div></div>
       <div x-show="state === 'error'" x-h-info-page>
         <div x-h-info-page-header>
           <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-error" role="presentation" aria-hidden="true"></svg></div>
@@ -327,11 +344,8 @@
 
       <!-- The dashboard embeds this page in a tile (?preview=1) whose card already frames the rows,
            so preview drops the table's box and grid lines - the reference's dashboard table card is
-           flush and borderless, while the report page itself keeps both. The container's
-           data-border is read ONCE when the directive initializes (it just adds
-           `border rounded-md`), so the preview branch sets those classes directly rather than binding
-           the attribute and racing Alpine's directive order; data-borders is a pure CSS hook and does
-           bind. -->
+           flush and borderless, while the report page itself keeps both. The container's data-border
+           and the table's data-borders are both bound: Harmonia follows a change of either. -->
       <div x-show="state === 'default'" class="vbox gap-2 flex-1 min-h-0 overflow-auto">
 #if($chart)
 ## Native Harmonia chart directive for this report's chart type (a generation-time constant).
@@ -339,11 +353,11 @@
         <!-- Chart surface: the report's aggregated rows rendered as a native ${chart} Harmonia chart,
              named for assistive technology by the report it draws (as the reference's charts are). -->
         <div x-show="view === 'chart'" class="flex-1" style="min-height: 60vh;">
-          <div x-ref="chartEl" ${chartDirective}="chartConfig" class="size-full" :aria-label="T('$projectName:${tprefix}.t.${tId}', displayName)"></div>
+          <div x-ref="chartEl" ${chartDirective}="{ ...chartConfig, emptyLabel: T('$projectName:${tprefix}.messages.noDataTitle', 'No data'), tableLabels: { category: T('$projectName:${tprefix}.defaults.chartCategory', 'Category'), segment: T('$projectName:${tprefix}.defaults.chartSegment', 'Segment'), value: T('$projectName:${tprefix}.defaults.chartValue', 'Value') } }" class="size-full" :aria-label="T('$projectName:${tprefix}.t.${tId}', displayName)"></div>
         </div>
         <div x-show="view === 'table'" class="vbox gap-2">
 #end
-        <div x-h-table-container.scroll :class="preview ? '' : 'border rounded-md'">
+        <div x-h-table-container.scroll :data-border="!preview">
           <table x-h-table :data-borders="preview ? null : 'both'">
             <thead x-h-table-header>
               <tr x-h-table-row>
@@ -383,7 +397,7 @@
 
         <!-- Pager: first / last / the current page's neighbours with an ellipsis over each gap
              (pageWindow); every page change re-queries the server. Hidden in the dashboard preview. -->
-        <nav x-h-pagination class="w-fit!" x-show="!preview && totalPages > 1">
+        <nav x-h-pagination :aria-label="T('$projectName:${tprefix}.defaults.pagination', 'Pagination')" class="w-fit!" x-show="!preview && totalPages > 1">
           <ul x-h-pagination-content>
             <li x-h-pagination-item>
               <a x-h-pagination-link.previous href="#" :aria-label="T('$projectName:${tprefix}.defaults.previous', 'Previous')" :aria-disabled="page <= 1" :tabindex="page <= 1 ? -1 : 0" @click.prevent="if (page > 1) goPage(page - 1)">
@@ -393,7 +407,7 @@
             </li>
             <template x-for="(p, i) in pageWindow()" :key="i">
               <li x-h-pagination-item>
-                <template x-if="p === '...'"><span x-h-pagination-ellipsis></span></template>
+                <template x-if="p === '...'"><span x-h-pagination-ellipsis :aria-label="T('$projectName:${tprefix}.defaults.morePages', 'More pages')"></span></template>
                 <template x-if="p !== '...'"><a x-h-pagination-link="page === p" href="#" @click.prevent="goPage(p)" x-text="p"></a></template>
               </li>
             </template>
@@ -415,6 +429,8 @@
     <script src="/services/web/application-core/shell/js/services/format.js"></script>
     <!-- The shared refusal gate: a report failure reaches the banner only through App.services.apiErrors (#7263). -->
     <script src="/services/web/application-core/shell/js/services/apiError.js"></script>
+    <!-- The shell's client: the report's calls carry the language chosen in Settings (#9357). -->
+    <script src="/services/web/application-core/shell/js/services/api.js"></script>
     <!-- i18n: the shared shell translator (window.T + the Alpine i18n store). This page is standalone
          (no SPA shell / app.js), so the catalog namespace is bootstrapped inline: i18n.js reads
          App.config.projectName at load to fetch the project's catalogs next to 'application-core'. -->

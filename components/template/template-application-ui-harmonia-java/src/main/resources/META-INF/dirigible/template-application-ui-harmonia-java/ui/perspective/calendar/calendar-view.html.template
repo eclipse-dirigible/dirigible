@@ -60,7 +60,7 @@
   </div>
 
   <!-- Loading (the first load only - a reload keeps the calendar on screen) -->
-  <div x-show="state === 'loading'"><div x-h-spinner></div></div>
+  <div x-show="state === 'loading'"><div x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></div></div>
 
   <!-- Error -->
   <div x-show="state === 'error'" x-h-info-page>
@@ -88,6 +88,12 @@
          :data-aria-next="T('$projectName:${tprefix}.defaults.nextPeriod', 'Next period')"
          :data-aria-views="T('$projectName:${tprefix}.defaults.changeView', 'Change view')"
          :data-more-label="T('$projectName:${tprefix}.defaults.moreEvents', '+{count} more')"
+         :data-all-day-label="T('$projectName:${tprefix}.defaults.allDay', 'All day')"
+         :data-time-range-label="T('$projectName:${tprefix}.defaults.timeRange', '{start} to {end}')"
+         :data-unconfirmed-label="T('$projectName:${tprefix}.defaults.unconfirmed', 'unconfirmed')"
+         :data-rejected-label="T('$projectName:${tprefix}.defaults.rejected', 'rejected')"
+         :data-event-count-label="T('$projectName:${tprefix}.defaults.eventCount', 'Events: {count}')"
+         :data-has-events-label="T('$projectName:${tprefix}.defaults.hasEvents', 'has events')"
          @event-click="onEventClick" @date-click="onDateClick"></div>
   </div>
 

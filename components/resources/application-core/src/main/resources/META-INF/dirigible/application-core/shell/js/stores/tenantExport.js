@@ -157,7 +157,7 @@ document.addEventListener('alpine:init', () => {
       this.busy = true;
       this.error = '';
       try {
-        const response = await fetch(url, { method: method, headers: HEADERS, credentials: 'same-origin' });
+        const response = await App.services.api.fetch(url, { method: method, headers: HEADERS, credentials: 'same-origin' });
         if (!response.ok) {
           this.error = this.messageFor(response.status, await response.json().catch(() => null));
         } else {

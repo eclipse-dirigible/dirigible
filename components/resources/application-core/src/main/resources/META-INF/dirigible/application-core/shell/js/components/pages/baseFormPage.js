@@ -156,7 +156,9 @@ function baseFormPage() {
       }
       this.unmatchedCauses = unmatched;
       if (unmatched.length) {
-        errors.__summary = `${unmatched.length} additional ${unmatched.length === 1 ? 'error' : 'errors'} occurred.`;
+        errors.__summary = T('application-core:shell.apiErrors.additionalErrors',
+          unmatched.length === 1 ? '{{count}} additional error occurred.' : '{{count}} additional errors occurred.',
+          { count: unmatched.length });
       }
       this.errors = errors;
     },

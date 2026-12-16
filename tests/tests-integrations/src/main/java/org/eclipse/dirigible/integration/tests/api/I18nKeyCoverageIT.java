@@ -25,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -40,8 +41,11 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.core.exc.StreamReadException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -115,12 +119,6 @@ class I18nKeyCoverageIT {
             "classpath*:" + DIRIGIBLE + "database/**/*.js", "classpath*:" + DIRIGIBLE + "database/**/*.html",
             "classpath*:" + DIRIGIBLE + "monitoring/**/*.js", "classpath*:" + DIRIGIBLE + "monitoring/**/*.html",
             "classpath*:" + DIRIGIBLE + "home/**/*.js", "classpath*:" + DIRIGIBLE + "home/**/*.html", TENANT_PICKER);
-
-    /**
-     * The standalone pages that ask for shell keys with a literal fallback: Home and the tenant picker.
-     */
-    private static final List<String> STANDALONE_PAGES =
-            List.of("classpath*:" + DIRIGIBLE + "home/**/*.js", "classpath*:" + DIRIGIBLE + "home/**/*.html", TENANT_PICKER);
 
     /**
      * A generated page's own key: {@code T('$projectName:${tprefix}.<path>', ...)} with a literal path.
@@ -198,6 +196,17 @@ class I18nKeyCoverageIT {
     private static final String I18NEXT = "classpath*:META-INF/resources/webjars/i18next/*/dist/umd/i18next.min.js";
 
     private static final ObjectMapper JSON = new ObjectMapper();
+
+    /**
+     * A reader that refuses a key declared twice in one object; a plain one keeps the last copy without
+     * a word.
+     */
+    private static final ObjectMapper STRICT_JSON = JsonMapper.builder()
+                                                              .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                                                              .build();
+
+    /** Every catalog the platform ships, whichever module carries it. */
+    private static final String EVERY_CATALOG = "classpath*:" + DIRIGIBLE + "*/i18n/**/*.json";
 
     /** An i18next that resolves {@code ns:path} keys in its active language, and formats nothing. */
     private static final String STUB_I18NEXT = """
@@ -614,6 +623,40 @@ class I18nKeyCoverageIT {
     }
 
     /**
+     * A catalog declares each key once. JSON keeps the last of two copies silently, so a copy edited in
+     * one place and read from the other shows nowhere but on screen; {@code generated.json} carried
+     * three such copies of {@code defaults} keys in both languages.
+     */
+    @Test
+    void everyCatalogDeclaresEachKeyOnce() {
+        List<Resource> catalogs = resources(EVERY_CATALOG);
+        assertFalse(catalogs.isEmpty(), "no catalog found on the classpath: " + EVERY_CATALOG);
+        List<String> problems = new ArrayList<>();
+        for (Resource catalog : catalogs) {
+            duplicateKey(read(catalog)).ifPresent(problem -> problems.add(pagePath(url(catalog)) + ": " + problem));
+        }
+        assertNoneMissing("catalog(s) declare a key twice", problems);
+    }
+
+    /** The duplicate check names a key declared twice, and says nothing of a catalog without one. */
+    @Test
+    void theDuplicateCheckCatchesARepeatedKey() {
+        assertEquals(Optional.empty(), duplicateKey("{ \"defaults\": { \"week\": \"Week\", \"month\": \"Month\" } }"));
+        String problem = duplicateKey("{ \"defaults\": { \"week\": \"Week\", \"month\": \"Month\", \"week\": \"Week\" } }").orElseThrow();
+        assertTrue(problem.contains("\"week\""), problem);
+    }
+
+    /** The parser's message naming the first key the catalog declares twice in one object, if any. */
+    private static Optional<String> duplicateKey(String catalog) {
+        try {
+            STRICT_JSON.readTree(catalog);
+            return Optional.empty();
+        } catch (StreamReadException ex) {
+            return Optional.of(ex.getOriginalMessage());
+        }
+    }
+
+    /**
      * One key, one meaning (#8779). The default language renders a {@code T()} call's baked fallback
      * and every other language the catalog's text for the key, so a key used with two fallbacks - the
      * Save button on {@code defaults.update}, whose catalog text is "Update" - reads one thing in
@@ -626,10 +669,9 @@ class I18nKeyCoverageIT {
         List<String> problems = new ArrayList<>();
         problems.addAll(fallbackDrift("generated:", List.of(HARMONIA_TEMPLATES), "\\$projectName:\\$\\{tprefix\\}\\.",
                 generatedChrome("en-US"), MANY_KEYS));
-        problems.addAll(
-                fallbackDrift("application-core:", List.of(HARMONIA_TEMPLATES), "application-core:", coreCatalog("en-US"), MANY_KEYS));
-        problems.addAll(fallbackDrift("application-core (standalone pages):", STANDALONE_PAGES, "application-core:", coreCatalog("en-US"),
-                MANY_KEYS));
+        // every page that asks for a shell key: the templates, the shared runtime, each shell, Home and
+        // the tenant picker
+        problems.addAll(fallbackDrift("application-core:", SOURCES, "application-core:", coreCatalog("en-US"), MANY_KEYS));
         Map<String, String> monitoring = new TreeMap<>();
         for (Resource resource : resources("classpath*:" + DIRIGIBLE + "monitoring/i18n/en-US/*.json")) {
             monitoring.putAll(flatten(json(resource)));
@@ -898,6 +940,27 @@ class I18nKeyCoverageIT {
     }
 
     /**
+     * A failed save that names causes no field of the form holds counts them in the user's language,
+     * and so does a printed list's row count: one key each, whose plural forms the shell catalog
+     * carries - evaluated over the real i18next, whose plural rules decide.
+     */
+    @Test
+    void theErrorCountAndThePrintedRowCountInBulgarianPickTheirPluralForm() {
+        String causes = "T('application-core:shell.apiErrors.additionalErrors', 'x', { count: %d })";
+        String rows = "T('application-core:shell.print.rows', 'x', { count: %d, date: '16.12.2026 10:30' })";
+        try (Context context = loadI18n("bg", JSON.createObjectNode(), read(resources(I18NEXT).get(0)))) {
+            assertEquals("Възникна още 1 грешка.", context.eval("js", causes.formatted(1))
+                                                          .asString());
+            assertEquals("Възникнаха още 3 грешки.", context.eval("js", causes.formatted(3))
+                                                            .asString());
+            assertEquals("1 ред - 16.12.2026 10:30", context.eval("js", rows.formatted(1))
+                                                            .asString());
+            assertEquals("3 реда - 16.12.2026 10:30", context.eval("js", rows.formatted(3))
+                                                             .asString());
+        }
+    }
+
+    /**
      * A generated form's client-side validation speaks the user's language (#8350): the rule messages
      * and the summary of a failed save resolve through the platform's copy of the template catalog, and
      * the summary names the fields by the labels it is handed - evaluated over the real i18next, which
@@ -1082,10 +1145,18 @@ class I18nKeyCoverageIT {
                 };
                 var App = { config: { projectName: 'orders' } };
                 var __requests = [];
+                // Answers as the locales service does: the translations of the locale it picks for the
+                // requested language (the primary subtag), keyed by that locale.
                 var fetch = function (url) {
                   __requests.push(url);
+                  var asked = /[?&]langs=([^&]+)/.exec(url);
+                  var all = JSON.parse(__translations);
+                  var translations = {};
+                  Object.keys(all).forEach(function (id) {
+                    if (!asked || id.split('-')[0] === decodeURIComponent(asked[1]).split('-')[0]) translations[id] = all[id];
+                  });
                   return Promise.resolve({ ok: true, json: function () {
-                    return Promise.resolve({ locales: [{ id: 'en-US' }, { id: 'bg-BG' }], translations: JSON.parse(__translations) });
+                    return Promise.resolve({ locales: [{ id: 'en-US' }, { id: 'bg-BG' }], translations: translations });
                   } });
                 };
                 """.formatted(savedLanguage));
@@ -1221,8 +1292,13 @@ class I18nKeyCoverageIT {
         return catalog;
     }
 
+    /**
+     * A text's placeholder names: i18next's {@code {{name}}} and the {@code {name}} a Harmonia label
+     * template fills itself ({@code data-time-range-label}'s {@code {start}}, {@code data-more-label}'s
+     * {@code {count}}), so a translation that drops either reads without its value.
+     */
     private static Set<String> placeholders(String text) {
-        Set<String> names = new TreeSet<>();
+        Set<String> names = singleBracePlaceholders(text);
         Matcher matcher = PLACEHOLDER.matcher(text);
         while (matcher.find()) {
             names.add(matcher.group(1));

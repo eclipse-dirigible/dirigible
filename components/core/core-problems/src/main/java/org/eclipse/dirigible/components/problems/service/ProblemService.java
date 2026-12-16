@@ -10,7 +10,9 @@
 package org.eclipse.dirigible.components.problems.service;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 import org.eclipse.dirigible.components.problems.domain.Problem;
 import org.eclipse.dirigible.components.problems.domain.Problems;
@@ -214,14 +216,34 @@ public class ProblemService {
     }
 
     /**
-     * Fetch problems batch.
+     * Fetch problems batch: the problems that contain the condition in any of their texts, ignoring
+     * case (an empty condition matches every problem), at most limit of them. The total counts every
+     * match, so a pager agrees with the list.
      *
-     * @param condition the condition
+     * @param condition the text to look for, taken literally
      * @param limit the limit
      * @return the list
      */
+    @Transactional(readOnly = true)
     public Problems fetchProblemsBatch(String condition, int limit) {
-        List<Problem> result = problemRepository.findProblemsByConditionAndLimit(condition, limit);
-        return new Problems(result, result.size(), (int) problemRepository.count());
+        String text = condition == null ? "" : condition.toLowerCase(Locale.ROOT);
+        // Matched in memory over the whole table (a workspace's problems, not a big table); a LIKE
+        // query with escaped wildcards if it ever grows to many thousands of rows.
+        List<Problem> matches = problemRepository.findAll()
+                                                 .stream()
+                                                 .filter(problem -> contains(problem, text))
+                                                 .toList();
+        List<Problem> result = matches.stream()
+                                      .limit(Math.max(limit, 0))
+                                      .toList();
+        return new Problems(result, result.size(), matches.size());
+    }
+
+    private static boolean contains(Problem problem, String text) {
+        return Stream.of(problem.getLocation(), problem.getType(), problem.getLine(), problem.getColumn(), problem.getCause(),
+                problem.getCreatedBy(), problem.getCategory(), problem.getModule(), problem.getSource(), problem.getProgram(),
+                problem.getStatus())
+                     .anyMatch(value -> value != null && value.toLowerCase(Locale.ROOT)
+                                                              .contains(text));
     }
 }

@@ -80,8 +80,8 @@ public class ModelGenerationService {
     /** The template descriptors. */
     private final TemplateDescriptors templateDescriptors;
 
-    /** Brings a form's catalogs in the other languages along with its Generate. */
-    private final FormCatalogReconciler formCatalogReconciler;
+    /** Brings a model file's catalogs in the other languages along with its Generate. */
+    private final CatalogReconciler catalogReconciler;
 
     /**
      * Instantiates a new model generation service.
@@ -91,17 +91,16 @@ public class ModelGenerationService {
      * @param modelGenerator the model generator
      * @param consumedAttributesAudit the consumed-attributes manifest
      * @param templateDescriptors the template descriptors
-     * @param formCatalogReconciler the form catalogs' reconciler
+     * @param catalogReconciler the catalogs' reconciler
      */
     ModelGenerationService(WorkspaceService workspaceService, PublisherService publisherService, ModelGenerator modelGenerator,
-            ConsumedAttributesAudit consumedAttributesAudit, TemplateDescriptors templateDescriptors,
-            FormCatalogReconciler formCatalogReconciler) {
+            ConsumedAttributesAudit consumedAttributesAudit, TemplateDescriptors templateDescriptors, CatalogReconciler catalogReconciler) {
         this.workspaceService = workspaceService;
         this.publisherService = publisherService;
         this.modelGenerator = modelGenerator;
         this.consumedAttributesAudit = consumedAttributesAudit;
         this.templateDescriptors = templateDescriptors;
-        this.formCatalogReconciler = formCatalogReconciler;
+        this.catalogReconciler = catalogReconciler;
     }
 
     /**
@@ -252,7 +251,7 @@ public class ModelGenerationService {
         Project projectObject = requireProject(workspaceObject, workspace, project);
         // Before anything is written: the reconciler compares with the English catalog the previous
         // Generate wrote.
-        List<GeneratedFile> catalogs = formCatalogReconciler.reconcile(projectObject, project, path, generated);
+        List<GeneratedFile> catalogs = catalogReconciler.reconcile(projectObject, project, path, generated);
         clearGenerationFolders(projectObject, project, generated);
         removeRetiredOutputs(projectObject, project, ModelTemplateAdapters.retiredOutputs(templateId, effectiveParameters));
 

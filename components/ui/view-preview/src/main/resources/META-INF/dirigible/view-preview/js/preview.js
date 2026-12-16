@@ -301,25 +301,20 @@ previewView.controller('PreviewController', ($scope, $document, ButtonStates) =>
         fileSelected(fileDescriptor);
     });
 
-    workspaceHub.onPublished((fileDescriptor) => {
+    // A published file is shown; a workspace (Publish all), a project or a folder has no page of its own, so the
+    // current one is reloaded. A file is '/<workspace>/<project>/.../<name>.<extension>'.
+    const onPublishedOrUnpublished = (fileDescriptor) => {
         if ($scope.urlLocked) return;
 
-        if (fileDescriptor.path) {
-            const pathSegments = fileDescriptor.path.split('/');
+        const pathSegments = fileDescriptor.path ? fileDescriptor.path.split('/') : [];
+        if (pathSegments.length > 3 && pathSegments[pathSegments.length - 1].includes('.')) {
             pathSegments.splice(1, 1);
             const url = makeUrlFromPath(pathSegments.join('/'));
             if (url) $scope.$evalAsync(gotoUrl(url));
         } else $scope.$evalAsync($scope.reload());
-    });
+    };
 
-    workspaceHub.onUnpublished((fileDescriptor) => {
-        if ($scope.urlLocked) return;
+    workspaceHub.onPublished(onPublishedOrUnpublished);
 
-        if (fileDescriptor.path) {
-            const pathSegments = fileDescriptor.path.split('/');
-            pathSegments.splice(1, 1);
-            const url = makeUrlFromPath(pathSegments.join('/'));
-            if (url) $scope.$evalAsync(gotoUrl(url));
-        } else $scope.$evalAsync($scope.reload());
-    });
+    workspaceHub.onUnpublished(onPublishedOrUnpublished);
 });
