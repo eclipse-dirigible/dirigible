@@ -322,7 +322,10 @@ public class JdtLsManager implements DisposableBean, ApplicationRunner, Applicat
      *         options from
      */
     static ProcessBuilder languageServerProcess(List<String> command) {
-        ProcessBuilder builder = new ProcessBuilder(command);
+        return languageServerProcess(new ProcessBuilder(command));
+    }
+
+    static ProcessBuilder languageServerProcess(ProcessBuilder builder) {
         withoutJvmOptionVariables(builder.environment());
         return builder;
     }

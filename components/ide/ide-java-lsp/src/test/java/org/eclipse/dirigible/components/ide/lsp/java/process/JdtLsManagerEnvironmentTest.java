@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.ide.lsp.java.process;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 import java.util.HashMap;
 import java.util.List;
@@ -34,10 +35,19 @@ class JdtLsManagerEnvironmentTest {
     }
 
     @Test
-    void theProcessBuilderIsPrepared() {
-        ProcessBuilder builder = JdtLsManager.languageServerProcess(List.of("java", "-version"));
-        assertEquals(List.of("java", "-version"), builder.command());
+    void theProcessBuilderIsPreparedWithoutTheVariables() {
+        ProcessBuilder builder = new ProcessBuilder(List.of("java", "-version"));
+        builder.environment()
+               .put("JAVA_TOOL_OPTIONS", "-agentlib:jdwp=transport=dt_socket,server=y,address=8000");
+        builder.environment()
+               .put("PATH", "/usr/bin");
+
+        assertSame(builder, JdtLsManager.languageServerProcess(builder));
+
         assertFalse(builder.environment()
                            .containsKey("JAVA_TOOL_OPTIONS"));
+        assertEquals("/usr/bin", builder.environment()
+                                        .get("PATH"));
+        assertEquals(List.of("java", "-version"), builder.command());
     }
 }

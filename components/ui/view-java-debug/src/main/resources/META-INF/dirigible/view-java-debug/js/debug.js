@@ -195,13 +195,16 @@ javaDebugApp.controller('JavaDebugController', ($scope, $timeout, $interval, Lay
     };
 
     $scope.attach = () => {
-        if (ws) ws.close();
+        closeSocket();
         $scope.errorDetail = '';
         $scope.status = 'connecting';
         startConnectingAnimation();
         const wsUrl = `ws://${location.host}/websockets/ide/java-debug?workspace=${encodeURIComponent(currentWorkspace)}`;
-        ws = new WebSocket(wsUrl);
-        ws.onopen = () => {
+        const socket = new WebSocket(wsUrl);
+        ws = socket;
+        // Events of a socket that is no longer the current one (a failed attempt, a replaced one) are ignored.
+        socket.onopen = () => {
+            if (socket !== ws) return;
             sendDap('initialize', {
                 clientID: 'dirigible',
                 clientName: 'Eclipse Dirigible',
@@ -212,20 +215,29 @@ javaDebugApp.controller('JavaDebugController', ($scope, $timeout, $interval, Lay
                 pathFormat: 'path',
             });
         };
-        ws.onmessage = (event) => {
+        socket.onmessage = (event) => {
+            if (socket !== ws) return;
             try {
                 handleDapMessage(JSON.parse(event.data));
             } catch (e) {
                 console.error('[java-debug] Failed to parse DAP message', e, event.data);
             }
         };
-        ws.onerror = () => {
+        socket.onerror = () => {
+            if (socket !== ws) return;
             stopConnectingAnimation();
-            $scope.$evalAsync(() => { failAttach('Could not reach the debug service.'); });
+            $scope.$evalAsync(() => { if (socket === ws) failAttach('Could not reach the debug service.'); });
         };
-        ws.onclose = () => {
+        socket.onclose = () => {
+            if (socket !== ws) return;
             stopConnectingAnimation();
             $scope.$evalAsync(() => {
+                if (socket !== ws) return;
+                if ($scope.status === 'connecting') {
+                    // The service closed the socket before the attach answered (for example, the workspace does not exist).
+                    failAttach('The debug service closed the connection before the debugger was attached.');
+                    return;
+                }
                 if ($scope.status !== 'disconnected' && $scope.status !== 'error') {
                     $scope.status = 'disconnected';
                 }
@@ -236,11 +248,16 @@ javaDebugApp.controller('JavaDebugController', ($scope, $timeout, $interval, Lay
         };
     };
 
+    function closeSocket() {
+        const socket = ws;
+        ws = null;
+        if (socket) socket.close();
+    }
+
     $scope.disconnect = () => {
         if (ws) {
             sendDap('disconnect', { restart: false });
-            ws.close();
-            ws = null;
+            closeSocket();
         }
         stopConnectingAnimation();
         $scope.status = 'disconnected';
@@ -254,11 +271,12 @@ javaDebugApp.controller('JavaDebugController', ($scope, $timeout, $interval, Lay
     function failAttach(reason) {
         $scope.errorDetail = reason;
         $scope.status = 'error';
+        closeSocket();
     }
 
     function attachFailureReason(msg) {
-        const detail = (msg && msg.message) ? ` (${msg.message})` : '';
-        return `Failed to attach to localhost:${jdwpPort}. The platform JVM must be started with a JDWP agent on that port${detail}.`;
+        const hint = `The platform JVM must be started with a JDWP agent on port ${jdwpPort}.`;
+        return (msg && msg.message) ? `${msg.message.replace(/[.\s]+$/, '')}. ${hint}` : `Failed to attach to localhost:${jdwpPort}. ${hint}`;
     }
 
     function clearPausedState() {
@@ -322,13 +340,7 @@ javaDebugApp.controller('JavaDebugController', ($scope, $timeout, $interval, Lay
                 if (msg.success) {
                     $scope.$evalAsync(() => { $scope.status = 'connected'; });
                 } else {
-                    $scope.$evalAsync(() => {
-                        failAttach(attachFailureReason(msg));
-                        if (ws) {
-                            ws.close();
-                            ws = null;
-                        }
-                    });
+                    $scope.$evalAsync(() => { failAttach(attachFailureReason(msg)); });
                 }
                 break;
             case 'stackTrace':

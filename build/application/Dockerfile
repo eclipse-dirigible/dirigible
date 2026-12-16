@@ -62,7 +62,8 @@ RUN mkdir -p /modules /root/.dirigible/resolved-modules
 # manifest entry - the launcher agent that lets scope-platform dependency jars (JDBC drivers,
 # JNI-bearing libraries) be appended to the system classloader without a restart.
 # The JVM options are in docker-entrypoint.sh, which adds a JDWP agent for the IDE's Java debugger when
-# DIRIGIBLE_JAVA_DEBUG_JDWP_PORT is set (loopback only, off by default).
+# DIRIGIBLE_JAVA_DEBUG_JDWP_PORT is set (loopback only, off by default; development instances only, never a
+# shared multi-tenant one: every process in the container, and a debugger, reaches every tenant's data).
 COPY docker-entrypoint.sh /docker-entrypoint.sh
 RUN chmod +x /docker-entrypoint.sh
 ENTRYPOINT ["/docker-entrypoint.sh"]
