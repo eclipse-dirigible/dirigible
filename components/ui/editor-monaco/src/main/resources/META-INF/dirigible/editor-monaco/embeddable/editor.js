@@ -10,6 +10,15 @@
  * SPDX-License-Identifier: EPL-2.0
  */
 var require = { paths: { vs: '/webjars/monaco-editor/min/vs' } };
+let monacoPromise;
+/**
+ * Resolves with the Monaco API once the AMD loader has delivered 'vs/editor/editor.main'.
+ * Monaco is loaded asynchronously, so the `monaco` global must not be touched before this resolves.
+ * Requested lazily: this file runs before 'vs/loader.js' (which reads the `require` config above).
+ */
+const monacoReady = () => monacoPromise ??= new Promise((resolve) => {
+    require(['vs/editor/editor.main'], (monaco) => resolve(monaco || window.monaco));
+});
 angular.module('codeEditor', ['platformTheming']).directive('codeEditor', (Theme, $window) => {
     /**
      * readOnly: Boolean - Sets the editor mode. Default is 'false'.
@@ -50,12 +59,13 @@ angular.module('codeEditor', ['platformTheming']).directive('codeEditor', (Theme
                             if (scope.themeId.startsWith('classic')) scope.monacoTheme = 'classic-dark';
                             else scope.monacoTheme = 'blimpkit-dark';
                         } else scope.monacoTheme = 'vs-light';
-                        monaco.editor.setTheme(scope.monacoTheme);
+                        monacoReady().then((monaco) => monaco.editor.setTheme(scope.monacoTheme));
                         scope.autoListener = true;
                     });
                 }
             },
-            post: (scope, element, _, ngModel) => {
+            post: (scope, element, _, ngModel) => monacoReady().then((monaco) => {
+                if (scope.$$destroyed) return;
                 const themingHub = new ThemingHub()
                 let outsideChange = false;
                 monaco.editor.defineTheme('blimpkit-dark', {
@@ -160,7 +170,7 @@ angular.module('codeEditor', ['platformTheming']).directive('codeEditor', (Theme
                         });
                     }
                 });
-            }
+            })
         },
         template: `<div class="bk-fill-parent"><div class="bk-fill-parent"></div></div>`,
     }

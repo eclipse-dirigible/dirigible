@@ -75,9 +75,9 @@ document.addEventListener('alpine:init', () => {
 #if($layoutType == "REPORT_POLARAREA")
       return { labels: sliceLabels, series, legend: true };
 #else
-      // dataLabels off: the chart library prints the raw value inside a pie/doughnut slice with a
-      // percent sign, so a 336-hour sum reads "336%" (codbex/harmonia#113, fixed after 2.14.2). The
-      // share is in the legend instead.
+      // dataLabels off: each legend entry already carries the slice's share in the instance number
+      // format, so the slice repeats nothing (its label once printed the raw value with a percent
+      // sign, a 336-hour sum reading "336%" - codbex/harmonia#113).
       return { labels: sliceLabels, series, legend: true, dataLabels: false };
 #end
 #else

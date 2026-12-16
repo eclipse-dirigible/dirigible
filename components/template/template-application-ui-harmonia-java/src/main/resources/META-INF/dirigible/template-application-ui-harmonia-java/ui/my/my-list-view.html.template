@@ -60,7 +60,7 @@
   </div>
 
   <!-- Loading (the first load only - a refresh keeps the rows on screen) -->
-  <div x-show="state === 'loading'"><div x-h-spinner></div></div>
+  <div x-show="state === 'loading'"><div x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></div></div>
 
   <!-- Error -->
   <div x-show="state === 'error'" x-h-info-page>
@@ -146,7 +146,7 @@
 ## neighbours with an ellipsis over each gap (pageWindow).
   <div class="hbox items-center justify-between gap-2" x-show="state === 'default' &amp;&amp; listTotal > 0">
     <span class="text-sm text-muted-foreground" x-text="showingRange()"></span>
-    <nav x-h-pagination class="w-fit!" x-show="totalPages > 1">
+    <nav x-h-pagination :aria-label="T('$projectName:${tprefix}.defaults.pagination', 'Pagination')" class="w-fit!" x-show="totalPages > 1">
       <ul x-h-pagination-content>
         <li x-h-pagination-item>
           <a x-h-pagination-link.previous href="#" :aria-label="T('$projectName:${tprefix}.defaults.previous', 'Previous')" :aria-disabled="currentPage <= 1" :tabindex="currentPage <= 1 ? -1 : 0" @click.prevent="if (currentPage > 1) goPage(currentPage - 1)">
@@ -156,7 +156,7 @@
         </li>
         <template x-for="(p, i) in pageWindow()" :key="i">
           <li x-h-pagination-item>
-            <template x-if="p === '...'"><span x-h-pagination-ellipsis></span></template>
+            <template x-if="p === '...'"><span x-h-pagination-ellipsis :aria-label="T('$projectName:${tprefix}.defaults.morePages', 'More pages')"></span></template>
             <template x-if="p !== '...'"><a x-h-pagination-link="currentPage === p" href="#" @click.prevent="goPage(p)" x-text="p"></a></template>
           </li>
         </template>

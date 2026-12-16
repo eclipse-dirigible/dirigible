@@ -91,10 +91,11 @@ class HarmoniaToastIT {
                         var Alpine = { store: function (name, value) { if (value !== undefined) { __stores[name] = value; } return __stores[name]; } };
                         var console = { log: function () {}, warn: function () {}, error: function () {} };
                         var __toasts = [];
+                        var Harmonia = { notifications: { add: function (n) { __toasts.push(n); } } };
                         """);
         context.eval("js", read(STORE));
-        context.eval("js", "__documentListeners['alpine:init'].forEach(function (fn) { fn(); }); var store = Alpine.store('notifications');"
-                + " store.attachToaster({ add: function (n) { __toasts.push(n); } });");
+        context.eval("js",
+                "__documentListeners['alpine:init'].forEach(function (fn) { fn(); }); var store = Alpine.store('notifications');");
         return context;
     }
 

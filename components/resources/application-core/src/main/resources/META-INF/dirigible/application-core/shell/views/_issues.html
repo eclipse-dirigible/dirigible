@@ -37,7 +37,7 @@
   </div>
 
   <div x-h-split class="flex-1" x-show="$store.issues.available" data-orientation="horizontal" data-variant="border">
-    <div x-h-split-panel data-size="30%" data-min="280">
+    <div x-h-split-panel data-size="30%" data-min="280" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
       <div x-show="$store.issues.loaded && $store.issues.items.length === 0" x-h-info-page class="p-4">
         <div x-h-info-page-header>
           <div x-h-info-page-media.icon><svg x-h-lucide data-lucide="message-square" role="presentation" aria-hidden="true"></svg></div>
@@ -67,7 +67,7 @@
       </div>
     </div>
 
-    <div x-h-split-panel data-size="70%" data-min="360">
+    <div x-h-split-panel data-size="70%" data-min="360" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
       <div x-show="!$store.issues.selected" x-h-info-page class="p-4">
         <div x-h-info-page-header>
           <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-info" role="presentation" aria-hidden="true"></svg></div>

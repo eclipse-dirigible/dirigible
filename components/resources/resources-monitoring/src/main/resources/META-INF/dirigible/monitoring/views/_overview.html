@@ -24,7 +24,7 @@
           <svg x-h-lucide x-show="state.paused" role="presentation" data-lucide="play"></svg>
         </button>
         <button x-h-button data-variant="outline" data-size="sm" @click="state.refresh()" :disabled="state.refreshing">
-          <template x-if="state.refreshing"><span x-h-spinner class="size-4"></span></template>
+          <template x-if="state.refreshing"><span x-h-spinner class="size-4" :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></span></template>
           <svg role="presentation" x-h-lucide data-lucide="refresh-cw" x-show="!state.refreshing"></svg>
           <span x-text="T('monitoring:overview.refresh', 'Refresh')"></span>
         </button>

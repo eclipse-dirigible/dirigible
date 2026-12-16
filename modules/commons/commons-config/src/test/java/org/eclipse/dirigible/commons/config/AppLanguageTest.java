@@ -70,4 +70,14 @@ public class AppLanguageTest {
         assertEquals(Optional.empty(), AppLanguage.pick(List.of("en-US", "de"), "bg"));
         assertEquals(Optional.empty(), AppLanguage.pick(List.of("bg"), "*"));
     }
+
+    @Test
+    public void inOrderTheExactCandidateWinsElseTheFirstInTheGivenOrder() {
+        assertEquals("the administrator's order, not the alphabet", Optional.of("en-US"),
+                AppLanguage.pickInOrder(List.of("en-US", "en-GB"), "en"));
+        assertEquals(Optional.of("en-GB"), AppLanguage.pickInOrder(List.of("en-GB", "en-US"), "en"));
+        assertEquals("the exact one still wins", Optional.of("en-GB"), AppLanguage.pickInOrder(List.of("en-US", "en-GB"), "en_gb"));
+        assertEquals(Optional.empty(), AppLanguage.pickInOrder(List.of("en-US", "de"), "bg"));
+        assertEquals(Optional.empty(), AppLanguage.pickInOrder(List.of("bg"), "*"));
+    }
 }

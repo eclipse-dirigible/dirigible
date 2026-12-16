@@ -37,7 +37,7 @@
       </button>
     </div>
   </div>
-  <div x-show="state === 'loading'"><div x-h-spinner></div></div>
+  <div x-show="state === 'loading'"><div x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></div></div>
   <div x-show="state === 'error'" x-h-info-page>
     <div x-h-info-page-header>
       <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-error" role="presentation" aria-hidden="true"></svg></div>

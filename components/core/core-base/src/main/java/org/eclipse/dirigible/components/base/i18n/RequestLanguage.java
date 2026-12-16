@@ -11,15 +11,14 @@ package org.eclipse.dirigible.components.base.i18n;
 
 import java.util.List;
 import java.util.Locale;
-import java.util.Optional;
 
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * The language a request names in its {@code Accept-Language}; {@link EffectiveLanguage} is the one
- * that decides which language the work is in.
+ * The languages a request names in its {@code Accept-Language}; {@link EffectiveLanguage} is the
+ * one that decides which language the work is in, negotiating these against the offered ones.
  */
 public final class RequestLanguage {
 
@@ -31,26 +30,24 @@ public final class RequestLanguage {
     private RequestLanguage() {}
 
     /**
-     * The first language range of an {@code Accept-Language} value. The header is client-controlled: a
-     * malformed value degrades to "no language preference", never to a failed request.
+     * The language ranges of an {@code Accept-Language} value with their weights, the heaviest first -
+     * {@code q=0} ("not acceptable") and {@code *} included, for the caller to skip. The header is
+     * client-controlled: a malformed value degrades to "no language preference", never to a failed
+     * request.
      *
      * @param header the header's value, may be {@code null}
-     * @return the first range ({@code *} when the value names any), or empty for none or a malformed
-     *         value
+     * @return the ranges by descending weight, or empty for none or a malformed value
      */
-    public static Optional<String> firstRange(String header) {
+    public static List<Locale.LanguageRange> ranges(String header) {
         if (header == null || header.isBlank()) {
-            return Optional.empty();
+            return List.of();
         }
         try {
             // bg_BG is a spelling of bg-BG a configuration or a client may send (#9162)
-            List<Locale.LanguageRange> ranges = Locale.LanguageRange.parse(header.replace('_', '-'));
-            return ranges.isEmpty() ? Optional.empty()
-                    : Optional.of(ranges.get(0)
-                                        .getRange());
+            return Locale.LanguageRange.parse(header.replace('_', '-'));
         } catch (IllegalArgumentException e) {
             LOGGER.warn("Malformed Accept-Language header [{}] - ignoring it", LogSanitizer.sanitize(header), e);
-            return Optional.empty();
+            return List.of();
         }
     }
 }

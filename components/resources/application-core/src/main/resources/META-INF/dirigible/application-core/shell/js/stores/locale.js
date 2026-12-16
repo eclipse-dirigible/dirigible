@@ -24,6 +24,9 @@
  * language the requests after it do not (#7558). settled() is the moment the value is final; the
  * fetch client waits for it before it stamps Accept-Language. With nothing saved - a first visit -
  * the value is the first entry too, so an instance offering `bg,en` opens in Bulgarian (#9153).
+ * A saved language is the same language whatever its spelling - `en` is kept on an instance offering
+ * `en-US` - by the platform's one rule (`AppLanguage.pick`, #9162), and the offered spelling is kept
+ * (#9377).
  */
 document.addEventListener('alpine:init', () => {
   const STORAGE_KEY = 'codbex.harmonia.language';
@@ -33,10 +36,19 @@ document.addEventListener('alpine:init', () => {
   // Kept outside the store: Alpine makes every store property reactive, and a promise is not state.
   let valueFinal = Promise.resolve();
 
+  // The platform's one rule by which a language finds an offered one (AppLanguage.pickInOrder, #9162,
+  // #9376): the candidate naming it exactly, ignoring case and _ / -, else the first sharing its primary
+  // subtag in the offered order - the administrator's, the default first - as the server negotiates it.
+  const tag = (code) => String(code || '').trim().replace(/_/g, '-').toLowerCase();
+  const primarySubtag = (code) => tag(code).split('-')[0];
+  const pick = (candidates, code) => candidates.find(candidate => tag(candidate) === tag(code))
+      || candidates.find(candidate => primarySubtag(candidate) === primarySubtag(code));
+
   Alpine.store('locale', {
     value: 'en',
-    // The platform's supported set; the served value replaces this default asynchronously.
-    supported: ['en', 'bg'],
+    // The platform's supported set; the served value replaces this default asynchronously. It is the
+    // server's own default, so an instance whose set cannot be read offers English only (#9377).
+    supported: ['en'],
 
     init() {
       let saved = null;
@@ -47,20 +59,57 @@ document.addEventListener('alpine:init', () => {
       // so without the stamp every date renders in the BROWSER's locale whatever this store says.
       this.stamp();
       // Refresh the platform set (DIRIGIBLE_APPLICATION_LANGUAGES); on failure the built-in default
-      // stands. Nothing saved, or a persisted value outside the set, takes the first entry.
+      // stands. A saved language the set offers in any spelling is kept, in the offered one; nothing
+      // saved, or a language outside the set, takes the first entry.
       valueFinal = fetch(LANGUAGES_URL, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
         .then((r) => r.ok ? r.json() : null)
         .then((codes) => {
-          if (Array.isArray(codes) && codes.length) this.supported = codes;
-          if (!saved || !this.supported.includes(this.value)) this.value = this.supported[0];
+          if (!Array.isArray(codes) || !codes.length) {
+            this.keepSaved(saved);
+            return;
+          }
+          this.supported = codes;
+          const offered = saved ? pick(this.supported, this.value) : null;
+          this.value = offered || this.supported[0];
+          if (offered && offered !== saved) {
+            try { localStorage.setItem(STORAGE_KEY, offered); } catch (e) { /* storage unavailable */ }
+          }
           this.stamp();
         })
-        .catch(() => { /* platform default stands */ });
+        .catch(() => this.keepSaved(saved));
+    },
+
+    // The offered set could not be read (a failed answer, a network error): nothing says the saved
+    // language is no longer offered, so it stays chosen - and offered, so the picker shows it - rather
+    // than turning the page English for one load (#9377).
+    keepSaved(saved) {
+      if (saved && !pick(this.supported, saved)) this.supported = this.supported.concat([saved]);
+      this.stamp();
+    },
+
+    // The platform's one rule (AppLanguage.pick), for the other scripts of the shell to share instead of
+    // keeping copies of their own (#9377).
+    pick(candidates, code) {
+      return pick(candidates, code);
+    },
+
+    primarySubtag(code) {
+      return primarySubtag(code);
     },
 
     // Resolves once value is final - the supported set arrived (or could not be fetched). Never rejects.
     settled() {
       return valueFinal;
+    },
+
+    // Mirror the value into a component's property for a picker's x-model: the property takes the value
+    // once it is final, so a first visit or a saved language the instance no longer offers shows what
+    // the page renders, and a choice in the picker sets the store (#9377). Every Settings picker - the
+    // shared page and the shells' own - binds through this.
+    mirror(component, property) {
+      component[property] = this.value;
+      this.settled().then(() => { component[property] = this.value; });
+      component.$watch(property, (value) => this.set(value));
     },
 
     // Keep the document language in sync with the effective value (guarded for non-browser runs).

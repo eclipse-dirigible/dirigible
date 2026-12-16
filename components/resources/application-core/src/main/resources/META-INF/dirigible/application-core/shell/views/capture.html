@@ -161,7 +161,7 @@
             <div x-h-card-content>
               <template x-if="fileState === 'loading'">
                 <div class="hbox items-center gap-2" x-h-text.muted>
-                  <span x-h-spinner></span>
+                  <span x-h-spinner :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></span>
                   <span x-text="t('loading', 'Loading...')"></span>
                 </div>
               </template>
@@ -205,7 +205,7 @@
             <div x-h-card-content>
               <template x-if="reviewState === 'loading'">
                 <div class="hbox items-center gap-2" x-h-text.muted>
-                  <span x-h-spinner></span>
+                  <span x-h-spinner :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></span>
                   <span x-text="t('loading', 'Loading...')"></span>
                 </div>
               </template>
@@ -262,7 +262,7 @@
     <!-- The busy / result state, announced politely. -->
     <div class="px-4 pb-2" role="status" aria-live="polite" id="capture-status">
       <div class="hbox items-center gap-2" :class="busy ? '' : 'sr-only'" x-h-text.muted x-show="liveText">
-        <span x-h-spinner x-show="busy"></span>
+        <span x-h-spinner x-show="busy" :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></span>
         <span x-text="liveText"></span>
       </div>
     </div>
@@ -274,7 +274,7 @@
       </template>
       <template x-if="step === 'upload'">
         <button type="button" x-h-button data-variant="primary" id="capture-submit" :disabled="!chosen || busy" @click="capture()">
-          <span x-h-spinner x-show="busy"></span>
+          <span x-h-spinner x-show="busy" :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></span>
           <span x-text="t('capture', 'Capture')"></span>
         </button>
       </template>
@@ -419,7 +419,7 @@
                 const headers = { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' };
                 if (confirmed.length) headers['X-Confirm-Warnings'] = confirmed.join(',');
                 try {
-                  response = await fetch(this.captureBase + '/upload' + this.underQuery, { method: 'POST', body: form, credentials: 'same-origin', headers });
+                  response = await App.services.api.fetch(this.captureBase + '/upload' + this.underQuery, { method: 'POST', body: form, credentials: 'same-origin', headers });
                 } catch (e) {
                   this.notice = this.failure({ httpStatus: 0, errorType: 'NetworkError' }, null);
                   return;

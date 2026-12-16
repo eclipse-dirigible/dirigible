@@ -73,19 +73,4 @@ public interface ProblemRepository extends JpaRepository<Problem, Long> {
     void deleteProblemsByLocationAndTypeAndCategory(@Param("location") String location, @Param("type") String type,
             @Param("category") String category);
 
-    /**
-     * Fetch problems batch.
-     *
-     * @param condition the condition
-     * @param limit the limit
-     *
-     * @return the list
-     */
-    @Query(value = "SELECT * FROM DIRIGIBLE_PROBLEMS " + "WHERE " + "PROBLEM_LOCATION LIKE :condition " + "OR PROBLEM_TYPE LIKE :condition "
-            + "OR PROBLEM_LINE LIKE :condition " + "OR PROBLEM_COLUMN LIKE :condition " + "OR PROBLEM_CAUSE LIKE :condition "
-            + "OR PROBLEM_CREATED_BY LIKE :condition " + "OR PROBLEM_CATEGORY LIKE :condition " + "OR PROBLEM_MODULE LIKE :condition "
-            + "OR PROBLEM_SOURCE LIKE :condition " + "OR PROBLEM_PROGRAM LIKE :condition " + "OR PROBLEM_STATUS LIKE :condition "
-            + "LIMIT :limit", nativeQuery = true)
-    List<Problem> findProblemsByConditionAndLimit(@Param("condition") String condition, @Param("limit") int limit);
-
 }

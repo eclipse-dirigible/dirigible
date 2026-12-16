@@ -127,7 +127,7 @@ export class Problems {
    /**
     * Fetches a batch of problems based on a custom condition and limit.
     *
-    * @param {string} condition A SQL-like condition string (e.g., "CATEGORY='Syntax'").
+    * @param {string} condition A text the problem contains in any of its fields, ignoring case; empty for all.
     * @param {number} limit The maximum number of problems to retrieve.
     * @returns {Problem[]} An array of Problem objects matching the condition.
     */

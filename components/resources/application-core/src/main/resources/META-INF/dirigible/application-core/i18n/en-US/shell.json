@@ -21,6 +21,7 @@
       "issues": "Issues",
       "navigation": "Navigation",
       "loadingPage": "Loading page",
+      "breadcrumb": "Breadcrumb",
       "openTasks": "Open tasks: {{count}}"
     },
     "user": {
@@ -154,6 +155,7 @@
         "upload": "Could not upload the files."
       },
       "forward": "Forward",
+      "folderPath": "Folder path",
       "findItem": "Find item",
       "deleteSelected": "Delete selected",
       "downloadZip": "Download folder as zip",
@@ -660,6 +662,8 @@
       "ConfirmationDeclined": "Not saved - the warnings were not confirmed.",
       "ConfirmationRequired": "Not saved - this change needs a confirmation first.",
       "default": "Something went wrong. Please try again.",
+      "additionalErrors_one": "{{count}} additional error occurred.",
+      "additionalErrors_other": "{{count}} additional errors occurred.",
       "field": {
         "required": "This field is required.",
         "Future": "Date must be in the future.",
@@ -750,7 +754,9 @@
     },
     "print": {
       "failed": "Print failed",
-      "noTemplate": "No print template found. Publish the project or add one in Settings > Print Templates."
+      "noTemplate": "No print template found. Publish the project or add one in Settings > Print Templates.",
+      "rows_one": "{{count}} row - {{date}}",
+      "rows_other": "{{count}} rows - {{date}}"
     },
     "admin": {
       "title": "{{app}} - Administration",
