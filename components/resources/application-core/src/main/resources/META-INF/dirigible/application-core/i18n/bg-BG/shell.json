@@ -264,6 +264,7 @@
       "tenantConfigOn": "Включено",
       "tenantConfigOff": "Изключено",
       "tenantConfigDefault": "По подразбиране за платформата",
+      "tenantConfigDefaultValue": "По подразбиране за платформата ({{value}})",
       "tenantConfigGroups": {
         "instance": "Инстанция и продукт",
         "branding": "Брандиране и тема",
@@ -313,7 +314,14 @@
         "analytics": "Анализи",
         "languages": "Езици на приложението",
         "cmsRoles": "Прилагане на правилата за достъп до документи",
-        "msOfficeContentTypes": "Стари типове файлове на Microsoft Office"
+        "msOfficeContentTypes": "Стари типове файлове на Microsoft Office",
+        "appBaseUrl": "Базов URL на приложението",
+        "pagesSites": "Сайтове на страниците",
+        "country": "Държава на приложението",
+        "documentsShare": "Споделяне на документи",
+        "documentsShareMaxDays": "Най-дълго споделяне на документ (дни)",
+        "mailSender": "Подател на писмата",
+        "mailReplyTo": "Адрес за отговор на писмата"
       },
       "backToList": "Обратно към списъка с настройки",
       "loadFailed": "Настройката не може да бъде заредена.",

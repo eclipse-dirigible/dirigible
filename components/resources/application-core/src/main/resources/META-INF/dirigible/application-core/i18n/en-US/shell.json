@@ -264,6 +264,7 @@
       "tenantConfigOn": "On",
       "tenantConfigOff": "Off",
       "tenantConfigDefault": "Platform default",
+      "tenantConfigDefaultValue": "Platform default ({{value}})",
       "tenantConfigGroups": {
         "instance": "Instance & Product",
         "branding": "Branding & Theme",
@@ -313,7 +314,14 @@
         "analytics": "Analytics",
         "languages": "Application Languages",
         "cmsRoles": "Document access rules enforced",
-        "msOfficeContentTypes": "Legacy Microsoft Office file types"
+        "msOfficeContentTypes": "Legacy Microsoft Office file types",
+        "appBaseUrl": "Application base URL",
+        "pagesSites": "Page sites",
+        "country": "Application country",
+        "documentsShare": "Document sharing",
+        "documentsShareMaxDays": "Longest document share (days)",
+        "mailSender": "Mail sender",
+        "mailReplyTo": "Mail reply-to address"
       },
       "backToList": "Back to the settings list",
       "loadFailed": "Could not load this setting.",
