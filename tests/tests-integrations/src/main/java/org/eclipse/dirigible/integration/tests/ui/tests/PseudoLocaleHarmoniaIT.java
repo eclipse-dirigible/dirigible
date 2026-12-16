@@ -130,8 +130,8 @@ class PseudoLocaleHarmoniaIT extends UserInterfaceIntegrationTest {
             entry(Pattern.compile("monitoring/index\\.html#/system\\s.*\\{(engine|item\\.name|group\\.title)}$"),
                     "the server's engines and metrics, English by decision (translations tracker, point 14)"), //
             entry(Pattern.compile(
-                    "monitoring/index\\.html#/system\\s.*\\{(orDash\\(version\\.|state\\.metrics\\.runtime\\.|branding\\.name)"),
-                    "the build and runtime the server reports"), //
+                    "monitoring/index\\.html#/system\\s.*\\{((orDash\\()?version\\.|state\\.metrics\\.runtime\\.|branding\\.name)"),
+                    "the build (its commit included, where the build has one) and the runtime the server reports"), //
             entry(Pattern.compile("monitoring/index\\.html#/logs\\s.*\\{(level|record\\.level|record\\.message)}$"),
                     "a log level's name and the log records - the log as written"), //
             entry(Pattern.compile(
