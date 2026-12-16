@@ -18,7 +18,9 @@ import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.S3ClientBuilder;
 import software.amazon.awssdk.services.s3.model.*;
 import software.amazon.awssdk.transfer.s3.S3TransferManager;
 import software.amazon.awssdk.transfer.s3.model.DirectoryUpload;
@@ -44,6 +46,13 @@ public class S3Facade {
     private static final String AWS_ACCESS_KEY_ID = Configuration.get("AWS_ACCESS_KEY_ID");
     /** The Constant AWS_SECRET_ACCESS_KEY. */
     private static final String AWS_SECRET_ACCESS_KEY = Configuration.get("AWS_SECRET_ACCESS_KEY");
+    /** The region, the catalogued AWS_DEFAULT_REGION (the SDK itself reads only AWS_REGION). */
+    private static final String AWS_DEFAULT_REGION = Configuration.get("AWS_DEFAULT_REGION");
+    /** The endpoint of an S3-compatible store; unset for AWS itself. */
+    private static final String DIRIGIBLE_S3_ENDPOINT = Configuration.get("DIRIGIBLE_S3_ENDPOINT");
+    /** Whether buckets are addressed in the path, as most S3-compatible stores need. */
+    private static final boolean DIRIGIBLE_S3_PATH_STYLE_ACCESS = Configuration.get("DIRIGIBLE_S3_PATH_STYLE_ACCESS", "false")
+                                                                               .equalsIgnoreCase("true");
     /** The Constant DIRIGIBLE_S3_PROVIDER. */
     private static final String DIRIGIBLE_S3_PROVIDER = Configuration.get("DIRIGIBLE_S3_PROVIDER", "aws");
     /** The Constant LOCALSTACK_URI. */
@@ -205,22 +214,45 @@ public class S3Facade {
         if (DIRIGIBLE_S3_PROVIDER.equals("aws")) {
             if (AWS_ACCESS_KEY_ID == null || AWS_SECRET_ACCESS_KEY == null) {
                 logger.warn("AWS_ACCESS_KEY_ID or AWS_SECRET_ACCESS_KEY not set, so assuming runing on AWS");
-                s3 = S3Client.builder()
-                             .build();
-            } else {
-                AwsBasicCredentials credentials = AwsBasicCredentials.create(AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY);
-                s3 = S3Client.builder()
-                             .credentialsProvider(StaticCredentialsProvider.create(credentials))
-                             .build();
+            }
+            s3 = buildClient(DIRIGIBLE_S3_ENDPOINT, AWS_DEFAULT_REGION, DIRIGIBLE_S3_PATH_STYLE_ACCESS, AWS_ACCESS_KEY_ID,
+                    AWS_SECRET_ACCESS_KEY);
+            if (DIRIGIBLE_S3_ENDPOINT != null) {
+                createBucket(bucket);
             }
         } else if (DIRIGIBLE_S3_PROVIDER.equals("localstack")) {
-            s3 = S3Client.builder()
-                         .endpointOverride(URI.create(DEFAULT_LOCALSTACK_URI))
-                         .build();
+            String endpoint = DIRIGIBLE_S3_ENDPOINT != null ? DIRIGIBLE_S3_ENDPOINT : DEFAULT_LOCALSTACK_URI;
+            s3 = buildClient(endpoint, AWS_DEFAULT_REGION, DIRIGIBLE_S3_PATH_STYLE_ACCESS, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY);
             createBucket(bucket);
         } else {
             logger.warn("Unknown S3 provider via DIRIGIBLE_S3_PROVIDER: " + DIRIGIBLE_S3_PROVIDER);
         }
+    }
+
+    /**
+     * Builds an S3 client. A blank endpoint, region or credential pair leaves that part to the SDK's
+     * default chain.
+     *
+     * @param endpoint the endpoint override of an S3-compatible store, or null
+     * @param region the region, or null
+     * @param pathStyleAccess whether buckets are addressed in the request path
+     * @param accessKeyId the access key id, or null
+     * @param secretAccessKey the secret access key, or null
+     * @return the client
+     */
+    static S3Client buildClient(String endpoint, String region, boolean pathStyleAccess, String accessKeyId, String secretAccessKey) {
+        S3ClientBuilder builder = S3Client.builder()
+                                          .forcePathStyle(pathStyleAccess);
+        if (endpoint != null && !endpoint.isBlank()) {
+            builder.endpointOverride(URI.create(endpoint.trim()));
+        }
+        if (region != null && !region.isBlank()) {
+            builder.region(Region.of(region.trim()));
+        }
+        if (accessKeyId != null && secretAccessKey != null) {
+            builder.credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create(accessKeyId, secretAccessKey)));
+        }
+        return builder.build();
     }
 
     /**
