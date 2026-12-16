@@ -337,7 +337,7 @@ public class JavaDebugBridge {
         try {
             JsonNode root = mapper.readTree(json);
             if ("attach".equals(root.path("command")
-                                    .asText())) {
+                                    .asString())) {
                 attachPort = root.path("arguments")
                                  .path("port")
                                  .asInt(0);
@@ -359,9 +359,9 @@ public class JavaDebugBridge {
         try {
             JsonNode root = mapper.readTree(json);
             if (!"response".equals(root.path("type")
-                                       .asText())
+                                       .asString())
                     || !"attach".equals(root.path("command")
-                                            .asText())
+                                            .asString())
                     || root.path("success")
                            .asBoolean(true)) {
                 return json;
@@ -369,7 +369,7 @@ public class JavaDebugBridge {
             int port = attachPort;
             AttachFailure failure = AttachFailure.classify(port);
             logger.warn("[java-debug] Attach to port {} failed ({}): {}", port, failure, root.path("message")
-                                                                                             .asText());
+                                                                                             .asString());
             ObjectNode detail = ((ObjectNode) root).putObject("dirigibleFailure");
             detail.put("code", failure.name());
             detail.put("port", port);
