@@ -70,9 +70,13 @@
           <div x-h-card data-consent>
             <div x-h-card-header>
               <div x-h-card-title data-consent-question
-                   x-text="T('application-core:shell.assistantConsent.question', 'Allow {{client}} to use {{application}} on your behalf?', { client: asked.client.name, application: asked.application })"></div>
+                   x-text="asked.application
+                       ? T('application-core:shell.assistantConsent.question', 'Allow {{client}} to use {{application}} on your behalf?', { client: asked.client.name, application: asked.application })
+                       : T('application-core:shell.assistantConsent.questionEvery', 'Allow {{client}} to use every application here on your behalf?', { client: asked.client.name })"></div>
               <div x-h-card-description
-                   x-text="T('application-core:shell.assistantConsent.intro', 'It will work in this application as you, with the roles you hold in it. The roles for administering and developing the platform are never passed on.')"></div>
+                   x-text="asked.application
+                       ? T('application-core:shell.assistantConsent.intro', 'It will work in this application as you, with the roles you hold in it. The roles for administering and developing the platform are never passed on.')
+                       : T('application-core:shell.assistantConsent.introEvery', 'It will work in each application as you, with the roles you hold in it. The roles for administering and developing the platform are never passed on.')"></div>
             </div>
             <div x-h-card-content class="vbox gap-4">
               <div class="vbox gap-2 text-sm">

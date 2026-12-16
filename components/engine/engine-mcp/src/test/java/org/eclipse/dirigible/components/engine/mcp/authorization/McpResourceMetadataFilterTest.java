@@ -60,6 +60,17 @@ class McpResourceMetadataFilterTest {
     }
 
     @Test
+    void theEndpointOfEveryApplicationTogetherIsAResourceOfItsOwn() throws Exception {
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        filter.doFilter(get(METADATA + "/services/mcp"), response, new MockFilterChain());
+
+        assertEquals(200, response.getStatus());
+        assertTrue(response.getContentAsString()
+                           .startsWith("{\"resource\":\"https://acme.example.com/services/mcp\","));
+    }
+
+    @Test
     void anAddressBelowAnEndpointIsNoResource() throws Exception {
         MockHttpServletResponse response = new MockHttpServletResponse();
         MockFilterChain chain = new MockFilterChain();

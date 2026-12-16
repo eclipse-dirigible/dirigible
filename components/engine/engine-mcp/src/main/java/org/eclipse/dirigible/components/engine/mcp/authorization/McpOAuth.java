@@ -20,7 +20,10 @@ import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
  */
 final class McpOAuth {
 
-    /** Under this path every address is the MCP endpoint of one application: a protected resource. */
+    /**
+     * The MCP endpoint of every application of a tenant together; one segment below it, the endpoint of
+     * one application. Each is a protected resource of its own.
+     */
     static final String RESOURCE_PATH = "/" + BaseEndpoint.PREFIX_ENDPOINT_SECURED + "mcp";
 
     /**

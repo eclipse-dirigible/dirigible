@@ -114,6 +114,8 @@ class McpTokenFilterTest {
     @Test
     void aTokenIsRefusedAtAnotherApplicationsEndpoint() throws Exception {
         assertRefused(request("/services/mcp/payroll", "Bearer " + TOKEN));
+        // nor the endpoint of every application together, which is a resource of its own
+        assertRefused(request("/services/mcp", "Bearer " + TOKEN));
     }
 
     @Test

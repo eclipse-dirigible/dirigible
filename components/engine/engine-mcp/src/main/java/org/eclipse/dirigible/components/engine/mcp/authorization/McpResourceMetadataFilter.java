@@ -42,12 +42,11 @@ final class McpResourceMetadataFilter extends OncePerRequestFilter {
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
-    private static final String PREFIX = McpOAuth.PROTECTED_RESOURCE_METADATA + McpOAuth.RESOURCE_PATH + "/";
+    private static final String ROOT = McpOAuth.PROTECTED_RESOURCE_METADATA + McpOAuth.RESOURCE_PATH;
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !HttpMethod.GET.matches(request.getMethod()) || !McpUrls.pathOf(request)
-                                                                       .startsWith(PREFIX);
+        return !HttpMethod.GET.matches(request.getMethod()) || !McpChallenge.isAtOrUnder(McpUrls.pathOf(request), ROOT);
     }
 
     @Override
@@ -61,8 +60,7 @@ final class McpResourceMetadataFilter extends OncePerRequestFilter {
         String endpoint = McpUrls.pathOf(request)
                                  .substring(McpOAuth.PROTECTED_RESOURCE_METADATA.length());
         Optional<String> resource = McpUrls.canonicalResource(base + endpoint)
-                                           .filter(canonical -> McpUrls.applicationOf(base, canonical)
-                                                                       .isPresent());
+                                           .filter(canonical -> McpUrls.isResource(base, canonical));
         if (resource.isEmpty()) {
             response.setStatus(HttpServletResponse.SC_NOT_FOUND);
             return;

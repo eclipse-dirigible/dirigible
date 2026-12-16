@@ -847,6 +847,8 @@
       "signedInAs": "Signed in as {{user}}",
       "question": "Allow {{client}} to use {{application}} on your behalf?",
       "intro": "It will work in this application as you, with the roles you hold in it. The roles for administering and developing the platform are never passed on.",
+      "questionEvery": "Allow {{client}} to use every application here on your behalf?",
+      "introEvery": "It will work in each application as you, with the roles you hold in it. The roles for administering and developing the platform are never passed on.",
       "identifiedBy": "The assistant identifies itself from {{host}}.",
       "returnsTo": "After you decide, you are sent back to {{host}}.",
       "tenant": "Tenant: {{tenant}}",

@@ -372,7 +372,20 @@ class McpConnections {
     private void end(McpConnection connection, String by, Instant now) {
         connection.end(by, now);
         tokens.deleteOf(connection);
-        LOGGER.info("The connection [{}] of an assistant has ended: {}.", connection.getId(), by);
+        LOGGER.info("The connection [{}] of an assistant has ended: {}.", connection.getId(), loggedAs(by));
+    }
+
+    /**
+     * What a log line says ended a connection. The row keeps the name of a person who ended their own;
+     * the log does not repeat it, a name being whatever its owner typed at the identity provider.
+     */
+    private static String loggedAs(String by) {
+        return switch (by) {
+            case ENDED_BY_REPLAY -> ENDED_BY_REPLAY;
+            case ENDED_BY_SIGN_IN_EXPIRY -> ENDED_BY_SIGN_IN_EXPIRY;
+            case ENDED_BY_ASSISTANT -> ENDED_BY_ASSISTANT;
+            default -> "its person";
+        };
     }
 
     private Grant issue(McpConnection connection, Instant now) {
