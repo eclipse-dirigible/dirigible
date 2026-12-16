@@ -118,14 +118,13 @@
         if (local !== undefined) return interpolate(local, options);
         if (overrides[key] !== undefined) return interpolate(overrides[key], options);
         if (this.ready && window.i18next) {
-          const strict = Object.assign({ fallbackLng: false }, options);
-          if (i18next.exists(key, strict)) return i18next.t(key, options);
+          if (i18next.exists(key, options)) return i18next.t(key, options);
           // A generated page's chrome key the module's own catalog lacks (#7610, #8782) resolves
           // against the platform's shared chrome catalog.
           const shared = generatedKey(key);
-          if (shared && i18next.exists(shared, strict)) return i18next.t(shared, options);
+          if (shared && i18next.exists(shared, options)) return i18next.t(shared, options);
           if (fallbackLanguage) {
-            const inDefault = Object.assign({}, options, { lng: fallbackLanguage, fallbackLng: false });
+            const inDefault = Object.assign({}, options, { lng: fallbackLanguage });
             if (i18next.exists(key, inDefault)) return i18next.t(key, inDefault);
             if (shared && i18next.exists(shared, inDefault)) return i18next.t(shared, inDefault);
           }
@@ -173,6 +172,19 @@
     });
     if (!response.ok) throw new Error('locales service returned ' + response.status);
     return response.json();
+  };
+
+  // The installation's default language's catalogs, requested apart from the active language's
+  // (#9373): a fault in them - a broken catalog, an error of the service - costs only the fallback,
+  // never the active language's own text. Null when there is no such language or it cannot be read.
+  const fetchFallbackCatalogs = async (requested, language) => {
+    if (!language) return null;
+    try {
+      return await fetchCatalogs(requested, [language]);
+    } catch (e) {
+      console.error('i18n: catalogs of the default language unavailable, untranslated keys read the built-in labels', e);
+      return null;
+    }
   };
 
   // Resolved after init: false when the default language rendered from the baked literals (no
@@ -240,25 +252,30 @@
         return false;
       }
       // Only the active language's catalogs, and the installation's default language's when a missing
-      // key reads it (#9373): the service picks each requested language's locale by the platform's one
-      // rule (bg -> bg-BG, de-AT -> de-DE) and keys the translations by that locale's id, in the order
-      // asked (#8159, #8784) - the active language's first, the default language's second. Those are
-      // the languages i18next renders, never a second match of its own (#9373, #9377).
-      const installation = installationLanguageFor(code);
-      const languages = installation ? [code, installation] : [code];
-      const [data] = await Promise.all([fetchCatalogs(namespaces, languages), loadScript(I18NEXT_WEBJAR)]);
-      const chosen = Object.keys(data.translations || {});
-      const language = chosen[0] || DEFAULT_LOCALE;
-      fallbackLanguage = installation ? chosen[1] || null : null;
+      // key reads it (#9373), each in its own request: the service picks a requested language's locale
+      // by the platform's one rule (bg -> bg-BG, de-AT -> de-DE) and keys the translations by that
+      // locale's id (#8159, #8784). Those are the languages i18next renders, never a second match of
+      // its own (#9373, #9377).
+      const [data, fallbackData] = await Promise.all([
+        fetchCatalogs(namespaces, [code]),
+        fetchFallbackCatalogs(namespaces, installationLanguageFor(code)),
+        loadScript(I18NEXT_WEBJAR),
+      ]);
+      const language = Object.keys(data.translations || {})[0] || DEFAULT_LOCALE;
+      const fallbackTranslations = (fallbackData && fallbackData.translations) || {};
+      fallbackLanguage = Object.keys(fallbackTranslations)[0] || null;
       await i18next.init({
         lng: language,
-        fallbackLng: DEFAULT_LOCALE,
+        // No fallback of i18next's own: t() walks the chain itself - the active language, then the
+        // installation's default language, then the baked English literal - and no English catalog
+        // is ever loaded.
+        fallbackLng: false,
         defaultNS: 'common',
         // escapeValue:false - every binding renders through Alpine x-text (textContent, already
         // XSS-safe), so i18next's default HTML-escaping is redundant and corrupts interpolated
         // values (e.g. a date's "/" became "&#x2F;").
         interpolation: { skipOnVariables: false, escapeValue: false },
-        resources: data.translations || {},
+        resources: Object.assign({}, fallbackTranslations, data.translations),
       });
       // `{{name, lowercase}}`: a name that sits INSIDE a sentence. The labels interpolated into a
       // phrase ("Search {{name}}...") are title-cased display names, and whether one keeps its capital
@@ -322,13 +339,18 @@
         Alpine.store('i18n').version++;
         return;
       }
-      const data = await fetchCatalogs(missing, fallbackLanguage ? [i18next.language, fallbackLanguage] : [i18next.language]);
-      const translations = data.translations || {};
-      for (const lng of Object.keys(translations)) {
-        for (const ns of Object.keys(translations[lng])) {
-          i18next.addResourceBundle(lng, ns, translations[lng][ns], true, true);
+      const [data, fallbackData] = await Promise.all([
+        fetchCatalogs(missing, [i18next.language]),
+        fetchFallbackCatalogs(missing, fallbackLanguage),
+      ]);
+      [fallbackData, data].filter(Boolean).forEach((loaded) => {
+        const translations = loaded.translations || {};
+        for (const lng of Object.keys(translations)) {
+          for (const ns of Object.keys(translations[lng])) {
+            i18next.addResourceBundle(lng, ns, translations[lng][ns], true, true);
+          }
         }
-      }
+      });
       const store = window.Alpine && Alpine.store('i18n');
       if (store) store.version++;
     } catch (e) {
