@@ -14,6 +14,9 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.function.Predicate;
@@ -123,16 +126,68 @@ public class DocumentZipService {
     }
 
     /**
-     * Unpacks an archive into a folder, creating intermediate folders as needed.
+     * Unpacks an archive into a folder, creating intermediate folders as needed. Like a single-file
+     * upload, it does not replace an existing document unless asked to: the archive is read once to
+     * find every name it would replace, and one such name refuses the whole unpack before anything is
+     * written.
      *
      * @param folderPath the target folder
      * @param archive the archive
+     * @param overwrite whether documents of the same name are replaced
      * @param request the current request
      * @throws IOException when the CMS cannot be written or the archive is unreadable
      */
-    public void unpack(String folderPath, InputStream archive, HttpServletRequest request) throws IOException {
+    public void unpack(String folderPath, InputStream archive, boolean overwrite, HttpServletRequest request) throws IOException {
         CmisFolder target = documentsService.folderOrRoot(folderPath);
-        try (ZipInputStream zip = new ZipInputStream(archive)) {
+        Path buffered = Files.createTempFile("documents-unzip", ".zip");
+        try {
+            Files.copy(archive, buffered, StandardCopyOption.REPLACE_EXISTING);
+            if (!overwrite) {
+                refuseExisting(target, buffered);
+            }
+            write(target, buffered, request);
+        } catch (ZipException | EOFException e) {
+            // A corrupt or truncated archive - what the person uploaded, not a failure of the CMS
+            throw Refusal.badRequest("application-core:refusals.cms.archiveInvalid", "The file is not a valid zip archive.")
+                         .causedBy(e);
+        } finally {
+            Files.deleteIfExists(buffered);
+        }
+    }
+
+    /** Refuses the archive when it holds a document whose name is already taken where it would land. */
+    private void refuseExisting(CmisFolder target, Path archive) throws IOException {
+        try (ZipInputStream zip = new ZipInputStream(Files.newInputStream(archive))) {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                String name = safeEntryName(entry.getName());
+                if (name.isBlank() || entry.isDirectory() || !documentExists(target, name)) {
+                    continue;
+                }
+                throw Refusal.conflict("application-core:refusals.cms.documentExists",
+                        "A document named {name} already exists in this folder.", "name", name);
+            }
+        }
+    }
+
+    /**
+     * Whether a document already exists at the relative path under the folder; no folder is created to
+     * find out.
+     */
+    private boolean documentExists(CmisFolder root, String relativePath) throws IOException {
+        CmisFolder current = root;
+        String[] segments = relativePath.split("/");
+        for (int i = 0; i < segments.length - 1; i++) {
+            current = cmsService.getChildFolderByName(current, segments[i]);
+            if (current == null) {
+                return false;
+            }
+        }
+        return cmsService.getChildDocumentByName(current, segments[segments.length - 1]) != null;
+    }
+
+    private void write(CmisFolder target, Path archive, HttpServletRequest request) throws IOException {
+        try (ZipInputStream zip = new ZipInputStream(Files.newInputStream(archive))) {
             ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {
                 String name = safeEntryName(entry.getName());
@@ -149,10 +204,6 @@ public class DocumentZipService {
                 byte[] content = IOUtils.toByteArray(zip);
                 documentsService.upload(parent.getPath(), fileName, null, content.length, new ByteArrayInputStream(content), true, request);
             }
-        } catch (ZipException | EOFException e) {
-            // A corrupt or truncated archive - what the person uploaded, not a failure of the CMS
-            throw Refusal.badRequest("application-core:refusals.cms.archiveInvalid", "The file is not a valid zip archive.")
-                         .causedBy(e);
         }
     }
 
