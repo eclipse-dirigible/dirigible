@@ -299,8 +299,14 @@ documents.controller('DocumentsController', ($scope, $http, $timeout, $element, 
             }, (response) => setAccessError(response, LocaleService.t('documents:errMsg.accessLoad', 'Could not load the access rules.')));
     }
 
+    // The text to show for a failed call: the refusal body's readable message, else the older
+    // err.message shape, else the caller's generic line (which names the item the action was on).
+    function reasonOf(body, fallback) {
+        return body?.message ?? body?.err?.message ?? fallback;
+    }
+
     function setAccessError(response, fallback) {
-        $scope.access.error = (response && response.data && response.data.message) || fallback;
+        $scope.access.error = reasonOf(response?.data, fallback);
     }
 
     $scope.showNewFolderDialog = (value = '', errorMsg, excluded = []) => {
@@ -336,7 +342,7 @@ documents.controller('DocumentsController', ($scope, $http, $timeout, $element, 
                         $scope.$evalAsync(() => {
                             $scope.loading = false;
                         });
-                        const message = data.data['err'] && data.data.err.message ? data.data.err.message : LocaleService.t('documents:errMsg.createFolder', 'Could not create folder. Check console for errors.');
+                        const message = reasonOf(data.data, LocaleService.t('documents:errMsg.createFolder', { name: form['name'] }));
                         $scope.showNewFolderDialog(form['name'], message, [form['name']]);
                     });
             }
@@ -389,7 +395,7 @@ documents.controller('DocumentsController', ($scope, $http, $timeout, $element, 
                     });
                     dialogHub.showAlert({
                         title: LocaleService.t('documents:errMsg.renameTitle', 'Rename failed'),
-                        message: data.data['err'] && data.data.err.message ? data.data.err.message : LocaleService.t('documents:errMsg.rename', { name: form['name'] }),
+                        message: reasonOf(data.data, LocaleService.t('documents:errMsg.rename', { name: itemToRename.name })),
                         type: AlertTypes.Error,
                         preformatted: false,
                     });
@@ -487,7 +493,7 @@ documents.controller('DocumentsController', ($scope, $http, $timeout, $element, 
                 });
                 dialogHub.showAlert({
                     title: LocaleService.t('documents:errMsg.deleteTitle', 'Failed to delete items'),
-                    message: error.data?.message ?? error.data?.err?.message ?? LocaleService.t('documents:errMsg.delete', 'Could not delete file(s). Check console for errors.'),
+                    message: reasonOf(error.data, itemsToDelete.length === 1 ? LocaleService.t('documents:errMsg.delete', { name: itemsToDelete[0].name }) : LocaleService.t('documents:errMsg.deleteMany', { count: itemsToDelete.length })),
                     type: AlertTypes.Error,
                     preformatted: false,
                 });
@@ -568,7 +574,7 @@ documents.controller('DocumentsController', ($scope, $http, $timeout, $element, 
                 }
             }, (error) => {
                 console.error(error);
-                notificationHub.show({ type: 'negative', title: LocaleService.t('documents:errMsg.refreshTitle', 'Refresh failed'), description: LocaleService.t('documents:errMsg.refresh', 'Could not refresh folder. Check console for errors.') });
+                notificationHub.show({ type: 'negative', title: LocaleService.t('documents:errMsg.refreshTitle', 'Refresh failed'), description: reasonOf(error.data, LocaleService.t('documents:errMsg.refresh', { name: $scope.folder.path })) });
                 $scope.$evalAsync(() => {
                     $scope.loading = false;
                 });
@@ -625,7 +631,7 @@ documents.controller('DocumentsController', ($scope, $http, $timeout, $element, 
             }, data => {
                 dialogHub.showAlert({
                     title: LocaleService.t('documents:errMsg.openFolderTitle', 'Failed to open folder'),
-                    message: data.data['err'] && data.data.err.message ? data.data.err.message : LocaleService.t('documents:errMsg.openFolder', 'Could not open folder. Check console for errors.'),
+                    message: reasonOf(data.data, LocaleService.t('documents:errMsg.openFolder', { name: path })),
                     type: AlertTypes.Error,
                     preformatted: false,
                 });
@@ -667,11 +673,11 @@ documents.controller('DocumentsController', ($scope, $http, $timeout, $element, 
             item.url = item.url + '&overwrite=true';
         }
     };
-    $scope.uploader.onErrorItem = (_fileItem, response, _status, _headers) => {
+    $scope.uploader.onErrorItem = (fileItem, response, _status, _headers) => {
         $scope.$evalAsync(() => {
             $scope.loading = false;
         });
-        notificationHub.show({ type: 'negative', title: LocaleService.t('documents:errMsg.uploadTitle', 'Failed to upload item'), description: response.err.message ?? LocaleService.t('documents:errMsg.uploadTitle', 'Could not upload item. Check console for errors.') });
+        notificationHub.show({ type: 'negative', title: LocaleService.t('documents:errMsg.uploadTitle', 'Failed to upload item'), description: reasonOf(response, LocaleService.t('documents:errMsg.upload', { name: fileItem.file.name })) });
     };
     $scope.uploader.onCompleteAll = () => {
         refreshFolder();
