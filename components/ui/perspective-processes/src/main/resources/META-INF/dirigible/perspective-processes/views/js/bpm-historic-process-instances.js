@@ -18,6 +18,7 @@ historicProcessInstances.controller('BpmHistoricProcessInstancesView', ($scope, 
     $scope.selectedProcessDefinitionKey = null;
     $scope.selectedId;
     let refreshIntervalId;
+    let selectedDefinitionId;
 
     $scope.fetchData = () => {
         $http.get('/services/bpm/bpm-processes/historic-instances', { params: { 'businessKey': $scope.searchField.text, 'definitionKey': $scope.selectedProcessDefinitionKey, 'limit': 100 } })
@@ -48,7 +49,8 @@ historicProcessInstances.controller('BpmHistoricProcessInstancesView', ($scope, 
             $scope.selectedId = null;
         } else {
             $scope.selectedId = instance.id;
-            Dialogs.postMessage({ topic: 'bpm.historic.instance.selected', data: { instance: instance.id, definition: instance.processDefinitionId } });
+            selectedDefinitionId = instance.processDefinitionId;
+            Dialogs.postMessage({ topic: 'bpm.historic.instance.selected', data: { instance: instance.id, definition: selectedDefinitionId } });
         }
     };
 
@@ -97,6 +99,15 @@ historicProcessInstances.controller('BpmHistoricProcessInstancesView', ($scope, 
             $scope.$evalAsync(() => {
                 $scope.selectedId = null;
             });
+        }
+    });
+
+    Dialogs.addMessageListener({
+        topic: 'bpm.instance.get-selection',
+        handler: () => {
+            if ($scope.selectedId) {
+                Dialogs.postMessage({ topic: 'bpm.instance.current-selection', data: { topic: 'bpm.historic.instance.selected', data: { instance: $scope.selectedId, definition: selectedDefinitionId } } });
+            }
         }
     });
 

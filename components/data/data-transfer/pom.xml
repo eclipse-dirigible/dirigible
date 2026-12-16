@@ -47,6 +47,46 @@
 			<artifactId>dirigible-database-sql-h2</artifactId>
     	</dependency>
     	
+
+    	<!-- The container test of the PostgreSQL source (DataTransferFromPostgreSqlContainerTest), tagged
+    	     "testcontainers": it runs under that profile, not on every build -->
+    	<dependency>
+	    	<groupId>org.eclipse.dirigible</groupId>
+			<artifactId>dirigible-database-sql-postgres</artifactId>
+			<scope>test</scope>
+    	</dependency>
+    	<dependency>
+	    	<groupId>org.eclipse.dirigible</groupId>
+			<artifactId>dirigible-database-sql-mysql</artifactId>
+			<scope>test</scope>
+    	</dependency>
+    	<dependency>
+	    	<groupId>org.eclipse.dirigible</groupId>
+			<artifactId>dirigible-database-sql-mariadb</artifactId>
+			<scope>test</scope>
+    	</dependency>
+    	<dependency>
+	    	<groupId>org.eclipse.dirigible</groupId>
+			<artifactId>dirigible-database-sql-mssql</artifactId>
+			<scope>test</scope>
+    	</dependency>
+    	<dependency>
+	    	<groupId>org.eclipse.dirigible</groupId>
+			<artifactId>dirigible-database-sql-hana</artifactId>
+			<scope>test</scope>
+    	</dependency>
+    	<dependency>
+	    	<groupId>org.eclipse.dirigible</groupId>
+			<artifactId>dirigible-database-sql-snowflake</artifactId>
+			<scope>test</scope>
+    	</dependency>
+    	<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>testcontainers</artifactId>
+			<version>${testcontainers.version}</version>
+			<scope>test</scope>
+		</dependency>
+    	
     </dependencies>
 
 	<properties>

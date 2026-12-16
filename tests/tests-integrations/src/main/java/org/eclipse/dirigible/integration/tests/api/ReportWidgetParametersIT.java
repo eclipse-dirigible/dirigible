@@ -87,6 +87,8 @@ class ReportWidgetParametersIT {
                                  .build();
         context.eval("js", """
                 var window = this; var App = {}; var stores = {}; var requested = [];
+                // A report's rows are read in the app's language (#9357); here that is the plain stub below.
+                App.services = { api: { fetch: (url, init) => fetch(url, init) } };
                 window.location = { hash: '' };
                 window.addEventListener = () => {};
                 var console = { warn: () => {}, error: () => {}, log: () => {} };

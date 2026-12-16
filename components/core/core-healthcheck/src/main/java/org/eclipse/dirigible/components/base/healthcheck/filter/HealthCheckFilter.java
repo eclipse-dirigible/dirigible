@@ -14,7 +14,6 @@ import java.util.List;
 
 import jakarta.servlet.Filter;
 import jakarta.servlet.FilterChain;
-import jakarta.servlet.FilterConfig;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
@@ -73,17 +72,6 @@ public class HealthCheckFilter implements Filter {
      * {@link #EXCLUDED_PREFIXES}.
      */
     private static final List<String> SITE_PREFIXES = List.of("/pages/", "/files/");
-
-    /**
-     * Inits the.
-     *
-     * @param filterConfig the filter config
-     * @throws ServletException the servlet exception
-     */
-    @Override
-    public void init(FilterConfig filterConfig) throws ServletException {
-        // Not used
-    }
 
     /**
      * Do filter.

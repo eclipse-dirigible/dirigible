@@ -199,12 +199,4 @@ public class SecurityFilter implements Filter {
                                                                          .escape(error));
     }
 
-    /**
-     * Destroy.
-     */
-    @Override
-    public void destroy() {
-        // Not Used
-    }
-
 }

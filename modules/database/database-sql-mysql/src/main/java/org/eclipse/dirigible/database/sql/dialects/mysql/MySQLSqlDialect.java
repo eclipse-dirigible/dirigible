@@ -9,6 +9,7 @@
  */
 package org.eclipse.dirigible.database.sql.dialects.mysql;
 
+import org.eclipse.dirigible.database.sql.DataType;
 import org.eclipse.dirigible.database.sql.ISqlKeywords;
 import org.eclipse.dirigible.database.sql.builders.AlterBranchingBuilder;
 import org.eclipse.dirigible.database.sql.builders.records.InsertBuilder;
@@ -199,5 +200,19 @@ public class MySQLSqlDialect extends
     @Override
     public String alterColumnType(String table, String column, String type) {
         return null;
+    }
+
+    /**
+     * There is no CLOB here: LONGTEXT is the unbounded character type.
+     *
+     * @param dataType the data type
+     * @return the data type name
+     */
+    @Override
+    public String getDataTypeName(DataType dataType) {
+        return switch (dataType) {
+            case CLOB, CHARACTER_LARGE_OBJECT -> "LONGTEXT";
+            default -> super.getDataTypeName(dataType);
+        };
     }
 }

@@ -12,6 +12,7 @@ package org.eclipse.dirigible.integration.tests.api;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.both;
 import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.lessThan;
@@ -188,7 +189,10 @@ class SearchRangeOperatorsIT extends IntegrationTest {
         // A free slot is booked; the same slot for the same Employee is taken, in the reader's language.
         int booked = id(post(APPOINTMENTS, appointment(MONDAY, 10, 0, 2), null, 200));
         post(APPOINTMENTS, appointment(MONDAY, 10, 0, 2), null, 409).body("message", equalTo(BOOKED));
-        post(APPOINTMENTS, appointment(MONDAY, 10, 0, 2), "bg", 409).body("message", equalTo(BOOKED_BG));
+        post(APPOINTMENTS, appointment(MONDAY, 10, 0, 2), "bg", 409).body("message", equalTo(BOOKED_BG))
+                                                                    // the key and the start property, as every other refusal (#9359)
+                                                                    .body("messageKey", endsWith(".checks.Appointment_slots_booked"))
+                                                                    .body("field", equalTo("At"));
         // ...and free for another Employee.
         int other = id(post(APPOINTMENTS, appointment(MONDAY, 10, 0, 1), null, 200));
 

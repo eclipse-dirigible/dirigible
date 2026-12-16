@@ -2190,8 +2190,9 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
                     .eq("${slotResourceProperty}", entity.${slotResourceProperty})#end
                     .ne("${pkPropertyName}", entity.${pkPropertyName});
             if (count(taken) > 0) {
-                throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
-                        org.eclipse.dirigible.sdk.db.CheckMessages.message(${slotMessageArgs.booked}));
+                // A 409 with the key and the start property, as every other refusal of the repository (#9359).
+                throw new org.eclipse.dirigible.sdk.db.ConflictException(
+                        org.eclipse.dirigible.sdk.db.CheckMessages.fieldRefusal("${slotStartProperty}", ${slotMessageArgs.booked}));
             }
         }
     }
@@ -3839,14 +3840,15 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 
     /**
      * Refuses a change of a relied-on property while a ${name} row references the record - with the
-     * agree check's own message, as the junction's own write would be refused.
+     * agree check's own catalog entry, as the junction's own write would be refused, in the request's
+     * language and naming the property (dirigible #9359).
      */
     @Override
-    public String refusal(String targetEntity, Object targetId, String property) {
+    public org.eclipse.dirigible.sdk.db.ValidationException refuse(String targetEntity, Object targetId, String property) {
 #foreach($rule in $targetAgreementRules)
         if ("${rule.targetEntityClass}".equals(targetEntity) && "${rule.property}".equals(property)
                 && count(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().eq("${rule.fkProperty}", targetId)) > 0) {
-            return "${rule.messageJavaLiteral}";
+            return org.eclipse.dirigible.sdk.db.CheckMessages.fieldRefusal("${rule.property}", ${rule.messageArgsJava});
         }
 #end
         return null;

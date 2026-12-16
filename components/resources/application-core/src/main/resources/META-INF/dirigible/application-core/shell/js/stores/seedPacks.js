@@ -76,7 +76,7 @@ document.addEventListener('alpine:init', () => {
     /** Reads the packs - at start, when the section is opened, after every change, and while an import runs. */
     async load() {
       try {
-        const response = await fetch(PACKS_URL, { headers: HEADERS, credentials: 'same-origin' });
+        const response = await App.services.api.fetch(PACKS_URL, { headers: HEADERS, credentials: 'same-origin' });
         if (!response.ok) {
           if (this.allowed) this.error = this.messageFor(response.status);
           else this.allowed = false;
@@ -111,7 +111,7 @@ document.addEventListener('alpine:init', () => {
       this.busy = true;
       this.error = '';
       try {
-        const response = await fetch(PACKS_URL + '/' + encodeURIComponent(item.pack) + '/import',
+        const response = await App.services.api.fetch(PACKS_URL + '/' + encodeURIComponent(item.pack) + '/import',
           { method: 'POST', headers: HEADERS, credentials: 'same-origin' });
         if (!response.ok) {
           this.error = this.messageFor(response.status, await response.json().catch(() => null));

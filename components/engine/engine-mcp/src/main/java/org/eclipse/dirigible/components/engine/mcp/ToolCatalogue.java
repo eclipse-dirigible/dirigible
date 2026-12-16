@@ -14,7 +14,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.TreeSet;
 import org.eclipse.dirigible.engine.java.controller.ControllerEntry;
 import org.eclipse.dirigible.engine.java.controller.ControllerRouter;
 import org.eclipse.dirigible.engine.java.controller.Route;
@@ -44,13 +43,7 @@ class ToolCatalogue {
      * @return the tools; empty for a project that offers none, or that does not exist
      */
     List<ToolDefinition> of(String project) {
-        List<ToolDefinition> tools = new ArrayList<>();
-        for (List<ToolDefinition> sameName : byName(project).values()) {
-            if (sameName.size() == 1) {
-                tools.add(sameName.getFirst());
-            }
-        }
-        return tools;
+        return unique(declared().getOrDefault(project, Map.of()));
     }
 
     /**
@@ -60,22 +53,69 @@ class ToolCatalogue {
      * @return the names, sorted
      */
     Set<String> duplicateNames(String project) {
-        Set<String> names = new TreeSet<>();
-        byName(project).forEach((name, sameName) -> {
-            if (sameName.size() > 1) {
-                names.add(name);
-            }
-        });
-        return names;
+        return duplicates(declared().getOrDefault(project, Map.of())).keySet();
     }
 
-    private Map<String, List<ToolDefinition>> byName(String project) {
-        Map<String, List<ToolDefinition>> byName = new TreeMap<>();
-        for (ControllerEntry entry : router.snapshot()) {
-            if (!entry.project()
-                      .equals(project)) {
-                continue;
+    /**
+     * The tools of the group: every tool every project offers, each under its name in the group
+     * ({@link ToolDeclarations#groupNameOf}), in the order of those names. A name in the group that two
+     * tools would carry is offered by neither, by the rule {@link #of} keeps in a project.
+     *
+     * @return the tools; empty when no project offers one
+     */
+    List<ToolDefinition> ofGroup() {
+        return unique(inGroup());
+    }
+
+    /**
+     * The names in the group that more than one tool would carry, each with those tools under their
+     * names in their projects.
+     *
+     * @return the tools by name in the group, sorted by name
+     */
+    Map<String, List<ToolDefinition>> duplicateGroupNames() {
+        return duplicates(inGroup());
+    }
+
+    private Map<String, List<ToolDefinition>> inGroup() {
+        Map<String, List<ToolDefinition>> byGroupName = new TreeMap<>();
+        declared().forEach((project, byName) -> {
+            for (ToolDefinition tool : unique(byName)) {
+                byGroupName.computeIfAbsent(ToolDeclarations.groupNameOf(project, tool.name()), key -> new ArrayList<>())
+                           .add(tool);
             }
+        });
+        Map<String, List<ToolDefinition>> renamed = new TreeMap<>();
+        byGroupName.forEach((groupName, tools) -> renamed.put(groupName, tools.stream()
+                                                                              .map(tool -> tool.named(groupName))
+                                                                              .toList()));
+        return renamed;
+    }
+
+    private static List<ToolDefinition> unique(Map<String, List<ToolDefinition>> byName) {
+        List<ToolDefinition> tools = new ArrayList<>();
+        for (List<ToolDefinition> sameName : byName.values()) {
+            if (sameName.size() == 1) {
+                tools.add(sameName.getFirst());
+            }
+        }
+        return tools;
+    }
+
+    private static Map<String, List<ToolDefinition>> duplicates(Map<String, List<ToolDefinition>> byName) {
+        Map<String, List<ToolDefinition>> duplicates = new TreeMap<>();
+        byName.forEach((name, sameName) -> {
+            if (sameName.size() > 1) {
+                duplicates.put(name, sameName);
+            }
+        });
+        return duplicates;
+    }
+
+    /** The offered declarations of every project, by project and by name, both sorted. */
+    private Map<String, Map<String, List<ToolDefinition>>> declared() {
+        Map<String, Map<String, List<ToolDefinition>>> byProject = new TreeMap<>();
+        for (ControllerEntry entry : router.snapshot()) {
             for (Route route : entry.routes()) {
                 Tool tool = route.method()
                                  .getAnnotation(Tool.class);
@@ -84,13 +124,14 @@ class ToolCatalogue {
                     continue;
                 }
                 String name = ToolDeclarations.nameOf(route.method());
-                byName.computeIfAbsent(name, key -> new ArrayList<>())
-                      .add(new ToolDefinition(name, tool.value()
-                                                        .trim(),
-                              entry, route));
+                byProject.computeIfAbsent(entry.project(), key -> new TreeMap<>())
+                         .computeIfAbsent(name, key -> new ArrayList<>())
+                         .add(new ToolDefinition(name, tool.value()
+                                                           .trim(),
+                                 entry, route));
             }
         }
-        return byName;
+        return byProject;
     }
 
 }

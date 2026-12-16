@@ -61,7 +61,8 @@ public final class ThreadLanguage {
      * keeps it - an HTTP request's binding also ends with the request (#9043). Prefer
      * {@link OriginatingUser#bind(String, String)}, whose scope restores what was bound before.
      *
-     * @param language the language; {@code null} or blank clears the binding
+     * @param language the language; {@code null} or blank clears the binding - nothing is bound, the
+     *        request's language applies - which also ends a {@link #bindNone()}
      */
     public static void set(String language) {
         if (language == null || language.isBlank()) {
@@ -81,7 +82,8 @@ public final class ThreadLanguage {
      * the language bound before it - not none: a render inside an event handler must leave the handler
      * bound to the event's language (#8776).
      *
-     * @param language the language; {@code null} or blank binds none for the scope
+     * @param language the language; {@code null} or blank binds nothing for the scope - the request's
+     *        language applies, unlike {@link #bindNone()}
      * @return the scope, whose {@code close} restores the previous language
      */
     public static Scope bind(String language) {
@@ -101,6 +103,17 @@ public final class ThreadLanguage {
         Scope scope = new Scope(CURRENT.get());
         CURRENT.set(NONE);
         return scope;
+    }
+
+    /**
+     * Leaves the language as it is for the scope of a try-with-resources block and, when the block
+     * ends, restores what was bound before it - a binding of no language included. For a scope that
+     * binds something else beside the language ({@link OriginatingUser#bind(String)}).
+     *
+     * @return the scope, whose {@code close} restores the language bound before it
+     */
+    static Scope keep() {
+        return new Scope(CURRENT.get());
     }
 
     /**

@@ -185,6 +185,15 @@ App.services.api = {
     return locale.value || null;
   },
 
+  // A raw fetch in the app's language (#9357), for a caller that reads the response itself - a
+  // store's own status handling, a file or a PDF - but whose answer still carries text a person
+  // reads: a refusal, a server-written label, overlaid data. The language flag goes out as
+  // Accept-Language, as from request(), unless the caller set one; nothing else of request() applies.
+  async fetch(url, init = {}) {
+    const language = await this.language();
+    return fetch(url, language ? { ...init, headers: { 'Accept-Language': language, ...init.headers } } : init);
+  },
+
   // The browser's IANA time zone ('Europe/Sofia'), or null where Intl cannot name it.
   timeZone() {
     try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (e) { return null; }

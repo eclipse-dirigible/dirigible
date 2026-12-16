@@ -48,9 +48,9 @@ import org.eclipse.dirigible.parsers.document.layout.Measurement;
  *
  * <p>
  * Deliberate v1 simplifications: {@code header}/{@code footer} render once in the flow (not as
- * repeated page regions), {@code repeatHeader} and {@code pageBreak} are ignored, a data-less
- * {@code table} is skipped entirely (FOP rejects an empty table body), and measurements map
- * 1&nbsp;px&nbsp;=&nbsp;1&nbsp;pt.
+ * repeated page regions), {@code repeatHeader} and {@code pageBreak} are ignored, a data-less or
+ * column-less {@code table} is skipped entirely (FOP rejects an empty table body, and a row without
+ * cells), and measurements map 1&nbsp;px&nbsp;=&nbsp;1&nbsp;pt.
  *
  * <p>
  * An {@code href} on a {@code text}, an {@code image}, a {@code qrcode} or a table {@code column}
@@ -302,8 +302,8 @@ public final class XslFoRenderer implements DocumentRenderer<String> {
                 rows.add(child);
             }
         }
-        if (rows.isEmpty()) {
-            return; // FOP rejects an empty fo:table-body
+        if (rows.isEmpty() || columns.isEmpty()) {
+            return; // FOP rejects an empty fo:table-body, and a fo:table-row without cells
         }
         List<Measurement> widths = new ArrayList<>();
         for (LayoutNode column : columns) {

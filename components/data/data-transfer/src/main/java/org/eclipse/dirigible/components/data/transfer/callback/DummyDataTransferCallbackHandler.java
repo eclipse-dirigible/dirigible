@@ -52,10 +52,24 @@ public class DummyDataTransferCallbackHandler implements DataTransferCallbackHan
     /**
      * Transfer finished.
      *
-     * @param count the count
+     * @param transferred the number of tables transferred
+     * @param failed the number of tables that failed
+     * @param skipped the number of tables skipped
      */
     @Override
-    public void transferFinished(int count) {}
+    public void transferFinished(int transferred, int failed, int skipped) {}
+
+    /**
+     * Transfer stopped.
+     *
+     * @param transferred the number of tables transferred
+     * @param failed the number of tables that failed
+     * @param skipped the number of tables skipped
+     * @param inProgressTable the table the stop interrupted, or null
+     * @param copiedRows the rows of that table copied before the stop
+     */
+    @Override
+    public void transferStopped(int transferred, int failed, int skipped, String inProgressTable, int copiedRows) {}
 
     /**
      * Transfer failed.

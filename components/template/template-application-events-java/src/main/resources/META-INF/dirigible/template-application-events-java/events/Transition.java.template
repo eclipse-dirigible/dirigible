@@ -72,10 +72,12 @@ import org.eclipse.dirigible.sdk.utils.Json;
 @Component("${javaGenFolderName}_${controllerClass}")
 public class ${controllerClass} {
 
-#if($notify == "true")
+#if($notify == "true" || $guardExpr != "")
     /** Application logger - nested under the platform's `app.` root, like every other app logger. */
     private static final Logger LOG = Logging.getLogger("gen.events.${javaGenFolderName}.${controllerClass}");
 
+#end
+#if($notify == "true")
     /** The delivery outcomes the response reports - the vocabulary the client branches on. */
     private static final String SENT = "sent";
     private static final String SKIPPED = "skipped";
@@ -162,8 +164,10 @@ public class ${controllerClass} {
                         gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository.statusLabel(currentStatus)));
             }
 #if($guardExpr != "")
+            // The reader is told the action and the record (#9359); the condition is the model's, so it is logged.
             if (!(${guardExpr})) {
-                return refused(org.eclipse.dirigible.sdk.db.RecordRefusals.conditionNotMet(REFUSAL_CATALOG, ${actionLabelJava}, "${guardText}"));
+                LOG.info("Transition ${name}: ${entity} [{}] does not meet its condition [{}]", req.id, "${guardText}");
+                return refused(org.eclipse.dirigible.sdk.db.RecordRefusals.guardNotMet(REFUSAL_CATALOG, ${actionLabelJava}, ${entityLabelJava}));
             }
 #end
 #if($promptFields.size() > 0)

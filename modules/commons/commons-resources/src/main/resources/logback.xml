@@ -110,6 +110,10 @@
          from a third-party dependency, not from Dirigible, so the WARN is noise we cannot act on. -->
     <logger name="org.hibernate.orm.deprecation" level="ERROR"/>
 
+    <!-- Lucene says at WARN on every start that the JVM runs without jdk.incubator.vector. The repository
+         search does no vector search, so the scalar fallback costs nothing and the notice is noise. -->
+    <logger name="org.apache.lucene.internal.vectorization" level="ERROR"/>
+
     <!-- Configuration for the 'open-telemetry' Spring profile -->
     <springProfile name="open-telemetry">
         <appender name="OpenTelemetry"

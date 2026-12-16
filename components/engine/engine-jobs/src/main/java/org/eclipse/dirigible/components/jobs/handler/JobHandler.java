@@ -12,6 +12,7 @@ package org.eclipse.dirigible.components.jobs.handler;
 import java.util.Map;
 
 import org.eclipse.dirigible.components.base.callable.CallableResultAndException;
+import org.eclipse.dirigible.components.base.context.ThreadLanguage;
 import org.eclipse.dirigible.components.base.tenant.Tenant;
 import org.eclipse.dirigible.components.base.tenant.TenantConfigurationScope;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
@@ -54,6 +55,19 @@ public class JobHandler implements Job {
      */
     @Override
     public void execute(JobExecutionContext context) throws JobExecutionException {
+        // A fire is not a request, so no filter ends the language its code binds to the pooled Quartz
+        // worker (User.setLanguage without clearLanguage, or a throw before its finally): the fire
+        // starts without one and leaves none, or the next job on the thread reads its multilingual
+        // rows and resolves its messages in that language (#9375).
+        ThreadLanguage.clear();
+        try {
+            fire(context);
+        } finally {
+            ThreadLanguage.clear();
+        }
+    }
+
+    private void fire(JobExecutionContext context) throws JobExecutionException {
         JobDataMap params = context.getJobDetail()
                                    .getJobDataMap();
         Tenant tenant = (Tenant) params.get(TENANT_PARAMETER);

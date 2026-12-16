@@ -118,7 +118,7 @@ function printActions(options) {
         // Method, Status, ...) would render in the UI locale while the template is in the print language.
         const payload = await App.services.api.get(options.feeder + encodeURIComponent(this.id), { baseUrl: '', language: lang });
         const picked = template && template !== this.printActiveTemplate ? template : '';
-        const response = await fetch(base + '?lang=' + encodeURIComponent(lang)
+        const response = await App.services.api.fetch(base + '?lang=' + encodeURIComponent(lang)
           + (picked ? '&template=' + encodeURIComponent(picked) : ''), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

@@ -875,7 +875,7 @@ public abstract class JavaRepository<T> {
      * inserted between this lookup and the write is not seen.
      *
      * @param entity the entity about to be written
-     * @throws ValidationException carrying the contribution's message when the update is refused
+     * @throws ValidationException carrying the contribution's refusal when the update is refused
      */
     private void requireTargetAgreement(T entity) {
         List<TargetAgreementRule> rules = agreementRules();
@@ -908,7 +908,7 @@ public abstract class JavaRepository<T> {
      *
      * @param id the primary key of the row about to be written
      * @param values the properties the write sets
-     * @throws ValidationException carrying the contribution's message when the write is refused
+     * @throws ValidationException carrying the contribution's refusal when the write is refused
      */
     private void requireTargetAgreement(Object id, Map<String, Object> values) {
         List<TargetAgreementRule> rules = agreementRules();
@@ -938,9 +938,9 @@ public abstract class JavaRepository<T> {
     }
 
     private static void refuseIfRelied(TargetAgreementRule rule, String target, Object id, String property) {
-        String refusal = rule.refusal(target, id, property);
+        ValidationException refusal = rule.refuse(target, id, property);
         if (refusal != null) {
-            throw new ValidationException(refusal);
+            throw refusal;
         }
     }
 

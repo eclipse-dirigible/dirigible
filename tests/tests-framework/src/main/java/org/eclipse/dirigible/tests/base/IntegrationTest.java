@@ -11,10 +11,12 @@ package org.eclipse.dirigible.tests.base;
 
 import org.awaitility.Awaitility;
 import org.eclipse.dirigible.commons.config.Configuration;
+import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.tests.framework.tenant.DirigibleTestTenant;
 import org.eclipse.dirigible.tests.framework.util.PortUtil;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -58,6 +60,18 @@ public abstract class IntegrationTest {
     @BeforeAll
     static void useRandomPortForSftp() {
         Configuration.set("DIRIGIBLE_SFTP_PORT", Integer.toString(PortUtil.getFreeRandomPort()));
+    }
+
+    /**
+     * Every test runs on an installation offering the languages the platform ships catalogs for. A
+     * request's {@code Accept-Language} is negotiated against the offered languages (#9376), so on the
+     * shipped default ({@code en}) a test asking for Bulgarian would read English. Set before each
+     * method, not once per class: a test that offers other languages sets them in its own
+     * {@code @BeforeEach} or method, which runs after this one, and removes them again afterwards.
+     */
+    @BeforeEach
+    void offerTheShippedLanguages() {
+        Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "en,bg");
     }
 
     @BeforeAll
