@@ -226,10 +226,7 @@ public class PrintIntentGenerator implements IntentTargetGenerator {
             // (name / label: / DocumentTitle); without one, a bare {{document.<Relation>}} would render
             // an empty value - so the scaffold omits the field instead of emitting a dead placeholder.
             // A cross-model target is labeled by the owner-model convention and always emitted.
-            boolean crossModel = relation.getModel() != null && !relation.getModel()
-                                                                         .isBlank();
-            if (crossModel || !IntentEntities.labelFieldOf(byName.get(relation.getTo()))
-                                             .isEmpty()) {
+            if (isLabeled(relation, byName)) {
                 relationFields.add(relation.getName());
             }
         }
@@ -257,24 +254,27 @@ public class PrintIntentGenerator implements IntentTargetGenerator {
             template.append("        </section>\n\n");
         }
 
-        // line items
-        template.append("        <table source=\"items\">\n");
-        List<FieldIntent> itemFields = itemColumns(items);
-        for (int i = 0; i < itemFields.size(); i++) {
-            FieldIntent field = itemFields.get(i);
-            String width = i == 0 ? "3*" : "*";
-            String align = isNumeric(field) ? " align=\"right\"" : "";
-            template.append("            <column width=\"")
-                    .append(width)
-                    .append("\"")
-                    .append(align)
-                    .append(" label=\"")
-                    .append(escape(IntentNaming.humanize(field.getName())))
-                    .append("\">{{")
-                    .append(IntentNaming.pascalCase(field.getName()))
-                    .append("}}</column>\n");
+        // line items - left out when the line has nothing to print: a table without columns renders
+        // rows without cells
+        List<ItemColumn> itemColumns = itemColumns(items, byName);
+        if (!itemColumns.isEmpty()) {
+            template.append("        <table source=\"items\">\n");
+            for (int i = 0; i < itemColumns.size(); i++) {
+                ItemColumn column = itemColumns.get(i);
+                String width = i == 0 ? "3*" : "*";
+                String align = column.numeric() ? " align=\"right\"" : "";
+                template.append("            <column width=\"")
+                        .append(width)
+                        .append("\"")
+                        .append(align)
+                        .append(" label=\"")
+                        .append(escape(IntentNaming.humanize(column.name())))
+                        .append("\">{{")
+                        .append(IntentNaming.pascalCase(column.name()))
+                        .append("}}</column>\n");
+            }
+            template.append("        </table>\n\n");
         }
-        template.append("        </table>\n\n");
 
         // totals: aggregate fields, the last one emphasized as the document total
         List<FieldIntent> aggregates = new ArrayList<>();
@@ -347,15 +347,39 @@ public class PrintIntentGenerator implements IntentTargetGenerator {
                 .append("}}</field>\n");
     }
 
-    /** The line-item columns: every field except the PK; the master FK relation never shows. */
-    private static List<FieldIntent> itemColumns(EntityIntent items) {
-        List<FieldIntent> columns = new ArrayList<>();
+    /** An items-table column: the line property it prints and whether it is right-aligned. */
+    private record ItemColumn(String name, boolean numeric) {
+    }
+
+    /**
+     * The line-item columns: every field except the PK, then every to-one relation printed by its
+     * target's label (as the header relations are); the composition back-reference to the document
+     * never shows.
+     */
+    private static List<ItemColumn> itemColumns(EntityIntent items, Map<String, EntityIntent> byName) {
+        List<ItemColumn> columns = new ArrayList<>();
         for (FieldIntent field : items.getFields()) {
             if (!field.isPrimaryKey()) {
-                columns.add(field);
+                columns.add(new ItemColumn(field.getName(), isNumeric(field)));
+            }
+        }
+        for (RelationIntent relation : items.getRelations()) {
+            if (isToOne(relation) && relation.getName() != null && isLabeled(relation, byName)) {
+                columns.add(new ItemColumn(relation.getName(), false));
             }
         }
         return columns;
+    }
+
+    /**
+     * Whether the feeder puts a label for the relation: a same-model target resolves a label property,
+     * a cross-model one is labeled by the owner-model convention.
+     */
+    private static boolean isLabeled(RelationIntent relation, Map<String, EntityIntent> byName) {
+        boolean crossModel = relation.getModel() != null && !relation.getModel()
+                                                                     .isBlank();
+        return crossModel || !IntentEntities.labelFieldOf(byName.get(relation.getTo()))
+                                            .isEmpty();
     }
 
     private static FieldIntent documentTitleField(EntityIntent master) {
