@@ -245,7 +245,12 @@ class DataTransferServiceTest {
     }
 
     private static long count(DataSource dataSource, String table) throws SQLException {
-        return Long.parseLong(string(dataSource, "SELECT COUNT(*) FROM " + table));
+        try (Connection connection = dataSource.getConnection();
+                Statement statement = connection.createStatement();
+                ResultSet rs = statement.executeQuery("SELECT COUNT(*) FROM " + table)) {
+            rs.next();
+            return rs.getLong(1);
+        }
     }
 
     private static String string(DataSource dataSource, String sql) throws SQLException {
