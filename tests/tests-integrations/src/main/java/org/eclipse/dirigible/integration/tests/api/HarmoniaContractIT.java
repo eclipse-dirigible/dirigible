@@ -67,14 +67,14 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 class HarmoniaContractIT extends IntegrationTest {
 
     /** Classpath patterns of the Harmonia pages; a page is one that carries at least one directive. */
-    private static final List<String> PAGE_PATTERNS =
-            List.of("classpath*:META-INF/dirigible/application/**/*.html", "classpath*:META-INF/dirigible/admin/**/*.html",
-                    "classpath*:META-INF/dirigible/personal/**/*.html", "classpath*:META-INF/dirigible/partner/**/*.html",
-                    "classpath*:META-INF/dirigible/monitoring/**/*.html", "classpath*:META-INF/dirigible/database/**/*.html",
-                    "classpath*:META-INF/dirigible/builder/**/*.html", "classpath*:META-INF/dirigible/home/**/*.html",
-                    "classpath*:META-INF/dirigible/application-core/shell/views/*.html", "classpath*:static/tenant-selection.html",
-                    // the server-rendered pages of the pages engine's fixture: Harmonia markup the server fills in
-                    "classpath*:PagesEngineIT/**/*.html");
+    private static final List<String> PAGE_PATTERNS = List.of("classpath*:META-INF/dirigible/application/**/*.html",
+            "classpath*:META-INF/dirigible/admin/**/*.html", "classpath*:META-INF/dirigible/personal/**/*.html",
+            "classpath*:META-INF/dirigible/partner/**/*.html", "classpath*:META-INF/dirigible/monitoring/**/*.html",
+            "classpath*:META-INF/dirigible/database/**/*.html", "classpath*:META-INF/dirigible/builder/**/*.html",
+            "classpath*:META-INF/dirigible/home/**/*.html", "classpath*:META-INF/dirigible/application-core/shell/views/*.html",
+            "classpath*:static/tenant-selection.html", "classpath*:static/mcp-consent.html",
+            // the server-rendered pages of the pages engine's fixture: Harmonia markup the server fills in
+            "classpath*:PagesEngineIT/**/*.html");
 
     /** The shared shell runtime's stylesheet, loaded by every shell and every generated application. */
     private static final String CORE_CSS = "META-INF/dirigible/application-core/shell/css/app.css";

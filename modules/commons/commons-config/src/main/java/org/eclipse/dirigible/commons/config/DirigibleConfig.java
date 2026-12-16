@@ -641,6 +641,36 @@ public enum DirigibleConfig {
     TENANT_WEBHOOKS_ALLOW_LOOPBACK_FOR_TESTS("DIRIGIBLE_TENANT_WEBHOOKS_ALLOW_LOOPBACK_FOR_TESTS", Boolean.FALSE.toString()),
 
     /**
+     * Whether an AI assistant may connect to an application's MCP endpoint by signing its user in: the
+     * platform then answers as the OAuth authorization server of those endpoints (discovery, consent,
+     * tokens). Off, the endpoints accept only what the deployment's login accepts already.
+     */
+    MCP_OAUTH_ENABLED("DIRIGIBLE_MCP_OAUTH_ENABLED", Boolean.FALSE.toString()),
+
+    /** How long, in minutes, an access token issued to an assistant is accepted. */
+    MCP_OAUTH_ACCESS_TOKEN_MINUTES("DIRIGIBLE_MCP_OAUTH_ACCESS_TOKEN_MINUTES", "60"),
+
+    /**
+     * How long, in days, an assistant may renew its access without the person signing in again, counted
+     * from its last renewal.
+     */
+    MCP_OAUTH_REFRESH_TOKEN_DAYS("DIRIGIBLE_MCP_OAUTH_REFRESH_TOKEN_DAYS", "30"),
+
+    /**
+     * Where the roles of a person come from the identity provider at sign-in: how old, in hours, the
+     * roles last seen for the person may be before an assistant's connection stops and asks for a new
+     * sign-in. The roles are seen again with every request the person makes in the browser.
+     */
+    MCP_OAUTH_ROLES_MAX_AGE_HOURS("DIRIGIBLE_MCP_OAUTH_ROLES_MAX_AGE_HOURS", "24"),
+
+    /**
+     * FOR TESTS ONLY: lets an assistant identify itself by a plain-HTTP client metadata document on a
+     * loopback address, so a test can serve it in-process. Link-local and private addresses stay
+     * refused. Never set it in a deployment: it lets a caller make the application call itself.
+     */
+    MCP_OAUTH_ALLOW_LOOPBACK_CLIENTS_FOR_TESTS("DIRIGIBLE_MCP_OAUTH_ALLOW_LOOPBACK_CLIENTS_FOR_TESTS", Boolean.FALSE.toString()),
+
+    /**
      * Interval (seconds) between ticks of the watchdog that re-attempts client-Java runtime state a
      * previous pass could not establish - a JMS subscription the broker refused, a job registration
      * that threw.

@@ -61,14 +61,15 @@ class HarmoniaTemplateLiteralsIT {
                     "classpath*:META-INF/dirigible/template-form-builder-harmonia/**/*.template");
 
     /**
-     * The shells' pages: the shared views, every Harmonia platform shell, Home and the tenant picker.
+     * The shells' pages: the shared views, every Harmonia platform shell, Home, the tenant picker and
+     * the consent page of an assistant's connection.
      */
     private static final List<String> SHELL_PAGES = List.of("classpath*:META-INF/dirigible/application-core/shell/views/*.html",
             "classpath*:META-INF/dirigible/application/**/*.html", "classpath*:META-INF/dirigible/admin/**/*.html",
             "classpath*:META-INF/dirigible/partner/**/*.html", "classpath*:META-INF/dirigible/personal/**/*.html",
             "classpath*:META-INF/dirigible/builder/**/*.html", "classpath*:META-INF/dirigible/database/**/*.html",
             "classpath*:META-INF/dirigible/monitoring/**/*.html", "classpath*:META-INF/dirigible/home/**/*.html",
-            "classpath*:static/tenant-selection.html");
+            "classpath*:static/tenant-selection.html", "classpath*:static/mcp-consent.html");
 
     /** A static attribute a screen reader speaks or a tooltip shows; a bound one is preceded by ':'. */
     static final Pattern STATIC_ATTRIBUTE = Pattern.compile("(?<![:\\w.-])(aria-label|title|placeholder)=\"([A-Z][^\"]*)\"");

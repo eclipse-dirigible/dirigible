@@ -1,0 +1,231 @@
+<!--
+
+    Copyright (c) 2010-2026 Eclipse Dirigible contributors
+
+    All rights reserved. This program and the accompanying materials
+    are made available under the terms of the Eclipse Public License v2.0
+    which accompanies this distribution, and is available at
+    http://www.eclipse.org/legal/epl-v20.html
+
+    SPDX-FileCopyrightText: Eclipse Dirigible contributors
+    SPDX-License-Identifier: EPL-2.0
+
+-->
+<!DOCTYPE html>
+<!--
+  The consent page - where a signed-in person allows or denies an AI assistant the use of one
+  application on their behalf.
+
+  Reached by a redirect from the authorization endpoint, which has kept the assistant's request in the
+  person's session; the page reads it back by the id in its address and posts the decision. A classpath
+  static page like the tenant picker: it belongs to no project and no tenant's registry. Its texts go
+  through the platform translator. Everything the assistant says about itself is shown as text and
+  beside the host it was read from - a name alone proves nothing.
+-->
+<html lang="en">
+
+  <head>
+    <meta charset="UTF-8" />
+    <!-- Placeholder favicon, replaced at runtime from the platform branding. -->
+    <link rel="icon" sizes="any" href="data:;base64,iVBORw0KGgo=" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Connect an assistant</title>
+
+    <link href="/webjars/codbex__harmonia/dist/harmonia.css" rel="stylesheet" />
+  </head>
+
+  <body class="vbox size-full" x-data="assistantConsent">
+
+    <!-- Top bar: the instance brand on the left, the signed-in person on the right. -->
+    <div x-h-toolbar data-variant="transparent" x-cloak>
+      <div class="hbox items-center gap-2 p-1">
+        <img x-show="branding.logo" :src="branding.logo" :alt="branding.name" class="size-5"
+             @error="branding.logo = ''" />
+        <div class="vbox">
+          <span class="font-bold leading-tight" x-text="branding.name"></span>
+          <span x-show="branding.subtitle" class="text-xs text-muted-foreground leading-tight" x-text="branding.subtitle"></span>
+        </div>
+      </div>
+      <div x-h-toolbar-spacer></div>
+      <span class="text-sm text-muted-foreground px-2" x-show="asked"
+            x-text="asked ? T('application-core:shell.assistantConsent.signedInAs', 'Signed in as {{user}}', { user: asked.user }) : ''"></span>
+    </div>
+
+    <div class="flex-1 overflow-auto" x-cloak>
+      <div class="mx-auto w-full max-w-lg px-6" style="padding-top: 8vh; padding-bottom: 4rem;">
+
+        <div x-show="loading" class="hbox items-center gap-2 text-sm text-muted-foreground">
+          <span x-h-spinner></span>
+          <span x-text="T('application-core:shell.assistantConsent.loading', 'Loading the request...')"></span>
+        </div>
+
+        <!-- Nothing to decide: the request could not be accepted or is no longer open. -->
+        <div x-show="problem" x-h-alert data-variant="negative" role="alert">
+          <svg x-h-lucide role="presentation" aria-hidden="true" data-lucide="circle-x"></svg>
+          <div x-h-alert-title x-text="T('application-core:shell.assistantConsent.notConnected', 'Nothing was connected')"></div>
+          <div x-h-alert-description x-text="problem"></div>
+        </div>
+
+        <template x-if="asked">
+          <div x-h-card data-consent>
+            <div x-h-card-header>
+              <div x-h-card-title data-consent-question
+                   x-text="T('application-core:shell.assistantConsent.question', 'Allow {{client}} to use {{application}} on your behalf?', { client: asked.client.name, application: asked.application })"></div>
+              <div x-h-card-description
+                   x-text="T('application-core:shell.assistantConsent.intro', 'It will work in this application as you, with the roles you hold in it. The roles for administering and developing the platform are never passed on.')"></div>
+            </div>
+            <div x-h-card-content class="vbox gap-4">
+              <div class="vbox gap-2 text-sm">
+                <span data-consent-client
+                      x-text="T('application-core:shell.assistantConsent.identifiedBy', 'The assistant identifies itself from {{host}}.', { host: asked.client.host })"></span>
+                <span data-consent-redirect
+                      x-text="T('application-core:shell.assistantConsent.returnsTo', 'After you decide, you are sent back to {{host}}.', { host: asked.redirectHost })"></span>
+                <span x-show="asked.tenant" data-consent-tenant
+                      x-text="T('application-core:shell.assistantConsent.tenant', 'Tenant: {{tenant}}', { tenant: asked.tenant })"></span>
+                <span class="text-xs text-muted-foreground font-mono" style="overflow-wrap: anywhere;" x-text="asked.resource"></span>
+              </div>
+              <!-- An assistant on the person's own computer is identified by nothing but its own word. -->
+              <div x-show="asked.redirectsToThisComputer" x-h-alert data-variant="warning" role="alert">
+                <svg x-h-lucide role="presentation" aria-hidden="true" data-lucide="circle-alert"></svg>
+                <div x-h-alert-title x-text="T('application-core:shell.assistantConsent.thisComputerTitle', 'Check before you allow')"></div>
+                <div x-h-alert-description
+                     x-text="T('application-core:shell.assistantConsent.thisComputer', 'The assistant says it runs on this computer, which cannot be checked. Allow it only if you started the connection yourself.')"></div>
+              </div>
+              <div x-show="error" x-h-alert data-variant="negative" role="alert">
+                <svg x-h-lucide role="presentation" aria-hidden="true" data-lucide="circle-x"></svg>
+                <div x-h-alert-title x-text="T('application-core:shell.assistantConsent.notSaved', 'The decision was not saved')"></div>
+                <div x-h-alert-description x-text="error"></div>
+              </div>
+            </div>
+            <div x-h-card-footer class="hbox justify-end gap-2">
+              <button x-h-button data-variant="outline" data-consent-deny :disabled="busy" @click="decide(false)"
+                      x-text="T('application-core:shell.assistantConsent.deny', 'Deny')"></button>
+              <button x-h-button data-variant="primary" data-consent-allow :disabled="busy" @click="decide(true)"
+                      x-text="T('application-core:shell.assistantConsent.allow', 'Allow')"></button>
+            </div>
+          </div>
+        </template>
+
+      </div>
+    </div>
+
+    <!-- Instance branding (DIRIGIBLE_BRANDING_*): sets window.PlatformBranding before Alpine starts. -->
+    <script src="/services/platform/branding.js" defer></script>
+    <!-- T(), backed by the catalogs of the language the locale store settles on. -->
+    <script src="/services/web/application-core/shell/js/stores/locale.js" defer></script>
+    <script src="/services/web/application-core/shell/js/services/i18n.js" defer></script>
+
+    <script>
+      document.addEventListener('alpine:init', () => {
+          const ENDPOINT = '/services/security/mcp/authorize/requests/';
+          // Marks the call as programmatic, so an expired session is answered with a plain 401
+          // instead of a challenge the browser would render as its own login dialog.
+          const HEADERS = { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' };
+
+          Alpine.data('assistantConsent', () => ({
+              branding: { name: '', subtitle: '', logo: '' },
+              requestId: null,
+              asked: null,
+              loading: true,
+              busy: false,
+              problem: '',
+              error: '',
+
+              async init() {
+                  document.title = T('application-core:shell.assistantConsent.title', 'Connect an assistant');
+                  const b = window.PlatformBranding || {};
+                  this.branding = { name: b.name || '', subtitle: b.subtitle || '', logo: b.logo || '' };
+                  const favicon = b.icons && b.icons.favicon;
+                  if (favicon) {
+                      const link = document.querySelector('link[rel="icon"]');
+                      if (link) link.href = favicon;
+                  }
+                  const parameters = new URLSearchParams(window.location.search);
+                  this.requestId = parameters.get('request');
+                  if (parameters.has('problem') || !this.requestId) {
+                      this.problem = this.problemFor(parameters.get('problem'));
+                  } else {
+                      await this.load();
+                  }
+                  this.loading = false;
+              },
+
+              async load() {
+                  try {
+                      const r = await fetch(ENDPOINT + encodeURIComponent(this.requestId), { headers: HEADERS, credentials: 'same-origin' });
+                      if (r.ok) {
+                          this.asked = await r.json();
+                      } else {
+                          this.problem = this.messageFor(r.status);
+                      }
+                  } catch (e) {
+                      console.error('mcp-consent: could not load the request', e);
+                      this.problem = T('application-core:shell.tenantSelection.unreachableReload',
+                          'Could not reach the server. Check your connection and reload.');
+                  }
+              },
+
+              async decide(allow) {
+                  if (this.busy) return;
+                  this.busy = true;
+                  this.error = '';
+                  try {
+                      const r = await fetch(ENDPOINT + encodeURIComponent(this.requestId), {
+                          method: 'POST',
+                          headers: { ...HEADERS, 'Content-Type': 'application/json' },
+                          credentials: 'same-origin',
+                          body: JSON.stringify({ allow: allow }),
+                      });
+                      if (r.ok) {
+                          // back to the assistant, with its code or with the refusal
+                          window.location.assign((await r.json()).redirect);
+                          return;
+                      }
+                      if (r.status === 404) {
+                          this.asked = null;
+                          this.problem = this.messageFor(r.status);
+                      } else {
+                          this.error = this.messageFor(r.status);
+                      }
+                  } catch (e) {
+                      console.error('mcp-consent: could not save the decision', e);
+                      this.error = T('application-core:shell.tenantSelection.unreachableRetry',
+                          'Could not reach the server. Check your connection and try again.');
+                  }
+                  this.busy = false;
+              },
+
+              // Why the authorization endpoint sent the person here with nothing to decide.
+              problemFor(code) {
+                  switch (code) {
+                      case 'client': return T('application-core:shell.assistantConsent.problemClient',
+                          'The assistant could not be identified. Start the connection from the assistant again.');
+                      case 'redirect': return T('application-core:shell.assistantConsent.problemRedirect',
+                          'The assistant asked to be answered at an address it has not declared.');
+                      case 'request': return T('application-core:shell.assistantConsent.problemRequest',
+                          'The assistant sent a request this server does not accept. Nothing was allowed.');
+                      default: return T('application-core:shell.assistantConsent.expired',
+                          'This request is no longer open. Start the connection from the assistant again.');
+                  }
+              },
+
+              messageFor(status) {
+                  switch (status) {
+                      case 401: return T('application-core:shell.tenant.sessionExpired', 'Your session has expired. Reload the page to sign in again.');
+                      case 404: return this.problemFor(null);
+                      default: return T('application-core:shell.assistantConsent.failed', 'The server could not take the decision. Try again.');
+                  }
+              },
+          }));
+      });
+    </script>
+
+    <!-- Alpine LAST (the Harmonia bundle auto-starts Alpine - do NOT call Alpine.start()) -->
+    <script defer src="/webjars/alpinejs/dist/cdn.min.js"></script>
+    <script src="/webjars/codbex__harmonia/dist/harmonia.min.js"></script>
+
+    <script src="/webjars/lucide/dist/umd/lucide.min.js"></script>
+    <script src="/webjars/codbex__harmonia/dist/harmonia-lucide.min.js"></script>
+  </body>
+
+</html>

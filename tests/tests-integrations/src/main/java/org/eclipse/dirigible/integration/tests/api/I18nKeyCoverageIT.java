@@ -100,9 +100,12 @@ class I18nKeyCoverageIT {
      */
     private static final String TENANT_PICKER = "classpath*:static/tenant-selection.html";
 
+    /** The consent page of an assistant's connection, a classpath static page of engine-mcp. */
+    private static final String ASSISTANT_CONSENT = "classpath*:static/mcp-consent.html";
+
     /**
-     * Where the keys are asked for: the generated-application templates, the shells, Home and the
-     * tenant picker.
+     * Where the keys are asked for: the generated-application templates, the shells, Home, the tenant
+     * picker and the consent page of an assistant's connection.
      */
     private static final List<String> SOURCES = List.of("classpath*:" + DIRIGIBLE + "template-application-ui-harmonia-java/**/*.template",
             "classpath*:" + DIRIGIBLE + "template-application-ui-harmonia-java/**/*.js", FORM_TEMPLATES,
@@ -114,13 +117,14 @@ class I18nKeyCoverageIT {
             "classpath*:" + DIRIGIBLE + "builder/**/*.js", "classpath*:" + DIRIGIBLE + "builder/**/*.html",
             "classpath*:" + DIRIGIBLE + "database/**/*.js", "classpath*:" + DIRIGIBLE + "database/**/*.html",
             "classpath*:" + DIRIGIBLE + "monitoring/**/*.js", "classpath*:" + DIRIGIBLE + "monitoring/**/*.html",
-            "classpath*:" + DIRIGIBLE + "home/**/*.js", "classpath*:" + DIRIGIBLE + "home/**/*.html", TENANT_PICKER);
+            "classpath*:" + DIRIGIBLE + "home/**/*.js", "classpath*:" + DIRIGIBLE + "home/**/*.html", TENANT_PICKER, ASSISTANT_CONSENT);
 
     /**
-     * The standalone pages that ask for shell keys with a literal fallback: Home and the tenant picker.
+     * The standalone pages that ask for shell keys with a literal fallback: Home, the tenant picker and
+     * the consent page of an assistant's connection.
      */
-    private static final List<String> STANDALONE_PAGES =
-            List.of("classpath*:" + DIRIGIBLE + "home/**/*.js", "classpath*:" + DIRIGIBLE + "home/**/*.html", TENANT_PICKER);
+    private static final List<String> STANDALONE_PAGES = List.of("classpath*:" + DIRIGIBLE + "home/**/*.js",
+            "classpath*:" + DIRIGIBLE + "home/**/*.html", TENANT_PICKER, ASSISTANT_CONSENT);
 
     /**
      * A generated page's own key: {@code T('$projectName:${tprefix}.<path>', ...)} with a literal path.
