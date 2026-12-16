@@ -287,6 +287,71 @@ class HarmoniaLocaleStoreIT {
     }
 
     /**
+     * A label missing in the chosen language reads the installation's default language - the first it
+     * offers - before the English literal (#9373): a new language starts partial, and a Romanian user
+     * of a Bulgarian company reads Bulgarian where Romanian is missing, not English.
+     */
+    @Test
+    void aLabelMissingInTheChosenLanguageReadsTheDefaultLanguage() {
+        try (Context context = loadForProject("ro", "shop", "stores/locale.js", "services/i18n.js")) {
+            eval(context, "__releaseLanguages(['bg', 'en', 'ro']);");
+
+            assertEquals(2, catalogRequests(context));
+            String urls = eval(context, "__catalogUrls.join(' | ')");
+            assertTrue(eval(context, "__catalogUrls[0]").contains("&langs=ro&") && !eval(context, "__catalogUrls[0]").contains("langs=bg"),
+                    "the chosen language's catalogs come in a request of their own: " + urls);
+            assertTrue(eval(context, "__catalogUrls[1]").contains("&langs=bg&") && !eval(context, "__catalogUrls[1]").contains("langs=ro"),
+                    "the default language's catalogs come in a request of their own: " + urls);
+            assertEquals("ro-RO", eval(context, "i18next.language"));
+            assertEquals("Tradus", eval(context, "T('shop:labels.translated', 'Translated')"));
+            assertEquals("Само на български", eval(context, "T('shop:labels.onlyBulgarian', 'Only Bulgarian')"));
+            assertEquals("Запазване", eval(context, "T('shop:shop-model.defaults.save', 'Save')"),
+                    "a chrome key resolves in the default language's shared catalog too");
+            assertEquals("Missing", eval(context, "T('shop:labels.missing', 'Missing')"));
+        }
+    }
+
+    /**
+     * The default language's catalogs cannot be read - a broken catalog of a module, an error of the
+     * service: only the fallback is lost, the chosen language still renders its own text (#9373).
+     */
+    @Test
+    void theChosenLanguageRendersWhenTheDefaultLanguageCannotBeRead() {
+        try (Context context = loadForProject("ro", "shop", "stores/locale.js", "services/i18n.js")) {
+            eval(context, "__failCatalogLanguage = 'bg';");
+            eval(context, "__releaseLanguages(['bg', 'en', 'ro']);");
+
+            assertEquals(2, catalogRequests(context));
+            assertEquals("true", eval(context, "Alpine.store('i18n').ready"));
+            assertEquals("Tradus", eval(context, "T('shop:labels.translated', 'Translated')"));
+            assertEquals("Only Bulgarian", eval(context, "T('shop:labels.onlyBulgarian', 'Only Bulgarian')"),
+                    "a key the chosen language lacks reads the English literal");
+        }
+    }
+
+    /**
+     * The chosen language is the default one, or the default is English: no second catalog is read
+     * (#9373).
+     */
+    @Test
+    void noSecondCatalogIsReadWhenTheDefaultLanguageIsChosenOrEnglish() {
+        try (Context context = loadForProject("bg", "shop", "stores/locale.js", "services/i18n.js")) {
+            eval(context, "__releaseLanguages(['bg', 'en', 'ro']);");
+            assertEquals(1, catalogRequests(context));
+            String url = eval(context, "__catalogUrl");
+            assertTrue(url.contains("&langs=bg&") && !url.contains("langs=en") && !url.contains("langs=ro"), url);
+            assertEquals("Missing", eval(context, "T('shop:labels.missing', 'Missing')"));
+        }
+        try (Context context = loadForProject("ro", "shop", "stores/locale.js", "services/i18n.js")) {
+            eval(context, "__releaseLanguages(['en', 'bg', 'ro']);");
+            assertEquals(1, catalogRequests(context));
+            String url = eval(context, "__catalogUrl");
+            assertTrue(url.contains("&langs=ro&") && !url.contains("langs=en") && !url.contains("langs=bg"), url);
+            assertEquals("Only Bulgarian", eval(context, "T('shop:labels.onlyBulgarian', 'Only Bulgarian')"));
+        }
+    }
+
+    /**
      * A module renames a chrome label in the default language too (#9325): its own en-US entry for a
      * {@code defaults}/{@code aria}/{@code state}/{@code messages} key wins over the baked literal,
      * while every other label keeps the baked literal and no i18next is loaded.
@@ -408,16 +473,19 @@ class HarmoniaLocaleStoreIT {
                         var App = { services: {}, config: { restBase: '/api'%s } };
                         var i18next = {
                           init: function (options) { i18next.language = options.lng; i18next.catalogs = options.resources; return Promise.resolve(); },
-                          lookup: function (key) {
+                          lookup: function (key, options) {
                             var parts = key.split(':');
-                            return ((i18next.catalogs[i18next.language] || {})[parts[0]] || {})[parts[1]];
+                            var language = (options && options.lng) || i18next.language;
+                            return ((i18next.catalogs[language] || {})[parts[0]] || {})[parts[1]];
                           },
-                          exists: function (key) { return i18next.lookup(key) !== undefined; },
-                          t: function (key) { return i18next.lookup(key); },
+                          exists: function (key, options) { return i18next.lookup(key, options) !== undefined; },
+                          t: function (key, options) { return i18next.lookup(key, options); },
                           services: { formatter: { add: function () {} } }
                         };
                         var __catalogRequests = 0;
                         var __catalogUrl = null;
+                        var __catalogUrls = [];
+                        var __failCatalogLanguage = null;
                         var __requests = [];
                         var __releaseLanguages;
                         var __failLanguages;
@@ -426,19 +494,32 @@ class HarmoniaLocaleStoreIT {
                           if (url.indexOf('/services/platform/extensions/locales') >= 0) {
                             __catalogRequests++;
                             __catalogUrl = url;
-                            var catalogs = { locales: [{ id: 'en-US' }, { id: 'bg-BG' }, { id: 'de-DE' }],
+                            __catalogUrls.push(url);
+                            if (__failCatalogLanguage && url.indexOf('&langs=' + __failCatalogLanguage + '&') >= 0) {
+                              return Promise.resolve({ ok: false, status: 500, json: function () { return Promise.resolve(null); } });
+                            }
+                            var catalogs = { locales: [{ id: 'en-US' }, { id: 'bg-BG' }, { id: 'de-DE' }, { id: 'ro-RO' }],
                               translations: {
-                              'bg-BG': { 'application-core': { 'shell.nav.create': 'Създаване' } },
+                              'bg-BG': { 'application-core': { 'shell.nav.create': 'Създаване', 'generated.defaults.save': 'Запазване' },
+                                'shop': { 'labels.translated': 'Преведено', 'labels.onlyBulgarian': 'Само на български' } },
                               'de-DE': { 'application-core': { 'shell.nav.create': 'Erstellen' } },
+                              'ro-RO': { 'application-core': {}, 'shop': { 'labels.translated': 'Tradus' } },
                               'en-US': { 'accounts': { 'accounts-model': {
                                 defaults: { addChild: 'Add sub-account' }, t: { ACCOUNTS_ACCOUNT: 'Raw account' } } } } } };
-                            // The service picks the locale by the platform's one rule (the primary subtag
-                            // both ways) and keys the translations by the locale it chose.
-                            var asked = /[?&]langs=([^&]+)/.exec(url);
-                            if (asked) {
+                            var asked = [];
+                            url.replace(/[?&]langs=([^&]+)/g, function (match, code) { asked.push(decodeURIComponent(code)); });
+                            if (asked.length) {
+                              // As the real service answers: each requested language's locale, picked by the
+                              // platform's one rule (exact, else the primary subtag both ways), keyed by the
+                              // locale it chose, in the order asked.
+                              var primary = function (code) { return code.split(/[-_]/)[0].toLowerCase(); };
+                              var ids = Object.keys(catalogs.translations).sort();
                               var only = {};
-                              var primary = function (code) { return decodeURIComponent(code).split('-')[0].toLowerCase(); };
-                              Object.keys(catalogs.translations).forEach(function (id) { if (primary(id) === primary(asked[1])) only[id] = catalogs.translations[id]; });
+                              asked.forEach(function (code) {
+                                var id = ids.filter(function (candidate) { return candidate.toLowerCase() === code.toLowerCase(); })[0]
+                                  || ids.filter(function (candidate) { return primary(candidate) === primary(code); })[0];
+                                if (id) only[id] = catalogs.translations[id];
+                              });
                               catalogs.translations = only;
                             }
                             return Promise.resolve({ ok: true, json: function () { return Promise.resolve(catalogs); } });

@@ -20,8 +20,9 @@
  * reactive through the Alpine `i18n` store: pages render the English fallback instantly and swap
  * to the translated labels the moment the catalogs finish loading. The current language is the
  * locale store's (stores/locale.js), whose locale the locales service picks by the platform's one
- * rule (`en` -> `en-US`); anything a module has not translated falls back through i18next's
- * `fallbackLng` to English, so partial catalogs degrade gracefully.
+ * rule (`en` -> `en-US`); anything a module has not translated in it reads the installation's default
+ * language (the first of DIRIGIBLE_APPLICATION_LANGUAGES) when that is another language and not
+ * English, else the English literal, so partial catalogs degrade gracefully (#9373).
  */
 (() => {
   const I18NEXT_WEBJAR = '/webjars/i18next/dist/umd/i18next.min.js';
@@ -74,6 +75,12 @@
   let defaultLanguage = false;
   const overrides = {};
 
+  // The installation's default language - the first of DIRIGIBLE_APPLICATION_LANGUAGES, the one the
+  // administrator put first - as an i18next locale id, when a key the active language lacks reads it
+  // before the English literal (#9373). Null when it is the active language or English, whose text is
+  // the literal itself: then no second catalog is loaded.
+  let fallbackLanguage = null;
+
   const collectOverrides = (namespace, node, path) => {
     Object.keys(node || {}).forEach((name) => {
       const child = node[name];
@@ -101,8 +108,9 @@
       version: 0,
       // Translate a fully-qualified key ('ns:path'). In the DEFAULT language the baked English
       // fallback always wins (it is the same authored label, often prettier than the raw catalog
-      // value); in any other language the key resolves against THAT language's own catalog only,
-      // so an untranslated key degrades to the pretty English literal - never to a raw name.
+      // value); in any other language the key resolves against THAT language's own catalog, then the
+      // installation's default language's (#9373), so an untranslated key degrades to the pretty
+      // English literal - never to a raw name.
       t(key, fallback, options) {
         this.version; // reactive dependency - see above
         if (!key) return fallback !== undefined ? interpolate(fallback, options) : '';
@@ -110,12 +118,16 @@
         if (local !== undefined) return interpolate(local, options);
         if (overrides[key] !== undefined) return interpolate(overrides[key], options);
         if (this.ready && window.i18next) {
-          const strict = Object.assign({ fallbackLng: false }, options);
-          if (i18next.exists(key, strict)) return i18next.t(key, options);
+          if (i18next.exists(key, options)) return i18next.t(key, options);
           // A generated page's chrome key the module's own catalog lacks (#7610, #8782) resolves
           // against the platform's shared chrome catalog.
           const shared = generatedKey(key);
-          if (shared && i18next.exists(shared, strict)) return i18next.t(shared, options);
+          if (shared && i18next.exists(shared, options)) return i18next.t(shared, options);
+          if (fallbackLanguage) {
+            const inDefault = Object.assign({}, options, { lng: fallbackLanguage });
+            if (i18next.exists(key, inDefault)) return i18next.t(key, inDefault);
+            if (shared && i18next.exists(shared, inDefault)) return i18next.t(shared, inDefault);
+          }
         }
         return interpolate(fallback !== undefined ? fallback : key, options);
       },
@@ -147,12 +159,12 @@
   const namespaces = project ? ['application-core', project] : ['application-core'];
   const loadedNamespaces = new Set(namespaces);
 
-  // `language` narrows the answer to that locale's catalogs. T() resolves a key in the active language
-  // only, so once that is known every other locale's catalogs are dead weight - for the shell's
-  // dozens of hosted namespaces, most of a megabyte per load (#8346).
-  const fetchCatalogs = async (requested, language) => {
+  // `languages` narrows the answer to those locales' catalogs. T() resolves a key in the active language
+  // and the installation's default one only, so once those are known every other locale's catalogs
+  // are dead weight - for the shell's dozens of hosted namespaces, most of a megabyte per load (#8346).
+  const fetchCatalogs = async (requested, languages) => {
     const params = 'extensionPoints=platform-locales&extensionPoints=application-locales'
-        + (language ? '&langs=' + encodeURIComponent(language) : '')
+        + languages.map(language => '&langs=' + encodeURIComponent(language)).join('')
         + requested.map(ns => '&namespaces=' + encodeURIComponent(ns)).join('');
     const response = await fetch(LOCALES_SERVICE + '?' + params, {
       credentials: 'same-origin',
@@ -160,6 +172,19 @@
     });
     if (!response.ok) throw new Error('locales service returned ' + response.status);
     return response.json();
+  };
+
+  // The installation's default language's catalogs, requested apart from the active language's
+  // (#9373): a fault in them - a broken catalog, an error of the service - costs only the fallback,
+  // never the active language's own text. Null when there is no such language or it cannot be read.
+  const fetchFallbackCatalogs = async (requested, language) => {
+    if (!language) return null;
+    try {
+      return await fetchCatalogs(requested, [language]);
+    } catch (e) {
+      console.error('i18n: catalogs of the default language unavailable, untranslated keys read the built-in labels', e);
+      return null;
+    }
   };
 
   // Resolved after init: false when the default language rendered from the baked literals (no
@@ -196,6 +221,17 @@
     return locale ? locale.primarySubtag(code) : String(code || '').trim().split(/[-_]/)[0].toLowerCase();
   };
 
+  // The installation's default language when a key the active language lacks reads it (#9373): the
+  // locale store's first offered language, unless it is the active one or English. A standalone page
+  // without the store does not know the offered languages and reads the English literal.
+  const installationLanguageFor = (code) => {
+    const locale = window.Alpine && Alpine.store('locale');
+    const first = locale ? locale.languages()[0] : null;
+    return first && primarySubtag(first) !== primarySubtag(code) && primarySubtag(first) !== primarySubtag(DEFAULT_LOCALE)
+      ? first
+      : null;
+  };
+
   const init = async () => {
     try {
       const code = await currentLanguage();
@@ -207,7 +243,7 @@
         defaultLanguage = code;
         if (project) {
           try {
-            collectAllOverrides(await fetchCatalogs([project], code), [project]);
+            collectAllOverrides(await fetchCatalogs([project], [code]), [project]);
             Alpine.store('i18n').version++;
           } catch (e) {
             console.error('i18n: catalog overrides unavailable, using built-in labels', e);
@@ -215,20 +251,31 @@
         }
         return false;
       }
-      // Only the active language's catalogs: the service picks the code's locale by the platform's one
-      // rule (bg -> bg-BG, de-AT -> de-DE) and keys the translations by that locale's id (#8159,
-      // #8784), which is the language i18next renders - never a second match of its own (#9377).
-      const [data] = await Promise.all([fetchCatalogs(namespaces, code), loadScript(I18NEXT_WEBJAR)]);
+      // Only the active language's catalogs, and the installation's default language's when a missing
+      // key reads it (#9373), each in its own request: the service picks a requested language's locale
+      // by the platform's one rule (bg -> bg-BG, de-AT -> de-DE) and keys the translations by that
+      // locale's id (#8159, #8784). Those are the languages i18next renders, never a second match of
+      // its own (#9373, #9377).
+      const [data, fallbackData] = await Promise.all([
+        fetchCatalogs(namespaces, [code]),
+        fetchFallbackCatalogs(namespaces, installationLanguageFor(code)),
+        loadScript(I18NEXT_WEBJAR),
+      ]);
       const language = Object.keys(data.translations || {})[0] || DEFAULT_LOCALE;
+      const fallbackTranslations = (fallbackData && fallbackData.translations) || {};
+      fallbackLanguage = Object.keys(fallbackTranslations)[0] || null;
       await i18next.init({
         lng: language,
-        fallbackLng: DEFAULT_LOCALE,
+        // No fallback of i18next's own: t() walks the chain itself - the active language, then the
+        // installation's default language, then the baked English literal - and no English catalog
+        // is ever loaded.
+        fallbackLng: false,
         defaultNS: 'common',
         // escapeValue:false - every binding renders through Alpine x-text (textContent, already
         // XSS-safe), so i18next's default HTML-escaping is redundant and corrupts interpolated
         // values (e.g. a date's "/" became "&#x2F;").
         interpolation: { skipOnVariables: false, escapeValue: false },
-        resources: data.translations || {},
+        resources: Object.assign({}, fallbackTranslations, data.translations),
       });
       // `{{name, lowercase}}`: a name that sits INSIDE a sentence. The labels interpolated into a
       // phrase ("Search {{name}}...") are title-cased display names, and whether one keeps its capital
@@ -288,17 +335,22 @@
       if (!missing.length) return;
       missing.forEach(ns => loadedNamespaces.add(ns));
       if (!active) {
-        collectAllOverrides(await fetchCatalogs(missing, defaultLanguage), missing);
+        collectAllOverrides(await fetchCatalogs(missing, [defaultLanguage]), missing);
         Alpine.store('i18n').version++;
         return;
       }
-      const data = await fetchCatalogs(missing, i18next.language);
-      const translations = data.translations || {};
-      for (const lng of Object.keys(translations)) {
-        for (const ns of Object.keys(translations[lng])) {
-          i18next.addResourceBundle(lng, ns, translations[lng][ns], true, true);
+      const [data, fallbackData] = await Promise.all([
+        fetchCatalogs(missing, [i18next.language]),
+        fetchFallbackCatalogs(missing, fallbackLanguage),
+      ]);
+      [fallbackData, data].filter(Boolean).forEach((loaded) => {
+        const translations = loaded.translations || {};
+        for (const lng of Object.keys(translations)) {
+          for (const ns of Object.keys(translations[lng])) {
+            i18next.addResourceBundle(lng, ns, translations[lng][ns], true, true);
+          }
         }
-      }
+      });
       const store = window.Alpine && Alpine.store('i18n');
       if (store) store.version++;
     } catch (e) {
