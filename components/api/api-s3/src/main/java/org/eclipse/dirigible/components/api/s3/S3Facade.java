@@ -9,6 +9,7 @@
  */
 package org.eclipse.dirigible.components.api.s3;
 
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.components.engine.cms.TenantPathResolver;
 import org.slf4j.Logger;
@@ -216,7 +217,12 @@ public class S3Facade {
      */
     public static S3Facade get() {
         if (INSTANCE.s3 == null) {
-            INSTANCE.initClient();
+            try {
+                INSTANCE.initClient();
+            } catch (RuntimeException ex) {
+                INSTANCE.logInitFailure(ex);
+                throw ex;
+            }
         }
         return INSTANCE;
     }
@@ -242,7 +248,7 @@ public class S3Facade {
         } else if (provider.equals("localstack")) {
             ensureBucket = true;
         } else {
-            logger.warn("Unknown S3 provider via DIRIGIBLE_S3_PROVIDER: {}", provider);
+            logger.warn("Unknown S3 provider via DIRIGIBLE_S3_PROVIDER: {}", LogSanitizer.sanitize(provider));
             return;
         }
 
@@ -253,7 +259,6 @@ public class S3Facade {
             }
         } catch (RuntimeException ex) {
             client.close();
-            logInitFailure(ex);
             throw ex;
         }
         s3 = client;
@@ -266,10 +271,10 @@ public class S3Facade {
      */
     private void logInitFailure(RuntimeException ex) {
         if (Objects.equals(lastInitFailure, ex.getMessage())) {
-            logger.debug("S3 initialisation failed again: {}", ex.getMessage(), ex);
+            logger.debug("S3 initialisation failed again: {}", LogSanitizer.sanitize(ex.getMessage()), ex);
         } else {
             lastInitFailure = ex.getMessage();
-            logger.error("S3 initialisation failed: {}", ex.getMessage(), ex);
+            logger.error("S3 initialisation failed: {}", LogSanitizer.sanitize(ex.getMessage()), ex);
         }
     }
 
@@ -367,7 +372,7 @@ public class S3Facade {
                                                .build());
             return;
         } catch (NoSuchBucketException ex) {
-            logger.debug("Bucket: [{}] is missing, creating it", bucket, ex);
+            logger.debug("Bucket: [{}] is missing, creating it", LogSanitizer.sanitize(bucket), ex);
         } catch (S3Exception ex) {
             if (ex.statusCode() == 403) {
                 // a store answers 403, not 404, on HeadBucket when the key lacks ListBucket
@@ -383,7 +388,7 @@ public class S3Facade {
                                                    .bucket(bucket)
                                                    .build());
         } catch (BucketAlreadyOwnedByYouException | BucketAlreadyExistsException ex) {
-            logger.debug("Bucket: [{}] already created", bucket, ex);
+            logger.debug("Bucket: [{}] already created", LogSanitizer.sanitize(bucket), ex);
         } catch (S3Exception ex) {
             if (ex.statusCode() == 403) {
                 throw new IllegalStateException("S3 bucket [" + bucket + "] does not exist at [" + location
