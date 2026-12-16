@@ -73,7 +73,7 @@ public class MongoDBResultSetIndexTest {
         assertEquals("name", metaData.getColumnName(3));
         assertEquals(Types.INTEGER, metaData.getColumnType(2));
 
-        assertEquals(new Document("city", "London"), resultSet.getObject(1));
+        assertEquals("{\"city\":\"London\"}", resultSet.getObject(1));
         assertEquals(36, resultSet.getObject(2));
         assertEquals(36, resultSet.getInt(2));
         assertEquals("Ada", resultSet.getObject(3));
@@ -98,19 +98,78 @@ public class MongoDBResultSetIndexTest {
     }
 
     @Test
-    public void aRowWithAnotherKeySetIsReadAgainstItsOwnColumns() throws SQLException {
-        ResultSet resultSet = resultSetOf(new Document("a", 1).append("b", 2), new Document("b", 3));
+    public void documentsWithDifferentKeySetsShareOneColumnListForTheWholeResultSet() throws SQLException {
+        ResultSet resultSet = resultSetOf(new Document("title", "A").append("price", 1), new Document("title", "B").append("author", "Ann")
+                                                                                                                   .append("tags",
+                                                                                                                           Arrays.asList(
+                                                                                                                                   "x",
+                                                                                                                                   "y")),
+                new Document("isbn", "123"));
+
+        // the columns are known before the first row, and never change
+        ResultSetMetaData metaData = resultSet.getMetaData();
+        assertEquals(5, metaData.getColumnCount());
+        assertEquals("author", metaData.getColumnName(1));
+        assertEquals("isbn", metaData.getColumnName(2));
+        assertEquals("price", metaData.getColumnName(3));
+        assertEquals("tags", metaData.getColumnName(4));
+        assertEquals("title", metaData.getColumnName(5));
 
         assertTrue(resultSet.next());
-        assertEquals(2, resultSet.getMetaData()
+        assertEquals(5, resultSet.getMetaData()
                                  .getColumnCount());
-        assertEquals(2, resultSet.getObject(2));
+        assertNull(resultSet.getObject(1));
+        assertEquals(1, resultSet.getObject(3));
+        assertEquals("A", resultSet.getObject(5));
+
         assertTrue(resultSet.next());
+        assertEquals("Ann", resultSet.getObject(1));
+        assertNull(resultSet.getObject(3));
+        assertEquals("[\"x\",\"y\"]", resultSet.getObject(4));
+        assertEquals("B", resultSet.getObject(5));
+
+        assertTrue(resultSet.next());
+        assertEquals("123", resultSet.getObject(2));
+        assertNull(resultSet.getObject(5));
+        assertNull(resultSet.getString(5));
+        assertFalse(resultSet.next());
+    }
+
+    @Test
+    public void aNullInOneDocumentDoesNotHideTheTypeOfTheKeyInAnother() throws SQLException {
+        ResultSet resultSet = resultSetOf(new Document("a", null), new Document("a", 5));
+
+        assertEquals(Types.INTEGER, resultSet.getMetaData()
+                                             .getColumnType(1));
+    }
+
+    @Test
+    public void everyDocumentIsReturnedOnceInOrderAcrossTheReadAheadWindow() throws SQLException {
+        int total = MongoDBResultSet.COLUMN_WINDOW + 5;
+        Document[] documents = new Document[total];
+        for (int i = 0; i < total; i++) {
+            documents[i] = new Document("n", i);
+        }
+        // a key first seen past the window is not a column, and does not break the rows
+        documents[total - 1] = new Document("n", total - 1).append("late", true);
+        ResultSet resultSet = resultSetOf(documents);
+
         assertEquals(1, resultSet.getMetaData()
                                  .getColumnCount());
-        assertEquals("b", resultSet.getMetaData()
-                                   .getColumnName(1));
-        assertEquals(3, resultSet.getObject(1));
+        for (int i = 0; i < total; i++) {
+            assertTrue(resultSet.next());
+            assertEquals(i, resultSet.getInt(1));
+        }
+        assertFalse(resultSet.next());
+    }
+
+    @Test
+    public void aResultSetWithoutDocumentsHasNoColumns() throws SQLException {
+        ResultSet resultSet = resultSetOf();
+
+        assertEquals(0, resultSet.getMetaData()
+                                 .getColumnCount());
+        assertFalse(resultSet.next());
     }
 
     @Test
@@ -120,6 +179,94 @@ public class MongoDBResultSetIndexTest {
 
         assertNull(resultSet.getObject(1));
         assertNull(resultSet.getString(1));
+    }
+
+    @Test
+    public void aDecimal128IsANumberWithItsExactText() throws SQLException {
+        ResultSet resultSet =
+                resultSetOf(new Document("d", new org.bson.types.Decimal128(new java.math.BigDecimal("12345678901234567890.123456789"))));
+        assertTrue(resultSet.next());
+
+        assertEquals(Types.DECIMAL, resultSet.getMetaData()
+                                             .getColumnType(1));
+        assertEquals(new java.math.BigDecimal("12345678901234567890.123456789"), resultSet.getObject(1));
+        assertEquals(new java.math.BigDecimal("12345678901234567890.123456789"), resultSet.getBigDecimal(1));
+        assertEquals(new java.math.BigDecimal("12345678901234567890.123456789"), resultSet.getBigDecimal("d"));
+        assertEquals("12345678901234567890.123456789", resultSet.getString(1));
+        assertEquals("java.math.BigDecimal", resultSet.getMetaData()
+                                                      .getColumnClassName(1));
+    }
+
+    @Test
+    public void aDecimal128WithoutANumericValueKeepsItsText() throws SQLException {
+        ResultSet resultSet = resultSetOf(new Document("d", org.bson.types.Decimal128.NaN));
+        assertTrue(resultSet.next());
+
+        assertEquals("NaN", resultSet.getObject(1));
+    }
+
+    @Test
+    public void anInt64IsAnExactLongOfTypeBigint() throws SQLException {
+        ResultSet resultSet = resultSetOf(new Document("n", 9007199254740993L));
+        assertTrue(resultSet.next());
+
+        assertEquals(Types.BIGINT, resultSet.getMetaData()
+                                            .getColumnType(1));
+        assertEquals(9007199254740993L, resultSet.getObject(1));
+        assertEquals(9007199254740993L, resultSet.getLong(1));
+    }
+
+    @Test
+    public void aNestedDocumentAndAnArrayAreJsonText() throws SQLException {
+        ResultSet resultSet =
+                resultSetOf(new Document("a", Arrays.asList("x", "y")).append("p", new Document("publisher", "X").append("year", 1999))
+                                                                      .append("o", new Document("id",
+                                                                              new org.bson.types.ObjectId("5f1d7f3e1c9d440000a1b2c3"))));
+        assertTrue(resultSet.next());
+
+        assertEquals("[\"x\",\"y\"]", resultSet.getObject(1));
+        assertEquals("{\"id\":{\"$oid\":\"5f1d7f3e1c9d440000a1b2c3\"}}", resultSet.getObject(2));
+        assertEquals("{\"publisher\":\"X\",\"year\":1999}", resultSet.getObject(3));
+        assertEquals("{\"publisher\":\"X\",\"year\":1999}", resultSet.getString(3));
+        assertEquals("java.lang.String", resultSet.getMetaData()
+                                                  .getColumnClassName(3));
+    }
+
+    @Test
+    public void aDateIsATimestamp() throws SQLException {
+        java.util.Date date = new java.util.Date(1588723200000L);
+        ResultSet resultSet = resultSetOf(new Document("when", date));
+        assertTrue(resultSet.next());
+
+        assertEquals(Types.TIMESTAMP, resultSet.getMetaData()
+                                               .getColumnType(1));
+        assertEquals(new java.sql.Timestamp(1588723200000L), resultSet.getObject(1));
+        assertEquals(java.sql.Timestamp.class, resultSet.getObject("when")
+                                                        .getClass());
+    }
+
+    @Test
+    public void plainValuesAreHandedOutAsTheyAre() throws SQLException {
+        org.bson.types.ObjectId id = new org.bson.types.ObjectId("5f1d7f3e1c9d440000a1b2c3");
+        ResultSet resultSet = resultSetOf(new Document("_id", id).append("s", "text")
+                                                                 .append("i", 7)
+                                                                 .append("d", 1.5)
+                                                                 .append("b", true));
+        assertTrue(resultSet.next());
+
+        assertEquals(id, resultSet.getObject(1));
+        assertEquals(true, resultSet.getObject(2));
+        assertEquals(1.5, resultSet.getObject(3));
+        assertEquals(7, resultSet.getObject(4));
+        assertEquals("text", resultSet.getObject(5));
+    }
+
+    @Test
+    public void aNullStaysNull() throws SQLException {
+        ResultSet resultSet = resultSetOf(new Document("a", null));
+        assertTrue(resultSet.next());
+
+        assertNull(resultSet.getBigDecimal(1));
     }
 
     @Test

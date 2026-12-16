@@ -20,9 +20,11 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * The Model Context Protocol endpoint of an application: {@code POST /services/mcp/<project>}, one
- * JSON-RPC message per request, answered as JSON. An AI assistant lists the application's tools and
- * calls them here on behalf of the signed-in user.
+ * The Model Context Protocol endpoints: {@code POST /services/mcp/<project>} for one application
+ * and {@code POST /services/mcp} for the group of every application, one JSON-RPC message per
+ * request, answered as JSON. An AI assistant lists the tools and calls them here on behalf of the
+ * signed-in user. The group adds no tool of its own: it offers each application's tools under
+ * {@code <project>__<tool>} and calls them as the application's own endpoint does.
  *
  * <p>
  * The endpoint is a secured one: the security chain has required the sign-in, by whatever the
@@ -35,7 +37,9 @@ import jakarta.servlet.http.HttpServletResponse;
 @RestController
 public class McpEndpoint {
 
-    private static final String ENDPOINT = "/" + BaseEndpoint.PREFIX_ENDPOINT_SECURED + "mcp/{project}";
+    private static final String GROUP_ENDPOINT = "/" + BaseEndpoint.PREFIX_ENDPOINT_SECURED + "mcp";
+
+    private static final String ENDPOINT = GROUP_ENDPOINT + "/{project}";
 
     private final McpServer server;
 
@@ -55,7 +59,24 @@ public class McpEndpoint {
     @PostMapping(ENDPOINT)
     ResponseEntity<String> message(@PathVariable("project") String project, @RequestBody(required = false) byte[] message,
             HttpServletRequest request, HttpServletResponse response) {
-        McpAnswer answer = server.handle(project, message, request, response);
+        return answered(server.handle(project, message, request, response));
+    }
+
+    /**
+     * Answers one message sent to the group of every application.
+     *
+     * @param message the JSON-RPC message
+     * @param request the request
+     * @param response the response
+     * @return the JSON-RPC response, or 202 without a body for a notification
+     */
+    @PostMapping(GROUP_ENDPOINT)
+    ResponseEntity<String> groupMessage(@RequestBody(required = false) byte[] message, HttpServletRequest request,
+            HttpServletResponse response) {
+        return answered(server.handleGroup(message, request, response));
+    }
+
+    private static ResponseEntity<String> answered(McpAnswer answer) {
         if (answer.body() == null) {
             return ResponseEntity.status(answer.status())
                                  .build();

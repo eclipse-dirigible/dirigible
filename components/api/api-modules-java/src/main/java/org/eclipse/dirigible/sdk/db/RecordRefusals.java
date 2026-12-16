@@ -45,6 +45,18 @@ public final class RecordRefusals {
     /** The default-language sentence refusing an action whose condition the record does not meet. */
     public static final String CONDITION_NOT_MET_TEXT = "{action} requires {condition}";
 
+    /**
+     * The key of the sentence refusing an action whose condition the record does not meet, without the
+     * condition's expression (dirigible #9359).
+     */
+    public static final String GUARD_NOT_MET_KEY = "actionGuardNotMet";
+
+    /**
+     * The default-language sentence refusing an action whose condition the record does not meet: the
+     * action and the record, never the expression, which no person reading it wrote.
+     */
+    public static final String GUARD_NOT_MET_TEXT = "{action} is not possible for this {entity} in its current state";
+
     /** The key of the sentence refusing a create-from already run for its source. */
     public static final String ALREADY_GENERATED_KEY = "actionAlreadyGenerated";
 
@@ -200,7 +212,9 @@ public final class RecordRefusals {
     }
 
     /**
-     * The refusal of a transition whose {@code when:} condition the record does not meet.
+     * The refusal of a transition whose {@code when:} condition the record does not meet, naming the
+     * condition as the model writes it. A transition generated before dirigible #9359 calls it; one
+     * generated since calls {@link #guardNotMet}, so a person never reads the expression.
      *
      * @param catalog the model catalog, or {@code null}
      * @param action the transition
@@ -209,6 +223,20 @@ public final class RecordRefusals {
      */
     public static ValidationException conditionNotMet(String catalog, Label action, String condition) {
         return refusal(catalog, CONDITION_NOT_MET_KEY, CONDITION_NOT_MET_TEXT, null, "action", action, "condition", condition);
+    }
+
+    /**
+     * The refusal of a transition whose {@code when:} condition the record does not meet, naming the
+     * action and the record (dirigible #9359). The condition's expression is the model's, not the
+     * reader's, so it is left to the log.
+     *
+     * @param catalog the model catalog, or {@code null}
+     * @param action the transition
+     * @param entity the record's entity
+     * @return the refusal, carrying the key and the parameters
+     */
+    public static ValidationException guardNotMet(String catalog, Label action, Label entity) {
+        return refusal(catalog, GUARD_NOT_MET_KEY, GUARD_NOT_MET_TEXT, null, "action", action, "entity", entity);
     }
 
     /**

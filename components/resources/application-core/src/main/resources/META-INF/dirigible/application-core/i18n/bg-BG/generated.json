@@ -248,6 +248,7 @@
       "fieldReferenceMissing": "„{label}“ {id} не съществува",
       "actionStatusNotAllowed": "„{action}“ е разрешено само от статус {allowed} - този запис „{entity}“ е в статус {status}",
       "actionConditionNotMet": "„{action}“ изисква {condition}",
+      "actionGuardNotMet": "„{action}“ не е възможно за този запис „{entity}“ в сегашното му състояние",
       "actionAlreadyGenerated": "„{action}“ вече е изпълнено за този запис „{entity}“",
       "lifecycleNoStatus": "Този запис „{entity}“ е в статус {status} и не може да остане без статус",
       "lifecycleMove": "Този запис „{entity}“ не може да премине от {from} към {to} - жизненият му цикъл не позволява тази стъпка",
