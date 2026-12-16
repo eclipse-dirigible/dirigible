@@ -27,7 +27,8 @@ operations; nothing is generated and there is no per-application integration cod
   characters of letters, digits, `_` and `-` (narrower than the protocol, because assistants are).
   Only a `@Get` without a `@Body` is offered; arguments are the path parameters (required) and the
   query parameters. `ToolDeclarations` is the one rule: `ToolCatalogue` lists by it and
-  `ToolClassConsumer` logs by it at publish, so a declaration that is not listed has a WARN saying why.
+  `ToolClassConsumer` reports by it at publish, so a declaration that is not listed has a WARN and a
+  Problems entry saying why.
   A name declared twice in a project is offered by neither declaration.
 - **Nothing is registered.** `ToolCatalogue` reads `ControllerRouter.snapshot()` on every request, so
   the tools follow a publish the moment the controllers do and there is no second state to keep in
@@ -48,8 +49,9 @@ operations; nothing is generated and there is no per-application integration cod
 - **The group's endpoint, `POST /services/mcp` (#9397), adds no tool of its own.** `McpServer`
   serves both endpoints from one path (`answer(serverName, tools, ...)`): the project's endpoint with
   `ToolCatalogue.of(project)` and the project's name, the group's with `ToolCatalogue.ofGroup()` and
-  the request's host, so every rule above - the two eras, the list filtered per caller, a call
-  through `ToolCaller` unchanged - holds there as well, per application.
+  the request's host, so every rule of this guide - the two eras, the list filtered per caller, a call
+  through `ToolCaller` unchanged, the typed schemas and `structuredContent` (#9349) - holds there as
+  well, per application.
   - **The group is every published project that offers a tool**, filtered per caller like any list:
     a caller without a role in one application sees none of its tools and keeps the rest. It is not a
     declared set. The registry is shared by every tenant, so the group of a tenant is the
@@ -61,7 +63,7 @@ operations; nothing is generated and there is no per-application integration cod
     of the SHA-256 of `<project>__<name>` as written, so it fits the name rule and is the same on
     every instance. A name two tools would carry (`my.shop` and `my_shop` both offering `third`) is
     offered by neither, the rule a project's own duplicate names follow, and `ToolClassConsumer`
-    warns at the publish. The project's own endpoint keeps the declared names: an assistant
+    warns at the publish (in the log only: the collision belongs to two projects, no one file). The project's own endpoint keeps the declared names: an assistant
     connected there is unaffected.
   - **The group exists with no tool at all** (an empty list, never 404), so a connection made before
     the first application is published sees it on the next list. A list may be kept for its
@@ -79,8 +81,9 @@ operations; nothing is generated and there is no per-application integration cod
 - **The list is the caller's.** `tools/list` leaves out a tool whose `@Roles` the caller lacks or whose
   address a constraint refuses (matched with the placeholders as declared), and answers
   `cacheScope: private`. `DEVELOPER` / `ADMINISTRATOR` pass every `@Roles` check, as on REST.
-- **The schemas are the OpenAPI document's (#9349).** `engine-java`'s `controller.schema` package is
-  the one builder: `JsonSchemas.of(Type)` writes JSON Schema 2020-12 from the declared Java type
+- **The schemas are the OpenAPI document's (#9349)**, on both endpoints alike (the group's lists a
+  tool under `<project>__<name>` with the schemas of the project's own). `engine-java`'s
+  `controller.schema` package is the one builder: `JsonSchemas.of(Type)` writes JSON Schema 2020-12 from the declared Java type
   (records, client entities, collections, maps, `Optional`, `java.time` in the wire format the invoker
   writes, enums), and `OperationSchemas` reads a route's parameters, body and result through it.
   `JavaControllerOpenApiPublisher` writes the same schema into its OpenAPI 3.0 fragment through
@@ -108,8 +111,8 @@ operations; nothing is generated and there is no per-application integration cod
   `McpGroupEndpointTest` (the group's, two applications offering a tool of the same name),
   `ToolCatalogueTest` (the group's names included), `ToolSchemasTest` and `ToolClassConsumerTest` (the
   schemas and the publish report), `McpStructuredResultTest` (a typed call's `structuredContent`, and
-  the tool error for no value), `McpTypedSchemasIT` (a generated application's tool: the OpenAPI
-  response schema and the tool list's `outputSchema` compared, `structuredContent` validated, the
-  Problems entry), and `McpEndpointIT` / `McpGroupEndpointIT` (the MCP Java SDK's client of both eras
+  the tool error for no value, on both endpoints), `McpTypedSchemasIT` (a generated application's
+  tool: the OpenAPI response schema and the tool list's `outputSchema` compared, `structuredContent`
+  validated, the same schemas and structured answer at the group's endpoint, the Problems entry), and `McpEndpointIT` / `McpGroupEndpointIT` (the MCP Java SDK's client of both eras
   with bearer tokens of the mock identity provider, each call compared with the REST call of the same
   user; the group's also removes and republishes an application under one open connection).

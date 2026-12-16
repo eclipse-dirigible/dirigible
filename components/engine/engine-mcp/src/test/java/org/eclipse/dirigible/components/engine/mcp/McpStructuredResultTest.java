@@ -43,13 +43,19 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * A tool that lists an output schema answers a value of it, or a tool error: never a success
- * without one (#9349).
+ * without one (#9349), at the application's endpoint and at the endpoint of every application.
  */
 class McpStructuredResultTest {
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private static final String ENDPOINT = "/services/mcp/shop";
+
+    /** The endpoint of every application, where the tool is named after its project. */
+    private static final String GROUP = "/services/mcp";
+
+    /** Each endpoint with the name the tool has there. */
+    private static final List<List<String>> ENDPOINTS = List.of(List.of(ENDPOINT, "receipt"), List.of(GROUP, "shop__receipt"));
 
     private MockMvc mvc;
 
@@ -72,47 +78,55 @@ class McpStructuredResultTest {
     @Test
     void aTypedAnswerIsTheStructuredContentOfTheCall() throws Exception {
         for (String revision : List.of("2026-07-28", "2025-06-18")) {
-            JsonNode result = call(revision, 7);
+            for (List<String> endpoint : ENDPOINTS) {
+                JsonNode result = call(endpoint, revision, 7);
 
-            assertFalse(result.get("isError")
-                              .asBoolean(),
-                    revision);
-            JsonNode structured = result.get("structuredContent");
-            assertEquals(JSON.readTree(text(result)), structured, revision);
-            assertEquals("Ада", structured.get("customer")
-                                          .asString(),
-                    revision);
+                String where = endpoint.get(0) + " " + revision;
+                assertFalse(result.get("isError")
+                                  .asBoolean(),
+                        where);
+                JsonNode structured = result.get("structuredContent");
+                assertEquals(JSON.readTree(text(result)), structured, where);
+                assertEquals("Ада", structured.get("customer")
+                                              .asString(),
+                        where);
+            }
         }
     }
 
     @Test
     void noAnswerFromATypedToolIsAToolError() throws Exception {
         for (String revision : List.of("2026-07-28", "2025-06-18")) {
-            JsonNode result = call(revision, 0);
+            for (List<String> endpoint : ENDPOINTS) {
+                JsonNode result = call(endpoint, revision, 0);
 
-            assertTrue(result.get("isError")
-                             .asBoolean(),
-                    revision);
-            assertNull(result.get("structuredContent"), revision);
-            assertEquals("The operation answered no value of the tool's output schema.", text(result), revision);
+                String where = endpoint.get(0) + " " + revision;
+                assertTrue(result.get("isError")
+                                 .asBoolean(),
+                        where);
+                assertNull(result.get("structuredContent"), where);
+                assertEquals("The operation answered no value of the tool's output schema.", text(result), where);
+            }
         }
     }
 
-    private JsonNode call(String revision, long id) throws Exception {
+    private JsonNode call(List<String> endpoint, String revision, long id) throws Exception {
+        String name = endpoint.get(1);
         String meta = revision.equals("2026-07-28")
                 ? ",\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}}"
                 : "";
-        var request = post(ENDPOINT).header("MCP-Protocol-Version", revision)
-                                    .content(("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"receipt\","
-                                            + "\"arguments\":{\"id\":" + id + "}" + meta + "}}").getBytes(StandardCharsets.UTF_8))
-                                    .with(servletRequest -> {
-                                        servletRequest.setUserPrincipal(() -> "ada");
-                                        servletRequest.setRemoteUser("ada");
-                                        return servletRequest;
-                                    });
+        var request = post(endpoint.get(0)).header("MCP-Protocol-Version", revision)
+                                           .content(("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\""
+                                                   + name + "\"," + "\"arguments\":{\"id\":" + id + "}" + meta + "}}").getBytes(
+                                                           StandardCharsets.UTF_8))
+                                           .with(servletRequest -> {
+                                               servletRequest.setUserPrincipal(() -> "ada");
+                                               servletRequest.setRemoteUser("ada");
+                                               return servletRequest;
+                                           });
         if (revision.equals("2026-07-28")) {
             request.header("Mcp-Method", "tools/call")
-                   .header("Mcp-Name", "receipt");
+                   .header("Mcp-Name", name);
         }
         MockHttpServletResponse response = mvc.perform(request)
                                               .andReturn()

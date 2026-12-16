@@ -73,6 +73,7 @@ class McpTypedSchemasIT extends IntegrationTest {
     private static final String GENERATED = "/services/java/" + PROJECT + "/gen/" + PROJECT + "/api/invoice/InvoiceController";
     private static final String TOOLS = "/services/java/" + PROJECT + "/custom/InvoiceTools";
     private static final String MCP = "/services/mcp/" + PROJECT;
+    private static final String GROUP = "/services/mcp";
     private static final String TOOLS_LOCATION = "/" + PROJECT + "/custom/InvoiceTools.java";
     private static final String BASIC_ADMIN = "Basic " + Base64.getEncoder()
                                                                .encodeToString("admin:admin".getBytes(StandardCharsets.UTF_8));
@@ -186,7 +187,7 @@ class McpTypedSchemasIT extends IntegrationTest {
                              .path("description")
                              .asString()).isEqualTo("Internal note");
 
-        McpSyncClient assistant = assistant();
+        McpSyncClient assistant = assistant(MCP);
         Map<String, Tool> tools = new LinkedHashMap<>();
         assistant.listTools()
                  .list()
@@ -231,6 +232,26 @@ class McpTypedSchemasIT extends IntegrationTest {
         CallToolResult totals = assistant.tool("invoice_totals")
                                          .call();
         assertThat(totals.structuredContent()).isNull();
+
+        // the endpoint of every application offers the same tool under its project's name, described
+        // alike and answering the same structured content
+        McpSyncClient group = assistant(GROUP);
+        Map<String, Tool> groupTools = new LinkedHashMap<>();
+        group.listTools()
+             .list()
+             .tools()
+             .forEach(tool -> groupTools.put(tool.name(), tool));
+        Tool groupById = groupTools.get(PROJECT + "__invoice_by_id");
+        assertThat(groupById).isNotNull();
+        assertThat(requiredSorted(tree(groupById.inputSchema()))).isEqualTo(requiredSorted(tree(byId.inputSchema())));
+        assertThat(requiredSorted(tree(groupById.outputSchema()))).isEqualTo(requiredSorted(tree(byId.outputSchema())));
+        assertThat(groupTools.get(PROJECT + "__invoice_totals")
+                             .outputSchema()).isNull();
+        CallToolResult groupCall = group.tool(PROJECT + "__invoice_by_id")
+                                        .arguments(Map.of("id", invoice))
+                                        .call();
+        assertThat(groupCall.isError()).isNotEqualTo(Boolean.TRUE);
+        assertThat(tree(groupCall.structuredContent())).isEqualTo(JSON.readTree(text));
 
         // a client of the revision before the stateless one is given an object-rooted schema only
         try (io.modelcontextprotocol.client.McpSyncClient earlier = earlierAssistant()) {
@@ -378,8 +399,8 @@ class McpTypedSchemasIT extends IntegrationTest {
         return JSON.readTree(document.get());
     }
 
-    private McpSyncClient assistant() {
-        HttpClientMcpTransport transport = HttpClientMcpTransport.builder("http://localhost:" + port + MCP)
+    private McpSyncClient assistant(String endpoint) {
+        HttpClientMcpTransport transport = HttpClientMcpTransport.builder("http://localhost:" + port + endpoint)
                                                                  .requestCustomizer(McpHttpRequestCustomizer.fromSync((request, headers,
                                                                          context) -> headers.set("Authorization", BASIC_ADMIN)))
                                                                  .build();
