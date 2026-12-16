@@ -30,6 +30,20 @@ public class SchemaMetadata {
     private static final Logger logger = LoggerFactory.getLogger(SchemaMetadata.class);
 
     /**
+     * Sanitizes values before writing them to plain-text logs.
+     *
+     * @param value the value to sanitize
+     * @return the sanitized value
+     */
+    private static String sanitizeForLog(String value) {
+        if (value == null) {
+            return null;
+        }
+        return value.replace('\n', ' ')
+                    .replace('\r', ' ');
+    }
+
+    /**
      * The name.
      */
     private String name;
@@ -99,7 +113,7 @@ public class SchemaMetadata {
         } catch (Exception e) {
             this.procedures = new ArrayList<ProcedureMetadata>();
             if (logger.isErrorEnabled()) {
-                logger.error("Cannot list the {} of schema [{}]", "procedures", name, e);
+                logger.error("Cannot list the {} of schema [{}]", "procedures", sanitizeForLog(name), e);
             }
         }
 
@@ -108,7 +122,7 @@ public class SchemaMetadata {
         } catch (Exception e) {
             this.functions = new ArrayList<FunctionMetadata>();
             if (logger.isErrorEnabled()) {
-                logger.error("Cannot list the {} of schema [{}]", "functions", name, e);
+                logger.error("Cannot list the {} of schema [{}]", "functions", sanitizeForLog(name), e);
             }
         }
 
@@ -117,7 +131,7 @@ public class SchemaMetadata {
         } catch (Exception e) {
             this.sequences = new ArrayList<SequenceMetadata>();
             if (logger.isErrorEnabled()) {
-                logger.error("Cannot list the {} of schema [{}]", "sequences", name, e);
+                logger.error("Cannot list the {} of schema [{}]", "sequences", sanitizeForLog(name), e);
             }
         }
     }
