@@ -390,8 +390,8 @@ public class UserFacade {
 
     /**
      * The language of the current thread ({@link EffectiveLanguage#find()}): the bound one, else the
-     * first range of the request's {@code Accept-Language}, normalized ({@code bg_BG} is
-     * {@code bg-BG}).
+     * request's {@code Accept-Language} negotiated against the offered languages, in the offered form
+     * ({@code bg_BG} is {@code bg-BG}; a language not offered is none, #9376).
      *
      * @return the language; {@code *} in a request that names none, {@code null} outside a request
      */
@@ -413,8 +413,8 @@ public class UserFacade {
      * The language of the current thread when one is known ({@link EffectiveLanguage#find()}, #9162),
      * without logging anything when none is: the thread-bound language ({@link ThreadLanguage} - a
      * render's override, or the language of the user whose write raised the event being handled), else
-     * the request's {@code Accept-Language}. A request that names no language ({@code *}) or a
-     * malformed one answers empty.
+     * the request's {@code Accept-Language} negotiated against the offered languages (#9376). A request
+     * that names no offered language, any language ({@code *}) or a malformed one answers empty.
      *
      * @return the language, or empty outside a request and without a bound language
      */
@@ -431,7 +431,8 @@ public class UserFacade {
      * {@link #clearLanguage()}, so pooled worker threads never leak it; within an HTTP request the
      * platform also clears it when the request ends (#9043).
      *
-     * @param language the language to bind (a null or blank value leaves the override unset)
+     * @param language the language to bind; a null or blank value clears the binding - nothing is
+     *        bound, the request's language applies - which also ends a {@link #bindNoLanguage()}
      */
     public static void setLanguage(String language) {
         ThreadLanguage.set(language);
@@ -448,7 +449,8 @@ public class UserFacade {
      * Binds a language for the scope of a try-with-resources block and restores the one bound before it
      * when the block ends (#8776) - see {@link ThreadLanguage#bind(String)}.
      *
-     * @param language the language to bind (a null or blank value binds none for the scope)
+     * @param language the language to bind; a null or blank value binds nothing for the scope - the
+     *        request's language applies, unlike {@link #bindNoLanguage()}
      * @return the scope, whose {@code close} restores the previous language
      */
     public static ThreadLanguage.Scope bindLanguage(String language) {

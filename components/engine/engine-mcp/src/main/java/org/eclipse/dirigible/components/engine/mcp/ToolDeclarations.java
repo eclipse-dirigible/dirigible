@@ -12,6 +12,10 @@ package org.eclipse.dirigible.components.engine.mcp;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Parameter;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Optional;
 import java.util.regex.Pattern;
 import org.eclipse.dirigible.sdk.http.Body;
@@ -31,6 +35,17 @@ final class ToolDeclarations {
      */
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9_-]{1,64}");
 
+    private static final int MAX_NAME_LENGTH = 64;
+
+    /** What a project name may not carry into a tool name. */
+    private static final Pattern NOT_IN_NAME = Pattern.compile("[^A-Za-z0-9_-]");
+
+    /** Between the project and the tool in a name of the group. */
+    private static final String GROUP_SEPARATOR = "__";
+
+    /** The hexadecimal digits of the digest that ends a name of the group that was shortened. */
+    private static final int DIGEST_LENGTH = 8;
+
     private ToolDeclarations() {}
 
     /**
@@ -46,6 +61,40 @@ final class ToolDeclarations {
         return declared.isEmpty() ? method.getDeclaringClass()
                                           .getSimpleName()
                 + "_" + method.getName() : declared;
+    }
+
+    /**
+     * The name a tool is offered by at the group's endpoint, where the tools of every project meet:
+     * {@code <project>__<name>}, each character of the project's name that a tool name cannot carry
+     * replaced by {@code _}. A name longer than 64 characters keeps its first 55 and ends with
+     * {@code _} and eight hexadecimal digits of the SHA-256 of {@code <project>__<name>} as written, so
+     * it stays within what assistants accept, keeps the project it starts with, and is the same on
+     * every instance and every publish.
+     *
+     * @param project the project offering the tool
+     * @param name the name the tool is offered by in its project, which {@link #refusalOf} accepted
+     * @return the name in the group
+     */
+    static String groupNameOf(String project, String name) {
+        String grouped = NOT_IN_NAME.matcher(project)
+                                    .replaceAll("_")
+                + GROUP_SEPARATOR + name;
+        if (grouped.length() <= MAX_NAME_LENGTH) {
+            return grouped;
+        }
+        String digest = HexFormat.of()
+                                 .formatHex(sha256(project + GROUP_SEPARATOR + name))
+                                 .substring(0, DIGEST_LENGTH);
+        return grouped.substring(0, MAX_NAME_LENGTH - DIGEST_LENGTH - 1) + "_" + digest;
+    }
+
+    private static byte[] sha256(String text) {
+        try {
+            return MessageDigest.getInstance("SHA-256")
+                                .digest(text.getBytes(StandardCharsets.UTF_8));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("Every Java runtime provides SHA-256", e);
+        }
     }
 
     /**

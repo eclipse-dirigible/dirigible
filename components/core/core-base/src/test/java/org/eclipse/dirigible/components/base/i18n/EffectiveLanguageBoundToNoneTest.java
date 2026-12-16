@@ -13,8 +13,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import org.eclipse.dirigible.commons.config.Configuration;
+import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.base.context.ThreadLanguage;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -25,9 +28,15 @@ import jakarta.servlet.http.HttpServletRequest;
  */
 class EffectiveLanguageBoundToNoneTest {
 
+    @BeforeEach
+    void offer() {
+        Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "en,bg");
+    }
+
     @AfterEach
     void clear() {
         ThreadLanguage.clear();
+        Configuration.remove(DirigibleConfig.APPLICATION_LANGUAGES.getKey());
     }
 
     @Test

@@ -45,7 +45,7 @@
   </div>
 
   <div x-h-split class="flex-1" data-orientation="horizontal" data-variant="border">
-    <div x-h-split-panel data-size="35%" data-min="320">
+    <div x-h-split-panel data-size="35%" data-min="320" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
       <div x-show="state.loaded && !state.loadError && state.items.length === 0" x-h-info-page class="p-4">
         <div x-h-info-page-header>
           <div x-h-info-page-media.icon><svg x-h-lucide data-lucide="message-square" role="presentation" aria-hidden="true"></svg></div>
@@ -84,7 +84,7 @@
       </div>
     </div>
 
-    <div x-h-split-panel data-size="65%" data-min="420">
+    <div x-h-split-panel data-size="65%" data-min="420" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
       <div x-show="!state.selected" x-h-info-page class="p-4">
         <div x-h-info-page-header>
           <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-info" role="presentation" aria-hidden="true"></svg></div>

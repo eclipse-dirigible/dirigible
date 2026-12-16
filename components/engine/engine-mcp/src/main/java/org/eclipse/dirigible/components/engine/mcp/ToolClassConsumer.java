@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.engine.mcp;
 
 import java.lang.reflect.Method;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -123,6 +124,19 @@ class ToolClassConsumer implements JavaClassConsumer {
                         project, name);
             }
         }
+        catalogue.duplicateGroupNames()
+                 .forEach((groupName, tools) -> {
+                     List<String> owners = tools.stream()
+                                                .map(tool -> tool.entry()
+                                                                 .project())
+                                                .toList();
+                     if (owners.stream()
+                               .anyMatch(loadedProjects::contains)) {
+                         LOGGER.warn(
+                                 "The tools of projects {} are all named [{}] at the endpoint of every application, so none of them is offered there.",
+                                 owners, groupName);
+                     }
+                 });
         loadedProjects.clear();
     }
 

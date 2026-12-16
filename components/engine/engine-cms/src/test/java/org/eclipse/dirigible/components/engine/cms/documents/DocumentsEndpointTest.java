@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.eclipse.dirigible.components.base.refusal.Refusal;
+import org.eclipse.dirigible.components.engine.cms.CmisObjectNotFoundException;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
@@ -99,5 +100,18 @@ class DocumentsEndpointTest {
 
         assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, answer.getStatusCode());
         assertNull(answer.getReason());
+    }
+
+    @Test
+    void anObjectThatIsGoneIsAConflictNamingItWhicheverProviderSaidSo() throws IOException {
+        doThrow(new CmisObjectNotFoundException("/docs/a.txt")).when(documentsService)
+                                                               .delete(any(), anyBoolean(), any());
+
+        Refusal refusal = assertThrows(Refusal.class, () -> endpoint.delete(List.of("/docs/a.txt"), true, null));
+
+        assertEquals(HttpStatus.CONFLICT, refusal.getStatus());
+        assertEquals("application-core:refusals.cms.itemGone", refusal.getMessageKey());
+        assertEquals("a.txt", refusal.getMessageParams()
+                                     .get("name"));
     }
 }

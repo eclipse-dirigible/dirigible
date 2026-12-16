@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.commons.config;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
@@ -107,12 +108,7 @@ public final class AppLanguage {
         if (wanted.isEmpty() || candidates == null) {
             return Optional.empty();
         }
-        String locale = wanted.get().locale;
-        Optional<String> exact = candidates.stream()
-                                           .filter(Objects::nonNull)
-                                           .filter(candidate -> of(candidate).map(that -> that.locale.equalsIgnoreCase(locale))
-                                                                             .orElse(false))
-                                           .findFirst();
+        Optional<String> exact = exact(candidates, wanted.get());
         if (exact.isPresent()) {
             return exact;
         }
@@ -121,6 +117,41 @@ public final class AppLanguage {
                          .sorted()
                          .filter(candidate -> wanted.get()
                                                     .matches(candidate))
+                         .findFirst();
+    }
+
+    /**
+     * The same rule over candidates whose order means something - the offered languages, the default
+     * one first: the candidate naming the language exactly, else the first one sharing its primary
+     * subtag in the order given, not in alphabetical order (#9376). {@link #pick(Collection, String)}
+     * sorts because a folder listing has no order of its own.
+     *
+     * @param candidates the candidates, in their order
+     * @param language the language looked for
+     * @return the matching candidate as written, or empty
+     */
+    public static Optional<String> pickInOrder(List<String> candidates, String language) {
+        Optional<AppLanguage> wanted = of(language);
+        if (wanted.isEmpty() || candidates == null) {
+            return Optional.empty();
+        }
+        Optional<String> exact = exact(candidates, wanted.get());
+        if (exact.isPresent()) {
+            return exact;
+        }
+        return candidates.stream()
+                         .filter(Objects::nonNull)
+                         .filter(candidate -> wanted.get()
+                                                    .matches(candidate))
+                         .findFirst();
+    }
+
+    /** The candidate naming a language exactly, ignoring case and {@code _} / {@code -}. */
+    private static Optional<String> exact(Collection<String> candidates, AppLanguage wanted) {
+        return candidates.stream()
+                         .filter(Objects::nonNull)
+                         .filter(candidate -> of(candidate).map(that -> that.locale.equalsIgnoreCase(wanted.locale))
+                                                           .orElse(false))
                          .findFirst();
     }
 

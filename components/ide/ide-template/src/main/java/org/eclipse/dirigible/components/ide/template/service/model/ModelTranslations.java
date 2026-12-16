@@ -222,7 +222,7 @@ final class ModelTranslations {
      */
     static final List<Map.Entry<String, String>> STATUS_ACTION_MESSAGES = List.of( //
             Map.entry("actionStatusNotAllowed", "{action} is allowed only from {allowed} - this {entity} is {status}"), //
-            Map.entry("actionConditionNotMet", "{action} requires {condition}"), //
+            Map.entry("actionGuardNotMet", "{action} is not possible for this {entity} in its current state"), //
             Map.entry("actionAlreadyGenerated", "{action} was already generated from this {entity}"));
 
     /** The refusals of a status move a {@code lifecycle:} does not declare (dirigible #8775). */

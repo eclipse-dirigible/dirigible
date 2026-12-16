@@ -362,7 +362,7 @@ document.addEventListener('alpine:init', () => {
     // not have it. The {property} placeholders stay as authored; the dialog fills them afterwards.
     async inLanguage(action) {
       const key = action.texts.key;
-      const translate = (path, text) => (text && typeof window.T === 'function') ? window.T(key + '.' + path, text) : text;
+      const translate = (path, text) => text ? T(key + '.' + path, text) : text;
       if (window.AppI18nAddNamespaces && key.indexOf(':') > 0) await AppI18nAddNamespaces([key.split(':')[0]]);
       const translated = { ...action, texts: null };
       if (action.description) translated.description = translate('description', action.description);

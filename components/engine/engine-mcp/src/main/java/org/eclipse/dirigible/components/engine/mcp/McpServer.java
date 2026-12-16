@@ -27,9 +27,11 @@ import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Answers the Model Context Protocol messages of one application: discovery, the list of its tools
- * and a tool call. It keeps nothing between two messages - no session, no negotiated state - so any
- * instance answers any message, and a client of either era is served by what its message says.
+ * Answers the Model Context Protocol messages of one application, or of the group of every
+ * application: discovery, the list of the tools and a tool call. Both are served by one path, which
+ * takes a set of tools and the name the server goes by. It keeps nothing between two messages - no
+ * session, no negotiated state - so any instance answers any message, and a client of either era is
+ * served by what its message says.
  */
 @Component
 class McpServer {
@@ -80,7 +82,25 @@ class McpServer {
         if (tools.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "The application offers no tools");
         }
+        return answer(project, tools, message, request, response);
+    }
 
+    /**
+     * Answers one message sent to the group: the tools of every application, each named after its
+     * application. The group exists while no application offers a tool, with an empty list, so a
+     * connection made before the first one is published sees it with no reconnection.
+     *
+     * @param message the body of the request
+     * @param request the request, which carries the caller and the host the group is served at
+     * @param response the response the message is answered on
+     * @return the answer
+     */
+    McpAnswer handleGroup(byte[] message, HttpServletRequest request, HttpServletResponse response) {
+        return answer(request.getServerName(), catalogue.ofGroup(), message, request, response);
+    }
+
+    private McpAnswer answer(String serverName, List<ToolDefinition> tools, byte[] message, HttpServletRequest request,
+            HttpServletResponse response) {
         JsonNode rpc;
         try {
             rpc = JSON.readTree(message == null ? new byte[0] : message);
@@ -103,7 +123,7 @@ class McpServer {
 
         JsonNode params = rpc.path("params");
         if (McpProtocol.METHOD_INITIALIZE.equals(method)) {
-            return result(id, initialized(project, params));
+            return result(id, initialized(serverName, params));
         }
         JsonNode meta = params.path("_meta");
         String metaVersion = text(meta.get(McpProtocol.META_PROTOCOL_VERSION));
@@ -120,7 +140,7 @@ class McpServer {
 
         switch (method) {
             case McpProtocol.METHOD_DISCOVER:
-                return modern ? result(id, discovered(project)) : methodNotFound(id);
+                return modern ? result(id, discovered(serverName)) : methodNotFound(id);
             case McpProtocol.METHOD_PING:
                 return modern ? methodNotFound(id) : result(id, NODES.objectNode());
             case McpProtocol.METHOD_TOOLS_LIST:
@@ -163,24 +183,24 @@ class McpServer {
         return null;
     }
 
-    private static ObjectNode discovered(String project) {
+    private static ObjectNode discovered(String serverName) {
         ObjectNode result = complete();
         ArrayNode versions = result.putArray("supportedVersions");
         McpProtocol.SUPPORTED.forEach(versions::add);
         result.set("capabilities", capabilities());
         result.putObject("_meta")
-              .set(McpProtocol.META_SERVER_INFO, serverInfo(project));
+              .set(McpProtocol.META_SERVER_INFO, serverInfo(serverName));
         cached(result, DISCOVERY_TTL_MILLIS);
         return result;
     }
 
     /** The answer to the handshake of the earlier revisions, which opens no session here. */
-    private static ObjectNode initialized(String project, JsonNode params) {
+    private static ObjectNode initialized(String serverName, JsonNode params) {
         String requested = text(params.get("protocolVersion"));
         ObjectNode result = NODES.objectNode();
         result.put("protocolVersion", McpProtocol.LEGACY.contains(requested) ? requested : McpProtocol.LEGACY.getFirst());
         result.set("capabilities", capabilities());
-        result.set("serverInfo", serverInfo(project));
+        result.set("serverInfo", serverInfo(serverName));
         return result;
     }
 
@@ -286,10 +306,10 @@ class McpServer {
         return capabilities;
     }
 
-    private static ObjectNode serverInfo(String project) {
+    private static ObjectNode serverInfo(String serverName) {
         String version = DirigibleConfig.PRODUCT_VERSION.getStringValue();
         return NODES.objectNode()
-                    .put("name", project)
+                    .put("name", serverName)
                     .put("version", version == null || version.isBlank() ? "unknown" : version);
     }
 

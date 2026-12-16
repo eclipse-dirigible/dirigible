@@ -75,6 +75,7 @@ public class JdtLsManager implements DisposableBean, ApplicationRunner, Applicat
 
     private static final Logger logger = LoggerFactory.getLogger(JdtLsManager.class);
 
+    private static final List<String> JVM_OPTION_VARIABLES = List.of("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS");
     private static final String PREFER_IPV6_ADDRESSES = "java.net.preferIPv6Addresses";
 
     /** key = "username/workspace" → running instance */
@@ -307,8 +308,31 @@ public class JdtLsManager implements DisposableBean, ApplicationRunner, Applicat
         logger.info("[java-lsp] Starting JDT.LS for {}/{} → {} with a {} MiB heap", sanitize(username), sanitize(workspace),
                 workspaceRootPath, heap / LanguageServerMemory.MIB);
 
-        Process process = new ProcessBuilder(cmd).start();
+        Process process = languageServerProcess(cmd).start();
         return new JdtLsInstance(process, virtualRoot, realRoot, workspaceRootPath, heap, sanitize(instanceKey(username, workspace)));
+    }
+
+    /**
+     * Prepares the language server's process without the JVM option variables of this one: a JDWP agent
+     * switched on for the platform through {@code JAVA_TOOL_OPTIONS} would otherwise start in the
+     * language server too, fail to listen on the platform's port and kill it.
+     *
+     * @param command the language server's command line
+     * @return the process builder, its environment cleared of the variables the JVM launcher reads
+     *         options from
+     */
+    static ProcessBuilder languageServerProcess(List<String> command) {
+        return languageServerProcess(new ProcessBuilder(command));
+    }
+
+    static ProcessBuilder languageServerProcess(ProcessBuilder builder) {
+        withoutJvmOptionVariables(builder.environment());
+        return builder;
+    }
+
+    static void withoutJvmOptionVariables(Map<String, String> environment) {
+        environment.keySet()
+                   .removeAll(JVM_OPTION_VARIABLES);
     }
 
     /**

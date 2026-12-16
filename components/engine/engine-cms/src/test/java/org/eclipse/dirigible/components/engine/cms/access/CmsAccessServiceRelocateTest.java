@@ -115,6 +115,40 @@ class CmsAccessServiceRelocateTest {
     }
 
     @Test
+    void aMoveThatFailsAfterTheContentLandedKeepsTheGrantsOnTheNewPath() {
+        IOException failure = new IOException("cleanup failed after the copy");
+
+        assertSame(failure, assertThrows(IOException.class, () -> service.relocate("/docs", "/papers", "admin", () -> {
+            throw failure;
+        }, () -> true)));
+
+        assertTrue(stored.containsAll(
+                List.of(new CmsAccessGrant("/papers/locked", "READ", "auditor"), new CmsAccessGrant("/papers/locked", "WRITE", "auditor"),
+                        new CmsAccessGrant("/papers/locked/deep/file.txt", "READ", "auditor"))),
+                stored.toString());
+    }
+
+    @Test
+    void aMoveThatFailsAndCannotBeCheckedKeepsTheGrantsOnTheNewPath() {
+        assertThrows(IOException.class, () -> service.relocate("/docs", "/papers", "admin", () -> {
+            throw new IOException("failed");
+        }, () -> {
+            throw new IllegalStateException("store down");
+        }));
+
+        assertTrue(stored.contains(new CmsAccessGrant("/papers/locked", "READ", "auditor")), stored.toString());
+    }
+
+    @Test
+    void aMoveThatFailsWithTheContentNotAtTheNewPathTakesTheCopiesBack() {
+        assertThrows(IOException.class, () -> service.relocate("/docs", "/papers", "admin", () -> {
+            throw new IOException("failed");
+        }, () -> false));
+
+        assertEquals(List.of(LOCKED_READ, LOCKED_WRITE, FILE_READ, SIBLING_READ), stored);
+    }
+
+    @Test
     void grantsThatCannotBeCarriedRefuseTheMove() throws SQLException {
         doThrow(new SQLException("down")).when(store)
                                          .addAll(anyList(), any());

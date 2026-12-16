@@ -15,6 +15,8 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
+import org.eclipse.dirigible.commons.config.Configuration;
+import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.base.context.ThreadContextFacade;
 import org.eclipse.dirigible.components.base.context.ThreadLanguage;
 import org.junit.jupiter.api.AfterEach;
@@ -64,10 +66,16 @@ class OriginatingUserPropertyTest {
 
     @Test
     void withoutABoundLanguageTheRequestsIsStamped() throws Exception {
-        inRequest("bg-BG,en;q=0.8");
-        OriginatingUserProperty.stamp(message);
-        // The first range, normalized as every layer reads it (#9162).
-        verify(message).setStringProperty(OriginatingUserProperty.LANGUAGE_PROPERTY_NAME, "bg-BG");
+        Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "en,bg");
+        try {
+            inRequest("bg-BG,en;q=0.8");
+            OriginatingUserProperty.stamp(message);
+            // The first range an offered language matches, in the offered form, as every layer reads it
+            // (#9162, #9376).
+            verify(message).setStringProperty(OriginatingUserProperty.LANGUAGE_PROPERTY_NAME, "bg");
+        } finally {
+            Configuration.remove(DirigibleConfig.APPLICATION_LANGUAGES.getKey());
+        }
     }
 
     @Test

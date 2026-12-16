@@ -80,7 +80,8 @@ public class DataTransferReverseTableProcessor {
      * @throws SQLException the SQL exception
      */
     public static PersistenceTableModel reverseTable(DataSource dataSource, String schemaName, String tableName) throws SQLException {
-        return DatabaseMetadataUtil.getTableMetadata(tableName, schemaName, dataSource);
+        PersistenceTableModel tableModel = DatabaseMetadataUtil.getTableMetadata(tableName, schemaName, dataSource);
+        return tableModel == null ? null : DataTransferColumnTypes.standardize(tableModel);
     }
 
 }

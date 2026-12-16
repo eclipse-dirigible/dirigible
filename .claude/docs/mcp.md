@@ -1,8 +1,9 @@
 ## Model Context Protocol endpoint (`engine-mcp`)
 
 An AI assistant reads an application's data on a person's behalf at `POST /services/mcp/<project>`
-(#9348, the first issue of epic #9347). The tools are the application's own controller operations;
-nothing is generated and there is no per-application integration code.
+(#9348, the first issue of epic #9347), or the data of every application of the tenant through one
+connection at `POST /services/mcp` (#9397). The tools are the applications' own controller
+operations; nothing is generated and there is no per-application integration code.
 
 - Module: `components/engine/engine-mcp`, package `org.eclipse.dirigible.components.engine.mcp`,
   registered in `group-engines`, so it is in every edition. It depends on `engine-java`,
@@ -44,6 +45,28 @@ nothing is generated and there is no per-application integration code.
   (`ThreadContextFacade`), because the SDK's `Request` / `Response` facades answer from there: without
   it an operation reading a parameter through the facade saw the JSON-RPC POST, and one writing
   through it wrote into the tool call's own answer.
+- **The group's endpoint, `POST /services/mcp` (#9397), adds no tool of its own.** `McpServer`
+  serves both endpoints from one path (`answer(serverName, tools, ...)`): the project's endpoint with
+  `ToolCatalogue.of(project)` and the project's name, the group's with `ToolCatalogue.ofGroup()` and
+  the request's host, so every rule above - the two eras, the list filtered per caller, a call
+  through `ToolCaller` unchanged - holds there as well, per application.
+  - **The group is every published project that offers a tool**, filtered per caller like any list:
+    a caller without a role in one application sees none of its tools and keeps the rest. It is not a
+    declared set. The registry is shared by every tenant, so the group of a tenant is the
+    instance's projects, served on the tenant's host and called in its context; two unrelated suites
+    in one instance meet in one list, told apart by name and narrowed by roles and `.access` only.
+  - **A tool is named after its project there** (`ToolDeclarations.groupNameOf`):
+    `<project>__<name>`, every character of the project's name outside `[A-Za-z0-9_-]` replaced by
+    `_`. A name past 64 characters keeps its first 55 and ends with `_` and eight hexadecimal digits
+    of the SHA-256 of `<project>__<name>` as written, so it fits the name rule and is the same on
+    every instance. A name two tools would carry (`my.shop` and `my_shop` both offering `third`) is
+    offered by neither, the rule a project's own duplicate names follow, and `ToolClassConsumer`
+    warns at the publish. The project's own endpoint keeps the declared names: an assistant
+    connected there is unaffected.
+  - **The group exists with no tool at all** (an empty list, never 404), so a connection made before
+    the first application is published sees it on the next list. A list may be kept for its
+    `ttlMs` (60 s); the server sends no `list_changed` notification, since it opens no stream.
+  - The address and the naming are what connected assistants remember: change neither.
 - **Cross-origin calls are the platform's existing rules**, not the endpoint's: a POST carrying a
   session or basic credentials from another origin is refused by `CrossSiteRequestFilter` (#7644), a
   bearer call from a browser needs its origin in `DIRIGIBLE_CORS_ALLOWED_ORIGINS`. That is the Origin
@@ -79,11 +102,14 @@ nothing is generated and there is no per-application integration code.
   a tool error (`isError: true`) naming that, never a success without `structuredContent`.
 - Not here yet, each with its issue: OAuth sign-in for assistants
   (#9350; until then a bearer token or session the deployment already accepts), the intent `tools:`
-  construct (#9351), write tools (#9353), administration and audit (#9354), one endpoint for a group of
-  applications (#9397).
+  construct (#9351), write tools (#9353), administration and audit (#9354). The audience of a token
+  and the access switch per tenant have to cover the group's endpoint as well.
 - Tests: `McpEndpointTest` (the endpoint over the real router, invoker and access decision),
-  `ToolCatalogueTest`, `ToolSchemasTest` and `ToolClassConsumerTest` (the schemas and the publish
-  report), `McpStructuredResultTest` (a typed call's `structuredContent`, and the tool error for no value), `McpTypedSchemasIT` (a generated application's tool: the OpenAPI response schema and the
-  tool list's `outputSchema` compared, `structuredContent` validated, the Problems entry), and
-  `McpEndpointIT` (the MCP Java SDK's client of both eras with bearer tokens of
-  the mock identity provider, each call compared with the REST call of the same user).
+  `McpGroupEndpointTest` (the group's, two applications offering a tool of the same name),
+  `ToolCatalogueTest` (the group's names included), `ToolSchemasTest` and `ToolClassConsumerTest` (the
+  schemas and the publish report), `McpStructuredResultTest` (a typed call's `structuredContent`, and
+  the tool error for no value), `McpTypedSchemasIT` (a generated application's tool: the OpenAPI
+  response schema and the tool list's `outputSchema` compared, `structuredContent` validated, the
+  Problems entry), and `McpEndpointIT` / `McpGroupEndpointIT` (the MCP Java SDK's client of both eras
+  with bearer tokens of the mock identity provider, each call compared with the REST call of the same
+  user; the group's also removes and republishes an application under one open connection).

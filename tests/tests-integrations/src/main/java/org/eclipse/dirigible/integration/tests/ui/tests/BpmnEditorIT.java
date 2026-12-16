@@ -11,6 +11,7 @@ package org.eclipse.dirigible.integration.tests.ui.tests;
 
 import com.codeborne.selenide.Condition;
 import com.codeborne.selenide.Selenide;
+import com.codeborne.selenide.WebDriverRunner;
 import org.eclipse.dirigible.tests.base.UserInterfaceIntegrationTest;
 import org.eclipse.dirigible.tests.framework.browser.HtmlAttribute;
 import org.eclipse.dirigible.tests.framework.browser.HtmlElementType;
@@ -18,6 +19,8 @@ import org.eclipse.dirigible.tests.framework.ide.Workbench;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.openqa.selenium.By;
+import org.openqa.selenium.Keys;
+import org.openqa.selenium.interactions.Actions;
 
 import java.time.Duration;
 
@@ -53,6 +56,8 @@ public class BpmnEditorIT extends UserInterfaceIntegrationTest {
 
     private static final String PROJECT = "BpmnEditorIT";
     private static final String BPMN_FILE = "bpmn-new.bpmn";
+    private static final String TYPED_IN_PLACE = "Typed In Place";
+    private static final String TYPED_BY_KEYBOARD = "Typed By Keyboard";
 
     @Test
     void bpmnEditor_boots_popups_close_and_rename_save_publishes() {
@@ -242,6 +247,43 @@ public class BpmnEditorIT extends UserInterfaceIntegrationTest {
         Selenide.sleep(500);
         browser.findElementInAllFrames(By.xpath("//*[local-name()='tspan' and contains(.,'Renamed Task')]"));
 
+        // The save shortcut with the caret still in the in-place label input, no click anywhere: the
+        // keyboard
+        // save must reach the editor from inside the input and commit the label (issue #9408).
+        Selenide.$(By.id("svg-my-service-task"))
+                .doubleClick();
+        Selenide.$(By.id("shapeTextInput"))
+                .shouldBe(Condition.visible, Duration.ofSeconds(5));
+        Selenide.executeJavaScript("var ed = angular.element(document.body).injector().get('editorManager').getEditor();"
+                + "var p = ed.loadedPlugins.find(function(x){return x.type==='ORYX.Plugins.RenameShapes';});" + "p.shownTextField.value = '"
+                + TYPED_BY_KEYBOARD + "'; p.shownTextField.focus();");
+        Keys modifier = String.valueOf((Object) Selenide.executeJavaScript("return navigator.platform;"))
+                              .contains("Mac") ? Keys.COMMAND : Keys.CONTROL;
+        new Actions(WebDriverRunner.getWebDriver()).keyDown(modifier)
+                                                   .sendKeys("s")
+                                                   .keyUp(modifier)
+                                                   .perform();
+        String savedByKeyboard = "";
+        for (int i = 0; i < 30 && !savedByKeyboard.contains("name=\"" + TYPED_BY_KEYBOARD + "\""); i++) {
+            Selenide.sleep(500);
+            savedByKeyboard = String.valueOf((Object) Selenide.executeJavaScript(
+                    "var x = new XMLHttpRequest();" + "x.open('GET', '/services/ide/workspaces/workspace/" + PROJECT + "/" + BPMN_FILE
+                            + "', false);" + "x.send();" + "return x.responseText;"));
+        }
+        Assertions.assertTrue(savedByKeyboard.contains("name=\"" + TYPED_BY_KEYBOARD + "\""),
+                "A keyboard save with the caret in the label input left the label out of the saved .bpmn: " + savedByKeyboard);
+
+        // A label still being typed in place when the save arrives: the IDE's Save never produces a
+        // mouse-down in this frame, so nothing commits it. Leave the input open (no commit) and let the
+        // save below do it (issue #9408).
+        Selenide.$(By.id("svg-my-service-task"))
+                .doubleClick();
+        Selenide.$(By.id("shapeTextInput"))
+                .shouldBe(Condition.visible, Duration.ofSeconds(5));
+        Selenide.executeJavaScript("var ed = angular.element(document.body).injector().get('editorManager').getEditor();"
+                + "var p = ed.loadedPlugins.find(function(x){return x.type==='ORYX.Plugins.RenameShapes';});" + "p.shownTextField.value = '"
+                + TYPED_IN_PLACE + "';");
+
         // Save via Angular injector (editor iframe context). Calling saveModel through the
         // injector is equivalent to clicking the toolbar save button but avoids click/focus
         // ambiguity. We also patch statusBarHub.showMessage so we can assert it was called
@@ -280,5 +322,12 @@ public class BpmnEditorIT extends UserInterfaceIntegrationTest {
         // cross-frame postMessage propagation and successful publish.
         Selenide.$(By.cssSelector(".statusbar-message .statusbar--text"))
                 .shouldHave(Condition.partialText("Published"), Duration.ofSeconds(10));
+
+        // The label that was never committed by hand is in the saved file.
+        String saved =
+                (String) Selenide.executeJavaScript("var x = new XMLHttpRequest();" + "x.open('GET', '/services/ide/workspaces/workspace/"
+                        + PROJECT + "/" + BPMN_FILE + "', false);" + "x.send();" + "return x.responseText;");
+        Assertions.assertTrue(saved != null && saved.contains("name=\"" + TYPED_IN_PLACE + "\""),
+                "The label typed in place is not in the saved .bpmn: " + saved);
     }
 }

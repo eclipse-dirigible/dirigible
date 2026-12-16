@@ -48,7 +48,7 @@
   <div x-h-split class="flex-1" data-orientation="horizontal" data-variant="border">
 
     <!-- Master: the task list -->
-    <div x-h-split-panel data-size="20%" data-min="280">
+    <div x-h-split-panel data-size="20%" data-min="280" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
       <div class="vbox size-full">
         <div class="p-2 hbox gap-2 items-center">
           <div x-h-input-group data-size="sm" class="flex-1">
@@ -105,7 +105,7 @@
     <!-- Detail: the selected task, its claim action, and the form inline. The task form lays out one
          column below 640px and two above; under 360px even one column stops reading, so the splitter
          stops there. -->
-    <div x-h-split-panel data-size="80%" data-min="360">
+    <div x-h-split-panel data-size="80%" data-min="360" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
       <div x-show="!selected" x-h-info-page class="p-4">
         <div x-h-info-page-header>
           <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-info" role="presentation" aria-hidden="true"></svg></div>

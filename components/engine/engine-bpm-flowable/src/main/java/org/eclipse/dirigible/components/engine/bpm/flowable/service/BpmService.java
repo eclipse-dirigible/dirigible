@@ -424,6 +424,34 @@ public class BpmService {
     }
 
     /**
+     * The business keys of the running instances among {@code instanceIds}, in one query. An instance
+     * that has ended, or has no business key, is absent from the answer.
+     *
+     * @param instanceIds the process instance ids
+     * @return business key by process instance id
+     */
+    public Map<String, String> getBusinessKeys(Collection<String> instanceIds) {
+        Map<String, String> keys = new HashMap<>();
+        for (ProcessInstance instance : bpmProviderFlowable.getProcessInstances(instanceIds)) {
+            if (instance.getBusinessKey() != null) {
+                keys.put(instance.getId(), instance.getBusinessKey());
+            }
+        }
+        return keys;
+    }
+
+    /**
+     * The name of a process definition, or null when it is not there.
+     *
+     * @param processDefinitionId the definition id
+     * @return the name
+     */
+    public String getProcessDefinitionName(String processDefinitionId) {
+        ProcessDefinition definition = bpmProviderFlowable.getProcessDefinitionById(processDefinitionId);
+        return definition == null ? null : definition.getName();
+    }
+
+    /**
      * Gets the completed historic process instances.
      *
      * @return the process instances

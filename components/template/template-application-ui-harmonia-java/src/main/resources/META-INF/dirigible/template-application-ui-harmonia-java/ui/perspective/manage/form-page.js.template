@@ -531,9 +531,9 @@ document.addEventListener('alpine:init', () => {
         if (this.form.${property.name} != null) this.form.${property.name} = this.toDateInput(this.form.${property.name}, '${property.widgetType}');
 #end
 #end
-        // Relationship (dropdown) values must be STRINGS to match the option's data-value (an HTML
-        // attribute is always a string); a numeric FK from the record would otherwise match no
-        // option and the combobox would render empty on edit.
+        // Relationship (dropdown) values are kept as STRINGS, the type of the option's data-value (an
+        // HTML attribute) and of what a pick writes back, so isDirty does not read a re-picked option
+        // as an edit of the numeric FK the record came with.
 #foreach($property in $properties)
 #if($property.widgetType == "DROPDOWN")
         if (this.form.${property.name} != null) this.form.${property.name} = String(this.form.${property.name});

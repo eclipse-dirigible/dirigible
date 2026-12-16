@@ -60,5 +60,18 @@ class HttpContextFilterTest {
         filter.doFilter(new MockHttpServletRequest(), new MockHttpServletResponse(), (request, response) -> seen.set(ThreadLanguage.get()));
 
         assertThat(seen.get()).isEmpty();
+        assertThat(ThreadLanguage.get()).as("a leaked language is cleared, not restored for the next request (#9375)")
+                                        .isEmpty();
+    }
+
+    /** A binding of no language the thread arrived with ends too. */
+    @Test
+    void a_binding_of_no_language_bound_before_the_request_ends_with_it() throws Exception {
+        ThreadLanguage.bindNone();
+
+        filter.doFilter(new MockHttpServletRequest(), new MockHttpServletResponse(), (request, response) -> {
+        });
+
+        assertThat(ThreadLanguage.isBoundToNone()).isFalse();
     }
 }
