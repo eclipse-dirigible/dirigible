@@ -63,7 +63,7 @@ window.DatabaseOps = (() => {
     const url = '/services/data/' + segment(datasource) + '/' + operation;
     let response;
     try {
-      response = await fetch(url, {
+      response = await App.services.api.fetch(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'text/plain',

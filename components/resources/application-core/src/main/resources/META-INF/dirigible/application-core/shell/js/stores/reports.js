@@ -418,7 +418,7 @@ document.addEventListener('alpine:init', () => {
 
     // GET when no body, POST with a JSON body otherwise; throws { status } on a non-OK response.
     async _fetchJson(url, body) {
-      const r = await fetch(url, {
+      const r = await App.services.api.fetch(url, {
         method: body === undefined ? 'GET' : 'POST',
         headers: body === undefined
           ? { 'Accept': 'application/json' }
