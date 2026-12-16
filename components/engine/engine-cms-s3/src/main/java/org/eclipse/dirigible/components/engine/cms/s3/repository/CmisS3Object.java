@@ -74,6 +74,9 @@ public class CmisS3Object implements CmisObject {
      */
     @Override
     public String getName() {
+        if (typeCollection && name.length() > 1 && name.endsWith("/")) {
+            return name.substring(0, name.length() - 1);
+        }
         return this.name;
     }
 
