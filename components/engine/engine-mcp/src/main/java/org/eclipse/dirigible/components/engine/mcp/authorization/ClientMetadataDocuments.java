@@ -75,7 +75,7 @@ class ClientMetadataDocuments {
 
     private static final long MAX_DOCUMENTS = 500;
 
-    private static final Pattern MAX_AGE = Pattern.compile("(?i)(?:^|[,\\s])max-age\\s*=\\s*(\\d{1,9})");
+    private static final Pattern MAX_AGE = Pattern.compile("(?i)(?:^|[,\\s])max-age\\s*=\\s*(\\d+)");
 
     private static final Pattern NOT_KEPT = Pattern.compile("(?i)(?:^|[,\\s])(no-store|no-cache)(?:$|[,\\s])");
 
@@ -268,7 +268,14 @@ class ClientMetadataDocuments {
         if (!maxAge.find()) {
             return DEFAULT_KEPT;
         }
-        Duration asked = Duration.ofSeconds(Long.parseLong(maxAge.group(1)));
+        long seconds;
+        try {
+            seconds = Long.parseLong(maxAge.group(1));
+        } catch (NumberFormatException e) {
+            // more digits than a number of seconds can have: longer than anything is kept
+            return LONGEST_KEPT;
+        }
+        Duration asked = Duration.ofSeconds(seconds);
         return asked.compareTo(LONGEST_KEPT) > 0 ? LONGEST_KEPT : asked;
     }
 

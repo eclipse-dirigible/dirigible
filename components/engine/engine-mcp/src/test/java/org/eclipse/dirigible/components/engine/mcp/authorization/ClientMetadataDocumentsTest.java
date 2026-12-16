@@ -154,6 +154,22 @@ class ClientMetadataDocumentsTest {
     }
 
     @Test
+    void aDocumentThatAsksToBeKeptLongerThanANumberCanSayIsKeptForADay() {
+        ClientMetadataDocuments documents = serving(200, document(CLIENT_ID, "Assistant", "none"), "max-age=" + "9".repeat(30));
+
+        documents.of(CLIENT_ID);
+        now.set(now.get()
+                   .plus(Duration.ofHours(23)));
+        documents.of(CLIENT_ID);
+        assertEquals(1, fetches.get());
+
+        now.set(now.get()
+                   .plus(Duration.ofHours(2)));
+        documents.of(CLIENT_ID);
+        assertEquals(2, fetches.get());
+    }
+
+    @Test
     void aDocumentThatForbidsKeepingIsReadEveryTime() {
         ClientMetadataDocuments documents = serving(200, document(CLIENT_ID, "Assistant", "none"), "no-store");
 
