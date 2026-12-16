@@ -12,9 +12,12 @@ package org.eclipse.dirigible.components.engine.cms.documents;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -159,9 +162,49 @@ class DocumentZipServiceTest {
         }
         byte[] truncated = Arrays.copyOf(out.toByteArray(), 60);
 
-        Refusal refusal = assertThrows(Refusal.class, () -> zipService.unpack("/", new ByteArrayInputStream(truncated), null));
+        Refusal refusal = assertThrows(Refusal.class, () -> zipService.unpack("/", new ByteArrayInputStream(truncated), false, null));
 
         assertEquals("application-core:refusals.cms.archiveInvalid", refusal.getMessageKey());
+    }
+
+    @Test
+    void anArchiveHoldingANameThatIsTakenIsRefusedBeforeAnythingIsWritten() throws IOException {
+        CmisFolder contracts = documentsService.folderOrRoot("/contracts");
+        when(cmsService.getChildDocumentByName(contracts, "acme.pdf")).thenReturn(mock(CmisDocument.class));
+        byte[] archive = archive("fresh.txt", "acme.pdf");
+
+        Refusal refusal =
+                assertThrows(Refusal.class, () -> zipService.unpack("/contracts", new ByteArrayInputStream(archive), false, null));
+
+        assertEquals("application-core:refusals.cms.documentExists", refusal.getMessageKey());
+        assertEquals("acme.pdf", refusal.getMessageParams()
+                                        .get("name"));
+        verify(documentsService, never()).upload(any(), any(), any(), anyInt(), any(), anyBoolean(), any());
+    }
+
+    @Test
+    void anArchiveReplacesTakenNamesWhenAskedTo() throws IOException {
+        CmisFolder contracts = documentsService.folderOrRoot("/contracts");
+        when(cmsService.getChildDocumentByName(contracts, "acme.pdf")).thenReturn(mock(CmisDocument.class));
+        when(contracts.getPath()).thenReturn("/contracts");
+        byte[] archive = archive("fresh.txt", "acme.pdf");
+
+        zipService.unpack("/contracts", new ByteArrayInputStream(archive), true, null);
+
+        verify(documentsService).upload(eq("/contracts"), eq("fresh.txt"), any(), anyInt(), any(), eq(true), any());
+        verify(documentsService).upload(eq("/contracts"), eq("acme.pdf"), any(), anyInt(), any(), eq(true), any());
+    }
+
+    private static byte[] archive(String... names) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(out)) {
+            for (String name : names) {
+                zip.putNextEntry(new ZipEntry(name));
+                zip.write(name.getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
+        }
+        return out.toByteArray();
     }
 
     private static Map<String, String> entries(ByteArrayOutputStream out) throws IOException {

@@ -16,6 +16,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.cms.CmisDocument;
 import org.eclipse.dirigible.components.engine.cms.CmisFolder;
@@ -222,7 +223,7 @@ public class DocumentsService {
     }
 
     /**
-     * Deletes documents and folders.
+     * Deletes documents and folders, and - once each is deleted - the access rules on it and under it.
      *
      * @param paths the absolute paths to delete
      * @param forceDelete whether a non-empty folder is deleted with its content
@@ -246,6 +247,7 @@ public class DocumentsService {
             } else {
                 object.delete();
             }
+            accessService.removeSubtree(canonical);
         }
     }
 
@@ -476,7 +478,7 @@ public class DocumentsService {
         try {
             return cmsService.getObjectByPath(path) != null;
         } catch (IOException e) {
-            LOGGER.debug("No object at [{}]", path, e);
+            LOGGER.debug("No object at [{}]", LogSanitizer.sanitize(path), e);
             return false;
         }
     }

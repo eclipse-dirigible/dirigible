@@ -9,6 +9,7 @@
  */
 package org.eclipse.dirigible.components.api.s3;
 
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.cms.TenantPathResolver;
@@ -431,7 +432,7 @@ public class S3Facade {
     }
 
     private static Refusal targetTaken(String source, String target) {
-        logger.warn("Cannot rename [{}]: [{}] already exists", source, target);
+        logger.warn("Cannot rename [{}]: [{}] already exists", LogSanitizer.sanitize(source), LogSanitizer.sanitize(target));
         String trimmed = target.endsWith(FOLDER_SUFFIX) ? target.substring(0, target.length() - 1) : target;
         return Refusal.conflict("application-core:refusals.cms.nameTaken", "An item named {name} already exists in this folder.", "name",
                 trimmed.substring(trimmed.lastIndexOf('/') + 1));
@@ -457,14 +458,15 @@ public class S3Facade {
             deleteObjects(s3Client, bucket, toIdentifiers(sourceKeys), source);
             return;
         } catch (RuntimeException first) {
-            logger.warn("Deleting the old keys of [{}] failed, trying once more", source, first);
+            logger.warn("Deleting the old keys of [{}] failed, trying once more", LogSanitizer.sanitize(source), first);
         }
         try {
             deleteObjects(s3Client, bucket, toIdentifiers(sourceKeys), source);
         } catch (RuntimeException ex) {
             logger.error(
                     "Renamed [{}] to [{}] in bucket [{}], but the old keys could not all be deleted and are left behind ([{}] key(s), the first [{}])",
-                    source, target, bucket, sourceKeys.size(), sourceKeys.get(0), ex);
+                    LogSanitizer.sanitize(source), LogSanitizer.sanitize(target), LogSanitizer.sanitize(bucket), sourceKeys.size(),
+                    LogSanitizer.sanitize(sourceKeys.get(0)), ex);
         }
     }
 
@@ -476,7 +478,7 @@ public class S3Facade {
                                                  .build());
             return true;
         } catch (NoSuchKeyException ex) {
-            logger.debug("[{}] is missing", key, ex);
+            logger.debug("[{}] is missing", LogSanitizer.sanitize(key), ex);
             return false;
         }
     }
@@ -524,7 +526,8 @@ public class S3Facade {
         try {
             deleteObjects(s3Client, bucket, toIdentifiers(copiedKeys), target);
         } catch (RuntimeException ex) {
-            logger.warn("Could not remove the [{}] partial copy(ies) under [{}] after a failed rename", copiedKeys.size(), target, ex);
+            logger.warn("Could not remove the [{}] partial copy(ies) under [{}] after a failed rename", copiedKeys.size(),
+                    LogSanitizer.sanitize(target), ex);
         }
     }
 

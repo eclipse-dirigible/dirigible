@@ -102,6 +102,28 @@
                     </div>
                 </bk-form-item>
             </bk-form-group>
+            <div class="fd-margin-top--sm">
+                <bk-form-label colon="true">Variables</bk-form-label>
+                <table bk-table outer-borders="horizontal" display-mode="compact">
+                    <thead bk-table-header sticky="true" interactive="false">
+                        <tr bk-table-row>
+                            <th bk-table-header-cell>Name</th>
+                            <th bk-table-header-cell>Type</th>
+                            <th bk-table-header-cell>Value</th>
+                        </tr>
+                    </thead>
+                    <tbody bk-table-body>
+                        <tr bk-table-row ng-repeat="next in variables track by next.id">
+                            <td bk-table-cell>{{next.name}}</td>
+                            <td bk-table-cell>{{next.typeName ? next.typeName : next.variableTypeName}}</td>
+                            <td bk-table-cell class="bk-text--ellipsis" style="max-width: 25rem; overflow: hidden; white-space: nowrap;" title="{{stringify(next.value)}}">{{stringify(next.value)}}</td>
+                        </tr>
+                        <tr ng-if="variables.length === 0" bk-table-row>
+                            <td bk-table-cell no-data="true">{{variablesMessage}}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
         </bk-fieldset>
 
         <bk-message-page ng-if="::!params.instance" glyph="sap-icon--error">
@@ -109,8 +131,24 @@
         </bk-message-page>
 
         <script type="text/javascript">
-            angular.module('historicDetails', ['platformView', 'blimpKit']).controller('HistoricDetailsController', ($scope, ViewParameters) => {
+            angular.module('historicDetails', ['platformView', 'blimpKit']).controller('HistoricDetailsController', ($scope, $http, ViewParameters) => {
                 $scope.params = ViewParameters.get();
+                $scope.variables = [];
+                $scope.variablesMessage = 'Loading variables...';
+
+                // A finished instance keeps its variables in the history only.
+                if ($scope.params.instance) {
+                    $http.get('/services/bpm/bpm-processes/historic-instances/' + $scope.params.instance.id + '/variables')
+                        .then((response) => {
+                            $scope.variables = response.data.sort((a, b) => a.name < b.name ? -1 : 1);
+                            $scope.variablesMessage = 'No variables have been recorded.';
+                        }, (error) => {
+                            console.error(error);
+                            $scope.variablesMessage = 'The variables could not be loaded.';
+                        });
+                }
+
+                $scope.stringify = (value) => typeof value === 'object' && value !== null ? JSON.stringify(value) : value;
 
                 $scope.getRelativeTime = (dateTimeString) => {
                     return formatRelativeTime(new Date(dateTimeString));
