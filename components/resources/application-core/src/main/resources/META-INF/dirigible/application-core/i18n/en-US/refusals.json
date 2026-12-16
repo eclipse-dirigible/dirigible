@@ -38,6 +38,7 @@
       "nameHasSeparator": "A name cannot contain / or \\.",
       "nameNotAllowed": "This name cannot be used. Choose another one.",
       "nameTaken": "An item named {name} already exists in this folder.",
+      "itemGone": "{name} no longer exists.",
       "documentExists": "A document named {name} already exists in this folder.",
       "rootUnchangeable": "The root folder cannot be renamed or deleted.",
       "archiveInvalid": "The file is not a valid zip archive.",

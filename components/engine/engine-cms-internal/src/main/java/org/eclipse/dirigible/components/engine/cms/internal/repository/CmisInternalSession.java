@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.engine.cms.internal.repository;
 
 import org.eclipse.dirigible.components.engine.cms.CmisConstants;
 import org.eclipse.dirigible.components.engine.cms.CmisObject;
+import org.eclipse.dirigible.components.engine.cms.CmisObjectNotFoundException;
 import org.eclipse.dirigible.components.engine.cms.CmisSession;
 
 import java.io.IOException;
@@ -97,7 +98,7 @@ public class CmisInternalSession implements CmisSession {
         CmisInternalObject cmisObject = new CmisInternalObject(this, id);
         if (null == cmisObject.getInternalEntity() || !cmisObject.getInternalEntity()
                                                                  .exists()) {
-            throw new IOException(String.format("Object with id: %s does not exist", id));
+            throw new CmisObjectNotFoundException(id);
         }
         if (CmisConstants.OBJECT_TYPE_FOLDER.equals(cmisObject.getType()
                                                               .getId())) {

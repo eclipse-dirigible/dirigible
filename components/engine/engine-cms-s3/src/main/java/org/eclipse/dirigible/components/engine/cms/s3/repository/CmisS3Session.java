@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.engine.cms.s3.repository;
 
 import org.eclipse.dirigible.components.api.s3.S3Facade;
+import org.eclipse.dirigible.components.engine.cms.CmisObjectNotFoundException;
 import org.eclipse.dirigible.components.engine.cms.CmisSession;
 import org.eclipse.dirigible.repository.api.IRepository;
 
@@ -89,7 +90,7 @@ public class CmisS3Session implements CmisSession {
             }
         }
 
-        throw new IOException("Missing object with id [" + id + "]");
+        throw new CmisObjectNotFoundException(id);
     }
 
     private boolean isFolder(String path) {

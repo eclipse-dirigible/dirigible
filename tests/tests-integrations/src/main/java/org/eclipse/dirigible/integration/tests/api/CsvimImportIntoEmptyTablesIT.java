@@ -176,12 +176,15 @@ class CsvimImportIntoEmptyTablesIT extends IntegrationTest {
         }
     }
 
-    /** The decisions the system database holds for the tenant, by what was decided. */
+    /**
+     * The decisions the system database holds for the tenant, by what was decided. The names are left
+     * unquoted: the system schema is created with unquoted names, which PostgreSQL folds to lower case.
+     */
     private int decisions(DirigibleTestTenant tenant, String decision) throws SQLException {
         try (Connection connection = dataSourcesManager.getSystemDataSource()
                                                        .getConnection();
                 PreparedStatement statement = connection.prepareStatement(
-                        "SELECT COUNT(*) FROM \"DIRIGIBLE_CSVIM_IMPORT_GUARDS\" WHERE \"CSVGUARD_TENANT_ID\" = ? AND \"CSVGUARD_DECISION\" = ?")) {
+                        "SELECT COUNT(*) FROM DIRIGIBLE_CSVIM_IMPORT_GUARDS WHERE CSVGUARD_TENANT_ID = ? AND CSVGUARD_DECISION = ?")) {
             statement.setString(1, tenant.getId());
             statement.setString(2, decision);
             try (ResultSet rows = statement.executeQuery()) {
