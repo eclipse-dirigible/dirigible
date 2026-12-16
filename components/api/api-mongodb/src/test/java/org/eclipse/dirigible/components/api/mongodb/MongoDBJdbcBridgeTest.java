@@ -337,14 +337,15 @@ class MongoDBJdbcBridgeTest {
     }
 
     /**
-     * Closing a statement mid-iteration frees its server cursor, which the shared client no longer does
-     * by closing (#9405).
+     * Closing a statement mid-iteration frees its server cursor (1500 documents: more than the 1000 the
+     * result set reads ahead, so the cursor is still open), which the shared client no longer does by
+     * closing (#9405).
      */
     @Test
     void closing_a_statement_mid_iteration_closes_its_server_cursor() throws Exception {
         try (MongoClient client = MongoClients.create(connectionString())) {
             List<Document> many = new java.util.ArrayList<>();
-            for (int i = 0; i < 300; i++) {
+            for (int i = 0; i < 1500; i++) {
                 many.add(new Document("n", i));
             }
             client.getDatabase(DB)
@@ -357,7 +358,7 @@ class MongoDBJdbcBridgeTest {
             long before = openCursors(client);
             try (Connection connection = new Driver().connect(jdbcUrl(), new Properties())) {
                 Statement statement = connection.createStatement();
-                ResultSet resultSet = statement.executeQuery("{ \"find\": \"many\" }");
+                ResultSet resultSet = statement.executeQuery("{ \"find\": \"many\", \"batchSize\": 100 }");
                 assertTrue(resultSet.next());
                 assertEquals(before + 1, openCursors(client), "the find leaves a cursor open on the server");
 
@@ -401,5 +402,138 @@ class MongoDBJdbcBridgeTest {
                                 .get("cursor", Document.class);
         return ((Number) cursor.get("open", Document.class)
                                .get("total")).longValue();
+    }
+
+    /**
+     * Through the JSON writer every row has the same keys and each value sits under its own key
+     * (#9432).
+     */
+    @Test
+    void the_json_writer_gives_every_row_the_same_keys_over_documents_with_different_key_sets() throws Exception {
+        try (MongoClient client = MongoClients.create(connectionString())) {
+            client.getDatabase(DB)
+                  .getCollection("books")
+                  .drop();
+            client.getDatabase(DB)
+                  .getCollection("books")
+                  .insertMany(List.of(new Document("title", "A").append("price", 10), new Document("title", "B").append("author", "Ann")
+                                                                                                                .append("meta",
+                                                                                                                        new Document(
+                                                                                                                                "pages",
+                                                                                                                                7)),
+                          new Document("isbn", "123")));
+        }
+        try (Connection connection = new Driver().connect(jdbcUrl(), new Properties());
+                Statement statement = connection.createStatement();
+                ResultSet resultSet = statement.executeQuery("{ \"find\": \"books\", \"projection\": { \"_id\": 0 } }")) {
+            ResultSetJsonWriter writer = new ResultSetJsonWriter();
+            writer.setStringified(false);
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            writer.write(resultSet, output, Optional.empty());
+            tools.jackson.databind.JsonNode rows =
+                    new tools.jackson.databind.ObjectMapper().readTree(output.toString(StandardCharsets.UTF_8));
+
+            assertEquals(3, rows.size());
+            java.util.List<String> columns = rows.get(0)
+                                                 .propertyNames()
+                                                 .stream()
+                                                 .toList();
+            assertEquals(List.of("author", "isbn", "meta", "price", "title"), columns);
+            for (tools.jackson.databind.JsonNode row : rows) {
+                assertEquals(columns, row.propertyNames()
+                                         .stream()
+                                         .toList(),
+                        "every row must carry the same keys in the same order");
+            }
+            assertEquals("A", rows.get(0)
+                                  .get("title")
+                                  .asString());
+            assertEquals(10, rows.get(0)
+                                 .get("price")
+                                 .asInt());
+            assertEquals("B", rows.get(1)
+                                  .get("title")
+                                  .asString());
+            assertEquals("Ann", rows.get(1)
+                                    .get("author")
+                                    .asString());
+            assertTrue(rows.get(1)
+                           .get("meta")
+                           .asString()
+                           .contains("pages"));
+            assertEquals("123", rows.get(2)
+                                    .get("isbn")
+                                    .asString());
+            assertTrue(rows.get(2)
+                           .get("title")
+                           .isNull());
+        }
+    }
+
+    /** A count still answers its single value (#9432). */
+    @Test
+    void a_count_still_answers_the_number_of_documents() throws Exception {
+        try (Connection connection = new Driver().connect(jdbcUrl(), new Properties());
+                Statement statement = connection.createStatement();
+                ResultSet resultSet = statement.executeQuery("{ \"count\": \"" + COLLECTION + "\" }")) {
+            assertTrue(resultSet.next());
+            assertEquals("2", resultSet.getString(1));
+        }
+    }
+
+    /**
+     * One document carrying every richer type, through the real JSON writer: each reads as its value
+     * (#9437).
+     */
+    @Test
+    void the_json_writer_renders_the_richer_bson_types_as_their_values() throws Exception {
+        try (MongoClient client = MongoClients.create(connectionString())) {
+            client.getDatabase(DB)
+                  .getCollection("rich")
+                  .drop();
+            client.getDatabase(DB)
+                  .getCollection("rich")
+                  .insertOne(new Document("dec", new org.bson.types.Decimal128(
+                          new java.math.BigDecimal("12345678901234567890.123456789"))).append("big", 9007199254740993L)
+                                                                                      .append("nested",
+                                                                                              new Document("publisher", "X").append("year",
+                                                                                                      1999))
+                                                                                      .append("tags", List.of("a", "b"))
+                                                                                      .append("when", new java.util.Date(1588723200000L))
+                                                                                      .append("name", "plain")
+                                                                                      .append("count", 3)
+                                                                                      .append("ratio", 1.5)
+                                                                                      .append("ok", true));
+        }
+        try (Connection connection = new Driver().connect(jdbcUrl(), new Properties());
+                Statement statement = connection.createStatement();
+                ResultSet resultSet = statement.executeQuery("{ \"find\": \"rich\", \"projection\": { \"_id\": 0 } }")) {
+            ResultSetJsonWriter writer = new ResultSetJsonWriter();
+            writer.setStringified(false);
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            writer.write(resultSet, output, Optional.empty());
+            String json = output.toString(StandardCharsets.UTF_8);
+            tools.jackson.databind.JsonNode row = new tools.jackson.databind.ObjectMapper().readTree(json)
+                                                                                           .get(0);
+
+            assertTrue(json.contains("\"dec\":12345678901234567890.123456789"), "the decimal is a number with its exact text: " + json);
+            assertTrue(json.contains("\"big\":9007199254740993"), "the server's JSON carries the exact digits: " + json);
+            assertEquals("{\"publisher\":\"X\",\"year\":1999}", row.get("nested")
+                                                                   .asString());
+            assertEquals("[\"a\",\"b\"]", row.get("tags")
+                                             .asString());
+            assertTrue(row.get("when")
+                          .asString()
+                          .startsWith("2020-05-0"),
+                    json);
+            assertEquals("plain", row.get("name")
+                                     .asString());
+            assertEquals(3, row.get("count")
+                               .asInt());
+            assertEquals(1.5, row.get("ratio")
+                                 .asDouble());
+            assertTrue(row.get("ok")
+                          .asBoolean());
+        }
     }
 }
