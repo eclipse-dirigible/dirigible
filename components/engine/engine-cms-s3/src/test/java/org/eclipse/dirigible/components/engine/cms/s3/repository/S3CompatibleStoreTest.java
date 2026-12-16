@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.engine.cms.s3.repository;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -192,6 +193,30 @@ class S3CompatibleStoreTest {
             S3Facade.get()
                     .setS3Client(null);
             Files.deleteIfExists(policyFile);
+        }
+    }
+
+    @Test
+    void restrictedKeysAndAMissingBucketFailWithAMessageNamingTheBucket() {
+        mc(null, "admin", "user", "add", "local", "limited", "limited-secret");
+        String bucket = Configuration.get("DIRIGIBLE_S3_BUCKET");
+        try {
+            Configuration.set("DIRIGIBLE_S3_BUCKET", "bucket-that-is-missing");
+            Configuration.set("AWS_ACCESS_KEY_ID", "limited");
+            Configuration.set("AWS_SECRET_ACCESS_KEY", "limited-secret");
+            S3Facade.get()
+                    .setS3Client(null);
+
+            assertThatThrownBy(() -> S3Facade.put("x.txt", "x".getBytes(), "text/plain")).isInstanceOf(IllegalStateException.class)
+                                                                                         .hasMessageContaining("[bucket-that-is-missing]")
+                                                                                         .hasMessageContaining(Configuration.get(
+                                                                                                 "DIRIGIBLE_S3_ENDPOINT"));
+        } finally {
+            Configuration.set("DIRIGIBLE_S3_BUCKET", bucket);
+            Configuration.set("AWS_ACCESS_KEY_ID", "minioadmin");
+            Configuration.set("AWS_SECRET_ACCESS_KEY", "minioadmin");
+            S3Facade.get()
+                    .setS3Client(null);
         }
     }
 

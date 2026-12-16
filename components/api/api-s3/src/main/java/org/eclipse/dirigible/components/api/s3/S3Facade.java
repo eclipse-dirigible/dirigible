@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.ResponseInputStream;
+import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -34,6 +35,7 @@ import java.io.InputStream;
 import java.net.URI;
 import java.nio.file.Paths;
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 /**
@@ -60,6 +62,11 @@ public class S3Facade {
     private final TenantPathResolver tenantPathResolver;
     /** The s 3. */
     private volatile S3Client s3;
+    /**
+     * The message of the last failed initialisation, so a failure retried on every call is logged in
+     * full once.
+     */
+    private String lastInitFailure;
 
     /**
      * Instantiates a new s 3 facade.
@@ -242,13 +249,28 @@ public class S3Facade {
         S3Client client = settings.client();
         try {
             if (ensureBucket) {
-                ensureBucket(client, getBucketName());
+                ensureBucket(client, getBucketName(), settings.location());
             }
         } catch (RuntimeException ex) {
             client.close();
+            logInitFailure(ex);
             throw ex;
         }
         s3 = client;
+        lastInitFailure = null;
+    }
+
+    /**
+     * Initialisation is retried on every call while it fails, so the full ERROR is logged the first
+     * time a failure message occurs and a repeat of the same one at DEBUG.
+     */
+    private void logInitFailure(RuntimeException ex) {
+        if (Objects.equals(lastInitFailure, ex.getMessage())) {
+            logger.debug("S3 initialisation failed again: {}", ex.getMessage(), ex);
+        } else {
+            lastInitFailure = ex.getMessage();
+            logger.error("S3 initialisation failed: {}", ex.getMessage(), ex);
+        }
     }
 
     /**
@@ -297,6 +319,14 @@ public class S3Facade {
                     Configuration.get("AWS_ACCESS_KEY_ID"), Configuration.get("AWS_SECRET_ACCESS_KEY"));
         }
 
+        /** Where the store is, for a message an operator reads: the endpoint, else the AWS region. */
+        String location() {
+            if (endpoint != null && !endpoint.isBlank()) {
+                return endpoint.trim();
+            }
+            return "AWS, region " + (region == null || region.isBlank() ? "from the SDK default chain" : region.trim());
+        }
+
         S3Client client() {
             return configure(S3Client.builder()).build();
         }
@@ -322,12 +352,15 @@ public class S3Facade {
 
     /**
      * Makes sure the bucket exists. A bucket that is already there is left alone, so keys that may not
-     * create buckets work; it is created only when missing, and a concurrent creator winning is fine.
+     * create buckets work; it is created only when missing, and a concurrent creator winning is fine. A
+     * refusal or an unreachable store fails with a message naming the bucket and the location.
      *
      * @param client the client
      * @param bucket the bucket
+     * @param location the endpoint or AWS region, for the messages
+     * @throws IllegalStateException if the bucket cannot be checked or created
      */
-    static void ensureBucket(S3Client client, String bucket) {
+    static void ensureBucket(S3Client client, String bucket, String location) {
         try {
             client.headBucket(HeadBucketRequest.builder()
                                                .bucket(bucket)
@@ -335,6 +368,15 @@ public class S3Facade {
             return;
         } catch (NoSuchBucketException ex) {
             logger.debug("Bucket: [{}] is missing, creating it", bucket, ex);
+        } catch (S3Exception ex) {
+            if (ex.statusCode() == 403) {
+                // a store answers 403, not 404, on HeadBucket when the key lacks ListBucket
+                throw new IllegalStateException("The configured credentials are not allowed to access S3 bucket [" + bucket + "] at ["
+                        + location + "]: it may not exist, or the credentials may lack the permission to list it", ex);
+            }
+            throw ex;
+        } catch (SdkClientException ex) {
+            throw unreachable(location, ex);
         }
         try {
             client.createBucket(CreateBucketRequest.builder()
@@ -342,7 +384,19 @@ public class S3Facade {
                                                    .build());
         } catch (BucketAlreadyOwnedByYouException | BucketAlreadyExistsException ex) {
             logger.debug("Bucket: [{}] already created", bucket, ex);
+        } catch (S3Exception ex) {
+            if (ex.statusCode() == 403) {
+                throw new IllegalStateException("S3 bucket [" + bucket + "] does not exist at [" + location
+                        + "] and the configured credentials are not allowed to create it", ex);
+            }
+            throw ex;
+        } catch (SdkClientException ex) {
+            throw unreachable(location, ex);
         }
+    }
+
+    private static IllegalStateException unreachable(String location, SdkClientException ex) {
+        return new IllegalStateException("The S3 store at [" + location + "] could not be reached", ex);
     }
 
     /**
@@ -510,7 +564,7 @@ public class S3Facade {
      */
     public static void setClientForTestContainer(URI localstackUri, String bucket) {
         S3Client client = buildClient(localstackUri.toString(), null, false, null, null);
-        ensureBucket(client, bucket);
+        ensureBucket(client, bucket, localstackUri.toString());
         S3Facade.get()
                 .setS3Client(client);
     }

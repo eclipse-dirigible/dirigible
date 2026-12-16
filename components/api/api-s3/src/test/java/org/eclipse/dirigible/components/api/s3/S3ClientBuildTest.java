@@ -23,6 +23,7 @@ import java.util.List;
 import org.eclipse.dirigible.commons.config.Configuration;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.BucketAlreadyOwnedByYouException;
 import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
@@ -85,7 +86,7 @@ class S3ClientBuildTest {
     @Test
     void existingBucketIsNotCreated() {
         List<String> calls = new ArrayList<>();
-        S3Facade.ensureBucket(recording(calls, null), "b");
+        S3Facade.ensureBucket(recording(calls, null), "b", "loc");
         assertEquals(List.of("headBucket"), calls);
     }
 
@@ -94,16 +95,39 @@ class S3ClientBuildTest {
         List<String> calls = new ArrayList<>();
         S3Facade.ensureBucket(recording(calls, BucketAlreadyOwnedByYouException.builder()
                                                                                .build()),
-                "b");
+                "b", "loc");
         assertEquals(List.of("headBucket", "createBucket"), calls);
     }
 
     @Test
-    void forbiddenHeadIsNotSwallowed() {
-        S3Exception forbidden = (S3Exception) S3Exception.builder()
-                                                         .statusCode(403)
-                                                         .build();
-        assertThrows(S3Exception.class, () -> S3Facade.ensureBucket(failingHead(forbidden), "b"));
+    void forbiddenHeadNamesTheBucketAndTheLocation() {
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> S3Facade.ensureBucket(failingHead(status(403)), "my-bucket", "http://store:9000"));
+        assertTrue(ex.getMessage()
+                     .contains("not allowed to access S3 bucket [my-bucket] at [http://store:9000]"));
+        assertTrue(ex.getCause() instanceof S3Exception);
+    }
+
+    @Test
+    void refusedCreateOfAMissingBucketSaysItDoesNotExist() {
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> S3Facade.ensureBucket(recording(new ArrayList<>(), status(403)), "my-bucket", "http://store:9000"));
+        assertEquals(
+                "S3 bucket [my-bucket] does not exist at [http://store:9000] and the configured credentials are not allowed to create it",
+                ex.getMessage());
+    }
+
+    @Test
+    void unreachableStoreNamesTheEndpoint() {
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> S3Facade.ensureBucket(failingHead(SdkClientException.create("connect refused")), "b", "http://store:9000"));
+        assertEquals("The S3 store at [http://store:9000] could not be reached", ex.getMessage());
+    }
+
+    private static S3Exception status(int code) {
+        return (S3Exception) S3Exception.builder()
+                                        .statusCode(code)
+                                        .build();
     }
 
     /**
