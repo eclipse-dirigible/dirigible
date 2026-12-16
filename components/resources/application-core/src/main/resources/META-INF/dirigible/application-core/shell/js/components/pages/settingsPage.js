@@ -51,10 +51,7 @@ document.addEventListener('alpine:init', () => {
 
     init() {
       const locale = Alpine.store('locale');
-      if (locale) {
-        this.language = locale.value;
-        this.$watch('language', (v) => locale.set(v));
-      }
+      if (locale) locale.mirror(this, 'language');
       this._breakpoint = Harmonia.getBreakpointListener((isNarrow) => { this.isCompact = isNarrow; }, 1024);
     },
 

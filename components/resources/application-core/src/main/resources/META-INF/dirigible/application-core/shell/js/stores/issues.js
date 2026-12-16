@@ -170,7 +170,8 @@ document.addEventListener('alpine:init', () => {
         recordId: given.recordId != null ? String(given.recordId) : undefined,
         build: await this.loadBuild(),
         browser: navigator.userAgent,
-        language: navigator.language,
+        // The language the application rendered and sent, not the browser's (#9377).
+        language: Alpine.store('locale') ? Alpine.store('locale').value : navigator.language,
         failedRequest: failures[0] || undefined,
         failures: failures,
         consoleTail: (window.__issuesConsoleTail || consoleTail).slice(-CONSOLE_TAIL),
