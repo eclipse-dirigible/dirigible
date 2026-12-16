@@ -98,11 +98,35 @@ final class McpUrls {
     }
 
     /**
+     * Whether a resource is an MCP endpoint of this platform: the one of an application, or the one of
+     * every application together.
+     *
+     * @param base the platform's address
+     * @param resource the resource, in its one spelling
+     * @return {@code true} for an address a token can be issued for
+     */
+    static boolean isResource(String base, String resource) {
+        return isEveryApplication(base, resource) || applicationOf(base, resource).isPresent();
+    }
+
+    /**
+     * Whether a resource is the MCP endpoint of every application together.
+     *
+     * @param base the platform's address
+     * @param resource the resource, in its one spelling
+     * @return {@code true} for the MCP path itself
+     */
+    static boolean isEveryApplication(String base, String resource) {
+        return resource.equals(base + McpOAuth.RESOURCE_PATH);
+    }
+
+    /**
      * The application a resource of this platform is the MCP endpoint of.
      *
      * @param base the platform's address
      * @param resource the resource, in its one spelling
-     * @return what follows the MCP path, empty for an address that is no MCP endpoint of this platform
+     * @return what follows the MCP path, empty for an address that is no MCP endpoint of one
+     *         application of this platform
      */
     static Optional<String> applicationOf(String base, String resource) {
         String prefix = base + McpOAuth.RESOURCE_PATH + "/";

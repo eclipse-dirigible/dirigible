@@ -26,11 +26,21 @@ final class McpChallenge {
      * Whether a request is sent to an MCP endpoint.
      *
      * @param request the request
-     * @return {@code true} under the MCP path
+     * @return {@code true} for the MCP path and under it
      */
     static boolean isForEndpoint(HttpServletRequest request) {
-        return McpUrls.pathOf(request)
-                      .startsWith(McpOAuth.RESOURCE_PATH + "/");
+        return isAtOrUnder(McpUrls.pathOf(request), McpOAuth.RESOURCE_PATH);
+    }
+
+    /**
+     * Whether a path is another one or lies below it.
+     *
+     * @param path the path
+     * @param root the other path, without a trailing slash
+     * @return {@code true} when it is; a path that merely starts with the same letters is not
+     */
+    static boolean isAtOrUnder(String path, String root) {
+        return path.equals(root) || path.startsWith(root + "/");
     }
 
     /**

@@ -24,7 +24,8 @@ import java.time.Instant;
  * @param state the assistant's own value, returned untouched; may be {@code null}
  * @param codeChallenge the S256 challenge of the assistant's code verifier
  * @param resource the MCP endpoint, in its one spelling
- * @param application the application the endpoint belongs to
+ * @param application the application the endpoint belongs to; {@code null} for the endpoint of
+ *        every application together
  * @param issuer the address the platform was reached at
  * @param tenantId the tenant the person works in
  * @param username the person

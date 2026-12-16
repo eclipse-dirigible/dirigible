@@ -63,6 +63,14 @@ class McpUrlsTest {
                           .isEmpty());
         assertTrue(McpUrls.applicationOf(base, base + "/services/mcp")
                           .isEmpty());
+        // the MCP path itself is the endpoint of every application together: a resource, of no one
+        // application
+        assertTrue(McpUrls.isEveryApplication(base, base + "/services/mcp"));
+        assertTrue(McpUrls.isResource(base, base + "/services/mcp"));
+        assertTrue(McpUrls.isResource(base, base + "/services/mcp/shop"));
+        assertFalse(McpUrls.isEveryApplication(base, base + "/services/mcp/shop"));
+        assertFalse(McpUrls.isResource(base, base + "/services/mcpx"));
+        assertFalse(McpUrls.isResource(base, "https://other.example.com/services/mcp"));
         assertTrue(McpUrls.applicationOf(base, "https://other.example.com/services/mcp/shop")
                           .isEmpty());
         // an endpoint has one address: nothing below it, and no second spelling of its name

@@ -318,6 +318,32 @@ class McpOAuthIT extends IntegrationTest {
     }
 
     @Test
+    void theEndpointOfEveryApplicationIsAConnectionOfItsOwn() throws Exception {
+        String everyApplication = platform() + "/services/mcp";
+        Assistant assistant = new Assistant("Group assistant");
+        assistant.signIn(everyApplication, browserOf("ada", List.of(READER)));
+
+        // the person was asked about every application, not about one
+        assertThat(assistant.asked.get("application")
+                                  .isJsonNull()).isTrue();
+        assertThat(assistant.asked.get("resource")
+                                  .getAsString()).isEqualTo(everyApplication);
+        McpSyncClient client = withToken(everyApplication, assistant.accessToken);
+        assertThat(client.listTools()
+                         .list()
+                         .tools()).extracting(Tool::name)
+                                  .contains("mcp-oauth-it__Orders_open", "mcp-oauth-it-payroll__Salaries_total");
+        // that token opens no single application's endpoint, and a single application's token not this one
+        assertThat(post(endpoint(SHOP), assistant.accessToken, TOOLS_LIST).statusCode()).isEqualTo(401);
+        Assistant ofTheShop = new Assistant("Shop assistant");
+        ofTheShop.signIn(endpoint(SHOP), browserOf("ada", List.of(READER)));
+        HttpResponse<String> refused = post(everyApplication, ofTheShop.accessToken, TOOLS_LIST);
+        assertThat(refused.statusCode()).isEqualTo(401);
+        assertThat(challengeOf(refused)).contains(
+                "resource_metadata=\"" + platform() + "/.well-known/oauth-protected-resource/services/mcp\"");
+    }
+
+    @Test
     void aTokenIsConfinedToTheTenantItWasIssuedIn() throws Exception {
         DirigibleTestTenant other = new DirigibleTestTenant("mcp-oauth-other");
         createTenants(other);
@@ -559,7 +585,7 @@ class McpOAuthIT extends IntegrationTest {
      * An assistant: a public client identified by the address of its metadata document, which signs its
      * user in when the endpoint asks for it.
      */
-    private final class Assistant {
+    private static final class Assistant {
 
         private final String clientId;
         private final String redirectUri = "http://127.0.0.1:" + sitePort() + "/callback";
@@ -698,7 +724,7 @@ class McpOAuthIT extends IntegrationTest {
      * The person's browser: it keeps the session cookie, follows the platform's redirects and those of
      * the identity provider, and stops where a page would be shown or the platform is left.
      */
-    private final class Browser {
+    private static final class Browser {
 
         private String session;
 

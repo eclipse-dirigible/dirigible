@@ -99,7 +99,7 @@ address alone, and a session or a bearer token of the deployment's own login is 
   is on the classpath and unused: it has no Client ID Metadata Documents, no `resource` binding and
   no `iss` in the authorization response, which are what the MCP authorization revision `2026-07-28`
   asks for. The whole server is `McpResourceMetadataFilter` (RFC 9728 metadata at
-  `/.well-known/oauth-protected-resource/services/mcp/<project>` - a chain filter and no controller,
+  `/.well-known/oauth-protected-resource/services/mcp[/<project>]` - a chain filter and no controller,
   because Spring Security's resource server answers every path under that address from a filter of
   its own, with a document that names no authorization server), `McpDiscoveryEndpoint` (RFC 8414 at
   `/.well-known/oauth-authorization-server`), `McpAuthorizationEndpoint`
@@ -138,10 +138,11 @@ address alone, and a session or a bearer token of the deployment's own login is 
   The filter sits in every chain (`McpSecurityConfigurator`, a `CustomSecurityConfigurator`) and is not
   a bean, so the servlet container does not register it a second time. Because no other address looks
   at the token, the REST API answers it as a stranger's, and the login profile's own bearer handling
-  never sees it (the request is passed on without the header). A second kind of resource (the group
-  endpoint of #9397) is an addition in three places: `McpChallenge.isForEndpoint`,
-  `McpUrls.applicationOf` and `McpResourceMetadataFilter`; the equality itself needs no change. An
-  application's name is accepted in one spelling only (`[A-Za-z0-9._~-]+`): the request path is
+  never sees it (the request is passed on without the header). **The group's
+  endpoint (`/services/mcp`, #9397) is a resource of its own** (`McpUrls.isResource` /
+  `isEveryApplication`): its token opens no single application's endpoint and a single application's
+  token does not open it, by the same equality, and the consent page asks about every application
+  (`questionEvery`) since the request names none. An application's name is accepted in one spelling only (`[A-Za-z0-9._~-]+`): the request path is
   compared as sent while Spring decodes the path variable, so `%73hop` would be a second address of
   `shop`. A project whose name needs escaping gets no sign-in this way.
 - **Roles are the person's at the call, never the token's** (`PersonRoles`). Where the deployment

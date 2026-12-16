@@ -118,17 +118,20 @@ class McpAuthorizationEndpoint {
         }
         String issuer = McpUrls.baseOf(request);
         Optional<String> resource = Optional.ofNullable(parameters.get("resource"))
-                                            .flatMap(McpUrls::canonicalResource);
-        Optional<String> application = resource.flatMap(canonical -> McpUrls.applicationOf(issuer, canonical));
-        if (application.isEmpty()) {
+                                            .flatMap(McpUrls::canonicalResource)
+                                            .filter(canonical -> McpUrls.isResource(issuer, canonical));
+        if (resource.isEmpty()) {
             return redirect(McpOAuth.CONSENT_PAGE + "?problem=" + PROBLEM_REQUEST);
         }
+        // no one application for the endpoint of all of them: the person is asked about every one
+        String application = McpUrls.applicationOf(issuer, resource.get())
+                                    .orElse(null);
         AuthorizationRequest asked = new AuthorizationRequest(client.get()
                                                                     .clientId(),
                 client.get()
                       .name(),
-                redirectUri, parameters.get("state"), challenge, resource.get(), application.get(), issuer, tenants.current()
-                                                                                                                   .getId(),
+                redirectUri, parameters.get("state"), challenge, resource.get(), application, issuer, tenants.current()
+                                                                                                             .getId(),
                 request.getRemoteUser(), Instant.now());
         return redirect(McpOAuth.CONSENT_PAGE + "?request=" + keep(request.getSession(), asked));
     }
