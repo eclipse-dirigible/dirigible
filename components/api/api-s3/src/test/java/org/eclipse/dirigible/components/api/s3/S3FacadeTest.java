@@ -36,6 +36,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.testcontainers.containers.localstack.LocalStackContainer.Service.S3;
 
 @Tag("testcontainers")
@@ -137,6 +138,49 @@ public class S3FacadeTest {
     @Test
     public void deleteFolderOfAnEmptyPrefixIsANoOp() {
         assertDoesNotThrow(() -> S3Facade.deleteFolder("nothing-here/"));
+    }
+
+    @Test
+    public void renameMovesAFileToItsNewKey() {
+        putDirectly("rename-file/old.txt");
+
+        S3Facade.rename("rename-file/old.txt", "rename-file/new.txt");
+
+        assertEquals(List.of("rename-file/new.txt"), keysUnder("rename-file/"));
+        assertEquals("rename-file/old.txt", getContent("rename-file/new.txt"));
+    }
+
+    @Test
+    public void renameMovesAFolderWithItsMarkerAndNestedKeys() {
+        putDirectly("rename-folder/old/");
+        putDirectly("rename-folder/old/a.txt");
+        putDirectly("rename-folder/old/sub/b.txt");
+        putDirectly("rename-folder/old-sibling/c.txt");
+
+        S3Facade.rename("rename-folder/old/", "rename-folder/new/");
+
+        assertEquals(
+                List.of("rename-folder/new/", "rename-folder/new/a.txt", "rename-folder/new/sub/b.txt", "rename-folder/old-sibling/c.txt"),
+                keysUnder("rename-folder/"));
+        assertEquals("rename-folder/old/sub/b.txt", getContent("rename-folder/new/sub/b.txt"));
+    }
+
+    @Test
+    public void renameOntoAnExistingNameChangesNothing() {
+        putDirectly("rename-clash/a.txt");
+        putDirectly("rename-clash/b.txt");
+
+        assertThrows(IllegalStateException.class, () -> S3Facade.rename("rename-clash/a.txt", "rename-clash/b.txt"));
+
+        assertEquals(List.of("rename-clash/a.txt", "rename-clash/b.txt"), keysUnder("rename-clash/"));
+    }
+
+    private static String getContent(String key) {
+        return s3Client.getObjectAsBytes(GetObjectRequest.builder()
+                                                         .bucket(BUCKET_NAME)
+                                                         .key(key)
+                                                         .build())
+                       .asUtf8String();
     }
 
     private static void putDirectly(String key) {

@@ -126,8 +126,22 @@ public class CmisS3Object implements CmisObject {
      */
     @Override
     public void rename(String newName) {
-        // TODO see how to rename from S3Facade
-        // S3Facade.update();
+        S3Facade.rename(this.id, renamedId(this.id, isCollection(), newName));
+    }
+
+    /**
+     * The id this object has once renamed: the same parent, the new name, and the trailing slash a
+     * folder's id carries.
+     *
+     * @param id the current id
+     * @param folder whether the object is a folder
+     * @param newName the new name
+     * @return the new id
+     */
+    static String renamedId(String id, boolean folder, String newName) {
+        String withoutSlash = id.endsWith("/") ? id.substring(0, id.length() - 1) : id;
+        String parent = withoutSlash.substring(0, withoutSlash.lastIndexOf('/') + 1);
+        return parent + newName + (folder ? "/" : "");
     }
 
 }
