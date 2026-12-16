@@ -28,7 +28,8 @@ class DataTransferColumnTypesTest {
 
         DataTransferColumnTypes.standardize(table);
 
-        assertEquals(List.of("INTEGER", "BIGINT", "SMALLINT", "BOOLEAN", "CHAR", "VARBINARY", "DOUBLE", "TIMESTAMP", "CLOB"), types(table));
+        assertEquals(List.of("INTEGER", "BIGINT", "SMALLINT", "BOOLEAN", "CHAR", "VARBINARY", "DOUBLE", "TIMESTAMP WITH TIME ZONE", "CLOB"),
+                types(table));
     }
 
     @Test
@@ -45,7 +46,8 @@ class DataTransferColumnTypesTest {
         PersistenceTableColumnModel declared = column("a", "numeric", 12);
         declared.setScale(2);
         PersistenceTableColumnModel unconstrained = column("b", "numeric", 131089);
-        PersistenceTableModel table = table(declared, unconstrained);
+        PersistenceTableColumnModel noPrecision = column("c", "numeric", 0);
+        PersistenceTableModel table = table(declared, unconstrained, noPrecision);
 
         DataTransferColumnTypes.standardize(table);
 
@@ -54,15 +56,18 @@ class DataTransferColumnTypesTest {
         assertEquals(2, declared.getScale());
         assertEquals(38, unconstrained.getLength());
         assertEquals(10, unconstrained.getScale());
+        assertEquals(38, noPrecision.getLength());
+        assertEquals(10, noPrecision.getScale());
     }
 
     @Test
-    void aTypeWithNoStandardCounterpartIsLeftForTheCreationToRefuseByName() {
-        PersistenceTableModel table = table(column("a", "uuid", 0));
+    void jsonBecomesTextAndATypeWithNoStandardCounterpartIsLeftForTheCreationToRefuseByName() {
+        PersistenceTableModel table = table(column("a", "jsonb", Integer.MAX_VALUE), column("b", "json", Integer.MAX_VALUE),
+                column("c", "interval", 0), column("d", "uuid", 0));
 
         DataTransferColumnTypes.standardize(table);
 
-        assertEquals(List.of("uuid"), types(table));
+        assertEquals(List.of("CLOB", "CLOB", "interval", "uuid"), types(table));
     }
 
     private static PersistenceTableModel table(PersistenceTableColumnModel... columns) {

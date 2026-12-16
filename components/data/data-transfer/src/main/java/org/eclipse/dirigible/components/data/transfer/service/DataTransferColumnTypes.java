@@ -43,7 +43,8 @@ final class DataTransferColumnTypes {
             Map.entry("INT8", "BIGINT"), Map.entry("SERIAL", "INTEGER"), Map.entry("BIGSERIAL", "BIGINT"),
             Map.entry("SMALLSERIAL", "SMALLINT"), Map.entry("NUMERIC", "DECIMAL"), Map.entry("BOOL", "BOOLEAN"),
             Map.entry("BPCHAR", "CHAR"), Map.entry("TEXT", CLOB), Map.entry("BYTEA", "VARBINARY"), Map.entry("FLOAT4", "REAL"),
-            Map.entry("FLOAT8", "DOUBLE"), Map.entry("TIMESTAMPTZ", "TIMESTAMP"), Map.entry("TIMETZ", "TIME"));
+            Map.entry("FLOAT8", "DOUBLE"), Map.entry("TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE"), Map.entry("TIMETZ", "TIME"),
+            Map.entry("JSON", CLOB), Map.entry("JSONB", CLOB));
 
     private DataTransferColumnTypes() {}
 
@@ -73,12 +74,12 @@ final class DataTransferColumnTypes {
             column.setType(CLOB);
             return;
         }
-        String standard = STANDARD_TYPES.get(type);
+        String standard = STANDARD_TYPES.getOrDefault(type, "DECIMAL".equals(type) ? type : null);
         if (standard == null) {
             return;
         }
         column.setType(standard);
-        if ("DECIMAL".equals(standard) && column.getLength() > MAX_DECLARED_PRECISION) {
+        if ("DECIMAL".equals(standard) && (column.getLength() < 1 || column.getLength() > MAX_DECLARED_PRECISION)) {
             column.setLength(UNCONSTRAINED_PRECISION);
             column.setScale(UNCONSTRAINED_SCALE);
         }

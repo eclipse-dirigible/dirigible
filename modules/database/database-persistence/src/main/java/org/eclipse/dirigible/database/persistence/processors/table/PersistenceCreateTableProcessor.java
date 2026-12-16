@@ -89,6 +89,14 @@ public class PersistenceCreateTableProcessor extends AbstractPersistenceProcesso
                     createTableBuilder.columnTimestamp(columnModel.getName(), columnModel.isPrimaryKey(), columnModel.isNullable(),
                             columnModel.isUnique());
                     break;
+                case TIMESTAMP_WITH_TIME_ZONE:
+                    createTableBuilder.column(columnModel.getName(), DataType.TIMESTAMP_WITH_TIME_ZONE, columnModel.isPrimaryKey(),
+                            columnModel.isNullable(), columnModel.isUnique());
+                    break;
+                case UUID:
+                    createTableBuilder.column(columnModel.getName(), DataType.UUID, columnModel.isPrimaryKey(), columnModel.isNullable(),
+                            columnModel.isUnique());
+                    break;
                 case INTEGER:
                     createTableBuilder.columnInteger(columnModel.getName(), columnModel.isPrimaryKey(), columnModel.isNullable(),
                             columnModel.isUnique(), columnModel.isIdentity());
@@ -137,6 +145,12 @@ public class PersistenceCreateTableProcessor extends AbstractPersistenceProcesso
                     break;
                 case BIT:
                     createTableBuilder.columnBit(columnModel.getName(), columnModel.isNullable());
+                    break;
+                case BINARY_VARYING:
+                    createTableBuilder.columnVarbinary(columnModel.getName(), columnModel.isNullable());
+                    break;
+                case BYTEA:
+                    createTableBuilder.columnVarbinary(columnModel.getName(), columnModel.isNullable());
                     break;
                 case VARBINARY:
                     createTableBuilder.columnVarbinary(columnModel.getName(), columnModel.isNullable());

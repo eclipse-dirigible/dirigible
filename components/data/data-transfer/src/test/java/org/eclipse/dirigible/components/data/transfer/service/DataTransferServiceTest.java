@@ -77,8 +77,8 @@ class DataTransferServiceTest {
 
     @Test
     void aRunWhoseEveryTableFailedCountsTheFailuresAndNamesTheCause() throws Exception {
-        execute(source, "CREATE TABLE SRC.TOKENS (ID UUID PRIMARY KEY)");
-        execute(source, "INSERT INTO SRC.TOKENS VALUES ('" + UUID.randomUUID() + "')");
+        execute(source, "CREATE TABLE SRC.TOKENS (ID INTEGER PRIMARY KEY, SPAN INTERVAL YEAR)");
+        execute(source, "INSERT INTO SRC.TOKENS VALUES (1, INTERVAL '2' YEAR)");
 
         run();
 
@@ -86,12 +86,12 @@ class DataTransferServiceTest {
         assertEquals(1, handler.errors.size());
         String error = handler.errors.get(0);
         assertFalse(error.contains("null"), error);
-        assertTrue(error.contains("UUID"), error);
+        assertTrue(error.contains("INTERVAL"), error);
     }
 
     @Test
     void oneFailedTableDoesNotStopTheOthers() throws Exception {
-        execute(source, "CREATE TABLE SRC.TOKENS (ID UUID PRIMARY KEY)");
+        execute(source, "CREATE TABLE SRC.TOKENS (ID INTEGER PRIMARY KEY, SPAN INTERVAL YEAR)");
         execute(source, "CREATE TABLE SRC.CUSTOMERS (ID INTEGER PRIMARY KEY, NAME VARCHAR(20))");
         execute(source, "INSERT INTO SRC.CUSTOMERS VALUES (1, 'Ada')");
 
@@ -99,6 +99,38 @@ class DataTransferServiceTest {
 
         assertEquals(1, count(target, "TGT.CUSTOMERS"));
         assertEquals("1/1/0", handler.finished);
+    }
+
+    @Test
+    void everyTypeIsCopiedExactlyAndANullStaysANull() throws Exception {
+        execute(source,
+                "CREATE TABLE SRC.ALL_TYPES (ID INTEGER PRIMARY KEY, A INTEGER, B BIGINT, C SMALLINT, D TINYINT, E BOOLEAN, "
+                        + "F DECIMAL(38,10), G NUMERIC(12,2), H DOUBLE PRECISION, I REAL, J VARCHAR(20), K CHAR(3), L DATE, M TIME, "
+                        + "N TIMESTAMP, O TIMESTAMP WITH TIME ZONE, P VARBINARY(10), Q CLOB, R UUID, S JSON)");
+        execute(source,
+                "INSERT INTO SRC.ALL_TYPES VALUES (1, 7, 9000000000, 5, 3, TRUE, 12345678901234567890.123456789, 10.50, 2.5, 1.5, "
+                        + "'text', 'abc', DATE '2026-01-02', TIME '10:11:12', TIMESTAMP '2026-01-02 10:11:12', "
+                        + "TIMESTAMP WITH TIME ZONE '2026-01-02 10:11:12+05:00', X'0102', 'long text', "
+                        + "'123e4567-e89b-12d3-a456-426614174000', JSON '{\"a\":1}')");
+        execute(source, "INSERT INTO SRC.ALL_TYPES (ID) VALUES (2)");
+
+        run();
+
+        assertEquals("1/0/0", handler.finished);
+        assertEquals("12345678901234567890.1234567890", string(target, "SELECT F FROM TGT.ALL_TYPES WHERE ID = 1"));
+        assertEquals("9000000000", string(target, "SELECT B FROM TGT.ALL_TYPES WHERE ID = 1"));
+        assertEquals("2026-01-02 10:11:12+05", string(target, "SELECT O FROM TGT.ALL_TYPES WHERE ID = 1"));
+        assertEquals("123e4567-e89b-12d3-a456-426614174000", string(target, "SELECT R FROM TGT.ALL_TYPES WHERE ID = 1"));
+        assertEquals("long text", string(target, "SELECT Q FROM TGT.ALL_TYPES WHERE ID = 1"));
+        assertEquals("0102", string(target, "SELECT RAWTOHEX(P) FROM TGT.ALL_TYPES WHERE ID = 1"));
+        assertEquals(0,
+                count(target,
+                        "TGT.ALL_TYPES WHERE ID = 2 AND (A IS NOT NULL OR B IS NOT NULL OR C IS NOT NULL OR D IS NOT NULL"
+                                + " OR E IS NOT NULL OR F IS NOT NULL OR G IS NOT NULL OR H IS NOT NULL OR I IS NOT NULL OR J IS NOT NULL"
+                                + " OR K IS NOT NULL OR L IS NOT NULL OR M IS NOT NULL OR N IS NOT NULL OR O IS NOT NULL OR P IS NOT NULL"
+                                + " OR Q IS NOT NULL OR R IS NOT NULL OR S IS NOT NULL)"),
+                "a NULL row stays NULL in every column");
+        assertEquals(2, count(target, "TGT.ALL_TYPES"));
     }
 
     @Test

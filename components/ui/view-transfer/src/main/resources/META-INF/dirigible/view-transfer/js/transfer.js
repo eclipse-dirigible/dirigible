@@ -142,7 +142,7 @@ transferView.controller('TransferController', ($scope, $http) => {
                     date: new Date().toISOString()
                 });
 
-                if (level === "ERROR" || level === "WARN") {
+                if (level === "ERROR") { // a WARN (a skipped table) stays in the log: it is not a failure
                     statusBarHub.showError(message.data || fallbackMsg);
                 }
             };

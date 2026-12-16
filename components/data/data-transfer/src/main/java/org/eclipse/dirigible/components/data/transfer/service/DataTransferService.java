@@ -14,9 +14,12 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.sql.Types;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import javax.sql.DataSource;
@@ -252,100 +255,7 @@ public class DataTransferService {
                                     return new TransferOutcome(transferred, failed, skipped);
                                 }
                                 for (int i = 1; i <= resultSetMetaData.getColumnCount(); i++) {
-                                    int type = resultSetMetaData.getColumnType(i);
-                                    switch (type) {
-                                        case java.sql.Types.ARRAY:
-                                            pstmtTarget.setArray(i, rs.getArray(i));
-                                            break;
-                                        case java.sql.Types.BIGINT:
-                                            pstmtTarget.setLong(i, rs.getLong(i));
-                                            break;
-                                        case java.sql.Types.BINARY:
-                                            pstmtTarget.setBinaryStream(i, rs.getBinaryStream(i));
-                                            break;
-                                        case java.sql.Types.BIT:
-                                            pstmtTarget.setBoolean(i, rs.getBoolean(i));
-                                            break;
-                                        case java.sql.Types.BLOB:
-                                            pstmtTarget.setBlob(i, rs.getBlob(i));
-                                            break;
-                                        case java.sql.Types.BOOLEAN:
-                                            pstmtTarget.setBoolean(i, rs.getBoolean(i));
-                                            break;
-                                        case java.sql.Types.CHAR:
-                                            pstmtTarget.setString(i, rs.getString(i));
-                                            break;
-                                        case java.sql.Types.CLOB:
-                                            pstmtTarget.setClob(i, rs.getClob(i));
-                                            break;
-                                        case java.sql.Types.DATE:
-                                            pstmtTarget.setDate(i, rs.getDate(i));
-                                            break;
-                                        case java.sql.Types.DECIMAL:
-                                            pstmtTarget.setBigDecimal(i, rs.getBigDecimal(i));
-                                            break;
-                                        case java.sql.Types.DOUBLE:
-                                            pstmtTarget.setDouble(i, rs.getDouble(i));
-                                            break;
-                                        case java.sql.Types.FLOAT:
-                                            pstmtTarget.setFloat(i, rs.getFloat(i));
-                                            break;
-                                        case java.sql.Types.INTEGER:
-                                            pstmtTarget.setInt(i, rs.getInt(i));
-                                            break;
-                                        case java.sql.Types.LONGNVARCHAR:
-                                            pstmtTarget.setString(i, rs.getString(i));
-                                            break;
-                                        case java.sql.Types.LONGVARBINARY:
-                                            pstmtTarget.setBinaryStream(i, rs.getBinaryStream(i));
-                                            break;
-                                        case java.sql.Types.LONGVARCHAR:
-                                            pstmtTarget.setString(i, rs.getString(i));
-                                            break;
-                                        case java.sql.Types.NCHAR:
-                                            pstmtTarget.setString(i, rs.getString(i));
-                                            break;
-                                        case java.sql.Types.NCLOB:
-                                            pstmtTarget.setString(i, rs.getString(i));
-                                            break;
-                                        case java.sql.Types.NUMERIC:
-                                            pstmtTarget.setDouble(i, rs.getDouble(i));
-                                            break;
-                                        case java.sql.Types.NVARCHAR:
-                                            pstmtTarget.setString(i, rs.getString(i));
-                                            break;
-                                        case java.sql.Types.REAL:
-                                            pstmtTarget.setFloat(i, rs.getFloat(i));
-                                            break;
-                                        case java.sql.Types.SMALLINT:
-                                            pstmtTarget.setShort(i, rs.getShort(i));
-                                            break;
-                                        case java.sql.Types.TIME:
-                                            pstmtTarget.setTime(i, rs.getTime(i));
-                                            break;
-                                        case java.sql.Types.TIME_WITH_TIMEZONE:
-                                            pstmtTarget.setTime(i, rs.getTime(i));
-                                            break;
-                                        case java.sql.Types.TIMESTAMP:
-                                            pstmtTarget.setTimestamp(i, rs.getTimestamp(i));
-                                            break;
-                                        case java.sql.Types.TIMESTAMP_WITH_TIMEZONE:
-                                            pstmtTarget.setTimestamp(i, rs.getTimestamp(i));
-                                            break;
-                                        case java.sql.Types.TINYINT:
-                                            pstmtTarget.setByte(i, rs.getByte(i));
-                                            break;
-                                        case java.sql.Types.VARBINARY:
-                                            pstmtTarget.setString(i, rs.getString(i));
-                                            break;
-                                        case java.sql.Types.VARCHAR:
-                                            pstmtTarget.setString(i, rs.getString(i));
-                                            break;
-                                        default:
-                                            pstmtTarget.setObject(i, rs.getObject(i));
-                                            break;
-                                    }
-
+                                    copyValue(rs, resultSetMetaData, pstmtTarget, i);
                                 }
                                 handler.recordTransferFinished(tableModel.getTableName(), ++transferedRecords);
                                 pstmtTarget.addBatch();
@@ -380,6 +290,67 @@ public class DataTransferService {
 
         handler.dataTransferFinished();
         return new TransferOutcome(transferred, failed, skipped);
+    }
+
+    /**
+     * Copies the value of one column of the current row into the insert statement. A NULL stays a NULL
+     * whatever the column's type, and a number never passes through a floating point type it does not
+     * declare.
+     *
+     * @param rs the source result set, positioned on the row
+     * @param metadata the metadata of the result set
+     * @param statement the insert statement of the target
+     * @param index the 1-based column index
+     * @throws SQLException if reading or writing the value fails
+     */
+    private static void copyValue(ResultSet rs, ResultSetMetaData metadata, PreparedStatement statement, int index) throws SQLException {
+        int type = metadata.getColumnType(index);
+        String typeName = metadata.getColumnTypeName(index);
+        if (rs.getObject(index) == null) {
+            statement.setNull(index, type == Types.OTHER ? Types.NULL : type);
+            return;
+        }
+        if (isWithTimeZone(type, typeName)) {
+            statement.setObject(index, rs.getObject(index, OffsetDateTime.class));
+            return;
+        }
+        if (type == Types.OTHER && typeName != null && typeName.toLowerCase(Locale.ROOT)
+                                                               .startsWith("json")) {
+            statement.setString(index, rs.getString(index));
+            return;
+        }
+        switch (type) {
+            case Types.ARRAY -> statement.setArray(index, rs.getArray(index));
+            case Types.BIGINT -> statement.setLong(index, rs.getLong(index));
+            case Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY -> statement.setBytes(index, rs.getBytes(index));
+            case Types.BIT, Types.BOOLEAN -> statement.setBoolean(index, rs.getBoolean(index));
+            case Types.BLOB -> statement.setBlob(index, rs.getBlob(index));
+            case Types.CLOB -> statement.setClob(index, rs.getClob(index));
+            case Types.DATE -> statement.setDate(index, rs.getDate(index));
+            case Types.DECIMAL, Types.NUMERIC -> statement.setBigDecimal(index, rs.getBigDecimal(index));
+            case Types.DOUBLE, Types.FLOAT -> statement.setDouble(index, rs.getDouble(index));
+            case Types.REAL -> statement.setFloat(index, rs.getFloat(index));
+            case Types.INTEGER -> statement.setInt(index, rs.getInt(index));
+            case Types.SMALLINT -> statement.setShort(index, rs.getShort(index));
+            case Types.TINYINT -> statement.setByte(index, rs.getByte(index));
+            case Types.TIME, Types.TIME_WITH_TIMEZONE -> statement.setTime(index, rs.getTime(index));
+            case Types.TIMESTAMP -> statement.setTimestamp(index, rs.getTimestamp(index));
+            case Types.CHAR, Types.VARCHAR, Types.LONGVARCHAR, Types.NCHAR, Types.NVARCHAR, Types.LONGNVARCHAR, Types.NCLOB -> statement.setString(
+                    index, rs.getString(index));
+            default -> statement.setObject(index, rs.getObject(index));
+        }
+    }
+
+    /**
+     * Tells whether the column holds an instant with its offset: JDBC's own type, or PostgreSQL's
+     * {@code timestamptz}, which its driver reports as a plain TIMESTAMP.
+     *
+     * @param type the JDBC type
+     * @param typeName the database's name of the type
+     * @return true, if the value carries a time zone
+     */
+    private static boolean isWithTimeZone(int type, String typeName) {
+        return type == Types.TIMESTAMP_WITH_TIMEZONE || "timestamptz".equalsIgnoreCase(typeName);
     }
 
     /**

@@ -156,7 +156,13 @@ public enum DataType {
     NCHAR("NCHAR"),
 
     /** The numeric. */
-    NUMERIC("NUMERIC");
+    NUMERIC("NUMERIC"),
+
+    /** The timestamp with time zone. */
+    TIMESTAMP_WITH_TIME_ZONE("TIMESTAMP WITH TIME ZONE"),
+
+    /** The uuid. */
+    UUID("UUID");
 
     private static final Logger LOGGER = LoggerFactory.getLogger(DataType.class);
 
