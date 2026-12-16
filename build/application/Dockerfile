@@ -61,7 +61,11 @@ RUN mkdir -p /modules /root/.dirigible/resolved-modules
 # -Dloader.path keeps working), and -jar is what makes the JVM honor the Launcher-Agent-Class
 # manifest entry - the launcher agent that lets scope-platform dependency jars (JDBC drivers,
 # JNI-bearing libraries) be appended to the system classloader without a restart.
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50.0", "-XX:+ExitOnOutOfMemoryError", "-XX:+UseCompactObjectHeaders", "--add-opens", "java.base/java.lang=ALL-UNNAMED", "--add-opens", "java.base/java.lang.reflect=ALL-UNNAMED", "--add-opens", "java.base/java.nio=ALL-UNNAMED", "-Dloader.path=/modules", "-jar", "/dirigible.jar"]
+# The JVM options are in docker-entrypoint.sh, which adds a JDWP agent for the IDE's Java debugger when
+# DIRIGIBLE_JAVA_DEBUG_JDWP_PORT is set (loopback only, off by default).
+COPY docker-entrypoint.sh /docker-entrypoint.sh
+RUN chmod +x /docker-entrypoint.sh
+ENTRYPOINT ["/docker-entrypoint.sh"]
 
 # 8080 for the spring boot application,
 # 8081 for graalium debug port

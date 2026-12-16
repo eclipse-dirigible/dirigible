@@ -21,6 +21,7 @@ javaDebugApp.controller('JavaDebugController', ($scope, $timeout, $interval, Lay
     };
 
     $scope.status = 'disconnected'; // disconnected | connecting | connected | error
+    $scope.errorDetail = '';
     $scope.callStack = [];
     $scope.variables = [];
     $scope.selectedFrame = null;
@@ -105,7 +106,7 @@ javaDebugApp.controller('JavaDebugController', ($scope, $timeout, $interval, Lay
         switch ($scope.status) {
             case 'connected': return 'Connected';
             case 'connecting': return CONNECTING_MESSAGES[connectingMsgIdx];
-            case 'error': return 'Error';
+            case 'error': return $scope.errorDetail || 'Error';
             default: return 'Disconnected';
         }
     };
@@ -195,6 +196,7 @@ javaDebugApp.controller('JavaDebugController', ($scope, $timeout, $interval, Lay
 
     $scope.attach = () => {
         if (ws) ws.close();
+        $scope.errorDetail = '';
         $scope.status = 'connecting';
         startConnectingAnimation();
         const wsUrl = `ws://${location.host}/websockets/ide/java-debug?workspace=${encodeURIComponent(currentWorkspace)}`;
@@ -219,12 +221,12 @@ javaDebugApp.controller('JavaDebugController', ($scope, $timeout, $interval, Lay
         };
         ws.onerror = () => {
             stopConnectingAnimation();
-            $scope.$evalAsync(() => { $scope.status = 'error'; });
+            $scope.$evalAsync(() => { failAttach('Could not reach the debug service.'); });
         };
         ws.onclose = () => {
             stopConnectingAnimation();
             $scope.$evalAsync(() => {
-                if ($scope.status !== 'disconnected') {
+                if ($scope.status !== 'disconnected' && $scope.status !== 'error') {
                     $scope.status = 'disconnected';
                 }
                 $scope.callStack = [];
@@ -246,6 +248,18 @@ javaDebugApp.controller('JavaDebugController', ($scope, $timeout, $interval, Lay
         $scope.variables = [];
         highlightLine(null, 0);
     };
+
+    // The view is Connected only once the DAP 'attach' request has succeeded, so a refused attach
+    // (nothing listening on the JDWP port) is shown instead of a debugger that can never hit.
+    function failAttach(reason) {
+        $scope.errorDetail = reason;
+        $scope.status = 'error';
+    }
+
+    function attachFailureReason(msg) {
+        const detail = (msg && msg.message) ? ` (${msg.message})` : '';
+        return `Failed to attach to localhost:${jdwpPort}. The platform JVM must be started with a JDWP agent on that port${detail}.`;
+    }
 
     function clearPausedState() {
         $scope.callStack = [];
@@ -295,10 +309,27 @@ javaDebugApp.controller('JavaDebugController', ($scope, $timeout, $interval, Lay
         }
         switch (msg.command) {
             case 'initialize':
-                stopConnectingAnimation();
-                $scope.$evalAsync(() => { $scope.status = 'connected'; });
+                if (!msg.success) {
+                    stopConnectingAnimation();
+                    $scope.$evalAsync(() => failAttach(`The debug adapter refused to initialize${msg.message ? ` (${msg.message})` : ''}.`));
+                    break;
+                }
                 sendDap('attach', { hostName: 'localhost', port: jdwpPort });
                 sendAllBreakpoints();
+                break;
+            case 'attach':
+                stopConnectingAnimation();
+                if (msg.success) {
+                    $scope.$evalAsync(() => { $scope.status = 'connected'; });
+                } else {
+                    $scope.$evalAsync(() => {
+                        failAttach(attachFailureReason(msg));
+                        if (ws) {
+                            ws.close();
+                            ws = null;
+                        }
+                    });
+                }
                 break;
             case 'stackTrace':
                 if (msg.body && msg.body.stackFrames) {
