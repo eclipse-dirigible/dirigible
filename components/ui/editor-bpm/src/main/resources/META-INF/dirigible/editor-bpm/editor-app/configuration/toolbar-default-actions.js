@@ -231,6 +231,11 @@ FLOWABLE.TOOLBAR = {
                     });
             };
 
+            // commit a label that is still being typed in place: it is not part of the model until it is
+            services.editorManager.handleEvents({
+                type: ORYX.CONFIG.EVENT_BEFORE_SAVE
+            });
+
             saveSilently(services.$http, services.editorManager.getModel(), services.$rootScope.modelData, services.editorManager);
             // --- workaround for saving silently ends here
 

@@ -197,39 +197,52 @@ ideBpmProcessContextView.controller('IDEBpmProcessContextViewController', ($scop
         $scope.disableModificationButtons = true;
     }
 
+    const onSelected = (data) => {
+        selectionKnown = true;
+        if (data.deselect) {
+            $scope.$evalAsync(deselect);
+        } else {
+            const processInstanceId = data.instance;
+            servicePath = '/services/bpm/bpm-processes/instance/';
+            $scope.$evalAsync(() => {
+                $scope.currentProcessInstanceId = processInstanceId;
+                $scope.disableModificationButtons = false;
+            });
+            $scope.fetchData(processInstanceId);
+        }
+    };
+    const onHistoricSelected = (data) => {
+        selectionKnown = true;
+        if (data.deselect) {
+            $scope.$evalAsync(deselect);
+        } else {
+            const processInstanceId = data.instance;
+            servicePath = '/services/bpm/bpm-processes/historic-instances/';
+            $scope.$evalAsync(() => {
+                $scope.currentProcessInstanceId = processInstanceId;
+                $scope.disableModificationButtons = true;
+            });
+            $scope.fetchData(processInstanceId);
+        }
+    };
+    Dialogs.addMessageListener({ topic: 'bpm.instance.selected', handler: onSelected });
+    Dialogs.addMessageListener({ topic: 'bpm.historic.instance.selected', handler: onHistoricSelected });
+
+    // The answer to the request above, addressed to whoever asks: it only matters to a view that has
+    // not been told a selection yet, so a view already holding one (a task picked, a value being
+    // edited) ignores it and is never reset by another view's load.
+    let selectionKnown = false;
     Dialogs.addMessageListener({
-        topic: 'bpm.instance.selected',
-        handler: (data) => {
-            if (data.deselect) {
-                $scope.$evalAsync(deselect);
-            } else {
-                const processInstanceId = data.instance;
-                servicePath = '/services/bpm/bpm-processes/instance/';
-                $scope.$evalAsync(() => {
-                    $scope.currentProcessInstanceId = processInstanceId;
-                    $scope.disableModificationButtons = false;
-                });
-                $scope.fetchData(processInstanceId);
-            }
+        topic: 'bpm.instance.current-selection',
+        handler: (current) => {
+            if (selectionKnown) return;
+            (current.topic === 'bpm.historic.instance.selected' ? onHistoricSelected : onSelected)(current.data);
         }
     });
 
-    Dialogs.addMessageListener({
-        topic: 'bpm.historic.instance.selected', handler: (data) => {
-            if (data.deselect) {
-                $scope.$evalAsync(deselect);
-            } else {
-                const processInstanceId = data.instance;
-                servicePath = '/services/bpm/bpm-processes/historic-instances/';
-                $scope.$evalAsync(() => {
-                    $scope.currentProcessInstanceId = processInstanceId;
-                    $scope.disableModificationButtons = true;
-
-                });
-                $scope.fetchData(processInstanceId);
-            }
-        }
-    });
+    // A view opened after the selection was made (closed and shown again, restored late) missed the
+    // message that carried it: ask the lists, which own the selection, to say it again.
+    Dialogs.triggerEvent('bpm.instance.get-selection');
 
     $scope.inputSearchKeyUp = (e) => {
         switch (e.key) {
