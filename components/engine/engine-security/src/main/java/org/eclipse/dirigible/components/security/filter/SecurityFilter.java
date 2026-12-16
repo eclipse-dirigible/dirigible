@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.security.Principal;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -118,50 +119,52 @@ public class SecurityFilter implements Filter {
                     break;
                 }
             }
-            String method = httpServletRequest.getMethod();
-
-            boolean isInRole = false;
-            Principal principal = httpServletRequest.getUserPrincipal();
-
-            List<Access> securityAccesses = securityAccessVerifier.getMatchingSecurityAccesses(CONSTRAINT_SCOPE_HTTP, path, method);
-            if (!securityAccesses.isEmpty()) {
-
-                if (principal == null && !Configuration.isJwtModeEnabled()) {
-                    // white list check
-                    for (Access securityAccess : securityAccesses) {
-                        if (ROLE_PUBLIC.equalsIgnoreCase(securityAccess.getRole())) {
-                            isInRole = true;
-                            break;
-                        }
-                    }
-
-                    if (!isInRole) {
-                        forbidden(path, "No logged in user", httpServletResponse);
-                        return;
-                    }
-                } else {
-                    for (Access securityAccess : securityAccesses) {
-                        if (ROLE_PUBLIC.equalsIgnoreCase(securityAccess.getRole())
-                                || UserRequestVerifier.isUserInRole(httpServletRequest, securityAccess.getRole())) {
-                            isInRole = true;
-                            break;
-                        }
-                    }
-                    if (!isInRole) {
-                        forbidden(path, "The logged in user does not have any of the required roles for the requested" + " URI",
-                                httpServletResponse);
-                        return;
-                    }
-                }
-            } else {
-                if (!Configuration.isAnonymousModeEnabled() && principal == null && !Configuration.isJwtModeEnabled()) {
-                    forbidden(path, "No logged in user and no white list constraints", httpServletResponse);
-                    return;
-                }
+            Optional<String> refusal = refusal(httpServletRequest, path, httpServletRequest.getMethod());
+            if (refusal.isPresent()) {
+                forbidden(path, refusal.get(), httpServletResponse);
+                return;
             }
         }
 
         chain.doFilter(request, response);
+    }
+
+    /**
+     * Decides whether the caller of a request may reach a path, by the access constraints that match
+     * the path and the method. The filter asks for the request's own path; a component that reaches an
+     * operation on a caller's behalf by another way than its URL asks for the path the operation is
+     * served at, so the constraints hold on both ways.
+     *
+     * @param request the request that carries the caller
+     * @param path the path the constraints are matched against, without its secured prefix
+     * @param method the HTTP method the constraints are matched against
+     * @return the reason the caller is refused, or empty when the caller may pass
+     */
+    public Optional<String> refusal(HttpServletRequest request, String path, String method) {
+        Principal principal = request.getUserPrincipal();
+        List<Access> securityAccesses = securityAccessVerifier.getMatchingSecurityAccesses(CONSTRAINT_SCOPE_HTTP, path, method);
+        if (securityAccesses.isEmpty()) {
+            if (!Configuration.isAnonymousModeEnabled() && principal == null && !Configuration.isJwtModeEnabled()) {
+                return Optional.of("No logged in user and no white list constraints");
+            }
+            return Optional.empty();
+        }
+        if (principal == null && !Configuration.isJwtModeEnabled()) {
+            // white list check
+            for (Access securityAccess : securityAccesses) {
+                if (ROLE_PUBLIC.equalsIgnoreCase(securityAccess.getRole())) {
+                    return Optional.empty();
+                }
+            }
+            return Optional.of("No logged in user");
+        }
+        for (Access securityAccess : securityAccesses) {
+            if (ROLE_PUBLIC.equalsIgnoreCase(securityAccess.getRole())
+                    || UserRequestVerifier.isUserInRole(request, securityAccess.getRole())) {
+                return Optional.empty();
+            }
+        }
+        return Optional.of("The logged in user does not have any of the required roles for the requested URI");
     }
 
     /**

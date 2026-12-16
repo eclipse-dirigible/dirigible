@@ -147,6 +147,16 @@
                 <scope>import</scope>
             </dependency>
 
+            <!-- The reference client of the Model Context Protocol, for the integration test that
+                 drives the platform's own endpoint with a client it did not write. Test only: the
+                 endpoint (engine-mcp) implements the protocol itself and ships none of this. -->
+            <dependency>
+                <groupId>io.modelcontextprotocol.sdk</groupId>
+                <artifactId>mcp</artifactId>
+                <version>${mcp-sdk.version}</version>
+                <scope>test</scope>
+            </dependency>
+
             <dependency>
                 <groupId>com.icegreen</groupId>
                 <artifactId>greenmail</artifactId>
