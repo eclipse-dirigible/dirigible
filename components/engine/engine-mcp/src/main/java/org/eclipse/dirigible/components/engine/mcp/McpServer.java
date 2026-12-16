@@ -53,6 +53,9 @@ class McpServer {
 
     private static final String BASE64_SUFFIX = "?=";
 
+    /** Why a call of a tool with an output schema failed although its operation answered. */
+    private static final String NO_STRUCTURED_VALUE = "The operation answered no value of the tool's output schema.";
+
     private final ToolCatalogue catalogue;
 
     private final ToolCaller caller;
@@ -227,33 +230,41 @@ class McpServer {
             return error(OK, id, McpProtocol.INVALID_PARAMS, "Unknown tool: " + name);
         }
         ToolResult outcome = caller.call(tool, arguments, request, response);
+        Optional<JsonNode> structured = Optional.empty();
+        if (!outcome.error() && ToolSchemas.outputOf(tool.route(), modern)
+                                           .isPresent()) {
+            structured = structured(outcome.text(), modern);
+            if (structured.isEmpty()) {
+                // a tool that lists an output schema owes a value it describes, on every revision
+                outcome = ToolResult.refused(NO_STRUCTURED_VALUE);
+            }
+        }
         ObjectNode result = modern ? complete() : NODES.objectNode();
         ObjectNode content = result.putArray("content")
                                    .addObject();
         content.put("type", "text");
         content.put("text", outcome.text());
-        structured(tool, outcome, modern).ifPresent(value -> result.set("structuredContent", value));
+        structured.ifPresent(value -> result.set("structuredContent", value));
         result.put("isError", outcome.error());
         return result(id, result);
     }
 
     /**
      * The answer of a tool that declares its output schema, as the value that schema describes; the
-     * text block carries the same JSON for a client that reads text only.
+     * text block carries the same JSON for a client that reads text only. Empty when the operation
+     * answered no value (a {@code null} result is a 204), or text that is no JSON value of the schema's
+     * root.
      */
-    private static Optional<JsonNode> structured(ToolDefinition tool, ToolResult outcome, boolean modern) {
-        if (outcome.error() || outcome.text()
-                                      .isEmpty()
-                || ToolSchemas.outputOf(tool.route(), modern)
-                              .isEmpty()) {
+    private static Optional<JsonNode> structured(String text, boolean modern) {
+        if (text.isEmpty()) {
             return Optional.empty();
         }
         try {
-            JsonNode value = JSON.readTree(outcome.text());
+            JsonNode value = JSON.readTree(text);
             // the earlier revisions take an object only, as their output schema
-            return modern || value.isObject() ? Optional.of(value) : Optional.empty();
+            return value.isNull() || !modern && !value.isObject() ? Optional.empty() : Optional.of(value);
         } catch (JacksonException e) {
-            // the operation set a JSON content type and wrote something else: the text is the answer
+            // the operation set a JSON content type and wrote something else
             return Optional.empty();
         }
     }

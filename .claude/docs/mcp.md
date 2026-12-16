@@ -72,15 +72,18 @@ nothing is generated and there is no per-application integration code.
   `Map`, `Object`, `JsonNode`, `void` or text result has no schema and no `structuredContent`.
   `ToolClassConsumer` reports such an opted-in operation at publish (WARN, and a Problems entry
   through `JavaClassConsumer.warnings()`, which `JavaLoader` merges into the wiring warnings) - and
-  every declaration it does not offer, which used to be log-only. A typed tool answering `null` is a
-  204 with no `structuredContent` although it declares a schema.
+  every declaration it does not offer, which used to be log-only. A tool that lists an
+  `outputSchema` owes structured content conforming to it (both revisions: "Servers MUST provide
+  structured results that conform to this schema"), so a call whose operation answers no value of it
+  - `null` (a 204), JSON `null`, a non-object to an earlier-revision client, text that is no JSON - is
+  a tool error (`isError: true`) naming that, never a success without `structuredContent`.
 - Not here yet, each with its issue: OAuth sign-in for assistants
   (#9350; until then a bearer token or session the deployment already accepts), the intent `tools:`
   construct (#9351), write tools (#9353), administration and audit (#9354), one endpoint for a group of
   applications (#9397).
 - Tests: `McpEndpointTest` (the endpoint over the real router, invoker and access decision),
   `ToolCatalogueTest`, `ToolSchemasTest` and `ToolClassConsumerTest` (the schemas and the publish
-  report), `McpTypedSchemasIT` (a generated application's tool: the OpenAPI response schema and the
+  report), `McpStructuredResultTest` (a typed call's `structuredContent`, and the tool error for no value), `McpTypedSchemasIT` (a generated application's tool: the OpenAPI response schema and the
   tool list's `outputSchema` compared, `structuredContent` validated, the Problems entry), and
   `McpEndpointIT` (the MCP Java SDK's client of both eras with bearer tokens of
   the mock identity provider, each call compared with the REST call of the same user).
