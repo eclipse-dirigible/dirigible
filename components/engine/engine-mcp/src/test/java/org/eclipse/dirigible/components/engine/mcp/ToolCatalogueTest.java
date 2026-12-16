@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.engine.mcp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import java.util.Optional;
@@ -71,6 +72,59 @@ class ToolCatalogueTest {
 
         assertTrue(catalogue.of("warehouse")
                             .isEmpty());
+    }
+
+    @Test
+    void theGroupOffersEveryProjectsToolsEachNamedAfterItsProject() {
+        publish("shop", Twice.class);
+        publish("warehouse", Declarations.class);
+
+        // the name "same", declared twice in the shop, stays out of the group as out of the shop
+        assertEquals(List.of("shop__third", "warehouse__Declarations_read"), catalogue.ofGroup()
+                                                                                      .stream()
+                                                                                      .map(ToolDefinition::name)
+                                                                                      .toList());
+        assertEquals("warehouse", catalogue.ofGroup()
+                                           .get(1)
+                                           .entry()
+                                           .project());
+    }
+
+    @Test
+    void aProjectNameIsMadeFitForAToolName() {
+        assertEquals("my_shop_v2__orders", ToolDeclarations.groupNameOf("my.shop v2", "orders"));
+        assertEquals("sales-eu__Orders_open", ToolDeclarations.groupNameOf("sales-eu", "Orders_open"));
+    }
+
+    @Test
+    void aNameLongerThanAToolNameIsShortenedWithADigestOfTheWholeName() {
+        String project = "a".repeat(40);
+        String shortened = ToolDeclarations.groupNameOf(project, "b".repeat(30));
+
+        assertEquals(64, shortened.length());
+        assertTrue(shortened.matches("a{40}__b{13}_[0-9a-f]{8}"), shortened);
+        assertEquals(shortened, ToolDeclarations.groupNameOf(project, "b".repeat(30)));
+        // the same first 55 characters, another tool: another name
+        assertNotEquals(shortened, ToolDeclarations.groupNameOf(project, "b".repeat(29) + "c"));
+        assertEquals(project + "__" + "b".repeat(22), ToolDeclarations.groupNameOf(project, "b".repeat(22)));
+    }
+
+    @Test
+    void aNameInTheGroupThatTwoToolsWouldCarryIsOfferedByNeither() {
+        publish("my.shop", Twice.class);
+        publish("my_shop", Twice.class);
+        publish("warehouse", Declarations.class);
+
+        assertEquals(List.of("warehouse__Declarations_read"), catalogue.ofGroup()
+                                                                       .stream()
+                                                                       .map(ToolDefinition::name)
+                                                                       .toList());
+        assertEquals(List.of("my.shop", "my_shop"), catalogue.duplicateGroupNames()
+                                                             .get("my_shop__third")
+                                                             .stream()
+                                                             .map(tool -> tool.entry()
+                                                                              .project())
+                                                             .toList());
     }
 
     private void publish(String project, Class<?> controller) {

@@ -233,7 +233,8 @@ instantiate client classes.
 - `HandlerClassConsumer` — `JavaHandler` (see below).
 - `ToolClassConsumer` (`engine-mcp`, `@Order(310)`) — registers nothing: it reports, once per publish, every `@Tool`
   declaration that is not offered (not a `@Get`, a `@Body`, a blank description, a name outside the rule, a name declared
-  twice). The tools themselves are read from `ControllerRouter` on every request. See `.claude/docs/mcp.md`.
+  twice, a name in the group of every application that two projects' tools would carry). The tools themselves are read from
+  `ControllerRouter` on every request. See `.claude/docs/mcp.md`.
 - `PageClassConsumer` (`engine-pages`, `@Order(350)`) — `PageHandler` → the routes of the project's server-rendered site. It is
   a class consumer because only `LoadedClass` names the project a handler belongs to, and its `endGeneration()` drops the
   compiled page files and the expression context, which hold on to the classes of the generation they were built against.
