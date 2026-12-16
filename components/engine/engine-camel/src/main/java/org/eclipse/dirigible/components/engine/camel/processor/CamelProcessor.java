@@ -11,15 +11,19 @@ package org.eclipse.dirigible.components.engine.camel.processor;
 
 import java.io.IOException;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.apache.camel.FluentProducerTemplate;
 import org.apache.camel.component.platform.http.springboot.CamelRequestHandlerMapping;
 import org.apache.camel.impl.engine.DefaultRoutesLoader;
-import org.apache.camel.spi.Resource;
+import org.apache.camel.model.RouteConfigurationDefinition;
+import org.apache.camel.spi.NodeIdFactory;
 import org.apache.camel.spi.RoutesLoader;
 import org.apache.camel.spring.boot.SpringBootCamelContext;
 import org.apache.camel.support.ResourceHelper;
 import org.eclipse.dirigible.components.engine.camel.domain.Camel;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -28,6 +32,9 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class CamelProcessor {
+
+    /** The Constant logger. */
+    private static final Logger logger = LoggerFactory.getLogger(CamelProcessor.class);
 
     /** The context. */
     private final SpringBootCamelContext context;
@@ -39,7 +46,7 @@ public class CamelProcessor {
     private final RoutesLoader loader;
 
     /** The camels. */
-    private final Map<Long, Resource> camels = new HashMap<>();
+    private final Map<Long, Camel> camels = new HashMap<>();
 
     /**
      * Instantiates a new camel processor.
@@ -60,24 +67,35 @@ public class CamelProcessor {
      * @param camel the camel
      */
     public void onCreateOrUpdate(Camel camel) {
-        Resource resource = ResourceHelper.fromString("any.yaml", camel.getContent());
-        camels.put(camel.getId(), resource);
+        camels.put(camel.getId(), camel);
         removeAllRoutes();
-        addAllRoutes();
+        Exception failure = addAllRoutes(camel.getId());
+        if (failure != null) {
+            throw new CamelProcessorException(failure);
+        }
     }
 
     /**
-     * Adds the all routes.
+     * Adds the all routes. Each camel is loaded on its own, so one that cannot be loaded does not keep
+     * the others from running.
+     *
+     * @param camelId the id of the camel whose failure is returned instead of logged
+     * @return the failure of that camel, or null
      */
-    private void addAllRoutes() {
-        camels.values()
-              .forEach(routesResource -> {
-                  try {
-                      loader.loadRoutes(routesResource);
-                  } catch (Exception e) {
-                      throw new CamelProcessorException(e);
-                  }
-              });
+    private Exception addAllRoutes(Long camelId) {
+        Exception failure = null;
+        for (Camel camel : camels.values()) {
+            try {
+                loader.loadRoutes(ResourceHelper.fromString("any.yaml", camel.getContent()));
+            } catch (Exception e) {
+                if (camelId.equals(camel.getId())) {
+                    failure = e;
+                } else if (logger.isErrorEnabled()) {
+                    logger.error("Failed to load the routes of [{}]: {}", camel.getLocation(), e.getMessage());
+                }
+            }
+        }
+        return failure;
     }
 
     /**
@@ -87,6 +105,18 @@ public class CamelProcessor {
         try {
             context.stopAllRoutes();
             context.removeAllRoutes();
+            // the route configurations and templates stay in the context when the routes are removed,
+            // and loading the camels again would add them a second time
+            NodeIdFactory nodeIdFactory = context.getCamelContextExtension()
+                                                 .getContextPlugin(NodeIdFactory.class);
+            for (RouteConfigurationDefinition configuration : List.copyOf(context.getRouteConfigurationDefinitions())) {
+                if (configuration.getResource() != null) {
+                    // it is looked up by its id, which one declared without an id has not been given yet
+                    configuration.idOrCreate(nodeIdFactory);
+                    context.removeRouteConfiguration(configuration);
+                }
+            }
+            context.removeRouteTemplatesFromResources("*");
             camelRequestHandlerMapping.getHandlerMethods()
                                       .forEach((info, method) -> camelRequestHandlerMapping.unregisterMapping(info));
         } catch (Exception e) {
@@ -102,7 +132,7 @@ public class CamelProcessor {
     public void onRemove(Camel camel) {
         camels.remove(camel.getId());
         removeAllRoutes();
-        addAllRoutes();
+        addAllRoutes(camel.getId());
     }
 
     /**
