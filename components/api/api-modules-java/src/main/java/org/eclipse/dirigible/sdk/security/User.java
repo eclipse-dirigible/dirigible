@@ -75,9 +75,9 @@ public final class User {
 
     /**
      * The language of the current thread when one is known, without logging anything when none is: the
-     * language bound to the thread, else the request's {@code Accept-Language}. Work without a request
-     * (a job, a route, a timer step) and without a bound language answers empty, where
-     * {@link #getLanguage()} logs an error.
+     * language bound to the thread, else the request's {@code Accept-Language} negotiated against the
+     * offered languages - one not offered is none. Work without a request (a job, a route, a timer
+     * step) and without a bound language answers empty, where {@link #getLanguage()} logs an error.
      *
      * @return the language, or empty when none is known
      */

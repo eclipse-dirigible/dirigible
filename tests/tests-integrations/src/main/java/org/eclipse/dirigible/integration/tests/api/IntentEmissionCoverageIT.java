@@ -5776,10 +5776,9 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertTrue(contentOf("gen/emission/views/my/Claim-form.html").contains("x-h-month-picker"),
                 "a month field must render the Harmonia month picker on the personal form too");
 
-        // boolean widget: a CHECKBOX on both writable surfaces, and on both it is wrapped in a plain
-        // box. x-h-field's default (vertical) orientation stretches every direct child to full width,
-        // so an unwrapped checkbox renders as a full-width bordered rectangle - indistinguishable
-        // from an empty text input, which is exactly how the personal form shipped (#7103).
+        // boolean widget: a CHECKBOX on both writable surfaces, and on both it sits in a row with its
+        // label beside it - the field's column would otherwise put the label under the box. The
+        // personal form first shipped it as a text input (#7103).
         String claimPowerForm = contentOf("gen/emission/views/Claim/Claim-form.html");
         assertTrue(claimPowerForm.contains("x-h-checkbox"), "a boolean must render a checkbox on the power form");
         String claimPersonalForm = contentOf("gen/emission/views/my/Claim-form.html");
@@ -5788,7 +5787,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 "the boolean must not fall through to the personal form's text-input branch");
         for (String form : new String[] {claimPowerForm, claimPersonalForm}) {
             assertTrue(form.matches("(?s).*<div class=\"hbox items-center gap-3\">\\s*<span x-h-checkbox>.*"),
-                    "the checkbox must sit in a plain box - x-h-field stretches a direct child to full width (#7103)");
+                    "the checkbox must sit beside its label in a row - the field's column would put the label under it (#7103)");
         }
 
         // An optional to-one picker can be emptied again (#8658): Harmonia's x-h-select clears on a
@@ -5901,8 +5900,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertTrue(leaveCalendar.contains("if (value === 'table') this.goList();"),
                 "picking the table in the calendar's view group must open the entity's own browse page");
         // The calendar's own chrome is translated, its events come from the shared mapping, and a
-        // reload hands over the events alone - Harmonia applies `view` on every config, so a config
-        // naming it would snap the calendar back to its initial view.
+        // reload hands over the events alone: the calendar writes the view the user moved to back
+        // into its config (`view` is two-way), so the reload keeps it.
         assertTrue(leaveCalendarView.contains(":data-today-label=") && leaveCalendarView.contains(":data-more-label="),
                 "the calendar must hand x-h-calendar its labels translated");
         assertTrue(leaveCalendar.contains("window.HarmoniaCalendar.events("),

@@ -22,9 +22,9 @@ document.addEventListener('alpine:init', () => {
     threads: [],
     error: null,
     threadFilter: '',
-    /** { labels: [...], series: [{ name, data }] } - the shape Harmonia's chart directive takes. */
-    heapHistory: { labels: [], series: [{ name: 'Heap MB', data: [] }] },
-    cpuHistory: { labels: [], series: [{ name: 'CPU %', data: [] }] },
+    /** { labels: [...], data: [...] } - the samples; the page names the series in its language. */
+    heapHistory: { labels: [], data: [] },
+    cpuHistory: { labels: [], data: [] },
 
     _timer: null,
 
@@ -73,14 +73,14 @@ document.addEventListener('alpine:init', () => {
 
     push(history, label, value) {
       const labels = [...history.labels, label];
-      const data = [...history.series[0].data, value];
+      const data = [...history.data, value];
       if (labels.length > HISTORY_SIZE) {
         labels.shift();
         data.shift();
       }
       // Replaced wholesale, not mutated: the chart directive re-renders on a new value.
       history.labels = labels;
-      history.series = [{ name: history.series[0].name, data }];
+      history.data = data;
     },
 
     get visibleThreads() {

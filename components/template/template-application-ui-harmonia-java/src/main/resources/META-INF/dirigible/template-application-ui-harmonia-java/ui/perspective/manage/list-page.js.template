@@ -48,16 +48,17 @@ document.addEventListener('alpine:init', () => {
 #end
     selected: null,   // the row shown in the right-hand details pane
 
-    // Per-column filter row (server-side, POST /search). string -> CONTAINS (case-insensitive, #8431),
-    // number/fk -> EQ, date -> a
-    // { from, to } range of whole days, either end open (#8131; `instant` marks a timestamp column),
-    // boolean -> EQ with a real true/false picked from Yes/No (a LIKE '%true%' reaches the controller as
-    // Boolean.valueOf("%true%") = false and matches nothing, issue #7720).
+    // Per-column filters, set in the Filter menu (server-side, POST /search). string -> CONTAINS
+    // (case-insensitive, #8431), number/fk -> EQ, date -> a { from, to } range of whole days, either
+    // end open (#8131; `instant` marks a timestamp column), boolean -> EQ with a real true/false picked
+    // from Yes/No (a LIKE '%true%' reaches the controller as Boolean.valueOf("%true%") = false and
+    // matches nothing, issue #7720).
     // FK columns render a dropdown from the same lookup maps the list loads. Order + `number` mirror
     // the table header (major, non-auto-increment properties). A MULTISELECT column is type 'none':
     // its stored value is a key LIST ("1,3"), so an EQ can only match the exact whole list and a LIKE
-    // by id false-positives on multi-digit keys - buildConditions handles only string|number|fk|date|boolean,
-    // so 'none' contributes no condition by construction and the filter row renders an empty cell.
+    // by id false-positives on multi-digit keys - buildConditions handles only
+    // string|number|fk|date|boolean, so 'none' contributes no condition by construction and the
+    // Filter menu does not offer it (`availableFilters`).
     columnFilters: {},
     filterColumns: [
 #foreach($property in $listProperties)
@@ -133,8 +134,8 @@ document.addEventListener('alpine:init', () => {
 #end
 #if($hasRestrictedFields)
       // Role-scoped fields: ask the controller which columns it withholds from this caller, so the
-      // table, its filter row and the export leave them out instead of carrying permanently empty
-      // cells. Not awaited - the table renders at once and drops the columns when the answer lands.
+      // table, the Filter menu and the export leave them out instead of offering columns that are
+      // always empty. Not awaited - the table renders at once and drops the columns when the answer lands.
       this.loadRestrictedFields().then(() => {
         this.filterColumns = this.filterColumns.filter(c => this.canSee(c.name));
         this.exportColumns = this.exportColumns.filter(c => this.canSee(c.name));
@@ -780,8 +781,9 @@ document.addEventListener('alpine:init', () => {
       // stay on screen (only a spinner if there are none yet), never the empty/"no records" state,
       // which belongs to a query that has already returned zero rows (issue #7461).
       if (this.filtering) return this.items.length ? 'default' : 'loading';
-      // With an active column filter, keep the table (and its filter row) visible even with 0 rows,
-      // so the user can adjust/clear it — don't fall back to the "create your first record" empty state.
+      // With an active column filter or a search, 0 rows is the "no matching" state with its Clear
+      // filters button, not the "create your first record" empty state: the chips stay on screen, so
+      // the user can adjust or clear the filters.
       if (this.items.length === 0)  return (this.hasActiveColumnFilters || this.searchTerm) ? 'no-results' : 'empty';
 #if($hierarchyProperty)
       if (this.searchTerm && this.filteredItems.length === 0) return 'no-results';
@@ -789,7 +791,7 @@ document.addEventListener('alpine:init', () => {
       return 'default';
     },
 
-    // ----- Per-column server-side filter row ------------------------------------------------------
+    // ----- Per-column server-side filters ---------------------------------------------------------
     // Build POST /search conditions from the non-empty column filters (string -> a case-insensitive
     // CONTAINS (#8431), a date range -> GTE / LT, else EQ).
     buildConditions() {
@@ -940,8 +942,8 @@ document.addEventListener('alpine:init', () => {
     // Reload the list from the backend: POST /search when any filter is set, else the full getAll.
     async applyServerFilter() {
       const conditions = this.buildConditions();
-      // Do NOT blank the table to a spinner (state = 'loading') here: that hides the filter row the
-      // user is typing into and would report an in-flight query as the empty state. Keep the settled
+      // Do NOT blank the table to a spinner (state = 'loading') here: that would take the rows off the
+      // screen while the query runs and report an in-flight query as the empty state. Keep the settled
       // rows visible and only swap them in once this response is the newest one (issue #7461).
       const seq = ++this.filterSeq;
       this.filtering = true;

@@ -148,7 +148,7 @@ document.addEventListener('alpine:init', () => {
       if (!this.visible) return;
       this.loadMarkup();
       try {
-        const response = await fetch(USERS_URL, { headers: HEADERS, credentials: 'same-origin' });
+        const response = await App.services.api.fetch(USERS_URL, { headers: HEADERS, credentials: 'same-origin' });
         if (!response.ok) {
           this.error = this.messageFor(response.status, await this.refusalOf(response));
           return;
@@ -213,7 +213,7 @@ document.addEventListener('alpine:init', () => {
       this.busy = true;
       this.error = '';
       try {
-        const response = await fetch(url, {
+        const response = await App.services.api.fetch(url, {
           method: method,
           headers: Object.assign({ 'Content-Type': 'application/json' }, HEADERS),
           credentials: 'same-origin',
@@ -255,10 +255,6 @@ document.addEventListener('alpine:init', () => {
 
     showInvite() {
       this.inviteOpen = true;
-      setTimeout(() => {
-        const input = document.getElementById('tenant-users-email');
-        if (input) input.focus();
-      }, 50);
     },
 
     openEdit(user) {

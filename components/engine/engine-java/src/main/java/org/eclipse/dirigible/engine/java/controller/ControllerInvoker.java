@@ -267,19 +267,8 @@ public class ControllerInvoker {
      * into this engine.
      */
     private void checkRoles(List<String> roles, HttpServletRequest request) {
-        if (roles == null || roles.isEmpty()) {
+        if (permits(roles, request)) {
             return;
-        }
-        if (Configuration.isAnonymousModeEnabled() || Configuration.isAnonymousUserEnabled()) {
-            return;
-        }
-        if (request.isUserInRole(Roles.RoleNames.DEVELOPER) || request.isUserInRole(Roles.RoleNames.ADMINISTRATOR)) {
-            return;
-        }
-        for (String role : roles) {
-            if (request.isUserInRole(role)) {
-                return;
-            }
         }
         String current = request.getRemoteUser();
         if (current == null) {
@@ -287,6 +276,37 @@ public class ControllerInvoker {
         }
         throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                 "Current user [" + current + "] is not in role(s) " + roles + " required for this endpoint");
+    }
+
+    /**
+     * Whether the caller of the request may invoke the route, by the rule {@link #invoke} refuses with:
+     * the route names no role, or the caller holds one of them. A caller that lists the operations
+     * offered to a user asks here, so the list and the invocation cannot disagree.
+     *
+     * @param route the route
+     * @param request the request that carries the caller
+     * @return {@code true} when an invocation would pass the role check
+     */
+    public boolean permits(Route route, HttpServletRequest request) {
+        return permits(route.roles(), request);
+    }
+
+    private static boolean permits(List<String> roles, HttpServletRequest request) {
+        if (roles == null || roles.isEmpty()) {
+            return true;
+        }
+        if (Configuration.isAnonymousModeEnabled() || Configuration.isAnonymousUserEnabled()) {
+            return true;
+        }
+        if (request.isUserInRole(Roles.RoleNames.DEVELOPER) || request.isUserInRole(Roles.RoleNames.ADMINISTRATOR)) {
+            return true;
+        }
+        for (String role : roles) {
+            if (request.isUserInRole(role)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private Object[] bindParameters(Route route, Map<String, String> pathParameters, HttpServletRequest request,

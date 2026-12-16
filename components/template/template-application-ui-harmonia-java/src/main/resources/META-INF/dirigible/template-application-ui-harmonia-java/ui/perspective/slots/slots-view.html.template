@@ -73,7 +73,15 @@
   <div x-show="state !== 'error'" class="flex-1 min-h-0 overflow-auto">
     <div x-h-slot-picker.responsive="slotCfg" @slot-click="onSlotClick" @range-change="onRange"
          :aria-label="T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}')"
-         :data-unavailable-label="T('$projectName:${tprefix}.defaults.notAvailable', 'Not available')">
+         :data-unavailable-label="T('$projectName:${tprefix}.defaults.notAvailable', 'Not available')"
+         :data-time-range-label="T('$projectName:${tprefix}.defaults.timeRange', '{start} to {end}')"
+         :data-tile-label="T('$projectName:${tprefix}.defaults.slotOption', 'Option {index}')"
+         :data-aria-prev-year="T('$projectName:${tprefix}.defaults.previousYear', 'previous year')"
+         :data-aria-prev-month="T('$projectName:${tprefix}.defaults.previousMonth', 'previous month')"
+         :data-aria-next-month="T('$projectName:${tprefix}.defaults.nextMonth', 'next month')"
+         :data-aria-next-year="T('$projectName:${tprefix}.defaults.nextYear', 'next year')"
+         :data-aria-choose-month="T('$projectName:${tprefix}.defaults.chooseMonthHint', 'choose month')"
+         :data-aria-choose-year="T('$projectName:${tprefix}.defaults.chooseYearHint', 'choose year')">
       <div x-h-toolbar data-variant="transparent">
         <div x-h-button-group>
           <button x-h-button data-variant="outline" data-size="icon" x-h-slot-picker-previous

@@ -60,7 +60,7 @@
               <div class="vbox gap-1">
                 <template x-if="$store.seedPacks.isRunning(item)">
                   <div class="hbox items-center gap-2" data-running>
-                    <span x-h-spinner></span>
+                    <span x-h-spinner :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></span>
                     <span x-h-text.muted class="text-sm" x-text="$store.seedPacks.progress(item)"></span>
                   </div>
                 </template>

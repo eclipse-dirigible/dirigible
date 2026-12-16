@@ -260,6 +260,14 @@ public class XslFoRendererTest {
     }
 
     @Test
+    public void tableWithoutColumnsIsSkipped() {
+        String fo = renderTemplate("<document><text>Kept</text><table source=\"items\"></table></document>",
+                Map.of("items", List.of(Map.of("name", "Widget"))));
+        assertFalse(fo.contains("<fo:table "));
+        assertTrue(fo.contains(">Kept</fo:block>"));
+    }
+
+    @Test
     public void freeStandingRowBecomesASingleRowTable() {
         String fo = renderTemplate(
                 "<document><row><stack flex=\"2\"><text>L</text></stack><stack flex=\"1\"><text>R</text></stack></row></document>",

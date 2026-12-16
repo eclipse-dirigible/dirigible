@@ -124,6 +124,140 @@ class HarmoniaLocaleStoreIT {
     }
 
     /**
+     * A saved language is the same language whatever its spelling (#9377): {@code en} saved before the
+     * instance was configured {@code bg-BG,en-US} stays English, in the offered spelling, instead of
+     * falling back to the first offered language.
+     */
+    @Test
+    void aSavedLanguageIsKeptWhateverTheOfferedSpelling() {
+        try (Context context = load("en")) {
+            eval(context, "App.services.api.request('GET', '/Items');");
+            eval(context, "__releaseLanguages(['bg-BG', 'en-US']);");
+            assertEquals("en-US", eval(context, "Alpine.store('locale').value"));
+            assertEquals("en-US", eval(context, "__requests[0].language"));
+            assertEquals("en-US", eval(context, "__stored['codbex.harmonia.language']"), "the offered spelling is kept");
+        }
+    }
+
+    /**
+     * Between offered languages of one primary subtag the administrator's order decides, as on the
+     * server (#9376): {@code pt} saved on {@code pt-PT,pt-BR} is {@code pt-PT}, not the alphabetically
+     * first.
+     */
+    @Test
+    void aSavedLanguageFindsTheFirstOfferedOneOfItsSubtag() {
+        try (Context context = load("pt")) {
+            eval(context, "__releaseLanguages(['pt-PT', 'pt-BR']);");
+            assertEquals("pt-PT", eval(context, "Alpine.store('locale').value"));
+        }
+    }
+
+    /** An instance whose languages cannot be read offers the server's default, English only (#9377). */
+    @Test
+    void anInstanceWhoseLanguagesCannotBeReadOffersEnglishOnly() {
+        try (Context context = load("")) {
+            eval(context, "__failLanguages();");
+            assertEquals("en", eval(context, "Alpine.store('locale').languages().join(',')"));
+            assertEquals("en", eval(context, "Alpine.store('locale').value"));
+        }
+    }
+
+    /**
+     * A saved language stays chosen - and offered - when the languages cannot be read (#9377): a failed
+     * answer during a deploy must not turn a Bulgarian user's page English for one load.
+     */
+    @Test
+    void aSavedLanguageStaysWhenTheLanguagesCannotBeRead() {
+        try (Context context = load("bg")) {
+            eval(context, "__refuseLanguages(500);");
+            assertEquals("bg", eval(context, "Alpine.store('locale').value"));
+            assertEquals("en,bg", eval(context, "Alpine.store('locale').languages().join(',')"));
+        }
+        try (Context context = load("bg")) {
+            eval(context, "__failLanguages();");
+            assertEquals("bg", eval(context, "Alpine.store('locale').value"));
+            assertEquals("en,bg", eval(context, "Alpine.store('locale').languages().join(',')"));
+        }
+    }
+
+    /**
+     * A Settings picker shows the language once it is final (#9377): on a first visit to a
+     * {@code bg,en} instance the page renders in Bulgarian, and a picker that copied the store's
+     * initial {@code en} showed English - choosing English then changed nothing. Every Settings picker
+     * binds through {@code mirror}.
+     */
+    @Test
+    void aSettingsPickerShowsTheLanguageOnceItIsFinal() {
+        try (Context context = load("")) {
+            eval(context, """
+                    var picker = { language: null, $watch: function (property, listener) { picker.chosen = listener; } };
+                    Alpine.store('locale').mirror(picker, 'language');
+                    """);
+            eval(context, "__releaseLanguages(['bg', 'en']);");
+            assertEquals("bg", eval(context, "picker.language"));
+
+            eval(context, "picker.chosen('en');");
+            assertEquals("en", eval(context, "Alpine.store('locale').value"));
+            assertEquals("en", eval(context, "__stored['codbex.harmonia.language']"));
+            assertEquals("1", eval(context, "__reloads"));
+        }
+    }
+
+    /**
+     * The shared Settings page and the four shells' own Settings all bind their picker through mirror.
+     */
+    @Test
+    void everySettingsPickerBindsThroughTheStore() {
+        List<String> problems = new ArrayList<>();
+        for (String script : List.of("/META-INF/dirigible/application-core/shell/js/components/pages/settingsPage.js",
+                "/META-INF/dirigible/application/js/appShell.js", "/META-INF/dirigible/admin/js/appShell.js",
+                "/META-INF/dirigible/partner/js/appShell.js", "/META-INF/dirigible/personal/js/appShell.js")) {
+            String source = read(script);
+            if (!source.contains("locale.mirror(this, 'language')") || source.contains("this.language = locale.value")) {
+                problems.add(script);
+            }
+        }
+        assertTrue(problems.isEmpty(), "copy the language into the picker instead of mirroring the store: " + problems);
+    }
+
+    /**
+     * The catalogs are the locale the locales service chose (#9377): {@code de-AT} with only a
+     * {@code de-DE} catalog renders German labels, not English ones beside German data.
+     */
+    @Test
+    void labelsAreInTheLocaleTheServiceChose() {
+        try (Context context = load("de-AT", "stores/locale.js", "services/i18n.js")) {
+            eval(context, "__releaseLanguages(['en', 'de-AT']);");
+            assertEquals("de-DE", eval(context, "i18next.language"));
+            assertEquals("Erstellen", eval(context, "T('application-core:shell.nav.create', 'Create')"));
+        }
+    }
+
+    /** English is English in any spelling: an {@code en-US} user renders the baked literals (#9377). */
+    @Test
+    void anEnglishUserOfAnEnUsInstanceRendersTheBakedLabels() {
+        try (Context context = load("en-US", "stores/locale.js", "services/i18n.js")) {
+            eval(context, "__releaseLanguages(['en-US', 'bg']);");
+            assertEquals(0, catalogRequests(context), "no catalog is read for the default language");
+            assertEquals("false", eval(context, "Alpine.store('i18n').ready"));
+            assertEquals("Create", eval(context, "T('application-core:shell.nav.create', 'Create')"));
+        }
+    }
+
+    /**
+     * An issue report records the language the application rendered, not the browser's (#9377): a
+     * Bulgarian user in an English browser is reproduced in Bulgarian.
+     */
+    @Test
+    void anIssueReportRecordsTheChosenLanguage() {
+        try (Context context = load("bg", "stores/locale.js", "stores/issues.js")) {
+            eval(context, "__releaseLanguages(['en', 'bg']);");
+            eval(context, "Alpine.store('issues').report();");
+            assertEquals("bg", eval(context, "Alpine.store('issues').context.language"));
+        }
+    }
+
+    /**
      * The labels follow the language the store settles on, not the saved code (#8632): the shipped
      * catalogs carry a language whether or not the instance offers it, so {@code i18n.js} resolving the
      * saved code against them rendered Bulgarian labels over English data and messages.
@@ -287,7 +421,14 @@ class HarmoniaLocaleStoreIT {
                 """
                         var window = this;
                         var __listeners = [];
+                        var __reloads = 0;
+                        var location = { href: 'http://localhost/app/', reload: function () { __reloads++; } };
+                        var navigator = { language: 'en-US', userAgent: 'test' };
+                        var top = {};
                         var document = {
+                          title: 'App',
+                          querySelector: function () { return null; },
+                          querySelectorAll: function () { return []; },
                           documentElement: { lang: '' },
                           addEventListener: function (type, listener) { if (type === 'alpine:init') __listeners.push(listener); },
                           createElement: function () { return {}; },
@@ -324,28 +465,31 @@ class HarmoniaLocaleStoreIT {
                         var __requests = [];
                         var __releaseLanguages;
                         var __failLanguages;
+                        var __refuseLanguages;
                         var fetch = function (url, init) {
                           if (url.indexOf('/services/platform/extensions/locales') >= 0) {
                             __catalogRequests++;
                             __catalogUrl = url;
-                            var catalogs = { locales: [{ id: 'en-US' }, { id: 'bg-BG' }, { id: 'ro-RO' }],
+                            var catalogs = { locales: [{ id: 'en-US' }, { id: 'bg-BG' }, { id: 'de-DE' }, { id: 'ro-RO' }],
                               translations: {
                               'bg-BG': { 'application-core': { 'shell.nav.create': 'Създаване', 'generated.defaults.save': 'Запазване' },
                                 'shop': { 'labels.translated': 'Преведено', 'labels.onlyBulgarian': 'Само на български' } },
+                              'de-DE': { 'application-core': { 'shell.nav.create': 'Erstellen' } },
                               'ro-RO': { 'application-core': {}, 'shop': { 'labels.translated': 'Tradus' } },
                               'en-US': { 'accounts': { 'accounts-model': {
                                 defaults: { addChild: 'Add sub-account' }, t: { ACCOUNTS_ACCOUNT: 'Raw account' } } } } } };
                             var asked = [];
-                            url.replace(/[?&]langs=([^&]+)/g, function (match, code) { asked.push(code); });
+                            url.replace(/[?&]langs=([^&]+)/g, function (match, code) { asked.push(decodeURIComponent(code)); });
                             if (asked.length) {
                               // As the real service answers: each requested language's locale, picked by the
-                              // platform's one rule (exact, else the primary subtag), keyed in the order asked.
-                              var subtag = function (code) { return code.split(/[-_]/)[0].toLowerCase(); };
+                              // platform's one rule (exact, else the primary subtag both ways), keyed by the
+                              // locale it chose, in the order asked.
+                              var primary = function (code) { return code.split(/[-_]/)[0].toLowerCase(); };
                               var ids = Object.keys(catalogs.translations).sort();
                               var only = {};
                               asked.forEach(function (code) {
                                 var id = ids.filter(function (candidate) { return candidate.toLowerCase() === code.toLowerCase(); })[0]
-                                  || ids.filter(function (candidate) { return subtag(candidate) === subtag(code); })[0];
+                                  || ids.filter(function (candidate) { return primary(candidate) === primary(code); })[0];
                                 if (id) only[id] = catalogs.translations[id];
                               });
                               catalogs.translations = only;
@@ -356,6 +500,7 @@ class HarmoniaLocaleStoreIT {
                             return new Promise(function (resolve, reject) {
                               __releaseLanguages = function (codes) { resolve({ ok: true, json: function () { return Promise.resolve(codes); } }); };
                               __failLanguages = function () { reject(new TypeError('Failed to fetch')); };
+                              __refuseLanguages = function (status) { resolve({ ok: false, status: status, json: function () { return Promise.resolve(null); } }); };
                             });
                           }
                           __requests.push({ url: url, language: (init.headers || {})['Accept-Language'] || null });

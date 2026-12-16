@@ -19,8 +19,8 @@
  * Generated views bind labels as `T('<project>:<tprefix>.t.<KEY>', 'English fallback')`. T() is
  * reactive through the Alpine `i18n` store: pages render the English fallback instantly and swap
  * to the translated labels the moment the catalogs finish loading. The current language is the
- * locale store's (stores/locale.js, a 2-letter code), resolved against the registered locale ids
- * (`en` -> `en-US`); anything a module has not translated in it reads the installation's default
+ * locale store's (stores/locale.js), whose locale the locales service picks by the platform's one
+ * rule (`en` -> `en-US`); anything a module has not translated in it reads the installation's default
  * language (the first of DIRIGIBLE_APPLICATION_LANGUAGES) when that is another language and not
  * English, else the English literal, so partial catalogs degrade gracefully (#9373).
  */
@@ -202,14 +202,22 @@
     return locale.value || 'en';
   };
 
+  // The locale store's rule (stores/locale.js), not a copy of it; the fallback only for a page without
+  // the store, which HarmoniaLocaleStoreIT holds no shipped page is.
+  const primarySubtag = (code) => {
+    const locale = window.Alpine && Alpine.store('locale');
+    return locale ? locale.primarySubtag(code) : String(code || '').trim().split(/[-_]/)[0].toLowerCase();
+  };
+
   // The installation's default language when a key the active language lacks reads it (#9373): the
   // locale store's first offered language, unless it is the active one or English. A standalone page
   // without the store does not know the offered languages and reads the English literal.
   const installationLanguageFor = (code) => {
-    const subtag = (language) => String(language || '').split(/[-_]/)[0].toLowerCase();
-    const locale = Alpine.store('locale');
+    const locale = window.Alpine && Alpine.store('locale');
     const first = locale ? locale.languages()[0] : null;
-    return first && subtag(first) !== subtag(code) && subtag(first) !== 'en' ? first : null;
+    return first && primarySubtag(first) !== primarySubtag(code) && primarySubtag(first) !== primarySubtag(DEFAULT_LOCALE)
+      ? first
+      : null;
   };
 
   const init = async () => {
@@ -218,7 +226,8 @@
       // The default language renders from the baked-in literals - no i18next. Only the hosting app's
       // own catalog is read, for the chrome labels it overrides (#9325); the shared shell has no
       // project and needs no request.
-      if (DEFAULT_LOCALE.indexOf(code + '-') === 0) {
+      // English is recognized by its primary subtag, so en, en-US and en-GB alike (#9377).
+      if (primarySubtag(code) === primarySubtag(DEFAULT_LOCALE)) {
         defaultLanguage = code;
         if (project) {
           try {
@@ -231,14 +240,13 @@
         return false;
       }
       // Only the active language's catalogs, and the installation's default language's when a missing
-      // key reads it (#9373): the service resolves the 2-letter code to its locale (bg -> bg-BG) and
-      // keys the translations by that locale's id (#8159, #8784).
+      // key reads it (#9373): the service picks each requested language's locale by the platform's one
+      // rule (bg -> bg-BG, de-AT -> de-DE) and keys the translations by that locale's id, in the order
+      // asked (#8159, #8784) - the active language's first, the default language's second. Those are
+      // the languages i18next renders, never a second match of its own (#9373, #9377).
       const installation = installationLanguageFor(code);
       const languages = installation ? [code, installation] : [code];
       const [data] = await Promise.all([fetchCatalogs(namespaces, languages), loadScript(I18NEXT_WEBJAR)]);
-      // The service picks each requested language's locale by the platform's one rule and keys the
-      // translations by it, in the order asked: the active language's first, the default language's
-      // second - never a second match of our own, which could disagree with the service's (#9373).
       const chosen = Object.keys(data.translations || {});
       const language = chosen[0] || DEFAULT_LOCALE;
       fallbackLanguage = installation ? chosen[1] || null : null;

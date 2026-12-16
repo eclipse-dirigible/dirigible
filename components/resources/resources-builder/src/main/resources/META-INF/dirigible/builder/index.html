@@ -197,7 +197,7 @@
       <div x-h-split class="flex-1 min-h-0" data-orientation="horizontal" data-variant="border">
 
         <!-- ---------- Conversation ---------- -->
-        <div x-h-split-panel data-size="40%" data-min="320">
+        <div x-h-split-panel data-size="40%" data-min="320" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
           <div class="vbox size-full">
 
             <div id="builder-messages" class="builder-messages flex-1">
@@ -247,7 +247,7 @@
         </div>
 
         <!-- ---------- Canvas ---------- -->
-        <div x-h-split-panel data-size="60%" data-min="360">
+        <div x-h-split-panel data-size="60%" data-min="360" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
           <div class="vbox size-full overflow-auto">
 
             <!-- Running: the pipeline's steps tick through, so a long publish shows progress
@@ -445,6 +445,8 @@
     <script src="/services/web/application-core/shell/js/stores/theme.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/notifications.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/currentUser.js" defer></script>
+    <!-- The shell's client: the tenant switch is refused in the language chosen in Settings (#9357). -->
+    <script src="/services/web/application-core/shell/js/services/api.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/tenant.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/shells.js" defer></script>
 

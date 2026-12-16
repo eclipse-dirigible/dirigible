@@ -21,7 +21,7 @@ public enum DataAnonymizeType {
     FIRST_NAME("FIRST_NAME"),
 
     /** The last name. */
-    LAST_NAME("FIRST_NAME"),
+    LAST_NAME("LAST_NAME"),
 
     /** The user name. */
     USER_NAME("USER_NAME"),

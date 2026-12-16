@@ -19,10 +19,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import org.eclipse.dirigible.commons.config.Configuration;
+import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.repository.api.ICollection;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.repository.api.IResource;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
@@ -34,6 +38,17 @@ import jakarta.servlet.http.HttpServletRequest;
  * body's parameters read as its message does (#8734).
  */
 class RefusalMessagesTest {
+
+    /** The request asks for Bulgarian, which the installation must offer to answer in it (#9376). */
+    @BeforeEach
+    void offer() {
+        Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "en,bg");
+    }
+
+    @AfterEach
+    void restore() {
+        Configuration.remove(DirigibleConfig.APPLICATION_LANGUAGES.getKey());
+    }
 
     private static final String BG_CATALOG = """
             {
