@@ -78,7 +78,31 @@ public class PrintIntentGenerator implements IntentTargetGenerator {
                     + "/Print/en/standard.print";
             context.writeModelFileIfAbsent(fileName, buildTemplate(master.getKey(), master.getValue(), IntentEntities.byName(model)));
             LOGGER.debug("Generated standard print template [{}]", LoggedValue.of(fileName));
+            Map<String, EntityIntent> byName = IntentEntities.byName(model);
+            unlabelledRelations(master.getKey(), master.getKey(), byName).forEach(context::addIssue);
+            unlabelledRelations(master.getKey(), master.getValue(), byName).forEach(context::addIssue);
         }
+    }
+
+    /**
+     * The warnings for the to-one relations of {@code entity} (the document or its line) that the
+     * standard template of {@code document} does not carry because the target resolves no label
+     * (neither the print rule nor a cross-model owner's): the views would show such a relation by its
+     * key, which a printed document must not.
+     */
+    public static List<String> unlabelledRelations(EntityIntent document, EntityIntent entity, Map<String, EntityIntent> byName) {
+        List<String> warnings = new ArrayList<>();
+        String where = entity == document ? document.getName() : entity.getName() + " of " + document.getName();
+        for (RelationIntent relation : entity.getRelations()) {
+            if (isToOne(relation) && relation.getName() != null && relation.getTo() != null && byName.containsKey(relation.getTo())
+                    && !isLabeled(relation, byName)) {
+                warnings.add("The standard print template of " + document.getName() + " does not carry the relation " + relation.getName()
+                        + " (" + where + "): " + relation.getTo() + " has no label to print it by - give " + relation.getTo()
+                        + " a name field, a label: expression, a field with function: DocumentTitle or an unrestricted string field."
+                        + " An existing standard.print is kept as it is.");
+            }
+        }
+        return warnings;
     }
 
     /**
@@ -378,7 +402,7 @@ public class PrintIntentGenerator implements IntentTargetGenerator {
     private static boolean isLabeled(RelationIntent relation, Map<String, EntityIntent> byName) {
         boolean crossModel = relation.getModel() != null && !relation.getModel()
                                                                      .isBlank();
-        return crossModel || !IntentEntities.labelFieldOf(byName.get(relation.getTo()))
+        return crossModel || !IntentEntities.labelFieldOf(byName.get(relation.getTo()), relation)
                                             .isEmpty();
     }
 

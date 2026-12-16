@@ -3593,7 +3593,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                                                 .toList());
                 }
                 // `{match}` in the message names the record collided with: its label, or its id.
-                String label = IntentEntities.labelFieldOf(entity);
+                String label = IntentEntities.namedLabelOf(entity);
                 FieldIntent pk = IntentEntities.primaryKeyOf(entity);
                 if (!label.isEmpty() || pk != null) {
                     checkMap.put("matchProperty", label.isEmpty() ? IntentNaming.pascalCase(pk.getName()) : label);
@@ -5994,48 +5994,16 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
-     * The dropdown label of a relation's picker: the target's own label (see
-     * {@link #labelFieldName(EntityIntent)}) when it has a {@code Name}, else the first property the
-     * relation's {@code show:} names on the target (#9320), else the rest of that chain. A target
-     * without a name is otherwise offered by its {@code documentTitle} field, its first string field or
-     * its database id, none of which the author chose.
+     * The dropdown label of a relation's picker:
+     * {@link IntentEntities#labelFieldOf(EntityIntent, RelationIntent)} - the one rule the print
+     * scaffold and feeder share - and, only where nothing resolves, the target's key.
      */
     private static String labelFieldName(EntityIntent target, RelationIntent relation) {
-        if (target != null && !hasNameLabel(target)) {
-            String shown = shownLabelField(target, relation.getShow());
-            if (shown != null) {
-                return shown;
-            }
+        if (target == null) {
+            return "Name";
         }
-        return labelFieldName(target);
-    }
-
-    /** The first {@code show:} entry that is a field of the target, as its property name, else null. */
-    private static String shownLabelField(EntityIntent target, List<String> show) {
-        if (show == null) {
-            return null;
-        }
-        for (String name : show) {
-            for (FieldIntent field : target.getFields()) {
-                if (name != null && field.getName() != null && field.getName()
-                                                                    .equalsIgnoreCase(name.trim())) {
-                    return IntentNaming.pascalCase(field.getName());
-                }
-            }
-        }
-        return null;
-    }
-
-    /**
-     * Whether the target is labelled by a {@code Name}: a {@code label:} expression or a {@code name}
-     * field.
-     */
-    private static boolean hasNameLabel(EntityIntent target) {
-        return (target.getLabel() != null && !target.getLabel()
-                                                    .isBlank())
-                || target.getFields()
-                         .stream()
-                         .anyMatch(field -> field.getName() != null && "name".equalsIgnoreCase(field.getName()));
+        String label = IntentEntities.viewLabelFieldOf(target, relation);
+        return label.isEmpty() ? keyFieldName(target) : label;
     }
 
     /**
@@ -6056,46 +6024,6 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             }
         }
         return info.labelField();
-    }
-
-    /**
-     * The dropdown label: the stored {@code Name} of a {@code label:} expression, else the target's
-     * {@code name} field (case-insensitive), else its {@code documentTitle} field, else its first
-     * string-typed field, else its PK.
-     */
-    private static String labelFieldName(EntityIntent target) {
-        if (target == null) {
-            return "Name";
-        }
-        if (target.getLabel() != null && !target.getLabel()
-                                                .isBlank()) {
-            // The target's stored label (intent `label:`) IS its display name.
-            return "Name";
-        }
-        for (FieldIntent field : target.getFields()) {
-            if (field.getName() != null && "name".equalsIgnoreCase(field.getName())) {
-                return IntentNaming.pascalCase(field.getName());
-            }
-        }
-        for (FieldIntent field : target.getFields()) {
-            // No name: the field the document is titled by (its number) - what the document page's
-            // title bar shows - before whichever string field happens to come first (#7822).
-            if (field.getName() != null && field.isDocumentTitle()) {
-                return IntentNaming.pascalCase(field.getName());
-            }
-        }
-        for (FieldIntent field : target.getFields()) {
-            // A text field is a VARCHAR too, but a paragraph makes a poor dropdown label.
-            if (field.getName() != null && "VARCHAR".equals(mapDataType(field.getType())) && !isTextField(field) && !field.isPrimaryKey()) {
-                return IntentNaming.pascalCase(field.getName());
-            }
-        }
-        return keyFieldName(target);
-    }
-
-    private static boolean isTextField(FieldIntent field) {
-        return field.getType() != null && "text".equalsIgnoreCase(field.getType()
-                                                                       .trim());
     }
 
     /**
