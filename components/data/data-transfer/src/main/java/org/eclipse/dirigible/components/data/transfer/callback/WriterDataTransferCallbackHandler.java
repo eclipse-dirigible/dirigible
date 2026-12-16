@@ -111,11 +111,18 @@ public class WriterDataTransferCallbackHandler implements DataTransferCallbackHa
     /**
      * Transfer finished.
      *
-     * @param count the count
+     * @param transferred the number of tables transferred
+     * @param failed the number of tables that failed
+     * @param skipped the number of tables skipped because the target already held rows
      */
     @Override
-    public void transferFinished(int count) {
-        write("Transfer has been finished successfully for tables count: " + count, SEVERITY_INFO);
+    public void transferFinished(int transferred, int failed, int skipped) {
+        String counts = String.format("tables transferred: %d, failed: %d, skipped: %d", transferred, failed, skipped);
+        if (failed > 0) {
+            write("Transfer has been finished with failures - " + counts, SEVERITY_ERROR);
+        } else {
+            write("Transfer has been finished successfully - " + counts, SEVERITY_INFO);
+        }
         try {
             this.writer.close();
         } catch (IOException e) {
@@ -203,7 +210,7 @@ public class WriterDataTransferCallbackHandler implements DataTransferCallbackHa
      */
     @Override
     public void dataTransferFinished() {
-        write("Data transfer has been finished successfully.", SEVERITY_INFO);
+        write("Data transfer of all tables has been processed.", SEVERITY_INFO);
 
     }
 
@@ -286,10 +293,7 @@ public class WriterDataTransferCallbackHandler implements DataTransferCallbackHa
      */
     @Override
     public void tableSkipped(String table, String reason) {
-        if (logger.isDebugEnabled()) {
-            logger.debug("Table " + table + " has been skipped due to: " + reason, SEVERITY_WARNING);
-        }
-
+        write("Table " + table + " has been skipped due to: " + reason, SEVERITY_WARNING);
     }
 
     /**

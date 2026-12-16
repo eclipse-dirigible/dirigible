@@ -129,7 +129,7 @@ public class PersistenceCreateTableProcessor extends AbstractPersistenceProcesso
                     createTableBuilder.columnBlob(columnModel.getName(), columnModel.isNullable());
                     break;
                 case CLOB:
-                    createTableBuilder.columnBlob(columnModel.getName(), columnModel.isNullable());
+                    createTableBuilder.column(columnModel.getName(), DataType.CLOB, false, columnModel.isNullable(), false);
                     break;
                 case DECIMAL:
                     createTableBuilder.columnDecimal(columnModel.getName(), columnModel.getLength(), columnModel.getScale(),
@@ -145,7 +145,7 @@ public class PersistenceCreateTableProcessor extends AbstractPersistenceProcesso
                     createTableBuilder.columnVarbinary(columnModel.getName(), columnModel.isNullable());
                     break;
                 case CHARACTER_LARGE_OBJECT:
-                    createTableBuilder.columnVarbinary(columnModel.getName(), columnModel.isNullable());
+                    createTableBuilder.column(columnModel.getName(), DataType.CLOB, false, columnModel.isNullable(), false);
                     break;
                 default:
                     throw new PersistenceException("Unknown data type: " + dataType);

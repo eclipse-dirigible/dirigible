@@ -43,9 +43,11 @@ public interface DataTransferCallbackHandler {
     /**
      * Transfer finished.
      *
-     * @param count the count
+     * @param transferred the number of tables transferred
+     * @param failed the number of tables that failed
+     * @param skipped the number of tables skipped because the target already held rows
      */
-    void transferFinished(int count);
+    void transferFinished(int transferred, int failed, int skipped);
 
     /**
      * Transfer failed.

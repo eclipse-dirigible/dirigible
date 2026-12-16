@@ -124,9 +124,9 @@ public class DataTransferService {
                 tables = sortTables(tables, handler);
                 sourceConnection.setSchema(configuration.getSourceSchema());
                 targetConnection.setSchema(configuration.getTargetSchema());
-                transferDataTables(tables, sourceConnection, targetConnection, handler);
+                TransferOutcome outcome = transferDataTables(tables, sourceConnection, targetConnection, handler);
 
-                handler.transferFinished(tables.size());
+                handler.transferFinished(outcome.transferred(), outcome.failed(), outcome.skipped());
 
             } catch (SQLException e) {
                 String error = "Error occured when trying to connect to the target database";
@@ -190,15 +190,20 @@ public class DataTransferService {
      * @param sourceConnection the source connection
      * @param targetConnection the target connection
      * @param handler the handler
+     * @return how many tables were transferred, failed and were skipped
      */
-    private void transferDataTables(List<PersistenceTableModel> tables, Connection sourceConnection, Connection targetConnection,
+    private TransferOutcome transferDataTables(List<PersistenceTableModel> tables, Connection sourceConnection, Connection targetConnection,
             DataTransferCallbackHandler handler) {
 
         handler.dataTransferStarted();
 
+        int transferred = 0;
+        int failed = 0;
+        int skipped = 0;
+
         for (PersistenceTableModel tableModel : tables) {
             if (handler.isStopped()) {
-                return;
+                return new TransferOutcome(transferred, failed, skipped);
             }
             if (logger.isInfoEnabled()) {
                 logger.info(String.format("Data transfer of table %s has been started...", tableModel.getTableName()));
@@ -206,26 +211,14 @@ public class DataTransferService {
             handler.tableTransferStarted(tableModel.getTableName());
             try {
 
-                if (!SqlFactory.getNative(sourceConnection)
-                               .existsTable(targetConnection, tableModel.getTableName())) {
+                SqlFactory targetSql = SqlFactory.getNative(targetConnection);
+                if (!targetSql.existsTable(targetConnection, tableModel.getTableName())) {
                     PersistenceCreateTableProcessor createTableProcessor = new PersistenceCreateTableProcessor(null);
                     createTableProcessor.create(targetConnection, tableModel);
-                } else {
-                    String countSQL = SqlFactory.getNative(sourceConnection)
-                                                .select()
-                                                .column("count(*)")
-                                                .from(tableModel.getTableName())
-                                                .build();
-                    try (PreparedStatement pstmtTarget = targetConnection.prepareStatement(countSQL)) {
-                        ResultSet rs = pstmtTarget.executeQuery();
-                        while (rs.next()) {
-                            int count = rs.getInt(1);
-                            if (count > 0) {
-                                handler.tableSkipped(tableModel.getTableName(), "table exists and it is not empty");
-                                continue;
-                            }
-                        }
-                    }
+                } else if (hasRows(targetConnection, targetSql, tableModel.getTableName())) {
+                    handler.tableSkipped(tableModel.getTableName(), "table exists and it is not empty");
+                    skipped++;
+                    continue;
                 }
 
                 String selectSQL = SqlFactory.getNative(sourceConnection)
@@ -256,7 +249,7 @@ public class DataTransferService {
                         try (PreparedStatement pstmtTarget = targetConnection.prepareStatement(insertSQL)) {
                             while (rs.next()) {
                                 if (handler.isStopped()) {
-                                    return;
+                                    return new TransferOutcome(transferred, failed, skipped);
                                 }
                                 for (int i = 1; i <= resultSetMetaData.getColumnCount(); i++) {
                                     int type = resultSetMetaData.getColumnType(i);
@@ -373,17 +366,71 @@ public class DataTransferService {
                 }
 
                 handler.tableTransferFinished(tableModel.getTableName(), transferedRecords);
+                transferred++;
 
             } catch (Exception e) {
                 String error = "Error occured while transferring the data for table: " + tableModel.getTableName();
                 if (logger.isErrorEnabled()) {
                     logger.error(error, e);
                 }
-                handler.tableTransferFailed(tableModel.getTableName(), error + " -> " + e.getMessage());
+                handler.tableTransferFailed(tableModel.getTableName(), error + " -> " + describeCause(e));
+                failed++;
             }
         }
 
         handler.dataTransferFinished();
+        return new TransferOutcome(transferred, failed, skipped);
+    }
+
+    /**
+     * Tells whether a table of the target holds at least one row. The statement is built with the
+     * target's own dialect and both the statement and its result set are closed.
+     *
+     * @param targetConnection the target connection
+     * @param targetSql the SQL factory of the target database
+     * @param tableName the table name
+     * @return true, if the table has rows
+     * @throws SQLException if the statement fails
+     */
+    private static boolean hasRows(Connection targetConnection, SqlFactory targetSql, String tableName) throws SQLException {
+        String countSQL = targetSql.select()
+                                   .column("count(*)")
+                                   .from(tableName)
+                                   .build();
+        try (PreparedStatement statement = targetConnection.prepareStatement(countSQL); ResultSet rs = statement.executeQuery()) {
+            return rs.next() && rs.getLong(1) > 0;
+        }
+    }
+
+    /**
+     * Describes why a table failed: the message of every throwable in the cause chain, or its class
+     * name where it carries none, so the reason is never a bare {@code null}.
+     *
+     * @param failure the failure
+     * @return the description
+     */
+    static String describeCause(Throwable failure) {
+        List<String> parts = new ArrayList<>();
+        for (Throwable current = failure; current != null; current = current.getCause() == current ? null : current.getCause()) {
+            String message = current.getMessage();
+            String part = message == null || message.isBlank() ? current.getClass()
+                                                                        .getSimpleName()
+                    : message;
+            if (!parts.contains(part)) {
+                parts.add(part);
+            }
+        }
+        return String.join(" <- ", parts);
+    }
+
+    /**
+     * The tables of a transfer by what became of them.
+     *
+     * @param transferred the tables copied
+     * @param failed the tables that failed
+     * @param skipped the tables left alone because the target already held rows
+     */
+    private record TransferOutcome(int transferred, int failed, int skipped) {
     }
 
 
