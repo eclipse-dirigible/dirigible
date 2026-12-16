@@ -840,6 +840,27 @@
       "unreachableReload": "Could not reach the server. Check your connection and reload.",
       "unreachableRetry": "Could not reach the server. Check your connection and try again.",
       "enterFailed": "Could not enter {{tenant}}."
+    },
+    "assistantConsent": {
+      "title": "Connect an assistant",
+      "loading": "Loading the request...",
+      "signedInAs": "Signed in as {{user}}",
+      "question": "Allow {{client}} to use {{application}} on your behalf?",
+      "intro": "It will work in this application as you, with the roles you hold in it. The roles for administering and developing the platform are never passed on.",
+      "identifiedBy": "The assistant identifies itself from {{host}}.",
+      "returnsTo": "After you decide, you are sent back to {{host}}.",
+      "tenant": "Tenant: {{tenant}}",
+      "thisComputerTitle": "Check before you allow",
+      "thisComputer": "The assistant says it runs on this computer, which cannot be checked. Allow it only if you started the connection yourself.",
+      "allow": "Allow",
+      "deny": "Deny",
+      "notConnected": "Nothing was connected",
+      "notSaved": "The decision was not saved",
+      "problemClient": "The assistant could not be identified. Start the connection from the assistant again.",
+      "problemRedirect": "The assistant asked to be answered at an address it has not declared.",
+      "problemRequest": "The assistant sent a request this server does not accept. Nothing was allowed.",
+      "expired": "This request is no longer open. Start the connection from the assistant again.",
+      "failed": "The server could not take the decision. Try again."
     }
   }
 }
