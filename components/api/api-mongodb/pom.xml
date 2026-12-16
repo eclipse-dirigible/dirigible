@@ -59,6 +59,12 @@
 			<artifactId>dirigible-components-data-core</artifactId>
 			<scope>test</scope>
 		</dependency>
+		<!-- the dialect SchemaMetadata resolves for a MongoDB connection -->
+		<dependency>
+			<groupId>org.eclipse.dirigible</groupId>
+			<artifactId>dirigible-database-sql-mongodb</artifactId>
+			<scope>test</scope>
+		</dependency>
 </dependencies>
 
 	<properties>

@@ -99,7 +99,7 @@ public class SchemaMetadata {
         } catch (Exception e) {
             this.procedures = new ArrayList<ProcedureMetadata>();
             if (logger.isErrorEnabled()) {
-                logger.error(e.getMessage());
+                logger.error("Cannot list the {} of schema [{}]", "procedures", name, e);
             }
         }
 
@@ -108,7 +108,7 @@ public class SchemaMetadata {
         } catch (Exception e) {
             this.functions = new ArrayList<FunctionMetadata>();
             if (logger.isErrorEnabled()) {
-                logger.error(e.getMessage());
+                logger.error("Cannot list the {} of schema [{}]", "functions", name, e);
             }
         }
 
@@ -117,7 +117,7 @@ public class SchemaMetadata {
         } catch (Exception e) {
             this.sequences = new ArrayList<SequenceMetadata>();
             if (logger.isErrorEnabled()) {
-                logger.error(e.getMessage());
+                logger.error("Cannot list the {} of schema [{}]", "sequences", name, e);
             }
         }
     }

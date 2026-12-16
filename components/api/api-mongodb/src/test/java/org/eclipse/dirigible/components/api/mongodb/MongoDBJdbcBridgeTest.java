@@ -24,6 +24,9 @@ import java.util.Optional;
 import java.util.Properties;
 
 import org.bson.Document;
+import org.eclipse.dirigible.components.database.DatabaseSystem;
+import org.eclipse.dirigible.components.database.DirigibleConnection;
+import org.eclipse.dirigible.components.database.domain.SchemaMetadata;
 import org.eclipse.dirigible.components.database.format.ResultSetJsonWriter;
 import org.eclipse.dirigible.mongodb.jdbc.Driver;
 import org.eclipse.dirigible.mongodb.jdbc.MongoDBConnection;
@@ -37,6 +40,10 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
 
@@ -219,6 +226,52 @@ class MongoDBJdbcBridgeTest {
                                 .next());
             assertTrue(metaData.getTables(null, null, "%", null)
                                .next());
+        }
+    }
+
+    /**
+     * The schema model the Database explorer builds lists the collections and logs no error (#9428).
+     */
+    @Test
+    void the_explorers_schema_metadata_lists_the_collections_without_an_error() throws Exception {
+        Logger schemaLogger = (Logger) org.slf4j.LoggerFactory.getLogger(SchemaMetadata.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        schemaLogger.addAppender(appender);
+        try (Connection raw = new Driver().connect(jdbcUrl(), new Properties())) {
+            // the platform hands the explorer a DirigibleConnection that knows its database system
+            Connection connection = (Connection) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[] {DirigibleConnection.class}, (proxy, method, args) -> {
+                        if ("getDatabaseSystem".equals(method.getName())) {
+                            return DatabaseSystem.MONGODB;
+                        }
+                        if ("isOfType".equals(method.getName())) {
+                            return args[0] == DatabaseSystem.MONGODB;
+                        }
+                        try {
+                            return method.invoke(raw, args);
+                        } catch (java.lang.reflect.InvocationTargetException e) {
+                            throw e.getCause();
+                        }
+                    });
+            SchemaMetadata schema = new SchemaMetadata(DB, connection, null, name -> true);
+
+            assertTrue(schema.getTables()
+                             .stream()
+                             .anyMatch(table -> COLLECTION.equals(table.getName())),
+                    "the collections must be listed");
+            assertTrue(schema.getProcedures()
+                             .isEmpty());
+            assertTrue(schema.getFunctions()
+                             .isEmpty());
+            assertTrue(schema.getSequences()
+                             .isEmpty());
+            assertTrue(appender.list.stream()
+                                    .noneMatch(event -> event.getLevel()
+                                                             .isGreaterOrEqual(Level.WARN)),
+                    "building the model must log no warning or error: " + appender.list);
+        } finally {
+            schemaLogger.detachAppender(appender);
         }
     }
 }
