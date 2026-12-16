@@ -86,6 +86,25 @@ class PlatformRefusalsI18nIT extends IntegrationTest {
                 TIMEOUT_SECONDS);
     }
 
+    /**
+     * A browser preferring a language the installation does not offer, and Bulgarian after it, is
+     * answered in Bulgarian (#9376): its first range alone would have been German, which no catalog
+     * has, and the refusal read in its authored English.
+     */
+    @Test
+    void aRefusalIsAnsweredInTheFirstOfferedLanguageTheBrowserAsksFor() {
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", "de-DE,de;q=0.9,bg;q=0.8")
+                                                 .contentType(ContentType.JSON)
+                                                 .body("{\"parentFolder\": \"/\", \"name\": \"a/b\"}")
+                                                 .when()
+                                                 .post("/services/documents/folder")
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("message", equalTo("Името не може да съдържа / или \\."))
+                                                 .body("messageKey", equalTo("application-core:refusals.cms.nameHasSeparator")),
+                TIMEOUT_SECONDS);
+    }
+
     /** A folder name with a separator is refused before anything is written - about the name input. */
     @Test
     void aDocumentsFolderNameWithASeparatorIsRefusedInBulgarian() {
