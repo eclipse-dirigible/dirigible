@@ -2,9 +2,8 @@
   Copyright (c) 2010-2026 Eclipse Dirigible contributors
   SPDX-License-Identifier: EPL-2.0
 
-  Settings master-detail for the personal shell, Pinecone-routed into #app (so the split is laid out
-  while visible - an inline x-show=display:none block measures 0x0 and ignores data-size). No own
-  x-data: it inherits the shell's `app` component (settingsItems / selectSetting / settingsUrl).
+  Settings master-detail for the personal shell, Pinecone-routed into #app. No own x-data: it
+  inherits the shell's `app` component (settingsItems / selectSetting / settingsUrl).
   Same shape as the application shell's Settings (#8697), with the sections this shell offers: the list
   is grouped with x-h-list-header, carries no title of its own (the shell's breadcrumb names the page), and
   below 1024px (isSmallScreen) the two panels take turns - the list until a row is picked, then the detail
@@ -16,7 +15,7 @@
      long settings list then pushed past the window (#8636). -->
 <div class="vbox size-full">
 <div x-h-split class="flex-1 min-h-0" data-orientation="horizontal" data-variant="border" data-key="dirigible-personal-settings-split">
-  <div x-h-split-panel data-size="30%" data-min="20%" :data-hidden="isSmallScreen && !!settingsSelected">
+  <div x-h-split-panel data-size="30%" data-min="20%" :data-hidden="isSmallScreen && !!settingsSelected" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
     <!-- The list scrolls inside its own panel (#8636): unbounded, a long list overflowed into the page
          both columns share, and an entry picked low in it opened its setting above the visible area. -->
     <div class="vbox size-full min-w-0 min-h-0">
@@ -70,7 +69,7 @@
       </ul>
     </div>
   </div>
-  <div x-h-split-panel data-min="40%" :data-hidden="isSmallScreen && !settingsSelected">
+  <div x-h-split-panel data-min="40%" :data-hidden="isSmallScreen && !settingsSelected" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
     <div class="vbox size-full min-w-0">
 
       <!-- Compact only: the list is hidden while something is selected, so the way back is here - and
@@ -91,7 +90,7 @@
             <div x-h-info-page-header>
               <div x-h-info-page-media.icon><svg role="presentation" aria-hidden="true" x-h-lucide data-lucide="settings"></svg></div>
               <div x-h-info-page-title x-text="T('application-core:shell.settings.selectSetting', 'Select a setting')"></div>
-              <div x-h-info-page-description x-text="T('application-core:shell.settings.selectSettingHint', 'Choose a configuration entity on the left to manage it here.')"></div>
+              <div x-h-info-page-description x-text="T('application-core:shell.settings.selectSettingHint', 'Choose a setting on the left to manage it here.')"></div>
             </div>
           </div>
         </div>

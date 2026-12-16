@@ -254,8 +254,8 @@ document.addEventListener('alpine:init', () => {
     // Load the option list of each `editable` relation picker from the __<Fk>EntityUrl the trigger
     // seeded - the same locator the read-only FK display uses, so this page still knows no controller
     // path. The label property comes from __<Fk>EntityLabel; a record it does not carry falls back to
-    // the id, so an option is never blank. Values are stringified: an option's data-value is an HTML
-    // attribute, and an unstringified numeric FK matches no option and renders the select empty.
+    // the id, so an option is never blank. Values are stringified, the type of an option's data-value
+    // (an HTML attribute) and of what a pick writes back.
     // Best-effort per picker - a missing locator or an unreachable controller leaves an empty list.
     async loadRelationOptions() {
       const selects = window.__harmoniaRelationSelects || [];
@@ -277,7 +277,7 @@ document.addEventListener('alpine:init', () => {
             const text = label ? row[label] : null;
             return { value: String(value), label: (text === null || text === undefined || text === '') ? String(value) : text };
           });
-          // Match the option values' type so the current selection shows up as selected.
+          // Match the option values' type, so the model holds a string whether or not the person picks.
           const current = this.model[select.model];
           if (current !== null && current !== undefined && current !== '') this.model[select.model] = String(current);
         } catch (e) { console.warn('[form] could not load options for', select.model, e); }

@@ -460,9 +460,8 @@ document.addEventListener('alpine:init', () => {
       // A circular chart slices the FIRST measure by the dimension, so the dimension values are named
       // by the legend alone - it stays on whatever the series count - and each legend entry carries
       // the slice's share of the measure total. Pie and doughnut additionally suppress the in-slice
-      // data label: the chart library prints the raw measure there with a percent sign, so a 336-hour
-      // sum reads "336%" (codbex/harmonia#113, fixed after 2.14.2). The share belongs in the legend
-      // either way.
+      // data label, which would only repeat that share (it once printed the raw measure with a
+      // percent sign, a 336-hour sum reading "336%" - codbex/harmonia#113).
       if (this.chartType === 'pie' || this.chartType === 'doughnut') {
         return { labels: this.shareLabels(labels, data[0]), series: data, legend: true, dataLabels: false };
       }

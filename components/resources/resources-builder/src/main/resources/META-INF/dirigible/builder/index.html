@@ -197,7 +197,7 @@
       <div x-h-split class="flex-1 min-h-0" data-orientation="horizontal" data-variant="border">
 
         <!-- ---------- Conversation ---------- -->
-        <div x-h-split-panel data-size="40%" data-min="320">
+        <div x-h-split-panel data-size="40%" data-min="320" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
           <div class="vbox size-full">
 
             <div id="builder-messages" class="builder-messages flex-1">
@@ -247,7 +247,7 @@
         </div>
 
         <!-- ---------- Canvas ---------- -->
-        <div x-h-split-panel data-size="60%" data-min="360">
+        <div x-h-split-panel data-size="60%" data-min="360" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
           <div class="vbox size-full overflow-auto">
 
             <!-- Running: the pipeline's steps tick through, so a long publish shows progress

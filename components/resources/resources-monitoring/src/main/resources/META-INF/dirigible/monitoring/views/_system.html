@@ -144,14 +144,19 @@
           </div>
         </div>
 
-        <!-- Session-local sparklines. -->
+        <!-- Session-local sparklines. The configuration is built here, so the series name, the empty
+             message and the data table's header are in the page's language and follow it. -->
         <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <div x-h-card>
             <div x-h-card-header>
               <h2 x-h-card-title x-text="T('monitoring:system.heapOverTime', 'Heap while this page is open')"></h2>
             </div>
             <div x-h-card-content style="height: 180px;">
-              <div x-h-chart-line="state.heapHistory" class="size-full"></div>
+              <div x-h-chart-line="{ labels: state.heapHistory.labels,
+                                     series: [{ name: T('monitoring:system.heapSeries', 'Heap MB'), data: state.heapHistory.data }],
+                                     emptyLabel: T('application-core:generated.messages.noDataTitle', 'No data'),
+                                     tableLabels: { category: T('monitoring:system.sampledAt', 'Time') } }"
+                   class="size-full" :aria-label="T('monitoring:system.heapOverTime', 'Heap while this page is open')"></div>
             </div>
           </div>
           <div x-h-card>
@@ -159,7 +164,11 @@
               <h2 x-h-card-title x-text="T('monitoring:system.cpuOverTime', 'CPU while this page is open')"></h2>
             </div>
             <div x-h-card-content style="height: 180px;">
-              <div x-h-chart-line="state.cpuHistory" class="size-full"></div>
+              <div x-h-chart-line="{ labels: state.cpuHistory.labels,
+                                     series: [{ name: T('monitoring:system.cpuSeries', 'CPU %'), data: state.cpuHistory.data }],
+                                     emptyLabel: T('application-core:generated.messages.noDataTitle', 'No data'),
+                                     tableLabels: { category: T('monitoring:system.sampledAt', 'Time') } }"
+                   class="size-full" :aria-label="T('monitoring:system.cpuOverTime', 'CPU while this page is open')"></div>
             </div>
           </div>
         </div>
