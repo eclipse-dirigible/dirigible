@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.api.s3;
 
 import org.eclipse.dirigible.commons.config.Configuration;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.cms.TenantPathResolver;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -170,9 +171,19 @@ public class S3FacadeTest {
         putDirectly("rename-clash/a.txt");
         putDirectly("rename-clash/b.txt");
 
-        assertThrows(IllegalStateException.class, () -> S3Facade.rename("rename-clash/a.txt", "rename-clash/b.txt"));
+        assertThrows(Refusal.class, () -> S3Facade.rename("rename-clash/a.txt", "rename-clash/b.txt"));
 
         assertEquals(List.of("rename-clash/a.txt", "rename-clash/b.txt"), keysUnder("rename-clash/"));
+    }
+
+    @Test
+    public void aFileCannotBeRenamedToTheNameOfAFolder() {
+        putDirectly("rename-kind/a.txt");
+        putDirectly("rename-kind/y/inner.txt");
+
+        assertThrows(Refusal.class, () -> S3Facade.rename("rename-kind/a.txt", "rename-kind/y"));
+
+        assertEquals(List.of("rename-kind/a.txt", "rename-kind/y/inner.txt"), keysUnder("rename-kind/"));
     }
 
     private static String getContent(String key) {

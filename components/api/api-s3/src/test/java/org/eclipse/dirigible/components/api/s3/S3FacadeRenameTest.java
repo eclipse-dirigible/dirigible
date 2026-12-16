@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.api.s3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -21,10 +22,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Consumer;
 
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.cms.TenantPathResolver;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
@@ -50,6 +54,9 @@ class S3FacadeRenameTest {
     private final Set<String> bucket = new TreeSet<>();
     private final Set<String> copyRefused = new TreeSet<>();
     private final Set<String> deleteRefused = new TreeSet<>();
+    private int deleteFailuresLeft;
+    private Consumer<String> afterCopy = key -> {
+    };
 
     @BeforeEach
     void wire() {
@@ -96,11 +103,15 @@ class S3FacadeRenameTest {
     void anExistingFileAtTheTargetRefusesTheRenameAndChangesNothing() {
         bucket.addAll(List.of("acme/a.txt", "acme/b.txt"));
 
-        IllegalStateException refused = assertThrows(IllegalStateException.class, () -> S3Facade.rename("a.txt", "b.txt"));
+        Refusal refused = assertThrows(Refusal.class, () -> S3Facade.rename("a.txt", "b.txt"));
 
-        assertTrue(refused.getMessage()
-                          .contains("already exists"),
-                refused.getMessage());
+        assertEquals(HttpStatus.CONFLICT, refused.getStatus());
+        assertEquals("application-core:refusals.cms.nameTaken", refused.getMessageKey());
+        assertEquals("b.txt", refused.getMessageParams()
+                                     .get("name"));
+        assertFalse(refused.getMessage()
+                           .contains("acme"),
+                "no tenant-prefixed key reaches the person: " + refused.getMessage());
         assertEquals(List.of("acme/a.txt", "acme/b.txt"), List.copyOf(bucket));
     }
 
@@ -108,7 +119,7 @@ class S3FacadeRenameTest {
     void anExistingFolderAtTheTargetRefusesTheRenameAndChangesNothing() {
         bucket.addAll(List.of("acme/old/a.txt", "acme/new/x.txt"));
 
-        assertThrows(IllegalStateException.class, () -> S3Facade.rename("old/", "new/"));
+        assertThrows(Refusal.class, () -> S3Facade.rename("old/", "new/"));
 
         assertEquals(List.of("acme/new/x.txt", "acme/old/a.txt"), List.copyOf(bucket));
     }
@@ -127,16 +138,47 @@ class S3FacadeRenameTest {
     }
 
     @Test
-    void aDeleteThatFailsAfterTheCopiesIsReportedAndLosesNothing() {
+    void aDeleteThatFailsAfterTheCopiesDoesNotFailTheRenameAndLosesNothing() {
         bucket.addAll(List.of("acme/old/a.txt", "acme/old/b.txt"));
         deleteRefused.add("acme/old/b.txt");
 
-        IllegalStateException failed = assertThrows(IllegalStateException.class, () -> S3Facade.rename("old/", "new/"));
+        S3Facade.rename("old/", "new/");
 
-        assertTrue(failed.getMessage()
-                         .contains("both exist"),
-                failed.getMessage());
         assertTrue(bucket.containsAll(List.of("acme/new/a.txt", "acme/new/b.txt", "acme/old/b.txt")), bucket.toString());
+    }
+
+    @Test
+    void aDeleteThatFailsOnceIsRetried() {
+        bucket.addAll(List.of("acme/old/a.txt", "acme/old/b.txt"));
+        deleteFailuresLeft = 1;
+
+        S3Facade.rename("old/", "new/");
+
+        assertEquals(List.of("acme/new/a.txt", "acme/new/b.txt"), List.copyOf(bucket));
+    }
+
+    @Test
+    void aFileCannotTakeTheNameOfAFolderNorAFolderTheNameOfAFile() {
+        bucket.addAll(List.of("acme/a.txt", "acme/y/inner.txt", "acme/dir/", "acme/z"));
+
+        assertThrows(Refusal.class, () -> S3Facade.rename("a.txt", "y"));
+        assertThrows(Refusal.class, () -> S3Facade.rename("dir/", "z/"));
+
+        assertEquals(List.of("acme/a.txt", "acme/dir/", "acme/y/inner.txt", "acme/z"), List.copyOf(bucket));
+    }
+
+    @Test
+    void aKeyThatAppearsAtTheTargetDuringTheCopyIsNeverOverwrittenNorRemovedByTheRollback() {
+        bucket.addAll(List.of("acme/old/a.txt", "acme/old/b.txt"));
+        afterCopy = copied -> {
+            if (copied.equals("acme/new/a.txt")) {
+                bucket.add("acme/new/b.txt");
+            }
+        };
+
+        assertThrows(Refusal.class, () -> S3Facade.rename("old/", "new/"));
+
+        assertEquals(List.of("acme/new/b.txt", "acme/old/a.txt", "acme/old/b.txt"), List.copyOf(bucket));
     }
 
     @Test
@@ -179,6 +221,7 @@ class S3FacadeRenameTest {
                                                  .build();
                             }
                             bucket.add(copy.destinationKey());
+                            afterCopy.accept(copy.destinationKey());
                             return CopyObjectResponse.builder()
                                                      .build();
                         case "deleteObjects":
@@ -211,7 +254,7 @@ class S3FacadeRenameTest {
         List<S3Error> errors = new ArrayList<>();
         for (ObjectIdentifier identifier : request.delete()
                                                   .objects()) {
-            if (deleteRefused.contains(identifier.key())) {
+            if (deleteRefused.contains(identifier.key()) || deleteFailuresLeft > 0) {
                 errors.add(S3Error.builder()
                                   .key(identifier.key())
                                   .code("AccessDenied")
@@ -220,6 +263,9 @@ class S3FacadeRenameTest {
             } else {
                 bucket.remove(identifier.key());
             }
+        }
+        if (deleteFailuresLeft > 0) {
+            deleteFailuresLeft--;
         }
         return DeleteObjectsResponse.builder()
                                     .errors(errors)
