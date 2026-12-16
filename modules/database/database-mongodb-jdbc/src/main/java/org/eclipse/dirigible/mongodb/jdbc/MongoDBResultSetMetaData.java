@@ -189,17 +189,33 @@ public class MongoDBResultSetMetaData implements ResultSetMetaData {
     }
 
     /**
+     * Gets the entry of a column; JDBC columns are 1-based.
+     *
+     * @param column the 1-based column index
+     * @return the entry
+     * @throws SQLException when the index is outside the columns of the current row
+     */
+    private Entry<String, BsonType> entryAt(int column) throws SQLException {
+        if (column < 1 || column > this.keyMap.size()) {
+            throw new SQLException("Column index " + column + " is out of range, the row has " + this.keyMap.size() + " columns");
+        }
+        return this.keyMap.entrySet()
+                          .stream()
+                          .skip(column - 1L)
+                          .findFirst()
+                          .orElseThrow();
+    }
+
+    /**
      * Gets the column label.
      *
      * @param column the column
      * @return the column label
      * @throws SQLException the SQL exception
      */
-    @SuppressWarnings("unchecked")
     @Override
     public String getColumnLabel(int column) throws SQLException {
-        Entry<String, BsonType> entry = (Entry<String, BsonType>) this.keyMap.entrySet()
-                                                                             .toArray()[column - 1];
+        Entry<String, BsonType> entry = entryAt(column);
         return entry.getKey();
     }
 
@@ -210,11 +226,9 @@ public class MongoDBResultSetMetaData implements ResultSetMetaData {
      * @return the column name
      * @throws SQLException the SQL exception
      */
-    @SuppressWarnings("unchecked")
     @Override
     public String getColumnName(int column) throws SQLException {
-        Entry<String, BsonType> entry = (Entry<String, BsonType>) this.keyMap.entrySet()
-                                                                             .toArray()[column - 1];
+        Entry<String, BsonType> entry = entryAt(column);
         return entry.getKey();
     }
 
@@ -287,8 +301,7 @@ public class MongoDBResultSetMetaData implements ResultSetMetaData {
      */
     @Override
     public int getColumnType(int column) throws SQLException {
-        Entry<String, BsonType> entry = (Entry<String, BsonType>) this.keyMap.entrySet()
-                                                                             .toArray()[column - 1];
+        Entry<String, BsonType> entry = entryAt(column);
         // return entries[column-1].getValue().getValue();//TODO: this returns the BSON type ordinal. What
         // we need is a mapping to SQL types ordinals.
         return this.getSqlType(entry.getValue());
@@ -301,11 +314,9 @@ public class MongoDBResultSetMetaData implements ResultSetMetaData {
      * @return the column type name
      * @throws SQLException the SQL exception
      */
-    @SuppressWarnings("unchecked")
     @Override
     public String getColumnTypeName(int column) throws SQLException {
-        Entry<String, BsonType> entry = (Entry<String, BsonType>) this.keyMap.entrySet()
-                                                                             .toArray()[column - 1];
+        Entry<String, BsonType> entry = entryAt(column);
         // return entries[column-1].getValue().toString();// return MongoDB specific datatype name.
         return this.getSqlTypeName(entry.getValue());
     }
@@ -355,8 +366,7 @@ public class MongoDBResultSetMetaData implements ResultSetMetaData {
      */
     @Override
     public String getColumnClassName(int column) throws SQLException {
-        Entry<String, BsonType> entry = (Entry<String, BsonType>) this.keyMap.entrySet()
-                                                                             .toArray()[column - 1];
+        Entry<String, BsonType> entry = entryAt(column);
         return this.bsonTojavaTypeMap.get(entry.getValue())
                                      .getCanonicalName();
     }

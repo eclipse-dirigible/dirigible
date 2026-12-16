@@ -306,12 +306,17 @@ public class DatabaseMetadataHelper implements DatabaseParameters {
         String query = null;
 
         DatabaseSystem databaseSystem = DatabaseSystemDeterminer.determine(connection);
+        if (databaseSystem.isMongoDB()) {
+            // a document store has no sequences, and its driver refuses a statement that is not a find or a
+            // count
+            return result;
+        }
         if (databaseSystem.isMariaDB() || databaseSystem.isMySQL()) {
             query = String.format(
                     "SELECT column_name FROM information_schema.columns WHERE table_schema = '%s' AND extra = 'auto_increment'", name);
         } else if (databaseSystem.isSnowflake()) {
             query = "SHOW SEQUENCES";
-        } else if (!databaseSystem.isMongoDB()) {
+        } else {
             query = "SELECT * FROM information_schema.sequences";
         }
 
