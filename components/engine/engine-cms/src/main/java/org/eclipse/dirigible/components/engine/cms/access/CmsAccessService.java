@@ -14,6 +14,7 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
@@ -141,6 +142,24 @@ public class CmsAccessService {
      *         not made then
      */
     public void relocate(String fromPath, String toPath, String user, PathMove move) throws IOException {
+        relocate(fromPath, toPath, user, move, () -> false);
+    }
+
+    /**
+     * Like {@link #relocate(String, String, String, PathMove)}, for a store whose move is not atomic:
+     * when the move fails, {@code landed} says whether the content is nevertheless at the new path. If
+     * it is (or the question cannot be answered), the grants stay on the new path - content there
+     * without its rules would be open to everybody - and the failure is still thrown; they are taken
+     * back only when the move verifiably did not happen.
+     *
+     * @param fromPath the path being moved
+     * @param toPath where it lands
+     * @param user who is moving it
+     * @param move the move itself
+     * @param landed whether the content is at {@code toPath}
+     * @throws IOException when the move fails, or when the grants could not be carried
+     */
+    public void relocate(String fromPath, String toPath, String user, PathMove move, BooleanSupplier landed) throws IOException {
         String source = CmsAccessResolution.normalize(fromPath);
         String target = CmsAccessResolution.normalize(toPath);
         List<CmsAccessGrant> carried = grants().stream()
@@ -166,7 +185,12 @@ public class CmsAccessService {
         try {
             move.run();
         } catch (IOException | RuntimeException e) {
-            takeBack(added, e);
+            if (isLanded(landed, target)) {
+                LOGGER.error("Moving [{}] to [{}] failed, but the content is at the new path: its access grants stay there",
+                        LogSanitizer.sanitize(source), LogSanitizer.sanitize(target), e);
+            } else {
+                takeBack(added, e);
+            }
             throw e;
         }
         try {
@@ -179,6 +203,44 @@ public class CmsAccessService {
         }
         LOGGER.info("Carried {} access grant(s) from [{}] to [{}] for [{}]", carried.size(), LogSanitizer.sanitize(source),
                 LogSanitizer.sanitize(target), LogSanitizer.sanitize(user));
+    }
+
+    private static boolean isLanded(BooleanSupplier landed, String target) {
+        try {
+            return landed.getAsBoolean();
+        } catch (RuntimeException e) {
+            LOGGER.error("Could not tell whether [{}] exists after a failed move, keeping its access grants", LogSanitizer.sanitize(target),
+                    e);
+            return true;
+        }
+    }
+
+    /**
+     * Drops the grants on a path that no longer exists and on everything under it, so a folder or
+     * document created later under the same name is not restricted by rules written for what was
+     * deleted. Called once the content is gone: should removing the grants fail, the delete stands and
+     * the failure is logged - rules kept for absent content restrict nothing until something of that
+     * name is created again.
+     *
+     * @param path the deleted path
+     */
+    public void removeSubtree(String path) {
+        String normalized = CmsAccessResolution.normalize(path);
+        List<CmsAccessGrant> doomed = grants().stream()
+                                              .filter(grant -> isAtOrUnder(CmsAccessResolution.normalize(grant.path()), normalized))
+                                              .toList();
+        if (doomed.isEmpty()) {
+            return;
+        }
+        try {
+            store.removeAll(doomed);
+            LOGGER.info("Removed {} access grant(s) of the deleted [{}]", doomed.size(), LogSanitizer.sanitize(normalized));
+        } catch (SQLException e) {
+            LOGGER.error("Deleted [{}], but its {} access grant(s) could not be removed", LogSanitizer.sanitize(normalized), doomed.size(),
+                    e);
+        } finally {
+            invalidate();
+        }
     }
 
     private void takeBack(List<CmsAccessGrant> added, Exception cause) {

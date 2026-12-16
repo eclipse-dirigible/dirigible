@@ -207,7 +207,7 @@ final class PrintFeederSupport {
                 EntityIntent target = byName.get(relation.getTo());
                 node.put("model", "");
                 node.put("perspective", IntentEntities.resolvePerspective(relation.getTo(), compositionParents, model));
-                node.put("labelField", nameField(target));
+                node.put("labelField", IntentEntities.labelFieldOf(target, relation));
                 node.put("scalars", scalarDescriptors(target));
                 node.put("expandReferences", false);
             }
@@ -311,7 +311,7 @@ final class PrintFeederSupport {
             EntityIntent target = byName.get(relation.getTo());
             node.put("model", "");
             node.put("perspective", IntentEntities.resolvePerspective(relation.getTo(), compositionParents, model));
-            node.put("labelField", nameField(target));
+            node.put("labelField", IntentEntities.labelFieldOf(target, relation));
             node.put("scalars", scalarDescriptors(target));
             node.put("expandReferences", false);
             nodes.add(node);
@@ -387,18 +387,6 @@ final class PrintFeederSupport {
             }
         }
         return masterName;
-    }
-
-    /**
-     * The same-model to-one target's label property, resolved by the shared
-     * {@link IntentEntities#labelFieldOf(EntityIntent)} - an authored {@code name} field, the stored
-     * {@code Name} a {@code label:} generates, or the {@code DocumentTitle} field (so a document
-     * back-reference labels as its number). Empty when nothing resolves - the template then omits the
-     * {@code __label} put rather than emit an accessor for a field that does not exist (which would
-     * fail {@code javac}).
-     */
-    private static String nameField(EntityIntent target) {
-        return IntentEntities.labelFieldOf(target);
     }
 
     private static UsesIntent findUses(IntentModel model, String alias) {

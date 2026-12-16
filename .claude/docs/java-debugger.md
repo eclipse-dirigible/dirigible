@@ -30,12 +30,15 @@ Browser (debug.js) ←WebSocket→ JavaDebugWebSocketHandler
 
 **Server-side LSP init:** `JdtLsInstance.ensureInitialized()` sends `initialize` + `initialized` to JDT.LS without a browser editor session so that `workspace/executeCommand` is not queued forever waiting for a client. Timeout: 60 s for `ensureInitialized`, 90 s for `startDebugSession` (CI runners are slow).
 
+**A debuggee in the images (#9004):** the platform JVM is the debuggee. `build/application*/docker-entrypoint.sh` adds `-agentlib:jdwp=...,address=127.0.0.1:<port>` only when `DIRIGIBLE_JAVA_DEBUG_JDWP_PORT` is set (off by default, loopback only, never published). Do not use `JAVA_TOOL_OPTIONS` for it: `JdtLsManager.languageServerProcess` strips that, `JDK_JAVA_OPTIONS` and `_JAVA_OPTIONS` from the language server's environment so it does not fail on the same port. **Development instances only, never a shared multi-tenant one:** "loopback only" keeps the port off the network, not away from the processes inside the container (the terminal, native apps, user code), and a debugger attached to the platform JVM reads every tenant's memory and data. **Upgrade note:** the variable now STARTS the agent in the image (before, it only named the port the view attaches to). A deployment that set it together with its own agent options (`JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS` containing `jdwp`) keeps working: the entrypoint adds no second agent in that case (a second one makes the JVM exit) and says so on stderr. An inherited `JDWP_AGENT` variable is reset by the script.
+
 ### Frontend (`components/ui/view-java-debug`)
 
 - **Region:** `left` (sits alongside Projects/Import/Search in the left sidebar)
 - **Config:** `configs/debug-view.json` — `"region": "left"`, `"lazyLoad": true`
 - **Layout:** compact toolbar (Attach, Disconnect, step controls) + status strip + three collapsible sections (Call Stack, Variables, Breakpoints)
 - **Workspace:** read from `localStorage[${getBrandingInfo().prefix}.workspace.selected]` on load; kept in sync via `platform.workspace.changed` hub topic (same source as the Projects view)
+- **Status:** `connected` only after the DAP `attach` response succeeds; a failed `initialize`/`attach` is `error` with the port named (`errorDetail`).
 - **Port:** fetched from `GET /services/ide/java-debug/config` on startup; falls back to 8000
 - **Host:** always `localhost` — not configurable from the UI
 - **Connecting animation:** `$interval` cycles through 18 descriptive phrases every 3 s while `status === 'connecting'`; cancelled on connected / error / disconnect / terminate / `$destroy`

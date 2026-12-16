@@ -44,6 +44,12 @@ import org.springframework.test.annotation.DirtiesContext;
  * (#9344), so the continuation is proved to read it from there by moving it under the job. The
  * generated classes are compiled and run by the platform; the ticks are fired through the jobs
  * endpoint, as the scheduler fires them.
+ *
+ * <p>
+ * The continuation job is a real job that fires at the top of every minute, on the same cursor. The
+ * test takes it off the scheduler first, so every tick it asserts on is one it fired itself
+ * (#9455): a tick of the scheduler between a trigger and the read that follows it would move the
+ * cursor on.
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class IntentScheduleBatchIT extends IntegrationTest {
@@ -54,6 +60,7 @@ class IntentScheduleBatchIT extends IntegrationTest {
     private static final String API = "/services/java/" + PROJECT + "/gen/" + PROJECT + "/api";
     private static final String JOB = "/services/jobs/trigger/gen.events." + PROJECT + ".SweepJob";
     private static final String CONTINUATION = "/services/jobs/trigger/gen.events." + PROJECT + ".SweepContinueJob";
+    private static final String DISABLE_CONTINUATION = "/services/jobs/disable/gen.events." + PROJECT + ".SweepContinueJob";
     private static final long TIMEOUT_SECONDS = 90;
     private static final String CURSOR_TABLE = "DIRIGIBLE_SCHEDULE_CURSORS";
     private static final String CURSOR_NAME = "gen.events." + PROJECT + ".SweepJob";
@@ -101,6 +108,7 @@ class IntentScheduleBatchIT extends IntegrationTest {
     @Test
     void a_tick_selects_one_batch_and_the_continuation_carries_the_pass_on_from_the_stored_cursor() {
         generateAndPublish();
+        disableTheScheduledContinuation();
         for (int i = 0; i < 5; i++) {
             create("/item/ItemController", "{\"Name\":\"due\"}");
         }
@@ -182,14 +190,26 @@ class IntentScheduleBatchIT extends IntegrationTest {
         }
     }
 
+    /**
+     * Takes the continuation job off the scheduler; a disabled job still runs when it is triggered.
+     * Disabling is repeatable, so this is also what waits for the published job to be registered.
+     */
+    private void disableTheScheduledContinuation() {
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .post(DISABLE_CONTINUATION)
+                                                 .then()
+                                                 .statusCode(200),
+                TIMEOUT_SECONDS);
+    }
+
+    /** Fires one tick, once: a repeated tick is not a retry, it moves the cursor on again. */
     private void trigger(String endpoint) {
         restAssuredExecutor.execute(() -> given().contentType("application/json")
                                                  .body("[]")
                                                  .when()
                                                  .post(endpoint)
                                                  .then()
-                                                 .statusCode(200),
-                TIMEOUT_SECONDS);
+                                                 .statusCode(200));
     }
 
     private void assertRemindedItems(Integer... items) {

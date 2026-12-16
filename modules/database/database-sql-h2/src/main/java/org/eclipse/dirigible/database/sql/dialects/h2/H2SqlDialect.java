@@ -9,6 +9,7 @@
  */
 package org.eclipse.dirigible.database.sql.dialects.h2;
 
+import org.eclipse.dirigible.database.sql.DataType;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -174,4 +175,13 @@ public class H2SqlDialect extends
         return getAutoincrementArgument() + "(" + startWith + ")";
     }
 
+    /**
+     * UUID and TIMESTAMP WITH TIME ZONE are native types here.
+     *
+     * @return the transfer-only types this database has
+     */
+    @Override
+    protected Set<DataType> getTransferOnlyDataTypes() {
+        return Set.of(DataType.UUID, DataType.TIMESTAMP_WITH_TIME_ZONE);
+    }
 }

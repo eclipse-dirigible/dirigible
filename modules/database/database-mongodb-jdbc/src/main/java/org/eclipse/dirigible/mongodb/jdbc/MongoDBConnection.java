@@ -29,6 +29,8 @@ import java.sql.Struct;
 import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.bson.BsonDocument;
 import org.bson.BsonInt32;
@@ -84,6 +86,9 @@ public class MongoDBConnection implements Connection {
 
     /** The collection. */
     MongoCollection<Document> collection;
+
+    /** Whether the failure of the current outage's validation was already logged at WARN. */
+    private final AtomicBoolean validationFailureReported = new AtomicBoolean();
 
     /** The metadata. */
     private MongoDBDatabaseMetadata metadata;
@@ -748,8 +753,33 @@ public class MongoDBConnection implements Connection {
      */
     @Override
     public boolean isValid(int timeout) throws SQLException {
-        Document response = this.mongoDatabase.runCommand(new BsonDocument("ping", new BsonInt32(1)));
-        return response.getDouble("ok") == 1.0;
+        if (timeout < 0) {
+            throw new SQLException("The validation timeout must not be negative: " + timeout);
+        }
+        if (this.isClosed || this.mongoDatabase == null) {
+            return false;
+        }
+        try {
+            // timeoutMS of the driver bounds the whole operation including server selection, which the
+            // command's maxTimeMS does not (with the server down the ping would wait ~30 s for a server);
+            // 0 means no limit in JDBC and in the driver alike
+            MongoDatabase database = timeout == 0 ? this.mongoDatabase : this.mongoDatabase.withTimeout(timeout, TimeUnit.SECONDS);
+            Document response = database.runCommand(new BsonDocument("ping", new BsonInt32(1)));
+            boolean valid = response.get("ok", Number.class)
+                                    .doubleValue() == 1.0;
+            if (valid) {
+                this.validationFailureReported.set(false);
+            }
+            return valid;
+        } catch (RuntimeException e) {
+            // one WARN per outage: a pool validates on every borrow, and each would repeat the same line
+            if (this.validationFailureReported.compareAndSet(false, true)) {
+                logger.warn("The MongoDB ping of database [{}] failed, the connection is not valid", this.dbName, e);
+            } else {
+                logger.debug("The MongoDB ping of database [{}] failed, the connection is not valid", this.dbName, e);
+            }
+            return false;
+        }
     }
 
     /**
