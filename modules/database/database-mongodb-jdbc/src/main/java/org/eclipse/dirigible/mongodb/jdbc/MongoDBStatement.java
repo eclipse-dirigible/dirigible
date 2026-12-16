@@ -220,8 +220,9 @@ public class MongoDBStatement implements Statement {
      */
     @Override
     public void close() throws SQLException {
+        // The connection belongs to the caller (a pool hands it out again), and it owns the client:
+        // closing a statement must never close either.
         this.isClosed = true;
-        this.conn.close();
     }
 
     /**

@@ -748,8 +748,17 @@ public class MongoDBConnection implements Connection {
      */
     @Override
     public boolean isValid(int timeout) throws SQLException {
-        Document response = this.mongoDatabase.runCommand(new BsonDocument("ping", new BsonInt32(1)));
-        return response.getDouble("ok") == 1.0;
+        if (this.isClosed || this.mongoDatabase == null) {
+            return false;
+        }
+        try {
+            Document response = this.mongoDatabase.runCommand(new BsonDocument("ping", new BsonInt32(1)));
+            return response.get("ok", Number.class)
+                           .doubleValue() == 1.0;
+        } catch (RuntimeException e) {
+            logger.warn("The MongoDB ping of database [{}] failed, the connection is not valid", this.dbName, e);
+            return false;
+        }
     }
 
     /**

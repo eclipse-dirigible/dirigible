@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.api.mongodb;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.sql.Connection;
@@ -34,6 +35,8 @@ import org.testcontainers.utility.DockerImageName;
 
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
 
 /**
  * The MongoDB JDBC bridge against a real MongoDB (dirigible #7791). Nothing exercised
@@ -129,6 +132,64 @@ class MongoDBJdbcBridgeTest {
             assertTrue(resultSet.next(), "the filter must match the seeded document");
             assertEquals("New York", resultSet.getString("city"));
             assertFalse(resultSet.next(), "and only that one");
+        }
+    }
+
+    /** Closing a statement hands the connection back untouched: it stays open and valid (#9405). */
+    @Test
+    void closing_a_statement_leaves_the_connection_open_and_valid() throws Exception {
+        try (Connection connection = new Driver().connect(jdbcUrl(), new Properties())) {
+            Statement statement = connection.createStatement();
+            statement.executeQuery("{ \"find\": \"" + COLLECTION + "\" }")
+                     .close();
+            statement.close();
+
+            assertFalse(connection.isClosed(), "closing a statement must not close its connection");
+            assertTrue(connection.isValid(1), "the connection must still answer the pool's validation");
+            try (Statement next = connection.createStatement();
+                    ResultSet resultSet = next.executeQuery("{ \"find\": \"" + COLLECTION + "\" }")) {
+                assertTrue(resultSet.next(), "and it must still run queries");
+            }
+        }
+    }
+
+    /** A closed connection answers false to isValid rather than throwing (#9405). */
+    @Test
+    void a_closed_connection_is_not_valid() throws Exception {
+        Connection connection = new Driver().connect(jdbcUrl(), new Properties());
+        connection.close();
+
+        assertFalse(connection.isValid(1));
+    }
+
+    /**
+     * Through a real Hikari pool, a sequence of queries reuses one physical connection that stays valid
+     * (#9405).
+     */
+    @Test
+    void a_pool_reuses_its_connection_across_queries() throws Exception {
+        HikariConfig config = new HikariConfig();
+        config.setDriverClassName(Driver.class.getName());
+        config.setJdbcUrl(jdbcUrl());
+        config.setMaximumPoolSize(1);
+        config.setMinimumIdle(1);
+        try (HikariDataSource pool = new HikariDataSource(config)) {
+            MongoDBConnection first;
+            try (Connection connection = pool.getConnection(); Statement statement = connection.createStatement()) {
+                first = connection.unwrap(MongoDBConnection.class);
+                statement.executeQuery("{ \"find\": \"" + COLLECTION + "\" }");
+            }
+            // Hikari validates an idle connection only after its alive-bypass window (500 ms)
+            Thread.sleep(700);
+            for (int i = 0; i < 3; i++) {
+                try (Connection connection = pool.getConnection(); Statement statement = connection.createStatement()) {
+                    assertSame(first, connection.unwrap(MongoDBConnection.class), "the pool must reuse its connection, not replace it");
+                    assertTrue(statement.executeQuery("{ \"find\": \"" + COLLECTION + "\" }")
+                                        .next());
+                }
+                Thread.sleep(700);
+            }
+            assertFalse(first.isClosed());
         }
     }
 }
