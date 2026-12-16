@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.api.s3;
 
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.commons.config.Configuration;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.cms.TenantPathResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,6 +36,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
@@ -182,6 +184,19 @@ public class S3Facade {
                                                                                      .key(o.key())
                                                                                      .build())
                                                            .collect(Collectors.toList());
+        deleteObjects(s3Client, bucket, objectIdentifiers, tenantPrefix);
+    }
+
+    /**
+     * Deletes the keys in batches of at most {@value #DELETE_BATCH_SIZE}.
+     *
+     * @param s3Client the client
+     * @param bucket the bucket
+     * @param objectIdentifiers the keys
+     * @param scope the prefix or key the delete is about, named in the error
+     * @throws IllegalStateException if S3 reports a key it could not delete
+     */
+    private static void deleteObjects(S3Client s3Client, String bucket, List<ObjectIdentifier> objectIdentifiers, String scope) {
         for (int from = 0; from < objectIdentifiers.size(); from += DELETE_BATCH_SIZE) {
             List<ObjectIdentifier> batch = objectIdentifiers.subList(from, Math.min(from + DELETE_BATCH_SIZE, objectIdentifiers.size()));
             DeleteObjectsRequest deleteObjectsRequest = DeleteObjectsRequest.builder()
@@ -195,11 +210,12 @@ public class S3Facade {
                                            .errors();
             if (!errors.isEmpty()) {
                 S3Error first = errors.get(0);
-                throw new IllegalStateException("Could not delete [" + errors.size() + "] object(s) under [" + tenantPrefix
-                        + "] in bucket [" + bucket + "], the first one [" + first.key() + "]: " + first.code() + " " + first.message());
+                throw new IllegalStateException("Could not delete [" + errors.size() + "] object(s) under [" + scope + "] in bucket ["
+                        + bucket + "], the first one [" + first.key() + "]: " + first.code() + " " + first.message());
             }
         }
     }
+
 
     /**
      * Gets the s3 client.
@@ -501,6 +517,181 @@ public class S3Facade {
 
         logger.debug("Number of objects in the bucket: [{}]", contents.size());
         return contents;
+    }
+
+    /**
+     * Renames a file or a folder. S3 has no rename, so every key is copied to its new key and the old
+     * keys are deleted only after all the copies succeeded: a failure part-way leaves the source
+     * untouched (the copies made so far, and only those, are removed again), never half-renamed. A
+     * folder is every key under its prefix, the zero-byte folder marker included. Both paths go through
+     * the tenant prefix like every other operation of this class.
+     * <p>
+     * Once every copy exists the rename has happened and the new location is the truth: should deleting
+     * the old keys then fail (it is tried twice), that is logged with the leftover keys and the call
+     * returns normally, so whoever carried access rules to the new location keeps them there.
+     * <p>
+     * S3's CopyObject has no "only if absent" condition, so a name taken between the checks and the
+     * copy of that key cannot be excluded entirely; each key is checked again right before it is
+     * copied, and a rollback removes only keys this call created, never a key that was there before it
+     * copied.
+     *
+     * @param path the file ({@code a/b.txt}) or folder ({@code a/b/}) to rename
+     * @param newPath the new path, of the same kind
+     * @throws Refusal (409) if the target name is taken: a file or folder (or, for a file, a folder of
+     *         that name) already exists there
+     * @throws IllegalArgumentException if the paths are of different kinds, or a folder would move into
+     *         itself, or the folder does not exist
+     * @throws IllegalStateException if a copy failed (nothing was renamed then)
+     */
+    public static void rename(String path, String newPath) {
+        String source = INSTANCE.tenantPathResolver.resolve(path);
+        String target = INSTANCE.tenantPathResolver.resolve(newPath);
+        boolean folder = isFolderPath(source);
+        if (folder != isFolderPath(target)) {
+            throw new IllegalArgumentException("Cannot rename [" + source + "] to [" + target + "]: a file cannot become a folder");
+        }
+        if (source.equals(target)) {
+            return;
+        }
+        if (folder && target.startsWith(source)) {
+            throw new IllegalArgumentException("Cannot rename folder [" + source + "] into itself [" + target + "]");
+        }
+        String bucket = getBucketName();
+        S3Client s3Client = S3Facade.get()
+                                    .getS3Client();
+        List<String> sourceKeys = folder ? keysUnder(s3Client, bucket, source) : List.of(source);
+        if (folder && sourceKeys.isEmpty()) {
+            throw new IllegalArgumentException("Cannot rename [" + source + "]: no such folder");
+        }
+        if (nameTaken(s3Client, bucket, target, folder)) {
+            throw targetTaken(source, target);
+        }
+
+        List<String> copied = new ArrayList<>();
+        try {
+            for (String key : sourceKeys) {
+                String newKey = target + key.substring(source.length());
+                if (objectExists(s3Client, bucket, newKey)) {
+                    throw targetTaken(source, newKey);
+                }
+                s3Client.copyObject(CopyObjectRequest.builder()
+                                                     .sourceBucket(bucket)
+                                                     .sourceKey(key)
+                                                     .destinationBucket(bucket)
+                                                     .destinationKey(newKey)
+                                                     .build());
+                copied.add(newKey);
+            }
+        } catch (Refusal ex) {
+            removeQuietly(s3Client, bucket, copied, target);
+            throw ex;
+        } catch (RuntimeException ex) {
+            removeQuietly(s3Client, bucket, copied, target);
+            throw new IllegalStateException("Could not rename [" + source + "] to [" + target + "] in bucket [" + bucket
+                    + "], nothing was renamed: " + ex.getMessage(), ex);
+        }
+
+        deleteOldKeys(s3Client, bucket, sourceKeys, source, target);
+    }
+
+    private static Refusal targetTaken(String source, String target) {
+        logger.warn("Cannot rename [{}]: [{}] already exists", LogSanitizer.sanitize(source), LogSanitizer.sanitize(target));
+        String trimmed = target.endsWith(FOLDER_SUFFIX) ? target.substring(0, target.length() - 1) : target;
+        return Refusal.conflict("application-core:refusals.cms.nameTaken", "An item named {name} already exists in this folder.", "name",
+                trimmed.substring(trimmed.lastIndexOf('/') + 1));
+    }
+
+    /**
+     * Whether the target name is taken: its key, a folder of that name for a file, a file of that name
+     * for a folder.
+     */
+    private static boolean nameTaken(S3Client s3Client, String bucket, String target, boolean folder) {
+        if (folder) {
+            return !keysUnder(s3Client, bucket, target, 1).isEmpty()
+                    || objectExists(s3Client, bucket, target.substring(0, target.length() - 1));
+        }
+        return objectExists(s3Client, bucket, target) || !keysUnder(s3Client, bucket, target + FOLDER_SUFFIX, 1).isEmpty();
+    }
+
+    /**
+     * Deletes the old keys once the copies exist; a failure (after one retry) is logged, never thrown.
+     */
+    private static void deleteOldKeys(S3Client s3Client, String bucket, List<String> sourceKeys, String source, String target) {
+        try {
+            deleteObjects(s3Client, bucket, toIdentifiers(sourceKeys), source);
+            return;
+        } catch (RuntimeException first) {
+            logger.warn("Deleting the old keys of [{}] failed, trying once more", LogSanitizer.sanitize(source), first);
+        }
+        try {
+            deleteObjects(s3Client, bucket, toIdentifiers(sourceKeys), source);
+        } catch (RuntimeException ex) {
+            logger.error(
+                    "Renamed [{}] to [{}] in bucket [{}], but the old keys could not all be deleted and are left behind ([{}] key(s), the first [{}])",
+                    LogSanitizer.sanitize(source), LogSanitizer.sanitize(target), LogSanitizer.sanitize(bucket), sourceKeys.size(),
+                    LogSanitizer.sanitize(sourceKeys.get(0)), ex);
+        }
+    }
+
+    private static boolean objectExists(S3Client s3Client, String bucket, String key) {
+        try {
+            s3Client.headObject(HeadObjectRequest.builder()
+                                                 .bucket(bucket)
+                                                 .key(key)
+                                                 .build());
+            return true;
+        } catch (NoSuchKeyException ex) {
+            logger.debug("[{}] is missing", LogSanitizer.sanitize(key), ex);
+            return false;
+        }
+    }
+
+    private static List<String> keysUnder(S3Client s3Client, String bucket, String prefix) {
+        return keysUnder(s3Client, bucket, prefix, Integer.MAX_VALUE);
+    }
+
+    /** Lists the keys under the prefix, page by page, up to {@code limit} of them. */
+    private static List<String> keysUnder(S3Client s3Client, String bucket, String prefix, int limit) {
+        List<String> keys = new ArrayList<>();
+        String continuationToken = null;
+        do {
+            ListObjectsV2Response page = s3Client.listObjectsV2(ListObjectsV2Request.builder()
+                                                                                    .bucket(bucket)
+                                                                                    .prefix(prefix)
+                                                                                    .continuationToken(continuationToken)
+                                                                                    .build());
+            for (S3Object object : page.contents()) {
+                keys.add(object.key());
+                if (keys.size() >= limit) {
+                    return keys;
+                }
+            }
+            continuationToken = Boolean.TRUE.equals(page.isTruncated()) ? page.nextContinuationToken() : null;
+        } while (continuationToken != null);
+        return keys;
+    }
+
+    private static List<ObjectIdentifier> toIdentifiers(List<String> keys) {
+        return keys.stream()
+                   .map(key -> ObjectIdentifier.builder()
+                                               .key(key)
+                                               .build())
+                   .collect(Collectors.toList());
+    }
+
+    /**
+     * Takes back the copies of a rename that failed; a failure here is logged, the source is intact.
+     */
+    private static void removeQuietly(S3Client s3Client, String bucket, List<String> copiedKeys, String target) {
+        if (copiedKeys.isEmpty()) {
+            return;
+        }
+        try {
+            deleteObjects(s3Client, bucket, toIdentifiers(copiedKeys), target);
+        } catch (RuntimeException ex) {
+            logger.warn("Could not remove the [{}] partial copy(ies) under [{}] after a failed rename", copiedKeys.size(),
+                    LogSanitizer.sanitize(target), ex);
+        }
     }
 
     /**

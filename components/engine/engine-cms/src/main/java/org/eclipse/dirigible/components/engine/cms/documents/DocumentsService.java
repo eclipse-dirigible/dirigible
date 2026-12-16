@@ -16,6 +16,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.cms.CmisDocument;
 import org.eclipse.dirigible.components.engine.cms.CmisFolder;
@@ -217,7 +218,8 @@ public class DocumentsService {
         if (!name.equals(object.getName())) {
             assertNameFree(folderOrRoot(parentPath(canonical)), name);
         }
-        accessService.relocate(canonical, renamed, request == null ? null : request.getRemoteUser(), () -> object.rename(name));
+        accessService.relocate(canonical, renamed, request == null ? null : request.getRemoteUser(), () -> object.rename(name),
+                () -> exists(renamed));
     }
 
     /**
@@ -465,6 +467,19 @@ public class DocumentsService {
     private static void assertNotRoot(String canonicalPath) {
         if ("/".equals(canonicalPath)) {
             throw Refusal.conflict("application-core:refusals.cms.rootUnchangeable", "The root folder cannot be renamed or deleted.");
+        }
+    }
+
+    /**
+     * Whether the CMS holds an object at the path; a provider that answers a missing one with an
+     * exception says no.
+     */
+    private boolean exists(String path) {
+        try {
+            return cmsService.getObjectByPath(path) != null;
+        } catch (IOException e) {
+            LOGGER.debug("No object at [{}]", LogSanitizer.sanitize(path), e);
+            return false;
         }
     }
 
