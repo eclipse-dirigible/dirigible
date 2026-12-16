@@ -12,6 +12,7 @@ package org.eclipse.dirigible.components.engine.mcp;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
+import java.util.Optional;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -191,6 +192,8 @@ class McpServer {
             described.put("name", tool.name());
             described.put("description", tool.description());
             described.set("inputSchema", ToolSchemas.inputOf(tool.route()));
+            ToolSchemas.outputOf(tool.route(), modern)
+                       .ifPresent(schema -> described.set("outputSchema", schema));
             described.putObject("annotations")
                      .put("readOnlyHint", true);
         }
@@ -229,8 +232,30 @@ class McpServer {
                                    .addObject();
         content.put("type", "text");
         content.put("text", outcome.text());
+        structured(tool, outcome, modern).ifPresent(value -> result.set("structuredContent", value));
         result.put("isError", outcome.error());
         return result(id, result);
+    }
+
+    /**
+     * The answer of a tool that declares its output schema, as the value that schema describes; the
+     * text block carries the same JSON for a client that reads text only.
+     */
+    private static Optional<JsonNode> structured(ToolDefinition tool, ToolResult outcome, boolean modern) {
+        if (outcome.error() || outcome.text()
+                                      .isEmpty()
+                || ToolSchemas.outputOf(tool.route(), modern)
+                              .isEmpty()) {
+            return Optional.empty();
+        }
+        try {
+            JsonNode value = JSON.readTree(outcome.text());
+            // the earlier revisions take an object only, as their output schema
+            return modern || value.isObject() ? Optional.of(value) : Optional.empty();
+        } catch (JacksonException e) {
+            // the operation set a JSON content type and wrote something else: the text is the answer
+            return Optional.empty();
+        }
     }
 
     private static ObjectNode complete() {

@@ -1375,6 +1375,10 @@ final class ModelParameterProcessor {
         // class). Escaped once here, the same way widgetPatternJs is, so every template can write
         // '${property.widgetLabelJs}' instead of '${property.widgetLabel}' without re-deriving it.
         property.put("widgetLabelJs", JsLiterals.escape(str(property, "widgetLabel")));
+        // The label describes the property in the generated entity's @Documentation when the model
+        // gives it no description, and so in the schema of every operation that takes or answers it
+        // (#9349) - a Java string literal there, escaped for the same reason as the description below.
+        property.put("widgetLabelJavaLiteral", JavaLiterals.escape(str(property, "widgetLabel")));
         // The text an empty value reads as (#8605) prints inside single-quoted JS literals and T()
         // arguments, so it is escaped for the same reason as the label (an apostrophe in "Doesn't
         // expire" must not close the literal). Only when authored: a model without it is unchanged.

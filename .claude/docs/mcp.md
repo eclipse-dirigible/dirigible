@@ -56,10 +56,31 @@ nothing is generated and there is no per-application integration code.
 - **The list is the caller's.** `tools/list` leaves out a tool whose `@Roles` the caller lacks or whose
   address a constraint refuses (matched with the placeholders as declared), and answers
   `cacheScope: private`. `DEVELOPER` / `ADMINISTRATOR` pass every `@Roles` check, as on REST.
-- Not here yet, each with its issue: typed input/output schemas (#9349), OAuth sign-in for assistants
+- **The schemas are the OpenAPI document's (#9349).** `engine-java`'s `controller.schema` package is
+  the one builder: `JsonSchemas.of(Type)` writes JSON Schema 2020-12 from the declared Java type
+  (records, client entities, collections, maps, `Optional`, `java.time` in the wire format the invoker
+  writes, enums), and `OperationSchemas` reads a route's parameters, body and result through it.
+  `JavaControllerOpenApiPublisher` writes the same schema into its OpenAPI 3.0 fragment through
+  `openApi30` (a type admitting `null` becomes `nullable: true`), which is the only difference
+  between the two documents. Nullability and `required`: a record lists every component as required,
+  a bean its `@Id` and `@Column(nullable = false)` members; only a primitive or the `@Id` is non-null,
+  because a generated controller writes `null` over a value the caller's role may not read, even in a
+  NOT NULL column. `@Documentation` (now also on a parameter) is the description on both sides.
+  `outputSchema` is listed when the result is typed: for a `2026-07-28` client any schema (an array
+  for a list), for an earlier one only an object-rooted schema, which is all those revisions allow; a
+  successful call of such a tool carries the parsed answer as `structuredContent` beside the text. A
+  `Map`, `Object`, `JsonNode`, `void` or text result has no schema and no `structuredContent`.
+  `ToolClassConsumer` reports such an opted-in operation at publish (WARN, and a Problems entry
+  through `JavaClassConsumer.warnings()`, which `JavaLoader` merges into the wiring warnings) - and
+  every declaration it does not offer, which used to be log-only. A typed tool answering `null` is a
+  204 with no `structuredContent` although it declares a schema.
+- Not here yet, each with its issue: OAuth sign-in for assistants
   (#9350; until then a bearer token or session the deployment already accepts), the intent `tools:`
   construct (#9351), write tools (#9353), administration and audit (#9354), one endpoint for a group of
   applications (#9397).
 - Tests: `McpEndpointTest` (the endpoint over the real router, invoker and access decision),
-  `ToolCatalogueTest`, and `McpEndpointIT` (the MCP Java SDK's client of both eras with bearer tokens of
+  `ToolCatalogueTest`, `ToolSchemasTest` and `ToolClassConsumerTest` (the schemas and the publish
+  report), `McpTypedSchemasIT` (a generated application's tool: the OpenAPI response schema and the
+  tool list's `outputSchema` compared, `structuredContent` validated, the Problems entry), and
+  `McpEndpointIT` (the MCP Java SDK's client of both eras with bearer tokens of
   the mock identity provider, each call compared with the REST call of the same user).

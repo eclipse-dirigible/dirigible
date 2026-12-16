@@ -233,7 +233,13 @@ instantiate client classes.
 - `HandlerClassConsumer` — `JavaHandler` (see below).
 - `ToolClassConsumer` (`engine-mcp`, `@Order(310)`) — registers nothing: it reports, once per publish, every `@Tool`
   declaration that is not offered (not a `@Get`, a `@Body`, a blank description, a name outside the rule, a name declared
-  twice). The tools themselves are read from `ControllerRouter` on every request. See `.claude/docs/mcp.md`.
+  twice) and every offered one whose answer has no schema. The tools themselves are read from `ControllerRouter` on every
+  request. See `.claude/docs/mcp.md`.
+- **A consumer can put a warning in the Problems view** (#9349): `JavaClassConsumer.warnings()` (default empty, read after
+  `endGeneration()`, keyed by FQN) is merged by `JavaLoader` into `RebuildResult.wiringWarnings`, which `JavaSynchronizer`
+  projects like the container's own warnings - the artefact stays `CREATED`.
+- **Operation schemas come from one builder** (`controller.schema`: `JsonSchemas`, `OperationSchemas`, #9349): the OpenAPI
+  fragment and the MCP tool list both read it, so do not describe a parameter, body or result type anywhere else.
 - `PageClassConsumer` (`engine-pages`, `@Order(350)`) — `PageHandler` → the routes of the project's server-rendered site. It is
   a class consumer because only `LoadedClass` names the project a handler belongs to, and its `endGeneration()` drops the
   compiled page files and the expression context, which hold on to the classes of the generation they were built against.

@@ -174,8 +174,8 @@ public class ${name}MyController {
 #if($personalParent)
     @Get
     @Documentation("List my ${name} of one ${personalParent.entity}")
-    public List<${name}Entity> getAll(@QueryParam("${personalParent.fkProperty}") ${personalParent.fkJavaClass} ${personalParent.fkProperty},
-                                      @QueryParam("$limit") Integer limit, @QueryParam("$offset") Integer offset) {
+    public List<${name}Entity> getAll(@QueryParam("${personalParent.fkProperty}") @Documentation("The id of the ${personalParent.entity} whose records to answer") ${personalParent.fkJavaClass} ${personalParent.fkProperty},
+                                      @QueryParam("$limit") @Documentation("The most records to answer") Integer limit, @QueryParam("$offset") @Documentation("How many records to skip before the first one answered") Integer offset) {
         if (${personalParent.fkProperty} == null || me() == null) {
             return List.of();
         }
@@ -191,7 +191,7 @@ public class ${name}MyController {
 #else
     @Get
     @Documentation("List my ${name}")
-    public List<${name}Entity> getAll(@QueryParam("$limit") Integer limit, @QueryParam("$offset") Integer offset) {
+    public List<${name}Entity> getAll(@QueryParam("$limit") @Documentation("The most records to answer") Integer limit, @QueryParam("$offset") @Documentation("How many records to skip before the first one answered") Integer offset) {
         ${personalFkJavaClass} me = me();
         if (me == null) {
             return List.of();
@@ -214,14 +214,14 @@ public class ${name}MyController {
 
     @Get("/{id}")
     @Documentation("Get my ${name} by id")
-    public ${name}Entity getById(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
+    public ${name}Entity getById(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
         return scrub(requireMine(id));
     }
 #if($immutableAlways || $immutableStatusProperty)
 
     @Get("/{id}/mutable")
     @Documentation("Whether my ${name} {id} currently accepts edits/deletes - the immutability pre-check the generated UI gates its Edit affordances on (the PUT/DELETE 409 stays authoritative)")
-    public Map<String, Boolean> mutable(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
+    public Map<String, Boolean> mutable(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
         return Map.of("mutable", isMutable(requireMine(id)));
     }
 #end
@@ -238,13 +238,13 @@ public class ${name}MyController {
 
     @Put("/{id}")
     @Documentation("Not allowed - this ${name} is read-only on the personal surface")
-    public ${name}Entity update(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id, @Body ${name}Entity entity) {
+    public ${name}Entity update(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id, @Body ${name}Entity entity) {
         throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This ${name} is read-only on your personal surface");
     }
 
     @Delete("/{id}")
     @Documentation("Not allowed - this ${name} is read-only on the personal surface")
-    public void deleteById(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
+    public void deleteById(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
         throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This ${name} is read-only on your personal surface");
     }
 #else
@@ -346,7 +346,7 @@ public class ${name}MyController {
 
     @Put("/{id}")
     @Documentation("Update my ${name} by id")
-    public ${name}Entity update(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id, @Body ${name}Entity entity) {
+    public ${name}Entity update(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id, @Body ${name}Entity entity) {
 #if($systemWritten)
         refuseSystemWritten("updated");
 #end
@@ -459,7 +459,7 @@ public class ${name}MyController {
 
     @Delete("/{id}")
     @Documentation("Delete my ${name} by id")
-    public void deleteById(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
+    public void deleteById(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
 #if($systemWritten)
         refuseSystemWritten("deleted");
 #end
