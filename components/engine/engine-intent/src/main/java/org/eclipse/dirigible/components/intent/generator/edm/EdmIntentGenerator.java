@@ -6002,7 +6002,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         if (target == null) {
             return "Name";
         }
-        String label = IntentEntities.labelFieldOf(target, relation);
+        String label = IntentEntities.viewLabelFieldOf(target, relation);
         return label.isEmpty() ? keyFieldName(target) : label;
     }
 

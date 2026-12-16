@@ -273,8 +273,8 @@ class PrintScaffoldFeederContractTest {
         assertEquals("", labels.get("Void")
                                .get("labelField"));
 
-        List<String> warnings = PrintIntentGenerator.unlabelledRelations(entities.get("Loan"), entities);
-        warnings.addAll(PrintIntentGenerator.unlabelledRelations(entities.get("LoanItem"), entities));
+        List<String> warnings = PrintIntentGenerator.unlabelledRelations(entities.get("Loan"), entities.get("Loan"), entities);
+        warnings.addAll(PrintIntentGenerator.unlabelledRelations(entities.get("Loan"), entities.get("LoanItem"), entities));
         assertEquals(2, warnings.size(), warnings.toString());
         assertTrue(warnings.get(0)
                            .contains("Void")
