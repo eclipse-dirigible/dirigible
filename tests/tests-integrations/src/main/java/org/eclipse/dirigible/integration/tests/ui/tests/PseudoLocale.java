@@ -123,8 +123,8 @@ final class PseudoLocale {
         ObjectNode pseudo = JSON.createObjectNode();
         for (Map.Entry<String, JsonNode> property : catalog.properties()) {
             JsonNode value = property.getValue();
-            if (value.isTextual()) {
-                pseudo.put(property.getKey(), of(value.asText()));
+            if (value.isString()) {
+                pseudo.put(property.getKey(), of(value.asString()));
             } else if (value.isObject()) {
                 pseudo.set(property.getKey(), pseudo(value));
             } else {
