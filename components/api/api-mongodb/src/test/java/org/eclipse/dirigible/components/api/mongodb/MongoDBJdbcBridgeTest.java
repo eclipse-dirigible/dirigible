@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.api.mongodb;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
@@ -46,6 +47,8 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
 
 /**
  * The MongoDB JDBC bridge against a real MongoDB (dirigible #7791). Nothing exercised
@@ -273,5 +276,130 @@ class MongoDBJdbcBridgeTest {
         } finally {
             schemaLogger.detachAppender(appender);
         }
+    }
+
+    /** Closing a statement hands the connection back untouched: it stays open and valid (#9405). */
+    @Test
+    void closing_a_statement_leaves_the_connection_open_and_valid() throws Exception {
+        try (Connection connection = new Driver().connect(jdbcUrl(), new Properties())) {
+            Statement statement = connection.createStatement();
+            statement.executeQuery("{ \"find\": \"" + COLLECTION + "\" }")
+                     .close();
+            statement.close();
+
+            assertFalse(connection.isClosed(), "closing a statement must not close its connection");
+            assertTrue(connection.isValid(1), "the connection must still answer the pool's validation");
+            try (Statement next = connection.createStatement();
+                    ResultSet resultSet = next.executeQuery("{ \"find\": \"" + COLLECTION + "\" }")) {
+                assertTrue(resultSet.next(), "and it must still run queries");
+            }
+        }
+    }
+
+    /** A closed connection answers false to isValid rather than throwing (#9405). */
+    @Test
+    void a_closed_connection_is_not_valid() throws Exception {
+        Connection connection = new Driver().connect(jdbcUrl(), new Properties());
+        connection.close();
+
+        assertFalse(connection.isValid(1));
+    }
+
+    /**
+     * Through a real Hikari pool, a sequence of queries reuses one physical connection that stays valid
+     * (#9405).
+     */
+    @Test
+    void a_pool_reuses_its_connection_across_queries() throws Exception {
+        HikariConfig config = new HikariConfig();
+        config.setDriverClassName(Driver.class.getName());
+        config.setJdbcUrl(jdbcUrl());
+        config.setMaximumPoolSize(1);
+        config.setMinimumIdle(1);
+        try (HikariDataSource pool = new HikariDataSource(config)) {
+            MongoDBConnection first;
+            try (Connection connection = pool.getConnection(); Statement statement = connection.createStatement()) {
+                first = connection.unwrap(MongoDBConnection.class);
+                statement.executeQuery("{ \"find\": \"" + COLLECTION + "\" }");
+            }
+            // Hikari validates an idle connection only after its alive-bypass window (500 ms)
+            Thread.sleep(700);
+            for (int i = 0; i < 3; i++) {
+                try (Connection connection = pool.getConnection(); Statement statement = connection.createStatement()) {
+                    assertSame(first, connection.unwrap(MongoDBConnection.class), "the pool must reuse its connection, not replace it");
+                    assertTrue(statement.executeQuery("{ \"find\": \"" + COLLECTION + "\" }")
+                                        .next());
+                }
+                Thread.sleep(700);
+            }
+            assertFalse(first.isClosed());
+        }
+    }
+
+    /**
+     * Closing a statement mid-iteration frees its server cursor, which the shared client no longer does
+     * by closing (#9405).
+     */
+    @Test
+    void closing_a_statement_mid_iteration_closes_its_server_cursor() throws Exception {
+        try (MongoClient client = MongoClients.create(connectionString())) {
+            List<Document> many = new java.util.ArrayList<>();
+            for (int i = 0; i < 300; i++) {
+                many.add(new Document("n", i));
+            }
+            client.getDatabase(DB)
+                  .getCollection("many")
+                  .drop();
+            client.getDatabase(DB)
+                  .getCollection("many")
+                  .insertMany(many);
+
+            long before = openCursors(client);
+            try (Connection connection = new Driver().connect(jdbcUrl(), new Properties())) {
+                Statement statement = connection.createStatement();
+                ResultSet resultSet = statement.executeQuery("{ \"find\": \"many\" }");
+                assertTrue(resultSet.next());
+                assertEquals(before + 1, openCursors(client), "the find leaves a cursor open on the server");
+
+                statement.close();
+
+                long deadline = System.currentTimeMillis() + 5000;
+                while (openCursors(client) > before && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(100);
+                }
+                assertEquals(before, openCursors(client), "closing the statement must close the cursor");
+                assertFalse(connection.isClosed());
+            }
+        }
+    }
+
+    /**
+     * A validation with the server unreachable honours its timeout instead of waiting for server
+     * selection (#9405).
+     */
+    @Test
+    void validation_of_an_unreachable_server_is_bounded_by_its_timeout() throws Exception {
+        java.sql.Connection connection;
+        try (Connection live = new Driver().connect(jdbcUrl(), new Properties())) {
+            assertTrue(live.isValid(1));
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> live.isValid(-1));
+        }
+        // a reserved port nothing listens on; the connection string's own selection timeout is the 30 s
+        // default
+        connection = new Driver().connect("jdbc:mongodb://127.0.0.1:1/" + DB, new Properties());
+        long start = System.nanoTime();
+        assertFalse(connection.isValid(1));
+        assertTrue((System.nanoTime() - start) < java.util.concurrent.TimeUnit.SECONDS.toNanos(5),
+                "the ping must stop after about the 1 s asked");
+        connection.close();
+    }
+
+    private static long openCursors(MongoClient client) {
+        Document status = client.getDatabase("admin")
+                                .runCommand(new Document("serverStatus", 1));
+        Document cursor = status.get("metrics", Document.class)
+                                .get("cursor", Document.class);
+        return ((Number) cursor.get("open", Document.class)
+                               .get("total")).longValue();
     }
 }

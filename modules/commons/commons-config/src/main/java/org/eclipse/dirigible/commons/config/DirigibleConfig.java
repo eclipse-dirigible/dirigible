@@ -984,6 +984,9 @@ public enum DirigibleConfig {
                                                                .secret()), //
     S3_PROVIDER("DIRIGIBLE_S3_PROVIDER", null), //
     S3_BUCKET("DIRIGIBLE_S3_BUCKET", null), //
+    S3_ENDPOINT("DIRIGIBLE_S3_ENDPOINT", null, meta().group("documents")), //
+    S3_PATH_STYLE_ACCESS("DIRIGIBLE_S3_PATH_STYLE_ACCESS", Boolean.FALSE.toString(), meta().group("documents")
+                                                                                           .type(ConfigType.BOOLEAN)), //
     DATABASE_SYSTEM_DRIVER("DIRIGIBLE_DATABASE_SYSTEM_DRIVER", null), //
     DATABASE_SYSTEM_URL("DIRIGIBLE_DATABASE_SYSTEM_URL", null), //
     DATABASE_SYSTEM_USERNAME("DIRIGIBLE_DATABASE_SYSTEM_USERNAME", null), //
