@@ -2110,6 +2110,7 @@ ORYX.CONFIG.EVENT_KEYUP =				"keyup";
 
 ORYX.CONFIG.EVENT_LOADED =				"editorloaded";
 ORYX.CONFIG.EVENT_SAVED =				"editorSaved";
+ORYX.CONFIG.EVENT_BEFORE_SAVE =			"editorBeforeSave";
 	
 ORYX.CONFIG.EVENT_EXECUTE_COMMANDS =		"executeCommands";
 ORYX.CONFIG.EVENT_STENCIL_SET_LOADED =		"stencilSetLoaded";
@@ -19388,6 +19389,9 @@ ORYX.Plugins.RenameShapes = Clazz.extend({
       	
         this.facade.registerOnEvent(ORYX.CONFIG.EVENT_CANVAS_SCROLL, this.hideField.bind(this)); 
 		this.facade.registerOnEvent(ORYX.CONFIG.EVENT_DBLCLICK, this.actOnDBLClick.bind(this)); 
+		// A save raised outside the editor frame (the IDE's Save, Save All) never produces a mouse-down in it,
+		// so the label still being typed in place is committed here, before the model is serialized.
+		this.facade.registerOnEvent(ORYX.CONFIG.EVENT_BEFORE_SAVE, function(){ this.hide(); }.bind(this));
 		this.facade.offer({
 		 keyCodes: [{
 				keyCode: 113, // F2-Key

@@ -34,21 +34,29 @@ tasksView.controller('TasksController', ($scope, $http, $window, Dialogs, Notifi
         $scope.fetchData($scope.currentProcessInstanceId);
     };
 
+    const reportLoadError = (error) => {
+        console.error(error);
+        Dialogs.showAlert({
+            title: 'Tasks load failed',
+            message: 'Could not load the tasks of the instance. See console for more information.',
+            type: AlertTypes.Error,
+            preformatted: false,
+        });
+    };
+
     $scope.fetchData = (processInstanceId) => {
         $http.get('/services/bpm/bpm-processes/instance/' + processInstanceId + '/tasks?type=groups', { params: { 'limit': 100 } })
             .then((response) => {
                 $scope.tasksList = response.data;
+            }, reportLoadError).finally(() => {
                 $scope.state.loadingGroups = false;
-            }, (error) => {
-                console.error(error);
             });
 
         $http.get('/services/bpm/bpm-processes/instance/' + processInstanceId + '/tasks?type=assignee', { params: { 'limit': 100 } })
             .then((response) => {
                 $scope.tasksListAssignee = response.data;
+            }, reportLoadError).finally(() => {
                 $scope.state.loadingAssignee = false;
-            }, (error) => {
-                console.error(error);
             });
 
         // Every task of the instance, whoever holds it - an operator needs the instance's open tasks,
@@ -56,9 +64,8 @@ tasksView.controller('TasksController', ($scope, $http, $window, Dialogs, Notifi
         $http.get('/services/bpm/bpm-processes/instance/' + processInstanceId + '/tasks?type=all', { params: { 'limit': 100 } })
             .then((response) => {
                 $scope.tasksListAll = response.data;
+            }, reportLoadError).finally(() => {
                 $scope.state.loadingAll = false;
-            }, (error) => {
-                console.error(error);
             });
     };
 
