@@ -336,28 +336,55 @@ public final class IntentEntities {
     }
 
     /**
-     * The property a to-one target's records are LABELED by, resolving broader than the authored
-     * {@code name} field so a document back-reference labels as its number: (1) an authored
-     * {@code name} field; (2) the stored {@code Name} a {@code label:} expression generates; (3) the
-     * {@code function: DocumentTitle} field - a document's human identity (its number). Empty when
-     * nothing resolves - the caller then omits the {@code __label} put / the scaffold field rather than
-     * reference a value that cannot exist.
+     * The property a to-one target's records are LABELED by - the ONE rule the generated views (the
+     * relation's picker and the columns that show it), the print scaffold and the print feeder share
+     * (#9427): (1) the stored {@code Name} a {@code label:} expression generates; (2) an authored
+     * {@code name} field; (3) the {@code function: DocumentTitle} field - a document's human identity
+     * (its number); (4) the first string field that is not a paragraph ({@code text}). Empty when
+     * nothing resolves - the views then fall back to the record's key, which no surface that prints may
+     * copy: the caller omits the {@code __label} put / the scaffold field rather than reference a value
+     * that cannot exist.
      *
      * @param target the relation's target entity, may be {@code null}
      * @return the PascalCase label property, or {@code ""}
      */
     public static String labelFieldOf(EntityIntent target) {
+        String named = namedLabelOf(target);
+        if (!named.isEmpty() || target == null) {
+            return named;
+        }
+        for (FieldIntent field : target.getFields()) {
+            if (field.getName() != null && !field.isPrimaryKey() && "VARCHAR".equals(sqlType(field.getType()))
+                    && !"text".equalsIgnoreCase(field.getType() == null ? ""
+                            : field.getType()
+                                   .trim())) {
+                return IntentNaming.pascalCase(field.getName());
+            }
+        }
+        return "";
+    }
+
+    /**
+     * What the author named the record by: the stored {@code Name} of a {@code label:} expression, a
+     * {@code name} field, or the {@code function: DocumentTitle} field - the first three steps of
+     * {@link #labelFieldOf(EntityIntent)}, without the first-string-field fallback. For a message that
+     * names a record only when the author gave it a name (the duplicate check's {@code {match}}).
+     *
+     * @param target the entity, may be {@code null}
+     * @return the PascalCase property, or {@code ""}
+     */
+    public static String namedLabelOf(EntityIntent target) {
         if (target == null) {
             return "";
+        }
+        if (target.getLabel() != null && !target.getLabel()
+                                                .isBlank()) {
+            return "Name"; // the stored, repository-recomputed label property the expression generates
         }
         for (FieldIntent field : target.getFields()) {
             if (field.getName() != null && "name".equalsIgnoreCase(field.getName())) {
                 return IntentNaming.pascalCase(field.getName());
             }
-        }
-        if (target.getLabel() != null && !target.getLabel()
-                                                .isBlank()) {
-            return "Name"; // the stored, repository-recomputed label property the expression generates
         }
         for (FieldIntent field : target.getFields()) {
             if (field.isDocumentTitle() && field.getName() != null) {
@@ -365,6 +392,41 @@ public final class IntentEntities {
             }
         }
         return "";
+    }
+
+    /**
+     * {@link #labelFieldOf(EntityIntent)} for one relation: a target without a {@code Name} (no
+     * {@code label:}, no {@code name} field) is labelled by the first entry of the relation's
+     * {@code show:} that is one of its fields (#9320), before the rest of the chain.
+     *
+     * @param target the relation's target entity, may be {@code null}
+     * @param relation the to-one relation, may be {@code null}
+     * @return the PascalCase label property, or {@code ""}
+     */
+    public static String labelFieldOf(EntityIntent target, RelationIntent relation) {
+        if (target != null && relation != null && relation.getShow() != null && !hasNameLabel(target)) {
+            for (String shown : relation.getShow()) {
+                for (FieldIntent field : target.getFields()) {
+                    if (shown != null && field.getName() != null && field.getName()
+                                                                         .equalsIgnoreCase(shown.trim())) {
+                        return IntentNaming.pascalCase(field.getName());
+                    }
+                }
+            }
+        }
+        return labelFieldOf(target);
+    }
+
+    /**
+     * Whether the target is labelled by a {@code Name}: a {@code label:} expression or a {@code name}
+     * field.
+     */
+    public static boolean hasNameLabel(EntityIntent target) {
+        return (target.getLabel() != null && !target.getLabel()
+                                                    .isBlank())
+                || target.getFields()
+                         .stream()
+                         .anyMatch(field -> field.getName() != null && "name".equalsIgnoreCase(field.getName()));
     }
 
     public static FieldIntent primaryKeyOf(EntityIntent entity) {

@@ -21,6 +21,13 @@
 
     <dependencies>
         <dependency>
+            <!-- Reads a printed PDF back, so an IT asserts the text the document carries; the version the document engine's tests use -->
+            <groupId>org.apache.pdfbox</groupId>
+            <artifactId>pdfbox</artifactId>
+            <version>3.0.8</version>
+            <scope>compile</scope>
+        </dependency>
+        <dependency>
             <groupId>com.icegreen</groupId>
             <artifactId>greenmail</artifactId>
             <scope>compile</scope>

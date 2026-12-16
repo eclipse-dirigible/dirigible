@@ -78,7 +78,28 @@ public class PrintIntentGenerator implements IntentTargetGenerator {
                     + "/Print/en/standard.print";
             context.writeModelFileIfAbsent(fileName, buildTemplate(master.getKey(), master.getValue(), IntentEntities.byName(model)));
             LOGGER.debug("Generated standard print template [{}]", LoggedValue.of(fileName));
+            Map<String, EntityIntent> byName = IntentEntities.byName(model);
+            unlabelledRelations(master.getKey(), byName).forEach(context::addIssue);
+            unlabelledRelations(master.getValue(), byName).forEach(context::addIssue);
         }
+    }
+
+    /**
+     * The warnings for the to-one relations of {@code entity} the standard template leaves out because
+     * the target resolves no label (neither the views' rule nor a cross-model owner's): the views would
+     * show such a relation by its key, which a printed document must not.
+     */
+    public static List<String> unlabelledRelations(EntityIntent entity, Map<String, EntityIntent> byName) {
+        List<String> warnings = new ArrayList<>();
+        for (RelationIntent relation : entity.getRelations()) {
+            if (isToOne(relation) && relation.getName() != null && relation.getTo() != null && byName.containsKey(relation.getTo())
+                    && !isLabeled(relation, byName)) {
+                warnings.add("Print of " + entity.getName() + ": the relation " + relation.getName()
+                        + " is left out of the printed document, " + relation.getTo() + " has no label to print it by - give "
+                        + relation.getTo() + " a name field, a label: expression, a field with function: DocumentTitle or a string field");
+            }
+        }
+        return warnings;
     }
 
     /**
@@ -378,7 +399,7 @@ public class PrintIntentGenerator implements IntentTargetGenerator {
     private static boolean isLabeled(RelationIntent relation, Map<String, EntityIntent> byName) {
         boolean crossModel = relation.getModel() != null && !relation.getModel()
                                                                      .isBlank();
-        return crossModel || !IntentEntities.labelFieldOf(byName.get(relation.getTo()))
+        return crossModel || !IntentEntities.labelFieldOf(byName.get(relation.getTo()), relation)
                                             .isEmpty();
     }
 
