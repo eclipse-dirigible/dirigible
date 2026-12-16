@@ -156,12 +156,23 @@ public enum DataType {
     NCHAR("NCHAR"),
 
     /** The numeric. */
-    NUMERIC("NUMERIC");
+    NUMERIC("NUMERIC"),
+
+    /**
+     * The timestamp with time zone - a transfer-only type, see {@link #isTransferOnly()}.
+     */
+    TIMESTAMP_WITH_TIME_ZONE("TIMESTAMP WITH TIME ZONE", true),
+
+    /** The uuid - a transfer-only type, see {@link #isTransferOnly()}. */
+    UUID("UUID", true);
 
     private static final Logger LOGGER = LoggerFactory.getLogger(DataType.class);
 
     /** The name. */
     private final String name;
+
+    /** Whether the type is created only by a data transfer, never by a table definition. */
+    private final boolean transferOnly;
 
     /**
      * Instantiates a new data type.
@@ -169,7 +180,32 @@ public enum DataType {
      * @param name the name
      */
     DataType(String name) {
+        this(name, false);
+    }
+
+    /**
+     * Instantiates a new data type.
+     *
+     * @param name the name
+     * @param transferOnly whether only a data transfer creates columns of this type
+     */
+    DataType(String name, boolean transferOnly) {
         this.name = name;
+        this.transferOnly = transferOnly;
+    }
+
+    /**
+     * Tells whether only a data transfer creates columns of this type. A table definition
+     * ({@code .table}, {@code .schema}) cannot declare it: {@link #valueOfByName(String)} does not find
+     * it, because the alter path of a republish reads a live column back from the database's JDBC type
+     * code, which cannot tell it from the type it is stored as (a UUID is reported as binary, a time
+     * zone column as a plain timestamp), so such a table would be created once and refused on every
+     * later publish.
+     *
+     * @return true, if only a data transfer creates columns of this type
+     */
+    public boolean isTransferOnly() {
+        return transferOnly;
     }
 
     /**
@@ -189,8 +225,8 @@ public enum DataType {
      */
     public static final DataType valueOfByName(String name) {
         for (DataType type : DataType.class.getEnumConstants()) {
-            if (type.toString()
-                    .equalsIgnoreCase(name)) {
+            if (!type.transferOnly && type.toString()
+                                          .equalsIgnoreCase(name)) {
                 return type;
             }
         }
@@ -201,6 +237,22 @@ public enum DataType {
         }
 
         throw new IllegalArgumentException("DataType not found: " + name);
+    }
+
+    /**
+     * Value of by name, the transfer-only types included: what a data transfer creates a table from.
+     *
+     * @param name the name
+     * @return the data type
+     */
+    public static final DataType valueOfByTransferName(String name) {
+        for (DataType type : DataType.class.getEnumConstants()) {
+            if (type.transferOnly && type.toString()
+                                         .equalsIgnoreCase(name)) {
+                return type;
+            }
+        }
+        return valueOfByName(name);
     }
 
     /**

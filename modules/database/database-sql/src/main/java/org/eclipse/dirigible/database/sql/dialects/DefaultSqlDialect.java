@@ -182,7 +182,25 @@ public class DefaultSqlDialect<SELECT extends SelectBuilder, INSERT extends Inse
             return DataType.NVARCHAR.toString();
         }
 
+        if (dataType.isTransferOnly() && !getTransferOnlyDataTypes().contains(dataType)) {
+            throw new SqlException(String.format("A column of type %s cannot be created in a %s database: it has no such type.", dataType,
+                    getClass().getSimpleName()
+                              .replace("SqlDialect", "")));
+        }
+
         return dataType.toString();
+    }
+
+    /**
+     * The transfer-only types (see {@link DataType#isTransferOnly()}) this database has natively and
+     * renders as the type's own name. A dialect that stores one under another name overrides
+     * {@link #getDataTypeName(DataType)} for it and lists it here too; every other one is refused when
+     * the table is created, never emitted as SQL the database rejects.
+     *
+     * @return the supported transfer-only types, none by default
+     */
+    protected Set<DataType> getTransferOnlyDataTypes() {
+        return Set.of();
     }
 
     /**

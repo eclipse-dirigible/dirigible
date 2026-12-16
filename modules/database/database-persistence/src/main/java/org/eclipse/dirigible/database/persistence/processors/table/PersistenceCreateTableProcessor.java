@@ -55,7 +55,7 @@ public class PersistenceCreateTableProcessor extends AbstractPersistenceProcesso
                                                           .table(tableModel.getTableName());
         for (PersistenceTableColumnModel columnModel : tableModel.getColumns()) {
             DataType dataType;
-            dataType = DataType.valueOfByName(columnModel.getType());
+            dataType = DataType.valueOfByTransferName(columnModel.getType());
             switch (dataType) {
                 case VARCHAR:
                     createTableBuilder.columnVarchar(columnModel.getName(), columnModel.getLength(), columnModel.isPrimaryKey(),
@@ -87,6 +87,14 @@ public class PersistenceCreateTableProcessor extends AbstractPersistenceProcesso
                     break;
                 case TIMESTAMP:
                     createTableBuilder.columnTimestamp(columnModel.getName(), columnModel.isPrimaryKey(), columnModel.isNullable(),
+                            columnModel.isUnique());
+                    break;
+                case TIMESTAMP_WITH_TIME_ZONE:
+                    createTableBuilder.column(columnModel.getName(), DataType.TIMESTAMP_WITH_TIME_ZONE, columnModel.isPrimaryKey(),
+                            columnModel.isNullable(), columnModel.isUnique());
+                    break;
+                case UUID:
+                    createTableBuilder.column(columnModel.getName(), DataType.UUID, columnModel.isPrimaryKey(), columnModel.isNullable(),
                             columnModel.isUnique());
                     break;
                 case INTEGER:
@@ -129,7 +137,7 @@ public class PersistenceCreateTableProcessor extends AbstractPersistenceProcesso
                     createTableBuilder.columnBlob(columnModel.getName(), columnModel.isNullable());
                     break;
                 case CLOB:
-                    createTableBuilder.columnBlob(columnModel.getName(), columnModel.isNullable());
+                    createTableBuilder.column(columnModel.getName(), DataType.CLOB, false, columnModel.isNullable(), false);
                     break;
                 case DECIMAL:
                     createTableBuilder.columnDecimal(columnModel.getName(), columnModel.getLength(), columnModel.getScale(),
@@ -138,6 +146,12 @@ public class PersistenceCreateTableProcessor extends AbstractPersistenceProcesso
                 case BIT:
                     createTableBuilder.columnBit(columnModel.getName(), columnModel.isNullable());
                     break;
+                case BINARY_VARYING:
+                    createTableBuilder.columnVarbinary(columnModel.getName(), columnModel.isNullable());
+                    break;
+                case BYTEA:
+                    createTableBuilder.columnVarbinary(columnModel.getName(), columnModel.isNullable());
+                    break;
                 case VARBINARY:
                     createTableBuilder.columnVarbinary(columnModel.getName(), columnModel.isNullable());
                     break;
@@ -145,7 +159,7 @@ public class PersistenceCreateTableProcessor extends AbstractPersistenceProcesso
                     createTableBuilder.columnVarbinary(columnModel.getName(), columnModel.isNullable());
                     break;
                 case CHARACTER_LARGE_OBJECT:
-                    createTableBuilder.columnVarbinary(columnModel.getName(), columnModel.isNullable());
+                    createTableBuilder.column(columnModel.getName(), DataType.CLOB, false, columnModel.isNullable(), false);
                     break;
                 default:
                     throw new PersistenceException("Unknown data type: " + dataType);
