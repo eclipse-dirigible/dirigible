@@ -19501,7 +19501,8 @@ ORYX.Plugins.RenameShapes = Clazz.extend({
 		textInput.style.width = width + 'px';
 		textInput.style.left = (center.x < 10) ? 10 : center.x + 'px';
 		textInput.style.top = (center.y - 15) + 'px';
-		textInput.className = 'x-form-textarea x-form-field x_form_text_set_absolute';
+		// 'mousetrap' keeps Mousetrap from ignoring shortcuts (Save) typed with the caret in this input
+		textInput.className = 'x-form-textarea x-form-field x_form_text_set_absolute mousetrap';
 		textInput.value = shape.properties.get(propId);
 		this.oldValueText = shape.properties.get(propId);
 		document.getElementById('canvasSection').appendChild(textInput);

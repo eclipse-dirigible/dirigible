@@ -34,8 +34,12 @@ tasksView.controller('TasksController', ($scope, $http, $window, Dialogs, Notifi
         $scope.fetchData($scope.currentProcessInstanceId);
     };
 
+    // The three requests of one load fail together: one alert for the outage, every error in the console.
+    let loadErrorShown = false;
     const reportLoadError = (error) => {
         console.error(error);
+        if (loadErrorShown) return;
+        loadErrorShown = true;
         Dialogs.showAlert({
             title: 'Tasks load failed',
             message: 'Could not load the tasks of the instance. See console for more information.',
@@ -45,6 +49,7 @@ tasksView.controller('TasksController', ($scope, $http, $window, Dialogs, Notifi
     };
 
     $scope.fetchData = (processInstanceId) => {
+        loadErrorShown = false;
         $http.get('/services/bpm/bpm-processes/instance/' + processInstanceId + '/tasks?type=groups', { params: { 'limit': 100 } })
             .then((response) => {
                 $scope.tasksList = response.data;
@@ -73,17 +78,22 @@ tasksView.controller('TasksController', ($scope, $http, $window, Dialogs, Notifi
         return dateTimeUtil.format(isoDate, "YYYY-MM-DD HH:mm:ss");
     };
 
-    Dialogs.addMessageListener({
-        topic: 'bpm.instance.selected',
-        handler: (data) => {
+    const clearTasks = () => {
+        $scope.tasksList.length = 0;
+        $scope.tasksListAssignee.length = 0;
+        $scope.tasksListAll.length = 0;
+        $scope.currentProcessInstanceId = null;
+        $scope.selectedClaimTask = null;
+        $scope.selectedUnclaimTask = null;
+    };
+
+    // The selection made in either list is the current one. A running instance shows its open tasks;
+    // a finished one has none, and a deselection leaves nothing to show.
+    const onSelected = (data) => {
+            selectionKnown = true;
             $scope.$evalAsync(() => {
                 if (data.deselect) {
-                    $scope.tasksList.length = 0;
-                    $scope.tasksListAssignee.length = 0;
-                    $scope.tasksListAll.length = 0;
-                    $scope.currentProcessInstanceId = null;
-                    $scope.selectedClaimTask = null;
-                    $scope.selectedUnclaimTask = null;
+                    clearTasks();
                 } else {
                     $scope.state.loadingGroups = true;
                     $scope.state.loadingAssignee = true;
@@ -92,6 +102,23 @@ tasksView.controller('TasksController', ($scope, $http, $window, Dialogs, Notifi
                     $scope.fetchData(data.instance);
                 }
             });
+    };
+    const onHistoricSelected = () => {
+        selectionKnown = true;
+        $scope.$evalAsync(clearTasks);
+    };
+    Dialogs.addMessageListener({ topic: 'bpm.instance.selected', handler: onSelected });
+    Dialogs.addMessageListener({ topic: 'bpm.historic.instance.selected', handler: onHistoricSelected });
+
+    // The answer to the request above, addressed to whoever asks: it only matters to a view that has
+    // not been told a selection yet, so a view already holding one (a task picked, a value being
+    // edited) ignores it and is never reset by another view's load.
+    let selectionKnown = false;
+    Dialogs.addMessageListener({
+        topic: 'bpm.instance.current-selection',
+        handler: (current) => {
+            if (selectionKnown) return;
+            (current.topic === 'bpm.historic.instance.selected' ? onHistoricSelected : onSelected)(current.data);
         }
     });
 

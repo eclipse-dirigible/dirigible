@@ -21,6 +21,7 @@ import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.tests.base.UserInterfaceIntegrationTest;
 import org.eclipse.dirigible.tests.framework.restassured.RestAssuredExecutor;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -88,6 +89,34 @@ class ProcessesPerspectiveLateViewsIT extends UserInterfaceIntegrationTest {
         selectRow("bpm-historic-process-instances.html", "late-finished-bk");
         reloadView("bpm-process-context.html");
         awaitText("bpm-process-context.html", "orderNumber");
+
+        // the finished instance is now THE selection: the task of the running one is gone from User Tasks,
+        // also for a view that loads afterwards
+        awaitNoText("bpm-tasks.html", "Approve");
+        reloadView("bpm-tasks.html");
+        awaitNoText("bpm-tasks.html", "Approve");
+
+        // and back: a running instance after a finished one shows its task again
+        selectDefinition("Waiting");
+        selectRow("bpm-process-instances.html", "late-waiting-bk");
+        awaitText("bpm-tasks.html", "Approve");
+        awaitText("bpm-process-context.html", "orderNumber");
+
+        // another view's load must not reset User Tasks: the answer to that load's request is for a view
+        // with no selection yet, not a new selection for everyone (no refetch, the picked task stays)
+        awaitGroupTaskClicked();
+        awaitClaimEnabled();
+        long requests = groupTaskRequests();
+        reloadView("bpm-process-context.html");
+        awaitText("bpm-process-context.html", "orderNumber");
+        Selenide.sleep(2000); // a wrongly broadcast selection would refetch User Tasks by now
+        Assertions.assertEquals(requests, groupTaskRequests(), "User Tasks was reloaded by another view's load");
+        awaitClaimEnabled();
+
+        // clicking the selected row again clears every dependent view
+        selectRow("bpm-process-instances.html", "late-waiting-bk");
+        awaitNoText("bpm-tasks.html", "Approve");
+        awaitNoText("bpm-process-context.html", "orderNumber");
     }
 
     private void selectDefinition(String name) {
@@ -106,6 +135,25 @@ class ProcessesPerspectiveLateViewsIT extends UserInterfaceIntegrationTest {
                        + "')>=0;})[0]; if(!tr) return false; tr.click(); return true;")));
     }
 
+    private void awaitGroupTaskClicked() {
+        await().pollInSameThread()
+               .atMost(TIMEOUT)
+               .until(() -> Boolean.TRUE.equals(Selenide.executeJavaScript(viewScript("bpm-tasks.html")
+                       + "var tr=d.querySelector('tr[ng-click^=\"selectionClaimChanged\"]'); if(!tr) return false; tr.click(); return true;")));
+    }
+
+    private void awaitClaimEnabled() {
+        await().pollInSameThread()
+               .atMost(TIMEOUT)
+               .until(() -> Boolean.TRUE.equals(Selenide.executeJavaScript(viewScript("bpm-tasks.html")
+                       + "var b=d.querySelector('button[aria-label=\"Claim\"]'); return !!b && !b.disabled && b.getAttribute('aria-disabled')!=='true';")));
+    }
+
+    private long groupTaskRequests() {
+        return ((Number) Selenide.executeJavaScript(viewScript("bpm-tasks.html")
+                + "return f.contentWindow.performance.getEntriesByType('resource').filter(function(r){return r.name.indexOf('type=groups')>=0;}).length;")).longValue();
+    }
+
     private void reloadView(String view) {
         Selenide.executeJavaScript(viewScript(view) + "f.contentWindow.location.reload();");
     }
@@ -115,6 +163,13 @@ class ProcessesPerspectiveLateViewsIT extends UserInterfaceIntegrationTest {
                .atMost(TIMEOUT)
                .until(() -> Boolean.TRUE.equals(
                        Selenide.executeJavaScript(viewScript(view) + "return !!d && d.body.innerText.indexOf('" + text + "')>=0;")));
+    }
+
+    private void awaitNoText(String view, String text) {
+        await().pollInSameThread()
+               .atMost(TIMEOUT)
+               .until(() -> Boolean.TRUE.equals(
+                       Selenide.executeJavaScript(viewScript(view) + "return !!d && d.body.innerText.indexOf('" + text + "')<0;")));
     }
 
     /**

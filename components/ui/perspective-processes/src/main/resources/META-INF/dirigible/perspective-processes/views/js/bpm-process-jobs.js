@@ -20,6 +20,7 @@ ideBpmProcessJobsView.controller('IDEBpmProcessJobsViewController', ($scope, $ht
     };
 
     $scope.fetchData = (processInstanceId) => {
+        if (!processInstanceId) return;
         $http.get('/services/bpm/bpm-processes/instance/' + processInstanceId + '/jobs', { params: { 'limit': 100 } })
             .then((response) => {
                 $scope.jobsList = response.data;
@@ -42,31 +43,38 @@ ideBpmProcessJobsView.controller('IDEBpmProcessJobsViewController', ($scope, $ht
         });
     };
 
-    Dialogs.addMessageListener({
-        topic: 'bpm.instance.selected',
-        handler: (data) => {
-            if (data.deselect) {
-                $scope.$evalAsync(() => {
-                    $scope.jobsList.length = 0;
-                    $scope.currentProcessInstanceId = null;
-                });
-            } else {
-                $scope.fetchData(data.instance);
-            }
+    const onSelected = (data) => {
+        selectionKnown = true;
+        if (data.deselect) {
+            $scope.$evalAsync(() => {
+                $scope.jobsList.length = 0;
+                $scope.currentProcessInstanceId = null;
+            });
+        } else {
+            $scope.currentProcessInstanceId = data.instance;
+            $scope.fetchData(data.instance);
         }
-    });
+    };
+    // a finished instance has no jobs; the previous selection's must not stay on show
+    const onHistoricSelected = () => {
+        selectionKnown = true;
+        $scope.$evalAsync(() => {
+            $scope.jobsList.length = 0;
+            $scope.currentProcessInstanceId = null;
+        });
+    };
+    Dialogs.addMessageListener({ topic: 'bpm.instance.selected', handler: onSelected });
+    Dialogs.addMessageListener({ topic: 'bpm.historic.instance.selected', handler: onHistoricSelected });
 
+    // The answer to the request above, addressed to whoever asks: it only matters to a view that has
+    // not been told a selection yet, so a view already holding one (a task picked, a value being
+    // edited) ignores it and is never reset by another view's load.
+    let selectionKnown = false;
     Dialogs.addMessageListener({
-        topic: 'bpm.historic.instance.selected',
-        handler: (data) => {
-            if (data.deselect) {
-                $scope.$evalAsync(() => {
-                    $scope.jobsList.length = 0;
-                    $scope.currentProcessInstanceId = null;
-                });
-            } else {
-                $scope.fetchData(data.instance);
-            }
+        topic: 'bpm.instance.current-selection',
+        handler: (current) => {
+            if (selectionKnown) return;
+            (current.topic === 'bpm.historic.instance.selected' ? onHistoricSelected : onSelected)(current.data);
         }
     });
 

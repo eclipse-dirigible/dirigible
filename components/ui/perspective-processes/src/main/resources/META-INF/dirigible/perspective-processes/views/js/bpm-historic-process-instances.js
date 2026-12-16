@@ -106,7 +106,7 @@ historicProcessInstances.controller('BpmHistoricProcessInstancesView', ($scope, 
         topic: 'bpm.instance.get-selection',
         handler: () => {
             if ($scope.selectedId) {
-                Dialogs.postMessage({ topic: 'bpm.historic.instance.selected', data: { instance: $scope.selectedId, definition: selectedDefinitionId } });
+                Dialogs.postMessage({ topic: 'bpm.instance.current-selection', data: { topic: 'bpm.historic.instance.selected', data: { instance: $scope.selectedId, definition: selectedDefinitionId } } });
             }
         }
     });
