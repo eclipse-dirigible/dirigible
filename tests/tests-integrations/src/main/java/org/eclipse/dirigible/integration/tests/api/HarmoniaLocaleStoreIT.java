@@ -330,6 +330,69 @@ class HarmoniaLocaleStoreIT {
     }
 
     /**
+     * A namespace whose catalogs could not be read is asked for again by the next call that names it
+     * (#9461): it used to stay marked loaded, and the hosted application's labels read English until
+     * the page was reloaded.
+     */
+    @Test
+    void aNamespaceWhoseCatalogsFailedIsRequestedAgain() {
+        try (Context context = load("bg", "stores/locale.js", "services/i18n.js")) {
+            eval(context, "__releaseLanguages(['en', 'bg']);");
+            eval(context, "__failCatalogRequests = 1; AppI18nAddNamespaces(['shop']);");
+            assertEquals(2, catalogRequests(context));
+            assertEquals("Translated", eval(context, "T('shop:labels.translated', 'Translated')"));
+
+            eval(context, "AppI18nAddNamespaces(['shop']);");
+
+            assertEquals(3, catalogRequests(context), "the second call asks for the failed namespace again");
+            assertTrue(eval(context, "__catalogUrl").contains("namespaces=shop"), eval(context, "__catalogUrl"));
+            assertEquals("Преведено", eval(context, "T('shop:labels.translated', 'Translated')"));
+        }
+    }
+
+    /**
+     * A first load that failed is run again by the next {@code AppI18nAddNamespaces} (#9461): its
+     * failure used to read as the default language's "nothing to load", so one failed request at page
+     * load left the page and every catalog added later English for the session.
+     */
+    @Test
+    void aFailedFirstLoadIsRunAgainByTheNextCall() {
+        try (Context context = load("bg", "stores/locale.js", "services/i18n.js")) {
+            eval(context, "__failCatalogRequests = 1;");
+            eval(context, "__releaseLanguages(['en', 'bg']);");
+            assertEquals(1, catalogRequests(context));
+            assertEquals("false", eval(context, "Alpine.store('i18n').ready"));
+            assertEquals("Create", eval(context, "T('application-core:shell.nav.create', 'Create')"));
+
+            eval(context, "AppI18nAddNamespaces(['shop']);");
+
+            assertEquals(3, catalogRequests(context), "the first load again, then the added namespace");
+            assertEquals("true", eval(context, "Alpine.store('i18n').ready"));
+            assertEquals("Създаване", eval(context, "T('application-core:shell.nav.create', 'Create')"));
+            assertEquals("Преведено", eval(context, "T('shop:labels.translated', 'Translated')"));
+        }
+    }
+
+    /**
+     * The default language is unchanged by the retry (#9461): its first load is no failure, so an added
+     * namespace reads only its chrome overrides, in one request.
+     */
+    @Test
+    void anAddedNamespaceInTheDefaultLanguageReadsOnlyItsOverrides() {
+        try (Context context = load("en", "stores/locale.js", "services/i18n.js")) {
+            eval(context, "__releaseLanguages(['en', 'bg']);");
+            assertEquals(0, catalogRequests(context), "the shared shell asks nothing in the default language");
+
+            eval(context, "AppI18nAddNamespaces(['shop']);");
+
+            assertEquals(1, catalogRequests(context));
+            String url = eval(context, "__catalogUrl");
+            assertTrue(url.contains("&langs=en&") && url.contains("namespaces=shop") && !url.contains("application-core"), url);
+            assertEquals("false", eval(context, "Alpine.store('i18n').ready"));
+        }
+    }
+
+    /**
      * The chosen language is the default one, or the default is English: no second catalog is read
      * (#9373).
      */
@@ -480,12 +543,18 @@ class HarmoniaLocaleStoreIT {
                           },
                           exists: function (key, options) { return i18next.lookup(key, options) !== undefined; },
                           t: function (key, options) { return i18next.lookup(key, options); },
+                          addResourceBundle: function (language, ns, resources) {
+                            i18next.catalogs[language] = i18next.catalogs[language] || {};
+                            i18next.catalogs[language][ns] = Object.assign({}, i18next.catalogs[language][ns], resources);
+                          },
                           services: { formatter: { add: function () {} } }
                         };
                         var __catalogRequests = 0;
                         var __catalogUrl = null;
                         var __catalogUrls = [];
                         var __failCatalogLanguage = null;
+                        // The next this many catalog requests fail, whatever they ask for (a restart, a dropped connection).
+                        var __failCatalogRequests = 0;
                         var __requests = [];
                         var __releaseLanguages;
                         var __failLanguages;
@@ -495,6 +564,10 @@ class HarmoniaLocaleStoreIT {
                             __catalogRequests++;
                             __catalogUrl = url;
                             __catalogUrls.push(url);
+                            if (__failCatalogRequests > 0) {
+                              __failCatalogRequests--;
+                              return Promise.resolve({ ok: false, status: 503, json: function () { return Promise.resolve(null); } });
+                            }
                             if (__failCatalogLanguage && url.indexOf('&langs=' + __failCatalogLanguage + '&') >= 0) {
                               return Promise.resolve({ ok: false, status: 500, json: function () { return Promise.resolve(null); } });
                             }
@@ -522,6 +595,14 @@ class HarmoniaLocaleStoreIT {
                               });
                               catalogs.translations = only;
                             }
+                            // Only the namespaces asked for, as the service answers.
+                            var namespaces = [];
+                            url.replace(/[?&]namespaces=([^&]+)/g, function (match, ns) { namespaces.push(decodeURIComponent(ns)); });
+                            Object.keys(catalogs.translations).forEach(function (id) {
+                              var requested = {};
+                              namespaces.forEach(function (ns) { if (catalogs.translations[id][ns]) requested[ns] = catalogs.translations[id][ns]; });
+                              catalogs.translations[id] = requested;
+                            });
                             return Promise.resolve({ ok: true, json: function () { return Promise.resolve(catalogs); } });
                           }
                           if (url.indexOf('/services/platform/languages') >= 0) {
