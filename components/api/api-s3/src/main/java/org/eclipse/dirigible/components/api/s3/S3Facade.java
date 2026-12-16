@@ -42,19 +42,6 @@ public class S3Facade {
      * The Constant logger.
      */
     private static final Logger logger = LoggerFactory.getLogger(S3Facade.class);
-    /** The Constant AWS_ACCESS_KEY_ID. */
-    private static final String AWS_ACCESS_KEY_ID = Configuration.get("AWS_ACCESS_KEY_ID");
-    /** The Constant AWS_SECRET_ACCESS_KEY. */
-    private static final String AWS_SECRET_ACCESS_KEY = Configuration.get("AWS_SECRET_ACCESS_KEY");
-    /** The region, the catalogued AWS_DEFAULT_REGION (the SDK itself reads only AWS_REGION). */
-    private static final String AWS_DEFAULT_REGION = Configuration.get("AWS_DEFAULT_REGION");
-    /** The endpoint of an S3-compatible store; unset for AWS itself. */
-    private static final String DIRIGIBLE_S3_ENDPOINT = Configuration.get("DIRIGIBLE_S3_ENDPOINT");
-    /** Whether buckets are addressed in the path, as most S3-compatible stores need. */
-    private static final boolean DIRIGIBLE_S3_PATH_STYLE_ACCESS = Configuration.get("DIRIGIBLE_S3_PATH_STYLE_ACCESS", "false")
-                                                                               .equalsIgnoreCase("true");
-    /** The Constant DIRIGIBLE_S3_PROVIDER. */
-    private static final String DIRIGIBLE_S3_PROVIDER = Configuration.get("DIRIGIBLE_S3_PROVIDER", "aws");
     /** The Constant LOCALSTACK_URI. */
     private static final String DEFAULT_LOCALSTACK_URI = "https://s3.localhost.localstack.cloud:4566";
 
@@ -211,21 +198,26 @@ public class S3Facade {
     private void initClient() {
         String bucket = getBucketName();
 
-        if (DIRIGIBLE_S3_PROVIDER.equals("aws")) {
-            if (AWS_ACCESS_KEY_ID == null || AWS_SECRET_ACCESS_KEY == null) {
+        String provider = Configuration.get("DIRIGIBLE_S3_PROVIDER", "aws");
+        String accessKeyId = Configuration.get("AWS_ACCESS_KEY_ID");
+        String secretAccessKey = Configuration.get("AWS_SECRET_ACCESS_KEY");
+        String region = Configuration.get("AWS_DEFAULT_REGION");
+        String endpoint = Configuration.get("DIRIGIBLE_S3_ENDPOINT");
+        boolean pathStyleAccess = Boolean.parseBoolean(Configuration.get("DIRIGIBLE_S3_PATH_STYLE_ACCESS", "false"));
+
+        if (provider.equals("aws")) {
+            if (accessKeyId == null || secretAccessKey == null) {
                 logger.warn("AWS_ACCESS_KEY_ID or AWS_SECRET_ACCESS_KEY not set, so assuming runing on AWS");
             }
-            s3 = buildClient(DIRIGIBLE_S3_ENDPOINT, AWS_DEFAULT_REGION, DIRIGIBLE_S3_PATH_STYLE_ACCESS, AWS_ACCESS_KEY_ID,
-                    AWS_SECRET_ACCESS_KEY);
-            if (DIRIGIBLE_S3_ENDPOINT != null) {
+            s3 = buildClient(endpoint, region, pathStyleAccess, accessKeyId, secretAccessKey);
+            if (endpoint != null) {
                 createBucket(bucket);
             }
-        } else if (DIRIGIBLE_S3_PROVIDER.equals("localstack")) {
-            String endpoint = DIRIGIBLE_S3_ENDPOINT != null ? DIRIGIBLE_S3_ENDPOINT : DEFAULT_LOCALSTACK_URI;
-            s3 = buildClient(endpoint, AWS_DEFAULT_REGION, DIRIGIBLE_S3_PATH_STYLE_ACCESS, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY);
+        } else if (provider.equals("localstack")) {
+            s3 = buildClient(endpoint != null ? endpoint : DEFAULT_LOCALSTACK_URI, region, pathStyleAccess, accessKeyId, secretAccessKey);
             createBucket(bucket);
         } else {
-            logger.warn("Unknown S3 provider via DIRIGIBLE_S3_PROVIDER: " + DIRIGIBLE_S3_PROVIDER);
+            logger.warn("Unknown S3 provider via DIRIGIBLE_S3_PROVIDER: " + provider);
         }
     }
 
