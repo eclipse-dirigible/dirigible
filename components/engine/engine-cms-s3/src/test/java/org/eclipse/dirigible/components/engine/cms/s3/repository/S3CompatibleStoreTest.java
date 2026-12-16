@@ -15,6 +15,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
@@ -27,7 +30,13 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.S3Object;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.utility.DockerImageName;
@@ -46,11 +55,14 @@ class S3CompatibleStoreTest {
     /**
      * The official minio/minio image is no longer published to a registry that allows anonymous pulls.
      */
-    private static final GenericContainer<?> MINIO =
-            new GenericContainer<>(DockerImageName.parse("chainguard/minio:latest")).withCommand("server", "/data")
-                                                                                    .withExposedPorts(9000)
-                                                                                    .waitingFor(Wait.forHttp("/minio/health/ready")
-                                                                                                    .forPort(9000));
+    private static final GenericContainer<?> MINIO = new GenericContainer<>(DockerImageName.parse(
+            "chainguard/minio:latest@sha256:f6ecf956e424c4c2e1fc441a1066a49bf6fc941712572799185bc9670a595990")).withCommand("server",
+                    "/data")
+                                                                                                               .withExposedPorts(9000)
+                                                                                                               .waitingFor(Wait.forHttp(
+                                                                                                                       "/minio/health/ready")
+                                                                                                                               .forPort(
+                                                                                                                                       9000));
 
     private static AnnotationConfigApplicationContext context;
 
@@ -101,6 +113,29 @@ class S3CompatibleStoreTest {
 
         S3Facade.delete("note.txt");
         assertThat(S3Facade.exists("note.txt")).isFalse();
+    }
+
+    @Test
+    void directoryUploadArrivesInTheConfiguredStore(@TempDir Path directory) throws IOException {
+        Files.writeString(directory.resolve("one.txt"), "1");
+        Files.createDirectories(directory.resolve("sub"));
+        Files.writeString(directory.resolve("sub")
+                                   .resolve("two.txt"),
+                "2");
+
+        S3Facade.uploadDirectory(directory.toString());
+
+        try (S3Client store = S3Client.builder()
+                                      .endpointOverride(URI.create(Configuration.get("DIRIGIBLE_S3_ENDPOINT")))
+                                      .forcePathStyle(true)
+                                      .region(Region.EU_CENTRAL_1)
+                                      .credentialsProvider(
+                                              StaticCredentialsProvider.create(AwsBasicCredentials.create("minioadmin", "minioadmin")))
+                                      .build()) {
+            assertThat(store.listObjectsV2(request -> request.bucket(BUCKET))
+                            .contents()).extracting(S3Object::key)
+                                        .contains("one.txt", "sub/two.txt");
+        }
     }
 
     @Test
