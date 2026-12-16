@@ -221,7 +221,7 @@ public class DocumentsService {
     }
 
     /**
-     * Deletes documents and folders.
+     * Deletes documents and folders, and - once each is deleted - the access rules on it and under it.
      *
      * @param paths the absolute paths to delete
      * @param forceDelete whether a non-empty folder is deleted with its content
@@ -245,6 +245,7 @@ public class DocumentsService {
             } else {
                 object.delete();
             }
+            accessService.removeSubtree(canonical);
         }
     }
 

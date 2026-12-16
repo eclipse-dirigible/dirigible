@@ -207,10 +207,6 @@
       "path": "/webjars/monaco-editor/min/vs/loader.js"
     },
     {
-      "type": "SCRIPT",
-      "path": "/webjars/monaco-editor/min/vs/editor/editor.main.js"
-    },
-    {
       "type": "CSS",
       "path": "/services/web/editor-monaco/css/embeddable.css"
     },

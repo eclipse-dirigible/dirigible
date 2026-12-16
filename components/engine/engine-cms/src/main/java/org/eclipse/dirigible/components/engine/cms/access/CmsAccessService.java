@@ -181,6 +181,34 @@ public class CmsAccessService {
                 LogSanitizer.sanitize(target), LogSanitizer.sanitize(user));
     }
 
+    /**
+     * Drops the grants on a path that no longer exists and on everything under it, so a folder or
+     * document created later under the same name is not restricted by rules written for what was
+     * deleted. Called once the content is gone: should removing the grants fail, the delete stands and
+     * the failure is logged - rules kept for absent content restrict nothing until something of that
+     * name is created again.
+     *
+     * @param path the deleted path
+     */
+    public void removeSubtree(String path) {
+        String normalized = CmsAccessResolution.normalize(path);
+        List<CmsAccessGrant> doomed = grants().stream()
+                                              .filter(grant -> isAtOrUnder(CmsAccessResolution.normalize(grant.path()), normalized))
+                                              .toList();
+        if (doomed.isEmpty()) {
+            return;
+        }
+        try {
+            store.removeAll(doomed);
+            LOGGER.info("Removed {} access grant(s) of the deleted [{}]", doomed.size(), LogSanitizer.sanitize(normalized));
+        } catch (SQLException e) {
+            LOGGER.error("Deleted [{}], but its {} access grant(s) could not be removed", LogSanitizer.sanitize(normalized), doomed.size(),
+                    e);
+        } finally {
+            invalidate();
+        }
+    }
+
     private void takeBack(List<CmsAccessGrant> added, Exception cause) {
         try {
             store.removeAll(added);

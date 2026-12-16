@@ -292,7 +292,7 @@ points; `9pt`/`9px` accepted, anything but a positive number is a layout error);
 fields render as **Label:** value; `text` styles map `title`/`subtitle`/
 `caption`/`link` to font presets. v1 limits (deliberate, documented in the class): header/footer render
 once in-flow, `repeatHeader`/`pageBreak` are ignored, 1 px = 1 pt, and a table with no data rows
-is skipped (FOP rejects an empty table body).
+or no columns is skipped (FOP rejects an empty table body, and a row without cells).
 
 ## Images (`renderer.ImageResolver`)
 

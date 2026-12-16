@@ -29,7 +29,7 @@ import org.eclipse.dirigible.components.intent.model.RelationIntent;
  * a second, parallel declaration could only drift from the list its own application renders. Up to
  * three properties are picked by the role they play -
  * <ol>
- * <li>what the record is CALLED - {@link IntentEntities#labelFieldOf(EntityIntent)} (an authored
+ * <li>what the record is CALLED - {@link IntentEntities#namedLabelOf(EntityIntent)} (an authored
  * {@code name} field, the stored {@code label:} expression, or the document's number),</li>
  * <li>who it is ABOUT - its first {@code major} to-one relation that is not the status badge,</li>
  * <li>how MUCH it is - the {@code aggregate: true} field a document totals in its footer</li>
@@ -97,7 +97,7 @@ public final class TaskSubjectSupport {
      * it holds a UUID placeholder, which the reader shows as the draft marker (issue #7722).
      */
     private static String labelField(EntityIntent entity) {
-        String label = IntentEntities.labelFieldOf(entity);
+        String label = IntentEntities.namedLabelOf(entity);
         if (label.isBlank()) {
             return "";
         }
