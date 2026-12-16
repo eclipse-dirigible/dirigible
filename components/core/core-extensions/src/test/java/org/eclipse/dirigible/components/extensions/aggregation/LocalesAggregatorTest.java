@@ -211,6 +211,57 @@ class LocalesAggregatorTest {
         assertEquals(Map.of("bg-BG", Map.of("common", Map.of(), "orders", Map.of("title", "локал"))), result.get("translations"));
     }
 
+    /**
+     * #9462: a fallback language's catalogs narrowed to what the reader's language lacks - a complete
+     * namespace answers empty, a partial one only its missing keys, nested or dotted, and a key the
+     * reader's language carries in another plural form is not answered.
+     */
+    @Test
+    void answers_only_the_keys_the_missing_in_language_lacks() {
+        Configuration.set(LANGUAGES, "bg,en,ro");
+        stub(reader, POINT, json(EN_US));
+        localeFolders("orders", List.of("bg-BG", "ro-RO"));
+        localeFolders("untranslated", List.of("bg-BG", "ro-RO"));
+        localeFolders("resources-locale", null);
+        catalogs("orders", "bg-BG", List.of("a.json"));
+        catalogs("orders", "ro-RO", List.of("a.json"));
+        catalogs("untranslated", "bg-BG", List.of("u.json"));
+        catalogs("untranslated", "ro-RO", List.of("u.json"));
+        catalog("/orders/i18n/bg-BG/a.json",
+                "{\"title\": \"Поръчки\", \"rows_one\": \"{{count}} ред\", \"rows_other\": \"{{count}} реда\", \"nav\": {\"back\": \"Назад\", \"next\": \"Напред\"}}");
+        catalog("/orders/i18n/ro-RO/a.json", "{\"title\": \"Comenzi\", \"rows_few\": \"{{count}} rânduri\", \"nav.back\": \"Înapoi\"}");
+        catalog("/untranslated/i18n/bg-BG/u.json", "{\"title\": \"Без превод\"}");
+        catalog("/untranslated/i18n/ro-RO/u.json", "{\"title\": \"Netradus\"}");
+
+        Map<String, Object> result =
+                new LocalesAggregator(reader, repository).aggregate(List.of(POINT), List.of("bg"), List.of("orders", "untranslated"), "ro");
+
+        assertEquals(
+                Map.of("bg-BG", Map.of("common", Map.of(), "orders", Map.of("nav", Map.of("next", "Напред")), "untranslated", Map.of())),
+                result.get("translations"));
+    }
+
+    /** #9462: without missingIn every key is answered, as before. */
+    @Test
+    void answers_every_key_without_missing_in() {
+        stub(reader, POINT, json(EN_US));
+
+        Map<String, Object> result = new LocalesAggregator(reader, repository).aggregate(List.of(POINT), List.of("en-US"), null, null);
+
+        assertEquals(Map.of("en-US", Map.of("common", Map.of("save", "Save"), "orders", Map.of("title", "Orders", "shared", "from b"))),
+                result.get("translations"));
+    }
+
+    /** #9462: a missingIn language no locale stands for is refused as a requested one is. */
+    @Test
+    void refuses_a_missing_in_language_no_locale_stands_for() {
+        stub(reader, POINT, json(EN_US));
+        LocalesAggregator aggregator = new LocalesAggregator(reader, repository);
+        List<String> languages = List.of("en-US");
+
+        assertThrows(UnknownLocaleException.class, () -> aggregator.aggregate(List.of(POINT), languages, null, "xx"));
+    }
+
     @SuppressWarnings("unchecked")
     private static List<Map<String, Object>> locales(Map<String, Object> result) {
         return (List<Map<String, Object>>) result.get("locales");

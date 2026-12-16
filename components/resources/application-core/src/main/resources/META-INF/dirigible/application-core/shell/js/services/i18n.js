@@ -162,10 +162,12 @@
   // `languages` narrows the answer to those locales' catalogs. T() resolves a key in the active language
   // and the installation's default one only, so once those are known every other locale's catalogs
   // are dead weight - for the shell's dozens of hosted namespaces, most of a megabyte per load (#8346).
-  const fetchCatalogs = async (requested, languages) => {
+  // `missingIn` narrows it further to the keys that language's catalogs lack (#9462).
+  const fetchCatalogs = async (requested, languages, missingIn) => {
     const params = 'extensionPoints=platform-locales&extensionPoints=application-locales'
         + languages.map(language => '&langs=' + encodeURIComponent(language)).join('')
-        + requested.map(ns => '&namespaces=' + encodeURIComponent(ns)).join('');
+        + requested.map(ns => '&namespaces=' + encodeURIComponent(ns)).join('')
+        + (missingIn ? '&missingIn=' + encodeURIComponent(missingIn) : '');
     const response = await fetch(LOCALES_SERVICE + '?' + params, {
       credentials: 'same-origin',
       headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
@@ -177,10 +179,11 @@
   // The installation's default language's catalogs, requested apart from the active language's
   // (#9373): a fault in them - a broken catalog, an error of the service - costs only the fallback,
   // never the active language's own text. Null when there is no such language or it cannot be read.
-  const fetchFallbackCatalogs = async (requested, language) => {
+  // T() reads it only for a key the active language lacks, so only those keys are asked for (#9462).
+  const fetchFallbackCatalogs = async (requested, language, active) => {
     if (!language) return null;
     try {
-      return await fetchCatalogs(requested, [language]);
+      return await fetchCatalogs(requested, [language], active);
     } catch (e) {
       console.error('i18n: catalogs of the default language unavailable, untranslated keys read the built-in labels', e);
       return null;
@@ -258,7 +261,7 @@
       // its own (#9373, #9377).
       const [data, fallbackData] = await Promise.all([
         fetchCatalogs(namespaces, [code]),
-        fetchFallbackCatalogs(namespaces, installationLanguageFor(code)),
+        fetchFallbackCatalogs(namespaces, installationLanguageFor(code), code),
         loadScript(I18NEXT_WEBJAR),
       ]);
       const language = Object.keys(data.translations || {})[0] || DEFAULT_LOCALE;
@@ -341,7 +344,7 @@
       }
       const [data, fallbackData] = await Promise.all([
         fetchCatalogs(missing, [i18next.language]),
-        fetchFallbackCatalogs(missing, fallbackLanguage),
+        fetchFallbackCatalogs(missing, fallbackLanguage, i18next.language),
       ]);
       [fallbackData, data].filter(Boolean).forEach((loaded) => {
         const translations = loaded.translations || {};

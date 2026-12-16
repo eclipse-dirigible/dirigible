@@ -302,12 +302,36 @@ class HarmoniaLocaleStoreIT {
                     "the chosen language's catalogs come in a request of their own: " + urls);
             assertTrue(eval(context, "__catalogUrls[1]").contains("&langs=bg&") && !eval(context, "__catalogUrls[1]").contains("langs=ro"),
                     "the default language's catalogs come in a request of their own: " + urls);
+            assertTrue(
+                    eval(context, "__catalogUrls[1]").endsWith("&missingIn=ro") && !eval(context, "__catalogUrls[0]").contains("missingIn"),
+                    "only the default language's request asks for what the chosen one lacks (#9462): " + urls);
+            assertEquals("undefined", eval(context, "typeof i18next.catalogs['bg-BG'].shop['labels.translated']"),
+                    "a key the chosen language carries is not loaded in the default one");
             assertEquals("ro-RO", eval(context, "i18next.language"));
             assertEquals("Tradus", eval(context, "T('shop:labels.translated', 'Translated')"));
             assertEquals("Само на български", eval(context, "T('shop:labels.onlyBulgarian', 'Only Bulgarian')"));
             assertEquals("Запазване", eval(context, "T('shop:shop-model.defaults.save', 'Save')"),
                     "a chrome key resolves in the default language's shared catalog too");
             assertEquals("Missing", eval(context, "T('shop:labels.missing', 'Missing')"));
+        }
+    }
+
+    /**
+     * The namespaces a shell adds later ask the default language only for what the chosen one lacks too
+     * (#9462), and read each key in the language that has it.
+     */
+    @Test
+    void anAddedNamespaceAsksTheDefaultLanguageOnlyForWhatTheChosenOneLacks() {
+        try (Context context = load("ro", "stores/locale.js", "services/i18n.js")) {
+            eval(context, "__releaseLanguages(['bg', 'en', 'ro']);");
+            eval(context, "AppI18nAddNamespaces(['shop']);");
+
+            assertEquals(4, catalogRequests(context));
+            String fallback = eval(context, "__catalogUrls[3]");
+            assertTrue(fallback.contains("&langs=bg-BG&") && fallback.contains("namespaces=shop") && fallback.endsWith("&missingIn=ro-RO"),
+                    fallback);
+            assertEquals("Tradus", eval(context, "T('shop:labels.translated', 'Translated')"));
+            assertEquals("Само на български", eval(context, "T('shop:labels.onlyBulgarian', 'Only Bulgarian')"));
         }
     }
 
@@ -480,6 +504,10 @@ class HarmoniaLocaleStoreIT {
                           },
                           exists: function (key, options) { return i18next.lookup(key, options) !== undefined; },
                           t: function (key, options) { return i18next.lookup(key, options); },
+                          addResourceBundle: function (language, ns, resources) {
+                            i18next.catalogs[language] = i18next.catalogs[language] || {};
+                            i18next.catalogs[language][ns] = Object.assign({}, i18next.catalogs[language][ns], resources);
+                          },
                           services: { formatter: { add: function () {} } }
                         };
                         var __catalogRequests = 0;
@@ -508,11 +536,12 @@ class HarmoniaLocaleStoreIT {
                                 defaults: { addChild: 'Add sub-account' }, t: { ACCOUNTS_ACCOUNT: 'Raw account' } } } } } };
                             var asked = [];
                             url.replace(/[?&]langs=([^&]+)/g, function (match, code) { asked.push(decodeURIComponent(code)); });
+                            var every = catalogs.translations;
+                            var primary = function (code) { return code.split(/[-_]/)[0].toLowerCase(); };
                             if (asked.length) {
                               // As the real service answers: each requested language's locale, picked by the
                               // platform's one rule (exact, else the primary subtag both ways), keyed by the
                               // locale it chose, in the order asked.
-                              var primary = function (code) { return code.split(/[-_]/)[0].toLowerCase(); };
                               var ids = Object.keys(catalogs.translations).sort();
                               var only = {};
                               asked.forEach(function (code) {
@@ -521,6 +550,23 @@ class HarmoniaLocaleStoreIT {
                                 if (id) only[id] = catalogs.translations[id];
                               });
                               catalogs.translations = only;
+                            }
+                            // missingIn: only the keys that language's catalog of the namespace lacks (#9462).
+                            var missingIn = /[?&]missingIn=([^&]+)/.exec(url);
+                            if (missingIn) {
+                              var reference = every[Object.keys(every).filter(function (id) {
+                                return primary(id) === primary(decodeURIComponent(missingIn[1]));
+                              })[0]] || {};
+                              Object.keys(catalogs.translations).forEach(function (id) {
+                                var narrowed = {};
+                                Object.keys(catalogs.translations[id]).forEach(function (ns) {
+                                  narrowed[ns] = {};
+                                  Object.keys(catalogs.translations[id][ns]).forEach(function (key) {
+                                    if (!(reference[ns] && key in reference[ns])) narrowed[ns][key] = catalogs.translations[id][ns][key];
+                                  });
+                                });
+                                catalogs.translations[id] = narrowed;
+                              });
                             }
                             return Promise.resolve({ ok: true, json: function () { return Promise.resolve(catalogs); } });
                           }

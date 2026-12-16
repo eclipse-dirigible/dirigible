@@ -10,13 +10,16 @@
 package org.eclipse.dirigible.components.extensions.aggregation;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.eclipse.dirigible.commons.config.AppLanguage;
@@ -62,6 +65,9 @@ class LocalesAggregator {
 
     private static final String COMMON = "common";
 
+    /** An i18next plural form's suffix. */
+    private static final Pattern PLURAL_FORM = Pattern.compile("_(?:zero|one|two|few|many|other)$");
+
     private static final JsonMapper JSON = JsonMapper.builder()
                                                      .build();
 
@@ -95,6 +101,24 @@ class LocalesAggregator {
      * @throws IllegalStateException when a common catalog a locale declares does not exist
      */
     Map<String, Object> aggregate(List<String> extensionPoints, List<String> languages, List<String> namespaces) {
+        return aggregate(extensionPoints, languages, namespaces, null);
+    }
+
+    /**
+     * Aggregates as {@link #aggregate(List, List, List)}, each catalog narrowed to the keys another
+     * language lacks (#9462): a reader's fallback language is read only for a key the reader's own
+     * catalog does not carry, so the rest of it is never needed.
+     *
+     * @param extensionPoints the extension points
+     * @param languages the locales to translate, as for {@link #aggregate(List, List, List)}
+     * @param namespaces the namespaces to include besides {@code common}, or {@code null} for every one
+     * @param missingIn the language whose catalogs decide which keys are answered - only those its
+     *        catalog of the same namespace does not carry in any plural form - or {@code null} for all
+     * @return the locales and the translations, keyed by locale id and then by namespace
+     * @throws UnknownLocaleException when a requested language, or {@code missingIn}, resolves to no
+     *         locale
+     */
+    Map<String, Object> aggregate(List<String> extensionPoints, List<String> languages, List<String> namespaces, String missingIn) {
         ICollection registry = repository.getCollection(IRepositoryStructure.PATH_REGISTRY_PUBLIC);
         List<Map<String, Object>> registered = reader.read(extensionPoints, EXPORTS)
                                                      .stream()
@@ -114,10 +138,74 @@ class LocalesAggregator {
                 translations.put(String.valueOf(locale.get(ID)), translations(locale, namespaces, registry));
             }
         }
+        if (missingIn != null) {
+            Map<String, Object> reference = resolve(locales, missingIn).orElseThrow(() -> new UnknownLocaleException(missingIn));
+            Map<String, Object> carried = translations(reference, namespaces, registry);
+            translations.replaceAll((id, catalogs) -> missingFrom(asMap(catalogs), carried));
+        }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("locales", locales);
         result.put("translations", translations);
         return result;
+    }
+
+    /**
+     * One locale's catalogs, by namespace, narrowed to the keys the same namespace of the carried
+     * catalogs lacks; a namespace keeps its entry, empty when nothing is missing.
+     */
+    private static Map<String, Object> missingFrom(Map<String, Object> catalogs, Map<String, Object> carried) {
+        Map<String, Object> missing = new LinkedHashMap<>();
+        catalogs.forEach((namespace, catalog) -> {
+            Set<String> keys = new HashSet<>();
+            Object reference = carried.get(namespace);
+            if (reference instanceof Map<?, ?>) {
+                collectKeys(asMap(reference), "", keys);
+            }
+            missing.put(namespace, onlyMissing(asMap(catalog), "", keys));
+        });
+        return missing;
+    }
+
+    /**
+     * The keys of a catalog as i18next reads them - the path of each leaf, nested or dotted alike -
+     * each without its plural suffix, so a key carried in any plural form counts as carried.
+     */
+    private static void collectKeys(Map<String, Object> catalog, String prefix, Set<String> keys) {
+        catalog.forEach((name, value) -> {
+            if (value instanceof Map<?, ?>) {
+                collectKeys(asMap(value), prefix + name + ".", keys);
+            } else {
+                keys.add(withoutPluralForm(prefix + name));
+            }
+        });
+    }
+
+    /**
+     * The leaves of a catalog whose key is not carried, in its own shape; emptied objects are dropped.
+     */
+    private static Map<String, Object> onlyMissing(Map<String, Object> catalog, String prefix, Set<String> carried) {
+        Map<String, Object> missing = new LinkedHashMap<>();
+        catalog.forEach((name, value) -> {
+            if (value instanceof Map<?, ?>) {
+                Map<String, Object> nested = onlyMissing(asMap(value), prefix + name + ".", carried);
+                if (!nested.isEmpty()) {
+                    missing.put(name, nested);
+                }
+            } else if (!carried.contains(withoutPluralForm(prefix + name))) {
+                missing.put(name, value);
+            }
+        });
+        return missing;
+    }
+
+    private static String withoutPluralForm(String key) {
+        return PLURAL_FORM.matcher(key)
+                          .replaceFirst("");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asMap(Object catalog) {
+        return (Map<String, Object>) catalog;
     }
 
     /** A locale for every offered language that no registered locale stands for. */
