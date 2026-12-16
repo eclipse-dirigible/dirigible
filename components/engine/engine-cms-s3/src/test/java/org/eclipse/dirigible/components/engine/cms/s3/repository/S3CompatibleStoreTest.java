@@ -38,6 +38,9 @@ import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.S3Object;
 import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.Network;
+import org.testcontainers.containers.startupcheck.OneShotStartupCheckStrategy;
+import org.testcontainers.utility.MountableFile;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.utility.DockerImageName;
 
@@ -52,17 +55,26 @@ class S3CompatibleStoreTest {
     private static final String[] KEYS = {"DIRIGIBLE_S3_PROVIDER", "DIRIGIBLE_S3_ENDPOINT", "DIRIGIBLE_S3_PATH_STYLE_ACCESS",
             "DIRIGIBLE_S3_BUCKET", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_DEFAULT_REGION"};
 
+    private static final Network NETWORK = Network.newNetwork();
+
     /**
      * The official minio/minio image is no longer published to a registry that allows anonymous pulls.
      */
     private static final GenericContainer<?> MINIO = new GenericContainer<>(DockerImageName.parse(
             "chainguard/minio:latest@sha256:f6ecf956e424c4c2e1fc441a1066a49bf6fc941712572799185bc9670a595990")).withCommand("server",
                     "/data")
+                                                                                                               .withNetwork(NETWORK)
+                                                                                                               .withNetworkAliases("minio")
                                                                                                                .withExposedPorts(9000)
                                                                                                                .waitingFor(Wait.forHttp(
                                                                                                                        "/minio/health/ready")
                                                                                                                                .forPort(
                                                                                                                                        9000));
+
+    private static final String MC_IMAGE =
+            "cgr.dev/chainguard/minio-client:latest@sha256:22eb4134f7aeea47620be87eb369e39734a19aa4bd7914d58391e70c7b483dd0";
+
+    private static final String RESTRICTED_BUCKET = "existing-bucket";
 
     private static AnnotationConfigApplicationContext context;
 
@@ -100,6 +112,7 @@ class S3CompatibleStoreTest {
             Configuration.remove(key);
         }
         MINIO.stop();
+        NETWORK.close();
     }
 
     @Test
@@ -134,7 +147,73 @@ class S3CompatibleStoreTest {
                                       .build()) {
             assertThat(store.listObjectsV2(request -> request.bucket(BUCKET))
                             .contents()).extracting(S3Object::key)
-                                        .contains("one.txt", "sub/two.txt");
+                                        .contains("tenant/one.txt", "tenant/sub/two.txt");
+        }
+    }
+
+    @Test
+    void keysWithoutCreateBucketWorkOnAnExistingBucket() throws Exception {
+        String policy =
+                """
+                        {"Version":"2012-10-17","Statement":[
+                         {"Effect":"Allow","Action":["s3:ListBucket","s3:GetBucketLocation"],"Resource":["arn:aws:s3:::existing-bucket"]},
+                         {"Effect":"Allow","Action":["s3:GetObject","s3:PutObject","s3:DeleteObject"],"Resource":["arn:aws:s3:::existing-bucket/*"]}]}
+                        """;
+        Path policyFile = Files.createTempFile("policy", ".json");
+        Files.writeString(policyFile, policy);
+        try (S3Client root = S3Client.builder()
+                                     .endpointOverride(URI.create(Configuration.get("DIRIGIBLE_S3_ENDPOINT")))
+                                     .forcePathStyle(true)
+                                     .region(Region.EU_CENTRAL_1)
+                                     .credentialsProvider(
+                                             StaticCredentialsProvider.create(AwsBasicCredentials.create("minioadmin", "minioadmin")))
+                                     .build()) {
+            root.createBucket(request -> request.bucket(RESTRICTED_BUCKET));
+        }
+        mc(null, "admin", "user", "add", "local", "restricted", "restricted-secret");
+        mc(policyFile, "admin", "policy", "create", "local", "no-create", "/policy.json");
+        mc(null, "admin", "policy", "attach", "local", "no-create", "--user", "restricted");
+
+        String bucket = Configuration.get("DIRIGIBLE_S3_BUCKET");
+        try {
+            Configuration.set("DIRIGIBLE_S3_BUCKET", RESTRICTED_BUCKET);
+            Configuration.set("AWS_ACCESS_KEY_ID", "restricted");
+            Configuration.set("AWS_SECRET_ACCESS_KEY", "restricted-secret");
+            S3Facade.get()
+                    .setS3Client(null);
+
+            S3Facade.put("restricted.txt", "hello".getBytes(), "text/plain");
+
+            assertThat(S3Facade.get("restricted.txt")).isEqualTo("hello".getBytes());
+        } finally {
+            Configuration.set("DIRIGIBLE_S3_BUCKET", bucket);
+            Configuration.set("AWS_ACCESS_KEY_ID", "minioadmin");
+            Configuration.set("AWS_SECRET_ACCESS_KEY", "minioadmin");
+            S3Facade.get()
+                    .setS3Client(null);
+            Files.deleteIfExists(policyFile);
+        }
+    }
+
+    /**
+     * Runs one {@code mc} command against the store; the image has no shell, so one container per
+     * command.
+     */
+    private static void mc(Path file, String... arguments) {
+        GenericContainer<?> mc = new GenericContainer<>(DockerImageName.parse(MC_IMAGE)).withNetwork(NETWORK)
+                                                                                        .withEnv("MC_HOST_local",
+                                                                                                "http://minioadmin:minioadmin@minio:9000")
+                                                                                        .withCreateContainerCmdModifier(
+                                                                                                cmd -> cmd.withCmd(arguments))
+                                                                                        .withStartupCheckStrategy(
+                                                                                                new OneShotStartupCheckStrategy());
+        if (file != null) {
+            mc.withCopyFileToContainer(MountableFile.forHostPath(file, 0644), "/policy.json");
+        }
+        try {
+            mc.start();
+        } finally {
+            mc.stop();
         }
     }
 

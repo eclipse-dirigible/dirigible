@@ -10,17 +10,131 @@
 package org.eclipse.dirigible.components.api.s3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.URI;
+import java.util.ArrayList;
+import java.util.List;
+import org.eclipse.dirigible.commons.config.Configuration;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.BucketAlreadyOwnedByYouException;
+import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
+import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
+import software.amazon.awssdk.services.s3.model.S3Exception;
+import java.lang.reflect.Proxy;
 
 /**
  * The endpoint, region and path style of the S3 client come from the settings, not from the SDK's
  * environment.
  */
 class S3ClientBuildTest {
+
+    @AfterEach
+    void clearRegions() {
+        Configuration.remove("AWS_REGION");
+        Configuration.remove("AWS_DEFAULT_REGION");
+    }
+
+    @Test
+    void pathStyleAddressesTheBucketInThePath() throws IOException {
+        List<String> paths = new ArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", exchange -> {
+            paths.add(exchange.getRequestURI()
+                              .getPath());
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        server.start();
+        try (S3Client client = S3Facade.buildClient("http://localhost:" + server.getAddress()
+                                                                                .getPort(),
+                "eu-central-1", true, "key", "secret")) {
+            client.headBucket(HeadBucketRequest.builder()
+                                               .bucket("documents")
+                                               .build());
+        } finally {
+            server.stop(0);
+        }
+        assertEquals(List.of("/documents"), paths);
+    }
+
+    @Test
+    void awsRegionWinsOverAwsDefaultRegion() {
+        Configuration.set("AWS_DEFAULT_REGION", "us-east-1");
+        Configuration.set("AWS_REGION", "eu-central-1");
+
+        assertEquals("eu-central-1", S3Facade.ClientSettings.fromConfiguration()
+                                                            .region());
+    }
+
+    @Test
+    void awsDefaultRegionIsUsedOnlyWhenAwsRegionIsUnset() {
+        Configuration.set("AWS_DEFAULT_REGION", "us-east-1");
+
+        assertEquals("us-east-1", S3Facade.ClientSettings.fromConfiguration()
+                                                         .region());
+    }
+
+    @Test
+    void existingBucketIsNotCreated() {
+        List<String> calls = new ArrayList<>();
+        S3Facade.ensureBucket(recording(calls, null), "b");
+        assertEquals(List.of("headBucket"), calls);
+    }
+
+    @Test
+    void missingBucketIsCreatedAndAConcurrentCreatorIsTolerated() {
+        List<String> calls = new ArrayList<>();
+        S3Facade.ensureBucket(recording(calls, BucketAlreadyOwnedByYouException.builder()
+                                                                               .build()),
+                "b");
+        assertEquals(List.of("headBucket", "createBucket"), calls);
+    }
+
+    @Test
+    void forbiddenHeadIsNotSwallowed() {
+        S3Exception forbidden = (S3Exception) S3Exception.builder()
+                                                         .statusCode(403)
+                                                         .build();
+        assertThrows(S3Exception.class, () -> S3Facade.ensureBucket(failingHead(forbidden), "b"));
+    }
+
+    /**
+     * A client whose head answers "no such bucket" unless {@code createFailure} is null (then it
+     * exists).
+     */
+    private static S3Client recording(List<String> calls, RuntimeException createFailure) {
+        return (S3Client) Proxy.newProxyInstance(S3Client.class.getClassLoader(), new Class<?>[] {S3Client.class},
+                (proxy, method, args) -> {
+                    calls.add(method.getName());
+                    if (method.getName()
+                              .equals("headBucket")
+                            && createFailure != null) {
+                        throw NoSuchBucketException.builder()
+                                                   .build();
+                    }
+                    if (method.getName()
+                              .equals("createBucket")
+                            && createFailure != null) {
+                        throw createFailure;
+                    }
+                    return null;
+                });
+    }
+
+    private static S3Client failingHead(RuntimeException failure) {
+        return (S3Client) Proxy.newProxyInstance(S3Client.class.getClassLoader(), new Class<?>[] {S3Client.class},
+                (proxy, method, args) -> {
+                    throw failure;
+                });
+    }
 
     @Test
     void endpointRegionAndPathStyleAreApplied() {

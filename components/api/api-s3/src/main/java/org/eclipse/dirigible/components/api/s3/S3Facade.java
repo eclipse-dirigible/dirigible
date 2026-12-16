@@ -26,6 +26,7 @@ import software.amazon.awssdk.services.s3.model.*;
 import software.amazon.awssdk.transfer.s3.S3TransferManager;
 import software.amazon.awssdk.transfer.s3.model.CompletedDirectoryUpload;
 import software.amazon.awssdk.transfer.s3.model.DirectoryUpload;
+import software.amazon.awssdk.transfer.s3.model.FailedFileUpload;
 import software.amazon.awssdk.transfer.s3.model.UploadDirectoryRequest;
 
 import java.io.IOException;
@@ -58,7 +59,7 @@ public class S3Facade {
     /** The tenant path resolved. */
     private final TenantPathResolver tenantPathResolver;
     /** The s 3. */
-    private S3Client s3;
+    private volatile S3Client s3;
 
     /**
      * Instantiates a new s 3 facade.
@@ -86,6 +87,9 @@ public class S3Facade {
                                                                      .build()) {
             DirectoryUpload directoryUpload = transferManager.uploadDirectory(UploadDirectoryRequest.builder()
                                                                                                     .source(Paths.get(sourceDirectory))
+                                                                                                    .s3Prefix(
+                                                                                                            INSTANCE.tenantPathResolver.resolve(
+                                                                                                                    FOLDER_SUFFIX))
                                                                                                     .bucket(bucket)
                                                                                                     .build());
 
@@ -93,12 +97,13 @@ public class S3Facade {
                                                                 .join();
             if (!completed.failedTransfers()
                           .isEmpty()) {
+                FailedFileUpload first = completed.failedTransfers()
+                                                  .get(0);
                 throw new IllegalStateException("Uploading [" + sourceDirectory + "] failed for " + completed.failedTransfers()
                                                                                                              .size()
-                        + " file(s), the first: " + completed.failedTransfers()
-                                                             .get(0)
-                                                             .exception()
-                                                             .getMessage());
+                        + " file(s), the first: " + first.exception()
+                                                         .getMessage(),
+                        first.exception());
             }
         }
     }
@@ -210,28 +215,40 @@ public class S3Facade {
     }
 
     /**
-     * Initializes the client.
+     * Initializes the client once, for concurrent first callers alike. The client is published only
+     * after the bucket of a configured store is known to exist, so a failed initialization leaves no
+     * half-initialized client for later calls to use silently - the next call tries again.
      */
-    private void initClient() {
-        String bucket = getBucketName();
-
+    private synchronized void initClient() {
+        if (s3 != null) {
+            return;
+        }
         String provider = Configuration.get("DIRIGIBLE_S3_PROVIDER", "aws");
         ClientSettings settings = ClientSettings.fromConfiguration();
 
+        boolean ensureBucket;
         if (provider.equals("aws")) {
             if (settings.accessKeyId() == null || settings.secretAccessKey() == null) {
                 logger.warn("AWS_ACCESS_KEY_ID or AWS_SECRET_ACCESS_KEY not set, so assuming runing on AWS");
             }
-            s3 = settings.client();
-            if (settings.endpoint() != null) {
-                createBucket(bucket);
-            }
+            ensureBucket = settings.endpoint() != null;
         } else if (provider.equals("localstack")) {
-            s3 = settings.client();
-            createBucket(bucket);
+            ensureBucket = true;
         } else {
-            logger.warn("Unknown S3 provider via DIRIGIBLE_S3_PROVIDER: " + provider);
+            logger.warn("Unknown S3 provider via DIRIGIBLE_S3_PROVIDER: {}", provider);
+            return;
         }
+
+        S3Client client = settings.client();
+        try {
+            if (ensureBucket) {
+                ensureBucket(client, getBucketName());
+            }
+        } catch (RuntimeException ex) {
+            client.close();
+            throw ex;
+        }
+        s3 = client;
     }
 
     /**
@@ -259,15 +276,24 @@ public class S3Facade {
      * @param accessKeyId the access key id, or null
      * @param secretAccessKey the secret access key, or null
      */
-    private record ClientSettings(String endpoint, String region, boolean pathStyleAccess, String accessKeyId, String secretAccessKey) {
+    record ClientSettings(String endpoint, String region, boolean pathStyleAccess, String accessKeyId, String secretAccessKey) {
 
+        /**
+         * Reads the settings. {@code AWS_REGION} wins over {@code AWS_DEFAULT_REGION}, which is used only
+         * when it is unset.
+         *
+         * @return the settings
+         */
         static ClientSettings fromConfiguration() {
             String endpoint = Configuration.get("DIRIGIBLE_S3_ENDPOINT");
             if (endpoint == null && "localstack".equals(Configuration.get("DIRIGIBLE_S3_PROVIDER", "aws"))) {
                 endpoint = DEFAULT_LOCALSTACK_URI;
             }
-            return new ClientSettings(endpoint, Configuration.get("AWS_DEFAULT_REGION"),
-                    Boolean.parseBoolean(Configuration.get("DIRIGIBLE_S3_PATH_STYLE_ACCESS", "false")),
+            String region = Configuration.get("AWS_REGION");
+            if (region == null || region.isBlank()) {
+                region = Configuration.get("AWS_DEFAULT_REGION");
+            }
+            return new ClientSettings(endpoint, region, Boolean.parseBoolean(Configuration.get("DIRIGIBLE_S3_PATH_STYLE_ACCESS", "false")),
                     Configuration.get("AWS_ACCESS_KEY_ID"), Configuration.get("AWS_SECRET_ACCESS_KEY"));
         }
 
@@ -295,19 +321,27 @@ public class S3Facade {
     }
 
     /**
-     * Creates the bucket.
+     * Makes sure the bucket exists. A bucket that is already there is left alone, so keys that may not
+     * create buckets work; it is created only when missing, and a concurrent creator winning is fine.
      *
+     * @param client the client
      * @param bucket the bucket
      */
-    private void createBucket(String bucket) {
-        CreateBucketRequest createBucketRequest = CreateBucketRequest.builder()
-                                                                     .bucket(bucket)
-                                                                     .build();
-
+    static void ensureBucket(S3Client client, String bucket) {
         try {
-            s3.createBucket(createBucketRequest);
-        } catch (BucketAlreadyOwnedByYouException ex) {
-            logger.debug("Bucket: [" + bucket + "] already created", ex);
+            client.headBucket(HeadBucketRequest.builder()
+                                               .bucket(bucket)
+                                               .build());
+            return;
+        } catch (NoSuchBucketException ex) {
+            logger.debug("Bucket: [{}] is missing, creating it", bucket, ex);
+        }
+        try {
+            client.createBucket(CreateBucketRequest.builder()
+                                                   .bucket(bucket)
+                                                   .build());
+        } catch (BucketAlreadyOwnedByYouException | BucketAlreadyExistsException ex) {
+            logger.debug("Bucket: [{}] already created", bucket, ex);
         }
     }
 
@@ -475,10 +509,10 @@ public class S3Facade {
      * @param bucket the bucket
      */
     public static void setClientForTestContainer(URI localstackUri, String bucket) {
+        S3Client client = buildClient(localstackUri.toString(), null, false, null, null);
+        ensureBucket(client, bucket);
         S3Facade.get()
-                .setS3Client(buildClient(localstackUri.toString(), null, false, null, null));
-        S3Facade.get()
-                .createBucket(bucket);
+                .setS3Client(client);
     }
 
     /**
