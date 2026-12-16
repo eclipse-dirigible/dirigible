@@ -61,6 +61,16 @@ public class MongoDBDatabaseMetadata implements DatabaseMetaData {
     /** The mapper. */
     private static ObjectMapper MAPPER = new ObjectMapper();
 
+    /**
+     * An empty result set, for the metadata a collection store has no counterpart of: JDBC requires a
+     * result set, and callers (the pool's metadata proxy among them) dereference it.
+     *
+     * @return the empty result set
+     */
+    private static ResultSet emptyResultSet() {
+        return new JsonArrayMongoIteratorResultSet(MAPPER.createArrayNode());
+    }
+
     /** The Constant COLUMN_NAME. */
     public static final String COLUMN_NAME = "COLUMN_NAME"; //$NON-NLS-1$
 
@@ -1627,7 +1637,7 @@ public class MongoDBDatabaseMetadata implements DatabaseMetaData {
     @Override
     public ResultSet getProcedures(String catalog, String schemaPattern, String procedureNamePattern) throws SQLException {
         // TODO Auto-generated method stub
-        return null;
+        return emptyResultSet();
     }
 
     /**
@@ -1644,7 +1654,7 @@ public class MongoDBDatabaseMetadata implements DatabaseMetaData {
     public ResultSet getProcedureColumns(String catalog, String schemaPattern, String procedureNamePattern, String columnNamePattern)
             throws SQLException {
         // TODO Auto-generated method stub
-        return null;
+        return emptyResultSet();
     }
 
     /**
@@ -1693,7 +1703,7 @@ public class MongoDBDatabaseMetadata implements DatabaseMetaData {
      */
     @Override
     public ResultSet getCatalogs() throws SQLException {
-        return null;
+        return emptyResultSet();
     }
 
     /**
@@ -1705,7 +1715,7 @@ public class MongoDBDatabaseMetadata implements DatabaseMetaData {
     @Override
     public ResultSet getTableTypes() throws SQLException {
         // TODO Auto-generated method stub
-        return null;
+        return emptyResultSet();
     }
 
     /**
@@ -1779,7 +1789,7 @@ public class MongoDBDatabaseMetadata implements DatabaseMetaData {
     @Override
     public ResultSet getColumnPrivileges(String catalog, String schema, String table, String columnNamePattern) throws SQLException {
         // TODO Auto-generated method stub
-        return null;
+        return emptyResultSet();
     }
 
     /**
@@ -1794,7 +1804,7 @@ public class MongoDBDatabaseMetadata implements DatabaseMetaData {
     @Override
     public ResultSet getTablePrivileges(String catalog, String schemaPattern, String tableNamePattern) throws SQLException {
         // TODO Auto-generated method stub
-        return null;
+        return emptyResultSet();
     }
 
     /**
@@ -1811,7 +1821,7 @@ public class MongoDBDatabaseMetadata implements DatabaseMetaData {
     @Override
     public ResultSet getBestRowIdentifier(String catalog, String schema, String table, int scope, boolean nullable) throws SQLException {
         // TODO Auto-generated method stub
-        return null;
+        return emptyResultSet();
     }
 
     /**
@@ -1826,7 +1836,7 @@ public class MongoDBDatabaseMetadata implements DatabaseMetaData {
     @Override
     public ResultSet getVersionColumns(String catalog, String schema, String table) throws SQLException {
         // TODO Auto-generated method stub
-        return null;
+        return emptyResultSet();
     }
 
     /**
@@ -1857,7 +1867,7 @@ public class MongoDBDatabaseMetadata implements DatabaseMetaData {
     @Override
     public ResultSet getImportedKeys(String catalog, String schema, String table) throws SQLException {
         // TODO Auto-generated method stub
-        return null;
+        return emptyResultSet();
     }
 
     /**
@@ -1872,7 +1882,7 @@ public class MongoDBDatabaseMetadata implements DatabaseMetaData {
     @Override
     public ResultSet getExportedKeys(String catalog, String schema, String table) throws SQLException {
         // TODO Auto-generated method stub
-        return null;
+        return emptyResultSet();
     }
 
     /**
@@ -1891,7 +1901,7 @@ public class MongoDBDatabaseMetadata implements DatabaseMetaData {
     public ResultSet getCrossReference(String parentCatalog, String parentSchema, String parentTable, String foreignCatalog,
             String foreignSchema, String foreignTable) throws SQLException {
         // TODO Auto-generated method stub
-        return null;
+        return emptyResultSet();
     }
 
     /**
@@ -1903,7 +1913,7 @@ public class MongoDBDatabaseMetadata implements DatabaseMetaData {
     @Override
     public ResultSet getTypeInfo() throws SQLException {
         // TODO Auto-generated method stub
-        return null;
+        return emptyResultSet();
     }
 
     /**
@@ -2093,7 +2103,7 @@ public class MongoDBDatabaseMetadata implements DatabaseMetaData {
     @Override
     public ResultSet getUDTs(String catalog, String schemaPattern, String typeNamePattern, int[] types) throws SQLException {
         // TODO Auto-generated method stub
-        return null;
+        return emptyResultSet();
     }
 
     /**
@@ -2167,7 +2177,7 @@ public class MongoDBDatabaseMetadata implements DatabaseMetaData {
     @Override
     public ResultSet getSuperTypes(String catalog, String schemaPattern, String typeNamePattern) throws SQLException {
         // TODO Auto-generated method stub
-        return null;
+        return emptyResultSet();
     }
 
     /**
@@ -2182,7 +2192,7 @@ public class MongoDBDatabaseMetadata implements DatabaseMetaData {
     @Override
     public ResultSet getSuperTables(String catalog, String schemaPattern, String tableNamePattern) throws SQLException {
         // TODO Auto-generated method stub
-        return null;
+        return emptyResultSet();
     }
 
     /**
@@ -2199,7 +2209,7 @@ public class MongoDBDatabaseMetadata implements DatabaseMetaData {
     public ResultSet getAttributes(String catalog, String schemaPattern, String typeNamePattern, String attributeNamePattern)
             throws SQLException {
         // TODO Auto-generated method stub
-        return null;
+        return emptyResultSet();
     }
 
     /**
@@ -2371,7 +2381,7 @@ public class MongoDBDatabaseMetadata implements DatabaseMetaData {
     @Override
     public ResultSet getClientInfoProperties() throws SQLException {
         // TODO Auto-generated method stub
-        return null;
+        return emptyResultSet();
     }
 
     /**
@@ -2386,7 +2396,7 @@ public class MongoDBDatabaseMetadata implements DatabaseMetaData {
     @Override
     public ResultSet getFunctions(String catalog, String schemaPattern, String functionNamePattern) throws SQLException {
         // TODO Auto-generated method stub
-        return null;
+        return emptyResultSet();
     }
 
     /**
@@ -2403,7 +2413,7 @@ public class MongoDBDatabaseMetadata implements DatabaseMetaData {
     public ResultSet getFunctionColumns(String catalog, String schemaPattern, String functionNamePattern, String columnNamePattern)
             throws SQLException {
         // TODO Auto-generated method stub
-        return null;
+        return emptyResultSet();
     }
 
     /**
@@ -2420,7 +2430,7 @@ public class MongoDBDatabaseMetadata implements DatabaseMetaData {
     public ResultSet getPseudoColumns(String catalog, String schemaPattern, String tableNamePattern, String columnNamePattern)
             throws SQLException {
         // TODO Auto-generated method stub
-        return null;
+        return emptyResultSet();
     }
 
     /**

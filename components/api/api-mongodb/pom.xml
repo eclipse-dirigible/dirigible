@@ -53,6 +53,12 @@
 			<version>${testcontainers.version}</version>
 			<scope>test</scope>
 		</dependency>
+		<!-- ResultSetJsonWriter, the real consumer of the bridge's result sets (#9428) -->
+		<dependency>
+			<groupId>org.eclipse.dirigible</groupId>
+			<artifactId>dirigible-components-data-core</artifactId>
+			<scope>test</scope>
+		</dependency>
 </dependencies>
 
 	<properties>
