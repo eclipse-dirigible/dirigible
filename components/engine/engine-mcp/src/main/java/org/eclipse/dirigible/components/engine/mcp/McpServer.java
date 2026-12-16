@@ -58,9 +58,12 @@ class McpServer {
 
     private final ToolCaller caller;
 
-    McpServer(ToolCatalogue catalogue, ToolCaller caller) {
+    private final ToolCallGuard guard;
+
+    McpServer(ToolCatalogue catalogue, ToolCaller caller, ToolCallGuard guard) {
         this.catalogue = catalogue;
         this.caller = caller;
+        this.guard = guard;
     }
 
     /**
@@ -241,9 +244,12 @@ class McpServer {
             }
         }
         if (tool == null) {
+            guard.unknown(name, request);
             return error(OK, id, McpProtocol.INVALID_PARAMS, "Unknown tool: " + name);
         }
-        ToolResult outcome = caller.call(tool, arguments, request, response);
+        ToolDefinition called = tool;
+        JsonNode given = arguments;
+        ToolResult outcome = guard.call(called, request, () -> caller.call(called, given, request, response));
         ObjectNode result = modern ? complete() : NODES.objectNode();
         ObjectNode content = result.putArray("content")
                                    .addObject();

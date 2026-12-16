@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.engine.mcp.authorization;
 
 import java.util.Collection;
+import org.eclipse.dirigible.components.engine.mcp.administration.AssistantAuthentication;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.core.GrantedAuthority;
 
@@ -18,7 +19,7 @@ import org.springframework.security.core.GrantedAuthority;
  * connection, with the roles the person holds in the application at this call. It lives for the one
  * request and is never kept in a session.
  */
-final class McpTokenAuthentication extends AbstractAuthenticationToken {
+final class McpTokenAuthentication extends AbstractAuthenticationToken implements AssistantAuthentication {
 
     private static final long serialVersionUID = 1L;
 
@@ -26,10 +27,17 @@ final class McpTokenAuthentication extends AbstractAuthenticationToken {
 
     private final long connectionId;
 
-    McpTokenAuthentication(String username, long connectionId, Collection<? extends GrantedAuthority> authorities) {
+    private final String clientId;
+
+    private final String clientName;
+
+    McpTokenAuthentication(String username, long connectionId, String clientId, String clientName,
+            Collection<? extends GrantedAuthority> authorities) {
         super(authorities);
         this.username = username;
         this.connectionId = connectionId;
+        this.clientId = clientId;
+        this.clientName = clientName;
         setAuthenticated(true);
     }
 
@@ -43,7 +51,18 @@ final class McpTokenAuthentication extends AbstractAuthenticationToken {
         return "";
     }
 
-    long connectionId() {
+    @Override
+    public long connectionId() {
         return connectionId;
+    }
+
+    @Override
+    public String clientId() {
+        return clientId;
+    }
+
+    @Override
+    public String clientName() {
+        return clientName;
     }
 }

@@ -28,6 +28,12 @@ class McpDiscoveryEndpoint {
 
     private static final String S256 = "S256";
 
+    private final McpDiscoveryGate discovery;
+
+    McpDiscoveryEndpoint(McpDiscoveryGate discovery) {
+        this.discovery = discovery;
+    }
+
     /**
      * The metadata of the authorization server.
      *
@@ -36,7 +42,9 @@ class McpDiscoveryEndpoint {
      */
     @GetMapping(McpOAuth.AUTHORIZATION_SERVER_METADATA)
     Map<String, Object> authorizationServer(HttpServletRequest request) {
-        requireEnabled();
+        if (!discovery.answers(request)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
         String base = McpUrls.baseOf(request);
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("issuer", base);

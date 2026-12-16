@@ -92,11 +92,11 @@ class McpConnections {
 
     /** What an access token stands for at the moment of a call. */
     record Access(long connectionId, String tenantId, String username, String resource, List<String> roles, Instant rolesObservedAt,
-            Instant lastUsedAt) {
+            Instant lastUsedAt, String clientId, String clientName) {
     }
 
     /** A connection, as its person is shown it. */
-    record Summary(long id, String clientId, String clientName, String resource, Instant createdAt, Instant lastUsedAt) {
+    record Summary(long id, String clientId, String clientName, String resource, Instant createdAt, Instant lastUsedAt, String username) {
     }
 
     private record Outcome(Grant grant, OAuthRefusal refusal) {
@@ -295,10 +295,70 @@ class McpConnections {
         Instant now = clock.instant();
         return reads.execute(status -> connections.findLive(tenantId, username, now)
                                                   .stream()
-                                                  .map(connection -> new Summary(connection.getId(), connection.getClientId(),
-                                                          connection.getClientName(), connection.getResource(), connection.getCreatedAt(),
-                                                          connection.getLastUsedAt()))
+                                                  .map(McpConnections::summaryOf)
                                                   .toList());
+    }
+
+    /**
+     * The connections of everybody in a tenant, for its administrators.
+     *
+     * @param tenantId the tenant
+     * @return the connections an assistant holds tokens of, the newest first
+     */
+    List<Summary> ofTenant(String tenantId) {
+        Instant now = clock.instant();
+        return reads.execute(status -> connections.findLiveOfTenant(tenantId, now)
+                                                  .stream()
+                                                  .map(McpConnections::summaryOf)
+                                                  .toList());
+    }
+
+    /**
+     * Ends a connection of anybody in a tenant, at the request of one of its administrators.
+     *
+     * @param id the connection
+     * @param tenantId the tenant the administrator works in
+     * @param by the administrator
+     * @return {@code false} when the tenant has no such connection
+     */
+    boolean endInTenant(long id, String tenantId, String by) {
+        Instant now = clock.instant();
+        return Boolean.TRUE.equals(writes.execute(status -> {
+            Optional<McpConnection> found = connections.findForUpdateById(id)
+                                                       .filter(connection -> !connection.isEnded() && connection.getTenantId()
+                                                                                                                .equals(tenantId));
+            found.ifPresent(connection -> end(connection, by, "an administrator", now));
+            return found.isPresent();
+        }));
+    }
+
+    /**
+     * Ends every connection of a tenant: assistant access of the tenant was turned off.
+     *
+     * @param tenantId the tenant
+     * @param by who turned it off
+     * @return how many connections ended
+     */
+    int endAllInTenant(String tenantId, String by) {
+        Instant now = clock.instant();
+        Integer ended = writes.execute(status -> {
+            int count = 0;
+            for (Long id : connections.findOpenIdsOfTenant(tenantId)) {
+                Optional<McpConnection> found = connections.findForUpdateById(id)
+                                                           .filter(connection -> !connection.isEnded());
+                if (found.isPresent()) {
+                    end(found.get(), by, "assistant access turned off", now);
+                    count++;
+                }
+            }
+            return count;
+        });
+        return ended == null ? 0 : ended;
+    }
+
+    private static Summary summaryOf(McpConnection connection) {
+        return new Summary(connection.getId(), connection.getClientId(), connection.getClientName(), connection.getResource(),
+                connection.getCreatedAt(), connection.getLastUsedAt(), connection.getUsername());
     }
 
     /**
@@ -370,9 +430,17 @@ class McpConnections {
     }
 
     private void end(McpConnection connection, String by, Instant now) {
+        end(connection, by, loggedAs(by), now);
+    }
+
+    /**
+     * Ends a connection. The row keeps who ended it; the log line says only in what role, a name being
+     * whatever its owner typed at the identity provider.
+     */
+    private void end(McpConnection connection, String by, String logged, Instant now) {
         connection.end(by, now);
         tokens.deleteOf(connection);
-        LOGGER.info("The connection [{}] of an assistant has ended: {}.", connection.getId(), loggedAs(by));
+        LOGGER.info("The connection [{}] of an assistant has ended: {}.", connection.getId(), logged);
     }
 
     /**
@@ -401,6 +469,7 @@ class McpConnections {
 
     private static Access accessOf(McpConnection connection) {
         return new Access(connection.getId(), connection.getTenantId(), connection.getUsername(), connection.getResource(),
-                connection.getRoles(), connection.getRolesObservedAt(), connection.getLastUsedAt());
+                connection.getRoles(), connection.getRolesObservedAt(), connection.getLastUsedAt(), connection.getClientId(),
+                connection.getClientName());
     }
 }

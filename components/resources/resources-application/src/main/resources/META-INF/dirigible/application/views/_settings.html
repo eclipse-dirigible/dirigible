@@ -73,6 +73,15 @@
             <span class="flex-1 truncate text-left" x-text="T('application-core:shell.settings.printTemplates', 'Print Templates')"></span>
           </button>
         </li>
+        <!-- Assistants: a built-in entry for the AI assistants that use this tenant's applications (#9354) -
+             whether they may, the ones each person connected and the record of their calls; the section is
+             the shared fragment the assistants store fetches. -->
+        <li x-h-list-item x-show="$store.assistants && $store.assistants.visible" x-cloak>
+          <button x-h-list-item-button class="gap-3 px-4 py-3" :aria-current="isSettingActive({ id: 'assistants' })" @click="selectSetting({ id: 'assistants' })">
+            <svg role="presentation" x-h-lucide data-lucide="bot"></svg>
+            <span class="flex-1 truncate text-left" x-text="T('application-core:shell.settings.assistants', 'Assistants')"></span>
+          </button>
+        </li>
         <!-- Data export: a built-in entry for the owners of the current tenant (#8566) - one archive of
              everything the tenant holds, the application's tables and every stored document. Offered only
              when the platform enables it and answers the caller; the section is the shared fragment the
@@ -344,6 +353,8 @@
         <div x-show="settingsSelected === 'tenant-users'" class="flex-1 min-h-0 overflow-auto" x-html="$store.tenantUsers ? $store.tenantUsers.markup : ''"></div>
         <!-- Print Templates detail: the shared fragment of the printTemplates store (application-core/shell/views/_print-templates.html). -->
         <div x-show="settingsSelected === 'print-templates'" class="flex-1 min-h-0 overflow-auto" x-html="$store.printTemplates ? $store.printTemplates.markup : ''"></div>
+        <!-- Assistants detail: the shared fragment of the assistants store (application-core/shell/views/_assistants.html). -->
+        <div x-show="settingsSelected === 'assistants'" class="flex-1 min-h-0 overflow-auto" x-html="$store.assistants ? $store.assistants.markup : ''"></div>
         <!-- Data export detail: the shared fragment of the tenantExport store (application-core/shell/views/_tenant-export.html). -->
         <div x-show="settingsSelected === 'tenant-export'" class="flex-1 min-h-0 overflow-auto" x-html="$store.tenantExport ? $store.tenantExport.markup : ''"></div>
         <!-- Data packs detail: the shared fragment of the seedPacks store (application-core/shell/views/_seed-packs.html). -->

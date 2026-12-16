@@ -723,6 +723,12 @@ document.addEventListener('alpine:init', () => {
       if (store) store.load();
     },
 
+    /** Reads the Assistants section - the store may be absent on a page that predates it. */
+    loadAssistants() {
+      const store = window.Alpine && Alpine.store('assistants');
+      if (store) store.load();
+    },
+
     /** Open the Settings master-detail (the aggregated SETTING entities from every app). */
     openSettings() {
       this.settingsMode = true;
@@ -759,6 +765,7 @@ document.addEventListener('alpine:init', () => {
       this.pointFrame(this.settingsFrame(), this.settingsUrl);
       if (item.id === 'tenant-configuration') this.loadTenantConfig();
       if (item.id === 'print-templates') this.loadPrintTemplates();
+      if (item.id === 'assistants') this.loadAssistants();
       if (item.id === 'document-numbering') this.loadNumbering();
       if (item.id === 'tenant-users') this.loadTenantUsers();
       if (item.id === 'tenant-export') this.loadTenantExport();
@@ -788,6 +795,7 @@ document.addEventListener('alpine:init', () => {
       if (id === 'region-language') return { id: 'region-language' };
       if (id === 'tenant-configuration') return { id: 'tenant-configuration' };
       if (id === 'print-templates') return { id: 'print-templates' };
+      if (id === 'assistants') return { id: 'assistants' };
       if (id === 'document-numbering') return { id: 'document-numbering' };
       if (id === 'tenant-users') return { id: 'tenant-users' };
       if (id === 'tenant-export') return { id: 'tenant-export' };
@@ -1014,6 +1022,7 @@ document.addEventListener('alpine:init', () => {
         'document-numbering': ['numbering', 'Document Numbering'],
         'tenant-users': ['tenantUsers', 'Users'],
         'print-templates': ['printTemplates', 'Print Templates'],
+        'assistants': ['assistants', 'Assistants'],
         'tenant-export': ['tenantExport', 'Data export'],
         'seed-packs': ['seedPacks', 'Data packs'],
       };

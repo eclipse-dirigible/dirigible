@@ -317,7 +317,8 @@
       },
       "backToList": "Back to the settings list",
       "loadFailed": "Could not load this setting.",
-      "nextNumber": "Next number: {{example}}"
+      "nextNumber": "Next number: {{example}}",
+      "assistants": "Assistants"
     },
     "tenantUsers": {
       "title": "Users",
@@ -862,7 +863,84 @@
       "problemRedirect": "The assistant asked to be answered at an address it has not declared.",
       "problemRequest": "The assistant sent a request this server does not accept. Nothing was allowed.",
       "expired": "This request is no longer open. Start the connection from the assistant again.",
-      "failed": "The server could not take the decision. Try again."
+      "failed": "The server could not take the decision. Try again.",
+      "problemOff": "Assistants may not connect in this tenant. Its administrators can turn assistant access on.",
+      "problemRole": "Your roles do not allow you to connect an assistant in this tenant.",
+      "problemChanged": "Assistant access of this tenant changed while the page was open. Nothing was allowed."
+    },
+    "assistants": {
+      "title": "Assistants",
+      "description": "AI assistants that use the applications of this tenant on behalf of a person, with that person's roles.",
+      "refresh": "Refresh",
+      "alert": {
+        "failed": "Not done",
+        "notEnded": "Connection not ended",
+        "notChanged": "Access not changed"
+      },
+      "accessTitle": "Access",
+      "enabled": "Assistants may use the applications of this tenant",
+      "roles": "Only for these roles",
+      "rolesPlaceholder": "Everybody signed in",
+      "save": "Save",
+      "rolesHint": "Separate the roles with commas. A person needs one of them to connect an assistant and at every call. Leave it empty for everybody signed in.",
+      "accessOn": "Assistants may use the applications of this tenant on your behalf.",
+      "mineTitle": "Your assistants",
+      "mineEmpty": "You have not connected an assistant.",
+      "assistant": "Assistant",
+      "application": "Application",
+      "connected": "Connected",
+      "lastUsed": "Last used",
+      "actions": "Actions",
+      "end": "End",
+      "connectionsTitle": "Connections in this tenant",
+      "person": "Person",
+      "personPlaceholder": "Every person",
+      "show": "Show",
+      "connectionsEmpty": "No assistant is connected.",
+      "callsTitle": "Record of calls",
+      "applicationPlaceholder": "Every application",
+      "callsEmpty": "No call is on the record.",
+      "calledAt": "When",
+      "tool": "Tool",
+      "outcomeColumn": "Outcome",
+      "size": "Size",
+      "duration": "Duration",
+      "more": "Show older calls",
+      "endTitle": "End connection",
+      "endQuestion": "End the connection of {{assistant}}? It can no longer call a tool until a person connects it again.",
+      "cancel": "Cancel",
+      "offTitle": "Turn assistant access off",
+      "offQuestion": "Every assistant connected in this tenant is disconnected, and its MCP endpoints answer nothing until access is turned on again.",
+      "turnOff": "Turn off",
+      "unnamed": "Unnamed assistant",
+      "everyApplication": "Every application",
+      "signIn": {
+        "OAUTH": "Assistant connection",
+        "BEARER": "Access token",
+        "BASIC": "Password",
+        "SESSION": "Session"
+      },
+      "outcome": {
+        "OK": "Answered",
+        "ERROR": "Failed",
+        "UNKNOWN_TOOL": "Unknown tool",
+        "RATE_LIMITED": "Too many calls",
+        "TOO_LARGE": "Result too large"
+      },
+      "milliseconds": "{{value}} ms",
+      "noLimit": "No limit",
+      "limitPerson": "Tool calls a minute for one person",
+      "limitTenant": "Tool calls a minute for everybody together",
+      "limitSize": "Largest result",
+      "limitDays": "Days a call stays on the record",
+      "neverChanged": "Nobody has turned assistant access on yet.",
+      "changed": "Last changed by {{by}} on {{at}}",
+      "error": {
+        "session": "Your session has expired. Reload the page to sign in again.",
+        "forbidden": "Only the people who administer this tenant can do this.",
+        "gone": "This connection has already ended.",
+        "failed": "The server could not do this. Try again."
+      }
     }
   }
 }

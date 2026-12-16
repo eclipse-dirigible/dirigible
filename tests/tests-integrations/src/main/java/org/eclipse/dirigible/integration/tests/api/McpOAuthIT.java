@@ -39,6 +39,7 @@ import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
+import org.eclipse.dirigible.components.engine.mcp.administration.McpTenantAccessService;
 import org.eclipse.dirigible.tests.base.IntegrationTest;
 import org.eclipse.dirigible.tests.framework.tenant.DirigibleTestTenant;
 import org.junit.jupiter.api.AfterAll;
@@ -93,6 +94,7 @@ class McpOAuthIT extends IntegrationTest {
     private static final String PAYROLL = "mcp-oauth-it-payroll";
     private static final String REST = "/services/java/" + SHOP + "/oauthshop/Orders";
     private static final String CONNECTIONS = "/services/security/mcp/connections";
+    private static final String ADMINISTRATION = "/services/security/mcp/administration";
     private static final String TOOLS_LIST = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}";
 
     /** The roles the hosted login of the mock identity provider signs jane in with. */
@@ -169,6 +171,9 @@ class McpOAuthIT extends IntegrationTest {
     @Autowired
     private SynchronizationProcessor synchronizationProcessor;
 
+    @Autowired
+    private McpTenantAccessService assistantAccess;
+
     @BeforeAll
     static void startTheProviderAndTheAssistantsSite() throws Exception {
         identityProvider = ExternalFrontendIT.MockIdentityProvider.start();
@@ -198,6 +203,10 @@ class McpOAuthIT extends IntegrationTest {
 
     @BeforeEach
     void publishTheApplications() {
+        // assistant access is off until a tenant turns it on (#9354)
+        assistantAccess.set(DirigibleTestTenant.createDefaultTenant()
+                                               .getId(),
+                true, List.of(), "mcp-it");
         write(SHOP, "/oauthshop/Orders.java", ORDERS);
         write(PAYROLL, "/oauthpayroll/Salaries.java", SALARIES);
         synchronizationProcessor.forceProcessSynchronizers();
@@ -348,6 +357,7 @@ class McpOAuthIT extends IntegrationTest {
         DirigibleTestTenant other = new DirigibleTestTenant("mcp-oauth-other");
         createTenants(other);
         waitForTenantProvisioning(other);
+        assistantAccess.set(other.getId(), true, List.of(), "mcp-it");
         String otherPlatform = "http://" + other.getHost() + ":" + port;
         String otherEndpoint = otherPlatform + "/services/mcp/" + SHOP;
 
@@ -577,6 +587,110 @@ class McpOAuthIT extends IntegrationTest {
         } finally {
             DirigibleConfig.MCP_OAUTH_ENABLED.setBooleanValue(true);
         }
+    }
+
+    // --- the administration (#9354) -------------------------------------------------------------
+
+    @Test
+    void anAdministratorListsAndEndsTheConnectionsOfTheTenant() throws Exception {
+        Assistant assistant = new Assistant("Administered assistant");
+        assistant.signIn(endpoint(SHOP), browserOf("edsger", List.of(READER)));
+        assertThat(withToken(endpoint(SHOP), assistant.accessToken).tool("Orders_open")
+                                                                   .call()
+                                                                   .isError()).isNotEqualTo(Boolean.TRUE);
+
+        Browser administrator = browserOf("root", List.of("ADMINISTRATOR"));
+        HttpResponse<String> listed = administrator.getJson(platform() + ADMINISTRATION + "/connections?person=edsger");
+        assertThat(listed.statusCode()).as(listed.body())
+                                       .isEqualTo(200);
+        JsonArray connections = JsonParser.parseString(listed.body())
+                                          .getAsJsonArray();
+        assertThat(connections).hasSize(1);
+        JsonObject connection = connections.get(0)
+                                           .getAsJsonObject();
+        long id = connection.get("id")
+                            .getAsLong();
+        assertThat(connection.get("person")
+                             .getAsString()).isEqualTo("edsger");
+        assertThat(connection.get("clientName")
+                             .getAsString()).isEqualTo("Administered assistant");
+        assertThat(connection.get("application")
+                             .getAsString()).isEqualTo(SHOP);
+
+        // the call is recorded with the assistant and the connection that made it
+        HttpResponse<String> recorded = administrator.getJson(platform() + ADMINISTRATION + "/calls?person=edsger");
+        assertThat(recorded.statusCode()).as(recorded.body())
+                                         .isEqualTo(200);
+        JsonObject call = JsonParser.parseString(recorded.body())
+                                    .getAsJsonObject()
+                                    .getAsJsonArray("calls")
+                                    .get(0)
+                                    .getAsJsonObject();
+        assertThat(call.get("signIn")
+                       .getAsString()).isEqualTo("OAUTH");
+        assertThat(call.get("clientName")
+                       .getAsString()).isEqualTo("Administered assistant");
+        assertThat(call.get("connectionId")
+                       .getAsLong()).isEqualTo(id);
+        assertThat(call.get("tool")
+                       .getAsString()).isEqualTo("Orders_open");
+
+        // the person administers nothing
+        Browser person = browserOf("edsger", List.of(READER));
+        assertThat(person.getJson(platform() + ADMINISTRATION + "/connections")
+                         .statusCode()).isEqualTo(403);
+        assertThat(person.delete(platform() + ADMINISTRATION + "/connections/" + id)
+                         .statusCode()).isEqualTo(403);
+
+        assertThat(administrator.delete(platform() + ADMINISTRATION + "/connections/" + id)
+                                .statusCode()).isEqualTo(204);
+        assertThat(post(endpoint(SHOP), assistant.accessToken, TOOLS_LIST).statusCode()).isEqualTo(401);
+        assertThat(connectionsOf(person, platform())).isEmpty();
+        assertThat(administrator.delete(platform() + ADMINISTRATION + "/connections/" + id)
+                                .statusCode()).isEqualTo(404);
+    }
+
+    @Test
+    void turningAssistantAccessOffStopsTheDiscoveryTheSignInAndEveryConnection() throws Exception {
+        Browser browser = browserOf("barbara", List.of(READER));
+        Assistant assistant = new Assistant("Assistant before the switch");
+        assistant.signIn(endpoint(SHOP), browser);
+        assertThat(post(endpoint(SHOP), assistant.accessToken, TOOLS_LIST).statusCode()).isEqualTo(200);
+
+        assistantAccess.set(DirigibleTestTenant.createDefaultTenant()
+                                               .getId(),
+                false, List.of(), "mcp-it");
+        try {
+            // the connection made before the switch stops at its next call, and nothing points to a sign-in
+            HttpResponse<String> stopped = post(endpoint(SHOP), assistant.accessToken, TOOLS_LIST);
+            assertThat(stopped.statusCode()).isEqualTo(401);
+            assertThat(stopped.headers()
+                              .firstValue("WWW-Authenticate")
+                              .orElse("")).doesNotContain("resource_metadata");
+            assertThat(post(endpoint(SHOP), null, TOOLS_LIST).headers()
+                                                             .firstValue("WWW-Authenticate")
+                                                             .orElse("")).doesNotContain("resource_metadata");
+            assertThat(get(platform() + "/.well-known/oauth-protected-resource/services/mcp/" + SHOP, null).statusCode()).isEqualTo(404);
+            assertThat(get(platform() + "/.well-known/oauth-protected-resource/services/mcp", null).statusCode()).isEqualTo(404);
+            assertThat(get(platform() + "/.well-known/oauth-authorization-server", null).statusCode()).isEqualTo(404);
+            // an authorization asked for anyway is answered with the reason, on the consent page
+            HttpResponse<String> authorize = browser.get(platform() + "/services/security/mcp/authorize?client_id=x");
+            assertThat(authorize.statusCode()).isEqualTo(302);
+            assertThat(authorize.headers()
+                                .firstValue("Location")
+                                .orElseThrow()).contains("problem=off");
+            // and the connection is not renewed
+            assertThat(assistant.renewAt(platform() + "/services/security/mcp/token")
+                                .get("error")
+                                .getAsString()).isEqualTo("invalid_grant");
+        } finally {
+            assistantAccess.set(DirigibleTestTenant.createDefaultTenant()
+                                                   .getId(),
+                    true, List.of(), "mcp-it");
+        }
+        // on again, the connection stays ended: the person connects anew
+        assertThat(post(endpoint(SHOP), assistant.accessToken, TOOLS_LIST).statusCode()).isEqualTo(401);
+        assertThat(connectionsOf(browser, platform())).isEmpty();
     }
 
     // --- the assistant ---------------------------------------------------------------------------

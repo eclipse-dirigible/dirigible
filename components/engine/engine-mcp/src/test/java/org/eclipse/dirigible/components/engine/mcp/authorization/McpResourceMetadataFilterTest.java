@@ -9,6 +9,9 @@
  */
 package org.eclipse.dirigible.components.engine.mcp.authorization;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -30,11 +33,14 @@ class McpResourceMetadataFilterTest {
 
     private static final String METADATA = "/.well-known/oauth-protected-resource";
 
-    private final McpResourceMetadataFilter filter = new McpResourceMetadataFilter();
+    private final McpDiscoveryGate discovery = mock(McpDiscoveryGate.class);
+
+    private final McpResourceMetadataFilter filter = new McpResourceMetadataFilter(discovery);
 
     @BeforeEach
     void setUp() {
         Configuration.set(ENABLED, "true");
+        when(discovery.answers(any())).thenReturn(true);
     }
 
     @AfterEach
@@ -106,6 +112,19 @@ class McpResourceMetadataFilterTest {
         filter.doFilter(get(METADATA + "/services/mcp/shop"), new MockHttpServletResponse(), chain);
 
         assertTrue(passedOn(chain));
+    }
+
+    @Test
+    void aTenantWithAssistantAccessOffHasNoEndpointToDescribe() throws Exception {
+        when(discovery.answers(any())).thenReturn(false);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+
+        filter.doFilter(get(METADATA + "/services/mcp/shop"), response, chain);
+
+        assertEquals(404, response.getStatus());
+        assertEquals("", response.getContentAsString());
+        assertFalse(passedOn(chain));
     }
 
     private static boolean passedOn(MockFilterChain chain) {

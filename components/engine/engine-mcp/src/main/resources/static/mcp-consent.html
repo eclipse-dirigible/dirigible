@@ -208,6 +208,10 @@
                           'The assistant asked to be answered at an address it has not declared.');
                       case 'request': return T('application-core:shell.assistantConsent.problemRequest',
                           'The assistant sent a request this server does not accept. Nothing was allowed.');
+                      case 'off': return T('application-core:shell.assistantConsent.problemOff',
+                          'Assistants may not connect in this tenant. Its administrators can turn assistant access on.');
+                      case 'role': return T('application-core:shell.assistantConsent.problemRole',
+                          'Your roles do not allow you to connect an assistant in this tenant.');
                       default: return T('application-core:shell.assistantConsent.expired',
                           'This request is no longer open. Start the connection from the assistant again.');
                   }
@@ -217,6 +221,8 @@
                   switch (status) {
                       case 401: return T('application-core:shell.tenant.sessionExpired', 'Your session has expired. Reload the page to sign in again.');
                       case 404: return this.problemFor(null);
+                      case 403: return T('application-core:shell.assistantConsent.problemChanged',
+                          'Assistant access of this tenant changed while the page was open. Nothing was allowed.');
                       default: return T('application-core:shell.assistantConsent.failed', 'The server could not take the decision. Try again.');
                   }
               },
