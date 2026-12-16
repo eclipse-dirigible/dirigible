@@ -192,4 +192,71 @@ class MongoDBJdbcBridgeTest {
             assertFalse(first.isClosed());
         }
     }
+
+    /**
+     * Closing a statement mid-iteration frees its server cursor, which the shared client no longer does
+     * by closing (#9405).
+     */
+    @Test
+    void closing_a_statement_mid_iteration_closes_its_server_cursor() throws Exception {
+        try (MongoClient client = MongoClients.create(connectionString())) {
+            List<Document> many = new java.util.ArrayList<>();
+            for (int i = 0; i < 300; i++) {
+                many.add(new Document("n", i));
+            }
+            client.getDatabase(DB)
+                  .getCollection("many")
+                  .drop();
+            client.getDatabase(DB)
+                  .getCollection("many")
+                  .insertMany(many);
+
+            long before = openCursors(client);
+            try (Connection connection = new Driver().connect(jdbcUrl(), new Properties())) {
+                Statement statement = connection.createStatement();
+                ResultSet resultSet = statement.executeQuery("{ \"find\": \"many\" }");
+                assertTrue(resultSet.next());
+                assertEquals(before + 1, openCursors(client), "the find leaves a cursor open on the server");
+
+                statement.close();
+
+                long deadline = System.currentTimeMillis() + 5000;
+                while (openCursors(client) > before && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(100);
+                }
+                assertEquals(before, openCursors(client), "closing the statement must close the cursor");
+                assertFalse(connection.isClosed());
+            }
+        }
+    }
+
+    /**
+     * A validation with the server unreachable honours its timeout instead of waiting for server
+     * selection (#9405).
+     */
+    @Test
+    void validation_of_an_unreachable_server_is_bounded_by_its_timeout() throws Exception {
+        java.sql.Connection connection;
+        try (Connection live = new Driver().connect(jdbcUrl(), new Properties())) {
+            assertTrue(live.isValid(1));
+            org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, () -> live.isValid(-1));
+        }
+        // a reserved port nothing listens on; the connection string's own selection timeout is the 30 s
+        // default
+        connection = new Driver().connect("jdbc:mongodb://127.0.0.1:1/" + DB, new Properties());
+        long start = System.nanoTime();
+        assertFalse(connection.isValid(1));
+        assertTrue((System.nanoTime() - start) < java.util.concurrent.TimeUnit.SECONDS.toNanos(5),
+                "the ping must stop after about the 1 s asked");
+        connection.close();
+    }
+
+    private static long openCursors(MongoClient client) {
+        Document status = client.getDatabase("admin")
+                                .runCommand(new Document("serverStatus", 1));
+        Document cursor = status.get("metrics", Document.class)
+                                .get("cursor", Document.class);
+        return ((Number) cursor.get("open", Document.class)
+                               .get("total")).longValue();
+    }
 }

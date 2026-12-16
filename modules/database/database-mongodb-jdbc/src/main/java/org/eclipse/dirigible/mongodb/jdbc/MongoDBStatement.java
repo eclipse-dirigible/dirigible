@@ -50,6 +50,12 @@ public class MongoDBStatement implements Statement {
     /** The batch list. */
     protected List<WriteModel<Document>> batchList = new ArrayList<WriteModel<Document>>();
 
+    /**
+     * The result set of the last find, whose cursor this statement closes with itself or on the next
+     * query.
+     */
+    private MongoDBResultSet openResultSet;
+
     /** The current collection. */
     protected String currentCollection;
 
@@ -103,6 +109,7 @@ public class MongoDBStatement implements Statement {
      */
     @Override
     public ResultSet executeQuery(String sql) throws SQLException {
+        this.closeOpenResultSet();
         MongoDatabase db = this.conn.getMongoDatabase();
         BsonDocument filterDocument = null;
         if (sql == null || sql.length() < 1) {
@@ -156,7 +163,8 @@ public class MongoDBStatement implements Statement {
             if (filterDocument.containsKey("collation")) {
                 searchHits.sort(filterDocument.getDocument("collation"));
             }
-            return new MongoDBResultSet(this, searchHits);
+            this.openResultSet = new MongoDBResultSet(this, searchHits);
+            return this.openResultSet;
         } else if (filterDocument.containsKey("count")) {
             String collectionName = filterDocument.getString("count")
                                                   .getValue();
@@ -221,8 +229,16 @@ public class MongoDBStatement implements Statement {
     @Override
     public void close() throws SQLException {
         // The connection belongs to the caller (a pool hands it out again), and it owns the client:
-        // closing a statement must never close either.
+        // closing a statement must never close either - but its open result set's server cursor goes.
+        this.closeOpenResultSet();
         this.isClosed = true;
+    }
+
+    private void closeOpenResultSet() throws SQLException {
+        if (this.openResultSet != null) {
+            this.openResultSet.close();
+            this.openResultSet = null;
+        }
     }
 
     /**
