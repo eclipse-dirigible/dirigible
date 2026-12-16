@@ -476,7 +476,8 @@ documents.controller('DocumentsController', ($scope, $http, $timeout, $element, 
             $http({
                 url: url,
                 method: 'DELETE',
-                data: pathsToDelete
+                data: pathsToDelete,
+                headers: { 'Content-Type': 'application/json' }
             }).then(() => {
                 refreshFolder();
             }, (error) => {
@@ -486,7 +487,7 @@ documents.controller('DocumentsController', ($scope, $http, $timeout, $element, 
                 });
                 dialogHub.showAlert({
                     title: LocaleService.t('documents:errMsg.deleteTitle', 'Failed to delete items'),
-                    message: error.data.err.message ?? LocaleService.t('documents:errMsg.delete', 'Could not delete file(s). Check console for errors.'),
+                    message: error.data?.message ?? error.data?.err?.message ?? LocaleService.t('documents:errMsg.delete', 'Could not delete file(s). Check console for errors.'),
                     type: AlertTypes.Error,
                     preformatted: false,
                 });
