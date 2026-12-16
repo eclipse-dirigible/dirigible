@@ -290,7 +290,7 @@ class TenantUsersSettingsIT extends KeycloakUserInterfaceIntegrationTest {
 
     /**
      * Asserts Harmonia's documented variant form of an alert (#8691): the variant, its icon and a
-     * title. A description alone renders muted whatever the variant.
+     * title. A description alone shows nothing of the variant.
      */
     private static void assertAlertForm(SelenideElement alert, String variant, String title) {
         alert.shouldHave(Condition.attribute("data-variant", variant));

@@ -24,7 +24,7 @@
       </li>
     </ul>
   </div>
-  <div x-show="state === 'loading'"><div x-h-spinner></div></div>
+  <div x-show="state === 'loading'"><div x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></div></div>
   <div x-show="state === 'error'" x-h-info-page>
     <div x-h-info-page-header>
       <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-error" role="presentation" aria-hidden="true"></svg></div>
@@ -45,6 +45,6 @@
   <!-- The chart, named for assistive technology by its report (Harmonia exposes it as a figure with a
        visually hidden table of its values). -->
   <div x-show="state === 'default'" class="flex-1" style="min-height: 20rem;">
-    <div x-ref="chartEl" ${chartDirective}="chartConfig" class="size-full" :aria-label="reportLabel()"></div>
+    <div x-ref="chartEl" ${chartDirective}="{ ...chartConfig, emptyLabel: T('$projectName:${tprefix}.messages.noDataTitle', 'No data'), tableLabels: { category: T('$projectName:${tprefix}.defaults.chartCategory', 'Category'), segment: T('$projectName:${tprefix}.defaults.chartSegment', 'Segment'), value: T('$projectName:${tprefix}.defaults.chartValue', 'Value') } }" class="size-full" :aria-label="reportLabel()"></div>
   </div>
 </div>

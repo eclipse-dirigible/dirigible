@@ -53,6 +53,14 @@ import com.google.gson.JsonParser;
  * Every {@code aria-label} of a page, hidden ones included (a select's search input lives in its
  * closed popover), is checked against the platform catalog: none may read an en-US text that
  * Bulgarian translates differently.
+ *
+ * <p>
+ * Harmonia words some controls itself unless the page hands it the words - a number input's step
+ * buttons and refusal, the pickers' refusals, navigation and time fields, a calendar's and a slot
+ * picker's screen reader text, the breadcrumb and pagination landmarks, a spinner, a split panel's
+ * resize handle. The words a page hands over ({@code data-*-label}, {@code data-label-*},
+ * {@code data-aria-*}) are checked like an {@code aria-label}, and so are the names Harmonia gives
+ * a control that carries none.
  */
 class AriaLabelsI18nHarmoniaIT extends UserInterfaceIntegrationTest {
 
@@ -69,7 +77,11 @@ class AriaLabelsI18nHarmoniaIT extends UserInterfaceIntegrationTest {
 
     private static final String CATALOGS = "/META-INF/dirigible/application-core/i18n/";
 
-    /** A picker on the form, so the page carries a select search. */
+    /**
+     * A picker on the form, so the page carries a select search; a number, a month, a week and a
+     * timestamp field, whose controls Harmonia words in English unless handed the words; a calendar
+     * entity and a slots entity, whose pages carry the calendar and the slot picker.
+     */
     private static final String INTENT_YAML = """
             name: arialabels
             languages: [en, bg]
@@ -80,29 +92,58 @@ class AriaLabelsI18nHarmoniaIT extends UserInterfaceIntegrationTest {
                   - { name: code, type: string, length: 3 }
               - name: Country
                 fields:
-                  - { name: id,   type: integer, primaryKey: true, generated: true }
-                  - { name: name, type: string, length: 100 }
+                  - { name: id,         type: integer, primaryKey: true, generated: true }
+                  - { name: name,       type: string, length: 100 }
+                  - { name: population, type: integer }
+                  - { name: founded,    type: month }
+                  - { name: census,     type: week }
+                  - { name: updatedAt,  type: timestamp }
+                  - { name: since,      type: date }
                 relations:
                   - { name: Currency, kind: manyToOne, to: Currency }
+              - name: Holiday
+                view: calendar
+                calendar: { start: day, title: name }
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, length: 100 }
+                  - { name: day,  type: date, required: true }
+              - name: Appointment
+                view: slots
+                slots: { start: startsAt, open: "09:00", close: "12:00", step: 60 }
+                fields:
+                  - { name: id,       type: integer, primaryKey: true, generated: true }
+                  - { name: startsAt, type: timestamp, required: true }
+                  - { name: title,    type: string, length: 60 }
             """;
 
     /**
-     * Every aria-label of the page once its catalogs are loaded, or {@code pending}; joined by a
-     * character no label carries.
-     *
-     * <p>
-     * Left out: the search input Harmonia creates inside an {@code x-h-select-search}. Harmonia 3.7.1
-     * copies the host's {@code aria-label} onto it once, when the select initialises, and never again -
-     * so on a page loaded straight into a form, before the catalogs arrive, it keeps the English
-     * fallback although the host's label turns Bulgarian. That is Harmonia's to fix (reported upstream
-     * from #9149); remove this exclusion with the {@code harmonia.version} bump that ships the fix.
+     * Every label of the page once its catalogs are loaded, or {@code pending}; joined by a character
+     * no label carries. A label is an {@code aria-label} a screen reader can reach, or the words a page
+     * hands a Harmonia control ({@code data-invalid-label}, {@code data-label-empty},
+     * {@code data-aria-prev-month}), which Harmonia speaks or shows in their place. An
+     * {@code aria-label} under {@code aria-hidden="true"} is not heard: Harmonia names every spinner
+     * "Loading", also one the page hides from a screen reader.
      */
-    private static final String ARIA_LABELS = """
+    private static final String LABELS = """
             if (!window.Alpine || !Alpine.store('i18n') || !Alpine.store('i18n').ready) return 'pending';
-            var labels = Array.from(document.querySelectorAll('[aria-label]:not([data-slot="select-search-input"])'))
-                              .map(function (e) { return e.getAttribute('aria-label'); });
+            var labels = [];
+            document.querySelectorAll('*').forEach(function (e) {
+                var heard = !e.closest('[aria-hidden="true"]');
+                Array.from(e.attributes).forEach(function (a) {
+                    if ((a.name === 'aria-label' && heard) || /^data-(?:.+-label|label-.+|aria-.+)$/.test(a.name)) labels.push(a.value);
+                });
+            });
             return labels.length ? labels.join('\\u0001') : 'pending';
             """;
+
+    /**
+     * The English names Harmonia gives a control that carries none and that no catalog holds as
+     * written: the breadcrumb and pagination landmarks, a date dialog's navigation, a time picker's
+     * day-period list, the slot picker, a chart.
+     */
+    private static final Set<String> HARMONIA_DEFAULTS = Set.of("breadcrumb", "pagination", "previous year", "previous month", "next month",
+            "next year", "choose month", "choose year", "Select meridiem", "Time slot picker", "Line chart", "Bar chart");
 
     @Autowired
     private IRepository repository;
@@ -122,8 +163,10 @@ class AriaLabelsI18nHarmoniaIT extends UserInterfaceIntegrationTest {
         Selenide.executeJavaScript("localStorage.setItem('codbex.harmonia.language', 'bg');");
 
         Set<String> english = englishOnlyTexts();
+        english.addAll(HARMONIA_DEFAULTS);
         List<String> problems = new ArrayList<>();
-        for (String page : List.of(APP + "/Country", APP + "/Country/create", APP + "/inbox", APPLICATION_SHELL + "/inbox")) {
+        for (String page : List.of(APP + "/Country", APP + "/Country/create", APP + "/Holiday", APP + "/Appointment", APP + "/inbox",
+                APPLICATION_SHELL + "/inbox")) {
             browser.openPath(page);
             Selenide.refresh();
             List<String> labels = labels();
@@ -137,16 +180,16 @@ class AriaLabelsI18nHarmoniaIT extends UserInterfaceIntegrationTest {
         assertTrue(problems.isEmpty(), "a screen reader hears English:\n  " + String.join("\n  ", problems));
     }
 
-    /** The page's aria-labels, polled until its catalogs are loaded and Alpine has re-rendered. */
+    /** The page's labels, polled until its catalogs are loaded and Alpine has re-rendered. */
     private static List<String> labels() {
         long deadline = System.currentTimeMillis() + POLL_TIMEOUT_MILLIS;
         String value;
         do {
-            value = Selenide.executeJavaScript(ARIA_LABELS);
+            value = Selenide.executeJavaScript(LABELS);
             if (value != null && !"pending".equals(value)) {
                 // one more beat for the bindings the catalogs' arrival re-evaluates
                 Selenide.sleep(POLL_INTERVAL_MILLIS * 4);
-                value = Selenide.executeJavaScript(ARIA_LABELS);
+                value = Selenide.executeJavaScript(LABELS);
                 return List.of(value.split("\u0001"));
             }
             Selenide.sleep(POLL_INTERVAL_MILLIS);

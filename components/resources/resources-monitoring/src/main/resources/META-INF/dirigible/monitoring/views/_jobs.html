@@ -15,7 +15,7 @@
           x-text="state.actionResult ? state.actionResult.text : ''"></span>
     <div x-h-toolbar-spacer></div>
     <button x-h-button data-variant="outline" data-size="sm" @click="state.load()" :disabled="state.loading">
-      <template x-if="state.loading"><span x-h-spinner class="size-4"></span></template>
+      <template x-if="state.loading"><span x-h-spinner class="size-4" :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></span></template>
       <svg role="presentation" x-h-lucide data-lucide="refresh-cw" x-show="!state.loading"></svg>
       <span x-text="T('monitoring:overview.refresh', 'Refresh')"></span>
     </button>
@@ -24,7 +24,7 @@
   <div x-h-split class="flex-1 min-h-0" data-orientation="horizontal" data-variant="border">
 
     <!-- Jobs -->
-    <div x-h-split-panel data-size="55%">
+    <div x-h-split-panel data-size="55%" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
       <div class="vbox size-full overflow-auto">
         <div x-show="state.loading" x-cloak class="vbox gap-2 p-3">
           <template x-for="i in 5" :key="i"><div x-h-skeleton class="h-6 w-full"></div></template>
@@ -84,7 +84,7 @@
     </div>
 
     <!-- Execution log of the selected job. -->
-    <div x-h-split-panel data-size="45%" :data-hidden="!state.selectedName">
+    <div x-h-split-panel data-size="45%" :data-hidden="!state.selectedName" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
       <template x-if="state.selected">
         <div class="vbox size-full min-h-0">
           <div x-h-toolbar data-size="sm">
@@ -154,7 +154,7 @@
         <button x-h-button data-variant="transparent" @click="state.closeTrigger()"
                 x-text="T('application-core:shell.defaults.cancel', 'Cancel')"></button>
         <button x-h-button data-variant="primary" :disabled="state.triggering" @click="state.trigger()">
-          <template x-if="state.triggering"><span x-h-spinner class="size-4"></span></template>
+          <template x-if="state.triggering"><span x-h-spinner class="size-4" :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></span></template>
           <span x-text="T('monitoring:jobs.trigger', 'Run now')"></span>
         </button>
       </div>
