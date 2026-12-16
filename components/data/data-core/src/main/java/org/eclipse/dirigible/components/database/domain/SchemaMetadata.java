@@ -14,6 +14,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.database.helpers.DatabaseMetadataHelper;
 import org.eclipse.dirigible.components.database.helpers.DatabaseMetadataHelper.Filter;
 import org.slf4j.Logger;
@@ -99,7 +100,7 @@ public class SchemaMetadata {
         } catch (Exception e) {
             this.procedures = new ArrayList<ProcedureMetadata>();
             if (logger.isErrorEnabled()) {
-                logger.error("Cannot list the {} of schema [{}]", "procedures", name, e);
+                logger.error("Cannot list the {} of schema [{}]", "procedures", LogSanitizer.sanitize(name), e);
             }
         }
 
@@ -108,7 +109,7 @@ public class SchemaMetadata {
         } catch (Exception e) {
             this.functions = new ArrayList<FunctionMetadata>();
             if (logger.isErrorEnabled()) {
-                logger.error("Cannot list the {} of schema [{}]", "functions", name, e);
+                logger.error("Cannot list the {} of schema [{}]", "functions", LogSanitizer.sanitize(name), e);
             }
         }
 
@@ -117,7 +118,7 @@ public class SchemaMetadata {
         } catch (Exception e) {
             this.sequences = new ArrayList<SequenceMetadata>();
             if (logger.isErrorEnabled()) {
-                logger.error("Cannot list the {} of schema [{}]", "sequences", name, e);
+                logger.error("Cannot list the {} of schema [{}]", "sequences", LogSanitizer.sanitize(name), e);
             }
         }
     }
