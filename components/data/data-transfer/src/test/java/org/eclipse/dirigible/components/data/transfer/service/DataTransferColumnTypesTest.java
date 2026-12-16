@@ -9,7 +9,9 @@
  */
 package org.eclipse.dirigible.components.data.transfer.service;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -61,13 +63,41 @@ class DataTransferColumnTypesTest {
     }
 
     @Test
-    void jsonBecomesTextAndATypeWithNoStandardCounterpartIsLeftForTheCreationToRefuseByName() {
+    void jsonBecomesTextAndATypeWithNoStandardCounterpartIsLeftAsItIs() {
         PersistenceTableModel table = table(column("a", "jsonb", Integer.MAX_VALUE), column("b", "json", Integer.MAX_VALUE),
-                column("c", "interval", 0), column("d", "uuid", 0));
+                column("c", "interval", 0), column("d", "timetz", 0));
 
         DataTransferColumnTypes.standardize(table);
 
-        assertEquals(List.of("CLOB", "CLOB", "interval", "uuid"), types(table));
+        assertEquals(List.of("CLOB", "CLOB", "interval", "timetz"), types(table));
+    }
+
+    @Test
+    void aUuidAndATimestampWithTimeZoneAreSupported() {
+        PersistenceTableModel table = table(column("a", "uuid", 0), column("b", "timestamptz", 35));
+
+        DataTransferColumnTypes.standardize(table);
+
+        assertDoesNotThrow(() -> DataTransferColumnTypes.requireSupported(table));
+    }
+
+    @Test
+    void anUnsupportedTypeIsRefusedNamingTheTableTheColumnAndTheType() {
+        PersistenceTableModel table = table(column("a", "int4", 10), column("DURATION", "interval", 0));
+        DataTransferColumnTypes.standardize(table);
+
+        IllegalArgumentException refusal =
+                assertThrows(IllegalArgumentException.class, () -> DataTransferColumnTypes.requireSupported(table));
+
+        assertEquals("The type interval of column DURATION of table T is not supported for transfer", refusal.getMessage());
+    }
+
+    @Test
+    void aTimeWithATimeZoneIsRefusedInsteadOfLosingItsOffset() {
+        PersistenceTableModel table = table(column("AT", "timetz", 0));
+        DataTransferColumnTypes.standardize(table);
+
+        assertThrows(IllegalArgumentException.class, () -> DataTransferColumnTypes.requireSupported(table));
     }
 
     private static PersistenceTableModel table(PersistenceTableColumnModel... columns) {

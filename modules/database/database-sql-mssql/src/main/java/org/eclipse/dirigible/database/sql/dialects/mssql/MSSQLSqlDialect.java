@@ -172,6 +172,8 @@ public class MSSQLSqlDialect extends
 
             // --- Date & Time ---
             case TIMESTAMP, DATETIME -> "DATETIME2"; // DATETIME2 is preferred over DATETIME
+            case TIMESTAMP_WITH_TIME_ZONE -> "DATETIMEOFFSET";
+            case UUID -> "UNIQUEIDENTIFIER";
 
             default -> super.getDataTypeName(dataType);
         };
@@ -290,5 +292,15 @@ public class MSSQLSqlDialect extends
     @Override
     public String alterColumnType(String table, String column, String type) {
         return null;
+    }
+
+    /**
+     * UUID and TIMESTAMP WITH TIME ZONE are UNIQUEIDENTIFIER and DATETIMEOFFSET here.
+     *
+     * @return the transfer-only types this database has
+     */
+    @Override
+    protected Set<DataType> getTransferOnlyDataTypes() {
+        return Set.of(DataType.UUID, DataType.TIMESTAMP_WITH_TIME_ZONE);
     }
 }

@@ -87,6 +87,18 @@ class DataTransferServiceTest {
         String error = handler.errors.get(0);
         assertFalse(error.contains("null"), error);
         assertTrue(error.contains("INTERVAL"), error);
+        assertTrue(error.contains("column SPAN of table TOKENS is not supported for transfer"), error);
+    }
+
+    @Test
+    void aRunTheUserStoppedIsNotReportedAsFinished() throws Exception {
+        execute(source, "CREATE TABLE SRC.CUSTOMERS (ID INTEGER PRIMARY KEY, NAME VARCHAR(20))");
+        execute(source, "INSERT INTO SRC.CUSTOMERS VALUES (1, 'Ada')");
+        handler.stopWhenDataTransferStarts = true;
+
+        run();
+
+        assertEquals(null, handler.finished, "a stopped run does not claim to have finished");
     }
 
     @Test
@@ -139,6 +151,15 @@ class DataTransferServiceTest {
                 DataTransferService.describeCause(new IllegalStateException(null, new Exception("boom"))));
     }
 
+    @Test
+    void aCauseCycleDoesNotLoopForever() {
+        Exception first = new Exception("first");
+        Exception second = new Exception("second", first);
+        first.initCause(second);
+
+        assertEquals("first <- second", DataTransferService.describeCause(first));
+    }
+
     private void run() throws Exception {
         DataTransferConfiguration configuration = new DataTransferConfiguration();
         configuration.setSourceSchema("SRC");
@@ -180,6 +201,20 @@ class DataTransferServiceTest {
         private final List<String> errors = new ArrayList<>();
 
         private String finished;
+
+        private boolean stopWhenDataTransferStarts;
+
+        private boolean dataTransferStarted;
+
+        @Override
+        public void dataTransferStarted() {
+            dataTransferStarted = true;
+        }
+
+        @Override
+        public boolean isStopped() {
+            return stopWhenDataTransferStarts && dataTransferStarted;
+        }
 
         @Override
         public void transferFinished(int transferred, int failed, int skipped) {

@@ -9,6 +9,7 @@
  */
 package org.eclipse.dirigible.database.sql.dialects.snowflake;
 
+import org.eclipse.dirigible.database.sql.DataType;
 import org.eclipse.dirigible.database.sql.builders.AlterBranchingBuilder;
 import org.eclipse.dirigible.database.sql.builders.DropBranchingBuilder;
 import org.eclipse.dirigible.database.sql.builders.records.DeleteBuilder;
@@ -240,5 +241,21 @@ public class SnowflakeSqlDialect extends
     @Override
     public Set<String> checkConstraints(Connection connection, String table) {
         return null;
+    }
+
+    /**
+     * TIMESTAMP WITH TIME ZONE is TIMESTAMP_TZ here; there is no UUID type.
+     *
+     * @param dataType the data type
+     * @return the data type name
+     */
+    @Override
+    public String getDataTypeName(DataType dataType) {
+        return dataType == DataType.TIMESTAMP_WITH_TIME_ZONE ? "TIMESTAMP_TZ" : super.getDataTypeName(dataType);
+    }
+
+    @Override
+    protected Set<DataType> getTransferOnlyDataTypes() {
+        return Set.of(DataType.TIMESTAMP_WITH_TIME_ZONE);
     }
 }

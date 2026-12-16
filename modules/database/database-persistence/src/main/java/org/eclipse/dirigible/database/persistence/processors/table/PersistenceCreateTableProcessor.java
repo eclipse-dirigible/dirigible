@@ -55,7 +55,7 @@ public class PersistenceCreateTableProcessor extends AbstractPersistenceProcesso
                                                           .table(tableModel.getTableName());
         for (PersistenceTableColumnModel columnModel : tableModel.getColumns()) {
             DataType dataType;
-            dataType = DataType.valueOfByName(columnModel.getType());
+            dataType = DataType.valueOfByTransferName(columnModel.getType());
             switch (dataType) {
                 case VARCHAR:
                     createTableBuilder.columnVarchar(columnModel.getName(), columnModel.getLength(), columnModel.isPrimaryKey(),

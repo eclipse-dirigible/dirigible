@@ -302,9 +302,7 @@ public class WriterDataTransferCallbackHandler implements DataTransferCallbackHa
     @Override
     public void stopTransfer() {
         stopped = true;
-        if (logger.isDebugEnabled()) {
-            logger.debug("Transfer has been stopped.", SEVERITY_WARNING);
-        }
+        write("Transfer has been stopped.", SEVERITY_WARNING);
     }
 
     /**

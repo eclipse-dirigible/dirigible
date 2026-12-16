@@ -9,18 +9,26 @@
  */
 package org.eclipse.dirigible.components.data.transfer.service;
 
+import java.math.BigDecimal;
+import java.sql.Blob;
+import java.sql.Clob;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.sql.Time;
+import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 import javax.sql.DataSource;
 
@@ -128,6 +136,9 @@ public class DataTransferService {
                 sourceConnection.setSchema(configuration.getSourceSchema());
                 targetConnection.setSchema(configuration.getTargetSchema());
                 TransferOutcome outcome = transferDataTables(tables, sourceConnection, targetConnection, handler);
+                if (handler.isStopped()) {
+                    return;
+                }
 
                 handler.transferFinished(outcome.transferred(), outcome.failed(), outcome.skipped());
 
@@ -216,6 +227,7 @@ public class DataTransferService {
 
                 SqlFactory targetSql = SqlFactory.getNative(targetConnection);
                 if (!targetSql.existsTable(targetConnection, tableModel.getTableName())) {
+                    DataTransferColumnTypes.requireSupported(tableModel);
                     PersistenceCreateTableProcessor createTableProcessor = new PersistenceCreateTableProcessor(null);
                     createTableProcessor.create(targetConnection, tableModel);
                 } else if (hasRows(targetConnection, targetSql, tableModel.getTableName())) {
@@ -238,6 +250,7 @@ public class DataTransferService {
                     try (ResultSet rs = pstmtSource.executeQuery()) {
                         ResultSetMetaData resultSetMetaData = rs.getMetaData();
 
+                        Map<String, NumericLimit> numericLimits = NumericLimit.of(tableModel);
                         InsertBuilder insertBuilder = SqlFactory.getNative(targetConnection)
                                                                 .insert()
                                                                 .into(tableModel.getTableName());
@@ -255,7 +268,7 @@ public class DataTransferService {
                                     return new TransferOutcome(transferred, failed, skipped);
                                 }
                                 for (int i = 1; i <= resultSetMetaData.getColumnCount(); i++) {
-                                    copyValue(rs, resultSetMetaData, pstmtTarget, i);
+                                    copyValue(rs, resultSetMetaData, pstmtTarget, i, numericLimits, tableModel.getTableName());
                                 }
                                 handler.recordTransferFinished(tableModel.getTableName(), ++transferedRecords);
                                 pstmtTarget.addBatch();
@@ -293,52 +306,90 @@ public class DataTransferService {
     }
 
     /**
-     * Copies the value of one column of the current row into the insert statement. A NULL stays a NULL
-     * whatever the column's type, and a number never passes through a floating point type it does not
-     * declare.
+     * Copies the value of one column of the current row into the insert statement. The value is read
+     * once, a NULL stays a NULL whatever the column's type, a number never passes through a floating
+     * point type it does not declare, and a decimal that does not fit the column the target was created
+     * with fails the table instead of being rounded.
      *
      * @param rs the source result set, positioned on the row
      * @param metadata the metadata of the result set
      * @param statement the insert statement of the target
      * @param index the 1-based column index
-     * @throws SQLException if reading or writing the value fails
+     * @param numericLimits the declared precision and scale of the decimal columns, by upper-case name
+     * @param tableName the table being copied
+     * @throws SQLException if reading or writing the value fails, or a decimal does not fit
      */
-    private static void copyValue(ResultSet rs, ResultSetMetaData metadata, PreparedStatement statement, int index) throws SQLException {
+    private static void copyValue(ResultSet rs, ResultSetMetaData metadata, PreparedStatement statement, int index,
+            Map<String, NumericLimit> numericLimits, String tableName) throws SQLException {
         int type = metadata.getColumnType(index);
-        String typeName = metadata.getColumnTypeName(index);
-        if (rs.getObject(index) == null) {
+        Object value = readValue(rs, type, metadata.getColumnTypeName(index), index);
+        if (value == null || rs.wasNull()) {
             statement.setNull(index, type == Types.OTHER ? Types.NULL : type);
             return;
         }
+        if (value instanceof BigDecimal decimal) {
+            NumericLimit limit = numericLimits.get(metadata.getColumnName(index)
+                                                           .toUpperCase(Locale.ROOT));
+            if (limit != null) {
+                limit.require(decimal, tableName, metadata.getColumnName(index));
+            }
+        }
+        switch (value) {
+            case Long number -> statement.setLong(index, number);
+            case Integer number -> statement.setInt(index, number);
+            case Short number -> statement.setShort(index, number);
+            case Byte number -> statement.setByte(index, number);
+            case Boolean flag -> statement.setBoolean(index, flag);
+            case Float number -> statement.setFloat(index, number);
+            case Double number -> statement.setDouble(index, number);
+            case BigDecimal number -> statement.setBigDecimal(index, number);
+            case byte[] bytes -> statement.setBytes(index, bytes);
+            case String text -> statement.setString(index, text);
+            case java.sql.Date date -> statement.setDate(index, date);
+            case Time time -> statement.setTime(index, time);
+            case Timestamp timestamp -> statement.setTimestamp(index, timestamp);
+            case Blob blob -> statement.setBlob(index, blob);
+            case Clob clob -> statement.setClob(index, clob);
+            case java.sql.Array array -> statement.setArray(index, array);
+            default -> statement.setObject(index, value);
+        }
+    }
+
+    /**
+     * Reads the value of one column once, with the getter its type calls for. A primitive getter
+     * answers a default for a NULL, which the caller tells apart with {@code wasNull()}.
+     */
+    private static Object readValue(ResultSet rs, int type, String typeName, int index) throws SQLException {
+        if (type == Types.TIME_WITH_TIMEZONE || "timetz".equalsIgnoreCase(typeName)) {
+            throw new SQLException("A time with a time zone cannot be copied: its offset would be lost");
+        }
         if (isWithTimeZone(type, typeName)) {
-            statement.setObject(index, rs.getObject(index, OffsetDateTime.class));
-            return;
+            return rs.getObject(index, OffsetDateTime.class);
         }
         if (type == Types.OTHER && typeName != null && typeName.toLowerCase(Locale.ROOT)
                                                                .startsWith("json")) {
-            statement.setString(index, rs.getString(index));
-            return;
+            return rs.getString(index);
         }
-        switch (type) {
-            case Types.ARRAY -> statement.setArray(index, rs.getArray(index));
-            case Types.BIGINT -> statement.setLong(index, rs.getLong(index));
-            case Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY -> statement.setBytes(index, rs.getBytes(index));
-            case Types.BIT, Types.BOOLEAN -> statement.setBoolean(index, rs.getBoolean(index));
-            case Types.BLOB -> statement.setBlob(index, rs.getBlob(index));
-            case Types.CLOB -> statement.setClob(index, rs.getClob(index));
-            case Types.DATE -> statement.setDate(index, rs.getDate(index));
-            case Types.DECIMAL, Types.NUMERIC -> statement.setBigDecimal(index, rs.getBigDecimal(index));
-            case Types.DOUBLE, Types.FLOAT -> statement.setDouble(index, rs.getDouble(index));
-            case Types.REAL -> statement.setFloat(index, rs.getFloat(index));
-            case Types.INTEGER -> statement.setInt(index, rs.getInt(index));
-            case Types.SMALLINT -> statement.setShort(index, rs.getShort(index));
-            case Types.TINYINT -> statement.setByte(index, rs.getByte(index));
-            case Types.TIME, Types.TIME_WITH_TIMEZONE -> statement.setTime(index, rs.getTime(index));
-            case Types.TIMESTAMP -> statement.setTimestamp(index, rs.getTimestamp(index));
-            case Types.CHAR, Types.VARCHAR, Types.LONGVARCHAR, Types.NCHAR, Types.NVARCHAR, Types.LONGNVARCHAR, Types.NCLOB -> statement.setString(
-                    index, rs.getString(index));
-            default -> statement.setObject(index, rs.getObject(index));
-        }
+        return switch (type) {
+            case Types.ARRAY -> rs.getArray(index);
+            case Types.BIGINT -> rs.getLong(index);
+            case Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY -> rs.getBytes(index);
+            case Types.BIT, Types.BOOLEAN -> rs.getBoolean(index);
+            case Types.BLOB -> rs.getBlob(index);
+            case Types.CLOB -> rs.getClob(index);
+            case Types.DATE -> rs.getDate(index);
+            case Types.DECIMAL, Types.NUMERIC -> rs.getBigDecimal(index);
+            case Types.DOUBLE, Types.FLOAT -> rs.getDouble(index);
+            case Types.REAL -> rs.getFloat(index);
+            case Types.INTEGER -> rs.getInt(index);
+            case Types.SMALLINT -> rs.getShort(index);
+            case Types.TINYINT -> rs.getByte(index);
+            case Types.TIME -> rs.getTime(index);
+            case Types.TIMESTAMP -> rs.getTimestamp(index);
+            case Types.CHAR, Types.VARCHAR, Types.LONGVARCHAR, Types.NCHAR, Types.NVARCHAR, Types.LONGNVARCHAR, Types.NCLOB -> rs.getString(
+                    index);
+            default -> rs.getObject(index);
+        };
     }
 
     /**
@@ -382,7 +433,8 @@ public class DataTransferService {
      */
     static String describeCause(Throwable failure) {
         List<String> parts = new ArrayList<>();
-        for (Throwable current = failure; current != null; current = current.getCause() == current ? null : current.getCause()) {
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Throwable current = failure; current != null && seen.add(current); current = current.getCause()) {
             String message = current.getMessage();
             String part = message == null || message.isBlank() ? current.getClass()
                                                                         .getSimpleName()
