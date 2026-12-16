@@ -132,7 +132,12 @@ class CamelComponentCatalogueTest {
 
     @Test
     void camelComponentsAreAtTheShippedCamelVersion() throws IOException {
-        String camelVersion = new DefaultCamelContext().getVersion();
+        String camelVersion;
+        try (CamelContext context = new DefaultCamelContext()) {
+            camelVersion = context.getVersion();
+        } catch (Exception e) {
+            throw new IOException(e);
+        }
         for (JsonNode descriptor : offeredComponents(CATALOGUE_FOLDERS.get(0)).values()) {
             JsonNode component = descriptor.get("component");
             if (CAMEL_GROUP_ID.equals(component.get("groupId")

@@ -106,6 +106,14 @@ Never `mvn install` while an IT run is in progress in any worktree (`pgrep -fl m
     && node build.js` in `generate-sources`). `package.json` pins esbuild and every bundled package
     exactly (there is no lockfile); a floating range is what made the bundle change on its own. Bump a
     pin and commit the rebuilt bundle together.
+  - The integrations editor's component catalogue, `designer/components/components.json` +
+    `components.properties` in `components/ui/editor-integrations` and in
+    `components/resources/resources-karavan-libs` (#9403). Not rewritten by a build: it is the Camel
+    components the runtime ships, and `CamelComponentCatalogueTest` (engine-camel) fails on every Camel
+    version bump or added Camel dependency until it is regenerated with
+    `mvn -pl components/engine/engine-camel test -Dtest=CamelComponentCatalogueTest -Dcamel.catalogue.regenerate=true`
+    - commit the four rewritten files. The designer bundle next to them carries hand patches, see
+    `components/ui/editor-integrations/PATCHES.md`.
 
   A build WITHOUT `-P quick-build` (license plugin active) also adds a second license header to the
   database and monitoring shell `index.html` (#8763) - same rule, not your change.

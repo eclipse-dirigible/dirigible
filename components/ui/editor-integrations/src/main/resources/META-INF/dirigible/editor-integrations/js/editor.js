@@ -70,6 +70,7 @@ editorView.controller('EditorViewController', ($scope, $window, WorkspaceService
         $scope.errorMessage = 'The \'contentType\' data parameter is missing.';
     } else {
         editorScope = $scope;
+        if (top.PlatformScriptEngine !== true) hideScriptStepComponent();
         const script = document.createElement('script');
         script.src = "designer/static/js/main.0447b661.js";
         document.getElementsByTagName('head')[0].appendChild(script);
@@ -120,6 +121,21 @@ editorView.controller('EditorViewController', ($scope, $window, WorkspaceService
         }
     });
 });
+
+// Where no JavaScript engine is deployed, a route with the 'dirigible-java-script' step is refused at start,
+// so the designer's component palette (read from designer/components/components.json) does not offer it.
+function hideScriptStepComponent() {
+    const designerFetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+        const response = designerFetch(input, init);
+        const url = typeof input === 'string' ? input : input?.url;
+        if (!url || !url.endsWith('designer/components/components.json')) return response;
+        return response.then(r => r.json()).then(components => new Response(
+            JSON.stringify(components.filter(descriptor => descriptor.component?.name !== 'dirigible-java-script')),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+        ));
+    };
+}
 
 function getBaseUrl() {
     return editorScope.workspaceApiBaseUrl;
