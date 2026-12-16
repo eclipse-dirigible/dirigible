@@ -69,6 +69,11 @@ public class JavaDebugBridge {
      */
     private final Path workspaceRoot;
 
+    /**
+     * The JDWP port of the last {@code attach} request the browser sent, for classifying its failure.
+     */
+    private volatile int attachPort;
+
     JavaDebugBridge(Socket dapSocket, String virtualPathPrefix, String realPathPrefix) throws IOException {
         this.dapSocket = dapSocket;
         this.dapOut = dapSocket.getOutputStream();
@@ -106,6 +111,7 @@ public class JavaDebugBridge {
             return;
         }
         try {
+            rememberAttachPort(json);
             byte[] body = translateSourcePaths(json).getBytes(StandardCharsets.UTF_8);
             String header = "Content-Length: " + body.length + "\r\n\r\n";
             dapOut.write(header.getBytes(StandardCharsets.UTF_8));
@@ -311,7 +317,7 @@ public class JavaDebugBridge {
                     if (body.length == 0) {
                         break;
                     }
-                    broadcast(translateSourcePathsToVirtual(new String(body, StandardCharsets.UTF_8)));
+                    broadcast(translateSourcePathsToVirtual(describeAttachFailure(new String(body, StandardCharsets.UTF_8))));
                 }
             } catch (IOException e) {
                 if (isAlive()) {
@@ -322,6 +328,56 @@ public class JavaDebugBridge {
         }, "java-debug-dap-reader");
         t.setDaemon(true);
         t.start();
+    }
+
+    private void rememberAttachPort(String json) {
+        if (!json.contains("\"attach\"")) {
+            return;
+        }
+        try {
+            JsonNode root = mapper.readTree(json);
+            if ("attach".equals(root.path("command")
+                                    .asText())) {
+                attachPort = root.path("arguments")
+                                 .path("port")
+                                 .asInt(0);
+            }
+        } catch (Exception e) {
+            logger.warn("[java-debug] Could not read the port of an attach request", e);
+        }
+    }
+
+    /**
+     * Adds {@code dirigibleFailure: {code, port}} to a failed {@code attach} response, because the
+     * debug adapter words every failure alike; the view words the sentence from the code. The adapter's
+     * own message stays in the response and is logged here.
+     */
+    private String describeAttachFailure(String json) {
+        if (!json.contains("\"attach\"")) {
+            return json;
+        }
+        try {
+            JsonNode root = mapper.readTree(json);
+            if (!"response".equals(root.path("type")
+                                       .asText())
+                    || !"attach".equals(root.path("command")
+                                            .asText())
+                    || root.path("success")
+                           .asBoolean(true)) {
+                return json;
+            }
+            int port = attachPort;
+            AttachFailure failure = AttachFailure.classify(port);
+            logger.warn("[java-debug] Attach to port {} failed ({}): {}", port, failure, root.path("message")
+                                                                                             .asText());
+            ObjectNode detail = ((ObjectNode) root).putObject("dirigibleFailure");
+            detail.put("code", failure.name());
+            detail.put("port", port);
+            return mapper.writeValueAsString(root);
+        } catch (Exception e) {
+            logger.warn("[java-debug] Could not describe a failed attach", e);
+            return json;
+        }
     }
 
     private void broadcast(String json) {

@@ -228,14 +228,14 @@ javaDebugApp.controller('JavaDebugController', ($scope, $timeout, $interval, Lay
             stopConnectingAnimation();
             $scope.$evalAsync(() => { if (socket === ws) failAttach('Could not reach the debug service.'); });
         };
-        socket.onclose = () => {
+        socket.onclose = (closeEvent) => {
             if (socket !== ws) return;
             stopConnectingAnimation();
             $scope.$evalAsync(() => {
                 if (socket !== ws) return;
                 if ($scope.status === 'connecting') {
                     // The service closed the socket before the attach answered (for example, the workspace does not exist).
-                    failAttach('The debug service closed the connection before the debugger was attached.');
+                    failAttach(closedWhileConnectingReason(closeEvent.code));
                     return;
                 }
                 if ($scope.status !== 'disconnected' && $scope.status !== 'error') {
@@ -274,9 +274,31 @@ javaDebugApp.controller('JavaDebugController', ($scope, $timeout, $interval, Lay
         closeSocket();
     }
 
+    // The sentence is composed here; the debug service classifies the failure (dirigibleFailure.code) because the
+    // adapter words them all alike. The adapter's own message goes to the console.
     function attachFailureReason(msg) {
-        const hint = `The platform JVM must be started with a JDWP agent on port ${jdwpPort}.`;
-        return (msg && msg.message) ? `${msg.message.replace(/[.\s]+$/, '')}. ${hint}` : `Failed to attach to localhost:${jdwpPort}. ${hint}`;
+        const failure = msg && msg.dirigibleFailure;
+        const port = (failure && failure.port) || jdwpPort;
+        switch (failure && failure.code) {
+            case 'NO_AGENT':
+                return `Could not attach: no debug agent is listening on port ${port}. Start the instance with DIRIGIBLE_JAVA_DEBUG_JDWP_PORT=${port} to enable it.`;
+            case 'TIMEOUT':
+                return `Could not attach: the JVM on port ${port} did not answer in time.`;
+            case 'ATTACH_REFUSED':
+                return `Could not attach: the process on port ${port} did not accept the debugger. It may not be a JDWP agent, or another debugger is attached.`;
+            default: {
+                const firstLine = msg && msg.message ? String(msg.message).split('\n')[0].trim() : '';
+                return `Could not attach to the JVM on port ${port}.${firstLine ? ` ${firstLine}` : ''}`;
+            }
+        }
+    }
+
+    function closedWhileConnectingReason(code) {
+        switch (code) {
+            case 1008: return `Could not attach: the workspace '${currentWorkspace}' does not exist.`;
+            case 1013: return 'Could not attach: the server cannot start another language server right now.';
+            default: return 'Could not attach: the debug service closed the connection.';
+        }
     }
 
     function clearPausedState() {
@@ -329,7 +351,7 @@ javaDebugApp.controller('JavaDebugController', ($scope, $timeout, $interval, Lay
             case 'initialize':
                 if (!msg.success) {
                     stopConnectingAnimation();
-                    $scope.$evalAsync(() => failAttach(`The debug adapter refused to initialize${msg.message ? ` (${msg.message})` : ''}.`));
+                    $scope.$evalAsync(() => failAttach('Could not attach: the debug adapter refused to initialize.'));
                     break;
                 }
                 sendDap('attach', { hostName: 'localhost', port: jdwpPort });
