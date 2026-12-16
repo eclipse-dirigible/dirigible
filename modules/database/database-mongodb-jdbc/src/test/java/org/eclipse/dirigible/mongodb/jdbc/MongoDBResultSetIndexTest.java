@@ -174,6 +174,8 @@ public class MongoDBResultSetIndexTest {
 
     private static void assertEmpty(ResultSet resultSet) throws SQLException {
         assertNotNull(resultSet);
+        assertEquals(0, resultSet.getMetaData()
+                                 .getColumnCount());
         assertFalse(resultSet.next());
     }
 }

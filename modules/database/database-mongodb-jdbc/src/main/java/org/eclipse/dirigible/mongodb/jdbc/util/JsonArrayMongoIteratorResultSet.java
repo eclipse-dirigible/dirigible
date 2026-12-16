@@ -33,6 +33,8 @@ import java.util.Calendar;
 import java.util.Iterator;
 import java.util.Map;
 
+import org.eclipse.dirigible.mongodb.jdbc.MongoDBResultSetMetaData;
+
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -59,6 +61,9 @@ public class JsonArrayMongoIteratorResultSet implements ResultSet {
     /** The is closed. */
     boolean isClosed = false;
 
+    /** Whether the result set has no rows, and therefore no columns. */
+    private final boolean empty;
+
     /** The mapper. */
     private static ObjectMapper MAPPER = new ObjectMapper();
 
@@ -69,6 +74,7 @@ public class JsonArrayMongoIteratorResultSet implements ResultSet {
      */
     public JsonArrayMongoIteratorResultSet(ArrayNode array) {
         this.cursor = array.iterator();
+        this.empty = array.isEmpty();
     }
 
     /**
@@ -600,6 +606,9 @@ public class JsonArrayMongoIteratorResultSet implements ResultSet {
      */
     @Override
     public ResultSetMetaData getMetaData() throws SQLException {
+        if (this.empty) {
+            return new MongoDBResultSetMetaData(null);
+        }
         throw new SQLException("Not supported");
     }
 
