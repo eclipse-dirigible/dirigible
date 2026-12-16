@@ -69,6 +69,13 @@ class IntentCrossModelAgreeGuardIT extends IntegrationTest {
 
     private static final String MESSAGE = "This payment belongs to a different customer than the invoice";
 
+    /** A translator's Bulgarian for the junction check, in the junction model's catalog (#9359). */
+    private static final String MESSAGE_BG = "Плащането е на друг клиент, не на този от фактурата";
+
+    private static final String CONSUMER_BG_OVERLAY = """
+            { "billing-model": { "checks": { "InvoicePayment_agree_0": "%s" } } }
+            """.formatted(MESSAGE_BG);
+
     private static final String OWNER_INTENT = """
             name: payments
             description: cross-model agree fixture - the owner of the payment parent
@@ -181,6 +188,7 @@ class IntentCrossModelAgreeGuardIT extends IntegrationTest {
         generateProject(OWNER);
         writeIntent(CONSUMER, CONSUMER_INTENT);
         generateProject(CONSUMER);
+        writeFile(CONSUMER, "i18n/bg-BG/" + CONSUMER_MODEL + ".model.json", CONSUMER_BG_OVERLAY);
 
         String junctionRepository = contentOf(CONSUMER, "gen/" + CONSUMER_MODEL + "/data/invoicepayment/InvoicePaymentRepository.java");
         assertTrue(junctionRepository.contains("org.eclipse.dirigible.sdk.db.TargetAgreementRule"),
@@ -203,8 +211,21 @@ class IntentCrossModelAgreeGuardIT extends IntegrationTest {
         int invoice = create(invoices, "{\"Customer\":" + acme + ",\"Amount\":50}");
         int allocation = create(allocations, "{\"SalesInvoice\":" + invoice + ",\"CustomerPayment\":" + payment + ",\"Amount\":50}");
 
-        // The issue's reproduction: the allocated payment re-pointed to another customer was a 200.
-        assertRefused(payments + "/" + payment, "{\"Id\":" + payment + ",\"Customer\":" + globex + ",\"Amount\":50}");
+        // The issue's reproduction: the allocated payment re-pointed to another customer was a 200. The
+        // refusal is the junction check's catalog entry, naming the property, in the reader's language
+        // (#9359).
+        String repoint = "{\"Id\":" + payment + ",\"Customer\":" + globex + ",\"Amount\":50}";
+        assertRefused(payments + "/" + payment, repoint);
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .header("Accept-Language", "bg-BG")
+                                                 .body(repoint)
+                                                 .when()
+                                                 .put(payments + "/" + payment)
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("message", equalTo(MESSAGE_BG))
+                                                 .body("messageKey", equalTo(CONSUMER + ":billing-model.checks.InvoicePayment_agree_0"))
+                                                 .body("field", equalTo("Customer")));
         assertField(payments + "/" + payment, "Customer", acme);
         // The same-model parent keeps its own #7626 guard.
         assertRefused(invoices + "/" + invoice, "{\"Id\":" + invoice + ",\"Customer\":" + globex + ",\"Amount\":50}");
@@ -343,12 +364,16 @@ class IntentCrossModelAgreeGuardIT extends IntegrationTest {
     }
 
     private void writeIntent(String project, String yaml) {
-        String path = projectPath(project) + "/app.intent";
+        writeFile(project, "app.intent", yaml);
+    }
+
+    private void writeFile(String project, String fileName, String content) {
+        String path = projectPath(project) + "/" + fileName;
         IResource existing = repository.getResource(path);
         if (existing.exists()) {
-            existing.setContent(yaml.getBytes(StandardCharsets.UTF_8));
+            existing.setContent(content.getBytes(StandardCharsets.UTF_8));
         } else {
-            repository.createResource(path, yaml.getBytes(StandardCharsets.UTF_8));
+            repository.createResource(path, content.getBytes(StandardCharsets.UTF_8));
         }
     }
 
