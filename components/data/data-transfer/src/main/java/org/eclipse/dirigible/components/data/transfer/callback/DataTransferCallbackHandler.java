@@ -50,6 +50,17 @@ public interface DataTransferCallbackHandler {
     void transferFinished(int transferred, int failed, int skipped);
 
     /**
+     * Transfer stopped by the user.
+     *
+     * @param transferred the number of tables transferred
+     * @param failed the number of tables that failed
+     * @param skipped the number of tables skipped because the target already held rows
+     * @param inProgressTable the table the stop interrupted, or null when it came between tables
+     * @param copiedRows the rows of that table copied and committed before the stop
+     */
+    void transferStopped(int transferred, int failed, int skipped, String inProgressTable, int copiedRows);
+
+    /**
      * Transfer failed.
      *
      * @param error the error

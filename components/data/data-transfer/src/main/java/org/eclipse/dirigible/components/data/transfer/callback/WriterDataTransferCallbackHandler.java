@@ -123,13 +123,36 @@ public class WriterDataTransferCallbackHandler implements DataTransferCallbackHa
         } else {
             write("Transfer has been finished successfully - " + counts, SEVERITY_INFO);
         }
+        closeWriter();
+    }
+
+    private void closeWriter() {
         try {
             this.writer.close();
         } catch (IOException e) {
-            if (logger.isErrorEnabled()) {
-                logger.error(e.getMessage());
-            }
+            logger.error("The transfer log could not be closed", e);
         }
+    }
+
+    /**
+     * Transfer stopped: the closing line of a run the user stopped, a warning, never an error.
+     *
+     * @param transferred the number of tables transferred
+     * @param failed the number of tables that failed
+     * @param skipped the number of tables skipped
+     * @param inProgressTable the table the stop interrupted, or null
+     * @param copiedRows the rows of that table copied before the stop
+     */
+    @Override
+    public void transferStopped(int transferred, int failed, int skipped, String inProgressTable, int copiedRows) {
+        StringBuilder line = new StringBuilder("Transfer has been stopped - ");
+        line.append(String.format("tables transferred: %d, failed: %d, skipped: %d", transferred, failed, skipped));
+        if (inProgressTable != null) {
+            line.append(String.format(", stopped in table %s after %d rows, which stay in the target (a new run skips that table "
+                    + "as not empty until its rows are removed)", inProgressTable, copiedRows));
+        }
+        write(line.toString(), SEVERITY_WARNING);
+        closeWriter();
     }
 
     /**
@@ -302,7 +325,6 @@ public class WriterDataTransferCallbackHandler implements DataTransferCallbackHa
     @Override
     public void stopTransfer() {
         stopped = true;
-        write("Transfer has been stopped.", SEVERITY_WARNING);
     }
 
     /**

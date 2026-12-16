@@ -23,6 +23,7 @@ import java.util.UUID;
 
 import javax.sql.DataSource;
 
+import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.components.data.transfer.callback.DummyDataTransferCallbackHandler;
 import org.eclipse.dirigible.components.data.transfer.domain.DataTransferConfiguration;
 import org.h2.jdbcx.JdbcDataSource;
@@ -99,6 +100,70 @@ class DataTransferServiceTest {
         run();
 
         assertEquals(null, handler.finished, "a stopped run does not claim to have finished");
+        assertEquals("0/0/0 in null after 0", handler.stopped);
+    }
+
+    @Test
+    void aStopRequestedMidTableEndsTheTableWithinOneBatchAndReportsIt() throws Exception {
+        Configuration.set("DIRIGIBLE_DATABASE_TRANSFER_BATCH_SIZE", "10");
+        try {
+            execute(source, "CREATE TABLE SRC.BIG (ID INTEGER PRIMARY KEY)");
+            execute(source, "INSERT INTO SRC.BIG SELECT X FROM SYSTEM_RANGE(1, 100)");
+            handler.stopAtRow = 25;
+
+            run();
+
+            assertEquals(null, handler.finished, "a stopped run does not claim to have finished");
+            assertEquals("0/0/0 in BIG after 30", handler.stopped, "the stop is honoured at the batch boundary after row 25");
+            assertEquals(30, count(target, "TGT.BIG"), "the committed batches stay, none is half written");
+        } finally {
+            Configuration.remove("DIRIGIBLE_DATABASE_TRANSFER_BATCH_SIZE");
+        }
+    }
+
+    @Test
+    void aTableThatFailsPartWayIsTakenBackAndReportedAsSuch() throws Exception {
+        Configuration.set("DIRIGIBLE_DATABASE_TRANSFER_BATCH_SIZE", "10");
+        try {
+            execute(source, "CREATE TABLE SRC.LIMITED (ID INTEGER PRIMARY KEY, V INTEGER)");
+            execute(source, "INSERT INTO SRC.LIMITED SELECT X, X FROM SYSTEM_RANGE(1, 100)");
+            execute(target, "CREATE TABLE TGT.LIMITED (ID INTEGER PRIMARY KEY, V INTEGER CHECK (V < 45))");
+
+            run();
+
+            assertEquals("0/1/0", handler.finished);
+            assertEquals(0, count(target, "TGT.LIMITED"), "no half-filled table is left to be skipped as not empty on the next run");
+            assertTrue(handler.errors.get(0)
+                                     .contains("The 40 rows copied before it were removed again"),
+                    handler.errors.get(0));
+        } finally {
+            Configuration.remove("DIRIGIBLE_DATABASE_TRANSFER_BATCH_SIZE");
+        }
+    }
+
+    @Test
+    void aFailureInTheFirstBatchLeavesNothingBehind() throws Exception {
+        execute(source, "CREATE TABLE SRC.LIMITED (ID INTEGER PRIMARY KEY, V INTEGER)");
+        execute(source, "INSERT INTO SRC.LIMITED VALUES (1, 1), (2, 99)");
+        execute(target, "CREATE TABLE TGT.LIMITED (ID INTEGER PRIMARY KEY, V INTEGER CHECK (V < 45))");
+
+        run();
+
+        assertEquals("0/1/0", handler.finished);
+        assertEquals(0, count(target, "TGT.LIMITED"), "the open batch is rolled back, not committed with the end of the table");
+        assertFalse(handler.errors.get(0)
+                                  .contains("removed again"));
+    }
+
+    @Test
+    void anUnsupportedTypeIsRefusedWithoutTheInternalLookupTail() throws Exception {
+        execute(source, "CREATE TABLE SRC.TOKENS (ID INTEGER PRIMARY KEY, SPAN INTERVAL YEAR)");
+
+        run();
+
+        assertFalse(handler.errors.get(0)
+                                  .contains("DataType not found"),
+                handler.errors.get(0));
     }
 
     @Test
@@ -202,6 +267,24 @@ class DataTransferServiceTest {
 
         private String finished;
 
+        private String stopped;
+
+        private int stopAtRow = -1;
+
+        private boolean stopRequested;
+
+        @Override
+        public void recordTransferFinished(String tableName, int i) {
+            if (i >= stopAtRow && stopAtRow > 0) {
+                stopRequested = true;
+            }
+        }
+
+        @Override
+        public void transferStopped(int transferred, int failed, int skipped, String inProgressTable, int copiedRows) {
+            stopped = transferred + "/" + failed + "/" + skipped + " in " + inProgressTable + " after " + copiedRows;
+        }
+
         private boolean stopWhenDataTransferStarts;
 
         private boolean dataTransferStarted;
@@ -213,7 +296,7 @@ class DataTransferServiceTest {
 
         @Override
         public boolean isStopped() {
-            return stopWhenDataTransferStarts && dataTransferStarted;
+            return stopRequested || (stopWhenDataTransferStarts && dataTransferStarted);
         }
 
         @Override

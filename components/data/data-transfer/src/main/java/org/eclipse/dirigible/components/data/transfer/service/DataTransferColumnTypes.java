@@ -61,7 +61,7 @@ final class DataTransferColumnTypes {
             try {
                 DataType.valueOfByTransferName(column.getType());
             } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException(String.format("The type %s of column %s of table %s is not supported for transfer",
+                throw new UnsupportedColumnTypeException(String.format("The type %s of column %s of table %s is not supported for transfer",
                         column.getType(), column.getName(), tableModel.getTableName()), e);
             }
         }

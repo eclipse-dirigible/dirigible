@@ -130,13 +130,16 @@ public class DataTransferService {
                 List<PersistenceTableModel> tables =
                         DataTransferReverseTableProcessor.reverseTables(source, configuration.getSourceSchema(), handler);
                 if (handler.isStopped()) {
+                    handler.transferStopped(0, 0, 0, null, 0);
                     return;
                 }
                 tables = sortTables(tables, handler);
                 sourceConnection.setSchema(configuration.getSourceSchema());
                 targetConnection.setSchema(configuration.getTargetSchema());
                 TransferOutcome outcome = transferDataTables(tables, sourceConnection, targetConnection, handler);
-                if (handler.isStopped()) {
+                if (outcome.stopped()) {
+                    handler.transferStopped(outcome.transferred(), outcome.failed(), outcome.skipped(), outcome.stoppedTable(),
+                            outcome.stoppedRows());
                     return;
                 }
 
@@ -200,11 +203,20 @@ public class DataTransferService {
     /**
      * Transfer data.
      *
+     * <p>
+     * The target is written in batches of {@code DIRIGIBLE_DATABASE_TRANSFER_BATCH_SIZE} rows, each its
+     * own transaction (so no transaction is held over a whole table), and a stop is honoured at the
+     * next batch boundary, where no batch is open: the batches already committed stay, none is half
+     * written. A table that fails part-way is made all-or-nothing instead: the target table was empty
+     * when the copy began, so the rows of its committed batches are deleted again, and the created,
+     * empty table stays. Only when that deletion fails too is the table reported as partially copied
+     * with its row count.
+     *
      * @param tables the tables
      * @param sourceConnection the source connection
      * @param targetConnection the target connection
      * @param handler the handler
-     * @return how many tables were transferred, failed and were skipped
+     * @return how many tables were transferred, failed and were skipped, and where a stop interrupted
      */
     private TransferOutcome transferDataTables(List<PersistenceTableModel> tables, Connection sourceConnection, Connection targetConnection,
             DataTransferCallbackHandler handler) {
@@ -217,12 +229,13 @@ public class DataTransferService {
 
         for (PersistenceTableModel tableModel : tables) {
             if (handler.isStopped()) {
-                return new TransferOutcome(transferred, failed, skipped);
+                return new TransferOutcome(transferred, failed, skipped, true, null, 0);
             }
             if (logger.isInfoEnabled()) {
                 logger.info(String.format("Data transfer of table %s has been started...", tableModel.getTableName()));
             }
             handler.tableTransferStarted(tableModel.getTableName());
+            CopiedRows copied = new CopiedRows();
             try {
 
                 SqlFactory targetSql = SqlFactory.getNative(targetConnection);
@@ -236,51 +249,9 @@ public class DataTransferService {
                     continue;
                 }
 
-                String selectSQL = SqlFactory.getNative(sourceConnection)
-                                             .select()
-                                             .column("*")
-                                             .from(tableModel.getTableName())
-                                             .build();
-
-                handler.tableSelectSQL(selectSQL);
-
-                int transferedRecords = 0;
-
-                try (PreparedStatement pstmtSource = sourceConnection.prepareStatement(selectSQL)) {
-                    try (ResultSet rs = pstmtSource.executeQuery()) {
-                        ResultSetMetaData resultSetMetaData = rs.getMetaData();
-
-                        Map<String, NumericLimit> numericLimits = NumericLimit.of(tableModel);
-                        InsertBuilder insertBuilder = SqlFactory.getNative(targetConnection)
-                                                                .insert()
-                                                                .into(tableModel.getTableName());
-                        for (int i = 1; i <= resultSetMetaData.getColumnCount(); i++) {
-                            String columnName = resultSetMetaData.getColumnName(i);
-                            insertBuilder.column(columnName);
-                        }
-
-                        String insertSQL = insertBuilder.build();
-                        handler.tableInsertSQL(insertSQL);
-
-                        try (PreparedStatement pstmtTarget = targetConnection.prepareStatement(insertSQL)) {
-                            while (rs.next()) {
-                                if (handler.isStopped()) {
-                                    return new TransferOutcome(transferred, failed, skipped);
-                                }
-                                for (int i = 1; i <= resultSetMetaData.getColumnCount(); i++) {
-                                    copyValue(rs, resultSetMetaData, pstmtTarget, i, numericLimits, tableModel.getTableName());
-                                }
-                                handler.recordTransferFinished(tableModel.getTableName(), ++transferedRecords);
-                                pstmtTarget.addBatch();
-                                if (transferedRecords % BATCH_SIZE == 0) {
-                                    pstmtTarget.executeBatch();
-                                }
-                            }
-                            if (transferedRecords % BATCH_SIZE != 0) {
-                                pstmtTarget.executeBatch();
-                            }
-                        }
-                    }
+                boolean stopped = copyTable(tableModel, sourceConnection, targetConnection, handler, copied);
+                if (stopped) {
+                    return new TransferOutcome(transferred, failed, skipped, true, tableModel.getTableName(), copied.committed);
                 }
 
                 String message = String.format("Data of table %s has been transferred successfully.", tableModel.getTableName());
@@ -288,7 +259,7 @@ public class DataTransferService {
                     logger.info(message);
                 }
 
-                handler.tableTransferFinished(tableModel.getTableName(), transferedRecords);
+                handler.tableTransferFinished(tableModel.getTableName(), copied.committed);
                 transferred++;
 
             } catch (Exception e) {
@@ -296,13 +267,120 @@ public class DataTransferService {
                 if (logger.isErrorEnabled()) {
                     logger.error(error, e);
                 }
-                handler.tableTransferFailed(tableModel.getTableName(), error + " -> " + describeCause(e));
+                String reason = e instanceof UnsupportedColumnTypeException ? e.getMessage() : describeCause(e);
+                handler.tableTransferFailed(tableModel.getTableName(),
+                        error + " -> " + reason + undoPartialCopy(tableModel, targetConnection, copied));
                 failed++;
             }
         }
 
         handler.dataTransferFinished();
-        return new TransferOutcome(transferred, failed, skipped);
+        return new TransferOutcome(transferred, failed, skipped, false, null, 0);
+    }
+
+    /**
+     * Copies the rows of one table in batches, committing each, and checks for a stop after each one.
+     *
+     * @return true, if the run was stopped at a batch boundary
+     */
+    private boolean copyTable(PersistenceTableModel tableModel, Connection sourceConnection, Connection targetConnection,
+            DataTransferCallbackHandler handler, CopiedRows copied) throws SQLException {
+        String selectSQL = SqlFactory.getNative(sourceConnection)
+                                     .select()
+                                     .column("*")
+                                     .from(tableModel.getTableName())
+                                     .build();
+
+        handler.tableSelectSQL(selectSQL);
+
+        boolean autoCommit = targetConnection.getAutoCommit();
+        targetConnection.setAutoCommit(false);
+        try (PreparedStatement pstmtSource = sourceConnection.prepareStatement(selectSQL); ResultSet rs = pstmtSource.executeQuery()) {
+            ResultSetMetaData resultSetMetaData = rs.getMetaData();
+
+            Map<String, NumericLimit> numericLimits = NumericLimit.of(tableModel);
+            InsertBuilder insertBuilder = SqlFactory.getNative(targetConnection)
+                                                    .insert()
+                                                    .into(tableModel.getTableName());
+            for (int i = 1; i <= resultSetMetaData.getColumnCount(); i++) {
+                insertBuilder.column(resultSetMetaData.getColumnName(i));
+            }
+
+            String insertSQL = insertBuilder.build();
+            handler.tableInsertSQL(insertSQL);
+
+            try (PreparedStatement pstmtTarget = targetConnection.prepareStatement(insertSQL)) {
+                int inBatch = 0;
+                while (rs.next()) {
+                    for (int i = 1; i <= resultSetMetaData.getColumnCount(); i++) {
+                        copyValue(rs, resultSetMetaData, pstmtTarget, i, numericLimits, tableModel.getTableName());
+                    }
+                    pstmtTarget.addBatch();
+                    inBatch++;
+                    handler.recordTransferFinished(tableModel.getTableName(), copied.committed + inBatch);
+                    if (inBatch == BATCH_SIZE) {
+                        commitBatch(pstmtTarget, targetConnection, copied, inBatch);
+                        inBatch = 0;
+                        if (handler.isStopped()) {
+                            return true;
+                        }
+                    }
+                }
+                if (inBatch > 0) {
+                    commitBatch(pstmtTarget, targetConnection, copied, inBatch);
+                }
+            }
+            return false;
+        } catch (SQLException | RuntimeException e) {
+            // taken back before the connection returns to autocommit, which would commit the open batch
+            targetConnection.rollback();
+            throw e;
+        } finally {
+            targetConnection.setAutoCommit(autoCommit);
+        }
+    }
+
+    private static void commitBatch(PreparedStatement statement, Connection connection, CopiedRows copied, int rows) throws SQLException {
+        statement.executeBatch();
+        connection.commit();
+        copied.committed += rows;
+    }
+
+    /**
+     * Takes back what a failed table had copied: its open batch was rolled back by the copy, and the
+     * rows of the batches committed before are deleted, so a failure never leaves a half-filled table
+     * that the next run would skip as not empty. The created, empty table stays.
+     *
+     * @return the sentence to append to the table's failure, empty when nothing was committed
+     */
+    private static String undoPartialCopy(PersistenceTableModel tableModel, Connection targetConnection, CopiedRows copied) {
+        if (copied.committed == 0) {
+            return "";
+        }
+        try {
+            boolean autoCommit = targetConnection.getAutoCommit();
+            targetConnection.setAutoCommit(false);
+            try (PreparedStatement delete = targetConnection.prepareStatement(SqlFactory.getNative(targetConnection)
+                                                                                        .delete()
+                                                                                        .from(tableModel.getTableName())
+                                                                                        .build())) {
+                delete.executeUpdate();
+                targetConnection.commit();
+            } finally {
+                targetConnection.setAutoCommit(autoCommit);
+            }
+            return String.format(". The %d rows copied before it were removed again; the empty table stays in the target.",
+                    copied.committed);
+        } catch (SQLException e) {
+            logger.error("The rows copied into table {} before its failure could not be removed", tableModel.getTableName(), e);
+            return String.format(". The table is PARTIALLY COPIED: %d rows stay in the target and a new run skips it as not empty until "
+                    + "they are removed.", copied.committed);
+        }
+    }
+
+    /** The rows of the table being copied whose batches are committed. */
+    private static final class CopiedRows {
+        private int committed;
     }
 
     /**
@@ -452,8 +530,11 @@ public class DataTransferService {
      * @param transferred the tables copied
      * @param failed the tables that failed
      * @param skipped the tables left alone because the target already held rows
+     * @param stopped whether the user stopped the run
+     * @param stoppedTable the table a stop interrupted, or null when it came between tables
+     * @param stoppedRows the rows of that table committed before the stop
      */
-    private record TransferOutcome(int transferred, int failed, int skipped) {
+    private record TransferOutcome(int transferred, int failed, int skipped, boolean stopped, String stoppedTable, int stoppedRows) {
     }
 
 
