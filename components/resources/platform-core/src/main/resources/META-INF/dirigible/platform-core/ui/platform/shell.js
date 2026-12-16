@@ -789,11 +789,16 @@ if (window !== top) {
         const statusBarHub = new StatusBarHub();
         // The platform readiness indicator (#6448): the honest answer to "did the synchronization
         // finish?", which until now meant grepping the log for "Processing synchronizers completed!".
-        // Polled fast while a pass is running, slowly once booted (just to catch a publish).
+        // Polled fast while a pass is running, slowly once booted. A publish the IDE announces is
+        // polled at once and then fast for a while: its pass starts on the synchronizer's next tick
+        // (every 10 s by default), so the label follows it within seconds rather than half a minute.
         const READINESS_URL = "/services/core/readiness";
         const POLL_BOOTING = 3000;
         const POLL_IDLE = 30000;
+        const FAST_AFTER_PUBLISH = 20000;
         let readinessPoll = null;
+        let pollingFast = false;
+        let fastUntil = 0;
         scope.readiness = null;
         scope.readinessText = () => {
           const r = scope.readiness;
@@ -808,20 +813,27 @@ if (window !== top) {
           return s === "INITIALIZING" || s === "SYNCHRONIZING";
         };
         scope.readinessDegraded = () => scope.readiness && scope.readiness.status === "READY_DEGRADED";
+        const shouldPollFast = () => scope.readinessBusy() || Date.now() < fastUntil;
         const pollReadiness = () => {
           $http.get(READINESS_URL).then(
             (response) => {
-              const wasBusy = scope.readinessBusy();
               scope.readiness = response.data;
-              // Re-arm the interval when the pace should change (a pass started or finished).
-              if (wasBusy !== scope.readinessBusy()) scheduleReadiness();
+              // Re-arm the interval when the pace should change (a pass started or finished, or the
+              // time after a publish ran out).
+              if (pollingFast !== shouldPollFast()) scheduleReadiness();
             },
             () => (scope.readiness = null),
           );
         };
         const scheduleReadiness = () => {
           if (readinessPoll) $interval.cancel(readinessPoll);
-          readinessPoll = $interval(pollReadiness, scope.readinessBusy() ? POLL_BOOTING : POLL_IDLE);
+          pollingFast = shouldPollFast();
+          readinessPoll = $interval(pollReadiness, pollingFast ? POLL_BOOTING : POLL_IDLE);
+        };
+        const onPublication = () => {
+          fastUntil = Date.now() + FAST_AFTER_PUBLISH;
+          pollReadiness();
+          scheduleReadiness();
         };
         pollReadiness();
         scheduleReadiness();
@@ -843,11 +855,15 @@ if (window !== top) {
         const labelListener = statusBarHub.onLabel((label) =>
           scope.$evalAsync(() => (scope.label = label)),
         );
+        const publishedListener = statusBarHub.addMessageListener({ topic: "platform.publisher.published", handler: onPublication });
+        const unpublishedListener = statusBarHub.addMessageListener({ topic: "platform.publisher.unpublished", handler: onPublication });
         scope.$on("$destroy", () => {
           statusBarHub.removeMessageListener(busyListener);
           statusBarHub.removeMessageListener(messageListener);
           statusBarHub.removeMessageListener(errorListener);
           statusBarHub.removeMessageListener(labelListener);
+          statusBarHub.removeMessageListener(publishedListener);
+          statusBarHub.removeMessageListener(unpublishedListener);
           if (readinessPoll) $interval.cancel(readinessPoll);
         });
       },
