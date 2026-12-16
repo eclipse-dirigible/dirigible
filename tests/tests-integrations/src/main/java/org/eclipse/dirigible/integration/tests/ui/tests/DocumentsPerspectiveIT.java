@@ -41,6 +41,10 @@ public class DocumentsPerspectiveIT extends UserInterfaceIntegrationTest {
 
     private static final String RENAME_TO = "documents-rename-to.txt";
 
+    private static final String EXISTING_FOLDER = "DocumentsExistingFolder";
+
+    private static final String GONE_FILE = "documents-gone.txt";
+
     private static final Duration TIMEOUT = Duration.ofSeconds(30);
 
     @Autowired
@@ -108,6 +112,72 @@ public class DocumentsPerspectiveIT extends UserInterfaceIntegrationTest {
                                                  .then()
                                                  .statusCode(200)
                                                  .body("children.name", hasItems(RENAME_FROM, RENAME_TO)));
+    }
+
+    /** A refused New folder shows the server's sentence where the person can read it. */
+    @Test
+    void aRefusedNewFolderShowsWhyOnScreen() {
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .body("{\"parentFolder\":\"/\",\"name\":\"" + EXISTING_FOLDER + "\"}")
+                                                 .when()
+                                                 .post(BASE + "/folder")
+                                                 .then()
+                                                 .statusCode(200));
+
+        ide.openIde();
+        browser.clickOnElementById("perspective-documentStorage");
+
+        browser.findElementInAllFrames(By.xpath("//button[contains(@aria-label, 'New') and contains(@aria-label, 'older')]"),
+                Condition.visible)
+               .click();
+        browser.findElementInAllFrames(By.xpath("//*[contains(@class, 'fd-dialog')]//input[@type='text']"), Condition.visible)
+               .setValue(EXISTING_FOLDER);
+        browser.findElementInAllFrames(By.xpath("//button[normalize-space(.)='OK']"), Condition.visible)
+               .click();
+
+        browser.findElementInAllFrames(By.xpath("//*[text()[contains(., 'An item named " + EXISTING_FOLDER + " already exists')]]"),
+                Condition.visible);
+    }
+
+    /**
+     * An item deleted behind the view's back: acting on it answers with a sentence naming it - not a
+     * status phrase - and the view drops the stale row.
+     */
+    @Test
+    void anItemDeletedBehindTheViewsBackIsReportedAndDisappears() {
+        restAssuredExecutor.execute(() -> given().multiPart("file", GONE_FILE, "content".getBytes(StandardCharsets.UTF_8), "text/plain")
+                                                 .when()
+                                                 .post(BASE + "?path=/")
+                                                 .then()
+                                                 .statusCode(200));
+
+        ide.openIde();
+        browser.clickOnElementById("perspective-documentStorage");
+        By rowMenu = By.xpath("//tr[contains(normalize-space(.), '" + GONE_FILE + "')]//button[contains(@aria-label, 'context menu')]");
+        browser.findElementInAllFrames(rowMenu, Condition.visible);
+
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .body("[\"/" + GONE_FILE + "\"]")
+                                                 .when()
+                                                 .delete(BASE)
+                                                 .then()
+                                                 .statusCode(204));
+
+        browser.findElementInAllFrames(rowMenu, Condition.visible)
+               .click();
+        browser.findElementInAllFrames(By.xpath("//li[.//*[normalize-space(text())='Delete'] or @title='Delete']"), Condition.visible)
+               .click();
+        browser.findElementInAllFrames(By.xpath("//button[normalize-space(.)='Delete']"), Condition.visible)
+               .click();
+
+        browser.findElementInAllFrames(By.xpath("//*[text()[contains(., '" + GONE_FILE + " no longer exists')]]"), Condition.visible);
+        long deadline = System.currentTimeMillis() + TIMEOUT.toMillis();
+        while (browser.findOptionalElementInAllFrames(rowMenu, 1, Condition.visible)
+                      .isPresent()) {
+            if (System.currentTimeMillis() > deadline) {
+                throw new AssertionError("the row of the deleted item is still listed");
+            }
+        }
     }
 
 }

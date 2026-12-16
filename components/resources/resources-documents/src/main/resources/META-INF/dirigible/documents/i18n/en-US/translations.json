@@ -35,6 +35,7 @@
     "errMsg": {
         "renameTitle": "Rename failed",
         "rename": "Could not rename '{{name}}'.",
+        "createFolderTitle": "Failed to create folder",
         "createFolder": "Could not create folder '{{name}}'.",
         "deleteTitle": "Failed to delete items",
         "delete": "Could not delete '{{name}}'.",

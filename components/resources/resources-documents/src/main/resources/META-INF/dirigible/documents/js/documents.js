@@ -299,14 +299,16 @@ documents.controller('DocumentsController', ($scope, $http, $timeout, $element, 
             }, (response) => setAccessError(response, LocaleService.t('documents:errMsg.accessLoad', 'Could not load the access rules.')));
     }
 
-    // The text to show for a failed call: the refusal body's readable message, else the older
-    // err.message shape, else the caller's generic line (which names the item the action was on).
-    function reasonOf(body, fallback) {
-        return body?.message ?? body?.err?.message ?? fallback;
+    // The text to show for a failed call: the readable message of a refusal (a 4xx body: the server
+    // says why it declined), else the caller's generic line, which names the item the action was on.
+    // A 5xx body carries only a status phrase, which is no reason.
+    function reasonOf(status, body, fallback) {
+        const refused = status >= 400 && status < 500;
+        return (refused && (body?.message || body?.err?.message)) || fallback;
     }
 
     function setAccessError(response, fallback) {
-        $scope.access.error = reasonOf(response?.data, fallback);
+        $scope.access.error = reasonOf(response?.status, response?.data, fallback);
     }
 
     $scope.showNewFolderDialog = (value = '', errorMsg, excluded = []) => {
@@ -342,8 +344,12 @@ documents.controller('DocumentsController', ($scope, $http, $timeout, $element, 
                         $scope.$evalAsync(() => {
                             $scope.loading = false;
                         });
-                        const message = reasonOf(data.data, LocaleService.t('documents:errMsg.createFolder', { name: form['name'] }));
-                        $scope.showNewFolderDialog(form['name'], message, [form['name']]);
+                        dialogHub.showAlert({
+                            title: LocaleService.t('documents:errMsg.createFolderTitle', 'Failed to create folder'),
+                            message: reasonOf(data.status, data.data, LocaleService.t('documents:errMsg.createFolder', { name: form['name'] })),
+                            type: AlertTypes.Error,
+                            preformatted: false,
+                        }).then(() => $scope.showNewFolderDialog(form['name'], undefined, [form['name']]), () => $scope.showNewFolderDialog(form['name'], undefined, [form['name']]));
                     });
             }
         }, (error) => {
@@ -395,10 +401,12 @@ documents.controller('DocumentsController', ($scope, $http, $timeout, $element, 
                     });
                     dialogHub.showAlert({
                         title: LocaleService.t('documents:errMsg.renameTitle', 'Rename failed'),
-                        message: reasonOf(data.data, LocaleService.t('documents:errMsg.rename', { name: itemToRename.name })),
+                        message: reasonOf(data.status, data.data, LocaleService.t('documents:errMsg.rename', { name: itemToRename.name })),
                         type: AlertTypes.Error,
                         preformatted: false,
                     });
+                    // A conflict may mean the item is gone: show what the server has now
+                    if (data.status === 409) refreshFolder();
                 });
             }
         }, (error) => {
@@ -493,10 +501,12 @@ documents.controller('DocumentsController', ($scope, $http, $timeout, $element, 
                 });
                 dialogHub.showAlert({
                     title: LocaleService.t('documents:errMsg.deleteTitle', 'Failed to delete items'),
-                    message: reasonOf(error.data, itemsToDelete.length === 1 ? LocaleService.t('documents:errMsg.delete', { name: itemsToDelete[0].name }) : LocaleService.t('documents:errMsg.deleteMany', { count: itemsToDelete.length })),
+                    message: reasonOf(error.status, error.data, itemsToDelete.length === 1 ? LocaleService.t('documents:errMsg.delete', { name: itemsToDelete[0].name }) : LocaleService.t('documents:errMsg.deleteMany', { count: itemsToDelete.length })),
                     type: AlertTypes.Error,
                     preformatted: false,
                 });
+                // A conflict means an item is already gone: show what the server has now
+                if (error.status === 409) refreshFolder();
             });
         }
     }
@@ -574,7 +584,7 @@ documents.controller('DocumentsController', ($scope, $http, $timeout, $element, 
                 }
             }, (error) => {
                 console.error(error);
-                notificationHub.show({ type: 'negative', title: LocaleService.t('documents:errMsg.refreshTitle', 'Refresh failed'), description: reasonOf(error.data, LocaleService.t('documents:errMsg.refresh', { name: $scope.folder.path })) });
+                notificationHub.show({ type: 'negative', title: LocaleService.t('documents:errMsg.refreshTitle', 'Refresh failed'), description: reasonOf(error.status, error.data, LocaleService.t('documents:errMsg.refresh', { name: $scope.folder.path })) });
                 $scope.$evalAsync(() => {
                     $scope.loading = false;
                 });
@@ -631,7 +641,7 @@ documents.controller('DocumentsController', ($scope, $http, $timeout, $element, 
             }, data => {
                 dialogHub.showAlert({
                     title: LocaleService.t('documents:errMsg.openFolderTitle', 'Failed to open folder'),
-                    message: reasonOf(data.data, LocaleService.t('documents:errMsg.openFolder', { name: path })),
+                    message: reasonOf(data.status, data.data, LocaleService.t('documents:errMsg.openFolder', { name: path })),
                     type: AlertTypes.Error,
                     preformatted: false,
                 });
@@ -673,11 +683,11 @@ documents.controller('DocumentsController', ($scope, $http, $timeout, $element, 
             item.url = item.url + '&overwrite=true';
         }
     };
-    $scope.uploader.onErrorItem = (fileItem, response, _status, _headers) => {
+    $scope.uploader.onErrorItem = (fileItem, response, status, _headers) => {
         $scope.$evalAsync(() => {
             $scope.loading = false;
         });
-        notificationHub.show({ type: 'negative', title: LocaleService.t('documents:errMsg.uploadTitle', 'Failed to upload item'), description: reasonOf(response, LocaleService.t('documents:errMsg.upload', { name: fileItem.file.name })) });
+        notificationHub.show({ type: 'negative', title: LocaleService.t('documents:errMsg.uploadTitle', 'Failed to upload item'), description: reasonOf(status, response, LocaleService.t('documents:errMsg.upload', { name: fileItem.file.name })) });
     };
     $scope.uploader.onCompleteAll = () => {
         refreshFolder();
