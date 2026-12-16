@@ -19,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Stream;
 import org.eclipse.dirigible.components.base.refusal.RefusalMessages;
 import org.eclipse.dirigible.components.security.filter.SecurityFilter;
 import org.eclipse.dirigible.components.security.verifier.AccessVerifier;
@@ -220,7 +221,9 @@ class ToolSchemasTest {
         @Get("/open")
         @Tool("Lists the orders that are not delivered yet.")
         public List<OrderEntity> open(@QueryParam("customer") String customer) {
-            return List.of(byId(1), byId(2));
+            return Stream.of(byId(1), byId(2))
+                         .filter(order -> customer == null || customer.equals(order.Note))
+                         .toList();
         }
 
         @Get("/raw")

@@ -210,7 +210,7 @@ class JsonSchemasTest {
 
         /** Not a property: static, and it takes an argument. */
         public static boolean isWithheldFromCaller(String property) {
-            return false;
+            return "Status".equals(property);
         }
     }
 

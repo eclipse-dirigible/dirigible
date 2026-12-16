@@ -141,15 +141,15 @@ class JavaControllerOpenApiPublisherTest {
                 result);
         // the one difference from the tool list: a value that may be null
         assertEquals("string", result.at("/properties/Name/type")
-                                     .asText());
+                                     .asString());
         assertTrue(result.at("/properties/Name/nullable")
                          .asBoolean());
         assertEquals("Id", result.at("/required/0")
-                                 .asText());
+                                 .asString());
         assertEquals("The number of the order", operation.at("/parameters/0/description")
-                                                         .asText());
+                                                         .asString());
         assertEquals("The number of the order", operation.at("/parameters/0/schema/description")
-                                                         .asText());
+                                                         .asString());
     }
 
     @Test
@@ -194,7 +194,9 @@ class JavaControllerOpenApiPublisherTest {
 
         @Get("/{id}")
         public OrderEntity byId(@PathParam("id") @Documentation("The number of the order") int id) {
-            return new OrderEntity();
+            OrderEntity order = new OrderEntity();
+            order.Id = id;
+            return order;
         }
     }
 
