@@ -48,6 +48,14 @@ public final class ReportUnion {
     public static final String DEBIT = "debit";
     /** The credit side, of a union under a ledger kind (dirigible #8298). */
     public static final String CREDIT = "credit";
+    /** The member's document key, of a union under {@code kind: ledger} (dirigible #9336). */
+    public static final String ENTRY = "entry";
+    /** The member's own primary key, of a union under {@code kind: ledger} (dirigible #9336). */
+    public static final String LINE = "line";
+    /** The member's order among the union's members, of a union under {@code kind: ledger}. */
+    public static final String ORDINAL = "ordinal";
+    /** 1 for a row of an opening register - a member dated {@code startOfYear(...)} - else 0. */
+    public static final String OPENING = "opening";
     /** The date function that reads a year number as the first day of that year. */
     public static final String START_OF_YEAR = "startOfYear";
 

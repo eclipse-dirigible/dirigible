@@ -660,12 +660,13 @@ a `required` text field is refused when it is blank after that trim - spaces alo
     aging: { buckets: [30, 60, 90] }
   ```
   Also for a netted total: revenue = `{ source: Invoice, date: date, amount: total }` + `{ source: CreditNote, date:
-  date, amount: "-total" }` with `dimensions: [source]`, `measures: ["sum(amount)"]`. Not with `kind: ledger`; `kind: balance`
-  and `statement` take it for an opening-balance register - see below.
+  date, amount: "-total" }` with `dimensions: [source]`, `measures: ["sum(amount)"]`. `kind: balance`,
+  `statement` and `ledger` take it for an opening-balance register - see below.
   Under `kind: balance` or `statement` the members map `debit:`/`credit:` (numeric fields, `+`/`-` allowed) instead of
   `amount:`, and every member maps `date:`; the report's own `date`/`debit`/`credit` are left out. A register keyed by
   fiscal year uses `date: "startOfYear(year)"` (an integer field) so its rows open the books on 1 January. Pass the
-  account through as `columns: { account: account }`, then `dimensions: [account.code]`:
+  account through as `columns: { account: account }`, then `dimensions: [account.code]` (a `kind: ledger` account card names
+  it as `account: account` instead, and every member needs a primary key; its register rows open the window):
   ```yaml
   - name: TrialBalance
     kind: balance
