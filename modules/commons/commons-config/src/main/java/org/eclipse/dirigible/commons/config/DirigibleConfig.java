@@ -137,8 +137,11 @@ public enum DirigibleConfig {
     /**
      * The languages the Region &amp; Language picker offers, comma-separated (e.g. {@code en,bg,fr}),
      * the first one the default. Per tenant: each tenant decides which languages its users see; the
-     * modules carry whatever translations they ship and fall back to the default language for anything
-     * missing.
+     * modules carry whatever translations they ship. A text missing in a user's language - a label, a
+     * refusal, a generated check or mail, a page - reads the default language's translation when the
+     * default is another language and not English, else the authored English text (#9373). A record's
+     * translated data does not: a row without a translation in the user's language reads its base
+     * value.
      */
     APPLICATION_LANGUAGES("DIRIGIBLE_APPLICATION_LANGUAGES", "en", meta().type(ConfigType.LIST)
                                                                          .tenant(8)), //

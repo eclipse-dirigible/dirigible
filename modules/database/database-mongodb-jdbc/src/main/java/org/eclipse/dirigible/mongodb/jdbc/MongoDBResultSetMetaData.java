@@ -367,8 +367,19 @@ public class MongoDBResultSetMetaData implements ResultSetMetaData {
     @Override
     public String getColumnClassName(int column) throws SQLException {
         Entry<String, BsonType> entry = entryAt(column);
-        return this.bsonTojavaTypeMap.get(entry.getValue())
-                                     .getCanonicalName();
+        // the class of what the result set hands out, which is not always what the driver decoded
+        switch (entry.getValue()) {
+            case DATE_TIME:
+                return java.sql.Timestamp.class.getCanonicalName();
+            case DECIMAL128:
+                return java.math.BigDecimal.class.getCanonicalName();
+            case DOCUMENT:
+            case ARRAY:
+                return String.class.getCanonicalName();
+            default:
+                return this.bsonTojavaTypeMap.get(entry.getValue())
+                                             .getCanonicalName();
+        }
     }
 
     /**
@@ -391,7 +402,12 @@ public class MongoDBResultSetMetaData implements ResultSetMetaData {
             case BOOLEAN: {
                 return Types.BOOLEAN;
             }
-            /* case DATE_TIME: { return Types.DATE} */
+            case DATE_TIME: {
+                return Types.TIMESTAMP;
+            }
+            case DECIMAL128: {
+                return Types.DECIMAL;
+            }
             case DOCUMENT: {
                 return Types.OTHER;
             }
@@ -402,7 +418,7 @@ public class MongoDBResultSetMetaData implements ResultSetMetaData {
                 return Types.INTEGER;
             }
             case INT64: {
-                return Types.INTEGER;
+                return Types.BIGINT;
             }
             case STRING: {
                 return Types.VARCHAR;
@@ -433,7 +449,12 @@ public class MongoDBResultSetMetaData implements ResultSetMetaData {
             case BOOLEAN: {
                 return "BOOLEAN";
             }
-            /* case DATE_TIME: { return Types.DATE} */
+            case DATE_TIME: {
+                return "TIMESTAMP";
+            }
+            case DECIMAL128: {
+                return "DECIMAL";
+            }
             case DOCUMENT: {
                 return "OTHER";
             }
@@ -444,7 +465,7 @@ public class MongoDBResultSetMetaData implements ResultSetMetaData {
                 return "INTEGER";
             }
             case INT64: {
-                return "INTEGER";
+                return "BIGINT";
             }
             case STRING: {
                 return "VARCHAR";

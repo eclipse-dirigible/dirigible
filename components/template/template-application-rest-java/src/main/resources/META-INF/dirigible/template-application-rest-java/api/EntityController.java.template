@@ -163,10 +163,10 @@ public class ${name}Controller {
 
     @Get
     @Documentation("List ${name}")
-    public List<${name}Entity> getAll(@QueryParam("$limit") Integer limit,
-                                      @QueryParam("$offset") Integer offset#if($layoutType == "MANAGE_DETAILS" || $layoutType == "LIST_DETAILS"),
-                                      @QueryParam("${masterEntityId}") ${masterEntityIdJavaClass} ${masterEntityId}#end#if($ownerProperty),
-                                      @QueryParam("mine") boolean mine#end) {
+    public List<${name}Entity> getAll(@QueryParam("$limit") @Documentation("The most records to answer") Integer limit,
+                                      @QueryParam("$offset") @Documentation("How many records to skip before the first one answered") Integer offset#if($layoutType == "MANAGE_DETAILS" || $layoutType == "LIST_DETAILS"),
+                                      @QueryParam("${masterEntityId}") @Documentation("The id of the master record whose ${name} records to answer") ${masterEntityIdJavaClass} ${masterEntityId}#end#if($ownerProperty),
+                                      @QueryParam("mine") @Documentation("Whether to answer only the records the caller owns") boolean mine#end) {
 #if($needsRoles)
         checkPermissions("read");
 #end
@@ -217,7 +217,7 @@ public class ${name}Controller {
 
     @Get("/count")
     @Documentation("Count ${name}")
-    public Map<String, Long> count(#if($ownerProperty)@QueryParam("mine") boolean mine#end) {
+    public Map<String, Long> count(#if($ownerProperty)@QueryParam("mine") @Documentation("Whether to answer only the records the caller owns") boolean mine#end) {
 #if($needsRoles)
         checkPermissions("read");
 #end
@@ -231,7 +231,7 @@ public class ${name}Controller {
 
     @Post("/count")
     @Documentation("Count ${name} with filter")
-    public Map<String, Long> countWithFilter(@Body Map<String, Object> filter#if($ownerProperty), @QueryParam("mine") boolean mine#end) {
+    public Map<String, Long> countWithFilter(@Body Map<String, Object> filter#if($ownerProperty), @QueryParam("mine") @Documentation("Whether to answer only the records the caller owns") boolean mine#end) {
 #if($needsRoles)
         checkPermissions("read");
 #end
@@ -248,7 +248,7 @@ public class ${name}Controller {
 
     @Post("/search")
     @Documentation("Search ${name}")
-    public List<${name}Entity> search(@Body Map<String, Object> filter#if($ownerProperty), @QueryParam("mine") boolean mine#end) {
+    public List<${name}Entity> search(@Body Map<String, Object> filter#if($ownerProperty), @QueryParam("mine") @Documentation("Whether to answer only the records the caller owns") boolean mine#end) {
 #if($needsRoles)
         checkPermissions("read");
 #end
@@ -270,7 +270,7 @@ public class ${name}Controller {
 
     @Get("/{id}")
     @Documentation("Get ${name} by id")
-    public ${name}Entity getById(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
+    public ${name}Entity getById(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
 #if($needsRoles)
         checkPermissions("read");
 #end
@@ -288,7 +288,7 @@ public class ${name}Controller {
 
     @Get("/{id}/mutable")
     @Documentation("Whether ${name} {id} currently accepts user edits/deletes - the immutability pre-check the generated UI gates its Edit affordances on (the PUT/DELETE 409 stays authoritative)")
-    public Map<String, Boolean> mutable(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
+    public Map<String, Boolean> mutable(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
 #if($needsRoles)
         checkPermissions("read");
 #end
@@ -372,7 +372,7 @@ public class ${name}Controller {
 
     @Get("/{id}/share-links")
     @Documentation("The share links of ${name} {id}, newest first - never their tokens, which are shown once, at creation")
-    public List<Map<String, Object>> shareLinks(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
+    public List<Map<String, Object>> shareLinks(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
         requireShareRole();
         ${name}Entity entity = repository.findOne(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "${name} not found"));
@@ -391,7 +391,7 @@ public class ${name}Controller {
 
     @Post("/{id}/share-links")
     @Documentation("Create a share link to the issued copy of ${name} {id} - the answer carries the URL, which cannot be read again")
-    public Map<String, Object> createShareLink(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
+    public Map<String, Object> createShareLink(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
         requireShareRole();
         ${name}Entity entity = repository.findOne(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "${name} not found"));
@@ -413,7 +413,7 @@ public class ${name}Controller {
 
     @Delete("/{id}/share-links/{linkId}")
     @Documentation("Revoke one share link of ${name} {id} - it stops answering at once")
-    public void revokeShareLink(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id, @PathParam("linkId") String linkId) {
+    public void revokeShareLink(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id, @PathParam("linkId") String linkId) {
         requireShareRole();
         if (repository.findOne(id).isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "${name} not found");
@@ -434,7 +434,7 @@ public class ${name}Controller {
 
     @Get("/{id}/history")
     @Documentation("The change history of ${name} {id} - one entry per property whose value changed, newest first")
-    public List<Map<String, Object>> history(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
+    public List<Map<String, Object>> history(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
 #if($needsRoles)
         checkPermissions("read");
 #end
@@ -615,7 +615,7 @@ public class ${name}Controller {
      */
     @Post("/{id}/duplicate")
     @Documentation("Duplicate ${name} by id")
-    public ${name}Entity duplicate(@PathParam("id") ${dupPkType} id, @Body ${name}Entity values) {
+    public ${name}Entity duplicate(@PathParam("id") @Documentation("The id of the ${name}") ${dupPkType} id, @Body ${name}Entity values) {
 #if($needsRoles)
         // The copy is read like a GET and written like a POST: both gates, create() asks the second.
         checkPermissions("read");
@@ -696,7 +696,7 @@ public class ${name}Controller {
 
     @Post("/upload")
     @Documentation("Upload one or more files as ${name} attachments (multipart/form-data)")
-    public List<${name}Entity> upload(@QueryParam("${masterEntityId}") ${masterEntityIdJavaClass} ${masterEntityId}) {
+    public List<${name}Entity> upload(@QueryParam("${masterEntityId}") @Documentation("The id of the master record the files belong to") ${masterEntityIdJavaClass} ${masterEntityId}) {
 #if($systemWritten)
         refuseSystemWritten("uploaded");
 #end
@@ -736,7 +736,7 @@ public class ${name}Controller {
 
     @Get("/{id}/download")
     @Documentation("Download the ${name} attachment file (disposition=inline opens it in the browser instead)")
-    public void download(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id,
+    public void download(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id,
             @org.eclipse.dirigible.sdk.http.QueryParam("disposition") String disposition) {
 #if($needsRoles)
         checkPermissions("read");
@@ -767,7 +767,7 @@ public class ${name}Controller {
 
     @Put("/{id}")
     @Documentation("Update ${name} by id")
-    public ${name}Entity update(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id, @Body ${name}Entity entity) {
+    public ${name}Entity update(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id, @Body ${name}Entity entity) {
 #if($systemWritten)
         refuseSystemWritten("updated");
 #end
@@ -924,7 +924,7 @@ public class ${name}Controller {
 
     @Delete("/{id}")
     @Documentation("Delete ${name} by id")
-    public void deleteById(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
+    public void deleteById(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
 #if($systemWritten)
         refuseSystemWritten("deleted");
 #end

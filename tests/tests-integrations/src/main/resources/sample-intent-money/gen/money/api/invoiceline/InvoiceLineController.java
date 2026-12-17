@@ -44,8 +44,8 @@ public class InvoiceLineController {
 
     @Get
     @Documentation("List InvoiceLine")
-    public List<InvoiceLineEntity> getAll(@QueryParam("$limit") Integer limit,
-                                      @QueryParam("$offset") Integer offset) {
+    public List<InvoiceLineEntity> getAll(@QueryParam("$limit") @Documentation("The most records to answer") Integer limit,
+                                      @QueryParam("$offset") @Documentation("How many records to skip before the first one answered") Integer offset) {
         checkPermissions("read");
         int actualLimit = limit != null ? limit.intValue() : 20;
         int actualOffset = offset != null ? offset.intValue() : 0;
@@ -79,7 +79,7 @@ public class InvoiceLineController {
 
     @Get("/{id}")
     @Documentation("Get InvoiceLine by id")
-    public InvoiceLineEntity getById(@PathParam("id") Integer id) {
+    public InvoiceLineEntity getById(@PathParam("id") @Documentation("The id of the InvoiceLine") Integer id) {
         checkPermissions("read");
         InvoiceLineEntity entity = repository.findOne(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "InvoiceLine not found"));
@@ -112,7 +112,7 @@ public class InvoiceLineController {
 
     @Put("/{id}")
     @Documentation("Update InvoiceLine by id")
-    public InvoiceLineEntity update(@PathParam("id") Integer id, @Body InvoiceLineEntity entity) {
+    public InvoiceLineEntity update(@PathParam("id") @Documentation("The id of the InvoiceLine") Integer id, @Body InvoiceLineEntity entity) {
         checkPermissions("write");
         entity.Id = id;
         // The checks read the record as the write will store it - its calculated fields computed, not
@@ -124,7 +124,7 @@ public class InvoiceLineController {
 
     @Delete("/{id}")
     @Documentation("Delete InvoiceLine by id")
-    public void deleteById(@PathParam("id") Integer id) {
+    public void deleteById(@PathParam("id") @Documentation("The id of the InvoiceLine") Integer id) {
         checkPermissions("write");
         if (repository.findOne(id).isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "InvoiceLine not found");

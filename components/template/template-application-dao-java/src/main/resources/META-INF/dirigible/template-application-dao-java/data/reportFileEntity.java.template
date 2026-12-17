@@ -352,21 +352,14 @@ public class ${name}Repository {
 #end
 #if($query && $query.contains(":language"))
     /**
-     * The caller's language for the translation overlay: the primary subtag of the Accept-Language
-     * request header, lower-cased (en-US -> en), which is the code the &lt;TABLE&gt;_LANG rows carry and
-     * what the entity repositories translate by. Blank outside a request scope without a bound language
-     * (a scheduled mail attaching the report, #9147) - the query's LEFT JOINs then match no translation
-     * row and every overlaid column reads its base value.
+     * The caller's language for the translation overlay: the code of its language (en-US -> en), which
+     * the &lt;TABLE&gt;_LANG rows carry and the entity repositories translate by. Blank outside a request
+     * scope without a bound language (a scheduled mail attaching the report, #9147) - the query's LEFT
+     * JOINs then match no translation row and every overlaid column reads its base value.
      */
     private static String language() {
-        String language = User.findLanguage()
-                              .orElse("");
-        if (language.isBlank()) {
-            return "";
-        }
-        return language.trim()
-                       .split("[-_,;]")[0]
-                       .toLowerCase(Locale.ROOT);
+        return User.findLanguageCode()
+                   .orElse("");
     }
 
 #end
