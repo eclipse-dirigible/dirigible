@@ -105,8 +105,10 @@ class IntentCreateAfterApprovalIT extends IntegrationTest {
                 fields:
                   - { name: id,   type: integer, primaryKey: true, generated: true }
                   - { name: code, type: string, length: 3 }
-              # The create names its company, then its supplier and its currency.
+              # The create names its company, then its supplier and its currency. An approved bill is
+              # frozen, so a PUT of one is the locked update (#8109).
               - name: Bill
+                immutableWhen: "Status == 2"
                 fields:
                   - { name: id,    type: integer, primaryKey: true, generated: true }
                   - { name: note,  type: string, length: 50 }
@@ -231,23 +233,17 @@ class IntentCreateAfterApprovalIT extends IntegrationTest {
 
     @Test
     void the_next_document_of_the_same_parents_saves_while_the_previous_approval_is_posted() {
-        write(PROJECT_PATH + "/custom/SlowLineAction.java", SLOW_LINE_ACTION);
-        write(PROJECT_PATH + "/app.intent", INTENT_YAML);
-        generateProject();
-        publishProject();
-        synchronizationProcessor.forceProcessSynchronizers();
-
+        deploy();
         int company = create(COMPANIES, "{\"Name\":\"Home\"}");
         int supplier = create(SUPPLIERS, "{\"Name\":\"ACME\"}");
         int currency = create(CURRENCIES, "{\"Code\":\"EUR\"}");
-        String bill = "{\"Note\":\"bill\",\"Company\":" + company + ",\"Supplier\":" + supplier + ",\"Currency\":" + currency + "}";
+        Map<String, Integer> before = postedCounts();
+        String bill = bill(company, supplier, currency);
 
         List<String> refused = new ArrayList<>();
         int previous = create(BILLS, bill);
         for (int round = 1; round <= ROUNDS; round++) {
-            create(ITEMS, "{\"Amount\":1,\"Bill\":" + previous + "}");
-            awaitBody(BILLS + "/" + previous, "Total", 1.0f);
-            transition("ApproveBill", previous);
+            approve(previous);
             Response next = restAssuredExecutor.executeWithResult(() -> given().contentType("application/json")
                                                                                .body(bill)
                                                                                .post(BILLS));
@@ -260,9 +256,90 @@ class IntentCreateAfterApprovalIT extends IntegrationTest {
             }
         }
         assertEquals(List.of(), refused, "a create naming the parents of the previous, approved bill was refused");
+        awaitPostings(supplier, before);
+    }
 
+    /**
+     * The locked update of a generated controller (#9521): a draft moved onto the parents of the bill
+     * just approved, while its postings run, locks those parents in its own reference check - inside
+     * the unit the controller opened, not the repository.
+     */
+    @Test
+    void a_draft_moved_onto_the_same_parents_saves_while_the_previous_approval_is_posted() {
+        deploy();
+        int company = create(COMPANIES, "{\"Name\":\"Home\"}");
+        int supplier = create(SUPPLIERS, "{\"Name\":\"ACME\"}");
+        int currency = create(CURRENCIES, "{\"Code\":\"EUR\"}");
+        Map<String, Integer> before = postedCounts();
+        int otherCompany = create(COMPANIES, "{\"Name\":\"Branch\"}");
+        int otherSupplier = create(SUPPLIERS, "{\"Name\":\"Other\"}");
+        int otherCurrency = create(CURRENCIES, "{\"Code\":\"USD\"}");
+        String bill = bill(company, supplier, currency);
+
+        List<String> refused = new ArrayList<>();
+        for (int round = 1; round <= ROUNDS; round++) {
+            int approved = create(BILLS, bill);
+            int draft = create(BILLS, bill(otherCompany, otherSupplier, otherCurrency));
+            approve(approved);
+            String moved = "{\"Id\":" + draft + ",\"Note\":\"moved\",\"Company\":" + company + ",\"Supplier\":" + supplier
+                    + ",\"Currency\":" + currency + "}";
+            Response update = restAssuredExecutor.executeWithResult(() -> given().contentType("application/json")
+                                                                                 .body(moved)
+                                                                                 .put(BILLS + "/" + draft));
+            if (update.statusCode() != 200) {
+                refused.add("round " + round + ": PUT bill answered " + update.statusCode() + " " + update.body()
+                                                                                                          .asString());
+            }
+        }
+        assertEquals(List.of(), refused, "an update naming the parents of the previous, approved bill was refused");
+        awaitPostings(supplier, before);
+    }
+
+    private Map<String, Integer> postedCounts() {
+        Map<String, Integer> counts = new LinkedHashMap<>();
         for (String posted : POSTED) {
-            awaitBody(API + "/" + posted.toLowerCase() + "/" + posted + "Controller/count", "count", ROUNDS);
+            restAssuredExecutor.execute(() -> counts.put(posted, given().when()
+                                                                        .get(countOf(posted))
+                                                                        .then()
+                                                                        .statusCode(200)
+                                                                        .extract()
+                                                                        .path("count")),
+                    TIMEOUT_SECONDS);
+        }
+        return counts;
+    }
+
+    private static String countOf(String posted) {
+        return API + "/" + posted.toLowerCase() + "/" + posted + "Controller/count";
+    }
+
+    private void deploy() {
+        write(PROJECT_PATH + "/custom/SlowLineAction.java", SLOW_LINE_ACTION);
+        write(PROJECT_PATH + "/app.intent", INTENT_YAML);
+        generateProject();
+        publishProject();
+        synchronizationProcessor.forceProcessSynchronizers();
+    }
+
+    private static String bill(int company, int supplier, int currency) {
+        return "{\"Note\":\"bill\",\"Company\":" + company + ",\"Supplier\":" + supplier + ",\"Currency\":" + currency + "}";
+    }
+
+    /** Gives the bill its item, waits for the roll-up of its total, and approves it. */
+    private void approve(int bill) {
+        create(ITEMS, "{\"Amount\":1,\"Bill\":" + bill + "}");
+        awaitBody(BILLS + "/" + bill, "Total", 1.0f);
+        transition("ApproveBill", bill);
+    }
+
+    /**
+     * Every approval is booked by every posting, and the approved totals reach the supplier. The tables
+     * outlive the project between the test methods, so the counts are taken from where the test found
+     * them.
+     */
+    private void awaitPostings(int supplier, Map<String, Integer> before) {
+        for (String posted : POSTED) {
+            awaitBody(countOf(posted), "count", before.get(posted) + ROUNDS);
         }
         awaitBody(SUPPLIERS + "/" + supplier, "Balance", (float) ROUNDS);
     }
