@@ -4331,8 +4331,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         String claimsByUnitRepository = contentOf("gen/claimsbyunit/data/reports/ClaimsByUnitRepository.java");
         assertTrue(claimsByUnitRepository.contains("parameter(\"language\", \"VARCHAR\", language())"),
                 "the report repository must bind the language parameter its query uses");
-        assertTrue(claimsByUnitRepository.contains("User.findLanguage()"),
-                "the report's language must come from the caller's Accept-Language, like every entity read");
+        assertTrue(claimsByUnitRepository.contains("User.findLanguageCode()"),
+                "the report's language must be the code of the caller's language, reduced by the SDK's one rule (#9373)");
         // Authored parameters: declared on the .report with the value they bind when the request
         // carries none, bound by the repository, and exposed as query parameters by the controller.
         assertTrue(claimsByUnitReport.contains("\"name\": \"minTotal\"") && claimsByUnitReport.contains("\"initial\": \"0\""),

@@ -11,6 +11,8 @@ package org.eclipse.dirigible.sdk.security;
 
 import java.util.Collection;
 import java.util.Optional;
+
+import org.eclipse.dirigible.commons.config.AppLanguage;
 import org.eclipse.dirigible.components.api.security.ActAsFacade;
 import org.eclipse.dirigible.components.api.security.UserFacade;
 
@@ -92,6 +94,18 @@ public final class User {
      */
     public static Optional<String> findLanguage() {
         return UserFacade.findLanguage();
+    }
+
+    /**
+     * The code of {@link #findLanguage()}: its primary subtag, lower case ({@code bg} of
+     * {@code bg-BG}), the code the rows of a multilingual entity's language table carry - reduced by
+     * the one rule the platform reads a language by.
+     *
+     * @return the language code, or empty when no language is known
+     */
+    public static Optional<String> findLanguageCode() {
+        return findLanguage().flatMap(AppLanguage::of)
+                             .map(AppLanguage::code);
     }
 
     /**
