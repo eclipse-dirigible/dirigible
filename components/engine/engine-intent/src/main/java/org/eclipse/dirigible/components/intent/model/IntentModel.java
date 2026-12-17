@@ -97,6 +97,20 @@ public class IntentModel {
      * show {@code ProcessId} to. Absent (the default), nothing changes.
      */
     private SystemPropertiesIntent systemProperties;
+    /**
+     * What the application offers to assistants (dirigible #9351): each entry a task-shaped tool over
+     * an entity, a report or a hand-written endpoint. Absent (the default), the application offers
+     * none.
+     */
+    private List<ToolIntent> tools = new ArrayList<>();
+
+    public List<ToolIntent> getTools() {
+        return tools;
+    }
+
+    public void setTools(List<ToolIntent> tools) {
+        this.tools = tools == null ? new ArrayList<>() : tools;
+    }
 
     public List<ActionIntent> getActions() {
         return actions;

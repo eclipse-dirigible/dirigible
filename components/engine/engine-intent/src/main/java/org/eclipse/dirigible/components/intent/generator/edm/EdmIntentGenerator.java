@@ -60,6 +60,7 @@ import org.eclipse.dirigible.components.intent.generator.PermissionSupport;
 import org.eclipse.dirigible.components.intent.generator.PickableSupport;
 import org.eclipse.dirigible.components.intent.generator.ProcessAbortSupport;
 import org.eclipse.dirigible.components.intent.generator.StatusStepsSupport;
+import org.eclipse.dirigible.components.intent.generator.ToolSupport;
 import org.eclipse.dirigible.components.intent.generator.TriggerSupport;
 import org.eclipse.dirigible.components.intent.generator.report.ReportIntentGenerator;
 import org.eclipse.dirigible.components.intent.model.AggregateIntent;
@@ -632,6 +633,13 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             if (!entity.getWebhooks()
                        .isEmpty()) {
                 putWebhooks(entityMap, entity, exportLedger);
+            }
+            // The tools the application offers to assistants over this entity (#9351): the REST template
+            // renders each into the entity's controller, so it reads through the controller's own gate.
+            // Emitted only when declared, so a model that offers nothing generates byte-identically.
+            List<Map<String, Object>> tools = ToolSupport.entityTools(entity, model);
+            if (!tools.isEmpty()) {
+                entityMap.put(ToolSupport.MODEL_KEY, tools);
             }
             // Custom Java imports for the generated entity Repository (e.g. a calculated-field action's
             // CalculatedField class). Base64-encoded to match the EDM editor's serialization, which the
@@ -6804,10 +6812,11 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
      */
     // The singular "rollupGuard" is no longer emitted (#7448 made it a list) but stays here so an .edm
     // authored before that keeps round-tripping as an object rather than a JSON string.
-    private static final Set<String> STRUCTURED_ATTRIBUTES = Set.of("rollupGuards", "rollupGuard", "checks", "labelParts", "aggregateKeys",
-            "groupingKeys", "relatedEntities", "scopedCalendars", "agreeGuards", "lifecycleStatusNameList", "duplicateReset",
-            "duplicateDefaults", "lookupColumns", "languages", "widgets", "customActionLabels", "customActionTexts", "generateRefusals",
-            "processTaskLabels", "mailTexts", "singleFlags", "reports", "collectionColumns", "roundToLoads", "resolveCopies", "share");
+    private static final Set<String> STRUCTURED_ATTRIBUTES =
+            Set.of("rollupGuards", "rollupGuard", "checks", "labelParts", "aggregateKeys", "groupingKeys", "relatedEntities",
+                    "scopedCalendars", "agreeGuards", "lifecycleStatusNameList", "duplicateReset", "duplicateDefaults", "lookupColumns",
+                    "languages", "widgets", "customActionLabels", "customActionTexts", "generateRefusals", "processTaskLabels", "mailTexts",
+                    "singleFlags", "reports", "collectionColumns", "roundToLoads", "resolveCopies", "share", "tools");
 
     /**
      * Compact, non-HTML-escaping JSON for the structured {@code .edm} attributes. Compact so the value

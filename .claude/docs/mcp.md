@@ -103,9 +103,16 @@ operations; nothing is generated and there is no per-application integration cod
   structured results that conform to this schema"), so a call whose operation answers no value of it
   - `null` (a 204), JSON `null`, a non-object to an earlier-revision client, text that is no JSON - is
   a tool error (`isError: true`) naming that, never a success without `structuredContent`.
-- Not here yet, each with its issue: the intent `tools:`
-  construct (#9351), write tools (#9353), administration and audit (#9354). The access switch per
-  tenant has to cover the group's endpoint as well.
+- **An intent application declares its tools in the intent (`tools:`, #9351), and they are still
+  controller operations.** A `read` / `search` tool is a `@Get` + `@Tool` + `@Roles` method the REST
+  template writes into the entity's own generated controller (`/tools/<name>/{id}`, `/tools/<name>`),
+  a `report` tool one in the report's controller, an `endpoint` tool a class under `custom/`
+  scaffolded once. Each answers a record nested in that controller, so the catalogue lists an
+  `outputSchema` and nothing here knows a tool was generated. The construct, its refusals and the
+  `tools: false` field key are in [`intent-dsl-features.md`](intent-dsl-features.md); `IntentToolsIT`
+  drives the result with the reference client as four users.
+- Not here yet, each with its issue: write tools (#9353), administration and audit (#9354). The
+  access switch per tenant has to cover the group's endpoint as well.
 - Tests: `McpEndpointTest` (the endpoint over the real router, invoker and access decision),
   `McpGroupEndpointTest` (the group's, two applications offering a tool of the same name),
   `ToolCatalogueTest` (the group's names included), `ToolSchemasTest` and `ToolClassConsumerTest` (the
