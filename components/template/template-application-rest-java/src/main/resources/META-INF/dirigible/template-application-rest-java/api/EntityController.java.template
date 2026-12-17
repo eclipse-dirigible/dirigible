@@ -106,6 +106,10 @@ import org.eclipse.dirigible.sdk.http.PathParam;
 import org.eclipse.dirigible.sdk.http.Post;
 import org.eclipse.dirigible.sdk.http.Put;
 import org.eclipse.dirigible.sdk.http.QueryParam;
+#if($tools)
+import org.eclipse.dirigible.sdk.mcp.Tool;
+import org.eclipse.dirigible.sdk.security.Roles;
+#end
 #if($reportedOnCreate.size() > 0 || $generatedKey)
 import org.eclipse.dirigible.sdk.log.Logger;
 import org.eclipse.dirigible.sdk.log.Logging;
@@ -284,6 +288,108 @@ public class ${name}Controller {
 #end
         return entity;
     }
+## What the application offers to assistants over ${name} (intent `tools:`, #9351). Each tool is a read
+## of this controller, behind the gate every read here applies, answering a type of its own: only the
+## properties the tool offers are in it, so a property kept out of tools is in no result and in no
+## schema an assistant is shown. The roles on the operation are the read gate's, so a caller without
+## them is not shown the tool either.
+#foreach($tool in $tools)
+
+    /** What the tool {@code ${tool.name}} answers of one ${name}. */
+    public record ${tool.javaName}Item(#foreach($toolField in $tool.fieldProperties)@Documentation("${toolField.documentationJava}") ${toolField.javaClass} ${toolField.name}#if($foreach.hasNext), #end#end) {
+
+        static ${tool.javaName}Item of(${name}Entity entity) {
+            return new ${tool.javaName}Item(#foreach($toolField in $tool.fieldProperties)entity.${toolField.name}#if($foreach.hasNext), #end#end);
+        }
+    }
+#if($tool.kind == "read")
+
+    @Get("/tools/${tool.name}/{id}")
+    @Tool(name = "${tool.nameJava}", value = "${tool.descriptionJava}")
+#if($tool.rolesJava)
+    @Roles({${tool.rolesJava}})
+#end
+    @Documentation("${tool.descriptionJava}")
+    public ${tool.javaName}Item tool${tool.javaName}(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
+#if($needsRoles)
+        checkPermissions("read");
+#end
+        ${name}Entity entity = repository.findOne(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "${name} not found"));
+#if($isEntityPropertySecurityEnabled)
+        redactRead(entity);
+#end
+        return ${tool.javaName}Item.of(entity);
+    }
+#else
+
+    /** What the tool {@code ${tool.name}} answers: one page of ${name}. */
+    public record ${tool.javaName}Result(@Documentation("The records found, one page of them") List<${tool.javaName}Item> items) {
+    }
+
+    @Get("/tools/${tool.name}")
+    @Tool(name = "${tool.nameJava}", value = "${tool.descriptionJava}")
+#if($tool.rolesJava)
+    @Roles({${tool.rolesJava}})
+#end
+    @Documentation("${tool.descriptionJava}")
+    public ${tool.javaName}Result tool${tool.javaName}(
+#foreach($toolBy in $tool.byProperties)
+            @QueryParam("${toolBy.name}") @Documentation("Only the records with this value of: ${toolBy.documentationJava}") ${toolBy.argumentJavaClass} ${toolBy.name},
+#end
+#if($tool.textProperties.size() > 0)
+            @QueryParam("query") @Documentation("Text to look for, whatever its case, in: #foreach($toolText in $tool.textProperties)${toolText.documentationJava}#if($foreach.hasNext), #end#end") String query,
+#end
+            @QueryParam("limit") @Documentation("The most records to answer: 50 when absent, 200 at most") Integer limit,
+            @QueryParam("offset") @Documentation("The number of records to skip, for the next page") Integer offset) {
+#if($needsRoles)
+        checkPermissions("read");
+#end
+        Map<String, Object> equals = new LinkedHashMap<>();
+#foreach($toolBy in $tool.byProperties)
+#if($toolBy.argumentJavaClass == "String")
+        if (${toolBy.name} != null && !${toolBy.name}.isBlank()) {
+#else
+        if (${toolBy.name} != null) {
+#end
+            equals.put("${toolBy.name}", ${toolBy.name});
+        }
+#end
+        Map<String, Object> filter = new LinkedHashMap<>();
+        filter.put("equals", equals);
+#if($tool.textProperties.size() > 0)
+        if (query != null && !query.isBlank()) {
+            List<Map<String, Object>> anyOf = new java.util.ArrayList<>();
+#foreach($toolText in $tool.textProperties)
+#if($hasWithheldReads)
+            if (!${name}Entity.isWithheldFromCaller("${toolText.name}")) {
+                anyOf.add(Map.of("propertyName", "${toolText.name}", "operator", "CONTAINS", "value", query));
+            }
+#else
+            anyOf.add(Map.of("propertyName", "${toolText.name}", "operator", "CONTAINS", "value", query));
+#end
+#end
+#if($hasWithheldReads)
+            if (anyOf.isEmpty()) {
+                // every text the tool looks in is withheld from the caller, so nothing can be found by it
+                return new ${tool.javaName}Result(List.of());
+            }
+#end
+            filter.put("anyOf", anyOf);
+        }
+#end
+        filter.put("$limit", limit == null || limit.intValue() < 1 ? 50 : Math.min(limit.intValue(), 200));
+        filter.put("$offset", offset == null || offset.intValue() < 0 ? 0 : offset.intValue());
+        List<${name}Entity> page = runFilter(filter);
+#if($isEntityPropertySecurityEnabled)
+        page.forEach(this::redactRead);
+#end
+        return new ${tool.javaName}Result(page.stream()
+                                             .map(${tool.javaName}Item::of)
+                                             .toList());
+    }
+#end
+#end
 #if($immutableStatusProperty || $immutableAlways || $periodLock)
 
     @Get("/{id}/mutable")
