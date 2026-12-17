@@ -14,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.base.i18n.CatalogMessages.CatalogReader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -85,7 +86,8 @@ final class ModelCatalogMigration {
                 forms = platformForms(key, language, platform);
                 old = platform.read(language, PLATFORM_CHECKS + key);
             } catch (JsonParseException e) {
-                LOGGER.debug("The platform's [{}] catalog cannot be read for [checks.{}]", language, key, e);
+                LOGGER.debug("The platform's [{}] catalog cannot be read for [checks.{}]", LogSanitizer.sanitize(language),
+                        LogSanitizer.sanitize(key), e);
                 migrated.put(key, entry.getValue());
                 unread.put(key, ModelJson.parseError(e));
                 continue;
