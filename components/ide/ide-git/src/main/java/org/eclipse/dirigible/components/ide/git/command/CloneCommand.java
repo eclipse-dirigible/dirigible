@@ -293,7 +293,7 @@ public class CloneCommand {
                     if (project.getName()
                                .equals(projectName)) {
                         try {
-                            publisherService.publish(generateWorkspacePath(workspace.getName()), projectName, "");
+                            publisherService.publish(workspace.getName(), projectName, "");
                             logger.info("Project [{}] has been published", project.getName());
                         } catch (Exception e) {
                             logger.error("An error occurred while publishing the cloned project [{}]", project.getName(), e);
@@ -303,17 +303,6 @@ public class CloneCommand {
                 }
             }
         }
-    }
-
-    /**
-     * Generate workspace path.
-     *
-     * @param workspace the workspace
-     * @return the string builder
-     */
-    private String generateWorkspacePath(String workspace) {
-        return IRepositoryStructure.PATH_USERS + IRepositoryStructure.SEPARATOR + UserFacade.getName() + IRepositoryStructure.SEPARATOR
-                + workspace;
     }
 
 }
