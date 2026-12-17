@@ -588,8 +588,8 @@ final class ModelTranslations {
 
     /**
      * Fills the entity-model catalog: the entities' singular and plural display names, their property
-     * labels, the perspective and navigation labels, the dashboard widget labels, the custom action and
-     * process task labels, and the notify blocks' mail texts.
+     * labels, the dashboard widget labels, the custom action and process task labels, and the notify
+     * blocks' mail texts.
      *
      * @param model the entity model
      * @param catalog the parsed catalog to fill, as loaded from the template
@@ -615,18 +615,6 @@ final class ModelTranslations {
             // like any other column's.
             collectPropertyLabels(asMaps(entity.get("collectionColumns")), texts);
             collectMasterPropertyLabels(asMap(entity.get("masterProperties")), texts);
-        }
-        for (Map<String, Object> perspective : asMaps(model.get("perspectives"))) {
-            if (ModelValues.truthy(perspective, "header")) {
-                texts.put(str(perspective, "name") + "pheader", perspective.get("label"));
-            }
-            texts.put(str(perspective, "name"), perspective.get("label"));
-        }
-        for (Map<String, Object> navigation : asMaps(model.get("navigations"))) {
-            if (ModelValues.truthy(navigation, "header")) {
-                texts.put(str(navigation, "id") + "nheader", navigation.get("header"));
-            }
-            texts.put(str(navigation, "id"), navigation.get("label"));
         }
         for (Map<String, Object> widget : asMaps(model.get("widgets"))) {
             if (widget.get("tId") != null) {
@@ -896,9 +884,6 @@ final class ModelTranslations {
         for (Map<String, Object> property : properties) {
             String dataName = str(property, "dataName");
             if (dataName != null) {
-                if (ModelValues.truthy(property, "perspectiveHeader")) {
-                    texts.put(str(property, "perspectiveName") + "pheader", property.get("perspectiveHeader"));
-                }
                 Object label = propertyLabel(property);
                 if (label != null) {
                     texts.put(dataName, label);
