@@ -9,6 +9,10 @@
  */
 package org.eclipse.dirigible.components.engine.camel.processor;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.apache.camel.component.platform.http.springboot.CamelRequestHandlerMapping;
 import org.apache.camel.spring.boot.CamelSpringBootApplicationController;
 import org.apache.camel.spring.boot.SpringBootCamelContext;
@@ -16,11 +20,14 @@ import org.eclipse.dirigible.components.engine.camel.domain.Camel;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.support.GenericApplicationContext;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -120,6 +127,34 @@ class CamelProcessorTest {
                     value: greeting
             """;
 
+    /** A route under an id another file may declare too. */
+    private static final String SAME_ID = """
+            - route:
+                id: same
+                from:
+                  uri: direct:same
+                  steps:
+                    - setBody:
+                        constant: %s
+            """;
+
+    /** A route through the Kamelet in the test resources. */
+    private static final String STAMPING = """
+            - route:
+                id: stamping
+                from:
+                  uri: direct:stamping
+                  steps:
+                    - to:
+                        uri: kamelet:stamp
+            """;
+
+    /** What the processor logs. */
+    private final ListAppender<ILoggingEvent> log = new ListAppender<>();
+
+    /** The logger of the processor. */
+    private final Logger logger = (Logger) LoggerFactory.getLogger(CamelProcessor.class);
+
     /** The Spring context the Camel context reads its beans from. */
     private GenericApplicationContext applicationContext;
 
@@ -139,6 +174,8 @@ class CamelProcessorTest {
         context = new SpringBootCamelContext(applicationContext, false, new CamelSpringBootApplicationController(applicationContext));
         context.start();
         processor = new CamelProcessor(context, mock(CamelRequestHandlerMapping.class));
+        log.start();
+        logger.addAppender(log);
     }
 
     /**
@@ -146,6 +183,7 @@ class CamelProcessorTest {
      */
     @AfterEach
     void tearDown() {
+        logger.detachAppender(log);
         context.stop();
         applicationContext.close();
     }
@@ -226,15 +264,77 @@ class CamelProcessorTest {
                           .isEmpty());
     }
 
+    /**
+     * The failure of a file other than the one being changed is logged with the exception, so the cause
+     * is in the log.
+     */
+    @Test
+    void theFailureOfAnotherFileIsLoggedWithItsException() {
+        assertThrows(CamelProcessorException.class, () -> processor.onCreateOrUpdate(camel(1L, BROKEN)));
+        processor.onCreateOrUpdate(camel(2L, OTHER));
+
+        List<ILoggingEvent> errors = log.list.stream()
+                                             .filter(event -> Level.ERROR.equals(event.getLevel()))
+                                             .toList();
+        assertEquals(1, errors.size());
+        assertEquals("Failed to load the routes of [/project/routes-1.camel]", errors.get(0)
+                                                                                     .getFormattedMessage());
+        assertNotNull(errors.get(0)
+                            .getThrowableProxy());
+    }
+
+    /**
+     * A route replaces the one that has its id, so of two files that declare the same route id the one
+     * loaded last answers. The files are loaded in the order of their locations, so it is the same one
+     * whichever of them came first.
+     */
+    @Test
+    void theSameFileAnswersWhicheverOfTwoWithTheSameRouteIdCameFirst() {
+        Camel first = camel(17L, "/project/a.camel", SAME_ID.formatted("a"));
+        Camel second = camel(1L, "/project/b.camel", SAME_ID.formatted("b"));
+
+        processor.onCreateOrUpdate(second);
+        processor.onCreateOrUpdate(first);
+        assertEquals("b", invoke("direct:same"));
+
+        processor.onRemove(second);
+        processor.onRemove(first);
+        processor.onCreateOrUpdate(first);
+        processor.onCreateOrUpdate(second);
+        assertEquals("b", invoke("direct:same"));
+    }
+
+    /**
+     * The template of a Kamelet comes from a resource as well, so a reload removes it; it is loaded
+     * again with the route that uses it.
+     */
+    @Test
+    void aKameletRouteStillAnswersAfterAnotherFileReloadsTheRoutes() {
+        processor.onCreateOrUpdate(camel(1L, STAMPING));
+        assertEquals("stamped", invoke("direct:stamping"));
+
+        processor.onCreateOrUpdate(camel(2L, OTHER));
+        assertEquals("stamped", invoke("direct:stamping"));
+
+        processor.onRemove(camel(2L, OTHER));
+        assertEquals("stamped", invoke("direct:stamping"));
+        assertEquals(1, context.getRouteTemplateDefinitions()
+                               .size());
+    }
+
     private Object invoke(String uri) {
         return processor.invokeRoute(uri, null, Map.of(), Map.of());
     }
 
     private static Camel camel(Long id, String content) {
+        return camel(id, "/project/routes-" + id + ".camel", content);
+    }
+
+    private static Camel camel(Long id, String location, String content) {
         Camel camel = new Camel();
         camel.setId(id);
-        camel.setLocation("/project/routes-" + id + ".camel");
-        camel.setName("routes-" + id + ".camel");
+        camel.setLocation(location);
+        camel.setName(location.substring(location.lastIndexOf('/') + 1));
         camel.setType(Camel.ARTEFACT_TYPE);
         camel.updateKey();
         camel.setContent(content);

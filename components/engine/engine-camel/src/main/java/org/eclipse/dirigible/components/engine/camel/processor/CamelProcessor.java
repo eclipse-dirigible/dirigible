@@ -10,9 +10,9 @@
 package org.eclipse.dirigible.components.engine.camel.processor;
 
 import java.io.IOException;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import org.apache.camel.FluentProducerTemplate;
 import org.apache.camel.component.platform.http.springboot.CamelRequestHandlerMapping;
 import org.apache.camel.impl.engine.DefaultRoutesLoader;
@@ -33,8 +33,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class CamelProcessor {
 
-    /** The Constant logger. */
-    private static final Logger logger = LoggerFactory.getLogger(CamelProcessor.class);
+    /** The Constant LOGGER. */
+    private static final Logger LOGGER = LoggerFactory.getLogger(CamelProcessor.class);
 
     /** The context. */
     private final SpringBootCamelContext context;
@@ -45,8 +45,8 @@ public class CamelProcessor {
     /** The loader. */
     private final RoutesLoader loader;
 
-    /** The camels. */
-    private final Map<Long, Camel> camels = new HashMap<>();
+    /** The camels by location, so they are loaded in the same order whatever order they arrived in. */
+    private final Map<String, Camel> camels = new TreeMap<>();
 
     /**
      * Instantiates a new camel processor.
@@ -67,9 +67,9 @@ public class CamelProcessor {
      * @param camel the camel
      */
     public void onCreateOrUpdate(Camel camel) {
-        camels.put(camel.getId(), camel);
+        camels.put(camel.getLocation(), camel);
         removeAllRoutes();
-        Exception failure = addAllRoutes(camel.getId());
+        Exception failure = addAllRoutes(camel);
         if (failure != null) {
             throw new CamelProcessorException(failure);
         }
@@ -79,19 +79,19 @@ public class CamelProcessor {
      * Adds the all routes. Each camel is loaded on its own, so one that cannot be loaded does not keep
      * the others from running.
      *
-     * @param camelId the id of the camel whose failure is returned instead of logged
+     * @param changed the camel whose failure is returned instead of logged, or null when none is
      * @return the failure of that camel, or null
      */
-    private Exception addAllRoutes(Long camelId) {
+    private Exception addAllRoutes(Camel changed) {
         Exception failure = null;
         for (Camel camel : camels.values()) {
             try {
                 loader.loadRoutes(ResourceHelper.fromString("any.yaml", camel.getContent()));
             } catch (Exception e) {
-                if (camelId.equals(camel.getId())) {
+                if (camel == changed) {
                     failure = e;
-                } else if (logger.isErrorEnabled()) {
-                    logger.error("Failed to load the routes of [{}]: {}", camel.getLocation(), e.getMessage());
+                } else {
+                    LOGGER.error("Failed to load the routes of [{}]", camel.getLocation(), e);
                 }
             }
         }
@@ -130,9 +130,9 @@ public class CamelProcessor {
      * @param camel the camel
      */
     public void onRemove(Camel camel) {
-        camels.remove(camel.getId());
+        camels.remove(camel.getLocation());
         removeAllRoutes();
-        addAllRoutes(camel.getId());
+        addAllRoutes(null);
     }
 
     /**
