@@ -253,7 +253,7 @@ class LocalesAggregatorTest {
 
         assertEquals(Map.of("en-US", Map.of("common", Map.of("save", "Save"), "orders", Map.of("title", "Orders", "shared", "from b"),
                 "broken", Map.of("save", "Keep"))), result.get("translations"));
-        assertEquals(List.of("/broken/i18n/en-US/malformed.json", "/broken/i18n/en-US/array.json", "/broken/i18n/en-US/null.json"),
+        assertEquals(List.of("/broken/i18n/en-US/array.json", "/broken/i18n/en-US/malformed.json", "/broken/i18n/en-US/null.json"),
                 errorPaths());
     }
 
@@ -300,6 +300,27 @@ class LocalesAggregatorTest {
     @SuppressWarnings("unchecked")
     private static List<Map<String, Object>> locales(Map<String, Object> result) {
         return (List<Map<String, Object>>) result.get("locales");
+    }
+
+    @Test
+    void merges_two_files_carrying_the_same_top_level_key_and_the_authors_file_wins_a_leaf() {
+        stub(reader, POINT, json(EN_US));
+        // listed in both orders: the result must not depend on the listing
+        for (List<String> listing : List.of(List.of("acc-chrome.json", "acc.model.json"), List.of("acc.model.json", "acc-chrome.json"))) {
+            catalogs("orders", "en-US", listing);
+            catalog("/orders/i18n/en-US/acc.model.json",
+                    "{\"m\": {\"t\": {\"a\": \"generated a\"}, \"defaults\": {\"addChild\": \"Add child\", \"x\": \"gx\"}}}");
+            catalog("/orders/i18n/en-US/acc-chrome.json", "{\"m\": {\"defaults\": {\"addChild\": \"Add sub-account\"}}}");
+
+            Map<String, Object> result = new LocalesAggregator(reader, repository).aggregate(List.of(POINT), null, List.of("orders"));
+
+            @SuppressWarnings("unchecked")
+            Map<String, Object> orders =
+                    (Map<String, Object>) ((Map<String, Object>) ((Map<String, Object>) result.get("translations")).get("en-US")).get(
+                            "orders");
+            assertEquals(Map.of("m", Map.of("t", Map.of("a", "generated a"), "defaults", Map.of("addChild", "Add sub-account", "x", "gx"))),
+                    orders);
+        }
     }
 
     private void localeFolders(String module, List<String> locales) {
