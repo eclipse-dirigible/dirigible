@@ -15,12 +15,14 @@ import java.util.Objects;
 import java.util.Optional;
 
 import org.eclipse.dirigible.components.base.artefact.Artefact;
+import org.eclipse.dirigible.components.base.converters.ArrayOfStringsToCsvConverter;
 
 import com.google.gson.annotations.Expose;
 
 import jakarta.annotation.Nullable;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
+import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
@@ -70,6 +72,15 @@ public class Csvim extends Artefact {
     @Column(name = "CSVIM_IMPORT_INTO", columnDefinition = "VARCHAR")
     @Expose
     private String importInto;
+
+    /**
+     * Further tables, beyond the csvim's own, that must be empty for a csvim limited to
+     * {@code emptyTables} to be imported (#9480) - the parent tables of another csvim.
+     */
+    @Column(name = "CSVIM_ALSO_EMPTY", columnDefinition = "VARCHAR")
+    @Convert(converter = ArrayOfStringsToCsvConverter.class)
+    @Expose
+    private String[] alsoEmpty;
 
     /**
      * The csv file definitions.
@@ -169,6 +180,24 @@ public class Csvim extends Artefact {
      */
     public void setImportInto(String importInto) {
         this.importInto = importInto;
+    }
+
+    /**
+     * Gets the further tables that must be empty.
+     *
+     * @return the table names, or null for none
+     */
+    public String[] getAlsoEmpty() {
+        return alsoEmpty;
+    }
+
+    /**
+     * Sets the further tables that must be empty.
+     *
+     * @param alsoEmpty the table names, or null for none
+     */
+    public void setAlsoEmpty(String[] alsoEmpty) {
+        this.alsoEmpty = alsoEmpty;
     }
 
     /**

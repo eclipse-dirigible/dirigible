@@ -31,8 +31,10 @@ import org.springframework.stereotype.Component;
  * The first synchronization of the csvim for a tenant decides, once and for good: when any target
  * table already holds rows the csvim is skipped for the tenant and stays skipped, even when its
  * content changes; otherwise it is imported, and later changes re-import create-if-absent as for
- * any csvim - from then on the rows are the tenant's own. The decision is recorded BEFORE the
- * import starts, so a retry of a failed import is not mistaken for a tenant that holds data.
+ * any csvim - from then on the rows are the tenant's own. A child demo whose own tables are empty
+ * but whose parent csvim was skipped lists the parent tables in {@code alsoEmpty} (#9480), and they
+ * must hold no rows either. The decision is recorded BEFORE the import starts, so a retry of a
+ * failed import is not mistaken for a tenant that holds data.
  */
 @Component
 public class CsvimImportGuard {
@@ -92,7 +94,7 @@ public class CsvimImportGuard {
 
     private CsvimImportDecision decide(Csvim csvim) throws Exception {
         List<CsvFile> files = csvim.getFiles();
-        if (files != null && !csvimProcessor.allTablesEmpty(files, csvim.getDatasource())) {
+        if (files != null && !csvimProcessor.allTablesEmpty(files, csvim.getAlsoEmpty(), csvim.getDatasource())) {
             return CsvimImportDecision.SKIPPED;
         }
         return CsvimImportDecision.IMPORTED;

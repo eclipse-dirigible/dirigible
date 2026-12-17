@@ -14,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -60,7 +61,7 @@ class CsvimImportGuardTest {
 
     @Test
     void emptyTablesAreImportedAndTheDecisionIsRecordedBeforeTheImport() throws Exception {
-        when(processor.allTablesEmpty(anyList(), isNull())).thenReturn(true);
+        when(processor.allTablesEmpty(anyList(), any(), isNull())).thenReturn(true);
 
         assertTrue(guard.admits(csvim("emptyTables")));
 
@@ -69,7 +70,7 @@ class CsvimImportGuardTest {
 
     @Test
     void aTableWithRowsSkipsTheCsvimAndTheDecisionIsRecorded() throws Exception {
-        when(processor.allTablesEmpty(anyList(), isNull())).thenReturn(false);
+        when(processor.allTablesEmpty(anyList(), any(), isNull())).thenReturn(false);
 
         assertFalse(guard.admits(csvim("emptyTables")));
 
@@ -83,7 +84,7 @@ class CsvimImportGuardTest {
 
         assertFalse(guard.admits(csvim("emptyTables")));
 
-        verify(processor, never()).allTablesEmpty(anyList(), any());
+        verify(processor, never()).allTablesEmpty(anyList(), any(), any());
     }
 
     @Test
@@ -93,7 +94,18 @@ class CsvimImportGuardTest {
 
         assertTrue(guard.admits(csvim("emptyTables")));
 
-        verify(processor, never()).allTablesEmpty(anyList(), any());
+        verify(processor, never()).allTablesEmpty(anyList(), any(), any());
+    }
+
+    @Test
+    void theListedTablesAreHandedToTheCheckAndAnotherCsvimsRowsSkipTheCsvim() throws Exception {
+        when(processor.allTablesEmpty(anyList(), eq(new String[] {"CUSTOMERS_CUSTOMER"}), isNull())).thenReturn(false);
+        Csvim csvim = csvim("emptyTables");
+        csvim.setAlsoEmpty(new String[] {"CUSTOMERS_CUSTOMER"});
+
+        assertFalse(guard.admits(csvim));
+
+        assertEquals(CsvimImportDecision.SKIPPED, saved().getDecision());
     }
 
     private CsvimImportGuardRecord saved() {
