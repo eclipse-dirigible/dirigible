@@ -21,7 +21,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
@@ -46,9 +45,6 @@ import org.eclipse.dirigible.sdk.utils.Json;
 import org.hibernate.Session;
 import org.hibernate.StaleStateException;
 import org.hibernate.Transaction;
-import org.hibernate.engine.spi.EntityHolder;
-import org.hibernate.engine.spi.EntityKey;
-import org.hibernate.engine.spi.PersistenceContext;
 import org.hibernate.engine.spi.SharedSessionContractImplementor;
 import org.hibernate.query.MutationQuery;
 import org.hibernate.query.Query;
@@ -437,12 +433,14 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         UnitOfWork unit = requireUnitForLock(type.getName());
         RegisteredEntity meta = resolve(type);
         unit.session.flush();
-        return unit.session.createQuery("from " + meta.entityName() + " order by " + meta.idField()
-                                                                                         .getName(),
+        int locked = unit.session.createQuery("from " + meta.entityName() + " order by " + meta.idField()
+                                                                                               .getName(),
                 Map.class)
-                           .setLockMode(LockModeType.PESSIMISTIC_WRITE)
-                           .getResultList()
-                           .size();
+                                 .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                                 .getResultList()
+                                 .size();
+        release(unit.session);
+        return locked;
     }
 
     /**
@@ -484,13 +482,15 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
 
     private static boolean lock(UnitOfWork unit, RegisteredEntity meta, Object id, LockModeType mode) {
         unit.session.flush();
-        return !unit.session.createQuery("from " + meta.entityName() + " where " + meta.idField()
-                                                                                       .getName()
+        boolean found = !unit.session.createQuery("from " + meta.entityName() + " where " + meta.idField()
+                                                                                                .getName()
                 + " = :id", Map.class)
-                            .setParameter("id", id)
-                            .setLockMode(mode)
-                            .getResultList()
-                            .isEmpty();
+                                     .setParameter("id", id)
+                                     .setLockMode(mode)
+                                     .getResultList()
+                                     .isEmpty();
+        release(unit.session);
+        return found;
     }
 
     /**
@@ -634,7 +634,6 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
                                  .setParameter("value", value)
                                  .setParameter("id", id)
                                  .executeUpdate();
-            evictAfterMutation(session, meta, id);
             return updated;
         });
     }
@@ -729,7 +728,6 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
             }
             int updated = query.setParameter("id", id)
                                .executeUpdate();
-            evictAfterMutation(session, meta, id);
             events.add(outbox.record(session, updated == 0 ? List.of()
                     : eventsOf(eventTopic, eventTopic == null ? null : readInTransaction(session, type, meta, id), additionalEvents)));
             return updated;
@@ -1646,72 +1644,15 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
     }
 
     /**
-     * Drops the session's cached copy of the row a bulk mutation query just wrote, inside a unit of
-     * work — the symmetric half of {@link #flushBeforeMutation(Session)}. A targeted update executes
-     * straight against the connection and never touches the persistence context, so the instance the
-     * session is holding for that id still carries the PRE-mutation values; and an HQL entity query by
-     * id resolves to the already-managed instance rather than to the row it just read, so the follow-up
-     * read hands back exactly those stale values. That made a topic-bearing
-     * {@link #updateProperties(Class, Object, Map, String)} publish the OLD totals from inside a unit
-     * (a create-from copying lines and then re-summing the header), and a generated repository's
-     * {@code history} trail record {@code before == after} — an entry saying the write happened with
-     * nothing moved (issue #7135). Evicting after the mutation makes the next read reload the row, so
-     * the payload really is the row as the statement left it. It runs after
-     * {@link #flushBeforeMutation} and the mutation itself, so there is nothing pending on the instance
-     * to lose. Outside a unit each call has its own session with no cached instance, so it no-ops.
-     */
-    private static void evictAfterMutation(Session session, RegisteredEntity meta, Object id) {
-        if (UNIT_OF_WORK.get() == null) {
-            return;
-        }
-        PersistenceContext context = session.unwrap(SharedSessionContractImplementor.class)
-                                            .getPersistenceContextInternal();
-        // Hibernate creates the map with the session's first managed entity, so a unit whose first act
-        // is this targeted write (a task listener stamping its record, #9248) holds none: nothing to evict.
-        Map<EntityKey, EntityHolder> holders = context.getEntityHoldersByKey();
-        if (holders == null) {
-            return;
-        }
-        for (Map.Entry<EntityKey, EntityHolder> held : new ArrayList<>(holders.entrySet())) {
-            if (!meta.entityName()
-                     .equals(held.getKey()
-                                 .getEntityName())
-                    || !sameId(held.getKey()
-                                   .getIdentifier(),
-                            id)) {
-                continue;
-            }
-            Object managed = held.getValue()
-                                 .getEntity();
-            if (managed != null) {
-                session.evict(managed);
-            }
-        }
-    }
-
-    /**
-     * Whether a key the session filed the row under is the id this mutation wrote. The store's ids
-     * arrive as whatever the caller had — an {@code Integer} literal from a path parameter, a
-     * {@code String} from a query — while the session keys the row under the mapped identifier type, so
-     * the two can denote one row and still not be {@code equals}. Their textual forms decide it then,
-     * which is exact for the integral and string keys an entity id is.
-     */
-    private static boolean sameId(Object key, Object id) {
-        if (Objects.equals(key, id)) {
-            return true;
-        }
-        return key != null && id != null && String.valueOf(key)
-                                                  .equals(String.valueOf(id));
-    }
-
-    /**
      * Runs a write on the thread's open unit of work when there is one — its transaction commits it,
      * and its collector dispatches the events afterwards — otherwise in a transaction of its own.
      */
     private <R> R write(Write<R> work) {
         UnitOfWork joined = UNIT_OF_WORK.get();
         if (joined != null) {
-            return work.apply(joined.session, joined.events);
+            R result = work.apply(joined.session, joined.events);
+            release(joined.session);
+            return result;
         }
         try (Session session = entityManager.getSessionFactory()
                                             .openSession()) {
@@ -1740,12 +1681,36 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
     private <R> R read(Function<Session, R> work) {
         UnitOfWork joined = UNIT_OF_WORK.get();
         if (joined != null) {
-            return work.apply(joined.session);
+            R result = work.apply(joined.session);
+            release(joined.session);
+            return result;
         }
         try (Session session = entityManager.getSessionFactory()
                                             .openSession()) {
             return work.apply(session);
         }
+    }
+
+    /**
+     * Ends a store call made inside a unit of work: what it left pending is written to the database,
+     * and the session lets go of every row it holds (dirigible #9478). The unit's session lives as long
+     * as the unit, and every flush - the one before each read by id, each lock and each targeted write,
+     * and the one Hibernate runs before any query - compares every row the session holds with the state
+     * it was read in. A session that kept what the unit wrote and read therefore made each call cost as
+     * much as the unit had touched so far: a scheduled generation writing one parent, 600 children and
+     * 23 lines under each took over three times as long per row as one with 100 children, with four
+     * fifths of its thread's samples inside that comparison.
+     *
+     * <p>
+     * Nothing is lost with the rows: a caller is handed a bean copied from the row and never the
+     * session's own instance, the transaction and its row locks belong to the connection, and a later
+     * read is answered by the database, which has every write of the unit. For the same reason no call
+     * is handed a row as an earlier call left it in memory - the copy a targeted write did not touch,
+     * or the instance of a row the unit inserted, which a later {@code merge} did not find.
+     */
+    private static void release(Session session) {
+        session.flush();
+        session.clear();
     }
 
     private static void dispatch(List<EventOutbox.Batch> events) {
