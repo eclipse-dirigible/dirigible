@@ -1850,7 +1850,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * ({@link IntentNaming#customActionTranslationKey}).
      */
     static String refusalCatalog(IntentModel model, IntentGenerationContext context, String projectName) {
-        return projectName + ":" + modelBaseName(model, context) + "-model";
+        return projectName + ":" + IntentNaming.catalogPrefix(modelBaseName(model, context));
     }
 
     /**
