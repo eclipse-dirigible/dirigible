@@ -1027,10 +1027,13 @@ final class ModelParameterProcessor {
         }
     }
 
-    /** The largest value a {@code DECIMAL(p, s)} column stores, e.g. {@code 9999.99} for (6, 2). */
+    /**
+     * The largest value a {@code DECIMAL(p, s)} column stores, e.g. {@code 9999.99} for (6, 2). Only a
+     * column whose precision and scale are whole numbers is marked {@code overflowChecked}.
+     */
     private static String columnMaximum(Map<String, Object> property) {
-        int precision = Integer.parseInt(str(property, "dataPrecision").trim());
-        int scale = Integer.parseInt(str(property, "dataScale").trim());
+        int precision = ModelValues.wholeNumber(property, "dataPrecision");
+        int scale = ModelValues.wholeNumber(property, "dataScale");
         return (precision > scale ? "9".repeat(precision - scale) : "0") + (scale > 0 ? "." + "9".repeat(scale) : "");
     }
 
