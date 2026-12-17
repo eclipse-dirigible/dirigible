@@ -54,8 +54,11 @@ public final class ReportUnion {
     public static final String LINE = "line";
     /** The member's order among the union's members, of a union under {@code kind: ledger}. */
     public static final String ORDINAL = "ordinal";
-    /** 1 for a row of an opening register - a member dated {@code startOfYear(...)} - else 0. */
-    public static final String OPENING = "opening";
+    /**
+     * The flag column: 1 for a row of an opening register ({@code opening: true}, dirigible #9472),
+     * else 0.
+     */
+    public static final String OPENING = "openingRegister";
     /** The date function that reads a year number as the first day of that year. */
     public static final String START_OF_YEAR = "startOfYear";
 
@@ -256,6 +259,18 @@ public final class ReportUnion {
             entity.setRelations(relations);
         }
         return entity;
+    }
+
+    /**
+     * Whether any member is an opening-balance register ({@code opening: true}, dirigible #9472).
+     *
+     * @param report the union report
+     * @return whether the union carries the {@link #OPENING} flag column
+     */
+    public static boolean hasOpeningRegister(ReportIntent report) {
+        return report.getUnion()
+                     .stream()
+                     .anyMatch(member -> member != null && member.isOpening());
     }
 
     private static FieldIntent field(String name, String type, boolean required) {

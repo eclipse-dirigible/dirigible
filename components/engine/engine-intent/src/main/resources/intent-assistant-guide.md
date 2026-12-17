@@ -666,7 +666,7 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   `amount:`, and every member maps `date:`; the report's own `date`/`debit`/`credit` are left out. A register keyed by
   fiscal year uses `date: "startOfYear(year)"` (an integer field) so its rows open the books on 1 January. Pass the
   account through as `columns: { account: account }`, then `dimensions: [account.code]` (a `kind: ledger` account card names
-  it as `account: account` instead, and every member needs a primary key; its register rows open the window):
+  it as `account: account` instead, every member needs a primary key, and the register member carries `opening: true` so its rows open the window):
   ```yaml
   - name: TrialBalance
     kind: balance

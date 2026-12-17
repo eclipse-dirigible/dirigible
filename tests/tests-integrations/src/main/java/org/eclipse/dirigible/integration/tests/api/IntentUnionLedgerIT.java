@@ -81,7 +81,7 @@ class IntentUnionLedgerIT extends IntegrationTest {
                 union:
                   - { source: JournalEntryItem, date: JournalEntry.entryDate, debit: debit, credit: credit,
                       columns: { account: Account } }
-                  - { source: OpeningBalance, date: "startOfYear(year)", debit: debit, credit: credit,
+                  - { source: OpeningBalance, date: "startOfYear(year)", opening: true, debit: debit, credit: credit,
                       columns: { account: Account } }
                 account: account
                 columns: [source]

@@ -70,7 +70,7 @@ class UnionLedgerSqlTest {
                 union:
                   - { source: JournalEntryItem, date: journalEntry.entryDate, debit: debit, credit: credit,
                       columns: { account: account } }
-                  - { source: OpeningBalance, date: "startOfYear(year)", debit: debit, credit: credit,
+                  - { source: OpeningBalance, date: "startOfYear(year)", opening: true, debit: debit, credit: credit,
                       columns: { account: account } }
                 account: account
                 columns: [source]
@@ -181,8 +181,35 @@ class UnionLedgerSqlTest {
                 refused.getMessage());
     }
 
+    @Test
+    void aRegisterNotMarkedOpeningIsAnOrdinaryDatedLine() throws SQLException {
+        List<Row> rows = card(MODEL.replace("opening: true, ", ""), "2026-01-01", "2026-12-31", 1);
+
+        assertEquals(new BigDecimal("30.00"), rows.get(0)
+                                                  .balance(),
+                "only the line posted before the window opens it");
+        assertEquals(List.of("JournalEntryItem", "OpeningBalance"), rows.subList(1, 3)
+                                                                        .stream()
+                                                                        .map(Row::source)
+                                                                        .toList(),
+                "the register row is a line of the window it is dated in, after the posted one of its day (member order)");
+    }
+
+    @Test
+    void anOpeningRegisterNeedsAStartOfYearDate() {
+        IntentValidationException refused = assertThrows(IntentValidationException.class, () -> IntentParser.parse(
+                MODEL.replace("date: \"startOfYear(year)\", opening: true", "date: journalEntry.entryDate, opening: true")));
+        assertTrue(refused.getMessage()
+                          .contains("its date must be startOfYear"),
+                refused.getMessage());
+    }
+
     private static List<Row> card(String from, String to, int account) throws SQLException {
-        IntentModel model = IntentParser.parse(MODEL);
+        return card(MODEL, from, to, account);
+    }
+
+    private static List<Row> card(String intent, String from, String to, int account) throws SQLException {
+        IntentModel model = IntentParser.parse(intent);
         String query = (String) ReportIntentGenerator.buildForTest(TestContexts.context(model), model.getReports()
                                                                                                      .get(0))
                                                      .get("query");

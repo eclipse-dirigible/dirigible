@@ -16604,6 +16604,9 @@ public final class IntentParser {
             List<ReportAgingIntent.AmountTerm> terms = ledger ? null : ReportAgingIntent.amountTerms(member.getAmount());
             if (ledger) {
                 validateLedgerUnionMember(member, memberSubject, issues);
+            } else if (member.isOpening()) {
+                issues.add(memberSubject + " is an opening register (opening: true), which belongs to a union under kind: balance,"
+                        + " statement or ledger");
             } else if (!isBlank(member.getDebit()) || !isBlank(member.getCredit())) {
                 issues.add(memberSubject + " maps debit/credit, which belong to a union under kind: balance or statement - name its signed"
                         + " amount instead");
@@ -16751,6 +16754,9 @@ public final class IntentParser {
 
     /** One member of a union under a ledger kind names its debit and credit, and no signed amount. */
     private static void validateLedgerUnionMember(ReportUnionMemberIntent member, String memberSubject, List<String> issues) {
+        if (member.isOpening() && (isBlank(member.getDate()) || !ReportUnion.isStartOfYear(member.getDate()))) {
+            issues.add(memberSubject + " is an opening register (opening: true) - its date must be startOfYear(<year field>)");
+        }
         if (!isBlank(member.getAmount())) {
             issues.add(memberSubject + " maps amount, but under kind: balance or statement a member maps debit and credit");
         }

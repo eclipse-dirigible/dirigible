@@ -1614,8 +1614,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
     private static List<Map<String, Object>> ledgerOrderColumns(ReportIntent report, ReportUnionMemberIntent member, String entryKey,
             String lineKey) {
         String union = report.getName();
-        boolean register = ReportUnion.isStartOfYear(member.getDate());
-        return List.of(unionColumn(union, ReportUnion.OPENING, register ? "1" : "0"),
+        return List.of(unionColumn(union, ReportUnion.OPENING, member.isOpening() ? "CAST(1 AS INTEGER)" : "CAST(0 AS INTEGER)"),
                 unionColumn(union, ReportUnion.ORDINAL, String.valueOf(report.getUnion()
                                                                              .indexOf(member))),
                 unionColumn(union, ReportUnion.ENTRY, entryKey == null ? "CAST(NULL AS INTEGER)" : entryKey),
