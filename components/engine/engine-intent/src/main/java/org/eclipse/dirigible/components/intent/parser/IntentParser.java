@@ -466,6 +466,8 @@ public final class IntentParser {
         // Statuses may be referenced by their seeded NAME; resolve them to ids on the raw tree so the
         // typed mapping, every validator and every generator keep seeing the integers they always saw.
         StatusSymbolResolver.resolve(tree);
+        // After the symbol rewrite, which resolves a fallback written as a seed name to its id.
+        List<RelationFollowsFallback> followsFallbacks = liftRelationFollowsFallbacks(tree, issues);
         String json = GSON.toJson(tree);
         IntentModel model;
         try {
@@ -486,6 +488,7 @@ public final class IntentParser {
         MembersValidator.restore(tree, model);
         restoreRelationInitFlags(initFlags, model);
         restoreGeneratedFloors(generatedFloors, model);
+        restoreRelationFollowsFallbacks(followsFallbacks, model);
         validate(model, issues);
         return model;
     }
@@ -530,6 +533,82 @@ public final class IntentParser {
             }
         }
         return flags;
+    }
+
+    /**
+     * A to-one relation's {@code follows: { of, otherwise }} fallback (#9475), by its position in the
+     * raw tree.
+     */
+    private record RelationFollowsFallback(int entity, int relation, String otherwise) {
+    }
+
+    /**
+     * A to-one relation's {@code follows:} is an expression, or - its object form (#9475) - the
+     * expression and the record taken when it gives none: {@code follows: { of: Parent.SettlementClass,
+     * otherwise: 1 }}. The typed {@code follows} is a string, so the mapping is replaced by its
+     * {@code of} on the raw tree before the typed mapping and its {@code otherwise} restored onto the
+     * typed relation afterwards by {@link #restoreRelationFollowsFallbacks}. The unknown-key walk has
+     * already held the mapping to its two keys, and the symbol rewrite has turned a seed name into its
+     * id.
+     *
+     * @param tree the SnakeYAML-loaded raw tree
+     * @param issues the collecting issue list
+     * @return the lifted fallbacks, by entity and relation position
+     */
+    @SuppressWarnings("unchecked")
+    private static List<RelationFollowsFallback> liftRelationFollowsFallbacks(Object tree, List<String> issues) {
+        List<RelationFollowsFallback> fallbacks = new ArrayList<>();
+        if (!(tree instanceof Map<?, ?> root) || !(root.get("entities") instanceof List<?> entities)) {
+            return fallbacks;
+        }
+        for (int e = 0; e < entities.size(); e++) {
+            if (!(entities.get(e) instanceof Map<?, ?> entity) || !(entity.get("relations") instanceof List<?> relations)) {
+                continue;
+            }
+            for (int r = 0; r < relations.size(); r++) {
+                if (!(relations.get(r) instanceof Map<?, ?> relation) || !(relation.get("follows") instanceof Map<?, ?> follows)) {
+                    continue;
+                }
+                String subject = "entity [" + entity.get("name") + "] relation [" + relation.get("name") + "] follows";
+                if (follows.get("of") instanceof String of && !of.isBlank()) {
+                    ((Map<Object, Object>) relation).put("follows", of);
+                } else {
+                    ((Map<Object, Object>) relation).remove("follows");
+                    issues.add(subject + " must say what it follows - write follows: { of: <expression>, otherwise: <seed id or name> }");
+                    continue;
+                }
+                Object otherwise = follows.get("otherwise");
+                if (otherwise == null) {
+                    continue; // the mapping with `of` alone is the scalar form
+                }
+                String id = String.valueOf(otherwise)
+                                  .trim();
+                if ((otherwise instanceof Integer || otherwise instanceof Long || otherwise instanceof String) && id.matches("\\d{1,18}")) {
+                    fallbacks.add(new RelationFollowsFallback(e, r, id));
+                } else if (!(otherwise instanceof String)) {
+                    // a name that is no seed row was reported by the symbol rewrite
+                    issues.add(subject + " otherwise [" + otherwise + "] must be the id or the seed name of a row of [" + relation.get("to")
+                            + "]");
+                }
+            }
+        }
+        return fallbacks;
+    }
+
+    /** Puts each lifted {@code follows: { otherwise }} onto the typed relation it was written on. */
+    private static void restoreRelationFollowsFallbacks(List<RelationFollowsFallback> fallbacks, IntentModel model) {
+        for (RelationFollowsFallback fallback : fallbacks) {
+            if (fallback.entity() < model.getEntities()
+                                         .size()) {
+                List<RelationIntent> relations = model.getEntities()
+                                                      .get(fallback.entity())
+                                                      .getRelations();
+                if (fallback.relation() < relations.size()) {
+                    relations.get(fallback.relation())
+                             .setFollowsOtherwise(fallback.otherwise());
+                }
+            }
+        }
     }
 
     /** A primary key's {@code generated: { from: N }} (#9275), by its position in the raw tree. */
@@ -5799,10 +5878,11 @@ public final class IntentParser {
      * {@code lookup(id, substring(number, 1, 1))} or {@code Parent.SettlementClass}, #9326): a plain
      * same-model {@code manyToOne}/{@code oneToOne} the user may still pick, over a text field of the
      * entity and a text (or, for a {@code lookup}, integer) field of the relation's target, or over two
-     * to-one relations that end at the same target.
+     * to-one relations that end at the same target. Its object form names the record taken when nothing
+     * matches, and a {@code readOnly} one is derived on every write instead of picked (#9475).
      */
-    private static void validateRelationFollows(EntityIntent entity, RelationIntent relation, java.util.Map<String, EntityIntent> byName,
-            String subject, List<String> issues) {
+    private static void validateRelationFollows(IntentModel model, EntityIntent entity, RelationIntent relation,
+            java.util.Map<String, EntityIntent> byName, String subject, List<String> issues) {
         boolean toOne = "manyToOne".equals(relation.getKind()) || "oneToOne".equals(relation.getKind());
         if (!toOne) {
             issues.add(subject + " declares follows but only a manyToOne/oneToOne relation has an FK to fill");
@@ -5810,10 +5890,11 @@ public final class IntentParser {
         }
         String owned = relationFollowsOwner(relation);
         if (owned != null) {
-            issues.add(subject + " declares follows but " + owned + " - a following relation is one the user may still pick");
+            issues.add(subject + " declares follows but " + owned + " - a following relation is filled by what it follows alone");
             return;
         }
         EntityIntent target = byName.get(relation.getTo());
+        validateFollowsOtherwise(model, relation, target, subject, issues);
         FollowsSupport.RelationFollows follows = FollowsSupport.parseRelation(relation.getFollows());
         if (follows == null) {
             issues.add(subject + " follows [" + relation.getFollows() + "] must be `longestPrefix(<text field>)`, `lookup(<target field>,"
@@ -5833,6 +5914,12 @@ public final class IntentParser {
             issues.add(subject + " follows [" + follows.input() + "] is not a field of [" + entity.getName() + "]");
         } else if (!"string".equalsIgnoreCase(input.getType())) {
             issues.add(subject + " follows [" + follows.input() + "] must be a string field - got type [" + input.getType() + "]");
+        } else if (relation.isReadOnly() && (input.isReadOnly() || input.getNumber() != null)) {
+            // A derived relation is computed from the record as the write received it; a value the
+            // platform fills or keeps later in that write (a stamped document number, a readOnly
+            // field restored from the stored row) is not in it yet.
+            issues.add(subject + " is readOnly and follows [" + follows.input() + "], which the platform writes itself (readOnly or"
+                    + " number:) - a derived relation follows a field a caller sets");
         }
         FieldIntent compared = fieldNamed(target, follows.targetField());
         if (compared == null) {
@@ -5851,6 +5938,26 @@ public final class IntentParser {
         }
         if (follows.partial() && (follows.from() < 1 || follows.length() < 1)) {
             issues.add(subject + " follows substring(<field>, <from>, <length>) counts characters from 1 and takes at least one");
+        }
+    }
+
+    /**
+     * The record a following relation takes when nothing matches ({@code follows: { of, otherwise }},
+     * #9475): held against the rows this model seeds the target with. A target seeded elsewhere (a data
+     * project, an import) cannot be checked here - a write that falls back to a row that does not exist
+     * is refused by the generated reference check, as any other reference to a missing record is.
+     */
+    private static void validateFollowsOtherwise(IntentModel model, RelationIntent relation, EntityIntent target, String subject,
+            List<String> issues) {
+        String otherwise = relation.getFollowsOtherwise();
+        if (otherwise == null || target == null) {
+            return;
+        }
+        Set<Integer> seeded = IntentEntities.seededKeys(model.getSeeds(), target);
+        if (!seeded.isEmpty() && seeded.stream()
+                                       .noneMatch(key -> otherwise.equals(String.valueOf(key)))) {
+            issues.add(subject + " follows otherwise [" + otherwise + "] is not a row of [" + target.getName()
+                    + "] seeded in this model - known ids: " + seeded);
         }
     }
 
@@ -5906,9 +6013,6 @@ public final class IntentParser {
         }
         if (relation.isComposition()) {
             return "a composition parent is set by the master's detail panel";
-        }
-        if (relation.isReadOnly()) {
-            return "a readOnly relation is never written by a caller";
         }
         if (relation.isPersonal() || relation.isPersonalReadOnly() || relation.isPartner() || relation.isOwner()) {
             return "a personal, partner or owner relation is filled from the caller";
@@ -6313,7 +6417,7 @@ public final class IntentParser {
                     }
                 }
                 if (relation.getFollows() != null) {
-                    validateRelationFollows(entity, relation, byName,
+                    validateRelationFollows(model, entity, relation, byName,
                             "entity [" + entity.getName() + "] relation [" + relation.getName() + "]", issues);
                 }
                 // The picker's caption (#7650) - a to-one FK property or a subset's multiselect column.
@@ -7681,7 +7785,8 @@ public final class IntentParser {
             issues.add(subject + " declares readOnly (only the system sets it) beside " + String.join(", ", conflicting)
                     + ", which describe a value the platform or a user chooses - keep readOnly or drop it");
         }
-        if (relation.isRequired() && !entity.isSystemWritten()) {
+        if (relation.isRequired() && !entity.isSystemWritten() && relation.getFollows() == null) {
+            // A readOnly relation that follows (#9475) is filled by the repository on every write.
             // #8751: a NOT NULL FK no user create can fill - the forms render no picker and the
             // controllers drop a sent value - so every create through the form or REST would fail on
             // the constraint. Only an entity whose rows the system alone creates may carry it.

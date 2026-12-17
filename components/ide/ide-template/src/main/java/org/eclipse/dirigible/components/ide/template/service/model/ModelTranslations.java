@@ -275,6 +275,13 @@ final class ModelTranslations {
     static final Map.Entry<String, String> LEAF_ONLY_MESSAGE =
             Map.entry("fieldLeafOnly", "The '{label}' must reference a leaf {target} - the selected one has children");
 
+    /**
+     * The refusals of a required, read-only following relation that finds no record (dirigible #9475).
+     */
+    static final List<Map.Entry<String, String>> FOLLOWS_MESSAGES = List.of( //
+            Map.entry("fieldFollowsNoMatch", "No {target} corresponds to the '{label}' {value}"), //
+            Map.entry("fieldFollowsNone", "The selected '{label}' has no {target}"));
+
     /** The refusal of a multi-select value that is not the chosen ids. */
     static final Map.Entry<String, String> SELECTION_MESSAGE =
             Map.entry("fieldSelection", "The '{label}' selection must be the chosen ids, comma-separated");
@@ -791,6 +798,7 @@ final class ModelTranslations {
         boolean share = false;
         boolean leafOnly = false;
         boolean selection = false;
+        boolean follows = false;
         for (Map<String, Object> entity : entities) {
             lifecycle |= ModelValues.truthy(entity, "lifecycleEdges");
             capacity |= asMaps(entity.get("rollupGuards")).stream()
@@ -808,6 +816,7 @@ final class ModelTranslations {
                 status |= "DOCUMENT_STATUS".equals(str(property, "widgetType"));
                 leafOnly |= ModelValues.isTrue(property, "widgetLeafOnly");
                 selection |= "MULTISELECT".equals(str(property, "widgetType"));
+                follows |= ModelValues.truthy(property, "followsDerived");
             }
         }
         putAll(messages, status, STATUS_ACTION_MESSAGES);
@@ -821,6 +830,7 @@ final class ModelTranslations {
         putAll(messages, share, SHARE_MESSAGES);
         putAll(messages, leafOnly, List.of(LEAF_ONLY_MESSAGE));
         putAll(messages, selection, List.of(SELECTION_MESSAGE));
+        putAll(messages, follows, FOLLOWS_MESSAGES);
     }
 
     private static void putAll(Map<String, Object> messages, boolean declared, List<Map.Entry<String, String>> entries) {

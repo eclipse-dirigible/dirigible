@@ -26,7 +26,8 @@ import org.junit.jupiter.api.Test;
  * longest proper prefix of a typed text, the one record whose field equals a typed text or a part
  * of it, or the record another to-one points at. The property carries what the repository and the
  * form read it by; the parser refuses a relation the user cannot pick, operands of the wrong type
- * and a path that does not end where the relation does.
+ * and a path that does not end where the relation does. Its object form names the record taken when
+ * nothing matches, and a {@code readOnly} one is derived instead of picked (dirigible #9475).
  */
 class EdmRelationFollowsTest {
 
@@ -107,9 +108,99 @@ class EdmRelationFollowsTest {
 
     @Test
     void aRelationTheUserCannotPickIsRefused() {
-        assertRefused(chart(", readOnly: true" + PREFIX, "", ""), "a readOnly relation");
         assertRefused(chart(", fixedAfterCreate: true" + PREFIX, "", ""), "a fixed relation");
         assertRefused(chart(", calculatedActionOnCreate: SomeAction" + PREFIX, "", ""), "a calculated relation");
+    }
+
+    /** dirigible #9475: the object form carries the record taken when nothing matches. */
+    @Test
+    void theObjectFormNamesTheRecordTakenWhenNothingMatches() {
+        Map<String, Object> settlementClass = property(
+                entity(chart(PREFIX, ", follows: { of: Parent.SettlementClass, otherwise: 1 }", ""), "Account"), "SettlementClass");
+        assertEquals("path", settlementClass.get("followsKind"));
+        assertEquals("Parent.SettlementClass", settlementClass.get("follows"));
+        assertEquals("1", settlementClass.get("followsOtherwise"));
+        assertFalse(settlementClass.containsKey("followsDerived"));
+
+        Map<String, Object> category = property(
+                entity(chart("", "", ", follows: { of: \"lookup(id, substring(number, 1, 1))\", otherwise: 7 }"), "Account"), "Category");
+        assertEquals("lookup", category.get("followsKind"));
+        assertEquals("7", category.get("followsOtherwise"));
+    }
+
+    /** dirigible #9475: the scalar form, and a mapping with {@code of} alone, carry no fallback. */
+    @Test
+    void withoutOtherwiseNoFallbackIsEmitted() {
+        assertFalse(property(entity(chart("", PATH, ""), "Account"), "SettlementClass").containsKey("followsOtherwise"));
+        Map<String, Object> settlementClass =
+                property(entity(chart("", ", follows: { of: Parent.SettlementClass }", ""), "Account"), "SettlementClass");
+        assertEquals("path", settlementClass.get("followsKind"));
+        assertFalse(settlementClass.containsKey("followsOtherwise"));
+    }
+
+    /** dirigible #9475: a fallback is a seed row of the target, by id or by name. */
+    @Test
+    void theFallbackIsASeedRowOfTheTarget() {
+        String seeds = """
+                seeds:
+                  - name: classes
+                    entity: SettlementClass
+                    rows:
+                      - { id: 1, name: None }
+                      - { id: 2, name: Customer }
+                """;
+        Map<String, Object> byName = property(
+                entity(chart("", ", follows: { of: Parent.SettlementClass, otherwise: None }", "") + seeds, "Account"), "SettlementClass");
+        assertEquals("1", byName.get("followsOtherwise"));
+        Map<String, Object> byId = property(
+                entity(chart("", ", follows: { of: Parent.SettlementClass, otherwise: 2 }", "") + seeds, "Account"), "SettlementClass");
+        assertEquals("2", byId.get("followsOtherwise"));
+
+        assertRefused(chart("", ", follows: { of: Parent.SettlementClass, otherwise: 9 }", "") + seeds,
+                "follows otherwise [9] is not a row of [SettlementClass] seeded in this model");
+        assertRefused(chart("", ", follows: { of: Parent.SettlementClass, otherwise: Missing }", "") + seeds,
+                "follows otherwise names [Missing]");
+        assertRefused(chart("", ", follows: { of: Parent.SettlementClass, otherwise: 1.5 }", ""),
+                "otherwise [1.5] must be the id or the seed name");
+    }
+
+    /** dirigible #9475: the mapping holds exactly what it follows and its fallback. */
+    @Test
+    void aMappingOfAnotherShapeIsRefused() {
+        assertRefused(chart("", ", follows: { otherwise: 1 }", ""), "must say what it follows");
+        assertRefused(chart("", ", follows: { of: Parent.SettlementClass, else: 1 }", ""), "unknown key [else]");
+    }
+
+    /**
+     * dirigible #9475: a readOnly following relation is derived - not the system-owned column a plain
+     * readOnly relation is - and may be required, since the repository fills it on every write.
+     */
+    @Test
+    void aReadOnlyFollowingRelationIsDerived() {
+        Map<String, Object> category = property(entity(chart("", "", ", readOnly: true, required: true" + LOOKUP), "Account"), "Category");
+        assertEquals("lookup", category.get("followsKind"));
+        assertEquals("true", category.get("followsDerived"));
+        assertFalse(category.containsKey("isReadOnlyProperty"));
+
+        Map<String, Object> settlementClass =
+                property(entity(chart(PREFIX, ", readOnly: true, follows: { of: Parent.SettlementClass, otherwise: 1 }", ""), "Account"),
+                        "SettlementClass");
+        assertEquals("true", settlementClass.get("followsDerived"));
+        assertEquals("1", settlementClass.get("followsOtherwise"));
+
+        Map<String, Object> plain = property(entity(chart("", "", ", readOnly: true"), "Account"), "Category");
+        assertEquals("true", plain.get("isReadOnlyProperty"));
+        assertFalse(plain.containsKey("followsDerived"));
+    }
+
+    /**
+     * dirigible #9475: a derived relation follows a field a caller sets, never one the platform writes.
+     */
+    @Test
+    void aDerivedRelationFollowingAPlatformWrittenFieldIsRefused() {
+        String yaml = chart("", "", ", readOnly: true" + LOOKUP).replace("- { name: number, type: string, length: 20 }",
+                "- { name: number, type: string, length: 20, readOnly: true }");
+        assertRefused(yaml, "a derived relation follows a field a caller sets");
     }
 
     @Test

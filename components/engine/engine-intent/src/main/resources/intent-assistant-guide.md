@@ -510,9 +510,21 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   the whole option list). The entity form and the document header select the record while the user
   types, before save; the server fills it only where it arrives empty, an update that leaves it out
   keeps the stored one, and a following relation cannot be cleared (it follows again). Not on a
-  cross-model, EntityStatus, composition, `readOnly`, personal/partner/owner, calculated, `dependsOn`,
+  cross-model, EntityStatus, composition, personal/partner/owner, calculated, `dependsOn`,
   `fixedAfterCreate`, `init` or subset relation. Use it instead of `calculatedActionOnCreate` when the
   user should see the value before save.
+  - **A fallback (#9475):** the object form `follows: { of: "<expression>", otherwise: <seed id or
+    name> }` names the record of the target taken when nothing matches (no parent, a parent without a
+    class, no or several lookup matches) - "the parent's class, else None". With it the relation may be
+    `required: true`. The form shows the fallback too; a value the user picks still stays.
+  - **Read-only (#9475):** `follows:` beside `readOnly: true` is a DERIVED relation - "the category is
+    always the one the number's first digit names". The form shows the picker disabled and previews it
+    as the user types; the server computes it again on every create and every update (REST, imports,
+    create-from, postings, workflow writes) and never takes a caller's value, so a renumbering moves
+    it. It may be `required: true`: when nothing matches and no `otherwise:` is named, the save is
+    refused with a 400 about the field it follows. The field it follows must be one a caller sets (not
+    `readOnly`, not a `number:`). Use it instead of a `calculatedActionOnUpdate` that only looks a
+    record up.
 - `roundTo` (on a `decimal` field, #8307 / #8327) - round a money amount to the minor units of the
   currency the record is stated in: a path of to-one relations ending in the currency's integer
   digits column, e.g. `roundTo: Currency.rounding` on a document header, `roundTo:
