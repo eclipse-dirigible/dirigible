@@ -1211,7 +1211,10 @@ final class ModelParameterProcessor {
     /**
      * Resolves the records a following date reads its days from (intent {@code follows:}, issue #9210)
      * into what the repository renders: the hops to load, as generated classes (a cross-model one in
-     * its owner's generation folder). An entity without the key is left untouched.
+     * its owner's generation folder). A read-only following relation (#9475) gets what its refusal
+     * names when nothing matches: {@code followsSourceArgsJava}, the property it follows (name, label
+     * and the label's catalog key), and {@code followsLabelArgsJava}, its own label. An entity without
+     * the key is left untouched.
      *
      * @param entity the entity
      * @param parameters the generation parameters
@@ -1240,6 +1243,18 @@ final class ModelParameterProcessor {
         }
         entity.put("followsLoads", loads);
         entity.put("haveFollows", "true");
+        String catalog = ModelTranslations.catalog(parameters);
+        for (Map<String, Object> property : asMaps(entity.get("properties"))) {
+            if (!truthy(property, "followsDerived")) {
+                continue;
+            }
+            String followed = str(property, "followsInput") == null ? str(property, "followsPathRelation") : str(property, "followsInput");
+            Map<String, Object> source = followed == null ? null : findProperty(entity, followed);
+            if (source != null && str(source, "refusalFieldArgsJava") != null) {
+                property.put("followsSourceArgsJava", source.get("refusalFieldArgsJava"));
+                property.put("followsLabelArgsJava", labelArgsJava(property, catalog));
+            }
+        }
     }
 
     /**

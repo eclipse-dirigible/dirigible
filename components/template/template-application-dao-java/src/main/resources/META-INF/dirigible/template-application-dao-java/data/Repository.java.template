@@ -92,6 +92,16 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
     #if($property.followsKind)
         #set($haveFollows = "true")
     #end
+## ...and one that is read-only besides (#9475) is derived: never a caller's value, computed again on
+## every create and every full-row update. The ones read off a loaded record wait for that load.
+    #if($property.followsDerived == "true")
+        #set($haveDerivedFollows = "true")
+    #elseif($property.followsKind)
+        #set($haveFilledFollows = "true")
+    #end
+    #if($property.followsKind == "addDays" || $property.followsKind == "path")
+        #set($haveLoadedFollows = "true")
+    #end
     #if($property.widgetType == "MULTISELECT")
         #set($haveSubsets = "true")
     #end
@@ -137,7 +147,8 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## NOT NULL.
 ## A following date (intent follows:, #9210) is kept the same way: an update that leaves it out keeps the
 ## date the row holds - a user's own above all - and the formula fills only a row that holds none.
-    #if(!$property.dataPrimaryKey && ($property.dataDefaultValue || $property.relationshipInitFlag || $property.followsKind) && !$preservedOnUpdate.contains($property))
+## A derived one (readOnly beside follows:, #9475) is not kept: an update computes it again.
+    #if(!$property.dataPrimaryKey && ($property.dataDefaultValue || $property.relationshipInitFlag || ($property.followsKind && $property.followsDerived != "true")) && !$preservedOnUpdate.contains($property))
         #set($ignore = $keptWhenOmitted.add($property))
     #end
 #end
@@ -377,11 +388,23 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## A date that follows another date plus a number of days (intent follows:, #9210) is filled where it
 ## arrives empty and its inputs are known - never over a value the caller sent. It runs once the
 ## record's defaults and copied values are in place, since the date or the days may be one of them.
+## A read-only following relation (#9475) is derived instead: whatever arrives is replaced by what it
+## follows gives - or by its `otherwise:` record, as any following relation that finds none is.
 #macro(applyFollows)
 #if($haveFollows)
-        applyFollows(entity);
+        applyFollows(entity#if($haveDerivedFollows && $haveFilledFollows), false#end);
 #end
 #end
+## A system write (updateWithoutEvent) fills nothing a caller left empty, but a derived relation is
+## what its input says on that path too - a workflow renumbering a record re-derives it.
+#macro(applyDerivedFollows)
+#if($haveDerivedFollows)
+        applyFollows(entity#if($haveFilledFollows), true#end);
+#end
+#end
+## Whether a following value is waiting to be filled: only one that is empty - a derived one was
+## emptied first - and, for one that is not derived, never on the pass that computes the derived alone.
+#macro(followsWaits $property)#if($haveDerivedFollows && $property.followsDerived != "true")!derivedOnly && #{end}entity.${property.name} == null#end
 ## Text input is trimmed on every write, before anything reads it (#7719): leading and trailing
 ## whitespace is never meaningful in a business field, and keeping it let a single space satisfy a
 ## required field and two spellings of one name differ by a trailing blank. The primary key is left
@@ -430,6 +453,22 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## an empty one is not missing - an intent relation with `init:` is exactly that, and refusing it would
 ## reject every create that leaves the opening status to the model.
 #macro(requiredCheck)
+## A required relation the repository derives (readOnly beside follows:, #9475) that found no record is
+## not the caller's omission of it: the refusal names the value it was derived from, the one to correct.
+## An input that is itself missing is left to the checks below.
+#foreach($property in $properties)
+#if($property.followsDerived == "true" && $property.dataNotNull && !$property.followsOtherwise && $property.followsSourceArgsJava)
+#if($property.followsKind == "path")
+        if (entity.${property.name} == null && entity.${property.followsPathRelation} != null) {
+            throw org.eclipse.dirigible.sdk.db.FieldRefusals.followsNone(${catalogJava}, ${property.followsSourceArgsJava}, ${property.followsLabelArgsJava});
+        }
+#else
+        if (entity.${property.name} == null && !org.eclipse.dirigible.sdk.db.Normalize.isBlank(entity.${property.followsInput})) {
+            throw org.eclipse.dirigible.sdk.db.FieldRefusals.followsNoMatch(${catalogJava}, ${property.followsSourceArgsJava}, ${property.followsLabelArgsJava}, entity.${property.followsInput});
+        }
+#end
+#end
+#end
 #foreach($property in $properties)
 ## A text value that is blank is as missing as a null one (#7719): the write has trimmed it already, so
 ## a whitespace-only value arrives here empty.
@@ -1353,6 +1392,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #normalizeSubsets()
 #normalizeInput()
 #keepDefaultedWhenOmitted()
+#applyDerivedFollows()
 #roundToMinorUnits()
 #if($hasStatusStamps)
         // The status the record stands in BEFORE this write: a stamp records an arrival, and the
@@ -2713,7 +2753,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($haveScaledDecimals)
         roundDecimals(submitted);
 #end
-#if($haveCalculatedPropertyOnUpdate || $preservedOnUpdate.size() > 0 || $keptWhenOmitted.size() > 0 || $hasResolveCopies)
+#if($haveCalculatedPropertyOnUpdate || $preservedOnUpdate.size() > 0 || $keptWhenOmitted.size() > 0 || $hasResolveCopies || $haveDerivedFollows)
         ${name}Entity entity = copyOf(submitted);
 #keepDefaultedWhenOmitted()
 #if($hasResolveCopies)
@@ -2947,47 +2987,74 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * Fills the dates of a ${name} that follow another date plus a number of days (intent follows:,
      * #9210) and the to-one relations that follow a lookup (#9326): only a value that arrives empty,
      * and only when what it follows is known - a value the caller sent is never replaced, and a
-     * missing input or match leaves the field as it is. A related record is loaded once, and only when
-     * a value is actually waiting for it. The relations that look a record up by a typed text come
-     * first: another value may follow the record they pick.
+     * missing input or match leaves the field as it is, or gives it the record its otherwise: names
+     * (#9475). A related record is loaded once, and only when a value is actually waiting for it. The
+     * relations that look a record up by a typed text come first: another value may follow the record
+     * they pick.
+#if($haveDerivedFollows)
+     *
+     * <p>
+     * A read-only following relation (#9475) is derived instead: whatever arrives is replaced by what
+     * it follows gives now, on every create and every update, whoever writes.
+#end
      *
      * @param entity the record about to be written, completed in place
+#if($haveDerivedFollows && $haveFilledFollows)
+     * @param derivedOnly whether only the read-only following relations are computed - a system write
+     *        fills nothing else
+#end
      */
-    private static void applyFollows(${name}Entity entity) {
+    private static void applyFollows(${name}Entity entity#if($haveDerivedFollows && $haveFilledFollows), boolean derivedOnly#end) {
 #foreach($property in $properties)
 #if($property.followsKind == "longestPrefix" || $property.followsKind == "lookup")
         // ${property.name} = ${property.follows}
-        if (entity.${property.name} == null) {
+#if($property.followsDerived == "true")
+        entity.${property.name} = followed${property.name}(entity.${property.followsInput});
+#else
+        if (#followsWaits($property)) {
             entity.${property.name} = followed${property.name}(entity.${property.followsInput});
         }
 #end
+#elseif($property.followsKind == "path" && $property.followsDerived == "true")
+        // ${property.name} is derived: never the value that arrived
+        entity.${property.name} = null;
 #end
+#end
+#if($haveLoadedFollows)
         boolean pending = false;
 #foreach($property in $properties)
 #if($property.followsKind == "addDays")
-        pending |= entity.${property.name} == null && entity.${property.followsDate} != null;
+        pending |= #followsWaits($property) && entity.${property.followsDate} != null;
 #elseif($property.followsKind == "path")
-        pending |= entity.${property.name} == null && entity.${property.followsPathRelation} != null;
+        pending |= #followsWaits($property) && entity.${property.followsPathRelation} != null;
 #end
 #end
-        if (!pending) {
-            return;
-        }
+        if (pending) {
 #foreach($load in $followsLoads)
-        Object ${load.local}Fk = ${load.sourceExpression};
-        ${load.entityClass} ${load.local} = ${load.local}Fk == null ? null : new ${load.repositoryClass}().findById(${load.local}Fk);
+            Object ${load.local}Fk = ${load.sourceExpression};
+            ${load.entityClass} ${load.local} = ${load.local}Fk == null ? null : new ${load.repositoryClass}().findById(${load.local}Fk);
 #end
 #foreach($property in $properties)
 #if($property.followsKind == "addDays")
-        // ${property.name} = ${property.follows}
-        Object days${property.name} = ${property.followsDaysExpression};
-        if (entity.${property.name} == null && entity.${property.followsDate} != null && days${property.name} instanceof Number number) {
-            entity.${property.name} = entity.${property.followsDate}.plusDays(number.longValue());
-        }
+            // ${property.name} = ${property.follows}
+            Object days${property.name} = ${property.followsDaysExpression};
+            if (#followsWaits($property) && entity.${property.followsDate} != null && days${property.name} instanceof Number number) {
+                entity.${property.name} = entity.${property.followsDate}.plusDays(number.longValue());
+            }
 #elseif($property.followsKind == "path")
-        // ${property.name} = ${property.follows}
-        if (entity.${property.name} == null) {
-            entity.${property.name} = ${property.followsPathExpression};
+            // ${property.name} = ${property.follows}
+            if (#followsWaits($property)) {
+                entity.${property.name} = ${property.followsPathExpression};
+            }
+#end
+#end
+        }
+#end
+#foreach($property in $properties)
+#if($property.followsOtherwise)
+        // ${property.name}: nothing to follow gives the record the model names (otherwise:)
+        if (#followsWaits($property)) {
+            entity.${property.name} = ${property.dataTypeJavaClass}.valueOf("${property.followsOtherwise}");
         }
 #end
 #end
@@ -3056,7 +3123,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
 #end
 #end
-#if($haveCalculatedPropertyOnCreate || $haveCreateDefaults || $haveCalculatedPropertyOnUpdate || $preservedOnUpdate.size() > 0 || $keptWhenOmitted.size() > 0 || $hasResolveCopies)
+#if($haveCalculatedPropertyOnCreate || $haveCreateDefaults || $haveCalculatedPropertyOnUpdate || $preservedOnUpdate.size() > 0 || $keptWhenOmitted.size() > 0 || $hasResolveCopies || $haveFollows)
 
     private static ${name}Entity copyOf(${name}Entity source) {
         ${name}Entity copy = new ${name}Entity();
