@@ -92,7 +92,8 @@ final class ToolValidator {
             Kind kind = kinds.get(0);
             rejectKeysOfOtherKinds(tool, kind, subject, issues);
             switch (kind) {
-                case READ, SEARCH -> validateEntityTool(tool, kind, subject, entities, model, issues);
+                case READ -> validateEntityTool(tool, kind, subject, entities, model, issues);
+                case SEARCH -> validateEntityTool(tool, kind, subject, entities, model, issues);
                 case REPORT -> validateReportTool(tool, subject, reports, model, issues);
                 case ENDPOINT -> validateEndpointTool(tool, subject, endpoints, issues);
                 case ACTION -> validateActionTool(tool, subject, actions, issues);
