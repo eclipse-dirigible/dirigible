@@ -790,7 +790,7 @@ document.addEventListener('alpine:init', () => {
         if (id == null) return;
         const option = await this.adoptCreatedOption(this['options' + field], id, lookups[field]);
         this.form[field] = String(id);
-        this.rememberInlineCreated(this.inlineCreated, T('$projectName:${tprefix}.t.' + entity, entity), id, option);
+        this.rememberInlineCreated(this.inlineCreated, label || entity, id, option);
       });
     },
 #foreach($property in $properties)
@@ -1651,7 +1651,7 @@ document.addEventListener('alpine:init', () => {
         // list the new row in the set the dialog shows, then select it (#7725).
         const option = await this.adoptCreatedOption(this.filteredOptions[col.name] || this.itemOptions[col.name], id, col.lookup);
         this.draft[col.name] = String(id);
-        this.rememberInlineCreated(this.draftInlineCreated, T('$projectName:${tprefix}.t.' + col.lookup.entity, col.lookup.entity), id, option);
+        this.rememberInlineCreated(this.draftInlineCreated, T(col.lookup.labelKey, col.lookup.label || col.lookup.entity), id, option);
       });
     },
 

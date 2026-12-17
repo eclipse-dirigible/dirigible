@@ -813,7 +813,7 @@ document.addEventListener('alpine:init', () => {
         if (id == null) return;
         const option = await this.adoptCreatedOption(this['options' + field], id, lookups[field]);
         this.form[field] = String(id);
-        this.rememberInlineCreated(this.inlineCreated, T('$projectName:${tprefix}.t.' + entity, entity), id, option);
+        this.rememberInlineCreated(this.inlineCreated, label || entity, id, option);
       });
     },
 #end
