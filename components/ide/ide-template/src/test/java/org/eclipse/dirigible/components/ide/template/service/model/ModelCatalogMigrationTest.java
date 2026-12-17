@@ -20,6 +20,9 @@ import java.util.Map;
 import org.eclipse.dirigible.components.base.i18n.CatalogMessages.CatalogReader;
 import org.junit.jupiter.api.Test;
 
+import com.google.gson.JsonSyntaxException;
+import com.google.gson.stream.MalformedJsonException;
+
 /**
  * A model's catalog in another language follows the check messages the model now writes in plural
  * forms (#9358): a plain {@code deleteReference} that is the platform's untouched old text becomes
@@ -101,6 +104,21 @@ class ModelCatalogMigrationTest {
 
         assertFalse(again.changed());
         assertEquals(once, checks);
+    }
+
+    @Test
+    void an_unreadable_platform_catalog_leaves_the_key_and_says_why() {
+        Map<String, Object> checks = linked("deleteReference", "{label}: {count} запис(а)");
+        CatalogReader unreadable = (language, key) -> {
+            throw new JsonSyntaxException(new MalformedJsonException("Expected name at line 3 column 1 path $.generated"));
+        };
+
+        ModelCatalogMigration.Result result = ModelCatalogMigration.migrate(checks, WRITTEN, "bg-BG", unreadable);
+
+        assertFalse(result.changed());
+        assertEquals(List.of(), result.kept());
+        assertEquals(Map.of("deleteReference", "Expected name at line 3 column 1 path $.generated"), result.unread());
+        assertEquals(linked("deleteReference", "{label}: {count} запис(а)"), checks);
     }
 
     private static Map<String, Object> linked(String... keysAndValues) {

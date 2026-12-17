@@ -27,8 +27,11 @@ import org.eclipse.dirigible.repository.api.ICollection;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.repository.api.IResource;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -39,7 +42,9 @@ import tools.jackson.databind.json.JsonMapper;
  * A locale carries {@code id}, {@code label}, an optional {@code order}, and an optional
  * {@code common}: the registry path of its common catalog, served under the {@code common}
  * namespace (empty when the locale declares none). Every other namespace is a top-level registry
- * folder, whose catalogs are the {@code i18n/<locale>/*.json} files in it, merged.
+ * folder, whose catalogs are the {@code i18n/<locale>/*.json} files in it, merged. A catalog that
+ * cannot be read - missing, malformed, not a JSON object - is logged and left out, and the rest of
+ * the answer stands (#9459).
  *
  * <p>
  * Beside the registered locales, every language the instance offers ({@link ApplicationLanguages})
@@ -61,6 +66,13 @@ class LocalesAggregator {
     private static final String LABEL = "label";
 
     private static final String COMMON = "common";
+
+    /**
+     * A locale folder's catalogs are its {@code *.json} files; anything else beside them is not read.
+     */
+    private static final String CATALOG_EXTENSION = ".json";
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(LocalesAggregator.class);
 
     private static final JsonMapper JSON = JsonMapper.builder()
                                                      .build();
@@ -92,7 +104,6 @@ class LocalesAggregator {
      * @param namespaces the namespaces to include besides {@code common}, or {@code null} for every one
      * @return the locales and the translations, keyed by locale id and then by namespace
      * @throws UnknownLocaleException when a requested language resolves to no locale
-     * @throws IllegalStateException when a common catalog a locale declares does not exist
      */
     Map<String, Object> aggregate(List<String> extensionPoints, List<String> languages, List<String> namespaces) {
         ICollection registry = repository.getCollection(IRepositoryStructure.PATH_REGISTRY_PUBLIC);
@@ -204,7 +215,7 @@ class LocalesAggregator {
             ICollection catalogs = registry.getCollection(module + "/i18n/" + folder.get());
             for (String catalog : catalogs.getResourcesNames()) {
                 String catalogPath = "/" + module + "/i18n/" + folder.get() + "/" + catalog;
-                if (!catalogPath.equals(commonPath)) {
+                if (catalog.endsWith(CATALOG_EXTENSION) && !catalogPath.equals(commonPath)) {
                     @SuppressWarnings("unchecked")
                     Map<String, Object> merged = (Map<String, Object>) translations.computeIfAbsent(module, key -> new LinkedHashMap<>());
                     merged.putAll(readCatalog(catalogPath));
@@ -223,12 +234,28 @@ class LocalesAggregator {
         return i18n.exists() ? AppLanguage.pick(i18n.getCollectionsNames(), language) : Optional.empty();
     }
 
+    /**
+     * One catalog's texts, or none when it cannot be read (#9459): a file that is missing, malformed or
+     * not a JSON object is logged with its registry path and left out, so it costs the reader its own
+     * texts only, never the whole answer.
+     */
     private Map<String, Object> readCatalog(String registryPath) {
         IResource resource = repository.getResource(IRepositoryStructure.PATH_REGISTRY_PUBLIC + registryPath);
         if (!resource.exists()) {
-            throw new IllegalStateException("Translation catalog [" + registryPath + "] does not exist in the registry");
+            LOGGER.error("Translation catalog [{}] does not exist in the registry - its texts read their defaults", registryPath);
+            return new LinkedHashMap<>();
         }
-        return JSON.readValue(resource.getContent(), OBJECT);
+        try {
+            Map<String, Object> catalog = JSON.readValue(resource.getContent(), OBJECT);
+            if (catalog == null) {
+                LOGGER.error("Translation catalog [{}] is not a JSON object - its texts read their defaults", registryPath);
+                return new LinkedHashMap<>();
+            }
+            return catalog;
+        } catch (JacksonException ex) {
+            LOGGER.error("Translation catalog [{}] cannot be read - its texts read their defaults", registryPath, ex);
+            return new LinkedHashMap<>();
+        }
     }
 
 }

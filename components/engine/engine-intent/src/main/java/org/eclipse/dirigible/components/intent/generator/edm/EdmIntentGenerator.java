@@ -2813,11 +2813,14 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
      * {@code readOnly: true} relation (#8662) - one only the system sets - carries the
      * {@code isReadOnlyProperty} flag a {@code readOnly} field does, so the same templates keep it off
      * the New/Edit inputs, show a set value in the read-only details, drop it from a user create and
-     * keep the stored value on a user update. Nothing is emitted for an ordinary relation.
+     * keep the stored value on a user update. A {@code readOnly} relation that {@code follows:} (#9475)
+     * is not system-owned in that sense - its value is derived, not kept - so it carries
+     * {@code followsDerived} instead (see {@code buildFollows}). Nothing is emitted for an ordinary
+     * relation.
      */
     private static void putFixedRelation(Map<String, Object> p, String ownerEntity, RelationIntent relation) {
         String name = IntentNaming.pascalCase(relation.getName());
-        if (relation.isReadOnly()) {
+        if (relation.isReadOnly() && relation.getFollows() == null) {
             p.put("isReadOnlyProperty", "true");
         }
         if (relation.isFixedOnceCreated()) {
@@ -4400,6 +4403,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 property.put("followsPathExpression", path.expression());
                 property.put("followsPathRelation", IntentNaming.pascalCase(follows.relation()));
                 property.put("followsPathProperty", path.property());
+                putFollowsWriter(property, relation);
                 continue;
             }
             FieldIntent compared = target.getFields()
@@ -4428,10 +4432,26 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 property.put("followsFrom", String.valueOf(follows.from()));
                 property.put("followsLength", String.valueOf(follows.length()));
             }
+            putFollowsWriter(property, relation);
         }
         if (walker != null && !walker.hops()
                                      .isEmpty()) {
             entityMap.put("followsLoads", pathLoadsOf(walker));
+        }
+    }
+
+    /**
+     * Who writes a following to-one (#9475): {@code followsOtherwise} is the key of the record it takes
+     * when what it follows gives none (as text, the model turns a number into a double), and
+     * {@code followsDerived} marks a {@code readOnly} one - never a caller's, computed again by the
+     * repository on every create and full-row update and shown disabled by the forms.
+     */
+    private static void putFollowsWriter(Map<String, Object> property, RelationIntent relation) {
+        if (relation.getFollowsOtherwise() != null) {
+            property.put("followsOtherwise", relation.getFollowsOtherwise());
+        }
+        if (relation.isReadOnly()) {
+            property.put("followsDerived", "true");
         }
     }
 

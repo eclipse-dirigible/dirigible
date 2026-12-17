@@ -122,7 +122,7 @@
                   <li x-h-sidebar-menu-item>
                     <button x-h-sidebar-menu-nav :data-active="isActive('/my/${entity.name}')" @click="navigate('/my/${entity.name}')">
                       <svg role="presentation" x-h-lucide data-lucide="#if($entity.iconName && $entity.iconName != '')${entity.iconName}#{else}user#end"></svg>
-                      <span x-text="T('$projectName:${tprefix}.defaults.myEntity', 'My {{name}}', { name: T('$projectName:${tprefix}.t.${entity.dataName}_plural', navLabel('#if($entity.menuLabel && $entity.menuLabel != '')${entity.menuLabel}#{else}${entity.name}#end')) })"></span>
+                      <span x-text="T('$projectName:${tprefix}.defaults.myEntity', 'My {{name}}', { name: T('$projectName:${tprefix}.t.${entity.dataName}_plural', navLabel('${entity.menuLabel}')) })"></span>
                     </button>
                   </li>
 #end
@@ -148,7 +148,7 @@
                   <li x-h-sidebar-menu-item#if($entity.perspectiveRole || $entity.roleRead || $entity.roleWrite) x-show="navReadable('${projectName}-${entity.name}')"#end>
                     <button x-h-sidebar-menu-nav :data-active="isActive('/${entity.name}')" @click="navigate('/${entity.name}')">
                       <svg role="presentation" x-h-lucide data-lucide="#if($entity.iconName && $entity.iconName != '')${entity.iconName}#{else}list#end"></svg>
-                      <span x-text="T('$projectName:${tprefix}.t.${entity.dataName}_plural', navLabel('#if($entity.menuLabel && $entity.menuLabel != '')${entity.menuLabel}#{else}${entity.name}#end'))"></span>
+                      <span x-text="T('$projectName:${tprefix}.t.${entity.dataName}_plural', navLabel('${entity.menuLabel}'))"></span>
                     </button>
                   </li>
 #end
@@ -661,7 +661,7 @@
     <script>
       window.__harmoniaNav = {
 #foreach($entity in $models)
-        "${entity.name}": "#if($entity.menuLabel && $entity.menuLabel != '')${entity.menuLabel}#{else}${entity.name}#end",
+        "${entity.name}": "${entity.menuLabel}",
 #end
       };
       // Route segment -> i18n catalog key (the shared shell translates breadcrumbs through these).

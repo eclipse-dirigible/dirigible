@@ -75,9 +75,9 @@
 #if($entity.type == "SETTING")
           <li x-h-list-item>
             <button x-h-list-item-button class="gap-3 px-4 py-3" :aria-current="selected === '${entity.name}'"
-                    @click="select('${entity.name}', './views/${entity.perspectiveName}/${entity.name}-manage-list.html', T('$projectName:${tprefix}.t.${entity.dataName}_plural', '#if($entity.menuLabel && $entity.menuLabel != '')${entity.menuLabel}#{else}${entity.name}#end'))">
+                    @click="select('${entity.name}', './views/${entity.perspectiveName}/${entity.name}-manage-list.html', T('$projectName:${tprefix}.t.${entity.dataName}_plural', '${entity.menuLabel}'))">
               <svg role="presentation" x-h-lucide data-lucide="#if($entity.iconName && $entity.iconName != '')${entity.iconName}#{else}settings#end"></svg>
-              <span class="flex-1 truncate text-left" x-text="T('$projectName:${tprefix}.t.${entity.dataName}_plural', '#if($entity.menuLabel && $entity.menuLabel != '')${entity.menuLabel}#{else}${entity.name}#end')"></span>
+              <span class="flex-1 truncate text-left" x-text="T('$projectName:${tprefix}.t.${entity.dataName}_plural', '${entity.menuLabel}')"></span>
             </button>
           </li>
 #end

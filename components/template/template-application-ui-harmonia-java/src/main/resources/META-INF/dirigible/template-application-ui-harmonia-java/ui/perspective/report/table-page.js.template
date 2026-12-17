@@ -29,7 +29,7 @@ document.addEventListener('alpine:init', () => {
     refresh() { return this.load(true); },
 
     // The report's name in the user's language, as the breadcrumb names it (#8784).
-    reportLabel() { return T('$projectName:${tprefix}.t.${dataName}_plural', '#if($menuLabelJs)${menuLabelJs}#{else}${name}#end'); },
+    reportLabel() { return T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabelJs}'); },
 
     async load(quiet) {
       const keepRows = quiet && (this.state === 'default' || this.state === 'empty');

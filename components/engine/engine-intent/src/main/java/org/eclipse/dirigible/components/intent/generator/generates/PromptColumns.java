@@ -300,7 +300,8 @@ public final class PromptColumns {
      * form and list translate the same caption by (issue #7820).
      */
     private static String captionKey(String project, String model, String entity, String property) {
-        return project + ":" + model + "-model.t." + IntentNaming.upperSnake(entity) + "_" + IntentNaming.upperSnake(property);
+        return project + ":" + IntentNaming.catalogPrefix(model) + ".t." + IntentNaming.upperSnake(entity) + "_"
+                + IntentNaming.upperSnake(property);
     }
 
     /**

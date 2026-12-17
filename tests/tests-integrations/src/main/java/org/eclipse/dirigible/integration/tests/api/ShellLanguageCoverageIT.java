@@ -37,9 +37,9 @@ import org.junit.jupiter.params.provider.ValueSource;
  *
  * <p>
  * The shared {@code languageCoverage} store is evaluated in a polyglot context over stubs of what
- * it touches - the store registry, the locale store, {@code T()} in the default language, the apps'
- * configs, their entities' coverage answers and the locales service. The four shells hand it their
- * perspectives and show its warnings.
+ * it touches - the store registry, {@code T()} in the default language, the apps' configs, their
+ * entities' coverage answers and the locales service - beside the real locale store, whose rule it
+ * matches languages by (#9463). The four shells hand it their perspectives and show its warnings.
  */
 class ShellLanguageCoverageIT {
 
@@ -103,6 +103,56 @@ class ShellLanguageCoverageIT {
         }
     }
 
+    /**
+     * #9463: an offered language finds an app's label catalog by the platform's one rule, as the pages
+     * do - {@code de-AT} reads a {@code de-DE} catalog by its primary subtag, so an app shipping one is
+     * translated; an app shipping none is still reported.
+     */
+    @Test
+    void a_regional_language_finds_the_catalog_of_another_region() {
+        try (Context context = load()) {
+            context.eval("js", """
+                    __locales.locales.push({ id: 'de-DE' });
+                    __locales.translations['de-DE'] = { full: __catalog };
+                    Alpine.store('locale').supported = ['en', 'de-AT'];
+                    var __result = 'pending';
+                    Alpine.store('languageCoverage').load([{ id: 'g', items: [
+                      { path: '/services/web/full/gen/full/index.html#/A' },
+                      { path: '/services/web/noscreens/gen/noscreens/index.html#/C' }
+                    ]}]).then(() => { __result = JSON.stringify(Alpine.store('languageCoverage').warnings()); });
+                    """);
+
+            assertEquals(
+                    "[{\"app\":\"noscreens\",\"lines\":[\"noscreens has no de-AT translation of its screens - its labels show in the default language.\"]}]",
+                    context.eval("js", "__result")
+                           .asString(),
+                    "full ships de-DE labels, which de-AT reads; noscreens ships none");
+        }
+    }
+
+    /**
+     * #9463: English is the baked literal in every region - an offered {@code en-GB} is not judged, as
+     * {@code en} is not.
+     */
+    @Test
+    void a_regional_english_is_not_judged() {
+        try (Context context = load()) {
+            context.eval("js", """
+                    __locales.translations['en-US'] = {};
+                    Alpine.store('locale').supported = ['en-GB', 'bg'];
+                    var __result = 'pending';
+                    Alpine.store('languageCoverage').load([{ id: 'g', items: [
+                      { path: '/services/web/noscreens/gen/noscreens/index.html#/C' }
+                    ]}]).then(() => { __result = JSON.stringify(Alpine.store('languageCoverage').warnings()); });
+                    """);
+
+            assertEquals(
+                    "[{\"app\":\"noscreens\",\"lines\":[\"noscreens has no bg translation of its screens - its labels show in the default language.\"]}]",
+                    context.eval("js", "__result")
+                           .asString());
+        }
+    }
+
     @Test
     void the_scan_waits_for_settings_and_runs_once() {
         try (Context context = load()) {
@@ -150,7 +200,7 @@ class ShellLanguageCoverageIT {
                 var document = {
                   addEventListener: function (type, listener) { if (type === 'alpine:init') __listeners.push(listener); }
                 };
-                var __stores = { locale: { value: 'en', languages: function () { return ['en', 'bg']; } } };
+                var __stores = {};
                 var Alpine = {
                   store: function (name, value) {
                     if (value === undefined) return __stores[name];
@@ -214,8 +264,12 @@ class ShellLanguageCoverageIT {
                   return answer(500, {});
                 };
                 """);
+        // The real locale store, for the platform's one language rule (#9463); its offered set is set
+        // directly, as init() would after the languages request.
+        context.eval("js", read("/META-INF/dirigible/application-core/shell/js/stores/locale.js"));
         context.eval("js", read("/META-INF/dirigible/application-core/shell/js/stores/languageCoverage.js"));
         context.eval("js", "__listeners.forEach(function (listener) { listener(); });");
+        context.eval("js", "Alpine.store('locale').supported = ['en', 'bg'];");
         return context;
     }
 

@@ -246,6 +246,8 @@
       "fieldLeafOnly": "„{label}“ трябва да сочи крайен запис „{target}“ - избраният има подзаписи",
       "fieldWorkflowOwned": "„{label}“ се променя от работния процес, а не с пряка редакция",
       "fieldReferenceMissing": "„{label}“ {id} не съществува",
+      "fieldFollowsNoMatch": "На „{label}“ {value} не съответства запис „{target}“",
+      "fieldFollowsNone": "Избраният запис в „{label}“ няма „{target}“",
       "actionStatusNotAllowed": "„{action}“ е разрешено само от статус {allowed} - този запис „{entity}“ е в статус {status}",
       "actionConditionNotMet": "„{action}“ изисква {condition}",
       "actionGuardNotMet": "„{action}“ не е възможно за този запис „{entity}“ в сегашното му състояние",

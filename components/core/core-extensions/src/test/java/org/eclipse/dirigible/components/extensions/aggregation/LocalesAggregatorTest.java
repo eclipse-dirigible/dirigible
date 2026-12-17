@@ -15,6 +15,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -33,6 +36,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 /**
  * The locales and their merged catalogs: {@code common} from the locale's own path, then each
@@ -57,6 +66,19 @@ class LocalesAggregatorTest {
     private IRepository repository;
 
     private ICollection root;
+
+    private final ListAppender<ILoggingEvent> log = new ListAppender<>();
+
+    @BeforeEach
+    void captureLog() {
+        log.start();
+        ((Logger) LoggerFactory.getLogger(LocalesAggregator.class)).addAppender(log);
+    }
+
+    @AfterEach
+    void releaseLog() {
+        ((Logger) LoggerFactory.getLogger(LocalesAggregator.class)).detachAppender(log);
+    }
 
     @BeforeEach
     void registry() {
@@ -209,6 +231,70 @@ class LocalesAggregatorTest {
                 new LocalesAggregator(reader, repository).aggregate(List.of(POINT), List.of("bg-BG"), List.of("orders"));
 
         assertEquals(Map.of("bg-BG", Map.of("common", Map.of(), "orders", Map.of("title", "локал"))), result.get("translations"));
+    }
+
+    /**
+     * #9459: a catalog that cannot be read - malformed, or JSON but not an object - is left out and
+     * logged with its registry path; the module's other files, the other modules and {@code common} are
+     * answered as usual.
+     */
+    @Test
+    void an_unreadable_catalog_leaves_the_rest_of_the_answer() {
+        stub(reader, POINT, json(EN_US));
+        when(root.getCollectionsNames()).thenReturn(List.of("resources-locale", "orders", "broken"));
+        localeFolders("broken", List.of("en-US"));
+        catalogs("broken", "en-US", List.of("malformed.json", "array.json", "null.json", "good.json"));
+        catalog("/broken/i18n/en-US/malformed.json", "{\"title\": \"Broken\",}");
+        catalog("/broken/i18n/en-US/array.json", "[]");
+        catalog("/broken/i18n/en-US/null.json", "null");
+        catalog("/broken/i18n/en-US/good.json", "{\"save\": \"Keep\"}");
+
+        Map<String, Object> result = new LocalesAggregator(reader, repository).aggregate(List.of(POINT), List.of("en-US"), null);
+
+        assertEquals(Map.of("en-US", Map.of("common", Map.of("save", "Save"), "orders", Map.of("title", "Orders", "shared", "from b"),
+                "broken", Map.of("save", "Keep"))), result.get("translations"));
+        assertEquals(List.of("/broken/i18n/en-US/malformed.json", "/broken/i18n/en-US/array.json", "/broken/i18n/en-US/null.json"),
+                errorPaths());
+    }
+
+    /**
+     * #9459: only {@code *.json} in a locale folder is a catalog - a README or a .DS_Store is not read.
+     */
+    @Test
+    void reads_only_the_json_files_of_a_locale_folder() {
+        stub(reader, POINT, json(EN_US));
+        catalogs("orders", "en-US", List.of("a.json", "README.md", ".DS_Store", "b.json"));
+
+        Map<String, Object> result = new LocalesAggregator(reader, repository).aggregate(List.of(POINT), List.of("en-US"), null);
+
+        assertEquals(Map.of("en-US", Map.of("common", Map.of("save", "Save"), "orders", Map.of("title", "Orders", "shared", "from b"))),
+                result.get("translations"));
+        verify(repository, never()).getResource(IRepositoryStructure.PATH_REGISTRY_PUBLIC + "/orders/i18n/en-US/README.md");
+        verify(repository, never()).getResource(IRepositoryStructure.PATH_REGISTRY_PUBLIC + "/orders/i18n/en-US/.DS_Store");
+        assertEquals(List.of(), errorPaths());
+    }
+
+    /** #9459: a common catalog a locale declares but the registry does not have yields an empty one. */
+    @Test
+    void a_missing_common_catalog_yields_an_empty_common() {
+        String missing = "/nav/i18n/en-US/common.json";
+        stub(reader, POINT, json("{'id': 'en-US', 'label': 'English (US)', 'common': '" + missing + "'}"));
+        IResource absent = mock(IResource.class);
+        when(repository.getResource(IRepositoryStructure.PATH_REGISTRY_PUBLIC + missing)).thenReturn(absent);
+
+        Map<String, Object> result = new LocalesAggregator(reader, repository).aggregate(List.of(POINT), List.of("en-US"), null);
+
+        assertEquals(Map.of("en-US", Map.of("common", Map.of(), "resources-locale", Map.of("save", "Save"), "orders",
+                Map.of("title", "Orders", "shared", "from b"))), result.get("translations"));
+        assertEquals(List.of(missing), errorPaths());
+    }
+
+    /** The registry paths the ERROR lines name, in the order they were logged, each with its cause. */
+    private List<String> errorPaths() {
+        return log.list.stream()
+                       .filter(event -> event.getLevel() == Level.ERROR)
+                       .map(event -> String.valueOf(event.getArgumentArray()[0]))
+                       .toList();
     }
 
     @SuppressWarnings("unchecked")
