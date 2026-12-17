@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.ide.template.service.model;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonParseException;
 import com.google.gson.reflect.TypeToken;
 
 import java.util.ArrayList;
@@ -52,6 +53,25 @@ final class ModelJson {
         }
         Map<String, Object> parsed = GSON.fromJson(json, OBJECT_TYPE);
         return parsed == null ? new LinkedHashMap<>() : parsed;
+    }
+
+    /**
+     * What a parser says is wrong with a text, for a person: the innermost message's first line, which
+     * names the line and column without the parser's class name or its troubleshooting link.
+     *
+     * @param e the parse failure
+     * @return the message
+     */
+    static String parseError(JsonParseException e) {
+        Throwable root = e;
+        while (root.getCause() != null) {
+            root = root.getCause();
+        }
+        String message = root.getMessage() == null ? root.getClass()
+                                                         .getSimpleName()
+                : root.getMessage();
+        int lineBreak = message.indexOf('\n');
+        return lineBreak < 0 ? message : message.substring(0, lineBreak);
     }
 
     /**

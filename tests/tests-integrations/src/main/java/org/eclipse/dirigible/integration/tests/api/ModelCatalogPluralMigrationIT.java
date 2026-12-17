@@ -12,6 +12,7 @@ package org.eclipse.dirigible.integration.tests.api;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.both;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.lessThan;
@@ -45,7 +46,8 @@ import com.google.gson.reflect.TypeToken;
  * refusal of a referenced record read "3 запис(а)" in Bulgarian although the platform and the
  * generator had "3 записа" long since. The Generate now replaces such a key - when it is the
  * platform's old text - by the platform's plural forms in that language, keeps a text the project
- * wrote itself and reports it in the Problems view, and changes nothing the second time.
+ * wrote itself and reports it in the Problems view, and changes nothing the second time. A catalog
+ * it cannot read is left alone and reported, and the Generate carries on (#9498).
  */
 class ModelCatalogPluralMigrationIT extends IntegrationTest {
 
@@ -53,6 +55,7 @@ class ModelCatalogPluralMigrationIT extends IntegrationTest {
     private static final String PROJECT = "plural-catalog-it";
     private static final String MODEL = "rates";
     private static final String BULGARIAN = "i18n/bg-BG/" + MODEL + ".model.json";
+    private static final String ENGLISH = "i18n/en-US/" + MODEL + ".model.json";
     private static final String PROBLEMS = "/services/ide/problems";
 
     private static final String INTENT = """
@@ -144,6 +147,32 @@ class ModelCatalogPluralMigrationIT extends IntegrationTest {
                                                  .statusCode(200)
                                                  .body("findAll { it.category == 'Model translations' && it.location.startsWith('/"
                                                          + PROJECT + "/') }.cause", hasItem(containsString("[checks.deleteReference]"))));
+    }
+
+    /**
+     * A translator's trailing comma in the Bulgarian catalog (#9498): the Generate still writes the
+     * English output, leaves the Bulgarian file as it is, and names it in the Problems view.
+     */
+    @Test
+    void an_unreadable_catalog_in_another_language_does_not_stop_the_generate() {
+        write("app.intent", INTENT);
+        generate();
+        String malformed = "{ \"rates-model\": { \"t\": { \"RATES_RATE\": \"Курс\", } } }";
+        write(BULGARIAN, malformed);
+        repository.removeResource(projectPath() + "/" + ENGLISH);
+
+        generate();
+
+        assertTrue(repository.getResource(projectPath() + "/" + ENGLISH)
+                             .exists(),
+                "the English catalog is written again");
+        assertEquals(malformed, content(BULGARIAN), "the unreadable catalog is left as the translator wrote it");
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(PROBLEMS)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("findAll { it.category == 'Model translations' && it.cause.startsWith('" + BULGARIAN
+                                                         + " cannot be read (') }.size()", equalTo(1)));
     }
 
     private Map<String, Object> checks() {
