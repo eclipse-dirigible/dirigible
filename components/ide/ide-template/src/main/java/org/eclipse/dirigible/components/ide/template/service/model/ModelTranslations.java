@@ -275,6 +275,13 @@ final class ModelTranslations {
     static final Map.Entry<String, String> LEAF_ONLY_MESSAGE =
             Map.entry("fieldLeafOnly", "The '{label}' must reference a leaf {target} - the selected one has children");
 
+    /**
+     * The refusals of a required, read-only following relation that finds no record (dirigible #9475).
+     */
+    static final List<Map.Entry<String, String>> FOLLOWS_MESSAGES = List.of( //
+            Map.entry("fieldFollowsNoMatch", "No {target} corresponds to the '{label}' {value}"), //
+            Map.entry("fieldFollowsNone", "The selected '{label}' has no {target}"));
+
     /** The refusal of a multi-select value that is not the chosen ids. */
     static final Map.Entry<String, String> SELECTION_MESSAGE =
             Map.entry("fieldSelection", "The '{label}' selection must be the chosen ids, comma-separated");
@@ -588,8 +595,8 @@ final class ModelTranslations {
 
     /**
      * Fills the entity-model catalog: the entities' singular and plural display names, their property
-     * labels, the perspective and navigation labels, the dashboard widget labels, the custom action and
-     * process task labels, and the notify blocks' mail texts.
+     * labels, the dashboard widget labels, the custom action and process task labels, and the notify
+     * blocks' mail texts.
      *
      * @param model the entity model
      * @param catalog the parsed catalog to fill, as loaded from the template
@@ -615,18 +622,6 @@ final class ModelTranslations {
             // like any other column's.
             collectPropertyLabels(asMaps(entity.get("collectionColumns")), texts);
             collectMasterPropertyLabels(asMap(entity.get("masterProperties")), texts);
-        }
-        for (Map<String, Object> perspective : asMaps(model.get("perspectives"))) {
-            if (ModelValues.truthy(perspective, "header")) {
-                texts.put(str(perspective, "name") + "pheader", perspective.get("label"));
-            }
-            texts.put(str(perspective, "name"), perspective.get("label"));
-        }
-        for (Map<String, Object> navigation : asMaps(model.get("navigations"))) {
-            if (ModelValues.truthy(navigation, "header")) {
-                texts.put(str(navigation, "id") + "nheader", navigation.get("header"));
-            }
-            texts.put(str(navigation, "id"), navigation.get("label"));
         }
         for (Map<String, Object> widget : asMaps(model.get("widgets"))) {
             if (widget.get("tId") != null) {
@@ -791,6 +786,7 @@ final class ModelTranslations {
         boolean share = false;
         boolean leafOnly = false;
         boolean selection = false;
+        boolean follows = false;
         for (Map<String, Object> entity : entities) {
             lifecycle |= ModelValues.truthy(entity, "lifecycleEdges");
             capacity |= asMaps(entity.get("rollupGuards")).stream()
@@ -808,6 +804,7 @@ final class ModelTranslations {
                 status |= "DOCUMENT_STATUS".equals(str(property, "widgetType"));
                 leafOnly |= ModelValues.isTrue(property, "widgetLeafOnly");
                 selection |= "MULTISELECT".equals(str(property, "widgetType"));
+                follows |= ModelValues.truthy(property, "followsDerived");
             }
         }
         putAll(messages, status, STATUS_ACTION_MESSAGES);
@@ -821,6 +818,7 @@ final class ModelTranslations {
         putAll(messages, share, SHARE_MESSAGES);
         putAll(messages, leafOnly, List.of(LEAF_ONLY_MESSAGE));
         putAll(messages, selection, List.of(SELECTION_MESSAGE));
+        putAll(messages, follows, FOLLOWS_MESSAGES);
     }
 
     private static void putAll(Map<String, Object> messages, boolean declared, List<Map.Entry<String, String>> entries) {
@@ -896,9 +894,6 @@ final class ModelTranslations {
         for (Map<String, Object> property : properties) {
             String dataName = str(property, "dataName");
             if (dataName != null) {
-                if (ModelValues.truthy(property, "perspectiveHeader")) {
-                    texts.put(str(property, "perspectiveName") + "pheader", property.get("perspectiveHeader"));
-                }
                 Object label = propertyLabel(property);
                 if (label != null) {
                     texts.put(dataName, label);

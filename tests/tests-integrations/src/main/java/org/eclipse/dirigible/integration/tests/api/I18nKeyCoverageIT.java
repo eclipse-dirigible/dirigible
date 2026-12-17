@@ -164,6 +164,15 @@ class I18nKeyCoverageIT {
     /** The namespace the shells share, which {@link #everyShellKeyShipsInEveryLanguage()} guards. */
     private static final String CORE_NAMESPACE = "application-core";
 
+    /** The application-core section the shells' own catalog, {@code shell.json}, holds. */
+    private static final String SHELL_SECTION = "shell.";
+
+    /**
+     * A key prefix built in a template literal, {@code `<namespace>:<prefix>.${...}`}: group 1 is the
+     * namespace and the prefix with its trailing dot.
+     */
+    private static final Pattern TEMPLATE_PREFIX = Pattern.compile("`([a-z][a-z-]*:[A-Za-z0-9_.]+\\.)\\$\\{");
+
     /**
      * The Harmonia shells' own namespaces, each of which must be found asked for. The {@code documents}
      * and {@code inbox} catalogs belong to BlimpKit IDE perspectives, which are English by decision and
@@ -487,6 +496,69 @@ class I18nKeyCoverageIT {
     }
 
     /**
+     * The shells' catalogs carry no dead entries either (#9458): every key of the application-core
+     * {@code shell.json} and of the {@code monitoring}, {@code database} and {@code builder} catalogs
+     * is asked for, literally or under a prefix a source builds keys from
+     * ({@code 'monitoring:issues.status.'
+     * + status}, {@code const KEY = 'application-core:shell.capture.'}). Only the shared chrome used to
+     * be held to the code, so 32 shell entries no page read were still translated in every language.
+     */
+    @Test
+    void everyShellCatalogKeyIsAskedFor() {
+        Map<String, Set<String>> asked = new TreeMap<>();
+        Set<String> core = asked.computeIfAbsent(CORE_NAMESPACE, namespace -> new TreeSet<>());
+        core.addAll(usedKeys(CORE_KEY).keySet());
+        core.addAll(usedKeys(SHELL_HELPER_KEY).keySet());
+        usedNamespacedKeys().forEach((namespace, keys) -> asked.computeIfAbsent(namespace, n -> new TreeSet<>())
+                                                               .addAll(keys.keySet()));
+        usedKeys(TEMPLATE_PREFIX).keySet()
+                                 .forEach(key -> asked.computeIfAbsent(key.substring(0, key.indexOf(':')), n -> new TreeSet<>())
+                                                      .add(key.substring(key.indexOf(':') + 1)));
+        List<String> unused = new ArrayList<>();
+        Set<String> shell = new TreeSet<>(coreCatalog("en-US").keySet());
+        shell.removeIf(key -> !key.startsWith(SHELL_SECTION));
+        unused.addAll(unaskedKeys(CORE_NAMESPACE, shell, asked.get(CORE_NAMESPACE)));
+        for (String namespace : SHELL_NAMESPACES) {
+            unused.addAll(unaskedKeys(namespace, namespaceCatalog(namespace, "en-US").keySet(), asked.getOrDefault(namespace, Set.of())));
+        }
+        assertNoneMissing("keys of a shell catalog nothing asks for, literally or under a built prefix - remove them from every language",
+                unused);
+    }
+
+    /**
+     * The check itself reports a key nothing asks for, and leaves alone a key asked for literally,
+     * through its plural forms or under a built prefix.
+     */
+    @Test
+    void theUnaskedKeyCheckCatchesAKeyNothingAsksFor() {
+        Set<String> catalog = new TreeSet<>(Set.of("issues.status.OPEN", "jobs.count_one", "jobs.count_other", "jobs.title", "jobs.stale"));
+        Set<String> asked = Set.of("issues.status.", "jobs.count", "jobs.title");
+        assertEquals(List.of("monitoring:jobs.stale"), unaskedKeys("monitoring", catalog, asked));
+    }
+
+    /**
+     * The keys of one namespace's catalog nothing asks for: neither the key itself, nor - for a plural
+     * form - the key it is asked for by, nor a prefix ending with a dot that a source builds keys from.
+     *
+     * @param namespace the namespace, for the message
+     * @param catalog the namespace's keys in the default language
+     * @param asked the keys and the built prefixes the sources ask for
+     * @return each unasked key, with its namespace
+     */
+    static List<String> unaskedKeys(String namespace, Set<String> catalog, Set<String> asked) {
+        List<String> prefixes = asked.stream()
+                                     .filter(key -> key.endsWith("."))
+                                     .toList();
+        return catalog.stream()
+                      .filter(key -> !asked.contains(key) && !asked.contains(PLURAL_FORM.matcher(key)
+                                                                                        .replaceFirst("")))
+                      .filter(key -> prefixes.stream()
+                                             .noneMatch(key::startsWith))
+                      .map(key -> namespace + ":" + key)
+                      .toList();
+    }
+
+    /**
      * The problems of one namespace's keys: each key the sources ask for literally must be in every
      * language - as itself or, asked for with a count, as its {@code _other} plural form - with the
      * placeholders of its default-language text. A key built at run time ends with a dot here and is
@@ -522,10 +594,10 @@ class I18nKeyCoverageIT {
      * One home per word (#8783): the standalone report page used to carry its own copy of the generated
      * pages' chrome under {@code shell.report.*}, translated twice and already disagreeing in
      * Bulgarian. It now asks for the generated pages' keys, and no current template or shell file asks
-     * for a {@code shell.report} word the generated catalog also has. Those keys stay in the catalog
-     * only as aliases for report pages generated before the change - a project's page is rewritten by
-     * an explicit Generate alone, so dropping them would turn an older application's report page back
-     * to English - and an alias must read, in every language, exactly what its generated key reads.
+     * for a {@code shell.report} word the generated catalog also has. The aliases kept for report pages
+     * generated before the change are gone (#9458) - the applications in use are regenerated - and a
+     * {@code shell.report} word another shell still reads beside its generated twin must read, in every
+     * language, exactly what its generated key reads.
      */
     @Test
     void aReportWordHasOneHome() {

@@ -131,14 +131,16 @@ final class ModelParameterProcessor {
     private static void processEntity(Map<String, Object> entity, List<Map<String, Object>> entities, Map<String, Object> parameters) {
         resolveDataSource(entity, parameters);
         entity.put("javaPerspectiveName", NamingHelper.sanitizeJavaIdentifier(str(entity, "perspectiveName")));
+        // A hand-authored model may leave the menu label out (an intent model always sets it): it is then
+        // the plural the catalog writes as the entity's `_plural`, so a page's English literal and its
+        // translation name the entity alike (#9494).
+        String menuLabel = ModelTranslations.entityPluralLabel(entity);
+        entity.put("menuLabel", menuLabel);
         // The perspective descriptors are JSON documents, so the label is written into a JSON string;
         // a page names the entity by it inside a single-quoted JavaScript string (a report's no-rows
         // sentence, dirigible #8784).
-        String menuLabel = str(entity, "menuLabel");
-        if (menuLabel != null) {
-            entity.put("menuLabelJson", JsonLiterals.escape(menuLabel));
-            entity.put("menuLabelJs", JsLiterals.escape(menuLabel));
-        }
+        entity.put("menuLabelJson", JsonLiterals.escape(menuLabel));
+        entity.put("menuLabelJs", JsLiterals.escape(menuLabel));
         String tablePrefix = resolveTablePrefix(parameters);
         if (entity.get("dataCount") != null) {
             entity.put("dataCount", str(entity, "dataCount").replace("${tablePrefix}", tablePrefix));
@@ -1212,7 +1214,10 @@ final class ModelParameterProcessor {
     /**
      * Resolves the records a following date reads its days from (intent {@code follows:}, issue #9210)
      * into what the repository renders: the hops to load, as generated classes (a cross-model one in
-     * its owner's generation folder). An entity without the key is left untouched.
+     * its owner's generation folder). A read-only following relation (#9475) gets what its refusal
+     * names when nothing matches: {@code followsSourceArgsJava}, the property it follows (name, label
+     * and the label's catalog key), and {@code followsLabelArgsJava}, its own label. An entity without
+     * the key is left untouched.
      *
      * @param entity the entity
      * @param parameters the generation parameters
@@ -1241,6 +1246,18 @@ final class ModelParameterProcessor {
         }
         entity.put("followsLoads", loads);
         entity.put("haveFollows", "true");
+        String catalog = ModelTranslations.catalog(parameters);
+        for (Map<String, Object> property : asMaps(entity.get("properties"))) {
+            if (!truthy(property, "followsDerived")) {
+                continue;
+            }
+            String followed = str(property, "followsInput") == null ? str(property, "followsPathRelation") : str(property, "followsInput");
+            Map<String, Object> source = followed == null ? null : findProperty(entity, followed);
+            if (source != null && str(source, "refusalFieldArgsJava") != null) {
+                property.put("followsSourceArgsJava", source.get("refusalFieldArgsJava"));
+                property.put("followsLabelArgsJava", labelArgsJava(property, catalog));
+            }
+        }
     }
 
     /**

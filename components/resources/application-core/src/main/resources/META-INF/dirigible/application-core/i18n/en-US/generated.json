@@ -246,6 +246,8 @@
       "fieldLeafOnly": "The '{label}' must reference a leaf {target} - the selected one has children",
       "fieldWorkflowOwned": "'{label}' changes through the workflow, not a direct edit",
       "fieldReferenceMissing": "{label} {id} does not exist",
+      "fieldFollowsNoMatch": "No {target} corresponds to the '{label}' {value}",
+      "fieldFollowsNone": "The selected '{label}' has no {target}",
       "actionStatusNotAllowed": "{action} is allowed only from {allowed} - this {entity} is {status}",
       "actionConditionNotMet": "{action} requires {condition}",
       "actionGuardNotMet": "{action} is not possible for this {entity} in its current state",
