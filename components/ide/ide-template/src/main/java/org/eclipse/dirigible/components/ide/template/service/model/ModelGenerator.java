@@ -135,7 +135,7 @@ class ModelGenerator {
         annotateGuardedRollups(entities);
         // After both: they mark the bounded totals (#8096).
         for (Map<String, Object> entity : entities) {
-            ModelParameterProcessor.resolveOverflowChecks(entity, parameters);
+            ModelParameterProcessor.resolveOverflowChecks(entity);
         }
         applyDefaultEntityLabels(entities);
         // After the labels: a refusal message names the child by the label the UI shows.

@@ -249,6 +249,29 @@ final class ModelTranslations {
     static final Map.Entry<String, String> PERIOD_OVERLAP_MESSAGE = Map.entry("periodOverlap",
             "The {period} {start} - {end} overlaps {period} {other} ({otherStart} - {otherEnd}) - a date can fall in only one {period}");
 
+    /**
+     * The refusal of a derived total its column cannot hold (dirigible #8096, #9491): the field by its
+     * label, the total and the column's maximum as values, so no model-specific word is in the text.
+     */
+    static final Map.Entry<String, String> OVERFLOW_MESSAGE =
+            Map.entry("fieldOverflow", "'{label}' would become {value}, more than the {max} it can hold");
+
+    /**
+     * The refusals of the slot picker's promise (dirigible #8097, #9491): a start on a closed weekday,
+     * outside the opening hours, off the step grid; the entity by its label.
+     */
+    static final List<Map.Entry<String, String>> SLOT_MESSAGES = List.of( //
+            Map.entry("slotsClosed", "{entity} slots are closed on this day"), //
+            Map.entry("slotsHours", "{entity} slots run from {open} to {close}"), //
+            Map.entry("slotsGrid", "{entity} slots start every {step} minutes from {open}"));
+
+    /** The refusal of a slot another record holds, for slots booked by the entity alone. */
+    static final Map.Entry<String, String> SLOT_BOOKED_MESSAGE = Map.entry("slotsBooked", "This {entity} slot is already booked");
+
+    /** The refusal of a slot another record holds for the same resource. */
+    static final Map.Entry<String, String> SLOT_BOOKED_FOR_MESSAGE =
+            Map.entry("slotsBookedFor", "This {entity} slot is already booked for this {resource}");
+
     /** The refusal of a direct edit of a workflow-owned status. */
     static final Map.Entry<String, String> WORKFLOW_OWNED_MESSAGE =
             Map.entry("fieldWorkflowOwned", "'{label}' changes through the workflow, not a direct edit");
@@ -399,52 +422,15 @@ final class ModelTranslations {
     }
 
     /**
-     * The catalog key of the refusal of a derived total its column cannot hold (#8096).
+     * Whether the repository holds a user write to the slot picker's promise (#8097): the entity has a
+     * slots view whose start is a timestamp - a date start has no time to place on the grid, and the
+     * picker never marks one booked.
      *
      * @param entity the entity
-     * @param property the property
-     * @return the key, relative to the catalog's {@code checks} sub-object; {@code null} when the
-     *         property is not a bounded derived column
+     * @return whether the entity's slots are checked
      */
-    static String overflowMessageKey(Map<String, Object> entity, Map<String, Object> property) {
-        return "true".equals(property.get("overflowChecked")) ? str(entity, "name") + "_overflow_" + str(property, "name") : null;
-    }
-
-    /**
-     * The catalog key of a slot rule's refusal (#8097): {@code <Entity>_slots_<rule>}.
-     *
-     * @param entity the entity
-     * @param rule one of the keys {@link #slotMessages} returns
-     * @return the key, relative to the catalog's {@code checks} sub-object
-     */
-    static String slotMessageKey(Map<String, Object> entity, String rule) {
-        return str(entity, "name") + "_slots_" + rule;
-    }
-
-    /**
-     * The default-language refusals of the slot picker's promise, which the generated repository holds
-     * a user write to (#8097): a start on a closed weekday ({@code closed}), outside the opening hours
-     * ({@code hours}), off the step grid ({@code grid}), and in a slot another record holds
-     * ({@code booked}). {@code {open}}, {@code {close}} and {@code {step}} are filled when one fires.
-     * Empty unless the entity has a slots view whose start is a timestamp - a date start has no time to
-     * place on the grid, and the picker never marks one booked.
-     *
-     * @param entity the entity
-     * @return rule to message, in check order
-     */
-    static Map<String, String> slotMessages(Map<String, Object> entity) {
-        if (!"true".equals(str(entity, "slotsView")) || !isTimestamp(entity, str(entity, "slotStartProperty"))) {
-            return Map.of();
-        }
-        String label = strOr(entity, "entityLabel", NamingHelper.humanizeIdentifier(str(entity, "name")));
-        String resource = str(entity, "slotResourceProperty");
-        Map<String, String> messages = new LinkedHashMap<>();
-        messages.put("closed", label + " slots are closed on this day");
-        messages.put("hours", label + " slots run from {open} to {close}");
-        messages.put("grid", label + " slots start every {step} minutes from {open}");
-        messages.put("booked", "This " + label + " slot is already booked"
-                + (resource == null ? "" : " for this " + NamingHelper.humanizeIdentifier(resource)));
-        return messages;
+    static boolean hasSlotRules(Map<String, Object> entity) {
+        return "true".equals(str(entity, "slotsView")) && isTimestamp(entity, str(entity, "slotStartProperty"));
     }
 
     private static boolean isTimestamp(Map<String, Object> entity, String propertyName) {
@@ -455,21 +441,6 @@ final class ModelTranslations {
             }
         }
         return false;
-    }
-
-    /**
-     * The default-language refusal of a derived total its column cannot hold (#8096), naming the
-     * largest value the column stores; {@code {value}} is the total the write would have produced.
-     *
-     * @param entity the entity
-     * @param property the bounded decimal property
-     * @return the message
-     */
-    static String overflowMessage(Map<String, Object> entity, Map<String, Object> property) {
-        int precision = Integer.parseInt(str(property, "dataPrecision").trim());
-        int scale = Integer.parseInt(str(property, "dataScale").trim());
-        String max = (precision > scale ? "9".repeat(precision - scale) : "0") + (scale > 0 ? "." + "9".repeat(scale) : "");
-        return str(entity, "name") + "." + str(property, "name") + " would become {value}, more than the " + max + " it can hold";
     }
 
     /**
@@ -721,7 +692,6 @@ final class ModelTranslations {
                     messages.put(key, constraint.get("message"));
                 }
             }
-            slotMessages(entity).forEach((rule, message) -> messages.put(slotMessageKey(entity, rule), message));
             for (Map<String, Object> guard : asMaps(entity.get("rollupGuards"))) {
                 String key = rollupGuardMessageKey(entity, guard);
                 if (key != null) {
@@ -755,10 +725,6 @@ final class ModelTranslations {
                 if (patternKey != null) {
                     messages.put(patternKey, property.get("widgetPatternMessage"));
                 }
-                String overflowKey = overflowMessageKey(entity, property);
-                if (overflowKey != null) {
-                    messages.put(overflowKey, overflowMessage(entity, property));
-                }
                 String pickable = str(property, "widgetPickable");
                 if (pickable == null || !pickable.contains("\"messageKey\"")) {
                     continue;
@@ -791,7 +757,19 @@ final class ModelTranslations {
         boolean share = false;
         boolean leafOnly = false;
         boolean selection = false;
+        boolean overflow = false;
+        boolean slots = false;
+        boolean slotsBooked = false;
+        boolean slotsBookedFor = false;
         for (Map<String, Object> entity : entities) {
+            if (hasSlotRules(entity)) {
+                slots = true;
+                if (ModelValues.truthy(entity, "slotResourceProperty")) {
+                    slotsBookedFor = true;
+                } else {
+                    slotsBooked = true;
+                }
+            }
             lifecycle |= ModelValues.truthy(entity, "lifecycleEdges");
             capacity |= asMaps(entity.get("rollupGuards")).stream()
                                                           .anyMatch(guard -> rollupGuardMessageKey(entity, guard) == null);
@@ -808,6 +786,7 @@ final class ModelTranslations {
                 status |= "DOCUMENT_STATUS".equals(str(property, "widgetType"));
                 leafOnly |= ModelValues.isTrue(property, "widgetLeafOnly");
                 selection |= "MULTISELECT".equals(str(property, "widgetType"));
+                overflow |= "true".equals(property.get("overflowChecked"));
             }
         }
         putAll(messages, status, STATUS_ACTION_MESSAGES);
@@ -821,6 +800,10 @@ final class ModelTranslations {
         putAll(messages, share, SHARE_MESSAGES);
         putAll(messages, leafOnly, List.of(LEAF_ONLY_MESSAGE));
         putAll(messages, selection, List.of(SELECTION_MESSAGE));
+        putAll(messages, overflow, List.of(OVERFLOW_MESSAGE));
+        putAll(messages, slots, SLOT_MESSAGES);
+        putAll(messages, slotsBooked, List.of(SLOT_BOOKED_MESSAGE));
+        putAll(messages, slotsBookedFor, List.of(SLOT_BOOKED_FOR_MESSAGE));
     }
 
     private static void putAll(Map<String, Object> messages, boolean declared, List<Map.Entry<String, String>> entries) {

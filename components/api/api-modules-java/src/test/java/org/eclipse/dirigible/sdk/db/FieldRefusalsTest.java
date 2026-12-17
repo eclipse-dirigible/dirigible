@@ -199,4 +199,25 @@ class FieldRefusalsTest {
         assertNull(refusal.getMessageKey());
         assertEquals("Sap", refusal.getField());
     }
+
+    /**
+     * dirigible #9491: a derived total its column cannot hold names the field by its translated label
+     * and carries the total and the column's maximum as values, so no language copies a technical name
+     * or a number that changes with the column.
+     */
+    @Test
+    void anOverflowNamesTheFieldByItsLabelAndCarriesTheMaximumAsAValue() {
+        String net = CATALOG + ".t.UOM_NET";
+        Map<String, String> bg = Map.of(net, "Нето", "application-core:generated.checks.fieldOverflow",
+                "Полето „{label}“ би станало {value} - повече от {max}, колкото може да побере");
+        CheckMessages.CatalogReader catalogs = (language, key) -> "bg".equals(language) ? bg.get(key) : null;
+
+        ValidationException refusal = FieldRefusals.refusal("bg", catalogs, CATALOG, FieldRefusals.OVERFLOW_KEY,
+                FieldRefusals.OVERFLOW_TEXT, "Net", "Net", net, "value", "12000.00", "max", "9999.99");
+
+        assertEquals("Полето „Нето“ би станало 12000.00 - повече от 9999.99, колкото може да побере", refusal.getMessage());
+        assertEquals(CATALOG + ".checks.fieldOverflow", refusal.getMessageKey());
+        assertEquals(Map.of("label", "Нето", "value", "12000.00", "max", "9999.99"), refusal.getMessageParams());
+        assertEquals("Net", refusal.getField());
+    }
 }

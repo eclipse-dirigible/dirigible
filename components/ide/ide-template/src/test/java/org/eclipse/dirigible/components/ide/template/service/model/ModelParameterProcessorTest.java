@@ -129,12 +129,13 @@ class ModelParameterProcessorTest {
     }
 
     /**
-     * #8096: a bounded derived total refuses in the reader's language - the repository's requireFits
-     * hands {@code CheckMessages} the key the en-US catalog writes the message under, which names the
-     * largest value the column holds. An unmarked decimal is not bounded.
+     * #8096: a bounded derived total refuses in the reader's language. #9491: through the shared
+     * {@code fieldOverflow} sentence, which names the field by its label and carries the column's
+     * largest value as a value - no technical name, no number baked into the text. An unmarked decimal
+     * is not bounded.
      */
     @Test
-    void aBoundedTotalRefusesUnderACatalogKeyNamingTheColumnsLargestValue() {
+    void aBoundedTotalRefusesWithTheSharedSentenceAndTheColumnsLargestValue() {
         Map<String, Object> net = property("Net", "DECIMAL");
         net.put("dataPrecision", "6");
         net.put("dataScale", "2");
@@ -144,28 +145,33 @@ class ModelParameterProcessorTest {
         rate.put("dataScale", "2");
         Map<String, Object> order = entity("SalesOrder", "SalesOrder", property("Id", "INTEGER"), net, rate);
         Map<String, Object> model = model(order);
-        Map<String, Object> parameters = parameters();
-        parameters.put("filePath", "sales.model");
 
-        ModelParameterProcessor.resolveOverflowChecks(order, parameters);
+        ModelParameterProcessor.resolveOverflowChecks(order);
 
-        assertEquals("\"bookstore:sales-model.checks.SalesOrder_overflow_Net\", "
-                + "\"SalesOrder.Net would become {value}, more than the 9999.99 it can hold\"", net.get("overflowMessageArgsJava"));
+        assertEquals("9999.99", net.get("overflowMax"));
         assertEquals(Boolean.TRUE, order.get("hasOverflowChecks"));
-        assertFalse(rate.containsKey("overflowMessageArgsJava"));
+        assertFalse(rate.containsKey("overflowMax"));
         Map<String, Object> catalog = ModelTranslations.checkMessages(model);
-        assertEquals("SalesOrder.Net would become {value}, more than the 9999.99 it can hold", catalog.get("SalesOrder_overflow_Net"));
-        assertFalse(catalog.containsKey("SalesOrder_overflow_Rate"));
+        assertEquals("'{label}' would become {value}, more than the {max} it can hold", catalog.get("fieldOverflow"));
+        assertFalse(catalog.keySet()
+                           .stream()
+                           .anyMatch(key -> key.contains("_overflow_")),
+                "no sentence of the model's own: " + catalog.keySet());
     }
 
     /**
      * #8097: a slots view on a timestamp start hands its repository the window in minutes, read as the
-     * picker reads it, and four refusals the en-US catalog carries; a date start, which the picker
-     * never marks booked, gets none.
+     * picker reads it; a date start, which the picker never marks booked, gets nothing. #9491: the
+     * refusals are the shared sentences, the resource named by its label ("Physician"), never by its
+     * property name.
      */
     @Test
-    void slotRulesBecomeCatalogKeysOnATimestampStartOnly() {
-        Map<String, Object> appointment = entity("Appointment", "Appointment", property("Id", "INTEGER"), property("At", "TIMESTAMP"));
+    void slotRulesUseTheSharedSentencesOnATimestampStartOnly() {
+        Map<String, Object> employee = property("Employee", "INTEGER");
+        employee.put("dataName", "APPOINTMENT_EMPLOYEE");
+        employee.put("widgetLabel", "Physician");
+        Map<String, Object> appointment =
+                entity("Appointment", "Appointment", property("Id", "INTEGER"), property("At", "TIMESTAMP"), employee);
         appointment.put("entityLabel", "Appointment");
         appointment.put("slotsView", "true");
         appointment.put("slotStartProperty", "At");
@@ -183,21 +189,21 @@ class ModelParameterProcessorTest {
 
         ModelParameterProcessor.process(model, parameters);
 
+        assertEquals(Boolean.TRUE, appointment.get("slotRules"));
         assertEquals(540, appointment.get("slotOpenMinute"));
         assertEquals(1080, appointment.get("slotCloseMinute"));
         assertEquals(30, appointment.get("slotStepMinutes"));
         // #8936: the picker's title reaches the slots page as authored - the page resolves the FK.
         assertEquals("Customer", appointment.get("slotTitleProperty"));
-        Map<String, Object> args = (Map<String, Object>) appointment.get("slotMessageArgs");
-        assertEquals(
-                "\"bookstore:clinic-model.checks.Appointment_slots_booked\", \"This Appointment slot is already booked for this Employee\"",
-                args.get("booked"));
-        assertNull(visit.get("slotMessageArgs"));
+        assertEquals("new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label(\"Physician\", "
+                + "\"bookstore:clinic-model.t.APPOINTMENT_EMPLOYEE\")", appointment.get("slotResourceLabelJava"));
+        assertNull(visit.get("slotRules"));
         Map<String, Object> catalog = ModelTranslations.checkMessages(model);
-        assertEquals("Appointment slots are closed on this day", catalog.get("Appointment_slots_closed"));
-        assertEquals("Appointment slots run from {open} to {close}", catalog.get("Appointment_slots_hours"));
-        assertEquals("Appointment slots start every {step} minutes from {open}", catalog.get("Appointment_slots_grid"));
-        assertFalse(catalog.containsKey("Visit_slots_closed"));
+        assertEquals("{entity} slots are closed on this day", catalog.get("slotsClosed"));
+        assertEquals("{entity} slots run from {open} to {close}", catalog.get("slotsHours"));
+        assertEquals("{entity} slots start every {step} minutes from {open}", catalog.get("slotsGrid"));
+        assertEquals("This {entity} slot is already booked for this {resource}", catalog.get("slotsBookedFor"));
+        assertFalse(catalog.containsKey("slotsBooked"), "only the sentence of the model's shape");
     }
 
     /**

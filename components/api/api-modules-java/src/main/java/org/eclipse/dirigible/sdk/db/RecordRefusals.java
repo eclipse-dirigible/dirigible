@@ -121,6 +121,45 @@ public final class RecordRefusals {
     public static final String PERIOD_OVERLAP_TEXT =
             "The {period} {start} - {end} overlaps {period} {other} ({otherStart} - {otherEnd}) - a date can fall in only one {period}";
 
+    /** The key of the sentence refusing a slot on a weekday the slot picker keeps closed. */
+    public static final String SLOTS_CLOSED_KEY = "slotsClosed";
+
+    /** The default-language sentence refusing a slot on a closed weekday (dirigible #8097). */
+    public static final String SLOTS_CLOSED_TEXT = "{entity} slots are closed on this day";
+
+    /** The key of the sentence refusing a slot outside the opening hours. */
+    public static final String SLOTS_HOURS_KEY = "slotsHours";
+
+    /**
+     * The default-language sentence refusing a slot outside the opening hours: {@code {open}} -
+     * {@code {close}} is the window.
+     */
+    public static final String SLOTS_HOURS_TEXT = "{entity} slots run from {open} to {close}";
+
+    /** The key of the sentence refusing a slot off the picker's grid. */
+    public static final String SLOTS_GRID_KEY = "slotsGrid";
+
+    /**
+     * The default-language sentence refusing a slot off the grid: a slot starts every {@code {step}}
+     * minutes from {@code {open}}.
+     */
+    public static final String SLOTS_GRID_TEXT = "{entity} slots start every {step} minutes from {open}";
+
+    /** The key of the sentence refusing a slot another record holds. */
+    public static final String SLOTS_BOOKED_KEY = "slotsBooked";
+
+    /** The default-language sentence refusing a slot another record holds. */
+    public static final String SLOTS_BOOKED_TEXT = "This {entity} slot is already booked";
+
+    /** The key of the sentence refusing a slot another record holds for the same resource. */
+    public static final String SLOTS_BOOKED_FOR_KEY = "slotsBookedFor";
+
+    /**
+     * The default-language sentence refusing a slot another record holds for the same resource:
+     * {@code {resource}} is the label of the relation the slots are booked per.
+     */
+    public static final String SLOTS_BOOKED_FOR_TEXT = "This {entity} slot is already booked for this {resource}";
+
     /** The key of the sentence refusing a change to the detail of an append-only master. */
     public static final String MASTER_APPEND_ONLY_KEY = "masterAppendOnly";
 
@@ -361,6 +400,70 @@ public final class RecordRefusals {
             Object otherStart, Object otherEnd) {
         return refusal(catalog, PERIOD_OVERLAP_KEY, PERIOD_OVERLAP_TEXT, field, "period", period, "start", start, "end", end, "other",
                 other, "otherStart", otherStart, "otherEnd", otherEnd);
+    }
+
+    /**
+     * The refusal of a slot on a weekday the slot picker keeps closed (dirigible #9491).
+     *
+     * @param catalog the model catalog, or {@code null}
+     * @param entity the slots entity
+     * @return the refusal, carrying the key and the parameters
+     */
+    public static ValidationException slotsClosed(String catalog, Label entity) {
+        return refusal(catalog, SLOTS_CLOSED_KEY, SLOTS_CLOSED_TEXT, null, "entity", entity);
+    }
+
+    /**
+     * The refusal of a slot outside the opening hours (dirigible #9491).
+     *
+     * @param catalog the model catalog, or {@code null}
+     * @param entity the slots entity
+     * @param open the opening time, {@code HH:MM}
+     * @param close the closing time, {@code HH:MM}
+     * @return the refusal, carrying the key and the parameters
+     */
+    public static ValidationException slotsHours(String catalog, Label entity, String open, String close) {
+        return refusal(catalog, SLOTS_HOURS_KEY, SLOTS_HOURS_TEXT, null, "entity", entity, "open", open, "close", close);
+    }
+
+    /**
+     * The refusal of a slot off the picker's grid (dirigible #9491).
+     *
+     * @param catalog the model catalog, or {@code null}
+     * @param entity the slots entity
+     * @param step the minutes between two slots
+     * @param open the opening time the grid starts at, {@code HH:MM}
+     * @return the refusal, carrying the key and the parameters
+     */
+    public static ValidationException slotsGrid(String catalog, Label entity, int step, String open) {
+        return refusal(catalog, SLOTS_GRID_KEY, SLOTS_GRID_TEXT, null, "entity", entity, "step", step, "open", open);
+    }
+
+    /**
+     * The refusal of a slot another record holds (dirigible #9491).
+     *
+     * @param catalog the model catalog, or {@code null}
+     * @param entity the slots entity
+     * @param field the property holding the slot's start
+     * @return the refusal, carrying the key, the parameters and the field; wrapped in a 409 by the
+     *         caller
+     */
+    public static ValidationException slotsBooked(String catalog, Label entity, String field) {
+        return refusal(catalog, SLOTS_BOOKED_KEY, SLOTS_BOOKED_TEXT, field, "entity", entity);
+    }
+
+    /**
+     * The refusal of a slot another record holds for the same resource (dirigible #9491).
+     *
+     * @param catalog the model catalog, or {@code null}
+     * @param entity the slots entity
+     * @param resource the relation the slots are booked per
+     * @param field the property holding the slot's start
+     * @return the refusal, carrying the key, the parameters and the field; wrapped in a 409 by the
+     *         caller
+     */
+    public static ValidationException slotsBookedFor(String catalog, Label entity, Label resource, String field) {
+        return refusal(catalog, SLOTS_BOOKED_FOR_KEY, SLOTS_BOOKED_FOR_TEXT, field, "entity", entity, "resource", resource);
     }
 
     /**
