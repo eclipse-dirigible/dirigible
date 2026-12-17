@@ -221,16 +221,6 @@ class UnionBalanceSqlTest {
     }
 
     @Test
-    void anAccountAnalysisCannotReadAUnion() {
-        String report = TRIAL_BALANCE.replace("kind: balance", "kind: ledger");
-        IntentValidationException refused =
-                assertThrows(IntentValidationException.class, () -> IntentParser.parse(MODEL.replace("#REPORT#", report)));
-        assertTrue(refused.getMessage()
-                          .contains("cannot be combined with kind [ledger]"),
-                "an account analysis needs one source's key order: " + refused.getMessage());
-    }
-
-    @Test
     void aMemberMapsDebitAndCreditNotAnAmount() {
         String report = TRIAL_BALANCE.replaceFirst("debit: debit, credit: credit,", "amount: debit,");
         IntentValidationException refused =

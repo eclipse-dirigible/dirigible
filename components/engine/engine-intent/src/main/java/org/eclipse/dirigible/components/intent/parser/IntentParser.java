@@ -16711,8 +16711,8 @@ public final class IntentParser {
             if (ledger) {
                 validateLedgerUnionMember(member, memberSubject, issues);
             } else if (member.isOpening()) {
-                issues.add(memberSubject + " is an opening register (opening: true), which belongs to a union under kind: balance or"
-                        + " statement");
+                issues.add(memberSubject + " is an opening register (opening: true), which belongs to a union under kind: balance,"
+                        + " statement or ledger");
             } else if (!isBlank(member.getDebit()) || !isBlank(member.getCredit())) {
                 issues.add(memberSubject + " maps debit/credit, which belong to a union under kind: balance or statement - name its signed"
                         + " amount instead");
@@ -16755,6 +16755,12 @@ public final class IntentParser {
             }
             if (ledger) {
                 validateLedgerUnionAmounts(model, entity, member, memberSubject, issues);
+                if (report.isLedger() && entity.getFields()
+                                               .stream()
+                                               .noneMatch(FieldIntent::isPrimaryKey)) {
+                    issues.add(memberSubject + " needs a primaryKey on [" + name
+                            + "] - the running balance orders a member's lines by their key");
+                }
             }
             if (!isBlank(member.getDue())) {
                 validateAgingDate(model, entity, memberSubject + " due", member.getDue()
@@ -16800,8 +16806,7 @@ public final class IntentParser {
      */
     private static void validateLedgerUnion(ReportIntent report, String subject, List<String> issues) {
         if (report.isLedger()) {
-            issues.add(subject + " cannot be combined with kind [ledger] - an account analysis runs its balance in the key order of"
-                    + " one source's lines; use kind: balance or statement");
+            validateLedgerUnionAccount(report, subject, issues);
         }
         if (report.hasCorrespondence() || !isBlank(report.getCashAccounts())) {
             issues.add(subject + " cannot be combined with correspondence/cashAccounts - those read the sibling lines of one source's"
@@ -16827,6 +16832,31 @@ public final class IntentParser {
             issues.add(subject + " needs every member to map its date (date:) - the opening columns are the rows dated before the window");
         }
     }
+
+    /**
+     * An account analysis over a union (dirigible #9336): its {@code account} is a to-one column every
+     * member maps, and the ordering columns the view adds for the running balance are not a name a
+     * pass-through column may take.
+     */
+    private static void validateLedgerUnionAccount(ReportIntent report, String subject, List<String> issues) {
+        String account = isBlank(report.getAccount()) ? null
+                : report.getAccount()
+                        .trim();
+        if (account != null && !ReportUnion.toOneColumns(report)
+                                           .contains(account)) {
+            issues.add(subject + " account [" + account + "] is not a to-one column of the union - pass it through on every member as"
+                    + " columns: { " + account + ": <to-one relation> }");
+        }
+        for (String name : ReportUnion.toOneColumns(report)) {
+            if (UNION_LEDGER_ORDER_COLUMNS.contains(name)) {
+                issues.add(subject + " column [" + name + "] is a name the ledger's ordering columns take - rename it");
+            }
+        }
+    }
+
+    /** The columns a union under {@code kind: ledger} adds to order its running balance. */
+    private static final Set<String> UNION_LEDGER_ORDER_COLUMNS =
+            Set.of(ReportUnion.ENTRY, ReportUnion.LINE, ReportUnion.ORDINAL, ReportUnion.OPENING);
 
     /** One member of a union under a ledger kind names its debit and credit, and no signed amount. */
     private static void validateLedgerUnionMember(ReportUnionMemberIntent member, String memberSubject, List<String> issues) {
@@ -17493,9 +17523,9 @@ public final class IntentParser {
         validateBalanceCorrespondence(model, source, report, issues, prefix);
         requireNumericBalanceField(source, report.getDebit(), "debit", issues, prefix);
         requireNumericBalanceField(source, report.getCredit(), "credit", issues, prefix);
-        if (source.getFields()
-                  .stream()
-                  .noneMatch(FieldIntent::isPrimaryKey)) {
+        if (!report.isUnion() && source.getFields()
+                                       .stream()
+                                       .noneMatch(FieldIntent::isPrimaryKey)) {
             issues.add(prefix + " needs a primaryKey on [" + source.getName()
                     + "] - the running balance accumulates line by line in key order");
         }

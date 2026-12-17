@@ -48,6 +48,12 @@ public final class ReportUnion {
     public static final String DEBIT = "debit";
     /** The credit side, of a union under a ledger kind (dirigible #8298). */
     public static final String CREDIT = "credit";
+    /** The member's document key, of a union under {@code kind: ledger} (dirigible #9336). */
+    public static final String ENTRY = "entry";
+    /** The member's own primary key, of a union under {@code kind: ledger} (dirigible #9336). */
+    public static final String LINE = "line";
+    /** The member's order among the union's members, of a union under {@code kind: ledger}. */
+    public static final String ORDINAL = "ordinal";
     /**
      * The flag column of a union whose members include an opening register (dirigible #9472): 1 for its
      * rows.
