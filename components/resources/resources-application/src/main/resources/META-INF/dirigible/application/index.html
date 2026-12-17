@@ -55,10 +55,11 @@
           <div x-h-sidebar-header data-borderless="true">
             <template x-if="projections.length > 1">
               <div>
-                <button x-h-sidebar-menu-button data-size="lg" x-h-menu-trigger.dropdown>
+                <button x-h-sidebar-menu-button data-size="lg" x-h-menu-trigger.dropdown
+                        :aria-label="T('application-core:shell.projections.current', 'Application view: {{name}}', { name: projectionLabel() })">
                   <img :src="$store.branding.logo" :alt="$store.branding.name" class="size-9 rounded-control" />
                   <div class="vbox min-w-0 text-left">
-                    <span class="truncate font-medium" x-text="projectionLabel()"></span>
+                    <span class="truncate font-medium" :title="projectionLabel()" x-text="projectionLabel()"></span>
                     <span class="truncate text-xs font-normal" x-text="projectionSubtitle()"></span>
                   </div>
                   <svg x-h-lucide role="presentation" data-lucide="chevrons-up-down"></svg>
@@ -83,7 +84,8 @@
                 <img :src="$store.branding.logo" alt="" aria-hidden="true" class="size-8 rounded-control" />
                 <div class="vbox min-w-0">
                   <span class="truncate" x-text="$store.branding.name"></span>
-                  <span x-show="$store.branding.subtitle" class="truncate text-sm font-normal text-muted-foreground" x-text="$store.branding.subtitle"></span>
+                  <span x-show="projections.length === 1" class="truncate text-sm font-normal text-muted-foreground" :title="projectionLabel()" x-text="projectionLabel()"></span>
+                  <span x-show="!projections.length && $store.branding.subtitle" class="truncate text-sm font-normal text-muted-foreground" x-text="$store.branding.subtitle"></span>
                 </div>
               </div>
             </template>

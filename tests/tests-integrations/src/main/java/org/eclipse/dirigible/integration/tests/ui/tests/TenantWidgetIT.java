@@ -40,6 +40,9 @@ public class TenantWidgetIT extends MultitenancyUserInterfaceIntegrationTest {
         ide.openPath("/services/web/monitoring/index.html");
 
         browser.assertElementExistsByIdAndContainsText(TENANT_CHIP, DEFAULT_TENANT);
+        com.codeborne.selenide.Selenide.$("#" + TENANT_CHIP)
+                                       .shouldHave(
+                                               com.codeborne.selenide.Condition.attribute("aria-label", "Workspace: " + DEFAULT_TENANT));
     }
 
     @Test
