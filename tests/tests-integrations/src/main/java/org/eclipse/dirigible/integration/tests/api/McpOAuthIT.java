@@ -490,7 +490,7 @@ class McpOAuthIT extends IntegrationTest {
                          .tools()).extracting(Tool::name)
                                   .containsExactly("Orders_margins", "Orders_open");
         assertThat(textOf(client.tool("Orders_margins")
-                                .call())).contains("12");
+                                .call())).contains("\"margin\"");
 
         // the identity provider takes the role away, and alan uses the application again
         assertThat(get(platform() + REST + "/open", identityProvider.idToken("alan", List.of(READER))).statusCode()).isEqualTo(200);
@@ -498,7 +498,7 @@ class McpOAuthIT extends IntegrationTest {
         CallToolResult margins = client.tool(unlisted("Orders_margins"))
                                        .call();
         assertThat(margins.isError()).isTrue();
-        assertThat(textOf(margins)).doesNotContain("12");
+        assertThat(textOf(margins)).doesNotContain("\"margin\"");
         McpSyncClient reconnected = withToken(endpoint(SHOP), assistant.accessToken);
         assertThat(reconnected.listTools()
                               .list()
