@@ -55,8 +55,8 @@ public final class ReportUnion {
     /** The member's order among the union's members, of a union under {@code kind: ledger}. */
     public static final String ORDINAL = "ordinal";
     /**
-     * The flag column: 1 for a row of an opening register ({@code opening: true}, dirigible #9472),
-     * else 0.
+     * The flag column of a union whose members include an opening register (dirigible #9472): 1 for its
+     * rows.
      */
     public static final String OPENING = "openingRegister";
     /** The date function that reads a year number as the first day of that year. */
@@ -235,6 +235,9 @@ public final class ReportUnion {
         }
         if (declares(report, ReportUnionMemberIntent::getDue)) {
             fields.add(field(DUE, "date", false));
+        }
+        if (hasOpeningRegister(report)) {
+            fields.add(field(OPENING, "integer", false));
         }
         if (report.isLedgerKind()) {
             fields.add(field(DEBIT, "decimal", false));

@@ -664,15 +664,16 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   `statement` and `ledger` take it for an opening-balance register - see below.
   Under `kind: balance` or `statement` the members map `debit:`/`credit:` (numeric fields, `+`/`-` allowed) instead of
   `amount:`, and every member maps `date:`; the report's own `date`/`debit`/`credit` are left out. A register keyed by
-  fiscal year uses `date: "startOfYear(year)"` (an integer field) so its rows open the books on 1 January. Pass the
+  fiscal year uses `date: "startOfYear(year)"` (an integer field) so its rows open the books on 1 January; add `opening: true` to that member so a window starting on 1 January reads
+  its rows in the Opening columns (without it they are period turnover on that day). Pass the
   account through as `columns: { account: account }`, then `dimensions: [account.code]` (a `kind: ledger` account card names
-  it as `account: account` instead, every member needs a primary key, and the register member carries `opening: true` so its rows open the window):
+  it as `account: account` instead, and every member needs a primary key):
   ```yaml
   - name: TrialBalance
     kind: balance
     union:
       - { source: JournalEntryItem, date: journalEntry.entryDate, debit: debit, credit: credit, columns: { account: account } }
-      - { source: OpeningBalance, date: "startOfYear(year)", debit: debit, credit: credit, columns: { account: account } }
+      - { source: OpeningBalance, date: "startOfYear(year)", opening: true, debit: debit, credit: credit, columns: { account: account } }
     dimensions: [account.code]
   ```
   A member's `counterparty` may be one hop away (`counterparty: SalesInvoice.Customer` on an allocation row), and

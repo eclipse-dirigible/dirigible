@@ -1594,6 +1594,9 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                                                                                           .trim())
                     + " AS DATE)"));
         }
+        if (ReportUnion.hasOpeningRegister(report) || report.isLedger()) {
+            columns.add(unionColumn(union, ReportUnion.OPENING, member.isOpening() ? "CAST(1 AS INTEGER)" : "CAST(0 AS INTEGER)"));
+        }
         if (report.isLedgerKind()) {
             columns.add(unionColumn(union, ReportUnion.DEBIT, signedSum(member.getDebit(), qualify)));
             columns.add(unionColumn(union, ReportUnion.CREDIT, signedSum(member.getCredit(), qualify)));
@@ -1608,15 +1611,15 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
 
     /**
      * The ordering columns a union under {@code kind: ledger} carries (dirigible #9336), so its running
-     * balance has one deterministic order across the members: whether the row is an opening register's,
-     * the member's position, its document and its own key.
+     * balance has one deterministic order across the members: the member's position (the
+     * opening-register flag the view already carries sorts a register first), its document and its own
+     * key.
      */
     private static List<Map<String, Object>> ledgerOrderColumns(ReportIntent report, ReportUnionMemberIntent member, String entryKey,
             String lineKey) {
         String union = report.getName();
-        return List.of(unionColumn(union, ReportUnion.OPENING, member.isOpening() ? "CAST(1 AS INTEGER)" : "CAST(0 AS INTEGER)"),
-                unionColumn(union, ReportUnion.ORDINAL, String.valueOf(report.getUnion()
-                                                                             .indexOf(member))),
+        return List.of(unionColumn(union, ReportUnion.ORDINAL, String.valueOf(report.getUnion()
+                                                                                    .indexOf(member))),
                 unionColumn(union, ReportUnion.ENTRY, entryKey == null ? "CAST(NULL AS INTEGER)" : entryKey),
                 unionColumn(union, ReportUnion.LINE, lineKey));
     }
@@ -1757,6 +1760,41 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                           .find();
     }
 
+    /**
+     * The balance windows - opening, period, closing - over a date column. Opening is strictly before
+     * {@code :fromDate}, the period is inclusive of both bounds, closing is everything up to
+     * {@code :toDate}. A row of an opening register (dirigible #9472) is dated the 1 January of its
+     * year and opens that year's books: on the day the window starts it is opening, not period, so
+     * opening + period = closing holds and an earlier year's window never reaches it.
+     *
+     * @param date the qualified date column
+     * @param flag the qualified opening-register flag column, or null when the union has no register
+     * @return opening, period and closing conditions
+     */
+    private static String[] balanceWindows(String date, String flag) {
+        String closing = date + " <= :toDate";
+        if (flag == null) {
+            return new String[] {date + " < :fromDate", date + " >= :fromDate AND " + closing, closing};
+        }
+        String register = "(" + flag + " = 1 AND " + date + " = :fromDate)";
+        return new String[] {"(" + date + " < :fromDate OR " + register + ")",
+                date + " >= :fromDate AND " + closing + " AND NOT " + register, closing};
+    }
+
+    /**
+     * The qualified opening-register flag of a union report, registering its join, or null for any
+     * other report.
+     */
+    private static String openingFlag(IntentGenerationContext context, IntentModel model, EntityIntent source, String baseAlias,
+            ReportIntent report, Map<String, Join> joins) {
+        if (!report.isUnion() || !ReportUnion.hasOpeningRegister(report)) {
+            return null;
+        }
+        ColumnRef flag = resolve(context, model, source, baseAlias, ReportUnion.OPENING);
+        registerJoin(joins, flag);
+        return flag.qualified();
+    }
+
     private static void addAgingColumn(List<Map<String, Object>> columns, ColumnRef amount, String alias, String bucket, String open) {
         String expression = "CASE WHEN " + bucket + " THEN " + open + " ELSE 0 END";
         columns.add(column(amount.tableAlias, alias, amount.physicalColumn, "DECIMAL", "SUM", false, expression));
@@ -1797,9 +1835,10 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             debitAmount = allocated(debitAmount, counterCredit, documentCredit);
             creditAmount = allocated(creditAmount, counterDebit, documentDebit);
         }
-        String opening = date.qualified() + " < :fromDate";
-        String period = date.qualified() + " >= :fromDate AND " + date.qualified() + " <= :toDate";
-        String closing = date.qualified() + " <= :toDate";
+        String[] windows = balanceWindows(date.qualified(), openingFlag(context, model, source, baseAlias, report, joins));
+        String opening = windows[0];
+        String period = windows[1];
+        String closing = windows[2];
         addBalanceColumn(columns, debit, opening, debitAmount, "Opening Debit");
         addBalanceColumn(columns, credit, opening, creditAmount, "Opening Credit");
         addBalanceColumn(columns, debit, period, debitAmount, "Debit");
@@ -2848,8 +2887,9 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             debitAmount = cashBasis.cashPaid();
             creditAmount = cashBasis.cashReceived();
         }
-        return new StatementQuery(account.qualified(), balanceSums(date, debitAmount, creditAmount), statementLines(report), viewName,
-                accounts, cashBasis);
+        return new StatementQuery(account.qualified(),
+                balanceSums(date, openingFlag(context, model, source, baseAlias, report, joins), debitAmount, creditAmount),
+                statementLines(report), viewName, accounts, cashBasis);
     }
 
     /** The alias the per-entry cash totals view is joined under in a cash-basis statement. */
@@ -2972,13 +3012,15 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * - so the two kinds cannot disagree about what a period is.
      *
      * @param date the window-driving date column
+     * @param flag the qualified opening-register flag column of a union, or null (see
+     *        {@link #balanceWindows})
      * @param debit the debit amount, already coalesced
      * @param credit the credit amount, already coalesced
      * @return the select terms
      */
-    private static List<String> balanceSums(ColumnRef date, String debit, String credit) {
-        Map<String, String> windows = Map.of("opening", date.qualified() + " < :fromDate", "period",
-                date.qualified() + " >= :fromDate AND " + date.qualified() + " <= :toDate", "closing", date.qualified() + " <= :toDate");
+    private static List<String> balanceSums(ColumnRef date, String flag, String debit, String credit) {
+        String[] bounds = balanceWindows(date.qualified(), flag);
+        Map<String, String> windows = Map.of("opening", bounds[0], "period", bounds[1], "closing", bounds[2]);
         List<String> sums = new ArrayList<>();
         for (StatementSupport.Balance balance : StatementSupport.balanceColumns()) {
             String amount = balance.debit() ? debit : credit;
