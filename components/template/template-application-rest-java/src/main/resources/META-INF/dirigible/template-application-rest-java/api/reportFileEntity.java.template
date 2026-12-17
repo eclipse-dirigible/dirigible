@@ -33,8 +33,8 @@ public class ${name}Controller {
 
     @Get
     @Documentation("List ${name}")
-    public List<Map<String, Object>> filter(@QueryParam("$limit") Integer limit,
-                                            @QueryParam("$offset") Integer offset#foreach($parameter in $parameters),
+    public List<Map<String, Object>> filter(@QueryParam("$limit") @Documentation("The most rows to answer") Integer limit,
+                                            @QueryParam("$offset") @Documentation("How many rows to skip before the first one answered") Integer offset#foreach($parameter in $parameters),
                                             @QueryParam("${parameter.name}") String ${parameter.name}#end) {
 #if($needsRoles)
         checkPermissions("read");

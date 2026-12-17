@@ -195,6 +195,45 @@ class JavaLoaderTest {
         assertEquals(List.of("begin", "load:" + FQN, "end"), generation.events);
     }
 
+    @Test
+    void the_warnings_of_the_consumers_reach_the_result_one_line_each() {
+        JavaClassConsumer first = warning("first warning");
+        JavaClassConsumer second = warning("second warning");
+        JavaLoader localLoader = loaderWith(List.of(first, second));
+
+        JavaLoader.RebuildResult result = localLoader.rebuild(List.of(handlerSource(FQN, "v1")));
+
+        assertEquals(java.util.Map.of(FQN, "first warning" + System.lineSeparator() + "second warning"), result.wiringWarnings());
+    }
+
+    /** A consumer that warns about every class it was handed in the generation. */
+    private static JavaClassConsumer warning(String warning) {
+        return new JavaClassConsumer() {
+
+            private final java.util.Map<String, String> warnings = new java.util.HashMap<>();
+
+            @Override
+            public boolean accepts(Class<?> clazz) {
+                return true;
+            }
+
+            @Override
+            public void onClassLoaded(LoadedClass info) {
+                warnings.put(info.fqn(), warning);
+            }
+
+            @Override
+            public void onClassUnloaded(LoadedClass info) {
+                warnings.remove(info.fqn());
+            }
+
+            @Override
+            public java.util.Map<String, String> warnings() {
+                return java.util.Map.copyOf(warnings);
+            }
+        };
+    }
+
     private JavaLoader loaderWith(List<JavaClassConsumer> consumers) {
         JavaCompiledOutputDirectory outputDirectory = mock(JavaCompiledOutputDirectory.class);
         when(outputDirectory.get()).thenReturn(tempDir);
