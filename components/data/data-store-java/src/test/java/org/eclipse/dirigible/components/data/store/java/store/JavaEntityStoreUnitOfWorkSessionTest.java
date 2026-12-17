@@ -1,0 +1,261 @@
+/*
+ * Copyright (c) 2010-2026 Eclipse Dirigible contributors
+ *
+ * All rights reserved. This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v2.0 which accompanies this distribution, and is available at
+ * http://www.eclipse.org/legal/epl-v20.html
+ *
+ * SPDX-FileCopyrightText: Eclipse Dirigible contributors SPDX-License-Identifier: EPL-2.0
+ */
+package org.eclipse.dirigible.components.data.store.java.store;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+
+import org.eclipse.dirigible.components.base.tenant.TenantContext;
+import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
+import org.eclipse.dirigible.components.data.store.config.CurrentTenantIdentifierResolverImpl;
+import org.eclipse.dirigible.components.data.store.config.MultiTenantConnectionProviderImpl;
+import org.eclipse.dirigible.components.data.store.java.manager.JavaEntityManager;
+import org.eclipse.dirigible.components.data.store.java.outbox.EventOutbox;
+import org.eclipse.dirigible.components.data.store.java.repository.Criteria;
+import org.eclipse.dirigible.components.database.DirigibleConnection;
+import org.eclipse.dirigible.components.database.DirigibleDataSource;
+import org.eclipse.dirigible.sdk.db.Column;
+import org.eclipse.dirigible.sdk.db.Entity;
+import org.eclipse.dirigible.sdk.db.GeneratedValue;
+import org.eclipse.dirigible.sdk.db.GenerationType;
+import org.eclipse.dirigible.sdk.db.Id;
+import org.eclipse.dirigible.sdk.db.Table;
+import org.h2.jdbcx.JdbcDataSource;
+import org.hibernate.engine.spi.SessionFactoryImplementor;
+import org.hibernate.event.service.spi.EventListenerRegistry;
+import org.hibernate.event.spi.EventType;
+import org.hibernate.event.spi.FlushEntityEventListener;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/**
+ * A unit of work on a real H2 database: its session holds no row between two store calls (dirigible
+ * #9478), and a block still reads what it wrote. Every flush compares every row the session holds
+ * with the state it was read in, so a session that kept the unit's rows made each call of a long
+ * unit cost as much as the unit had written so far.
+ */
+class JavaEntityStoreUnitOfWorkSessionTest {
+
+    private static final int SHEETS = 40;
+
+    private static final int LINES_PER_SHEET = 10;
+
+    /** Held open so the in-memory database outlives every session. */
+    private Connection keepAlive;
+
+    private JavaEntityManager entityManager;
+
+    private JavaEntityStore store;
+
+    /** How many rows the flushes of the test compared with the state they were read in. */
+    private final AtomicLong comparedRows = new AtomicLong();
+
+    @BeforeEach
+    void setUp() throws SQLException {
+        JdbcDataSource h2 = new JdbcDataSource();
+        h2.setURL("jdbc:h2:mem:unit-session-" + System.nanoTime() + ";DB_CLOSE_DELAY=-1");
+        keepAlive = h2.getConnection();
+
+        DirigibleDataSource dataSource = mock(DirigibleDataSource.class);
+        when(dataSource.getConnection()).thenAnswer(invocation -> mock(DirigibleConnection.class, delegatesTo(h2.getConnection())));
+        DataSourcesManager dataSourcesManager = mock(DataSourcesManager.class);
+        when(dataSourcesManager.getDefaultDataSource()).thenReturn(dataSource);
+        entityManager = new JavaEntityManager(dataSourcesManager, new MultiTenantConnectionProviderImpl(dataSourcesManager, dataSource),
+                new CurrentTenantIdentifierResolverImpl(mock(TenantContext.class)));
+        entityManager.register("test::" + Sheet.class.getName(), Sheet.class);
+        entityManager.register("test::" + Line.class.getName(), Line.class);
+        FlushEntityEventListener counter = event -> comparedRows.incrementAndGet();
+        entityManager.getSessionFactory()
+                     .unwrap(SessionFactoryImplementor.class)
+                     .getServiceRegistry()
+                     .requireService(EventListenerRegistry.class)
+                     .appendListeners(EventType.FLUSH_ENTITY, counter);
+
+        EventOutbox outbox = mock(EventOutbox.class);
+        when(outbox.record(any(), any())).thenReturn(mock(EventOutbox.Batch.class));
+        store = new JavaEntityStore(entityManager, outbox);
+    }
+
+    @AfterEach
+    void tearDown() throws SQLException {
+        entityManager.destroy();
+        keepAlive.close();
+    }
+
+    /**
+     * One parent with its children and their lines, written as a scheduled generation writes them: a
+     * lock and a read of the parent, the lines so far and the insert, for every line. The flushes
+     * compare a bounded number of rows per call, not every row the unit has written.
+     */
+    @Test
+    void theFlushesOfALongUnitDoNotCompareTheRowsItHasWritten() {
+        int calls = store.inUnitOfWork(() -> {
+            int made = 0;
+            for (int s = 0; s < SHEETS; s++) {
+                Sheet sheet = store.save(sheet("0"));
+                made++;
+                for (int l = 0; l < LINES_PER_SHEET; l++) {
+                    assertTrue(store.lockForUpdate(Sheet.class, sheet.Id));
+                    assertEquals(sheet.Id, store.findById(Sheet.class, sheet.Id).Id);
+                    assertEquals(l, store.findAll(Line.class, Criteria.create()
+                                                                      .eq("Sheet", sheet.Id))
+                                         .size());
+                    assertTrue(store.lockForShare(Sheet.class.getName(), sheet.Id));
+                    store.save(line(sheet.Id, "8"));
+                    made += 5;
+                }
+            }
+            return made;
+        });
+
+        assertEquals(SHEETS * LINES_PER_SHEET, store.count(Line.class));
+        // A call flushes at most what it read or wrote itself: here never more than a sheet's lines.
+        // Holding the unit's rows, the same block compared about 400 000.
+        assertTrue(comparedRows.get() <= (long) calls * LINES_PER_SHEET,
+                "the flushes of " + calls + " store calls compared " + comparedRows.get() + " rows");
+    }
+
+    @Test
+    void aBlockReadsTheRowsItWrote() {
+        store.inUnitOfWork(() -> {
+            Sheet sheet = store.save(sheet("1.50"));
+
+            assertEquals(0, new BigDecimal("1.50").compareTo(store.findById(Sheet.class, sheet.Id).Hours));
+            assertTrue(store.existsById(Sheet.class.getName(), sheet.Id));
+            assertEquals(1, store.count(Sheet.class));
+
+            sheet.Hours = new BigDecimal("2.50");
+            store.update(sheet);
+            assertEquals(0, new BigDecimal("2.50").compareTo(store.findById(Sheet.class, sheet.Id).Hours));
+
+            // a targeted write is read back as the statement left it, not as an earlier read saw it
+            assertEquals(1, store.updateProperties(Sheet.class, sheet.Id, Map.of("Hours", new BigDecimal("3.50"))));
+            assertEquals(0, new BigDecimal("3.50").compareTo(store.findById(Sheet.class, sheet.Id).Hours));
+            assertEquals(0, new BigDecimal("3.50").compareTo(store.totals(Sheet.class, Criteria.create(), List.of("Hours"), null)
+                                                                  .sum("Hours")));
+
+            store.deleteById(Sheet.class, sheet.Id);
+            assertNull(store.findById(Sheet.class, sheet.Id));
+            assertFalse(store.lockForUpdate(Sheet.class, sheet.Id));
+            return null;
+        });
+
+        assertEquals(0, store.count(Sheet.class));
+    }
+
+    @Test
+    void anUpdateOfARowTheBlockReadEarlierIsWritten() {
+        Sheet stored = store.save(sheet("1"));
+
+        store.inUnitOfWork(() -> {
+            Sheet read = store.findById(Sheet.class, stored.Id);
+            store.save(line(read.Id, "8"));
+            read.Hours = new BigDecimal("8");
+            return store.update(read);
+        });
+
+        assertEquals(0, new BigDecimal("8").compareTo(store.findById(Sheet.class, stored.Id).Hours));
+        assertEquals(1, store.count(Line.class));
+    }
+
+    @Test
+    void aFailedBlockLeavesNothingBehind() {
+        assertThrows(IllegalStateException.class, () -> store.inUnitOfWork(() -> {
+            Sheet sheet = store.save(sheet("1"));
+            store.save(line(sheet.Id, "8"));
+            store.findById(Sheet.class, sheet.Id);
+            throw new IllegalStateException("refused");
+        }));
+
+        assertEquals(0, store.count(Sheet.class));
+        assertEquals(0, store.count(Line.class));
+    }
+
+    @Test
+    void aFailedNestedBlockTakesBackItsOwnRowsOnly() {
+        store.inUnitOfWork(() -> {
+            Sheet kept = store.save(sheet("1"));
+            store.save(line(kept.Id, "8"));
+            assertThrows(IllegalStateException.class, () -> store.inNestedUnitOfWork(() -> {
+                Sheet refused = store.save(sheet("2"));
+                store.save(line(refused.Id, "8"));
+                kept.Hours = new BigDecimal("9");
+                store.update(kept);
+                throw new IllegalStateException("refused");
+            }));
+
+            assertEquals(1, store.count(Sheet.class));
+            assertEquals(1, store.count(Line.class));
+            assertEquals(0, BigDecimal.ONE.compareTo(store.findById(Sheet.class, kept.Id).Hours));
+            store.save(line(kept.Id, "4"));
+            return null;
+        });
+
+        assertEquals(1, store.count(Sheet.class));
+        assertEquals(2, store.count(Line.class));
+    }
+
+    private static Sheet sheet(String hours) {
+        Sheet sheet = new Sheet();
+        sheet.Hours = new BigDecimal(hours);
+        return sheet;
+    }
+
+    private static Line line(Integer sheet, String hours) {
+        Line line = new Line();
+        line.Sheet = sheet;
+        line.Hours = new BigDecimal(hours);
+        return line;
+    }
+
+    @Entity(name = "UnitSheet")
+    @Table(name = "UNIT_SHEET")
+    public static class Sheet {
+
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        @Column(name = "ID")
+        public Integer Id;
+
+        @Column(name = "HOURS", precision = 10, scale = 2)
+        public BigDecimal Hours;
+    }
+
+    @Entity(name = "UnitLine")
+    @Table(name = "UNIT_LINE")
+    public static class Line {
+
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        @Column(name = "ID")
+        public Integer Id;
+
+        @Column(name = "SHEET")
+        public Integer Sheet;
+
+        @Column(name = "HOURS", precision = 10, scale = 2)
+        public BigDecimal Hours;
+    }
+}
