@@ -141,7 +141,20 @@
     "synchronizersOk": "All synchronizers succeeded",
     "synchronizersTitle": "Failed synchronizers",
     "title": "Overview",
-    "updated": "Updated {{time}}"
+    "updated": "Updated {{time}}",
+    "healthStatus": {
+      "Ready": "Ready",
+      "NotReady": "Not ready",
+      "Running": "Running"
+    },
+    "readinessState": {
+      "INITIALIZING": "Initializing",
+      "SYNCHRONIZING": "Synchronizing",
+      "READY": "Ready",
+      "READY_DEGRADED": "Ready, degraded"
+    },
+    "poolUsage": "{{name}}: {{active}}/{{max}} active, {{waiting}} waiting",
+    "poolUsageUnbounded": "{{name}}: {{active}} active, {{waiting}} waiting"
   },
   "processes": {
     "actionDone": "The failed step was resubmitted.",
@@ -230,6 +243,7 @@
     "threads": "Threads",
     "threadsDetail": "{{daemon}} daemon, peak {{peak}}",
     "title": "System",
-    "version": "Version"
+    "version": "Version",
+    "javaRuntime": "Java {{version}} · pid {{pid}}"
   }
 }
