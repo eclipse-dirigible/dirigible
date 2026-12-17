@@ -571,8 +571,8 @@
 #end
         <p x-h-field-error x-show="errors.${property.name}" x-text="errors.${property.name}"></p>
 #maxLengthHint($property)
-#if($property.description)
-        <p x-h-field-description data-hide-on-error="true">${property.description}</p>
+#if($property.descriptionJs)
+        <p x-h-field-description data-hide-on-error="true" x-text="T('$projectName:${tprefix}.t.${property.dataName}_description', '${property.descriptionJs}')"></p>
 #end
           </div>
         </template>

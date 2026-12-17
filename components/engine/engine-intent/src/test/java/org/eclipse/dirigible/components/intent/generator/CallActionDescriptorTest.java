@@ -108,6 +108,8 @@ class CallActionDescriptorTest {
                 + "{\"name\":\"note\",\"label\":\"Note\",\"widget\":\"TEXT\"}]"), descriptor);
         assertTrue(descriptor.contains("\"guard\":{\"property\":\"Status\",\"allowed\":[1,2]}"), descriptor);
         assertTrue(descriptor.contains("\"roles\":[\"SupportLead\",\"Manager\"]"), descriptor);
+        // Its dialog's texts are translated as a create-from's (#9495): the descriptor says where.
+        assertTrue(descriptor.contains("\"texts\":{\"key\":\"proj:helpdesk-model.actionTexts.EscalateTicket\"}"), descriptor);
         assertTrue(descriptor.contains("\"success\":\"Escalationrequested\""), descriptor);
         assertFalse(descriptor.contains("\"path\":\"/services/web"), "a call action opens no page: " + descriptor);
         for (String key : List.of("description", "submit", "recordFields", "help", "default", "options")) {

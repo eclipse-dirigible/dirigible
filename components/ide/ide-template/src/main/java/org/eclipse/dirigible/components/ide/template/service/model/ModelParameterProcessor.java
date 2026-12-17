@@ -1400,11 +1400,15 @@ final class ModelParameterProcessor {
         }
         // The authored description is the property's @Documentation argument in the generated entity -
         // a Java string literal, so a quote in it ({@code Customer's "trade" name}) would end that
-        // literal and fail the compile of the whole generated module (#7295). The raw value stays for
-        // the form's own description paragraph, which is HTML text.
+        // literal and fail the compile of the whole generated module (#7295). The form's help line binds
+        // it through T() with its catalog entry `t.<COLUMN>_description` (#9495), so there the default
+        // text sits inside an attribute's JS string.
         String description = str(property, "description");
         if (description != null) {
             property.put("descriptionJavaLiteral", JavaLiterals.escape(description));
+            if (!description.isBlank()) {
+                property.put("descriptionJs", JsLiterals.attributeSafe(description));
+            }
         }
         // The series a document number is allocated from: authored free text ("Sales Invoice"), written
         // into the allocator call as a literal by both the repository and the numbering delegate.
@@ -3202,7 +3206,7 @@ final class ModelParameterProcessor {
         if (hasStrip) {
             property.put("normalizeStripJava", JavaLiterals.escape(strip));
             js.append(".split('').filter((c) => !'")
-              .append(attributeSafeJs(strip))
+              .append(JsLiterals.attributeSafe(strip))
               .append("'.includes(c)).join('')");
         }
         if (hasCase) {
@@ -3211,24 +3215,6 @@ final class ModelParameterProcessor {
         js.append(" : v)");
         property.put("normalizeJs", js.toString());
         return true;
-    }
-
-    /**
-     * The body of a single-quoted JavaScript string that is also safe inside a double-quoted HTML
-     * attribute: letters, digits and a few punctuation marks verbatim, everything else as
-     * {@code \\uXXXX}.
-     */
-    private static String attributeSafeJs(String raw) {
-        StringBuilder out = new StringBuilder(raw.length() * 2);
-        for (int i = 0; i < raw.length(); i++) {
-            char c = raw.charAt(i);
-            if (Character.isLetterOrDigit(c) && c < 128 || " -_.,:;()+/*=!?@%".indexOf(c) >= 0) {
-                out.append(c);
-            } else {
-                out.append(String.format("\\u%04x", (int) c));
-            }
-        }
-        return out.toString();
     }
 
     /**

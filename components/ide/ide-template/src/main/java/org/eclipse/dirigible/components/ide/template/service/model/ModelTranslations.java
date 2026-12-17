@@ -77,6 +77,17 @@ final class ModelTranslations {
      */
     static final String CHECKS_CATALOG = "checks";
 
+    /**
+     * The suffix of a field's help line in the {@code t} section: {@code <COLUMN>_description} (#9495).
+     */
+    static final String DESCRIPTION_SUFFIX = "_description";
+
+    /** The {@code t} entry of the application's title, which the shell's header shows (#9495). */
+    static final String APP_TITLE_KEY = "appTitle";
+
+    /** The {@code t} entry of the application's description, under its title in the header (#9495). */
+    static final String APP_DESCRIPTION_KEY = "appDescription";
+
     /** The entity-model catalog's sub-object the record-page banner texts live under (#8371). */
     static final String BANNERS_CATALOG = "banners";
 
@@ -628,6 +639,13 @@ final class ModelTranslations {
             }
             texts.put(str(navigation, "id"), navigation.get("label"));
         }
+        // The application's own title and description (#9495), which the shell's header shows.
+        if (ModelValues.truthy(model, "title") && !str(model, "title").isBlank()) {
+            texts.put(APP_TITLE_KEY, model.get("title"));
+        }
+        if (ModelValues.truthy(model, "description") && !str(model, "description").isBlank()) {
+            texts.put(APP_DESCRIPTION_KEY, model.get("description"));
+        }
         for (Map<String, Object> widget : asMaps(model.get("widgets"))) {
             if (widget.get("tId") != null) {
                 texts.put(str(widget, "tId"), strOr(widget, "label", str(widget, "name")));
@@ -902,6 +920,10 @@ final class ModelTranslations {
                 Object label = propertyLabel(property);
                 if (label != null) {
                     texts.put(dataName, label);
+                }
+                // A field's help line (#9495), which the form shows under the field.
+                if (ModelValues.truthy(property, "description")) {
+                    texts.put(dataName + DESCRIPTION_SUFFIX, property.get("description"));
                 }
                 // A boolean's own words for its two values (#8564), next to its label - only both,
                 // because the views fall back to the shared Yes / No for a property without them.

@@ -31,6 +31,8 @@ import java.util.stream.Collectors;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import org.eclipse.dirigible.components.base.helpers.JsonHelper;
+import org.eclipse.dirigible.components.intent.model.ActionIntent;
+import org.eclipse.dirigible.components.intent.generator.action.ActionIntentGenerator;
 import org.eclipse.dirigible.components.intent.LoggedValue;
 import org.eclipse.dirigible.components.intent.generator.CreateItemsSupport;
 import org.eclipse.dirigible.components.intent.generator.ExportSupport;
@@ -1191,6 +1193,15 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 own.put("help", help);
             }
             texts.put(generates.getName(), own);
+        }
+        // A call action's dialog texts (#9495), under its own name beside the create-froms'.
+        for (ActionIntent action : model.getActions()) {
+            Map<String, Object> own = ActionIntentGenerator.dialogTexts(action);
+            if (action.getName() != null && !action.getName()
+                                                   .isBlank()
+                    && !own.isEmpty()) {
+                texts.put(action.getName(), own);
+            }
         }
         return texts;
     }
