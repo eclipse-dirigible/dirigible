@@ -148,6 +148,81 @@ class ToolsIntentTest {
         assertTrue(stub.contains("public record Result("), stub);
     }
 
+    @Test
+    void anEndpointClassThatDeclaresTheToolAsTheIntentDoesIsNotReported() {
+        String description = "The orders \"still\" open,\nза тази седмица \\ this week.";
+        String scaffold = ToolEndpointStubGenerator.stub("custom.tools.OpenOrders", "open_orders", description);
+
+        assertTrue(ToolEndpointStubGenerator.difference("open_orders", "  " + description + "\n", "custom.tools.OpenOrders", scaffold)
+                                            .isEmpty(),
+                scaffold);
+        // however the developer has laid the same text out
+        assertTrue(ToolEndpointStubGenerator.difference("open_orders", "The orders still open.", "custom.tools.OpenOrders", """
+                @Controller
+                public class OpenOrders {
+                    @Get
+                    @Roles({"Sales", "Finance"})
+                    @org.eclipse.dirigible.sdk.mcp.Tool(value = "The orders "
+                            + "still open.", name = "open_orders")
+                    public Result run(@QueryParam("city") String city) { return null; }
+                }
+                """)
+                                            .isEmpty());
+    }
+
+    @Test
+    void anEndpointClassWithAnotherDescriptionThanTheIntentsIsReportedWithBothSides() {
+        String source = ToolEndpointStubGenerator.stub("custom.tools.OpenOrders", "open_orders", "The orders still open.");
+
+        String advisory =
+                ToolEndpointStubGenerator.difference("open_orders", "The orders nobody has shipped yet.", "custom.tools.OpenOrders", source)
+                                         .orElseThrow();
+
+        assertTrue(advisory.contains("tool [open_orders]"), advisory);
+        assertTrue(advisory.contains("[custom.tools.OpenOrders]"), advisory);
+        assertTrue(advisory.contains("[The orders nobody has shipped yet.]"), advisory);
+        assertTrue(advisory.contains("[The orders still open.]"), advisory);
+        assertTrue(advisory.contains("@Tool"), advisory);
+    }
+
+    @Test
+    void anEndpointClassWithoutTheToolsNameIsReported() {
+        String advisory = ToolEndpointStubGenerator.difference("open_orders", "The orders still open.", "custom.tools.OpenOrders", """
+                @Controller
+                public class OpenOrders {
+                    @Get
+                    @Tool(name = "pending_orders", value = "The orders still open.")
+                    public Result run() { return null; }
+                }
+                """)
+                                                   .orElseThrow();
+
+        assertTrue(advisory.contains("tool [open_orders]"), advisory);
+        assertTrue(advisory.contains("[custom.tools.OpenOrders]"), advisory);
+        assertTrue(advisory.contains("declares no tool of this name"), advisory);
+    }
+
+    @Test
+    void aNameOrADescriptionKeptInAConstantIsNotComparedAndNotReported() {
+        assertTrue(ToolEndpointStubGenerator.difference("open_orders", "The orders still open.", "custom.tools.OpenOrders", """
+                public class OpenOrders {
+                    private static final String NAME = "open_orders";
+                    @Get
+                    @Tool(name = NAME, value = "Something else.")
+                    public Result run() { return null; }
+                }
+                """)
+                                            .isEmpty());
+        assertTrue(ToolEndpointStubGenerator.difference("open_orders", "The orders still open.", "custom.tools.OpenOrders", """
+                public class OpenOrders {
+                    @Get
+                    @Tool(name = "open_orders", value = Texts.OPEN_ORDERS)
+                    public Result run() { return null; }
+                }
+                """)
+                                            .isEmpty());
+    }
+
     // --- what the parser refuses ------------------------------------------------------------
 
     @Test

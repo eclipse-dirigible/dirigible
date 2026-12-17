@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.intent.generator;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Optional;
 
 import org.eclipse.dirigible.components.ide.template.service.model.JavaLiterals;
 import org.eclipse.dirigible.components.intent.LoggedValue;
@@ -33,8 +34,10 @@ import org.springframework.stereotype.Component;
  *
  * <p>
  * <b>Generate-once, never overwritten</b> - {@code custom/} is the tier the intent layer does not
- * own, so the class's own annotations are what the application offers from then on. A class that
- * exists but no longer declares the tool's name is reported as an advisory rather than rewritten.
+ * own, so the class's own annotations are what the application offers from then on: an assistant is
+ * shown the name and the description on its {@code @Tool}, never the intent's. A class that exists
+ * is therefore compared with the intent and never rewritten: one that no longer declares the tool's
+ * name, or declares it with another description than the intent's, is reported as an advisory.
  */
 @Component
 @Order(367)
@@ -64,22 +67,50 @@ public class ToolEndpointStubGenerator implements IntentTargetGenerator {
                                                     .getResource(context.getProjectRoot() + "/" + fileName)
                     : null;
             if (existing != null && existing.exists()) {
-                reportIfUndeclared(context, tool, endpoint, existing);
-                continue; // preserve the developer's implementation
+                // preserve the developer's implementation, and say where it no longer is what the intent says
+                difference(tool.getName(), tool.getDescription(), endpoint,
+                        new String(existing.getContent(), StandardCharsets.UTF_8)).ifPresent(context::addAdvisory);
+                continue;
             }
             context.writeModelFile(fileName, stub(endpoint, tool.getName(), tool.getDescription()));
             LOGGER.info("Scaffolded tool endpoint stub [{}] (implement it - it will not be regenerated)", LoggedValue.of(fileName));
         }
     }
 
-    /** A class the developer owns is never rewritten; one that lost the tool's name is reported. */
-    private static void reportIfUndeclared(IntentGenerationContext context, ToolIntent tool, String endpoint, IResource existing) {
-        String source = new String(existing.getContent(), StandardCharsets.UTF_8);
-        if (!source.contains("\"" + tool.getName() + "\"")) {
-            context.addAdvisory("tool [" + tool.getName() + "] names the endpoint [" + endpoint + "], but that class declares no tool of"
-                    + " this name - the class is hand-written and never regenerated, so its own @Tool annotation is what the"
-                    + " application offers");
+    /**
+     * What an existing endpoint class declares differently from the intent: no tool of the intent's
+     * name, or that tool with another description. A name or a description the class does not write as
+     * a string literal cannot be compared and is not reported.
+     *
+     * @param tool the tool's name in the intent
+     * @param description the tool's description in the intent
+     * @param endpoint the qualified class name
+     * @param source the class's source
+     * @return the advisory, empty when the class declares the tool as the intent does
+     */
+    static Optional<String> difference(String tool, String description, String endpoint, String source) {
+        Optional<DeclaredTools.Declared> declared = DeclaredTools.read(source)
+                                                                 .stream()
+                                                                 .filter(candidate -> tool.equals(candidate.name()))
+                                                                 .findFirst();
+        if (declared.isEmpty()) {
+            // the name may be written as a constant, which is not read: only its absence from the source is
+            // told
+            return source.contains("\"" + tool + "\"") ? Optional.empty()
+                    : Optional.of("tool [" + tool + "] names the endpoint [" + endpoint + "], but that class declares no tool of"
+                            + " this name - the class is hand-written and never regenerated, so its own @Tool annotation is what the"
+                            + " application offers");
         }
+        String offered = declared.get()
+                                 .description();
+        String authored = description == null ? "" : description.strip();
+        if (offered == null || offered.strip()
+                                      .equals(authored)) {
+            return Optional.empty();
+        }
+        return Optional.of("tool [" + tool + "] is described in the intent as [" + authored + "], but its endpoint [" + endpoint
+                + "] declares it as [" + offered.strip() + "] - the class is hand-written and never regenerated, and an assistant is"
+                + " shown the description on its @Tool annotation, so change it there");
     }
 
     /**

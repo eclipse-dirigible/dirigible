@@ -11,6 +11,7 @@ package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
@@ -61,7 +62,9 @@ import io.modelcontextprotocol.modern.client.transport.McpHttpRequestCustomizer;
  * without the read permission of what a tool reads is neither shown the tool nor answered by it,
  * and the field declared {@code tools: false} is in no tool's result and in no schema, while the
  * REST API keeps answering it. A field only one role may see ({@code visibleTo}) is withheld inside
- * a tool as well: answered empty, and not looked in by a search.
+ * a tool as well: answered empty, and not looked in by a search. The endpoint class is the
+ * developer's from its first Generate: a description changed only in the intent leaves the class as
+ * it is and is told as a warning naming both descriptions.
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class IntentToolsIT extends IntegrationTest {
@@ -77,6 +80,8 @@ class IntentToolsIT extends IntegrationTest {
     private static final String CUSTOMER_READER = "customer-reader";
     private static final String REPORT_READER = "report-reader";
     private static final String FINANCE = "finance-holder";
+    private static final String GENERATE =
+            "/services/ide/intent/generate?workspace=" + WORKSPACE + "&project=" + PROJECT + "&path=app.intent";
     private static final String STRANGER = "no-role-holder";
     private static final String RATING = "Triple-Z";
     private static final String TAX_NUMBER = "BG-831-SECRET";
@@ -293,6 +298,21 @@ class IntentToolsIT extends IntegrationTest {
         assertThat(stranger.tool(unlisted("customers_by_city"))
                            .call()
                            .isError()).isTrue();
+
+        // --- the endpoint class is the developer's: a description changed only in the intent is told, the
+        // class is kept
+        writeProjectFile("app.intent",
+                INTENT_YAML.replace("The customers worth a call this week.", "The customers nobody has called this month."));
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .post(GENERATE)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("warnings",
+                                                         hasItem(allOf(containsString("tool [top_customers]"),
+                                                                 containsString("[custom.tools.TopCustomers]"),
+                                                                 containsString("[The customers nobody has called this month.]"),
+                                                                 containsString("[The customers worth a call this week.]")))));
+        assertThat(generated("custom/tools/TopCustomers.java")).isEqualTo(scaffold);
     }
 
     private List<String> names(McpSyncClient assistant, Map<String, Object> arguments) {
@@ -400,12 +420,13 @@ class IntentToolsIT extends IntegrationTest {
         writeProjectFile("app.intent", INTENT_YAML);
         AtomicReference<List<Map<String, Object>>> plan = new AtomicReference<>();
         restAssuredExecutor.execute(() -> plan.set(given().when()
-                                                          .post("/services/ide/intent/generate?workspace=" + WORKSPACE + "&project="
-                                                                  + PROJECT + "&path=app.intent")
+                                                          .post(GENERATE)
                                                           .then()
                                                           .statusCode(200)
                                                           // the tools the model carries are read by the controller templates
                                                           .body("warnings", not(hasItem(containsString("no generation stage claims it"))))
+                                                          // and the endpoint class it has just scaffolded is what the intent says
+                                                          .body("warnings", not(hasItem(containsString("tool [top_customers]"))))
                                                           .extract()
                                                           .jsonPath()
                                                           .getList("codeGenerations")));

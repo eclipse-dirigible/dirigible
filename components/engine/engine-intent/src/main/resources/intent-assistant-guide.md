@@ -4611,6 +4611,10 @@ tools:
 - An `endpoint:` class is scaffolded once under `custom/` (a controller with the tool's name and
   description on one read operation) and is the developer's from then on; one tool per class. Use it
   when the answer needs logic the model does not express (a ranking, a join across modules).
+  An assistant is shown the name and the description on the class's own `@Tool`, not the intent's:
+  Generate never rewrites the class and only warns when the two differ. So when the developer asks to
+  rename or re-describe an `endpoint:` tool whose class exists, change the intent AND tell them the
+  `@Tool` in `custom/` must be changed by hand to match.
 - Entities of another model (`uses:`) and extension entities cannot be offered here - the tool belongs
   in the intent that owns the entity.
 
