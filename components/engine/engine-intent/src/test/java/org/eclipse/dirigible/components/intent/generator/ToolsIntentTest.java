@@ -1,0 +1,245 @@
+/*
+ * Copyright (c) 2010-2026 Eclipse Dirigible contributors
+ *
+ * All rights reserved. This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v2.0 which accompanies this distribution, and is available at
+ * http://www.eclipse.org/legal/epl-v20.html
+ *
+ * SPDX-FileCopyrightText: Eclipse Dirigible contributors SPDX-License-Identifier: EPL-2.0
+ */
+package org.eclipse.dirigible.components.intent.generator;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import java.util.Map;
+
+import org.eclipse.dirigible.components.intent.model.IntentModel;
+import org.eclipse.dirigible.components.intent.parser.IntentParser;
+import org.eclipse.dirigible.components.intent.parser.IntentValidationException;
+import org.junit.jupiter.api.Test;
+
+/**
+ * The tools an application offers to assistants ({@code tools:}) - dirigible #9351.
+ *
+ * <p>
+ * A generated application used to offer an assistant either nothing or - by annotating its
+ * controllers by hand - whatever a developer remembered to. The intent now says it: a task-shaped
+ * tool over an entity, a report or a hand-written endpoint, each with a description, and the fields
+ * no tool may answer.
+ */
+class ToolsIntentTest {
+
+    private static final String MODEL = """
+            name: crm
+            entities:
+              - name: Country
+                fields:
+                  - { name: id, type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, length: 100 }
+              - name: Customer
+                fields:
+                  - { name: id, type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, length: 100, required: true }
+                  - { name: city, type: string, length: 100 }
+                  - { name: creditLimit, type: decimal }
+                  - { name: taxNumber, type: string, length: 20, tools: false }
+                relations:
+                  - { name: country, kind: manyToOne, to: Country }
+                  - { name: referrer, kind: manyToOne, to: Customer, tools: false }
+                  - { name: orders, kind: oneToMany, to: Order }
+              - name: Order
+                fields:
+                  - { name: id, type: integer, primaryKey: true, generated: true }
+                  - { name: total, type: decimal }
+                relations:
+                  - { name: customer, kind: manyToOne, to: Customer, required: true }
+            reports:
+              - name: RevenueByCity
+                source: Order
+                dimensions: [customer.city]
+                measures: ["sum(total)"]
+            actions:
+              - { name: recalculate, forEntity: Order, page: /crm/recalculate.html }
+            """;
+
+    private static IntentModel parse(String tools) {
+        return IntentParser.parse(MODEL + "tools:\n" + tools);
+    }
+
+    private static List<String> issues(String tools) {
+        return assertThrows(IntentValidationException.class, () -> parse(tools)).getIssues();
+    }
+
+    private static void assertRefused(String tools, String... fragments) {
+        List<String> issues = issues(tools);
+        for (String fragment : fragments) {
+            assertTrue(issues.stream()
+                             .anyMatch(issue -> issue.contains(fragment)),
+                    "no issue containing [" + fragment + "] in " + issues);
+        }
+    }
+
+    private static List<Map<String, Object>> entityTools(IntentModel model, String name) {
+        return ToolSupport.entityTools(IntentEntities.byName(model)
+                                                     .get(name),
+                model);
+    }
+
+    // --- what the model files carry ---------------------------------------------------------
+
+    @Test
+    void aReadAndASearchLandOnTheirEntityWithTheMembersTheyMayAnswer() {
+        IntentModel model = parse("""
+                  - { name: customer, description: Reads one customer by its id., read: Customer }
+                  - name: find_customers
+                    description: Finds customers by city, by country or by a part of their name.
+                    search: Customer
+                    by: [city, country]
+                    text: [name]
+                    fields: [name, city]
+                """);
+
+        List<Map<String, Object>> tools = entityTools(model, "Customer");
+        assertEquals(2, tools.size());
+
+        Map<String, Object> read = tools.get(0);
+        assertEquals("customer", read.get("name"));
+        assertEquals("read", read.get("kind"));
+        assertEquals("Reads one customer by its id.", read.get("description"));
+        // every field and to-one relation, in authored order, minus the two kept out of tools - and
+        // never the collection, which is no property of the entity
+        assertEquals(List.of("Id", "Name", "City", "CreditLimit", "Country"), read.get("fields"));
+        assertNull(read.get("by"));
+
+        Map<String, Object> search = tools.get(1);
+        assertEquals("search", search.get("kind"));
+        assertEquals(List.of("Name", "City"), search.get("fields"));
+        assertEquals(List.of("City", "Country"), search.get("by"));
+        assertEquals(List.of("Name"), search.get("text"));
+    }
+
+    @Test
+    void aToolIsCarriedOnlyByWhatItIsOver() {
+        IntentModel model = parse("""
+                  - { name: customer, description: Reads one customer by its id., read: Customer }
+                  - { name: revenue_by_city, description: The revenue of each city., report: RevenueByCity }
+                """);
+
+        assertTrue(entityTools(model, "Order").isEmpty());
+        assertEquals(List.of(Map.of("name", "revenue_by_city", "description", "The revenue of each city.")),
+                ToolSupport.reportTools(model.getReports()
+                                             .get(0),
+                        model));
+    }
+
+    @Test
+    void anEndpointToolIsScaffoldedOnceWithTheIntentsNameAndDescription() {
+        String stub = ToolEndpointStubGenerator.stub("custom.tools.OpenOrders", "open_orders", "The orders \"still\" open.");
+
+        assertTrue(stub.contains("package custom.tools;"), stub);
+        assertTrue(stub.contains("public class OpenOrders {"), stub);
+        assertTrue(stub.contains("@Controller"), stub);
+        assertTrue(stub.contains("@Get"), stub);
+        assertTrue(stub.contains("@Tool(name = \"open_orders\", value = \"The orders \\\"still\\\" open.\")"), stub);
+        assertTrue(stub.contains("public record Result("), stub);
+    }
+
+    // --- what the parser refuses ------------------------------------------------------------
+
+    @Test
+    void aToolOverSomethingTheIntentDoesNotDeclareIsRefused() {
+        assertRefused("  - { name: a, description: d, read: Custmer }\n", "tool [a] references unknown entity [Custmer]",
+                "did you mean [Customer]");
+        assertRefused("  - { name: a, description: d, search: Invoice }\n", "tool [a] references unknown entity [Invoice]");
+        assertRefused("  - { name: a, description: d, report: RevenueByTown }\n", "tool [a] references unknown report [RevenueByTown]");
+        assertRefused("  - { name: a, description: d, action: recalculte }\n", "tool [a] references unknown action [recalculte]");
+    }
+
+    @Test
+    void aToolOverAnActionIsRefusedBecauseAnActionChangesData() {
+        assertRefused("  - { name: a, description: d, action: recalculate }\n", "tool [a] offers action [recalculate]", "changes data");
+    }
+
+    @Test
+    void aToolNeedsANameADescriptionAndExactlyOneThingToOffer() {
+        assertRefused("  - { description: d, read: Customer }\n", "tool has no name");
+        assertRefused("  - { name: FindCustomers, description: d, read: Customer }\n", "tool [FindCustomers] is not a tool name");
+        assertRefused("  - { name: a, read: Customer }\n", "tool [a] has no description");
+        assertRefused("  - { name: a, description: d }\n", "tool [a] offers nothing");
+        assertRefused("  - { name: a, description: d, read: Customer, report: RevenueByCity }\n", "tool [a] declares read, report");
+        assertRefused("""
+                  - { name: a, description: d, read: Customer }
+                  - { name: a, description: d, search: Customer }
+                """, "duplicate tool [a]");
+    }
+
+    @Test
+    void aMemberKeptOutOfToolsIsRefusedWhereverAToolWouldAnswerIt() {
+        assertRefused("  - { name: a, description: d, read: Customer, fields: [name, taxNumber] }\n",
+                "tool [a] fields [taxNumber] is kept out of tools");
+        assertRefused("  - { name: a, description: d, search: Customer, by: [referrer] }\n", "tool [a] by [referrer] is kept out of tools");
+        assertRefused("  - { name: a, description: d, search: Customer, text: [taxNumber] }\n",
+                "tool [a] text [taxNumber] is kept out of tools");
+    }
+
+    @Test
+    void aReportThatReadsAMemberKeptOutOfToolsIsNotOffered() {
+        String model = MODEL.replace("dimensions: [customer.city]", "dimensions: [customer.taxNumber]");
+
+        List<String> issues = assertThrows(IntentValidationException.class,
+                () -> IntentParser.parse(model + "tools:\n  - { name: a, description: d, report: RevenueByCity }\n")).getIssues();
+
+        assertTrue(issues.stream()
+                         .anyMatch(issue -> issue.contains("tool [a] offers report [RevenueByCity], which reads [customer.taxNumber]")),
+                issues.toString());
+    }
+
+    @Test
+    void aSearchIsNarrowedByMembersOfItsEntityAndLooksForTextInText() {
+        assertRefused("  - { name: a, description: d, search: Customer, by: [town] }\n",
+                "tool [a] by [town] is not a field or a to-one relation of [Customer]");
+        assertRefused("  - { name: a, description: d, search: Customer, by: [orders] }\n",
+                "tool [a] by [orders] is not a field or a to-one relation of [Customer]");
+        assertRefused("  - { name: a, description: d, search: Customer, text: [creditLimit] }\n",
+                "tool [a] text [creditLimit] is not a string or text field of [Customer]");
+        assertRefused("  - { name: a, description: d, read: Customer, by: [city] }\n", "tool [a] declares by, but only a search");
+        assertRefused("  - { name: a, description: d, report: RevenueByCity, fields: [city] }\n", "tool [a] declares fields");
+    }
+
+    @Test
+    void anEndpointIsAClassOfTheProjectsOwnCustomFolder() {
+        assertRefused("  - { name: a, description: d, endpoint: gen.crm.api.Tools }\n",
+                "tool [a] endpoint [gen.crm.api.Tools] is not a class under custom.");
+        assertRefused("  - { name: a, description: d, endpoint: OpenOrders }\n",
+                "tool [a] endpoint [OpenOrders] is not a class under custom.");
+        assertRefused("""
+                  - { name: a, description: d, endpoint: custom.tools.OpenOrders }
+                  - { name: b, description: d, endpoint: custom.tools.OpenOrders }
+                """, "tool [b] names the endpoint [custom.tools.OpenOrders] of tool [a]");
+        assertEquals(1, parse("  - { name: a, description: d, endpoint: custom.tools.OpenOrders }\n").getTools()
+                                                                                                     .size());
+    }
+
+    @Test
+    void theKeyOfAnEntityIsNeverKeptOutOfTools() {
+        String model = MODEL.replace("- { name: total, type: decimal }", "- { name: total, type: decimal, tools: false }")
+                            .replaceFirst("- \\{ name: id, type: integer, primaryKey: true, generated: true \\}",
+                                    "- { name: id, type: integer, primaryKey: true, generated: true, tools: false }");
+
+        List<String> issues = assertThrows(IntentValidationException.class, () -> IntentParser.parse(model)).getIssues();
+
+        assertTrue(issues.stream()
+                         .anyMatch(issue -> issue.contains(
+                                 "entity [Country] field [id] is the primary key so it cannot be kept out of tools")),
+                issues.toString());
+    }
+
+    @Test
+    void anUnknownKeyOfAToolIsRefused() {
+        assertRefused("  - { name: a, descripton: d, read: Customer }\n", "unknown key [descripton]", "did you mean [description]");
+    }
+}

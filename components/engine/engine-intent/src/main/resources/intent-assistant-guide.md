@@ -4550,6 +4550,70 @@ entry cannot be both `additive` and `exclusive` (refused at parse); a compositio
 master's additive roles; a report keeps its convention read role beside the added one; an export has
 no convention role, so there `additive` changes nothing.
 
+### tools - what the application offers to assistants
+
+**Use when:** an AI assistant connected to the application (over its Model Context Protocol endpoint)
+should be able to look something up - "find the customer", "what is overdue", "sales by region".
+Nothing is offered by default: an application without `tools:` offers no tool, and a tool is a
+decision about one task, not a switch that opens an entity's whole API. Keep the list short and
+task-shaped; the description is what the assistant's model reads to decide when to call the tool, so
+write it for that reader - what the tool answers and when to use it, in one or two sentences.
+
+```yaml
+entities:
+  - name: Customer
+    fields:
+      - { name: id,        type: integer, primaryKey: true, generated: true }
+      - { name: name,      type: string, required: true }
+      - { name: city,      type: string }
+      - { name: taxNumber, type: string, tools: false }   # never leaves through a tool
+    relations:
+      - { name: country, kind: manyToOne, to: Country }
+
+tools:
+  - name: customer
+    description: Reads one customer by its id.
+    read: Customer
+  - name: find_customers
+    description: Finds customers by their city, their country or a part of their name.
+    search: Customer
+    by: [city, country]      # exact-match arguments, all optional
+    text: [name]             # the free-text argument "query" looks in these
+    fields: [name, city, country]   # what a row answers; default: every field not kept out
+  - name: sales_by_region
+    description: The revenue of each region, to answer questions about where sales come from.
+    report: SalesByRegion
+  - name: top_customers
+    description: The customers worth a call this week.
+    endpoint: custom.tools.TopCustomers
+```
+
+**Rules:**
+- `name` is lower snake case (`find_customers`), at most 64 characters, unique in the intent.
+  `description` is required.
+- A tool offers **exactly one** of `read` (one record of an entity by its id), `search` (a page of an
+  entity's records), `report` (the rows of a declared report) or `endpoint` (a hand-written class
+  under `custom.`).
+- `by:`, `text:` and `fields:` belong to an entity tool: `by` and `text` to a `search` only, `fields`
+  to a `read` or a `search`. Each names a field or a to-one relation of the entity (`subset` relations
+  only in `fields`); `text` names `string` / `text` fields only. A `search` answers at most 50 rows
+  unless the caller asks for more (200 at most) and takes an offset.
+- A tool only reads. **A tool that changes data is not generated**: `action: <name>` naming a declared
+  action, transition or create-from is refused at parse - report such a requirement as a boundary
+  instead of modeling it.
+- **Who may use a tool is who may read what it reads** - the entity's or the report's read permission
+  (`permissions:`). A user without it is neither shown the tool nor answered by it. There is no
+  separate permission token for tools.
+- **`tools: false`** on a field or a to-one relation keeps it out of every tool: it is in no tool's
+  result and cannot be named in `by` / `text` / `fields`, and a report that reads it cannot be offered
+  as a tool. Use it for personal data (a tax number, a birth date, a salary). The application's own
+  pages and REST API are unchanged by it. The primary key cannot be kept out.
+- An `endpoint:` class is scaffolded once under `custom/` (a controller with the tool's name and
+  description on one read operation) and is the developer's from then on; one tool per class. Use it
+  when the answer needs logic the model does not express (a ranking, a join across modules).
+- Entities of another model (`uses:`) and extension entities cannot be offered here - the tool belongs
+  in the intent that owns the entity.
+
 ### seeds - initial data
 
 **Use when:** the app needs reference/lookup data present from the start (countries, statuses, ...).
@@ -6789,6 +6853,7 @@ or a seeded name.
 - "when X is approved/identified/closed, create the Y document from it automatically (no click)" -> **generates** with `event:`
 - "a list / dashboard / count of X by Y" -> **reports**
 - "who can do what" -> **permissions**
+- "an assistant / AI agent / chatbot should be able to look up X" (MCP) -> **tools** (a `read`, a `search`, a `report`); "the assistant must never see the tax number / salary" -> `tools: false` on the field; "the assistant should create / approve / change X" -> not modeled, report it as a boundary
 - "preload these values" -> **seeds**
 - "email someone when X is created/updated/deleted" -> **notifications**
 - "all our e-mails have the same header / footer / look" -> **`mailLayouts:`** with a `mailLayout:` default (a block may name another with `layout:`)

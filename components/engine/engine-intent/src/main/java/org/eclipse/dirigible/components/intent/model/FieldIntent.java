@@ -146,6 +146,13 @@ public class FieldIntent {
     private boolean sensitive;
 
     /**
+     * Whether a tool may answer this field (dirigible #9351). {@code tools: false} keeps it out of
+     * every tool the application offers to assistants - its result, its arguments and what a report
+     * tool reads - while the pages and the REST API keep answering it. Absent means offered.
+     */
+    private Boolean tools;
+
+    /**
      * Role allow-list scoping this field on EVERY generated surface: the value is stripped from the
      * REST responses and ignored on writes unless the caller holds one of the listed roles, and the
      * generated UI leaves out the column / input for everyone else. An allow-list on purpose - a role
@@ -775,6 +782,23 @@ public class FieldIntent {
 
     public boolean isSensitive() {
         return sensitive;
+    }
+
+    public Boolean getTools() {
+        return tools;
+    }
+
+    public void setTools(Boolean tools) {
+        this.tools = tools;
+    }
+
+    /**
+     * Whether this field is kept out of tools ({@code tools: false}).
+     *
+     * @return true when no tool may answer it
+     */
+    public boolean isKeptOutOfTools() {
+        return Boolean.FALSE.equals(tools);
     }
 
     public void setSensitive(boolean sensitive) {
