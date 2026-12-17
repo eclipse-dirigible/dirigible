@@ -46,7 +46,9 @@ import org.springframework.stereotype.Component;
  * changed since the last Generate, are reported.</li>
  * <li>Any other model (#9358): a check message the model now writes only in plural forms is
  * replaced by the platform's plural forms where the catalog still carries the platform's old text
- * ({@link ModelCatalogMigration}); one the project translated itself is reported.</li>
+ * ({@link ModelCatalogMigration}); one the project translated itself is reported. A translation
+ * under the positional key a check had before it was keyed by what it is about follows the check to
+ * its new key ({@link CheckKeyMigration}, #9492); one that cannot is reported.</li>
  * </ul>
  */
 @Component
@@ -192,6 +194,9 @@ class CatalogReconciler {
         }
         List<String> warnings = new ArrayList<>();
         List<GeneratedFile> migrated = new ArrayList<>();
+        File previous = projectObject.getFile(ModelTranslations.catalogPath(path));
+        Map<String, Object> previousChecks =
+                previous != null && previous.exists() ? section(ModelJson.parseObject(content(previous)), prefix, CHECKS_SECTION) : null;
         for (Folder locale : otherLocales(projectObject)) {
             File catalog = locale.getFile(catalogName);
             if (catalog == null || !catalog.exists()) {
@@ -202,8 +207,16 @@ class CatalogReconciler {
             if (checks == null) {
                 continue;
             }
+            // First the keys a check had by its position (#9492), so the plural migration sees each
+            // translation under the key the model writes now.
+            CheckKeyMigration.Result moved = CheckKeyMigration.migrate(checks, previousChecks, written);
+            for (String key : moved.kept()) {
+                warnings.add("The " + locale.getName() + " catalog of the model keeps [checks." + key
+                        + "], which no check of the model uses any more: the check's message is now under a key naming what the check is"
+                        + " about. Translate that key, then remove this one.");
+            }
             ModelCatalogMigration.Result result = ModelCatalogMigration.migrate(checks, written, locale.getName(), platform);
-            if (result.changed()) {
+            if (moved.changed() || result.changed()) {
                 migrated.add(
                         new GeneratedFile(null, CATALOGS_FOLDER + "/" + locale.getName() + "/" + catalogName, JavaScriptJson.pretty(root)));
             }
