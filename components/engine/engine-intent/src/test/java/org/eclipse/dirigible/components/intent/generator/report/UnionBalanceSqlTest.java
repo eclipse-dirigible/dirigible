@@ -72,7 +72,7 @@ class UnionBalanceSqlTest {
                 union:
                   - { source: JournalEntryItem, date: journalEntry.entryDate, debit: debit, credit: credit,
                       columns: { account: account } }
-                  - { source: OpeningBalance, date: "startOfYear(year)", debit: debit, credit: credit,
+                  - { source: OpeningBalance, date: "startOfYear(year)", opening: true, debit: debit, credit: credit,
                       columns: { account: account } }
                 dimensions: [account.code]
             """;
@@ -83,7 +83,7 @@ class UnionBalanceSqlTest {
                 union:
                   - { source: JournalEntryItem, date: journalEntry.entryDate, debit: debit, credit: credit,
                       columns: { account: account } }
-                  - { source: OpeningBalance, date: "startOfYear(year)", debit: debit, credit: credit,
+                  - { source: OpeningBalance, date: "startOfYear(year)", opening: true, debit: debit, credit: credit,
                       columns: { account: account } }
                 account: account.code
                 lines:
@@ -107,22 +107,81 @@ class UnionBalanceSqlTest {
             "INSERT INTO \"LEDGER_OPENING_BALANCE\" VALUES (1, 2026, 1000, NULL, 1), (2, 2026, NULL, 400, 2), (3, 2027, 9999, NULL, 1)"};
 
     @Test
-    void theOpeningColumnsCarryTheRegisterRowsDatedTheFirstOfItsYear() throws SQLException {
-        // The window starts on the day the 2026 register opens the books.
+    void aWindowStartingOnTheFirstOfJanuaryReadsTheRegisterInTheOpeningColumns() throws SQLException {
         Map<String, Map<String, BigDecimal>> rows = run(TRIAL_BALANCE, "2026-01-01", "2026-12-31", "Account Code");
 
-        // 4110: 30 posted in 2025 does not open 2026 here (the register is the opening), but the register's
-        // 2026 row is dated 2026-01-01, which is not < :fromDate - so a window from 2026-01-01 reads it as
-        // period.
-        assertEquals(new BigDecimal("30.00"), rows.get("4110")
-                                                  .get("Opening Debit"),
-                "the 2025 line should be the opening of a 2026 window");
-        assertEquals(new BigDecimal("1500.00"), rows.get("4110")
-                                                    .get("Debit"),
-                "the register row dated 1 January and the March line are the period");
+        assertEquals(new BigDecimal("1030.00"), rows.get("4110")
+                                                    .get("Opening Debit"),
+                "the 2025 line and the register's 2026 row should be the opening debit");
+        assertEquals(new BigDecimal("500.00"), rows.get("4110")
+                                                   .get("Debit"),
+                "only the March line is the period - the register row is not turnover");
         assertEquals(new BigDecimal("1530.00"), rows.get("4110")
                                                     .get("Closing Debit"),
                 "closing is opening plus period, the 2027 row being after the window");
+        assertEquals(new BigDecimal("400.00"), rows.get("5010")
+                                                   .get("Opening Credit"));
+        assertEquals(new BigDecimal("200.00"), rows.get("5010")
+                                                   .get("Credit"));
+        assertOpeningPlusPeriodIsClosing(rows);
+    }
+
+    @Test
+    void theYearBeforeTheRegisterDoesNotSeeItsRows() throws SQLException {
+        Map<String, Map<String, BigDecimal>> rows = run(TRIAL_BALANCE, "2025-01-01", "2025-12-31", "Account Code");
+
+        assertEquals(0, BigDecimal.ZERO.compareTo(rows.get("4110")
+                                                      .get("Opening Debit")));
+        assertEquals(new BigDecimal("30.00"), rows.get("4110")
+                                                  .get("Debit"));
+        assertEquals(new BigDecimal("30.00"), rows.get("4110")
+                                                  .get("Closing Debit"),
+                "the 2026 register row must not leak into the previous year's window");
+        assertOpeningPlusPeriodIsClosing(rows);
+    }
+
+    @Test
+    void aWindowSpanningTheRegisterDateCountsItOnceAsPeriod() throws SQLException {
+        Map<String, Map<String, BigDecimal>> rows = run(TRIAL_BALANCE, "2025-01-01", "2026-12-31", "Account Code");
+
+        assertEquals(new BigDecimal("1530.00"), rows.get("4110")
+                                                    .get("Debit"));
+        assertEquals(new BigDecimal("1530.00"), rows.get("4110")
+                                                    .get("Closing Debit"));
+        assertOpeningPlusPeriodIsClosing(rows);
+    }
+
+    @Test
+    void aStatementFromTheFirstOfJanuaryReadsTheRegisterAsOpening() throws SQLException {
+        Map<String, Map<String, BigDecimal>> rows = run(BALANCE_SHEET, "2026-01-01", "2026-12-31", "Code");
+
+        assertEquals(new BigDecimal("1530.00"), rows.get("A")
+                                                    .get("Amount"));
+        assertEquals(new BigDecimal("1030.00"), rows.get("B")
+                                                    .get("Amount"));
+    }
+
+    @Test
+    void anOpeningRegisterNeedsAStartOfYearDate() {
+        String report = TRIAL_BALANCE.replace("date: \"startOfYear(year)\", opening: true", "date: journalEntry.entryDate, opening: true");
+        IntentValidationException refused =
+                assertThrows(IntentValidationException.class, () -> IntentParser.parse(MODEL.replace("#REPORT#", report)));
+        assertTrue(refused.getMessage()
+                          .contains("its date must be startOfYear"),
+                refused.getMessage());
+    }
+
+    private static void assertOpeningPlusPeriodIsClosing(Map<String, Map<String, BigDecimal>> rows) {
+        for (Map<String, BigDecimal> row : rows.values()) {
+            assertEquals(0, row.get("Opening Debit")
+                               .add(row.get("Debit"))
+                               .compareTo(row.get("Closing Debit")),
+                    "opening + period should equal closing");
+            assertEquals(0, row.get("Opening Credit")
+                               .add(row.get("Credit"))
+                               .compareTo(row.get("Closing Credit")),
+                    "opening + period should equal closing");
+        }
     }
 
     @Test
