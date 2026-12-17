@@ -561,8 +561,8 @@ class ModelGenerationIT extends IntegrationTest {
                              .path("t");
         Map<String, String> plurals = Map.of("PURCHASE_ORDER_plural", "Purchase Orders", "PAYMENT_TERM_plural", "Payment Terms");
         plurals.forEach((key, plural) -> {
-            if (!plural.equals(texts.path(key)
-                                    .asText())) {
+            JsonNode text = texts.get(key);
+            if (text == null || !text.isString() || !plural.equals(text.asString())) {
                 problems.add("[" + UNLABELLED + "] the catalog names " + key + " [" + texts.path(key) + "], not [" + plural + "]");
             }
         });
