@@ -29,6 +29,12 @@ public class RelationIntent {
     private boolean composition;
     private String description;
     /**
+     * Whether a tool may answer this relation (dirigible #9351). {@code tools: false} keeps it out of
+     * every tool the application offers to assistants - its result, its arguments and what a report
+     * tool reads - while the pages and the REST API keep answering it. Absent means offered.
+     */
+    private Boolean tools;
+    /**
      * Optional cross-model reference: the {@code uses[].model} alias of the intent model that owns the
      * {@link #to} target entity. Absent (the default) means the target is an entity in this same model.
      * Present means the relation is a cross-model association - the generator emits a
@@ -329,6 +335,23 @@ public class RelationIntent {
 
     public void setKind(String kind) {
         this.kind = kind;
+    }
+
+    public Boolean getTools() {
+        return tools;
+    }
+
+    public void setTools(Boolean tools) {
+        this.tools = tools;
+    }
+
+    /**
+     * Whether this relation is kept out of tools ({@code tools: false}).
+     *
+     * @return true when no tool may answer it
+     */
+    public boolean isKeptOutOfTools() {
+        return Boolean.FALSE.equals(tools);
     }
 
     public String getTo() {

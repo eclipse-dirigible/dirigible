@@ -107,6 +107,7 @@ final class ModelParameterProcessor {
             resolveRelatedRegisters(entities, parameters);
             resolveBanners(entities, parameters);
             resolveShare(entities, parameters);
+            resolveTools(entities);
             resolveCollectionColumns(entities, parameters);
             resolveRollupGuards(entities, parameters);
             resolveAgreeGuards(entities, parameters);
@@ -1375,6 +1376,10 @@ final class ModelParameterProcessor {
         // class). Escaped once here, the same way widgetPatternJs is, so every template can write
         // '${property.widgetLabelJs}' instead of '${property.widgetLabel}' without re-deriving it.
         property.put("widgetLabelJs", JsLiterals.escape(str(property, "widgetLabel")));
+        // The label describes the property in the generated entity's @Documentation when the model
+        // gives it no description, and so in the schema of every operation that takes or answers it
+        // (#9349) - a Java string literal there, escaped for the same reason as the description below.
+        property.put("widgetLabelJavaLiteral", JavaLiterals.escape(str(property, "widgetLabel")));
         // The text an empty value reads as (#8605) prints inside single-quoted JS literals and T()
         // arguments, so it is escaped for the same reason as the label (an apostrophe in "Doesn't
         // expire" must not close the literal). Only when authored: a model without it is unchanged.
@@ -2609,6 +2614,57 @@ final class ModelParameterProcessor {
             }
             resolveCheckPathLoads(share, parameters);
         }
+    }
+
+    /**
+     * Prepares the tools an entity offers to assistants (the intent's {@code tools:}, #9351) for the
+     * generated controller: each tool's Java names, its description as a string literal, the roles that
+     * may see it, and the properties it answers, is narrowed by and looks for text in - each with the
+     * Java type the entity declares for it.
+     *
+     * @param entities every entity in the model
+     */
+    private static void resolveTools(List<Map<String, Object>> entities) {
+        for (Map<String, Object> entity : entities) {
+            List<Map<String, Object>> tools = asMaps(entity.get("tools"));
+            if (tools.isEmpty()) {
+                continue;
+            }
+            String roles = ToolLiterals.roles(str(entity, "roleRead"), str(entity, "roleWrite"));
+            for (Map<String, Object> tool : tools) {
+                ToolLiterals.name(tool);
+                if (roles != null) {
+                    tool.put("rolesJava", roles);
+                }
+                tool.put("fieldProperties", toolProperties(entity, tool.get("fields")));
+                tool.put("byProperties", toolProperties(entity, tool.get("by")));
+                tool.put("textProperties", toolProperties(entity, tool.get("text")));
+            }
+        }
+    }
+
+    /** The named properties of an entity as a tool reads them, in the order named. */
+    private static List<Object> toolProperties(Map<String, Object> entity, Object names) {
+        List<Object> properties = new ArrayList<>();
+        if (!(names instanceof List<?> list)) {
+            return properties;
+        }
+        for (Object name : list) {
+            Map<String, Object> property = findProperty(entity, String.valueOf(name));
+            if (property == null) {
+                throw new IllegalStateException("A tool of entity [" + str(entity, "name") + "] names the property [" + name
+                        + "], which the entity does not have - regenerate the model");
+            }
+            Map<String, Object> entry = new LinkedHashMap<>();
+            String javaClass = str(property, "dataTypeJavaClass");
+            entry.put("name", property.get("name"));
+            entry.put("javaClass", javaClass);
+            entry.put("argumentJavaClass", ToolLiterals.argumentClass(javaClass));
+            entry.put("documentationJava", strOr(property, "descriptionJavaLiteral",
+                    strOr(property, "widgetLabelJavaLiteral", JavaLiterals.escape(String.valueOf(property.get("name"))))));
+            properties.add(entry);
+        }
+        return properties;
     }
 
     /** A condition's term list, or the empty list - which every row and record satisfies. */

@@ -364,8 +364,9 @@ public class JavaSynchronizer extends BaseSynchronizer<JavaFile, Long> {
                 String warning = result.wiringWarnings()
                                        .get(fqn);
                 if (warning != null) {
-                    // Compiled and wired, but breaks a container rule (today: a bean that is also a
-                    // JavaDelegate). The artefact stays CREATED - it works - yet the entry lands in the
+                    // Compiled and wired, but breaks a container rule (a bean that is also a JavaDelegate)
+                    // or a consumer reported it (a tool whose answer has no schema). The artefact stays CREATED - it
+                    // works - yet the entry lands in the
                     // Problems view at publish, in front of the developer who wrote the annotation,
                     // rather than only in a WARN whoever runs the process later may or may not read.
                     recordCompilationProblems(file.getLocation(), List.of(), warning);

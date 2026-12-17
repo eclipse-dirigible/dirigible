@@ -34,6 +34,7 @@ import org.eclipse.dirigible.components.intent.generator.edm.EdmIntentGenerator;
 import org.eclipse.dirigible.components.intent.generator.DashboardPlacement;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
 import org.eclipse.dirigible.components.intent.generator.PermissionSupport;
+import org.eclipse.dirigible.components.intent.generator.ToolSupport;
 import org.eclipse.dirigible.components.intent.generator.NotifySupport;
 import org.eclipse.dirigible.components.intent.generator.print.ReportPrintTemplate;
 import org.eclipse.dirigible.components.intent.generator.IntentTargetGenerator;
@@ -672,6 +673,13 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             document.put("orderings", orderings);
         }
         document.put("security", security(context, report.getName(), PermissionSupport.gates(context.getModel(), context.getSettings())));
+        // The tools the application offers to assistants over this report (#9351): the REST template
+        // renders each into the report's controller, behind the report's own read gate. Emitted only
+        // when declared, so a report nothing offers generates byte-identically.
+        List<Map<String, Object>> tools = ToolSupport.reportTools(report, context.getModel());
+        if (!tools.isEmpty()) {
+            document.put(ToolSupport.MODEL_KEY, tools);
+        }
         return new Emission(document, views);
     }
 

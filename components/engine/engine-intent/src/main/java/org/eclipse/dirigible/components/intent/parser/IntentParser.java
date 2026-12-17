@@ -736,6 +736,7 @@ public final class IntentParser {
         validateResolves(model, entityNames, issues);
         validatePostSets(model, issues);
         validateIdempotencyGuardOwnership(model, issues);
+        ToolValidator.validate(model, issues);
         validatePermissions(model, issues);
         if (!issues.isEmpty()) {
             throw new IntentValidationException(issues);

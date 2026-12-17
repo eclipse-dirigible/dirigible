@@ -49,8 +49,12 @@ public class ${name}Entity {
 #if($property.targetRepositoryClass)
     @org.eclipse.dirigible.sdk.db.Reference(repository = "${property.targetRepositoryClass}"#if($property.widgetDropDownValue), label = "${property.widgetDropDownValue}"#end)
 #end
+## The description of the property in the schema of every operation that takes or answers this entity
+## (dirigible #9349): the model's description, else its label.
 #if($property.description)
     @Documentation("${property.descriptionJavaLiteral}")
+#elseif($property.widgetLabelJavaLiteral)
+    @Documentation("${property.widgetLabelJavaLiteral}")
 #else
     @Documentation("${property.name}")
 #end
