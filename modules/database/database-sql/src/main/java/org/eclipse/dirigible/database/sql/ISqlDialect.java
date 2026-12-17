@@ -233,6 +233,21 @@ public interface ISqlDialect<SELECT extends SelectBuilder, INSERT extends Insert
     String alterColumnType(String table, String column, String type);
 
     /**
+     * The statement that creates a plain (non-unique) index. The table create and alter paths issue it
+     * for an index the model declares and the table lacks.
+     *
+     * @param name the (unquoted) index name
+     * @param type the index type as this database spells it between {@code CREATE} and {@code INDEX},
+     *        or {@code null} for its default
+     * @param table the (unquoted) table name
+     * @param columns the (unquoted) column names, in the index's order
+     * @param order the order as this database spells it after the column list, or {@code null}
+     * @return the statement, or {@code null} when this database has no plain indexes - the caller then
+     *         leaves the table without it
+     */
+    String createIndex(String name, String type, String table, List<String> columns, String order);
+
+    /**
      * Check existence of a user (or role - the two are the same object on most databases).
      *
      * @param connection the current connection

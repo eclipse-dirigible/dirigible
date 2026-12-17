@@ -258,4 +258,19 @@ public class SnowflakeSqlDialect extends
     protected Set<DataType> getTransferOnlyDataTypes() {
         return Set.of(DataType.TIMESTAMP_WITH_TIME_ZONE);
     }
+
+    /**
+     * A standard Snowflake table has no indexes.
+     *
+     * @param name the index name
+     * @param type the index type
+     * @param table the table
+     * @param columns the columns
+     * @param order the order
+     * @return {@code null}
+     */
+    @Override
+    public String createIndex(String name, String type, String table, List<String> columns, String order) {
+        return null;
+    }
 }
