@@ -147,6 +147,9 @@ class ModelGenerationIT extends IntegrationTest {
     /** The fixture whose Item entity has the LIST layout and a relation column to Category. */
     private static final String CATALOG = "catalog.model";
 
+    /** The fixture whose entities - one in the sidebar, one in Settings - declare no menu label. */
+    private static final String UNLABELLED = "unlabelled.model";
+
     /** The fixture regenerated over the catalogs an earlier generation and a translator left. */
     private static final String REGENERATED = "simple.model";
 
@@ -213,6 +216,9 @@ class ModelGenerationIT extends IntegrationTest {
             // The LIST layout (an entity browsed read-only, no manage page), with a relation column -
             // the one layout no other fixture declares (#7721).
             new Case(CATALOG, TEMPLATE_APPLICATION, false), //
+            // A hand-written model's entities without a menu label (#9494): the label is then derived,
+            // so no `${menuLabelJson}` survives into a perspective descriptor.
+            new Case(UNLABELLED, TEMPLATE_APPLICATION, false), //
             // The in-application report pages (#7390): a REPORT_TABLE and a REPORT_BAR entity, the
             // layouts no other fixture declares.
             new Case("reports.model", TEMPLATE_APPLICATION, false), //
@@ -253,6 +259,7 @@ class ModelGenerationIT extends IntegrationTest {
         }
         problems.addAll(listSortProblems());
         problems.addAll(listHeaderProblems());
+        problems.addAll(unlabelledEntityProblems());
         problems.addAll(regeneratedCatalogProblems());
         assertTrue(problems.isEmpty(),
                 () -> "The generation pipeline has " + problems.size() + " problem(s):\n\n" + String.join("\n\n", problems));
@@ -529,6 +536,65 @@ class ModelGenerationIT extends IntegrationTest {
             }
         }
         return problems;
+    }
+
+    /**
+     * Collects where an entity without a menu label is named otherwise than by the plural its catalog
+     * writes (#9494): the English literals of the sidebar, the Settings page and the perspective
+     * descriptor all read the catalog's {@code _plural}, so English and a translated language name the
+     * entity alike.
+     *
+     * @return the problems found, empty when every place names the entity alike
+     * @throws IOException when the fixture or a template is missing, or rendering fails
+     */
+    private List<String> unlabelledEntityProblems() throws IOException {
+        Map<String, String> rendered = render(workspaceName(UNLABELLED, TEMPLATE_APPLICATION), UNLABELLED, TEMPLATE_APPLICATION);
+        List<String> problems = new ArrayList<>();
+        String catalog = renderedFile(rendered, "(.*/)?i18n/en-US/" + Pattern.quote(UNLABELLED + ".json"));
+        if (catalog == null) {
+            return List.of("[" + UNLABELLED + "] rendered no en-US catalog: " + rendered.keySet());
+        }
+        JsonNode texts = JSON.readTree(catalog)
+                             .values()
+                             .iterator()
+                             .next()
+                             .path("t");
+        Map<String, String> plurals = Map.of("PURCHASE_ORDER_plural", "Purchase Orders", "PAYMENT_TERM_plural", "Payment Terms");
+        plurals.forEach((key, plural) -> {
+            if (!plural.equals(texts.path(key)
+                                    .asText())) {
+                problems.add("[" + UNLABELLED + "] the catalog names " + key + " [" + texts.path(key) + "], not [" + plural + "]");
+            }
+        });
+        // The shell, its Settings page and the entity's perspective descriptor, by path below the gen
+        // folder.
+        Map<String, String> literals = Map.of("gen/[^/]+/index\\.html", "navLabel('Purchase Orders')", "gen/[^/]+/views/_settings\\.html",
+                "PAYMENT_TERM_plural', 'Payment Terms')", "gen/[^/]+/perspectives/PurchaseOrder/perspective\\.json",
+                "\"label\": \"Purchase Orders\"");
+        literals.forEach((path, literal) -> {
+            String content = renderedFile(rendered, path);
+            if (content == null || !content.contains(literal)) {
+                problems.add("[" + UNLABELLED + "] " + path + " does not name the entity by its catalog plural [" + literal + "]");
+            }
+        });
+        return problems;
+    }
+
+    /**
+     * The content of the first rendered file whose path matches a pattern.
+     *
+     * @param rendered the rendered files by path
+     * @param path the path pattern
+     * @return the content, or {@code null} when no file matches
+     */
+    private static String renderedFile(Map<String, String> rendered, String path) {
+        return rendered.entrySet()
+                       .stream()
+                       .filter(file -> file.getKey()
+                                           .matches(path))
+                       .map(Map.Entry::getValue)
+                       .findFirst()
+                       .orElse(null);
     }
 
     /**

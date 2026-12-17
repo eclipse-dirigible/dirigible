@@ -130,14 +130,16 @@ final class ModelParameterProcessor {
     private static void processEntity(Map<String, Object> entity, List<Map<String, Object>> entities, Map<String, Object> parameters) {
         resolveDataSource(entity, parameters);
         entity.put("javaPerspectiveName", NamingHelper.sanitizeJavaIdentifier(str(entity, "perspectiveName")));
+        // A hand-authored model may leave the menu label out (an intent model always sets it): it is then
+        // the plural the catalog writes as the entity's `_plural`, so a page's English literal and its
+        // translation name the entity alike (#9494).
+        String menuLabel = ModelTranslations.entityPluralLabel(entity);
+        entity.put("menuLabel", menuLabel);
         // The perspective descriptors are JSON documents, so the label is written into a JSON string;
         // a page names the entity by it inside a single-quoted JavaScript string (a report's no-rows
         // sentence, dirigible #8784).
-        String menuLabel = str(entity, "menuLabel");
-        if (menuLabel != null) {
-            entity.put("menuLabelJson", JsonLiterals.escape(menuLabel));
-            entity.put("menuLabelJs", JsLiterals.escape(menuLabel));
-        }
+        entity.put("menuLabelJson", JsonLiterals.escape(menuLabel));
+        entity.put("menuLabelJs", JsLiterals.escape(menuLabel));
         String tablePrefix = resolveTablePrefix(parameters);
         if (entity.get("dataCount") != null) {
             entity.put("dataCount", str(entity, "dataCount").replace("${tablePrefix}", tablePrefix));
