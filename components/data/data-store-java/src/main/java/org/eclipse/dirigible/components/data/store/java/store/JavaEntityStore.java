@@ -39,6 +39,8 @@ import org.eclipse.dirigible.components.data.store.java.outbox.EventOutbox;
 import org.eclipse.dirigible.components.data.store.java.repository.Criteria;
 import org.eclipse.dirigible.components.data.store.java.repository.DerivedWrite;
 import org.eclipse.dirigible.components.data.store.java.repository.DomainEvent;
+import org.eclipse.dirigible.components.data.store.java.repository.GroupedQuery;
+import org.eclipse.dirigible.components.data.store.java.repository.Groups;
 import org.eclipse.dirigible.components.data.store.java.repository.Totals;
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.RecordsUnitOfWork;
 import org.eclipse.dirigible.components.engine.numbering.WriteTransaction;
@@ -81,6 +83,12 @@ import jakarta.persistence.PessimisticLockException;
 public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(JavaEntityStore.class);
+
+    /** The bound minimum size of a group; a name no generated or criteria parameter takes. */
+    private static final String GROUP_MINIMUM_PARAMETER = "groupMinimumSize";
+
+    /** The decimal places an average is answered to. */
+    private static final int GROUP_AVERAGE_SCALE = 6;
 
     private final JavaEntityManager entityManager;
 
@@ -1410,6 +1418,153 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
             }
             return new Totals(((Number) columns[0]).longValue(), sums);
         });
+    }
+
+    /**
+     * The rows of an entity counted, summed and averaged by group, in a language (dirigible #9352): a
+     * key or a condition on a translatable property of a multilingual entity reads its translation, as
+     * in {@link #totals(Class, Criteria, List, String)}. A group of fewer rows than the query's minimum
+     * is not answered; that one was left out is told, never which or how many.
+     *
+     * @param <T> the entity type
+     * @param type the entity class
+     * @param query what to group by, what to compute and which rows to count
+     * @param language the language code to read in, or {@code null} for the base values
+     * @return the groups, in the query's order
+     */
+    public <T> Groups groups(Class<T> type, GroupedQuery query, String language) {
+        RegisteredEntity meta = resolve(type);
+        return read(session -> {
+            boolean translated = translates(meta, language);
+            TranslatedRead read = translated ? new TranslatedRead(meta, language, null) : null;
+            UnaryOperator<String> expression = translated ? read::expression : property -> TranslatedRead.ALIAS + "." + property;
+            List<String> keys = new ArrayList<>();
+            for (GroupedQuery.Key key : query.keys()) {
+                String reference = expression.apply(key.property());
+                keys.add(key.period() == null ? reference
+                        : key.period()
+                             .expression(reference));
+            }
+            List<String> measures = new ArrayList<>();
+            for (GroupedQuery.Measure measure : query.measures()) {
+                measures.add(measure.function()
+                                    .hql()
+                        + "(" + expression.apply(measure.property()) + ")");
+            }
+            StringBuilder source = new StringBuilder(translated ? read.from() : "from " + meta.entityName() + " " + TranslatedRead.ALIAS);
+            String where = translated ? read.where(query.where()) : query.where();
+            if (where != null && !where.isBlank()) {
+                source.append(" where ")
+                      .append(where);
+            }
+            if (!keys.isEmpty()) {
+                source.append(" group by ")
+                      .append(String.join(", ", keys));
+            }
+            StringBuilder select = new StringBuilder("select ");
+            keys.forEach(key -> select.append(key)
+                                      .append(", "));
+            select.append("count(*)");
+            measures.forEach(measure -> select.append(", ")
+                                              .append(measure));
+            if (keys.isEmpty()) {
+                // every row is one group: its size is held to the minimum here, a query without a
+                // group by having no having
+                Query<?> total = session.createQuery(select.append(' ')
+                                                           .append(source)
+                                                           .toString());
+                query.parameters()
+                     .forEach(total::setParameter);
+                if (translated) {
+                    total.setParameter(TranslatedRead.LANGUAGE_PARAMETER, language);
+                }
+                Object result = total.getSingleResult();
+                Groups.Group all = group(query, result instanceof Object[] row ? row : new Object[] {result});
+                boolean answered = all.count() >= query.minimumGroupSize();
+                return new Groups(answered ? List.of(all) : List.of(), !answered && all.count() > 0, false);
+            }
+            Map<String, Object> parameters = translated ? read.parameters(query.parameters()) : query.parameters();
+            parameters.put(GROUP_MINIMUM_PARAMETER, query.minimumGroupSize());
+            select.append(' ')
+                  .append(source)
+                  .append(" having count(*) >= :")
+                  .append(GROUP_MINIMUM_PARAMETER)
+                  .append(groupOrder(query, keys, measures));
+            Query<?> groups = session.createQuery(select.toString());
+            parameters.forEach(groups::setParameter);
+            if (query.limit() > 0) {
+                groups.setMaxResults(query.limit() + 1);
+            }
+            List<Groups.Group> answered = new ArrayList<>();
+            for (Object result : groups.getResultList()) {
+                answered.add(group(query, (Object[]) result));
+            }
+            boolean more = query.limit() > 0 && answered.size() > query.limit();
+            if (more) {
+                answered = answered.subList(0, query.limit());
+            }
+
+            boolean smallGroupsLeftOut = false;
+            if (query.minimumGroupSize() > 1) {
+                Query<?> small = session.createQuery("select count(*) " + source + " having count(*) < :" + GROUP_MINIMUM_PARAMETER);
+                parameters.forEach(small::setParameter);
+                small.setMaxResults(1);
+                smallGroupsLeftOut = !small.getResultList()
+                                           .isEmpty();
+            }
+            return new Groups(List.copyOf(answered), smallGroupsLeftOut, more);
+        });
+    }
+
+    /**
+     * The order of the groups: by their keys where one is a period, so that time reads forward;
+     * otherwise the largest first, by the measure the query names or by the number of rows, the keys
+     * after it so that the same call answers the same order.
+     */
+    private static String groupOrder(GroupedQuery query, List<String> keys, List<String> measures) {
+        List<String> terms = new ArrayList<>();
+        boolean byPeriod = query.keys()
+                                .stream()
+                                .anyMatch(key -> key.period() != null);
+        if (!byPeriod) {
+            terms.add((query.orderMeasure() < 0 ? "count(*)" : measures.get(query.orderMeasure())) + " desc nulls last");
+        }
+        keys.forEach(key -> terms.add(key + " asc nulls last"));
+        return " order by " + String.join(", ", terms);
+    }
+
+    /** One answered row as a group: its keys, a period by its name, then its size and its measures. */
+    private static Groups.Group group(GroupedQuery query, Object[] row) {
+        List<GroupedQuery.Key> keys = query.keys();
+        List<Object> values = new ArrayList<>();
+        for (int i = 0; i < keys.size(); i++) {
+            GroupedQuery.Period period = keys.get(i)
+                                             .period();
+            values.add(period == null || row[i] == null ? row[i] : period.label(((Number) row[i]).longValue()));
+        }
+        long count = ((Number) row[keys.size()]).longValue();
+        List<BigDecimal> measures = new ArrayList<>();
+        for (int i = 0; i < query.measures()
+                                 .size(); i++) {
+            measures.add(measureOf(row[keys.size() + 1 + i]));
+        }
+        return new Groups.Group(Collections.unmodifiableList(values), count, Collections.unmodifiableList(measures));
+    }
+
+    /**
+     * A measure as the exact decimal the database answered; an average, which the database answers as a
+     * floating-point number, to six decimal places.
+     */
+    private static BigDecimal measureOf(Object value) {
+        return switch (value) {
+            case null -> null;
+            case BigDecimal decimal -> decimal;
+            case Double average -> BigDecimal.valueOf(average)
+                                             .setScale(GROUP_AVERAGE_SCALE, java.math.RoundingMode.HALF_UP)
+                                             .stripTrailingZeros();
+            case Number number -> new BigDecimal(number.toString());
+            default -> throw new IllegalStateException("A measure of [" + value.getClass() + "] is not numeric");
+        };
     }
 
     private static BigDecimal toDecimal(Object sum) {

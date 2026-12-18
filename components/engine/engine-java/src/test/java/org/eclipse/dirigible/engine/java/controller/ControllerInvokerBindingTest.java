@@ -80,6 +80,41 @@ class ControllerInvokerBindingTest {
         assertEquals("got-42", resp.body());
     }
 
+    /**
+     * #9352: a date query parameter is read as an ISO date, absent when not sent, and a value that is
+     * not a date is refused about the parameter like any other value that does not bind.
+     */
+    @Test
+    void a_date_query_param_is_an_iso_date() throws Exception {
+        ControllerEntry entry = consumer.build(loaded(Demo.class));
+        Route since = entry.routes()
+                           .stream()
+                           .filter(r -> r.method()
+                                         .getName()
+                                         .equals("since"))
+                           .findFirst()
+                           .orElseThrow();
+
+        HttpServletRequest sent = mockRequest(null);
+        when(sent.getParameter("from")).thenReturn("2026-03-01");
+        FakeResponse read = new FakeResponse();
+        invoker.invoke(new RouteMatch(entry, since, Map.of()), sent, read);
+        assertEquals("from=2026-03-01", read.body());
+
+        FakeResponse absent = new FakeResponse();
+        invoker.invoke(new RouteMatch(entry, since, Map.of()), mockRequest(null), absent);
+        assertEquals("from=null", absent.body());
+
+        HttpServletRequest wrong = mockRequest(null);
+        when(wrong.getParameter("from")).thenReturn("01.03.2026");
+        FakeResponse refused = new FakeResponse();
+        invoker.invoke(new RouteMatch(entry, since, Map.of()), wrong, refused);
+        assertEquals(HttpStatus.BAD_REQUEST.value(), refused.getStatus(), refused.body());
+        Map<?, ?> body = new ObjectMapper().readValue(refused.body(), Map.class);
+        assertEquals("application-core:refusals.request.invalidValue", body.get("messageKey"), refused.body());
+        assertEquals("from", body.get("field"), refused.body());
+    }
+
     @Test
     void string_return_defaults_to_text_plain() {
         ControllerEntry entry = consumer.build(loaded(Demo.class));
@@ -478,6 +513,11 @@ class ControllerInvokerBindingTest {
         @Get("/list")
         public String list(@QueryParam("limit") Integer limit) {
             return "limit=" + limit;
+        }
+
+        @Get("/since")
+        public String since(@QueryParam("from") java.time.LocalDate from) {
+            return "from=" + from;
         }
 
         @Post

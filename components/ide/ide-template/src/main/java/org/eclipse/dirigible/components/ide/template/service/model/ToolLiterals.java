@@ -25,6 +25,9 @@ final class ToolLiterals {
     /** The parameter types a controller binds a query parameter to as they are. */
     private static final Set<String> ARGUMENT_CLASSES = Set.of("Integer", "Long", "Short", "Double", "Float", "Boolean");
 
+    /** The property types an aggregate sums and averages. */
+    private static final Set<String> SUMMED_CLASSES = Set.of("Short", "Integer", "Long", "Double", "Float", "java.math.BigDecimal");
+
     /** The names a record component may not have: the methods of {@code Object} it would hide. */
     private static final Set<String> NOT_A_COMPONENT =
             Set.of("clone", "finalize", "getClass", "hashCode", "notify", "notifyAll", "toString", "wait");
@@ -136,5 +139,34 @@ final class ToolLiterals {
      */
     static String argumentClass(String javaClass) {
         return ARGUMENT_CLASSES.contains(javaClass) ? javaClass : "String";
+    }
+
+    /**
+     * Whether an aggregate sums and averages a property of this type.
+     *
+     * @param javaClass the property's Java type
+     * @return true for a number
+     */
+    static boolean isSummed(String javaClass) {
+        return javaClass != null && SUMMED_CLASSES.contains(javaClass);
+    }
+
+    /**
+     * Whether the date an aggregate groups or narrows by carries a time of day. A window over such a
+     * property is compared by the day its periods are grouped by - the day of the value the database
+     * stores - and not by an instant, so a window ends where a group does on every database.
+     *
+     * @param javaClass the date property's Java type
+     * @param owner what names the property, for the failure
+     * @return {@code true} for a timestamp, {@code false} for a date
+     */
+    static boolean isTimestamp(String javaClass, String owner) {
+        if ("java.time.LocalDate".equals(javaClass)) {
+            return false;
+        }
+        if ("java.time.Instant".equals(javaClass)) {
+            return true;
+        }
+        throw new IllegalStateException(owner + ", a [" + javaClass + "] and not a date or a timestamp - regenerate the model");
     }
 }

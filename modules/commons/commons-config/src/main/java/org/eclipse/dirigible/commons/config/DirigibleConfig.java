@@ -699,6 +699,18 @@ public enum DirigibleConfig {
     MCP_CALL_RECORD_RETENTION_DAYS("DIRIGIBLE_MCP_CALL_RECORD_RETENTION_DAYS", "90"),
 
     /**
+     * The fewest records a group has for an aggregate tool to answer it, where the tool declares no
+     * minimum of its own: a smaller group is left out, so that a count, a sum or an average cannot be
+     * read as the value of one record. One or less: every group is answered.
+     */
+    MCP_AGGREGATE_MIN_GROUP_SIZE("DIRIGIBLE_MCP_AGGREGATE_MIN_GROUP_SIZE", "5"),
+
+    /**
+     * The most groups one call of an aggregate tool answers, whatever the call asks for.
+     */
+    MCP_AGGREGATE_MAX_GROUPS("DIRIGIBLE_MCP_AGGREGATE_MAX_GROUPS", "500"),
+
+    /**
      * Interval (seconds) between ticks of the watchdog that re-attempts client-Java runtime state a
      * previous pass could not establish - a JMS subscription the broker refused, a job registration
      * that threw.

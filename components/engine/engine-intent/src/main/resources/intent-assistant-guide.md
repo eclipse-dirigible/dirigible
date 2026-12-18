@@ -4597,6 +4597,12 @@ tools:
   - name: sales_by_region
     description: The revenue of each region, to answer questions about where sales come from.
     report: SalesByRegion
+  - name: sales_analysis
+    description: Counts invoices and sums their totals by month, customer or city, to answer questions about revenue.
+    aggregate: Invoice
+    dimensions: [issuedOn, customer, city]   # what a call may group by, at most two at a time
+    measures: ["sum(total)", "avg(total)"]   # the count is always answered
+    date: issuedOn                           # the from / to arguments narrow by this date
   - name: top_customers
     description: The customers worth a call this week.
     endpoint: custom.tools.TopCustomers
@@ -4606,12 +4612,37 @@ tools:
 - `name` is lower snake case (`find_customers`), at most 64 characters, unique in the intent.
   `description` is required.
 - A tool offers **exactly one** of `read` (one record of an entity by its id), `search` (a page of an
-  entity's records), `report` (the rows of a declared report) or `endpoint` (a hand-written class
-  under `custom.`).
+  entity's records), `aggregate` (counts, sums and averages of an entity's records, grouped),
+  `report` (the rows of a declared report) or `endpoint` (a hand-written class under `custom.`).
 - `by:`, `text:` and `fields:` belong to an entity tool: `by` and `text` to a `search` only, `fields`
-  to a `read` or a `search`. Each names a field or a to-one relation of the entity (`subset` relations
+  to a `read` or a `search`; `dimensions:`, `measures:`, `date:`, `minGroup:` and `scope:` to an
+  `aggregate` only. Each names a field or a to-one relation of the entity (`subset` relations
   only in `fields`); `text` names `string` / `text` fields only. A `search` answers at most 50 rows
   unless the caller asks for more (200 at most) and takes an offset.
+- **`aggregate: <Entity>`** answers analytic questions ("revenue by month", "orders by customer")
+  without a report per question: the call chooses what to group by among the declared `dimensions:`
+  and the database counts, sums and averages. Use it instead of a `search` when the answer is a
+  number over many records, and instead of a `report` when the grouping is the caller's choice.
+  - `dimensions:` (at least one) names the entity's own members: a `date` / `timestamp` field (grouped
+    by day, week, month, quarter or year - the call's `period`, a month by default), a to-one relation
+    (a group per target, named by its label) or a `string` / `integer` / `long` / `boolean` / `uuid` /
+    `month` / `week` field (a group per value). Not a `decimal` or a `text` field, not the primary
+    key, not a `subset` or a collection relation, not a relation to another model, not a
+    `relation.field` path.
+  - `measures:` are `sum(<field>)` and `avg(<field>)` over a numeric field of the entity, nothing
+    else; the number of records in a group is always answered, so `count(*)` is not declared.
+  - `date:` names the `date` / `timestamp` field the `from` / `to` arguments (both inclusive days)
+    narrow by; without it the tool has no window.
+  - **A group of fewer records than the minimum is not answered**, so a number cannot be read as one
+    person's value: 5 by default, `minGroup: <n>` to set it for one tool (1 answers every group - only
+    for data that is about nobody). Do not lower it to make a small demo look fuller.
+  - On an entity with a lifecycle status only the live records are counted (not drafts, not cancelled
+    ones); `scope: draft | live | cancelled | void | all` changes that, as on a report. A call that
+    groups by the status itself counts every status.
+  - A call answers at most 100 groups unless it asks for more (500 at most); grouped by a period they
+    come in the order of time, otherwise the largest first.
+  - A dimension or a measure over a field with `visibleTo:` is refused to a caller outside those
+    roles; a field or relation with `tools: false` cannot be a dimension, a measure or the `date`.
 - A tool only reads. **A tool that changes data is not generated**: `action: <name>` naming a declared
   action, transition or create-from is refused at parse - report such a requirement as a boundary
   instead of modeling it.
