@@ -2880,19 +2880,99 @@ class ModelParameterProcessorTest {
     }
 
     /**
+     * #9351: a tool an entity offers to assistants reaches the controller with its Java names, its
+     * description as a string literal, the roles of the entity's read (a writer may read) and each
+     * property it answers or is narrowed by with the type the entity declares for it - an argument a
+     * controller cannot bind as that type arriving as text.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aToolReachesTheControllerWithItsJavaNamesItsRolesAndItsTypedProperties() {
+        Map<String, Object> customer = entity("Customer", "Customers", property("Id", "INTEGER"), property("Name", "VARCHAR"),
+                property("Since", "DATE"), property("TaxNumber", "VARCHAR"));
+        customer.put("roleRead", "bookstore.Customers.CustomerReadOnly,Sales");
+        customer.put("roleWrite", "bookstore.Customers.CustomerFullAccess,Sales");
+        Map<String, Object> tool = new LinkedHashMap<>();
+        tool.put("name", "find_customers");
+        tool.put("description", "Finds \"good\" customers.");
+        tool.put("kind", "search");
+        tool.put("fields", List.of("Id", "Name", "Since"));
+        tool.put("by", List.of("Id", "Since"));
+        tool.put("text", List.of("Name"));
+        customer.put("tools", List.of(tool));
+        Map<String, Object> parameters = parameters();
+        parameters.put("javaRuntime", "true");
+
+        ModelParameterProcessor.process(model(customer), parameters);
+
+        assertEquals("FindCustomers", tool.get("javaName"));
+        assertEquals("find_customers", tool.get("nameJava"));
+        assertEquals("Finds \\\"good\\\" customers.", tool.get("descriptionJava"));
+        assertEquals("\"bookstore.Customers.CustomerReadOnly\", \"Sales\", \"bookstore.Customers.CustomerFullAccess\"",
+                tool.get("rolesJava"));
+        List<Map<String, Object>> fields = (List<Map<String, Object>>) tool.get("fieldProperties");
+        assertEquals(List.of("Id", "Name", "Since"), fields.stream()
+                                                           .map(field -> field.get("name"))
+                                                           .toList());
+        assertEquals("java.time.LocalDate", fields.get(2)
+                                                  .get("javaClass"));
+        List<Map<String, Object>> by = (List<Map<String, Object>>) tool.get("byProperties");
+        assertEquals("Integer", by.get(0)
+                                  .get("argumentJavaClass"));
+        assertEquals("String", by.get(1)
+                                 .get("argumentJavaClass"));
+        assertEquals(List.of("Name"), ((List<Map<String, Object>>) tool.get("textProperties")).stream()
+                                                                                              .map(text -> text.get("name"))
+                                                                                              .toList());
+    }
+
+    /**
+     * #9351: a tool over an entity nothing gates carries no roles, and one naming a property the entity
+     * does not have is refused rather than rendered into a controller that does not compile.
+     */
+    @Test
+    void aToolOfAnUngatedEntityHasNoRolesAndAnUnknownPropertyIsRefused() {
+        Map<String, Object> customer = entity("Customer", "Customers", property("Id", "INTEGER"));
+        Map<String, Object> tool = new LinkedHashMap<>();
+        tool.put("name", "customer");
+        tool.put("description", "Reads one customer.");
+        tool.put("kind", "read");
+        tool.put("fields", List.of("Id"));
+        customer.put("tools", List.of(tool));
+        Map<String, Object> parameters = parameters();
+        parameters.put("javaRuntime", "true");
+
+        ModelParameterProcessor.process(model(customer), parameters);
+
+        assertFalse(tool.containsKey("rolesJava"));
+
+        tool.put("fields", List.of("Id", "Gone"));
+        Map<String, Object> again = parameters();
+        again.put("javaRuntime", "true");
+        IllegalStateException refusal =
+                assertThrows(IllegalStateException.class, () -> ModelParameterProcessor.process(model(customer), again));
+        assertTrue(refusal.getMessage()
+                          .contains("[Gone]"),
+                refusal.getMessage());
+    }
+
+    /**
      * #8784: a page names an entity by its menu label inside a single-quoted JavaScript string, so the
-     * label arrives escaped for one; an entity without a menu label gets none.
+     * label arrives escaped for one. #9494: an entity without a menu label is named by the plural its
+     * catalog writes, in the pages and in its perspective descriptor alike.
      */
     @Test
     void theMenuLabelIsEscapedForAJavaScriptString() {
         Map<String, Object> report = entity("SalesByOwner", "Reports");
         report.put("menuLabel", "Owner's sales");
-        Map<String, Object> plain = entity("Customer", "Customers");
+        Map<String, Object> plain = entity("PurchaseOrder", "PurchaseOrders");
 
         ModelParameterProcessor.process(model(report, plain), parameters());
 
         assertEquals("Owner\\'s sales", report.get("menuLabelJs"));
-        assertNull(plain.get("menuLabelJs"));
+        assertEquals("Purchase Orders", plain.get("menuLabel"));
+        assertEquals("Purchase Orders", plain.get("menuLabelJs"));
+        assertEquals("Purchase Orders", plain.get("menuLabelJson"));
     }
 
     /** The condition over the lines (#7560) renders against the loop's `item`, a decimal by value. */

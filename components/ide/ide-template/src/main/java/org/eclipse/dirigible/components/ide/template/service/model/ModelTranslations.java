@@ -77,6 +77,17 @@ final class ModelTranslations {
      */
     static final String CHECKS_CATALOG = "checks";
 
+    /**
+     * The suffix of a field's help line in the {@code t} section: {@code <COLUMN>_description} (#9495).
+     */
+    static final String DESCRIPTION_SUFFIX = "_description";
+
+    /** The {@code t} entry of the application's title, which the shell's header shows (#9495). */
+    static final String APP_TITLE_KEY = "appTitle";
+
+    /** The {@code t} entry of the application's description, under its title in the header (#9495). */
+    static final String APP_DESCRIPTION_KEY = "appDescription";
+
     /** The entity-model catalog's sub-object the record-page banner texts live under (#8371). */
     static final String BANNERS_CATALOG = "banners";
 
@@ -297,6 +308,13 @@ final class ModelTranslations {
     /** The refusal of a {@code leafOnly} reference to a record with children. */
     static final Map.Entry<String, String> LEAF_ONLY_MESSAGE =
             Map.entry("fieldLeafOnly", "The '{label}' must reference a leaf {target} - the selected one has children");
+
+    /**
+     * The refusals of a required, read-only following relation that finds no record (dirigible #9475).
+     */
+    static final List<Map.Entry<String, String>> FOLLOWS_MESSAGES = List.of( //
+            Map.entry("fieldFollowsNoMatch", "No {target} corresponds to the '{label}' {value}"), //
+            Map.entry("fieldFollowsNone", "The selected '{label}' has no {target}"));
 
     /** The refusal of a multi-select value that is not the chosen ids. */
     static final Map.Entry<String, String> SELECTION_MESSAGE =
@@ -559,8 +577,8 @@ final class ModelTranslations {
 
     /**
      * Fills the entity-model catalog: the entities' singular and plural display names, their property
-     * labels, the perspective and navigation labels, the dashboard widget labels, the custom action and
-     * process task labels, and the notify blocks' mail texts.
+     * labels, the dashboard widget labels, the custom action and process task labels, and the notify
+     * blocks' mail texts.
      *
      * @param model the entity model
      * @param catalog the parsed catalog to fill, as loaded from the template
@@ -587,17 +605,12 @@ final class ModelTranslations {
             collectPropertyLabels(asMaps(entity.get("collectionColumns")), texts);
             collectMasterPropertyLabels(asMap(entity.get("masterProperties")), texts);
         }
-        for (Map<String, Object> perspective : asMaps(model.get("perspectives"))) {
-            if (ModelValues.truthy(perspective, "header")) {
-                texts.put(str(perspective, "name") + "pheader", perspective.get("label"));
-            }
-            texts.put(str(perspective, "name"), perspective.get("label"));
+        // The application's own title and description (#9495), which the shell's header shows.
+        if (ModelValues.truthy(model, "title") && !str(model, "title").isBlank()) {
+            texts.put(APP_TITLE_KEY, model.get("title"));
         }
-        for (Map<String, Object> navigation : asMaps(model.get("navigations"))) {
-            if (ModelValues.truthy(navigation, "header")) {
-                texts.put(str(navigation, "id") + "nheader", navigation.get("header"));
-            }
-            texts.put(str(navigation, "id"), navigation.get("label"));
+        if (ModelValues.truthy(model, "description") && !str(model, "description").isBlank()) {
+            texts.put(APP_DESCRIPTION_KEY, model.get("description"));
         }
         for (Map<String, Object> widget : asMaps(model.get("widgets"))) {
             if (widget.get("tId") != null) {
@@ -761,6 +774,7 @@ final class ModelTranslations {
         boolean slots = false;
         boolean slotsBooked = false;
         boolean slotsBookedFor = false;
+        boolean follows = false;
         for (Map<String, Object> entity : entities) {
             if (hasSlotRules(entity)) {
                 slots = true;
@@ -787,6 +801,7 @@ final class ModelTranslations {
                 leafOnly |= ModelValues.isTrue(property, "widgetLeafOnly");
                 selection |= "MULTISELECT".equals(str(property, "widgetType"));
                 overflow |= "true".equals(property.get("overflowChecked"));
+                follows |= ModelValues.truthy(property, "followsDerived");
             }
         }
         putAll(messages, status, STATUS_ACTION_MESSAGES);
@@ -804,6 +819,7 @@ final class ModelTranslations {
         putAll(messages, slots, SLOT_MESSAGES);
         putAll(messages, slotsBooked, List.of(SLOT_BOOKED_MESSAGE));
         putAll(messages, slotsBookedFor, List.of(SLOT_BOOKED_FOR_MESSAGE));
+        putAll(messages, follows, FOLLOWS_MESSAGES);
     }
 
     private static void putAll(Map<String, Object> messages, boolean declared, List<Map.Entry<String, String>> entries) {
@@ -879,12 +895,13 @@ final class ModelTranslations {
         for (Map<String, Object> property : properties) {
             String dataName = str(property, "dataName");
             if (dataName != null) {
-                if (ModelValues.truthy(property, "perspectiveHeader")) {
-                    texts.put(str(property, "perspectiveName") + "pheader", property.get("perspectiveHeader"));
-                }
                 Object label = propertyLabel(property);
                 if (label != null) {
                     texts.put(dataName, label);
+                }
+                // A field's help line (#9495), which the form shows under the field.
+                if (ModelValues.truthy(property, "description")) {
+                    texts.put(dataName + DESCRIPTION_SUFFIX, property.get("description"));
                 }
                 // A boolean's own words for its two values (#8564), next to its label - only both,
                 // because the views fall back to the shared Yes / No for a property without them.

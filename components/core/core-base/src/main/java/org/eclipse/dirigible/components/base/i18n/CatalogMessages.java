@@ -297,10 +297,7 @@ public final class CatalogMessages {
         }
         ICollection locale = i18n.getCollection(folder);
         String found = null;
-        for (String name : sorted(locale.getResourcesNames())) {
-            if (!name.endsWith(".json")) {
-                continue;
-            }
+        for (String name : mergeOrder(locale.getResourcesNames())) {
             IResource resource = locale.getResource(name);
             byte[] content = resource.getContent();
             if (content == null) {
@@ -345,10 +342,57 @@ public final class CatalogMessages {
                                                              .isString() ? node.getAsString() : null;
     }
 
-    private static List<String> sorted(List<String> names) {
+    /** The suffix of a catalog the model generation writes ({@code <model>.model.json}). */
+    private static final String GENERATED_SUFFIX = ".model.json";
+
+    /**
+     * The catalog files of one locale folder in the order they are merged, a later file winning where
+     * two carry the same leaf (#9476): the generated {@code <model>.model.json} catalogs first, then
+     * every other {@code *.json} file the module's author wrote, each group by file name. The author's
+     * file therefore wins over the generated one whatever its name sorts like ({@code accounts-chrome}
+     * sorts before {@code accounts.model}), while the generated catalog is rewritten by every Generate.
+     * Files that are not {@code *.json} are left out. Every reader that assembles a namespace from
+     * several files takes this order, so they agree.
+     *
+     * @param names the file names of the locale folder
+     * @return the {@code *.json} names, in merge order
+     */
+    public static List<String> mergeOrder(List<String> names) {
         List<String> copy = names == null ? new ArrayList<>() : new ArrayList<>(names);
+        copy.removeIf(name -> !name.endsWith(".json"));
         Collections.sort(copy);
-        return copy;
+        List<String> ordered = new ArrayList<>(copy.size());
+        copy.stream()
+            .filter(name -> name.endsWith(GENERATED_SUFFIX))
+            .forEach(ordered::add);
+        copy.stream()
+            .filter(name -> !name.endsWith(GENERATED_SUFFIX))
+            .forEach(ordered::add);
+        return ordered;
+    }
+
+    /**
+     * Merges one catalog into another (#9476): objects recursively, per key, so two files carrying the
+     * same top-level key both contribute their sections; on a leaf (or a leaf against an object) the
+     * source wins.
+     *
+     * @param target the catalog merged into
+     * @param source the catalog merged from, the later file
+     */
+    @SuppressWarnings("unchecked")
+    public static void deepMerge(Map<String, Object> target, Map<String, Object> source) {
+        for (Map.Entry<String, Object> entry : source.entrySet()) {
+            Object existing = target.get(entry.getKey());
+            if (existing instanceof Map && entry.getValue() instanceof Map) {
+                deepMerge((Map<String, Object>) existing, (Map<String, Object>) entry.getValue());
+            } else if (entry.getValue() instanceof Map) {
+                Map<String, Object> copy = new LinkedHashMap<>();
+                deepMerge(copy, (Map<String, Object>) entry.getValue());
+                target.put(entry.getKey(), copy);
+            } else {
+                target.put(entry.getKey(), entry.getValue());
+            }
+        }
     }
 
     private static boolean isBlank(String value) {

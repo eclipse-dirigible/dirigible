@@ -73,7 +73,7 @@ class IntentRelationFollowsIT extends IntegrationTest {
                   - { name: id,     type: integer, primaryKey: true, generated: true }
                   - { name: number, type: string, length: 20 }
                 relations:
-                  - { name: Parent,          kind: manyToOne, to: Account, follows: "longestPrefix(number)" }
+                  - { name: Parent,          kind: manyToOne, to: Account, tree: true, follows: "longestPrefix(number)" }
                   - { name: SettlementClass, kind: manyToOne, to: SettlementClass, follows: "Parent.SettlementClass" }
                   - { name: Category,        kind: manyToOne, to: Category, follows: "lookup(id, substring(number, 1, 1))" }
               - name: Receipt
@@ -128,6 +128,22 @@ class IntentRelationFollowsIT extends IntegrationTest {
         update(ACCOUNTS + "/" + fiveOhEightyOne, "{\"Id\":" + fiveOhEightyOne + ",\"Number\":\"5081\"}");
         assertEquals(fiveOhEight, readInt(ACCOUNTS + "/" + fiveOhEightyOne, "Parent"));
         assertEquals(five, readInt(ACCOUNTS + "/" + fiveOhEightyOne, "Category"));
+    }
+
+    @Test
+    void renumbering_a_row_to_an_extension_of_its_own_number_does_not_make_it_its_own_parent() {
+        deployProject();
+        int account = create(ACCOUNTS, "{\"Number\":\"7692399\"}");
+        assertNull(readInt(ACCOUNTS + "/" + account, "Parent"));
+
+        // The stored number 7692399 is a proper prefix of the new one: the row must not find itself.
+        update(ACCOUNTS + "/" + account, "{\"Id\":" + account + ",\"Number\":\"76923998\"}");
+        assertNull(readInt(ACCOUNTS + "/" + account, "Parent"), "a row never follows itself");
+
+        // Another row that is a prefix is still followed on update.
+        int prefix = create(ACCOUNTS, "{\"Number\":\"769\"}");
+        update(ACCOUNTS + "/" + account, "{\"Id\":" + account + ",\"Number\":\"769239988\"}");
+        assertEquals(prefix, readInt(ACCOUNTS + "/" + account, "Parent"));
     }
 
     @Test

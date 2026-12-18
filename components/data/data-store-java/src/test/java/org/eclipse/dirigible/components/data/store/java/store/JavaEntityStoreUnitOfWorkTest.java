@@ -31,6 +31,7 @@ import java.sql.Savepoint;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.eclipse.dirigible.components.data.store.java.manager.JavaEntityManager;
 import org.eclipse.dirigible.components.data.store.java.outbox.EventOutbox;
@@ -92,11 +93,19 @@ class JavaEntityStoreUnitOfWorkTest {
 
         store = new JavaEntityStore(entityManager, mock(EventOutbox.class));
         pauses = new ArrayList<>();
-        store.setPauser(pauses::add);
+        now = new AtomicLong();
+        store.setPauser(millis -> {
+            pauses.add(millis);
+            now.addAndGet(millis);
+        });
+        store.setClock(now::get);
     }
 
     /** The pauses taken between deadlock repeats, recorded instead of slept. */
     private List<Long> pauses;
+
+    /** The time the repeats are measured on: moved on by the pauses and by the attempts that wait. */
+    private AtomicLong now;
 
     @Test
     void commitsWhenTheBlockReturns() {
@@ -331,19 +340,51 @@ class JavaEntityStoreUnitOfWorkTest {
         }
     }
 
-    /** A write that loses every attempt is the caller's conflict - the attempts are bounded. */
+    /**
+     * A write the database makes the victim of every deadlock until the writes it collides with are
+     * done saves once they are (#9483): H2 rolls back the youngest transaction, and every repeat is
+     * younger than the asynchronous postings the previous write left running, so it loses to each of
+     * them in turn. Five attempts - the former bound - are not what decides it.
+     */
     @Test
-    void aDeadlockOnEveryAttemptIsTheCallersConflict() {
+    void aVictimOfEveryDerivedWriteStillRunningSavesOnceTheyAreDone() {
+        AtomicInteger attempts = new AtomicInteger();
+
+        assertEquals("saved", store.inUnitOfWorkRetryingDeadlock(() -> {
+            if (attempts.incrementAndGet() <= 8) {
+                now.addAndGet(500); // the lock wait the attempt spent before it was made the victim
+                throw deadlock("40001");
+            }
+            return "saved";
+        }));
+
+        assertEquals(9, attempts.get());
+        verify(transaction, times(8)).rollback();
+        verify(transaction).commit();
+    }
+
+    /**
+     * A write that loses every attempt is the caller's conflict once a lock wait would have timed out -
+     * the repeats are bounded by the time since the first attempt, the waits inside the attempts
+     * included.
+     */
+    @Test
+    void aDeadlockOnEveryAttemptIsTheCallersConflictOnceTheTimeIsUp() {
         AtomicInteger attempts = new AtomicInteger();
 
         assertThrows(ConcurrentWriteException.class, () -> store.inUnitOfWorkRetryingDeadlock(() -> {
             attempts.incrementAndGet();
+            now.addAndGet(1000);
             throw deadlock("40001");
         }));
 
-        assertEquals(JavaEntityStore.DEADLOCK_ATTEMPTS, attempts.get());
-        assertEquals(JavaEntityStore.DEADLOCK_ATTEMPTS - 1, pauses.size());
-        verify(transaction, times(JavaEntityStore.DEADLOCK_ATTEMPTS)).rollback();
+        long spent = now.get();
+        assertTrue(spent < JavaEntityStore.DEADLOCK_RETRY_MILLIS + 1000, "repeated for " + spent + " ms");
+        assertTrue(spent
+                + (JavaEntityStore.DEADLOCK_PAUSE_MILLIS << JavaEntityStore.DEADLOCK_PAUSE_DOUBLINGS) >= JavaEntityStore.DEADLOCK_RETRY_MILLIS,
+                "gave up after " + spent + " ms");
+        assertEquals(pauses.size() + 1, attempts.get());
+        verify(transaction, times(attempts.get())).rollback();
         verify(transaction, never()).commit();
     }
 
@@ -370,19 +411,18 @@ class JavaEntityStoreUnitOfWorkTest {
         }
     }
 
-    /** The pauses stay within their doubling bounds, so the repeats cost well under a second. */
+    /** The pauses double up to their cap and stay there, so a repeat never sleeps long. */
     @Test
-    void thePausesDoubleAndStayBounded() {
-        long total = 0;
-        for (int attempt = 1; attempt < JavaEntityStore.DEADLOCK_ATTEMPTS; attempt++) {
-            long ceiling = JavaEntityStore.DEADLOCK_PAUSE_MILLIS << (attempt - 1);
+    void thePausesDoubleUpToTheirCap() {
+        long cap = JavaEntityStore.DEADLOCK_PAUSE_MILLIS << JavaEntityStore.DEADLOCK_PAUSE_DOUBLINGS;
+        for (int attempt = 1; attempt <= 10; attempt++) {
+            long ceiling = Math.min(JavaEntityStore.DEADLOCK_PAUSE_MILLIS << (attempt - 1), cap);
             for (int sample = 0; sample < 200; sample++) {
                 long pause = JavaEntityStore.deadlockPause(attempt);
                 assertTrue(pause >= ceiling / 2 && pause <= ceiling, "attempt " + attempt + " paused " + pause + " ms");
             }
-            total += ceiling;
         }
-        assertTrue(total < 1000, "worst case " + total + " ms");
+        assertEquals(400, cap);
     }
 
     /**

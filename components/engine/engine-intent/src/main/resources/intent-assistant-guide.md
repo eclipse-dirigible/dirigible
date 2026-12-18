@@ -510,9 +510,21 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   the whole option list). The entity form and the document header select the record while the user
   types, before save; the server fills it only where it arrives empty, an update that leaves it out
   keeps the stored one, and a following relation cannot be cleared (it follows again). Not on a
-  cross-model, EntityStatus, composition, `readOnly`, personal/partner/owner, calculated, `dependsOn`,
+  cross-model, EntityStatus, composition, personal/partner/owner, calculated, `dependsOn`,
   `fixedAfterCreate`, `init` or subset relation. Use it instead of `calculatedActionOnCreate` when the
   user should see the value before save.
+  - **A fallback (#9475):** the object form `follows: { of: "<expression>", otherwise: <seed id or
+    name> }` names the record of the target taken when nothing matches (no parent, a parent without a
+    class, no or several lookup matches) - "the parent's class, else None". With it the relation may be
+    `required: true`. The form shows the fallback too; a value the user picks still stays.
+  - **Read-only (#9475):** `follows:` beside `readOnly: true` is a DERIVED relation - "the category is
+    always the one the number's first digit names". The form shows the picker disabled and previews it
+    as the user types; the server computes it again on every create and every update (REST, imports,
+    create-from, postings, workflow writes) and never takes a caller's value, so a renumbering moves
+    it. It may be `required: true`: when nothing matches and no `otherwise:` is named, the save is
+    refused with a 400 about the field it follows. The field it follows must be one a caller sets (not
+    `readOnly`, not a `number:`). Use it instead of a `calculatedActionOnUpdate` that only looks a
+    record up.
 - `roundTo` (on a `decimal` field, #8307 / #8327) - round a money amount to the minor units of the
   currency the record is stated in: a path of to-one relations ending in the currency's integer
   digits column, e.g. `roundTo: Currency.rounding` on a document header, `roundTo:
@@ -660,18 +672,20 @@ a `required` text field is refused when it is blank after that trim - spaces alo
     aging: { buckets: [30, 60, 90] }
   ```
   Also for a netted total: revenue = `{ source: Invoice, date: date, amount: total }` + `{ source: CreditNote, date:
-  date, amount: "-total" }` with `dimensions: [source]`, `measures: ["sum(amount)"]`. Not with `kind: ledger`; `kind: balance`
-  and `statement` take it for an opening-balance register - see below.
+  date, amount: "-total" }` with `dimensions: [source]`, `measures: ["sum(amount)"]`. `kind: balance`,
+  `statement` and `ledger` take it for an opening-balance register - see below.
   Under `kind: balance` or `statement` the members map `debit:`/`credit:` (numeric fields, `+`/`-` allowed) instead of
   `amount:`, and every member maps `date:`; the report's own `date`/`debit`/`credit` are left out. A register keyed by
-  fiscal year uses `date: "startOfYear(year)"` (an integer field) so its rows open the books on 1 January. Pass the
-  account through as `columns: { account: account }`, then `dimensions: [account.code]`:
+  fiscal year uses `date: "startOfYear(year)"` (an integer field) so its rows open the books on 1 January; add `opening: true` to that member so a window starting on 1 January reads
+  its rows in the Opening columns (without it they are period turnover on that day). Pass the
+  account through as `columns: { account: account }`, then `dimensions: [account.code]` (a `kind: ledger` account card names
+  it as `account: account` instead, and every member needs a primary key):
   ```yaml
   - name: TrialBalance
     kind: balance
     union:
       - { source: JournalEntryItem, date: journalEntry.entryDate, debit: debit, credit: credit, columns: { account: account } }
-      - { source: OpeningBalance, date: "startOfYear(year)", debit: debit, credit: credit, columns: { account: account } }
+      - { source: OpeningBalance, date: "startOfYear(year)", opening: true, debit: debit, credit: credit, columns: { account: account } }
     dimensions: [account.code]
   ```
   A member's `counterparty` may be one hop away (`counterparty: SalesInvoice.Customer` on an allocation row), and
@@ -4550,6 +4564,74 @@ entry cannot be both `additive` and `exclusive` (refused at parse); a compositio
 master's additive roles; a report keeps its convention read role beside the added one; an export has
 no convention role, so there `additive` changes nothing.
 
+### tools - what the application offers to assistants
+
+**Use when:** an AI assistant connected to the application (over its Model Context Protocol endpoint)
+should be able to look something up - "find the customer", "what is overdue", "sales by region".
+Nothing is offered by default: an application without `tools:` offers no tool, and a tool is a
+decision about one task, not a switch that opens an entity's whole API. Keep the list short and
+task-shaped; the description is what the assistant's model reads to decide when to call the tool, so
+write it for that reader - what the tool answers and when to use it, in one or two sentences.
+
+```yaml
+entities:
+  - name: Customer
+    fields:
+      - { name: id,        type: integer, primaryKey: true, generated: true }
+      - { name: name,      type: string, required: true }
+      - { name: city,      type: string }
+      - { name: taxNumber, type: string, tools: false }   # never leaves through a tool
+    relations:
+      - { name: country, kind: manyToOne, to: Country }
+
+tools:
+  - name: customer
+    description: Reads one customer by its id.
+    read: Customer
+  - name: find_customers
+    description: Finds customers by their city, their country or a part of their name.
+    search: Customer
+    by: [city, country]      # exact-match arguments, all optional
+    text: [name]             # the free-text argument "query" looks in these
+    fields: [name, city, country]   # what a row answers; default: every field not kept out
+  - name: sales_by_region
+    description: The revenue of each region, to answer questions about where sales come from.
+    report: SalesByRegion
+  - name: top_customers
+    description: The customers worth a call this week.
+    endpoint: custom.tools.TopCustomers
+```
+
+**Rules:**
+- `name` is lower snake case (`find_customers`), at most 64 characters, unique in the intent.
+  `description` is required.
+- A tool offers **exactly one** of `read` (one record of an entity by its id), `search` (a page of an
+  entity's records), `report` (the rows of a declared report) or `endpoint` (a hand-written class
+  under `custom.`).
+- `by:`, `text:` and `fields:` belong to an entity tool: `by` and `text` to a `search` only, `fields`
+  to a `read` or a `search`. Each names a field or a to-one relation of the entity (`subset` relations
+  only in `fields`); `text` names `string` / `text` fields only. A `search` answers at most 50 rows
+  unless the caller asks for more (200 at most) and takes an offset.
+- A tool only reads. **A tool that changes data is not generated**: `action: <name>` naming a declared
+  action, transition or create-from is refused at parse - report such a requirement as a boundary
+  instead of modeling it.
+- **Who may use a tool is who may read what it reads** - the entity's or the report's read permission
+  (`permissions:`). A user without it is neither shown the tool nor answered by it. There is no
+  separate permission token for tools.
+- **`tools: false`** on a field or a to-one relation keeps it out of every tool: it is in no tool's
+  result and cannot be named in `by` / `text` / `fields`, and a report that reads it cannot be offered
+  as a tool. Use it for personal data (a tax number, a birth date, a salary). The application's own
+  pages and REST API are unchanged by it. The primary key cannot be kept out.
+- An `endpoint:` class is scaffolded once under `custom/` (a controller with the tool's name and
+  description on one read operation) and is the developer's from then on; one tool per class. Use it
+  when the answer needs logic the model does not express (a ranking, a join across modules).
+  An assistant is shown the name and the description on the class's own `@Tool`, not the intent's:
+  Generate never rewrites the class and only warns when the two differ. So when the developer asks to
+  rename or re-describe an `endpoint:` tool whose class exists, change the intent AND tell them the
+  `@Tool` in `custom/` must be changed by hand to match.
+- Entities of another model (`uses:`) and extension entities cannot be offered here - the tool belongs
+  in the intent that owns the entity.
+
 ### seeds - initial data
 
 **Use when:** the app needs reference/lookup data present from the start (countries, statuses, ...).
@@ -6789,6 +6871,7 @@ or a seeded name.
 - "when X is approved/identified/closed, create the Y document from it automatically (no click)" -> **generates** with `event:`
 - "a list / dashboard / count of X by Y" -> **reports**
 - "who can do what" -> **permissions**
+- "an assistant / AI agent / chatbot should be able to look up X" (MCP) -> **tools** (a `read`, a `search`, a `report`); "the assistant must never see the tax number / salary" -> `tools: false` on the field; "the assistant should create / approve / change X" -> not modeled, report it as a boundary
 - "preload these values" -> **seeds**
 - "email someone when X is created/updated/deleted" -> **notifications**
 - "all our e-mails have the same header / footer / look" -> **`mailLayouts:`** with a `mailLayout:` default (a block may name another with `layout:`)

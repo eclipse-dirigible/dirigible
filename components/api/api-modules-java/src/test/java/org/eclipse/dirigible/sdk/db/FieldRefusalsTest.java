@@ -220,4 +220,41 @@ class FieldRefusalsTest {
         assertEquals(Map.of("label", "Нето", "value", "12000.00", "max", "9999.99"), refusal.getMessageParams());
         assertEquals("Net", refusal.getField());
     }
+
+    /**
+     * dirigible #9475: a required, read-only following relation that finds no record names the typed
+     * field, its value and the relation by their translated labels, and marks the typed field.
+     */
+    @Test
+    void aDerivedRelationWithoutAMatchNamesTheTypedFieldItsValueAndTheRelation() {
+        CheckMessages.CatalogReader catalogs = (language, key) -> !"bg".equals(language) ? null : switch (key) {
+            case CATALOG + ".checks.fieldFollowsNoMatch" -> "На '{label}' {value} не съответства '{target}'";
+            case CATALOG + ".checks.fieldFollowsNone" -> "Избраният запис в '{label}' няма '{target}'";
+            case SAP_LABEL_KEY -> "САП код";
+            case COMPANY_LABEL_KEY -> "фирма";
+            default -> null;
+        };
+
+        ValidationException refusal = FieldRefusals.followsNoMatch("bg", catalogs, CATALOG, "Sap", "SAP Code", SAP_LABEL_KEY, "Company",
+                COMPANY_LABEL_KEY, "9000");
+
+        assertEquals("На 'САП код' 9000 не съответства 'фирма'", refusal.getMessage());
+        assertEquals(CATALOG + ".checks.fieldFollowsNoMatch", refusal.getMessageKey());
+        assertEquals(Map.of("label", "САП код", "target", "фирма", "value", "9000"), refusal.getMessageParams());
+        assertEquals("Sap", refusal.getField());
+        assertEquals("No Company corresponds to the 'SAP Code' 9000",
+                FieldRefusals.followsNoMatch(null, catalogs, CATALOG, "Sap", "SAP Code", SAP_LABEL_KEY, "Company", COMPANY_LABEL_KEY,
+                        "9000")
+                             .getMessage());
+
+        ValidationException none =
+                FieldRefusals.followsNone("bg", catalogs, CATALOG, "Sap", "SAP Code", SAP_LABEL_KEY, "Company", COMPANY_LABEL_KEY);
+
+        assertEquals("Избраният запис в 'САП код' няма 'фирма'", none.getMessage());
+        assertEquals(CATALOG + ".checks.fieldFollowsNone", none.getMessageKey());
+        assertEquals("Sap", none.getField());
+        assertEquals("The selected 'SAP Code' has no Company",
+                FieldRefusals.followsNone(null, catalogs, CATALOG, "Sap", "SAP Code", SAP_LABEL_KEY, "Company", COMPANY_LABEL_KEY)
+                             .getMessage());
+    }
 }

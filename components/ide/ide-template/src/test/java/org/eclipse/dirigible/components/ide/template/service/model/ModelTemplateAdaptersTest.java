@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.ide.template.service.model;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -115,6 +116,60 @@ class ModelTemplateAdaptersTest {
                                      .get("tIdJs"));
         assertEquals("Count", columns.get(1)
                                      .get("labelJs"));
+    }
+
+    /**
+     * A tool over a report (#9351) reaches the controller with its Java names and the report's read
+     * roles, and every column with the name and the type it has in the typed row a tool answers: an
+     * alias becomes a Java identifier, told apart from the ones before it, and a value is a whole
+     * number, a number, a truth value or text.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aReportToolReachesTheControllerWithATypedRow() {
+        String report = """
+                { "name": "Assets", "query": "SELECT 1", "parameters": [ { "name": "fromDate", "type": "DATE" } ],
+                  "security": { "generateDefaultRoles": "true", "roleRead": "shop.Report.AssetsReadOnly,Owner" },
+                  "tools": [ { "name": "assets_by_owner", "description": "The assets of each owner." } ],
+                  "columns": [ { "alias": "Owner Name", "type": "VARCHAR" }, { "alias": "Count", "type": "INTEGER" },
+                               { "alias": "Sum Residual", "type": "DECIMAL", "label": "Residual \\"value\\"" },
+                               { "alias": "Owner-Name", "type": "VARCHAR" }, { "alias": "class", "type": "BOOLEAN" },
+                               { "alias": "2024", "type": "DATE" } ] }
+                """;
+        Map<String, Object> model = ModelTemplateAdapters.prepare(REPORT_FILE_TEMPLATE, report, new java.util.HashMap<>())
+                                                         .model();
+
+        Map<String, Object> tool = ((List<Map<String, Object>>) model.get("tools")).get(0);
+        assertEquals("AssetsByOwner", tool.get("javaName"));
+        assertEquals("The assets of each owner.", tool.get("descriptionJava"));
+        assertEquals("\"shop.Report.AssetsReadOnly\", \"Owner\"", tool.get("rolesJava"));
+        List<Map<String, Object>> columns = (List<Map<String, Object>>) model.get("columns");
+        assertEquals(List.of("OwnerName", "Count", "SumResidual", "OwnerName2", "classValue", "Column2024"), columns.stream()
+                                                                                                                    .map(column -> column.get(
+                                                                                                                            "toolProperty"))
+                                                                                                                    .toList());
+        assertEquals(List.of("String", "Long", "java.math.BigDecimal", "String", "Boolean", "String"), columns.stream()
+                                                                                                              .map(column -> column.get(
+                                                                                                                      "toolJavaClass"))
+                                                                                                              .toList());
+        assertEquals("Residual \\\"value\\\"", columns.get(2)
+                                                      .get("labelJava"));
+    }
+
+    /**
+     * A report offered as no tool (#9351) is prepared as before: nothing of a tool reaches its columns.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aReportWithoutToolsCarriesNothingOfATool() {
+        String report = """
+                { "name": "Assets", "query": "SELECT 1", "parameters": [], "columns": [ { "alias": "Count", "type": "INTEGER" } ] }
+                """;
+        Map<String, Object> model = ModelTemplateAdapters.prepare(REPORT_FILE_TEMPLATE, report, new java.util.HashMap<>())
+                                                         .model();
+
+        assertFalse(((List<Map<String, Object>>) model.get("columns")).get(0)
+                                                                      .containsKey("toolProperty"));
     }
 
     /**

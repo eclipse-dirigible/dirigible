@@ -21,12 +21,13 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
@@ -46,9 +47,6 @@ import org.eclipse.dirigible.sdk.utils.Json;
 import org.hibernate.Session;
 import org.hibernate.StaleStateException;
 import org.hibernate.Transaction;
-import org.hibernate.engine.spi.EntityHolder;
-import org.hibernate.engine.spi.EntityKey;
-import org.hibernate.engine.spi.PersistenceContext;
 import org.hibernate.engine.spi.SharedSessionContractImplementor;
 import org.hibernate.query.MutationQuery;
 import org.hibernate.query.Query;
@@ -281,8 +279,9 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
 
     /**
      * Runs the block as {@link #inUnitOfWork(Supplier)} does, and runs it again when the database
-     * rolled the unit back to break a deadlock (dirigible #8341, #8507) - up to
-     * {@value #DEADLOCK_ATTEMPTS} attempts in all, pausing a little longer before each one.
+     * rolled the unit back to break a deadlock (dirigible #8341, #8507, #9483) - for as long as
+     * {@value #DEADLOCK_RETRY_MILLIS} ms after the first attempt started, the longest the platform's H2
+     * lets one statement wait for a lock, pausing a little longer before each repeat.
      *
      * <p>
      * A deadlock is not a conflict over data: two transactions each wait for a row the other holds, and
@@ -296,13 +295,17 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      * changed it.
      *
      * <p>
-     * One immediate repeat was not enough (#8507): the transaction that survived the deadlock is still
-     * running and still taking locks - a posting locks its lines one after another - so a repeat that
-     * starts at once can lock a row the survivor reaches only later and be chosen as the victim again.
-     * Each repeat therefore first waits for the survivor to get further (a randomised pause that
-     * doubles: about 25-50, 50-100, 100-200 and 200-400 ms, under a second in all). Only a write that
-     * keeps losing every one of them, and every other conflict - a lock-wait timeout, a stale row -
-     * reaches the caller as the {@link ConcurrentWriteException}.
+     * The repeats are bounded by time, not counted (#9483): H2 rolls back the YOUNGEST transaction of a
+     * deadlock, and every repeat is a new transaction, younger than the asynchronous derived writes
+     * (postings, roll-ups) the previous write left running. So the caller loses every deadlock with
+     * them until they have committed, and five attempts were spent by four postings of one approval
+     * before the last of them was done - the next document of the same supplier answered 409 while
+     * nothing had changed it. Being made the victim is a lock wait the database turned into a restart:
+     * the caller is given the time a lock wait would have had, and the derived writes, never the
+     * victim, are certain to finish. Each repeat first waits for them to get further (a randomised
+     * pause that doubles from about 25-50 ms up to 200-400 ms, then stays there). A write still losing
+     * when the time is up, and every other conflict - a lock-wait timeout, a stale row - reaches the
+     * caller as the {@link ConcurrentWriteException}.
      *
      * <p>
      * The block must be safe to run again: whatever it writes it builds from its own arguments and what
@@ -320,16 +323,20 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         if (isInUnitOfWork()) {
             return work.get();
         }
+        long deadline = clock.getAsLong() + DEADLOCK_RETRY_MILLIS;
         for (int attempt = 1;; attempt++) {
             try {
                 return inUnitOfWork(work);
             } catch (ConcurrentWriteException conflict) {
-                if (attempt >= DEADLOCK_ATTEMPTS || !isDeadlockVictim(conflict)) {
+                if (!isDeadlockVictim(conflict)) {
                     throw conflict;
                 }
                 long pause = deadlockPause(attempt);
-                LOGGER.debug("A unit of work was rolled back to break a deadlock (attempt {} of {}) - running it again in {} ms", attempt,
-                        DEADLOCK_ATTEMPTS, pause, conflict);
+                if (clock.getAsLong() + pause >= deadline) {
+                    throw conflict;
+                }
+                LOGGER.debug("A unit of work was rolled back to break a deadlock (attempt {}) - running it again in {} ms", attempt, pause,
+                        conflict);
                 try {
                     pauser.pause(pause);
                 } catch (InterruptedException interrupted) {
@@ -342,19 +349,27 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         }
     }
 
-    /** How many times a deadlock victim is run in all, the first run included (#8507). */
-    static final int DEADLOCK_ATTEMPTS = 5;
+    /**
+     * How long after its first attempt started a deadlock victim is still run again (#9483): the lock
+     * timeout the platform's H2 data sources set, so a write the database made the victim waits as long
+     * as one that simply waited for the lock.
+     */
+    static final long DEADLOCK_RETRY_MILLIS = 10_000;
 
-    /** The longest pause before the first repeat; it doubles before each further one. */
+    /** The longest pause before the first repeat; it doubles before each further one, up to a cap. */
     static final long DEADLOCK_PAUSE_MILLIS = 50;
+
+    /** How many times the pause doubles before it stays the same. */
+    static final int DEADLOCK_PAUSE_DOUBLINGS = 3;
 
     /**
      * The pause before the repeat that follows the given failed attempt: a random value in the upper
-     * half of {@code 50 ms * 2^(attempt - 1)}, so that two victims of the same deadlock do not come
-     * back in step.
+     * half of {@code 50 ms * 2^(attempt - 1)}, the exponent capped at
+     * {@value #DEADLOCK_PAUSE_DOUBLINGS}, so that two victims of the same deadlock do not come back in
+     * step.
      */
     static long deadlockPause(int attempt) {
-        long ceiling = DEADLOCK_PAUSE_MILLIS << (attempt - 1);
+        long ceiling = DEADLOCK_PAUSE_MILLIS << Math.min(attempt - 1, DEADLOCK_PAUSE_DOUBLINGS);
         return ceiling / 2 + ThreadLocalRandom.current()
                                               .nextLong(ceiling / 2 + 1);
     }
@@ -368,6 +383,13 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
 
     void setPauser(Pauser pauser) {
         this.pauser = pauser;
+    }
+
+    /** The monotonic time in milliseconds the repeats are measured on; replaced by tests. */
+    private LongSupplier clock = () -> TimeUnit.NANOSECONDS.toMillis(System.nanoTime());
+
+    void setClock(LongSupplier clock) {
+        this.clock = clock;
     }
 
     /**
@@ -437,12 +459,14 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         UnitOfWork unit = requireUnitForLock(type.getName());
         RegisteredEntity meta = resolve(type);
         unit.session.flush();
-        return unit.session.createQuery("from " + meta.entityName() + " order by " + meta.idField()
-                                                                                         .getName(),
+        int locked = unit.session.createQuery("from " + meta.entityName() + " order by " + meta.idField()
+                                                                                               .getName(),
                 Map.class)
-                           .setLockMode(LockModeType.PESSIMISTIC_WRITE)
-                           .getResultList()
-                           .size();
+                                 .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                                 .getResultList()
+                                 .size();
+        release(unit.session);
+        return locked;
     }
 
     /**
@@ -484,13 +508,15 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
 
     private static boolean lock(UnitOfWork unit, RegisteredEntity meta, Object id, LockModeType mode) {
         unit.session.flush();
-        return !unit.session.createQuery("from " + meta.entityName() + " where " + meta.idField()
-                                                                                       .getName()
+        boolean found = !unit.session.createQuery("from " + meta.entityName() + " where " + meta.idField()
+                                                                                                .getName()
                 + " = :id", Map.class)
-                            .setParameter("id", id)
-                            .setLockMode(mode)
-                            .getResultList()
-                            .isEmpty();
+                                     .setParameter("id", id)
+                                     .setLockMode(mode)
+                                     .getResultList()
+                                     .isEmpty();
+        release(unit.session);
+        return found;
     }
 
     /**
@@ -634,7 +660,6 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
                                  .setParameter("value", value)
                                  .setParameter("id", id)
                                  .executeUpdate();
-            evictAfterMutation(session, meta, id);
             return updated;
         });
     }
@@ -729,7 +754,6 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
             }
             int updated = query.setParameter("id", id)
                                .executeUpdate();
-            evictAfterMutation(session, meta, id);
             events.add(outbox.record(session, updated == 0 ? List.of()
                     : eventsOf(eventTopic, eventTopic == null ? null : readInTransaction(session, type, meta, id), additionalEvents)));
             return updated;
@@ -1646,72 +1670,15 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
     }
 
     /**
-     * Drops the session's cached copy of the row a bulk mutation query just wrote, inside a unit of
-     * work — the symmetric half of {@link #flushBeforeMutation(Session)}. A targeted update executes
-     * straight against the connection and never touches the persistence context, so the instance the
-     * session is holding for that id still carries the PRE-mutation values; and an HQL entity query by
-     * id resolves to the already-managed instance rather than to the row it just read, so the follow-up
-     * read hands back exactly those stale values. That made a topic-bearing
-     * {@link #updateProperties(Class, Object, Map, String)} publish the OLD totals from inside a unit
-     * (a create-from copying lines and then re-summing the header), and a generated repository's
-     * {@code history} trail record {@code before == after} — an entry saying the write happened with
-     * nothing moved (issue #7135). Evicting after the mutation makes the next read reload the row, so
-     * the payload really is the row as the statement left it. It runs after
-     * {@link #flushBeforeMutation} and the mutation itself, so there is nothing pending on the instance
-     * to lose. Outside a unit each call has its own session with no cached instance, so it no-ops.
-     */
-    private static void evictAfterMutation(Session session, RegisteredEntity meta, Object id) {
-        if (UNIT_OF_WORK.get() == null) {
-            return;
-        }
-        PersistenceContext context = session.unwrap(SharedSessionContractImplementor.class)
-                                            .getPersistenceContextInternal();
-        // Hibernate creates the map with the session's first managed entity, so a unit whose first act
-        // is this targeted write (a task listener stamping its record, #9248) holds none: nothing to evict.
-        Map<EntityKey, EntityHolder> holders = context.getEntityHoldersByKey();
-        if (holders == null) {
-            return;
-        }
-        for (Map.Entry<EntityKey, EntityHolder> held : new ArrayList<>(holders.entrySet())) {
-            if (!meta.entityName()
-                     .equals(held.getKey()
-                                 .getEntityName())
-                    || !sameId(held.getKey()
-                                   .getIdentifier(),
-                            id)) {
-                continue;
-            }
-            Object managed = held.getValue()
-                                 .getEntity();
-            if (managed != null) {
-                session.evict(managed);
-            }
-        }
-    }
-
-    /**
-     * Whether a key the session filed the row under is the id this mutation wrote. The store's ids
-     * arrive as whatever the caller had — an {@code Integer} literal from a path parameter, a
-     * {@code String} from a query — while the session keys the row under the mapped identifier type, so
-     * the two can denote one row and still not be {@code equals}. Their textual forms decide it then,
-     * which is exact for the integral and string keys an entity id is.
-     */
-    private static boolean sameId(Object key, Object id) {
-        if (Objects.equals(key, id)) {
-            return true;
-        }
-        return key != null && id != null && String.valueOf(key)
-                                                  .equals(String.valueOf(id));
-    }
-
-    /**
      * Runs a write on the thread's open unit of work when there is one — its transaction commits it,
      * and its collector dispatches the events afterwards — otherwise in a transaction of its own.
      */
     private <R> R write(Write<R> work) {
         UnitOfWork joined = UNIT_OF_WORK.get();
         if (joined != null) {
-            return work.apply(joined.session, joined.events);
+            R result = work.apply(joined.session, joined.events);
+            release(joined.session);
+            return result;
         }
         try (Session session = entityManager.getSessionFactory()
                                             .openSession()) {
@@ -1740,12 +1707,36 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
     private <R> R read(Function<Session, R> work) {
         UnitOfWork joined = UNIT_OF_WORK.get();
         if (joined != null) {
-            return work.apply(joined.session);
+            R result = work.apply(joined.session);
+            release(joined.session);
+            return result;
         }
         try (Session session = entityManager.getSessionFactory()
                                             .openSession()) {
             return work.apply(session);
         }
+    }
+
+    /**
+     * Ends a store call made inside a unit of work: what it left pending is written to the database,
+     * and the session lets go of every row it holds (dirigible #9478). The unit's session lives as long
+     * as the unit, and every flush - the one before each read by id, each lock and each targeted write,
+     * and the one Hibernate runs before any query - compares every row the session holds with the state
+     * it was read in. A session that kept what the unit wrote and read therefore made each call cost as
+     * much as the unit had touched so far: a scheduled generation writing one parent, 600 children and
+     * 23 lines under each took over three times as long per row as one with 100 children, with four
+     * fifths of its thread's samples inside that comparison.
+     *
+     * <p>
+     * Nothing is lost with the rows: a caller is handed a bean copied from the row and never the
+     * session's own instance, the transaction and its row locks belong to the connection, and a later
+     * read is answered by the database, which has every write of the unit. For the same reason no call
+     * is handed a row as an earlier call left it in memory - the copy a targeted write did not touch,
+     * or the instance of a row the unit inserted, which a later {@code merge} did not find.
+     */
+    private static void release(Session session) {
+        session.flush();
+        session.clear();
     }
 
     private static void dispatch(List<EventOutbox.Batch> events) {

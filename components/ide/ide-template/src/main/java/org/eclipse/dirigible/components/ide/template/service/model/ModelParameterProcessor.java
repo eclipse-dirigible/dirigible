@@ -107,6 +107,7 @@ final class ModelParameterProcessor {
             resolveRelatedRegisters(entities, parameters);
             resolveBanners(entities, parameters);
             resolveShare(entities, parameters);
+            resolveTools(entities);
             resolveCollectionColumns(entities, parameters);
             resolveRollupGuards(entities, parameters);
             resolveAgreeGuards(entities, parameters);
@@ -130,14 +131,16 @@ final class ModelParameterProcessor {
     private static void processEntity(Map<String, Object> entity, List<Map<String, Object>> entities, Map<String, Object> parameters) {
         resolveDataSource(entity, parameters);
         entity.put("javaPerspectiveName", NamingHelper.sanitizeJavaIdentifier(str(entity, "perspectiveName")));
+        // A hand-authored model may leave the menu label out (an intent model always sets it): it is then
+        // the plural the catalog writes as the entity's `_plural`, so a page's English literal and its
+        // translation name the entity alike (#9494).
+        String menuLabel = ModelTranslations.entityPluralLabel(entity);
+        entity.put("menuLabel", menuLabel);
         // The perspective descriptors are JSON documents, so the label is written into a JSON string;
         // a page names the entity by it inside a single-quoted JavaScript string (a report's no-rows
         // sentence, dirigible #8784).
-        String menuLabel = str(entity, "menuLabel");
-        if (menuLabel != null) {
-            entity.put("menuLabelJson", JsonLiterals.escape(menuLabel));
-            entity.put("menuLabelJs", JsLiterals.escape(menuLabel));
-        }
+        entity.put("menuLabelJson", JsonLiterals.escape(menuLabel));
+        entity.put("menuLabelJs", JsLiterals.escape(menuLabel));
         String tablePrefix = resolveTablePrefix(parameters);
         if (entity.get("dataCount") != null) {
             entity.put("dataCount", str(entity, "dataCount").replace("${tablePrefix}", tablePrefix));
@@ -1217,7 +1220,10 @@ final class ModelParameterProcessor {
     /**
      * Resolves the records a following date reads its days from (intent {@code follows:}, issue #9210)
      * into what the repository renders: the hops to load, as generated classes (a cross-model one in
-     * its owner's generation folder). An entity without the key is left untouched.
+     * its owner's generation folder). A read-only following relation (#9475) gets what its refusal
+     * names when nothing matches: {@code followsSourceArgsJava}, the property it follows (name, label
+     * and the label's catalog key), and {@code followsLabelArgsJava}, its own label. An entity without
+     * the key is left untouched.
      *
      * @param entity the entity
      * @param parameters the generation parameters
@@ -1246,6 +1252,18 @@ final class ModelParameterProcessor {
         }
         entity.put("followsLoads", loads);
         entity.put("haveFollows", "true");
+        String catalog = ModelTranslations.catalog(parameters);
+        for (Map<String, Object> property : asMaps(entity.get("properties"))) {
+            if (!truthy(property, "followsDerived")) {
+                continue;
+            }
+            String followed = str(property, "followsInput") == null ? str(property, "followsPathRelation") : str(property, "followsInput");
+            Map<String, Object> source = followed == null ? null : findProperty(entity, followed);
+            if (source != null && str(source, "refusalFieldArgsJava") != null) {
+                property.put("followsSourceArgsJava", source.get("refusalFieldArgsJava"));
+                property.put("followsLabelArgsJava", labelArgsJava(property, catalog));
+            }
+        }
     }
 
     /**
@@ -1405,11 +1423,15 @@ final class ModelParameterProcessor {
         }
         // The authored description is the property's @Documentation argument in the generated entity -
         // a Java string literal, so a quote in it ({@code Customer's "trade" name}) would end that
-        // literal and fail the compile of the whole generated module (#7295). The raw value stays for
-        // the form's own description paragraph, which is HTML text.
+        // literal and fail the compile of the whole generated module (#7295). The form's help line binds
+        // it through T() with its catalog entry `t.<COLUMN>_description` (#9495), so there the default
+        // text sits inside an attribute's JS string.
         String description = str(property, "description");
         if (description != null) {
             property.put("descriptionJavaLiteral", JavaLiterals.escape(description));
+            if (!description.isBlank()) {
+                property.put("descriptionJs", JsLiterals.attributeSafe(description));
+            }
         }
         // The series a document number is allocated from: authored free text ("Sales Invoice"), written
         // into the allocator call as a literal by both the repository and the numbering delegate.
@@ -2621,6 +2643,57 @@ final class ModelParameterProcessor {
         }
     }
 
+    /**
+     * Prepares the tools an entity offers to assistants (the intent's {@code tools:}, #9351) for the
+     * generated controller: each tool's Java names, its description as a string literal, the roles that
+     * may see it, and the properties it answers, is narrowed by and looks for text in - each with the
+     * Java type the entity declares for it.
+     *
+     * @param entities every entity in the model
+     */
+    private static void resolveTools(List<Map<String, Object>> entities) {
+        for (Map<String, Object> entity : entities) {
+            List<Map<String, Object>> tools = asMaps(entity.get("tools"));
+            if (tools.isEmpty()) {
+                continue;
+            }
+            String roles = ToolLiterals.roles(str(entity, "roleRead"), str(entity, "roleWrite"));
+            for (Map<String, Object> tool : tools) {
+                ToolLiterals.name(tool);
+                if (roles != null) {
+                    tool.put("rolesJava", roles);
+                }
+                tool.put("fieldProperties", toolProperties(entity, tool.get("fields")));
+                tool.put("byProperties", toolProperties(entity, tool.get("by")));
+                tool.put("textProperties", toolProperties(entity, tool.get("text")));
+            }
+        }
+    }
+
+    /** The named properties of an entity as a tool reads them, in the order named. */
+    private static List<Object> toolProperties(Map<String, Object> entity, Object names) {
+        List<Object> properties = new ArrayList<>();
+        if (!(names instanceof List<?> list)) {
+            return properties;
+        }
+        for (Object name : list) {
+            Map<String, Object> property = findProperty(entity, String.valueOf(name));
+            if (property == null) {
+                throw new IllegalStateException("A tool of entity [" + str(entity, "name") + "] names the property [" + name
+                        + "], which the entity does not have - regenerate the model");
+            }
+            Map<String, Object> entry = new LinkedHashMap<>();
+            String javaClass = str(property, "dataTypeJavaClass");
+            entry.put("name", property.get("name"));
+            entry.put("javaClass", javaClass);
+            entry.put("argumentJavaClass", ToolLiterals.argumentClass(javaClass));
+            entry.put("documentationJava", strOr(property, "descriptionJavaLiteral",
+                    strOr(property, "widgetLabelJavaLiteral", JavaLiterals.escape(String.valueOf(property.get("name"))))));
+            properties.add(entry);
+        }
+        return properties;
+    }
+
     /** A condition's term list, or the empty list - which every row and record satisfies. */
     private static String termsOrEmpty(String condition) {
         String terms = VisibleWhenLiterals.termsLiteral(condition);
@@ -3156,7 +3229,7 @@ final class ModelParameterProcessor {
         if (hasStrip) {
             property.put("normalizeStripJava", JavaLiterals.escape(strip));
             js.append(".split('').filter((c) => !'")
-              .append(attributeSafeJs(strip))
+              .append(JsLiterals.attributeSafe(strip))
               .append("'.includes(c)).join('')");
         }
         if (hasCase) {
@@ -3165,24 +3238,6 @@ final class ModelParameterProcessor {
         js.append(" : v)");
         property.put("normalizeJs", js.toString());
         return true;
-    }
-
-    /**
-     * The body of a single-quoted JavaScript string that is also safe inside a double-quoted HTML
-     * attribute: letters, digits and a few punctuation marks verbatim, everything else as
-     * {@code \\uXXXX}.
-     */
-    private static String attributeSafeJs(String raw) {
-        StringBuilder out = new StringBuilder(raw.length() * 2);
-        for (int i = 0; i < raw.length(); i++) {
-            char c = raw.charAt(i);
-            if (Character.isLetterOrDigit(c) && c < 128 || " -_.,:;()+/*=!?@%".indexOf(c) >= 0) {
-                out.append(c);
-            } else {
-                out.append(String.format("\\u%04x", (int) c));
-            }
-        }
-        return out.toString();
     }
 
     /**
