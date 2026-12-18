@@ -982,25 +982,25 @@ final class ModelParameterProcessor {
 
     /**
      * Hands a slots entity whose start is a timestamp what its repository's {@code requireBookableSlot}
-     * holds a user write to (#8097): {@code slotMessageArgs}, each rule's catalog key and
-     * default-language text by rule, and the window in minutes of the day - read as the picker reads
-     * it, so 09:00-18:00 by 30 means the same grid on both sides.
+     * holds a user write to (#8097): the {@code slotRules} flag, the resource the slots are booked per
+     * as a refusal names it ({@code slotResourceLabelJava}, its label and the label's catalog key,
+     * #9491), and the window in minutes of the day - read as the picker reads it, so 09:00-18:00 by 30
+     * means the same grid on both sides.
      *
      * @param entity the entity
      * @param parameters the generation parameters (project name and model file path)
      */
     private static void resolveSlotRules(Map<String, Object> entity, Map<String, Object> parameters) {
-        Map<String, Object> args = new LinkedHashMap<>();
-        for (Map.Entry<String, String> rule : ModelTranslations.slotMessages(entity)
-                                                               .entrySet()) {
-            String messageKey = ModelTranslations.slotMessageKey(entity, rule.getKey());
-            String catalogKey = ModelTranslations.catalogKey(parameters, ModelTranslations.CHECKS_CATALOG + "." + messageKey);
-            args.put(rule.getKey(), "\"" + JavaLiterals.escape(catalogKey) + "\", \"" + JavaLiterals.escape(rule.getValue()) + "\"");
-        }
-        if (args.isEmpty()) {
+        if (!ModelTranslations.hasSlotRules(entity)) {
             return;
         }
-        entity.put("slotMessageArgs", args);
+        entity.put("slotRules", Boolean.TRUE);
+        String resource = str(entity, "slotResourceProperty");
+        if (resource != null) {
+            String catalog = ModelTranslations.catalog(parameters);
+            propertyNamed(entity, resource).ifPresent(property -> entity.put("slotResourceLabelJava",
+                    "new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label(" + labelArgsJava(property, catalog) + ")"));
+        }
         entity.put("slotOpenMinute", minuteOfDay(strOr(entity, "slotOpen", "08:00")));
         entity.put("slotCloseMinute", minuteOfDay(strOr(entity, "slotClose", "18:00")));
         entity.put("slotStepMinutes", Integer.parseInt(strOr(entity, "slotStep", "30").trim()));
@@ -1014,24 +1014,30 @@ final class ModelParameterProcessor {
     }
 
     /**
-     * Hands every bounded derived column (#8096) the arguments of its refusal - the catalog key the
-     * en-US catalog writes it under and the default-language text - for the repository's
-     * {@code requireFits}. Run by {@code ModelGenerator} once it has marked the columns, which is after
-     * {@link #process}.
+     * Hands every bounded derived column (#8096) the largest value it stores, {@code overflowMax},
+     * which the repository's {@code requireFits} refuses a larger total with as a value of the shared
+     * {@code fieldOverflow} sentence (#9491), the field named by its label. Run by
+     * {@code ModelGenerator} once it has marked the columns, which is after {@link #process}.
      *
      * @param entity the entity
-     * @param parameters the generation parameters (project name and model file path)
      */
-    static void resolveOverflowChecks(Map<String, Object> entity, Map<String, Object> parameters) {
+    static void resolveOverflowChecks(Map<String, Object> entity) {
         for (Map<String, Object> property : asMaps(entity.get("properties"))) {
-            String messageKey = ModelTranslations.overflowMessageKey(entity, property);
-            if (messageKey != null) {
-                String catalogKey = ModelTranslations.catalogKey(parameters, ModelTranslations.CHECKS_CATALOG + "." + messageKey);
-                property.put("overflowMessageArgsJava", "\"" + JavaLiterals.escape(catalogKey) + "\", \""
-                        + JavaLiterals.escape(ModelTranslations.overflowMessage(entity, property)) + "\"");
+            if ("true".equals(property.get("overflowChecked"))) {
+                property.put("overflowMax", columnMaximum(property));
                 entity.put("hasOverflowChecks", Boolean.TRUE);
             }
         }
+    }
+
+    /**
+     * The largest value a {@code DECIMAL(p, s)} column stores, e.g. {@code 9999.99} for (6, 2). Only a
+     * column whose precision and scale are whole numbers is marked {@code overflowChecked}.
+     */
+    private static String columnMaximum(Map<String, Object> property) {
+        int precision = ModelValues.wholeNumber(property, "dataPrecision");
+        int scale = ModelValues.wholeNumber(property, "dataScale");
+        return (precision > scale ? "9".repeat(precision - scale) : "0") + (scale > 0 ? "." + "9".repeat(scale) : "");
     }
 
     /**

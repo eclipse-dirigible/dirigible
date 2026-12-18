@@ -118,4 +118,33 @@ class RecordRefusalsTest {
         assertEquals("application-core:generated.checks.lifecycleMove", CheckMessages.platformKey(CATALOG + ".checks.lifecycleMove"));
         assertNull(CheckMessages.platformKey(CATALOG + ".t.INVOICES_INVOICE"));
     }
+
+    /**
+     * dirigible #9491: a slot another record holds for the same resource is refused by the shared
+     * sentence, the entity and the resource named by their translated labels - never by the resource's
+     * property name.
+     */
+    @Test
+    void aBookedSlotNamesTheEntityAndTheResourceByTheirTranslatedLabels() {
+        String clinic = "clinic:clinic-model";
+        Label appointment = new Label("Appointment", clinic + ".t.CLINIC_APPOINTMENT");
+        Label physician = new Label("Physician", clinic + ".t.APPOINTMENT_EMPLOYEE");
+        Map<String, String> bg = Map.of( //
+                clinic + ".t.CLINIC_APPOINTMENT", "Преглед", //
+                clinic + ".t.APPOINTMENT_EMPLOYEE", "Лекар", //
+                "application-core:generated.checks.slotsBookedFor", "Този час за „{entity}“ вече е запазен за този запис „{resource}“");
+        CheckMessages.CatalogReader catalogs = (language, key) -> "bg".equals(language) ? bg.get(key) : null;
+
+        ValidationException refusal = RecordRefusals.refusal("bg", catalogs, clinic, RecordRefusals.SLOTS_BOOKED_FOR_KEY,
+                RecordRefusals.SLOTS_BOOKED_FOR_TEXT, "At", "entity", appointment, "resource", physician);
+
+        assertEquals("Този час за „Преглед“ вече е запазен за този запис „Лекар“", refusal.getMessage());
+        assertEquals(clinic + ".checks.slotsBookedFor", refusal.getMessageKey());
+        assertEquals(Map.of("entity", "Преглед", "resource", "Лекар"), refusal.getMessageParams());
+        assertEquals("At", refusal.getField());
+
+        ValidationException english = RecordRefusals.refusal(null, catalogs, clinic, RecordRefusals.SLOTS_BOOKED_FOR_KEY,
+                RecordRefusals.SLOTS_BOOKED_FOR_TEXT, "At", "entity", appointment, "resource", physician);
+        assertEquals("This Appointment slot is already booked for this Physician", english.getMessage());
+    }
 }

@@ -155,6 +155,19 @@ public final class FieldRefusals {
     public static final String REFERENCE_MISSING_TEXT = "{label} {id} does not exist";
 
     /**
+     * The key, under a catalog's {@code checks}, of the sentence refusing a derived total its column
+     * cannot hold.
+     */
+    public static final String OVERFLOW_KEY = "fieldOverflow";
+
+    /**
+     * The default-language sentence refusing a derived total its column cannot hold - a roll-up or a
+     * calculated sum pushed past its {@code DECIMAL(p, s)}: {@code {value}} is the total the write
+     * would have produced, {@code {max}} the largest value the column stores (dirigible #8096, #9491).
+     */
+    public static final String OVERFLOW_TEXT = "'{label}' would become {value}, more than the {max} it can hold";
+
+    /**
      * The key, under a catalog's {@code checks}, of the sentence refusing a typed value no record of a
      * derived relation's target corresponds to.
      */
@@ -451,6 +464,23 @@ public final class FieldRefusals {
     public static ValidationException referenceMissing(String catalog, String field, String label, String labelKey, Object id) {
         return refusal(CheckMessages.language(), CheckMessages::readCatalog, catalog, REFERENCE_MISSING_KEY, REFERENCE_MISSING_TEXT, field,
                 label, labelKey, "id", id);
+    }
+
+    /**
+     * The refusal of a derived total its column cannot hold (dirigible #9491).
+     *
+     * @param catalog the entity's model catalog ({@code <project>:<catalog prefix>}), or {@code null}
+     * @param field the total's property
+     * @param label the property's default-language label
+     * @param labelKey the fully qualified catalog key of that label, or {@code null}
+     * @param value the total the write would have produced
+     * @param max the largest value the column stores
+     * @return the exception to throw - mapped to HTTP 400 carrying the key, the parameters and the
+     *         field
+     */
+    public static ValidationException overflow(String catalog, String field, String label, String labelKey, Object value, Object max) {
+        return refusal(CheckMessages.language(), CheckMessages::readCatalog, catalog, OVERFLOW_KEY, OVERFLOW_TEXT, field, label, labelKey,
+                "value", value, "max", max);
     }
 
     /**
