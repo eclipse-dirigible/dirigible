@@ -3009,10 +3009,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($property.followsKind == "longestPrefix" || $property.followsKind == "lookup")
         // ${property.name} = ${property.follows}
 #if($property.followsDerived == "true")
-        entity.${property.name} = followed${property.name}(entity.${property.followsInput});
+        entity.${property.name} = followed${property.name}(entity.${property.followsInput}#if($property.relationshipEntityName == $name), entity.${pkPropertyName}#end);
 #else
         if (#followsWaits($property)) {
-            entity.${property.name} = followed${property.name}(entity.${property.followsInput});
+            entity.${property.name} = followed${property.name}(entity.${property.followsInput}#if($property.relationshipEntityName == $name), entity.${pkPropertyName}#end);
         }
 #end
 #elseif($property.followsKind == "path" && $property.followsDerived == "true")
@@ -3066,8 +3066,12 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * The ${property.relationshipEntityName} whose ${property.followsTargetProperty} is the longest proper
      * prefix of the typed text (intent follows: ${property.follows}, #9326), or {@code null} when the
      * text is blank, has no proper prefix or none is a ${property.followsTargetProperty}.
+#if($property.relationshipEntityName == $name)
+     * The row being written is never its own match: on an update its stored text is still the old one,
+     * which may be a prefix of the new one (#9481).
+#end
      */
-    private static ${property.dataTypeJavaClass} followed${property.name}(String typed) {
+    private static ${property.dataTypeJavaClass} followed${property.name}(String typed#if($property.relationshipEntityName == $name), Object ownKey#end) {
         if (typed == null || typed.length() < 2) {
             return null;
         }
@@ -3080,6 +3084,11 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         for (var row : new ${property.targetRepositoryClass}().findAll(
                 org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().in("${property.followsTargetProperty}", prefixes))) {
             String candidate = row.${property.followsTargetProperty};
+#if($property.relationshipEntityName == $name)
+            if (ownKey != null && ownKey.equals(row.${property.widgetDropDownKey})) {
+                continue;
+            }
+#end
             if (candidate != null && candidate.length() > foundLength) {
                 found = row.${property.widgetDropDownKey};
                 foundLength = candidate.length();
@@ -3093,8 +3102,11 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * The one ${property.relationshipEntityName} whose ${property.followsTargetProperty} equals the typed
      * text#if($property.followsFrom) from character ${property.followsFrom}, ${property.followsLength} long#end
      * (intent follows: ${property.follows}, #9326), or {@code null} when there is none or several.
+#if($property.relationshipEntityName == $name)
+     * The row being written is never its own match (#9481).
+#end
      */
-    private static ${property.dataTypeJavaClass} followed${property.name}(String typed) {
+    private static ${property.dataTypeJavaClass} followed${property.name}(String typed#if($property.relationshipEntityName == $name), Object ownKey#end) {
 #if($property.followsFrom)
         if (typed == null || typed.length() < ${property.followsFrom} - 1 + ${property.followsLength}) {
             return null;
@@ -3117,7 +3129,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         }
 #end
         var rows = new ${property.targetRepositoryClass}().findAll(
-                org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().eq("${property.followsTargetProperty}", value), 2, 0);
+                org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().eq("${property.followsTargetProperty}", value)#if($property.relationshipEntityName == $name), 3#else, 2#end, 0);
+#if($property.relationshipEntityName == $name)
+        rows = rows.stream().filter(row -> ownKey == null || !ownKey.equals(row.${property.widgetDropDownKey})).toList();
+#end
         return rows.size() == 1 ? rows.get(0).${property.widgetDropDownKey} : null;
     }
 #end
