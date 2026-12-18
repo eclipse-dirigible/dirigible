@@ -22,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.eclipse.dirigible.components.base.context.AssistantOrigin;
 import org.eclipse.dirigible.sdk.security.User;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -62,6 +63,14 @@ public final class History {
      * write-back, any targeted single-column write.
      */
     public static final String SYSTEM = "SYSTEM";
+
+    /**
+     * {@code Source} value for a write an assistant proposed and its author confirmed in the
+     * application. The write is the person's, named in {@code ChangedBy}; this says where it came from.
+     * The platform sets it, whatever source the writer passes, for every row written by the request
+     * that confirms a proposal.
+     */
+    public static final String ASSISTANT = "ASSIST";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(History.class);
 
@@ -179,6 +188,7 @@ public final class History {
                 + " VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
         Timestamp changedAt = Timestamp.from(Instant.now());
         String changedBy = currentUser();
+        String recorded = AssistantOrigin.isBound() ? ASSISTANT : source;
         try (Connection connection = Database.getConnection(); PreparedStatement statement = connection.prepareStatement(script)) {
             for (Object[] row : rows) {
                 statement.setObject(1, id);
@@ -188,7 +198,7 @@ public final class History {
                 statement.setString(5, (String) row[2]);
                 statement.setTimestamp(6, changedAt);
                 statement.setString(7, changedBy);
-                statement.setString(8, source);
+                statement.setString(8, recorded);
                 statement.addBatch();
             }
             statement.executeBatch();

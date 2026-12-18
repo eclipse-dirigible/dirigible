@@ -1693,6 +1693,49 @@ class GlueGenerator {
         bindPromptFields(item, context);
         context.put("refusalCatalogJava", javaStringOrNull(strOr(item, "refusalCatalog", "")));
         context.put("personalSurface", "false");
+        bindTransitionTools(item, context);
+    }
+
+    /**
+     * Binds the tools that propose the transition to assistants (intent {@code tools:} with
+     * {@code action:}, #9353): each tool's Java names, the write gate as a {@code @Roles} array, and
+     * the inputs the move asks for as typed arguments, each with the label its prompt is asked by. A
+     * .glue without the key offers none.
+     *
+     * @param item the descriptor
+     * @param context the template context, with its prompt fields bound
+     */
+    @SuppressWarnings("unchecked")
+    private static void bindTransitionTools(Map<String, Object> item, Map<String, Object> context) {
+        List<Map<String, Object>> tools = new ArrayList<>();
+        Map<String, Map<String, Object>> prompts = new LinkedHashMap<>();
+        ((List<Map<String, Object>>) context.get("promptFields")).forEach(field -> prompts.put(str(field, "prop"), field));
+        String writeRoles = strOr(item, "writeRoles", "");
+        for (Map<String, Object> declared : asMaps(item.get("tools"))) {
+            Map<String, Object> tool = new LinkedHashMap<>(declared);
+            ToolLiterals.name(tool);
+            // an empty gate admits nobody, as the run itself: the tool is then shown to nobody either
+            tool.put("rolesJava", writeRoles.isBlank() ? "\"\"" : ToolLiterals.quoted(writeRoles, null));
+            List<Map<String, Object>> inputs = new ArrayList<>();
+            for (Map<String, Object> input : asMaps(declared.get("inputs"))) {
+                Map<String, Object> prompt = prompts.get(str(input, "prop"));
+                if (prompt == null) {
+                    continue;
+                }
+                Map<String, Object> bound = new LinkedHashMap<>();
+                bound.put("prop", str(input, "prop"));
+                bound.put("javaClass", ToolLiterals.promptClass(str(input, "type")));
+                bound.put("labelJava", prompt.get("labelJava"));
+                bound.put("labelKeyJava", prompt.get("labelKeyJava"));
+                bound.put("documentationJava", JavaLiterals.escape(strOr(prompt, "label", str(input, "prop"))));
+                inputs.add(bound);
+            }
+            tool.put("inputs", inputs);
+            tools.add(tool);
+        }
+        context.put("tools", tools);
+        context.put("toolActionLabelJava", javaString(strOr(item, "actionLabel", NamingHelper.humanizeName(strOr(item, "name", "")))));
+        context.put("toolActionLabelKeyJava", javaStringOrNull(strOr(item, "actionLabelKey", "")));
     }
 
     /**

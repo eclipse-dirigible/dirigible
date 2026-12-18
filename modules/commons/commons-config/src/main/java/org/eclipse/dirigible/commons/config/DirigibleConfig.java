@@ -699,6 +699,24 @@ public enum DirigibleConfig {
     MCP_CALL_RECORD_RETENTION_DAYS("DIRIGIBLE_MCP_CALL_RECORD_RETENTION_DAYS", "90"),
 
     /**
+     * How many hours a change an assistant proposed waits for its author to confirm it in the
+     * application. After that it is refused and removed. At least one hour.
+     */
+    MCP_PROPOSAL_EXPIRY_HOURS("DIRIGIBLE_MCP_PROPOSAL_EXPIRY_HOURS", "72"),
+
+    /**
+     * How many proposals of assistants one person may have waiting in one tenant. A tool call beyond it
+     * is refused until the person has confirmed or dismissed some. At least one.
+     */
+    MCP_PROPOSALS_MAX_PENDING_PER_PERSON("DIRIGIBLE_MCP_PROPOSALS_MAX_PENDING_PER_PERSON", "20"),
+
+    /**
+     * The largest proposal, in bytes of UTF-8 of its arguments, a tool call may leave waiting. At least
+     * one kibibyte.
+     */
+    MCP_PROPOSAL_MAX_BYTES("DIRIGIBLE_MCP_PROPOSAL_MAX_BYTES", "65536"),
+
+    /**
      * Interval (seconds) between ticks of the watchdog that re-attempts client-Java runtime state a
      * previous pass could not establish - a JMS subscription the broker refused, a job registration
      * that threw.

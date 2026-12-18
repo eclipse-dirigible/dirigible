@@ -43,6 +43,11 @@ public class ToolIntent {
     private String search;
     private String report;
     private String endpoint;
+    /** The entity a record of which the tool proposes to create. */
+    private String create;
+    /** The entity a record of which the tool proposes to change. */
+    private String update;
+    /** The transition the tool proposes to run on a record. */
     private String action;
     /**
      * The fields and to-one relations a search is narrowed by, each an argument compared for equality.
@@ -50,7 +55,10 @@ public class ToolIntent {
     private List<String> by = new ArrayList<>();
     /** The text fields a search looks for its one {@code query} argument in. */
     private List<String> text = new ArrayList<>();
-    /** The members of the entity the tool answers; every one it may offer when empty. */
+    /**
+     * The members of the entity a read or a search answers - every one it may offer when empty - or the
+     * members a create or an update may write, which are always named.
+     */
     private List<String> fields = new ArrayList<>();
 
     public String getName() {
@@ -99,6 +107,22 @@ public class ToolIntent {
 
     public void setEndpoint(String endpoint) {
         this.endpoint = endpoint;
+    }
+
+    public String getCreate() {
+        return create;
+    }
+
+    public void setCreate(String create) {
+        this.create = create;
+    }
+
+    public String getUpdate() {
+        return update;
+    }
+
+    public void setUpdate(String update) {
+        this.update = update;
     }
 
     public String getAction() {

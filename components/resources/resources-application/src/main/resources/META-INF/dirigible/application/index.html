@@ -106,6 +106,15 @@
                       <svg role="presentation" x-h-lucide data-lucide="inbox"></svg><span x-text="T('application-core:shell.nav.inbox', 'Inbox')"></span>
                     </button>
                   </li>
+                  <!-- The changes assistants proposed on this person's behalf (#9353): offered while one waits. -->
+                  <li x-h-sidebar-menu-item x-show="$store.proposals && ($store.proposals.count > 0 || (!hostedUrl && currentPath.indexOf('/proposals') === 0))" x-cloak>
+                    <button id="shell-nav-proposals" x-h-sidebar-menu-nav :data-active="(!hostedUrl && currentPath.indexOf('/proposals') === 0)" @click="navigate('/proposals')">
+                      <svg role="presentation" x-h-lucide data-lucide="bot"></svg><span x-text="T('application-core:shell.nav.proposals', 'Proposals')"></span>
+                      <span x-h-sidebar-menu-badge x-show="$store.proposals && $store.proposals.count" role="img"
+                            :aria-label="T('application-core:shell.nav.waitingProposals', 'Proposals waiting: {{count}}', { count: $store.proposals ? $store.proposals.count : 0 })"
+                            x-text="$store.proposals ? $store.proposals.count : ''"></span>
+                    </button>
+                  </li>
                   <li x-h-sidebar-menu-item x-show="$store.issues.available">
                     <button id="shell-nav-issues" x-h-sidebar-menu-nav :data-active="isBuiltinActive('/issues')" @click="navigate('/issues')">
                       <svg role="presentation" x-h-lucide data-lucide="message-square-warning"></svg><span x-text="T('application-core:shell.nav.issues', 'Issues')"></span>
@@ -555,6 +564,8 @@
     <template x-route="/dashboard" x-template.target.app="./views/_dashboard.html"></template>
     <template x-route="/inbox" x-template.target.app="/services/web/application-core/shell/views/_inbox.html"></template>
     <template x-route="/issues" x-template.target.app="/services/web/application-core/shell/views/_issues.html"></template>
+    <template x-route="/proposals" x-template.target.app="/services/web/application-core/shell/views/_proposals.html"></template>
+    <template x-route="/proposals/:id" x-template.target.app="/services/web/application-core/shell/views/_proposals.html"></template>
     <template x-route="/documents" x-template.target.app="/services/web/application-core/shell/views/_documents.html"></template>
     <template x-route="/reports" x-template.target.app="/services/web/application-core/shell/views/_reports.html"></template>
     <!-- /reports/<name> deep-links a specific report (restored on refresh); applyRoute resolves the store selection. -->
@@ -602,6 +613,7 @@
     <script src="/services/web/application-core/shell/js/stores/about.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/printTemplates.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/assistants.js" defer></script>
+    <script src="/services/web/application-core/shell/js/stores/proposals.js" defer></script>
   <script src="/services/web/application-core/shell/js/stores/tenantUsers.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/tenantExport.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/seedPacks.js" defer></script>

@@ -46,6 +46,21 @@ public record McpCaller(String tenantId, String username, McpCall.SignIn signIn,
         return new McpCaller(tenantId, authentication.getName(), signInOf(request), null, null, null);
     }
 
+    /**
+     * The person who decides on a proposal in the application: how they are signed in now, and the
+     * assistant the proposal came through.
+     *
+     * @param tenantId the tenant the request runs in
+     * @param authentication the signed-in person
+     * @param request the request
+     * @param proposer the caller the proposal was made by, which names the assistant
+     * @return the caller
+     */
+    public static McpCaller deciding(String tenantId, Authentication authentication, HttpServletRequest request, McpCaller proposer) {
+        return new McpCaller(tenantId, authentication.getName(), signInOf(request), proposer.connectionId(), proposer.clientId(),
+                proposer.clientName());
+    }
+
     private static McpCall.SignIn signInOf(HttpServletRequest request) {
         String header = request.getHeader(HttpHeaders.AUTHORIZATION);
         if (header != null && header.regionMatches(true, 0, BEARER, 0, BEARER.length())) {

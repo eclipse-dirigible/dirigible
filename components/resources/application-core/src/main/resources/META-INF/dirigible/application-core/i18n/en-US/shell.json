@@ -22,7 +22,9 @@
       "navigation": "Navigation",
       "loadingPage": "Loading page",
       "breadcrumb": "Breadcrumb",
-      "openTasks": "Open tasks: {{count}}"
+      "openTasks": "Open tasks: {{count}}",
+      "proposals": "Proposals",
+      "waitingProposals": "Proposals waiting: {{count}}"
     },
     "user": {
       "user": "User",
@@ -901,7 +903,12 @@
         "ERROR": "Failed",
         "UNKNOWN_TOOL": "Unknown tool",
         "RATE_LIMITED": "Too many calls",
-        "TOO_LARGE": "Result too large"
+        "TOO_LARGE": "Result too large",
+        "PROPOSED": "Proposed",
+        "CONFIRMED": "Confirmed",
+        "DISMISSED": "Dismissed",
+        "REFUSED": "Refused at confirmation",
+        "EXPIRED": "Expired"
       },
       "milliseconds": "{{value}} ms",
       "noLimit": "No limit",
@@ -917,6 +924,42 @@
         "gone": "This connection has already ended.",
         "failed": "The server could not do this. Try again."
       }
+    },
+    "proposals": {
+      "refresh": "Refresh",
+      "none": "No proposals",
+      "noneHint": "When an assistant proposes a change on your behalf, it waits here until you confirm or dismiss it.",
+      "proposedAt": "Proposed {{time}}",
+      "noneSelected": "No proposal selected",
+      "selectHint": "Select a proposal to read what it would change.",
+      "dismiss": "Dismiss",
+      "confirm": "Confirm",
+      "noticeTitle": "An assistant proposed this change. Nothing has been changed.",
+      "notice": "Read every value below: an assistant may have been misled by what it read. Confirm makes the change as you, with your roles, by the rules of the application. Dismiss discards the proposal.",
+      "notMade": "Not changed",
+      "toolGone": "The application no longer offers the tool this proposal was made with, so it cannot be confirmed.",
+      "reviewFailed": "The application could not show what the record holds now",
+      "application": "Application",
+      "tool": "Tool",
+      "assistant": "Assistant",
+      "assistantUnnamed": "Not named",
+      "proposed": "Proposed",
+      "expires": "Waits until",
+      "noFields": "This proposal carries no values of its own.",
+      "field": "Field",
+      "current": "Now",
+      "proposedValue": "Proposed",
+      "changed": "Changes",
+      "empty": "(empty)",
+      "yes": "Yes",
+      "no": "No",
+      "confirmed": "The change was made.",
+      "dismissed": "The proposal was dismissed. Nothing was changed.",
+      "refused": "The application refused the change: {{reason}}",
+      "forbidden": "You may no longer make this change, so it was not made.",
+      "notFound": "This proposal no longer waits, or is not yours.",
+      "offline": "The server could not be reached. Try again in a moment.",
+      "failed": "The change was not made. Try again in a moment."
     }
   }
 }

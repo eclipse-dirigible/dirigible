@@ -63,6 +63,17 @@ final class ToolLiterals {
         if (roleRead == null || roleRead.isBlank()) {
             return null;
         }
+        return quoted(roleRead, roleWrite);
+    }
+
+    /**
+     * The roles of comma-separated gates as the elements of a {@code @Roles} array, each once.
+     *
+     * @param roleRead the first gate
+     * @param roleWrite the second gate, or null
+     * @return the quoted role names separated by commas
+     */
+    static String quoted(String roleRead, String roleWrite) {
         Set<String> roles = new LinkedHashSet<>();
         for (String gate : new String[] {roleRead, roleWrite == null ? "" : roleWrite}) {
             for (String role : gate.split(",")) {
@@ -134,6 +145,23 @@ final class ToolLiterals {
      * @param javaClass the property's Java type
      * @return the argument's Java type
      */
+    /**
+     * The type of an argument a tool proposes for an input a transition asks for, by the intent type of
+     * the field: the JSON type its answer is posted in, which the transition converts itself.
+     *
+     * @param type the intent type of the prompted field, or {@code relation}
+     * @return the argument's Java type
+     */
+    static String promptClass(String type) {
+        return switch (type == null ? "" : type) {
+            case "integer", "int", "relation" -> "Integer";
+            case "long" -> "Long";
+            case "decimal", "double" -> "java.math.BigDecimal";
+            case "boolean" -> "Boolean";
+            default -> "String";
+        };
+    }
+
     static String argumentClass(String javaClass) {
         return ARGUMENT_CLASSES.contains(javaClass) ? javaClass : "String";
     }

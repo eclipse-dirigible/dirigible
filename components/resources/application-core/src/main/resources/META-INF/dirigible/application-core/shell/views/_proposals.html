@@ -1,0 +1,155 @@
+<!--
+
+    Copyright (c) 2010-2026 Eclipse Dirigible contributors
+
+    All rights reserved. This program and the accompanying materials
+    are made available under the terms of the Eclipse Public License v2.0
+    which accompanies this distribution, and is available at
+    http://www.eclipse.org/legal/epl-v20.html
+
+    SPDX-FileCopyrightText: Eclipse Dirigible contributors
+    SPDX-License-Identifier: EPL-2.0
+
+-->
+<!-- Built-in Proposals (#9353) - the changes AI assistants proposed on behalf of the signed-in person:
+     the list on the left, the selected proposal on the right with every field it would write beside
+     the value the record holds now. Nothing a proposal carries is trusted: every value is rendered as
+     plain text (x-text only, never x-html), nothing here can be edited, and only the Confirm button -
+     a request of this signed-in page - makes the change. Everything is read from the shared
+     `proposals` store, which reads /services/security/mcp/proposals: the caller's own proposals in
+     the current tenant, nothing else. -->
+<div id="proposals-page" x-data class="vbox size-full" x-init="$store.proposals.enterPage()">
+  <div x-h-toolbar data-variant="transparent">
+    <span x-h-toolbar-title class="text-2xl font-semibold tracking-tight" x-text="$store.proposals.t('shell.nav.proposals', 'Proposals')"></span>
+    <span x-h-badge data-variant="information" x-text="$store.proposals.count"></span>
+    <div x-h-toolbar-spacer></div>
+    <button x-h-button data-variant="outline" data-size="sm" id="proposals-refresh" @click="$store.proposals.loadList()">
+      <svg role="presentation" x-h-lucide data-lucide="refresh-cw"></svg><span x-text="$store.proposals.t('shell.proposals.refresh', 'Refresh')"></span>
+    </button>
+  </div>
+
+  <div x-h-split class="flex-1" data-orientation="horizontal" data-variant="border">
+    <div x-h-split-panel data-size="30%" data-min="280" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
+      <div x-show="$store.proposals.loaded && $store.proposals.count === 0" x-h-info-page class="p-4" id="proposals-none">
+        <div x-h-info-page-header>
+          <div x-h-info-page-media.icon><svg x-h-lucide data-lucide="bot" role="presentation" aria-hidden="true"></svg></div>
+          <div x-h-info-page-title x-text="$store.proposals.t('shell.proposals.none', 'No proposals')"></div>
+          <div x-h-info-page-description x-text="$store.proposals.t('shell.proposals.noneHint', 'When an assistant proposes a change on your behalf, it waits here until you confirm or dismiss it.')"></div>
+        </div>
+      </div>
+      <div x-show="$store.proposals.count" x-h-table-container.scroll class="size-full">
+        <table x-h-table data-borders="rows">
+          <tbody x-h-table-body>
+            <template x-for="proposal in $store.proposals.items" :key="proposal.id">
+              <tr x-h-table-row data-hoverable="true" :data-proposal="proposal.id" :data-state="$store.proposals.isSelected(proposal) ? 'selected' : ''"
+                  @click="$store.proposals.select(proposal.id)" class="cursor-pointer">
+                <td x-h-table-cell>
+                  <div class="vbox gap-1">
+                    <span class="font-medium wrap-anywhere" x-text="proposal.tool"></span>
+                    <span class="text-sm wrap-anywhere" x-text="proposal.application"></span>
+                    <span x-h-text.muted class="text-xs" x-text="$store.proposals.t('shell.proposals.proposedAt', 'Proposed {{time}}', { time: $store.proposals.time(proposal.createdAt) })"></span>
+                  </div>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div x-h-split-panel data-size="70%" data-min="360" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
+      <div x-show="!$store.proposals.selected" class="vbox gap-3 p-4">
+        <div x-show="$store.proposals.error" x-cloak x-h-alert data-variant="warning" role="alert" id="proposals-list-refusal">
+          <div x-h-alert-description x-text="$store.proposals.error"></div>
+        </div>
+        <div x-h-info-page>
+          <div x-h-info-page-header>
+            <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-info" role="presentation" aria-hidden="true"></svg></div>
+            <div x-h-info-page-title x-text="$store.proposals.t('shell.proposals.noneSelected', 'No proposal selected')"></div>
+            <div x-h-info-page-description x-text="$store.proposals.t('shell.proposals.selectHint', 'Select a proposal to read what it would change.')"></div>
+          </div>
+        </div>
+      </div>
+
+      <div x-show="$store.proposals.selected" class="vbox size-full" id="proposals-detail">
+        <div x-h-toolbar data-variant="transparent">
+          <span x-h-toolbar-title class="truncate" id="proposals-detail-title" x-text="$store.proposals.titleOf($store.proposals.selected)"></span>
+          <span x-h-badge data-variant="outline" x-show="$store.proposals.targetOf($store.proposals.selected)" x-text="$store.proposals.targetOf($store.proposals.selected)"></span>
+          <div x-h-toolbar-spacer></div>
+          <button x-h-button data-variant="outline" data-size="sm" id="proposals-dismiss" :disabled="$store.proposals.busy"
+                  @click="$store.proposals.dismiss()" x-text="$store.proposals.t('shell.proposals.dismiss', 'Dismiss')"></button>
+          <button x-h-button data-variant="primary" data-size="sm" id="proposals-confirm"
+                  :disabled="$store.proposals.busy || !$store.proposals.selected?.available"
+                  @click="$store.proposals.confirm()" x-text="$store.proposals.t('shell.proposals.confirm', 'Confirm')"></button>
+        </div>
+
+        <div class="vbox gap-4 p-4 flex-1 overflow-y-auto">
+          <div x-h-alert data-variant="information" role="note" id="proposals-notice">
+            <svg x-h-lucide role="presentation" data-lucide="bot"></svg>
+            <div x-h-alert-title x-text="$store.proposals.t('shell.proposals.noticeTitle', 'An assistant proposed this change. Nothing has been changed.')"></div>
+            <div x-h-alert-description x-text="$store.proposals.t('shell.proposals.notice', 'Read every value below: an assistant may have been misled by what it read. Confirm makes the change as you, with your roles, by the rules of the application. Dismiss discards the proposal.')"></div>
+          </div>
+
+          <div x-show="$store.proposals.error" x-cloak x-h-alert data-variant="negative" role="alert" id="proposals-refusal">
+            <svg x-h-lucide role="presentation" data-lucide="circle-x"></svg>
+            <div x-h-alert-title x-text="$store.proposals.t('shell.proposals.notMade', 'Not changed')"></div>
+            <div x-h-alert-description x-text="$store.proposals.error"></div>
+          </div>
+
+          <div x-show="$store.proposals.selected && !$store.proposals.selected.available" x-cloak x-h-alert data-variant="warning" role="alert" id="proposals-unavailable">
+            <div x-h-alert-description x-text="$store.proposals.t('shell.proposals.toolGone', 'The application no longer offers the tool this proposal was made with, so it cannot be confirmed.')"></div>
+          </div>
+
+          <div x-show="$store.proposals.selected?.reviewError" x-cloak x-h-alert data-variant="warning" role="alert" id="proposals-review-error">
+            <div x-h-alert-title x-text="$store.proposals.t('shell.proposals.reviewFailed', 'The application could not show what the record holds now')"></div>
+            <div x-h-alert-description x-text="$store.proposals.selected?.reviewError || ''"></div>
+          </div>
+
+          <dl class="grid gap-x-6 gap-y-2 text-sm" style="grid-template-columns: max-content 1fr" id="proposals-facts">
+            <dt x-h-text.muted x-text="$store.proposals.t('shell.proposals.application', 'Application')"></dt>
+            <dd class="wrap-anywhere" x-text="$store.proposals.selected?.application || ''"></dd>
+            <dt x-h-text.muted x-text="$store.proposals.t('shell.proposals.tool', 'Tool')"></dt>
+            <dd class="wrap-anywhere">
+              <span class="font-medium" x-text="$store.proposals.selected?.tool || ''"></span>
+              <span class="block whitespace-pre-wrap" x-show="$store.proposals.selected?.description" x-text="$store.proposals.selected?.description || ''"></span>
+            </dd>
+            <dt x-h-text.muted x-text="$store.proposals.t('shell.proposals.assistant', 'Assistant')"></dt>
+            <dd class="wrap-anywhere" x-text="$store.proposals.selected?.clientName || $store.proposals.t('shell.proposals.assistantUnnamed', 'Not named')"></dd>
+            <dt x-h-text.muted x-text="$store.proposals.t('shell.proposals.proposed', 'Proposed')"></dt>
+            <dd x-text="$store.proposals.time($store.proposals.selected?.createdAt)"></dd>
+            <dt x-h-text.muted x-text="$store.proposals.t('shell.proposals.expires', 'Waits until')"></dt>
+            <dd x-text="$store.proposals.time($store.proposals.selected?.expiresAt)"></dd>
+          </dl>
+
+          <div x-show="($store.proposals.selected?.fields || []).length === 0" x-h-text.muted class="text-sm" id="proposals-no-fields"
+               x-text="$store.proposals.t('shell.proposals.noFields', 'This proposal carries no values of its own.')"></div>
+
+          <div x-show="($store.proposals.selected?.fields || []).length" x-h-table-container data-border>
+            <table x-h-table data-borders="rows" id="proposals-fields">
+              <thead x-h-table-header>
+                <tr x-h-table-row>
+                  <th x-h-table-head scope="col" x-text="$store.proposals.t('shell.proposals.field', 'Field')"></th>
+                  <th x-h-table-head scope="col" x-text="$store.proposals.t('shell.proposals.current', 'Now')"></th>
+                  <th x-h-table-head scope="col" x-text="$store.proposals.t('shell.proposals.proposedValue', 'Proposed')"></th>
+                </tr>
+              </thead>
+              <tbody x-h-table-body>
+                <template x-for="field in ($store.proposals.selected?.fields || [])" :key="field.name">
+                  <tr x-h-table-row :data-field="field.name" :data-changed="field.changed ? 'true' : 'false'">
+                    <td x-h-table-cell class="font-medium wrap-anywhere" x-text="field.label"></td>
+                    <td x-h-table-cell class="whitespace-pre-wrap wrap-anywhere" x-h-text.muted x-text="$store.proposals.display(field.current, field.currentText)"></td>
+                    <td x-h-table-cell class="whitespace-pre-wrap wrap-anywhere">
+                      <span :class="field.changed ? 'font-semibold' : ''" x-text="$store.proposals.display(field.proposed, field.proposedText)"></span>
+                      <span x-h-badge data-size="sm" data-variant="warning" class="ml-2" x-show="field.changed"
+                            x-text="$store.proposals.t('shell.proposals.changed', 'Changes')"></span>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

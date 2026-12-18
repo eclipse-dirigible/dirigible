@@ -686,6 +686,61 @@ public class ${controllerClass} {
         }
     }
 #end
+#if(!$personal && $tools && $tools.size() > 0)
+## The move as assistants are offered it (intent `tools:` with `action:`, #9353). A call of the tool
+## never reaches these: the platform stores it as a proposal, the person it was made for reviews it in
+## the application, and only their confirmation makes this REST call - which is the run above.
+#foreach($tool in $tools)
+#if($tool.inputs.size() > 0)
+
+    /** What the tool {@code ${tool.name}} proposes for the inputs the move asks for. */
+    public record ${tool.javaName}Input(#foreach($input in $tool.inputs)@org.eclipse.dirigible.sdk.platform.Documentation("${input.documentationJava}") ${input.javaClass} ${input.prop}#if($foreach.hasNext), #end#end) {
+    }
+#end
+
+    @Post("/tools/${tool.name}/{id}")
+    @org.eclipse.dirigible.sdk.mcp.Tool(name = "${tool.nameJava}", value = "${tool.descriptionJava}")
+    @org.eclipse.dirigible.sdk.security.Roles({${tool.rolesJava}})
+    public String tool${tool.javaName}(@org.eclipse.dirigible.sdk.http.PathParam("id") @org.eclipse.dirigible.sdk.platform.Documentation("The id of the ${entity}") Integer id#if($tool.inputs.size() > 0), @Body ${tool.javaName}Input input#end) {
+        // Reached only by the confirmation of the person the proposal waits for - never by the tool call.
+        Request req = new Request();
+        req.id = id;
+#if($tool.inputs.size() > 0)
+        req.values = new java.util.LinkedHashMap<>();
+        if (input != null) {
+#foreach($input in $tool.inputs)
+            if (input.${input.prop}() != null) {
+                req.values.put("${input.prop}", input.${input.prop}());
+            }
+#end
+        }
+#end
+        return run(req);
+    }
+
+    @org.eclipse.dirigible.sdk.http.Get("/tools/${tool.name}/{id}/review")
+    @org.eclipse.dirigible.sdk.security.Roles({${tool.rolesJava}})
+    public org.eclipse.dirigible.sdk.mcp.ProposalReview tool${tool.javaName}Review(@org.eclipse.dirigible.sdk.http.PathParam("id") Integer id) {
+        if (!isInAnyRole("${writeRolesJavaLiteral}")) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN);
+        }
+        gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Entity entity =
+                new gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository().findOne(id)
+                        .orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(
+                                org.springframework.http.HttpStatus.NOT_FOUND, "${entity} not found"));
+        // The move by the caption of its button, and what the record holds now for each input it asks for.
+        return org.eclipse.dirigible.sdk.mcp.ProposalReview.of(org.eclipse.dirigible.sdk.db.CheckMessages.message(${toolActionLabelKeyJava}, ${toolActionLabelJava}))
+#foreach($input in $tool.inputs)
+#if($withholdsReads)
+                .with("${input.prop}", org.eclipse.dirigible.sdk.db.CheckMessages.message(${input.labelKeyJava}, ${input.labelJava}), null)
+#else
+                .with("${input.prop}", org.eclipse.dirigible.sdk.db.CheckMessages.message(${input.labelKeyJava}, ${input.labelJava}), entity.${input.prop})
+#end
+#end
+        ;
+    }
+#end
+#end
 #if(!$personal)
 
     /** Whether the caller holds ANY role of a comma-separated gate; an empty gate admits nobody. */

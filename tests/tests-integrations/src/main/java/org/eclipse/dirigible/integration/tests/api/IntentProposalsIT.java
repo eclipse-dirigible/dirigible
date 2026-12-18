@@ -1,0 +1,719 @@
+/*
+ * Copyright (c) 2010-2026 Eclipse Dirigible contributors
+ *
+ * All rights reserved. This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v2.0 which accompanies this distribution, and is available at
+ * http://www.eclipse.org/legal/epl-v20.html
+ *
+ * SPDX-FileCopyrightText: Eclipse Dirigible contributors SPDX-License-Identifier: EPL-2.0
+ */
+package org.eclipse.dirigible.integration.tests.api;
+
+import static io.restassured.RestAssured.given;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.empty;
+import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.everyItem;
+import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.nullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.eclipse.dirigible.components.base.callable.CallableNoResultAndNoException;
+import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
+import org.eclipse.dirigible.components.engine.mcp.administration.McpTenantAccessService;
+import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
+import org.eclipse.dirigible.components.tenants.domain.User;
+import org.eclipse.dirigible.repository.api.IRepository;
+import org.eclipse.dirigible.repository.api.IRepositoryStructure;
+import org.eclipse.dirigible.repository.api.IResource;
+import org.eclipse.dirigible.tests.base.IntegrationTest;
+import org.eclipse.dirigible.tests.framework.restassured.RestAssuredExecutor;
+import org.eclipse.dirigible.tests.framework.security.SecurityUtil;
+import org.eclipse.dirigible.tests.framework.tenant.DirigibleTestTenant;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.test.annotation.DirtiesContext;
+import io.modelcontextprotocol.modern.McpSchema.CallToolResult;
+import io.modelcontextprotocol.modern.McpSchema.TextContent;
+import io.modelcontextprotocol.modern.McpSchema.Tool;
+import io.modelcontextprotocol.modern.client.McpClient;
+import io.modelcontextprotocol.modern.client.McpSyncClient;
+import io.modelcontextprotocol.modern.client.transport.HttpClientMcpTransport;
+import io.modelcontextprotocol.modern.client.transport.McpHttpRequestCustomizer;
+
+/**
+ * A tool that changes data only proposes: a person confirms in the application (#9353).
+ *
+ * <p>
+ * An intent with a create, an update and a transition tool is generated and published together with
+ * one hand-written proposing endpoint, and the protocol's reference client calls them as a user who
+ * may write the entity. Every call stores a proposal and changes nothing. The proposal is read,
+ * confirmed and dismissed only by the person it was made for, by an ordinary signed-in request of
+ * the application: another person is answered 404, a request another site made is refused, and no
+ * tool confirms. A confirmed proposal is the application's own write - its validations refuse it,
+ * its history records it under the person's name with its origin kept - and one its person may no
+ * longer make is refused when it is confirmed: after the role was taken away, after the record
+ * moved on. A proposal nobody confirmed in time no longer waits.
+ */
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+class IntentProposalsIT extends IntegrationTest {
+
+    private static final String WORKSPACE = "workspace";
+    private static final String PROJECT = "proposaldesk";
+    private static final String PROJECT_PATH = IRepositoryStructure.PATH_USERS + "/admin/" + WORKSPACE + "/" + PROJECT;
+    private static final String TICKETS = "/services/java/" + PROJECT + "/gen/" + PROJECT + "/api/ticket/TicketController";
+    private static final String TRANSITIONS = "/services/java/" + PROJECT + "/gen/events/" + PROJECT + "/";
+    private static final String MCP = "/services/mcp/" + PROJECT;
+    private static final String PROPOSALS = "/services/security/mcp/proposals";
+    private static final String CALLS = "/services/security/mcp/administration/calls";
+    private static final String GENERATE =
+            "/services/ide/intent/generate?workspace=" + WORKSPACE + "&project=" + PROJECT + "&path=app.intent";
+    private static final String PASSWORD = "intent-proposals-it-password";
+    private static final String ADMIN = "admin";
+    private static final String CLERK = "ticket-clerk";
+    private static final String READER = "ticket-reader";
+    private static final String WRITE_ROLE = PROJECT + ".Ticket.TicketFullAccess";
+    private static final String READ_ROLE = PROJECT + ".Ticket.TicketReadOnly";
+    private static final String URGENT_REFUSAL = "An urgent ticket needs a note";
+    private static final String SECRET = "kept-from-assistants";
+    private static final long TIMEOUT_SECONDS = 90;
+
+    private static final String INTENT_YAML = """
+            name: proposaldesk
+            description: tickets an assistant may propose changes to
+
+            entities:
+              - name: TicketStatus
+                kind: setting
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, required: true, length: 100 }
+
+              - name: Ticket
+                history: true
+                checks:
+                  - { kind: requiredWhen, field: note, when: "priority == 1", message: "An urgent ticket needs a note" }
+                fields:
+                  - { name: id,           type: integer, primaryKey: true, generated: true }
+                  - { name: subject,      type: string, required: true, length: 80, description: What the ticket is about }
+                  - { name: note,         type: string, length: 200 }
+                  - { name: priority,     type: integer }
+                  - { name: closeReason,  type: string, length: 200, label: Reason for closing, readOnly: true }
+                  - { name: internalNote, type: string, length: 100, tools: false }
+                relations:
+                  - { name: Status, kind: manyToOne, to: TicketStatus, function: EntityStatus, init: 1 }
+
+            transitions:
+              - name: CloseTicket
+                forEntity: Ticket
+                from: [1]
+                setStatus: 2
+                label: Close
+                prompt:
+                  - { field: closeReason, required: true }
+
+            tools:
+              - name: open_ticket
+                description: Opens a ticket.
+                create: Ticket
+                fields: [subject, note, priority]
+              - name: change_ticket
+                description: Changes the note or the priority of a ticket.
+                update: Ticket
+                fields: [note, priority]
+              - name: close_ticket
+                description: Closes a ticket with a reason.
+                action: CloseTicket
+
+            seeds:
+              - name: ticket-statuses
+                entity: TicketStatus
+                rows:
+                  - { id: 1, name: Open }
+                  - { id: 2, name: Closed }
+            """;
+
+    /** A proposing tool written by hand: the verb is what makes it one. */
+    private static final String ESCALATE_JAVA = """
+            package custom.tools;
+
+            import org.eclipse.dirigible.sdk.http.Body;
+            import org.eclipse.dirigible.sdk.http.Controller;
+            import org.eclipse.dirigible.sdk.http.PathParam;
+            import org.eclipse.dirigible.sdk.http.Put;
+            import org.eclipse.dirigible.sdk.mcp.Tool;
+            import org.eclipse.dirigible.sdk.security.Roles;
+
+            import gen.proposaldesk.data.ticket.TicketEntity;
+            import gen.proposaldesk.data.ticket.TicketRepository;
+
+            @Controller
+            public class Escalate {
+
+                public record Escalation(String Note) {
+                }
+
+                private final TicketRepository tickets;
+
+                public Escalate(TicketRepository tickets) {
+                    this.tickets = tickets;
+                }
+
+                @Put("/escalate/{id}")
+                @Tool(name = "escalate_ticket", value = "Makes a ticket urgent, with the note that says why.")
+                @Roles({"proposaldesk.Ticket.TicketFullAccess"})
+                public TicketEntity escalate(@PathParam("id") Integer id, @Body Escalation escalation) {
+                    TicketEntity ticket = tickets.findById(id);
+                    ticket.Priority = 1;
+                    ticket.Note = escalation.Note();
+                    return tickets.update(ticket);
+                }
+            }
+            """;
+
+    @LocalServerPort
+    private int port;
+
+    @Autowired
+    private IRepository repository;
+
+    @Autowired
+    private RestAssuredExecutor restAssuredExecutor;
+
+    @Autowired
+    private SynchronizationProcessor synchronizationProcessor;
+
+    @Autowired
+    private McpTenantAccessService assistantAccess;
+
+    @Autowired
+    private SecurityUtil securityUtil;
+
+    @Autowired
+    private DataSourcesManager dataSourcesManager;
+
+    @BeforeEach
+    void turnAssistantAccessOn() {
+        // assistant access is off until a tenant turns it on (#9354)
+        assistantAccess.set(DirigibleTestTenant.createDefaultTenant()
+                                               .getId(),
+                true, List.of(), "mcp-it");
+    }
+
+    @Test
+    void a_tool_that_changes_data_stores_a_proposal_only_its_person_confirms() throws Exception {
+        writeProjectFile("custom/tools/Escalate.java", ESCALATE_JAVA);
+        generateProject();
+        assertThat(generated("gen/" + PROJECT + "/api/ticket/TicketController.java")).contains("@Post(\"/tools/open_ticket\")")
+                                                                                     .contains("@Put(\"/tools/change_ticket/{id}\")")
+                                                                                     .contains("@Tool(name = \"open_ticket\"");
+        assertThat(generated("gen/events/" + PROJECT + "/CloseTicketTransition.java")).contains("@Post(\"/tools/close_ticket/{id}\")");
+        publishProject();
+        synchronizationProcessor.forceProcessSynchronizers();
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get("/services/ide/problems")
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("findAll { it.location.startsWith('/" + PROJECT + "/') }", empty()));
+
+        User clerk = securityUtil.createUserInDefaultTenant(CLERK, PASSWORD);
+        securityUtil.assignRoleToUser(CLERK, clerk.getTenant()
+                                                  .getId(),
+                WRITE_ROLE);
+        securityUtil.createUserInDefaultTenant(READER, PASSWORD, READ_ROLE);
+
+        int existing = create("{\"Subject\":\"Printer\",\"Note\":\"out of toner\",\"Priority\":3,\"InternalNote\":\"" + SECRET + "\"}");
+
+        // --- what the assistant of a person who may write is offered: tools that say they only propose
+        McpSyncClient assistant = assistant(CLERK, PASSWORD);
+        Map<String, Tool> tools = toolsOf(assistant);
+        assertThat(tools).containsOnlyKeys("open_ticket", "change_ticket", "close_ticket", "escalate_ticket");
+        for (Tool tool : tools.values()) {
+            assertThat(tool.annotations()
+                           .readOnlyHint()).as(tool.name())
+                                           .isFalse();
+            assertThat(tool.description()).as(tool.name())
+                                          .startsWith("Proposes a change and does not make it")
+                                          .contains("confirms it in the application");
+            assertThat(properties(tool.outputSchema())).as(tool.name())
+                                                       .containsKeys("proposalId", "status", "expiresAt", "reviewUrl");
+        }
+        assertThat(tools.get("open_ticket")
+                        .description()).endsWith("Opens a ticket.");
+        // only the fields the tool names: never the key, the status, the read-only one or the one kept out
+        assertThat(properties(tools.get("open_ticket")
+                                   .inputSchema())).containsOnlyKeys("Subject", "Note", "Priority");
+        assertThat(properties(tools.get("change_ticket")
+                                   .inputSchema())).containsOnlyKeys("id", "Note", "Priority");
+        assertThat(properties(tools.get("close_ticket")
+                                   .inputSchema())).containsOnlyKeys("id", "CloseReason");
+        // a person who may only read is offered none of them, and answered by none
+        McpSyncClient readerAssistant = assistant(READER, PASSWORD);
+        assertThat(toolsOf(readerAssistant)).isEmpty();
+        assertThat(readerAssistant.tool(unlisted("open_ticket"))
+                                  .arguments(Map.of("Subject", "Not mine to open"))
+                                  .call()
+                                  .isError()).isTrue();
+
+        // --- a call stores a proposal and changes nothing
+        CallToolResult proposed = assistant.tool("open_ticket")
+                                           .arguments(Map.of("Subject", "Scanner", "Note", "jams on every page", "Priority", 2))
+                                           .call();
+        assertThat(proposed.isError()).as(textOf(proposed))
+                                      .isNotEqualTo(Boolean.TRUE);
+        long opening = idOf(proposed);
+        assertThat(structured(proposed)).containsEntry("status", "proposed");
+        assertThat((String) structured(proposed).get("reviewUrl")).endsWith("/services/web/application/#/proposals/" + opening);
+        assertThat(ticketCount()).isEqualTo(1);
+
+        // an argument the tool does not declare is refused at the call: nothing unreviewed rides along
+        for (Map<String, Object> smuggled : List.of(Map.<String, Object>of("Subject", "x", "InternalNote", "y"),
+                Map.<String, Object>of("Subject", "x", "Status", 2), Map.<String, Object>of("Subject", "x", "Id", 99))) {
+            CallToolResult refused = assistant.tool("open_ticket")
+                                              .arguments(smuggled)
+                                              .call();
+            assertThat(refused.isError()).as(smuggled.toString())
+                                         .isTrue();
+        }
+        asPerson(CLERK, () -> given().when()
+                                     .get(PROPOSALS)
+                                     .then()
+                                     .statusCode(200)
+                                     .body("id", equalTo(List.of((int) opening)))
+                                     .body("[0].tool", equalTo("open_ticket"))
+                                     .body("[0].application", equalTo(PROJECT)));
+
+        // --- the proposal is its person's: another person is shown none, and can decide none
+        asPerson(ADMIN, () -> given().when()
+                                     .get(PROPOSALS)
+                                     .then()
+                                     .statusCode(200)
+                                     .body("$", empty()));
+        for (String decision : List.of("", "/confirm", "/dismiss")) {
+            asPerson(ADMIN, () -> (decision.isEmpty() ? given().when()
+                                                               .get(PROPOSALS + "/" + opening)
+                    : given().when()
+                             .post(PROPOSALS + "/" + opening + decision)).then()
+                                                                         .statusCode(404));
+        }
+        // a read never confirms, and a request another site made in the person's browser is refused
+        asPerson(CLERK, () -> given().when()
+                                     .get(PROPOSALS + "/" + opening + "/confirm")
+                                     .then()
+                                     .statusCode(not(equalTo(200))));
+        asPerson(CLERK, () -> given().header("Sec-Fetch-Site", "cross-site")
+                                     .when()
+                                     .post(PROPOSALS + "/" + opening + "/confirm")
+                                     .then()
+                                     .statusCode(403));
+        assertThat(ticketCount()).isEqualTo(1);
+
+        // --- what the person reviews: every value the proposal would write, under the application's labels
+        asPerson(CLERK, () -> given().when()
+                                     .get(PROPOSALS + "/" + opening)
+                                     .then()
+                                     .statusCode(200)
+                                     .body("tool", equalTo("open_ticket"))
+                                     .body("description", containsString("Opens a ticket."))
+                                     .body("available", equalTo(true))
+                                     .body("fields.name", equalTo(List.of("Subject", "Note", "Priority")))
+                                     .body("fields.find { it.name == 'Subject' }.proposed", equalTo("Scanner"))
+                                     .body("fields.find { it.name == 'Priority' }.proposed", equalTo(2))
+                                     .body("fields.changed", everyItem(equalTo(true))));
+
+        // --- confirmed, it is the application's own write, made by the person, with its origin kept
+        AtomicInteger opened = new AtomicInteger();
+        asPersonOnce(CLERK, () -> opened.set(given().when()
+                                                    .post(PROPOSALS + "/" + opening + "/confirm")
+                                                    .then()
+                                                    .statusCode(200)
+                                                    .extract()
+                                                    .path("Id")));
+        asPerson(ADMIN, () -> given().when()
+                                     .get(TICKETS + "/" + opened.get())
+                                     .then()
+                                     .statusCode(200)
+                                     .body("Subject", equalTo("Scanner"))
+                                     .body("Note", equalTo("jams on every page"))
+                                     .body("Priority", equalTo(2))
+                                     .body("Status", equalTo(1))
+                                     .body("InternalNote", nullValue()));
+        asPerson(ADMIN, () -> given().when()
+                                     .get(TICKETS + "/" + opened.get() + "/history")
+                                     .then()
+                                     .statusCode(200)
+                                     .body("$", not(empty()))
+                                     .body("Source", everyItem(equalTo("ASSIST")))
+                                     .body("ChangedBy", everyItem(equalTo(CLERK))));
+        // the same change made by hand is recorded as the person's own
+        asPerson(ADMIN, () -> given().when()
+                                     .get(TICKETS + "/" + existing + "/history")
+                                     .then()
+                                     .statusCode(200)
+                                     .body("Source", everyItem(equalTo("USER"))));
+        // a confirmed proposal no longer waits: it cannot be confirmed twice
+        asPerson(CLERK, () -> given().when()
+                                     .post(PROPOSALS + "/" + opening + "/confirm")
+                                     .then()
+                                     .statusCode(404));
+        assertThat(ticketCount()).isEqualTo(2);
+
+        // --- the application's validations hold at confirmation, in its own words, and the proposal waits
+        // on
+        long urgent = idOf(assistant.tool("open_ticket")
+                                    .arguments(Map.of("Subject", "Outage", "Priority", 1))
+                                    .call());
+        asPersonOnce(CLERK, () -> given().when()
+                                         .post(PROPOSALS + "/" + urgent + "/confirm")
+                                         .then()
+                                         .statusCode(400)
+                                         .body("message", containsString(URGENT_REFUSAL)));
+        assertThat(ticketCount()).isEqualTo(2);
+        asPerson(CLERK, () -> given().when()
+                                     .get(PROPOSALS)
+                                     .then()
+                                     .body("id", hasItem((int) urgent)));
+        // dismissed, it is gone and nothing was changed
+        asPersonOnce(CLERK, () -> given().when()
+                                         .post(PROPOSALS + "/" + urgent + "/dismiss")
+                                         .then()
+                                         .statusCode(204));
+        asPerson(CLERK, () -> given().when()
+                                     .get(PROPOSALS)
+                                     .then()
+                                     .body("$", empty()));
+        assertThat(ticketCount()).isEqualTo(2);
+
+        // --- an update shows what the record holds now beside what is proposed, and writes only that
+        long change = idOf(assistant.tool("change_ticket")
+                                    .arguments(Map.of("id", existing, "Priority", 5))
+                                    .call());
+        asPerson(CLERK, () -> given().when()
+                                     .get(PROPOSALS + "/" + change)
+                                     .then()
+                                     .statusCode(200)
+                                     .body("target.id", equalTo(existing))
+                                     .body("fields.name", equalTo(List.of("Priority")))
+                                     .body("fields[0].current", equalTo(3))
+                                     .body("fields[0].proposed", equalTo(5))
+                                     .body("fields[0].changed", equalTo(true))
+                                     .body("toString()", not(containsString(SECRET))));
+        asPersonOnce(CLERK, () -> given().when()
+                                         .post(PROPOSALS + "/" + change + "/confirm")
+                                         .then()
+                                         .statusCode(200));
+        asPerson(ADMIN, () -> given().when()
+                                     .get(TICKETS + "/" + existing)
+                                     .then()
+                                     .body("Priority", equalTo(5))
+                                     .body("Note", equalTo("out of toner"))
+                                     .body("Subject", equalTo("Printer"))
+                                     .body("InternalNote", equalTo(SECRET)));
+        asPerson(ADMIN, () -> given().when()
+                                     .get(TICKETS + "/" + existing + "/history")
+                                     .then()
+                                     .body("findAll { it.Property == 'Priority' && it.NewValue == '5' }.Source", equalTo(List.of("ASSIST")))
+                                     .body("findAll { it.Property == 'Priority' && it.NewValue == '5' }.ChangedBy",
+                                             equalTo(List.of(CLERK))));
+
+        // --- the hand-written proposing tool: stored, shown as the proposal carries it, written on
+        // confirmation
+        long escalation = idOf(assistant.tool("escalate_ticket")
+                                        .arguments(Map.of("id", existing, "Note", "customer is waiting"))
+                                        .call());
+        asPerson(ADMIN, () -> given().when()
+                                     .get(TICKETS + "/" + existing)
+                                     .then()
+                                     .body("Priority", equalTo(5)));
+        asPerson(CLERK, () -> given().when()
+                                     .get(PROPOSALS + "/" + escalation)
+                                     .then()
+                                     .statusCode(200)
+                                     .body("fields.name", equalTo(List.of("Note")))
+                                     .body("fields[0].proposed", equalTo("customer is waiting")));
+        asPersonOnce(CLERK, () -> given().when()
+                                         .post(PROPOSALS + "/" + escalation + "/confirm")
+                                         .then()
+                                         .statusCode(200));
+        asPerson(ADMIN, () -> given().when()
+                                     .get(TICKETS + "/" + existing)
+                                     .then()
+                                     .body("Priority", equalTo(1))
+                                     .body("Note", equalTo("customer is waiting")));
+
+        // --- a record that moved on: the transition is refused at confirmation, as on its own button
+        long closing = idOf(assistant.tool("close_ticket")
+                                     .arguments(Map.of("id", opened.get(), "CloseReason", "duplicate"))
+                                     .call());
+        long closingExisting = idOf(assistant.tool("close_ticket")
+                                             .arguments(Map.of("id", existing, "CloseReason", "replaced the printer"))
+                                             .call());
+        asPerson(ADMIN, () -> given().when()
+                                     .get(TICKETS + "/" + opened.get())
+                                     .then()
+                                     .body("Status", equalTo(1)));
+        // somebody closes the first ticket by hand while its proposal waits
+        asPersonOnce(ADMIN, () -> given().contentType("application/json")
+                                         .body("{\"id\":" + opened.get() + ",\"values\":{\"CloseReason\":\"closed by hand\"}}")
+                                         .when()
+                                         .post(TRANSITIONS + "CloseTicketTransition/run")
+                                         .then()
+                                         .statusCode(200));
+        asPersonOnce(CLERK, () -> given().when()
+                                         .post(PROPOSALS + "/" + closing + "/confirm")
+                                         .then()
+                                         .statusCode(409));
+        asPerson(ADMIN, () -> given().when()
+                                     .get(TICKETS + "/" + opened.get())
+                                     .then()
+                                     .body("Status", equalTo(2))
+                                     .body("CloseReason", equalTo("closed by hand")));
+        // the other one is still open, so its proposal is the move itself, with the reason it carries
+        asPersonOnce(CLERK, () -> given().when()
+                                         .post(PROPOSALS + "/" + closingExisting + "/confirm")
+                                         .then()
+                                         .statusCode(200));
+        asPerson(ADMIN, () -> given().when()
+                                     .get(TICKETS + "/" + existing)
+                                     .then()
+                                     .body("Status", equalTo(2))
+                                     .body("CloseReason", equalTo("replaced the printer")));
+
+        // --- a proposal nobody confirmed in time no longer waits
+        long late = idOf(assistant.tool("open_ticket")
+                                  .arguments(Map.of("Subject", "Too late"))
+                                  .call());
+        expire(late);
+        asPerson(CLERK, () -> given().when()
+                                     .get(PROPOSALS)
+                                     .then()
+                                     .body("id", not(hasItem((int) late))));
+        asPerson(CLERK, () -> given().when()
+                                     .get(PROPOSALS + "/" + late)
+                                     .then()
+                                     .statusCode(404));
+        asPersonOnce(CLERK, () -> given().when()
+                                         .post(PROPOSALS + "/" + late + "/confirm")
+                                         .then()
+                                         .statusCode(409)
+                                         .body("messageKey", equalTo("application-core:refusals.mcp.proposalExpired")));
+        assertThat(ticketCount()).isEqualTo(2);
+
+        // --- a role taken away: what the person may no longer do is refused when it is confirmed
+        long afterwards = idOf(assistant.tool("open_ticket")
+                                        .arguments(Map.of("Subject", "Proposed while still a clerk"))
+                                        .call());
+        takeRolesAway(clerk);
+        asPersonOnce(CLERK, () -> given().when()
+                                         .post(PROPOSALS + "/" + afterwards + "/confirm")
+                                         .then()
+                                         .statusCode(403));
+        assertThat(ticketCount()).isEqualTo(2);
+        // and the assistant is no longer offered what the person may no longer do
+        assertThat(toolsOf(assistant(CLERK, PASSWORD))).isEmpty();
+
+        // --- every proposal and what became of it is in the tenant's call record, without its values
+        asPerson(ADMIN, () -> given().when()
+                                     .get(CALLS)
+                                     .then()
+                                     .statusCode(200)
+                                     .body("calls.findAll { it.proposalId == " + opening + " }.outcome",
+                                             equalTo(List.of("CONFIRMED", "PROPOSED")))
+                                     .body("calls.findAll { it.proposalId == " + urgent + " }.outcome",
+                                             equalTo(List.of("DISMISSED", "REFUSED", "PROPOSED")))
+                                     .body("calls.findAll { it.proposalId == " + closing + " }.outcome",
+                                             equalTo(List.of("REFUSED", "PROPOSED")))
+                                     .body("calls.findAll { it.proposalId == " + afterwards + " }.outcome",
+                                             equalTo(List.of("REFUSED", "PROPOSED")))
+                                     .body("calls.findAll { it.proposalId == " + opening + " }.person", everyItem(equalTo(CLERK)))
+                                     .body("toString()", not(containsString("jams on every page"))));
+    }
+
+    /**
+     * A request of a signed-in person that only reads, retried until the application answers as
+     * expected.
+     */
+    private void asPerson(String user, CallableNoResultAndNoException request) {
+        restAssuredExecutor.execute(request, user, ADMIN.equals(user) ? ADMIN : PASSWORD, TIMEOUT_SECONDS);
+    }
+
+    /** A request of a signed-in person that decides something, made exactly once. */
+    private void asPersonOnce(String user, CallableNoResultAndNoException request) {
+        restAssuredExecutor.execute(request, user, ADMIN.equals(user) ? ADMIN : PASSWORD);
+    }
+
+    private int ticketCount() {
+        AtomicInteger count = new AtomicInteger();
+        asPerson(ADMIN, () -> count.set(given().when()
+                                               .get(TICKETS)
+                                               .then()
+                                               .statusCode(200)
+                                               .extract()
+                                               .jsonPath()
+                                               .getList("$")
+                                               .size()));
+        return count.get();
+    }
+
+    /** Moves the moment a proposal stops waiting into the past, as the passing of its hours would. */
+    private void expire(long proposalId) throws SQLException {
+        try (Connection connection = dataSourcesManager.getSystemDataSource()
+                                                       .getConnection();
+                PreparedStatement statement = connection.prepareStatement(
+                        "UPDATE DIRIGIBLE_MCP_PROPOSALS SET MCPPROPOSAL_EXPIRES_AT = ? WHERE MCPPROPOSAL_ID = ?")) {
+            statement.setTimestamp(1, Timestamp.from(Instant.now()
+                                                            .minus(1, ChronoUnit.MINUTES)));
+            statement.setLong(2, proposalId);
+            assertEquals(1, statement.executeUpdate(), "the proposal's row");
+        }
+    }
+
+    private void takeRolesAway(User user) throws SQLException {
+        try (Connection connection = dataSourcesManager.getSystemDataSource()
+                                                       .getConnection();
+                PreparedStatement statement =
+                        connection.prepareStatement("DELETE FROM DIRIGIBLE_USER_ROLE_ASSIGNMENTS WHERE USER_ID = ?")) {
+            statement.setString(1, user.getId());
+            assertEquals(1, statement.executeUpdate(), "the role assignment of the user");
+        }
+    }
+
+    private static long idOf(CallToolResult proposed) {
+        assertThat(proposed.isError()).as(textOf(proposed))
+                                      .isNotEqualTo(Boolean.TRUE);
+        return ((Number) structured(proposed).get("proposalId")).longValue();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> structured(CallToolResult result) {
+        return (Map<String, Object>) result.structuredContent();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Map<String, Object>> properties(Map<String, Object> schema) {
+        assertThat(schema).as("the schema")
+                          .isNotNull();
+        return (Map<String, Map<String, Object>>) schema.get("properties");
+    }
+
+    private static Map<String, Tool> toolsOf(McpSyncClient assistant) {
+        Map<String, Tool> tools = new LinkedHashMap<>();
+        assistant.listTools()
+                 .list()
+                 .tools()
+                 .forEach(tool -> tools.put(tool.name(), tool));
+        return tools;
+    }
+
+    /**
+     * A tool the server did not list for this user, called as a client that kept an earlier list would.
+     */
+    private static Tool unlisted(String name) {
+        return Tool.builder(name, Map.of("type", "object"))
+                   .build();
+    }
+
+    private static String textOf(CallToolResult result) {
+        return result.content()
+                     .stream()
+                     .filter(TextContent.class::isInstance)
+                     .map(content -> ((TextContent) content).text())
+                     .reduce("", String::concat);
+    }
+
+    private McpSyncClient assistant(String user, String password) {
+        String basic = "Basic " + Base64.getEncoder()
+                                        .encodeToString((user + ":" + password).getBytes(StandardCharsets.UTF_8));
+        HttpClientMcpTransport transport = HttpClientMcpTransport.builder("http://localhost:" + port + MCP)
+                                                                 .requestCustomizer(McpHttpRequestCustomizer.fromSync((request, headers,
+                                                                         context) -> headers.set("Authorization", basic)))
+                                                                 .build();
+        return McpClient.sync(transport)
+                        .build();
+    }
+
+    private String generated(String relativePath) {
+        IResource resource = repository.getResource(PROJECT_PATH + "/" + relativePath);
+        assertThat(resource.exists()).as(relativePath)
+                                     .isTrue();
+        return new String(resource.getContent(), StandardCharsets.UTF_8);
+    }
+
+    private int create(String body) {
+        AtomicInteger id = new AtomicInteger();
+        asPersonOnce(ADMIN, () -> id.set(given().contentType("application/json")
+                                                .body(body)
+                                                .when()
+                                                .post(TICKETS)
+                                                .then()
+                                                .statusCode(200)
+                                                .extract()
+                                                .path("Id")));
+        return id.get();
+    }
+
+    private void generateProject() {
+        writeProjectFile("app.intent", INTENT_YAML);
+        AtomicReference<List<Map<String, Object>>> plan = new AtomicReference<>();
+        restAssuredExecutor.execute(() -> plan.set(given().when()
+                                                          .post(GENERATE)
+                                                          .then()
+                                                          .statusCode(200)
+                                                          .body("warnings", not(hasItem(containsString("no generation stage claims it"))))
+                                                          .extract()
+                                                          .jsonPath()
+                                                          .getList("codeGenerations")));
+        assertThat(plan.get()).isNotEmpty();
+        for (Map<String, Object> codeGeneration : plan.get()) {
+            assertEquals(Boolean.TRUE, codeGeneration.get("generated"),
+                    "generating code from " + codeGeneration.get("path") + " failed: " + codeGeneration.get("error"));
+        }
+    }
+
+    private void publishProject() {
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .post("/services/ide/publisher/" + WORKSPACE + "/" + PROJECT + "/")
+                                                 .then()
+                                                 .statusCode(200));
+    }
+
+    private void writeProjectFile(String relativePath, String content) {
+        String path = PROJECT_PATH + "/" + relativePath;
+        IResource existing = repository.getResource(path);
+        if (existing.exists()) {
+            existing.setContent(content.getBytes(StandardCharsets.UTF_8));
+        } else {
+            repository.createResource(path, content.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    @AfterEach
+    void cleanup() {
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .delete("/services/ide/publisher/" + WORKSPACE + "/" + PROJECT)
+                                                 .then()
+                                                 .statusCode(greaterThanOrEqualTo(200)));
+        if (repository.hasCollection(PROJECT_PATH)) {
+            repository.removeCollection(PROJECT_PATH);
+        }
+        synchronizationProcessor.forceProcessSynchronizers();
+    }
+}

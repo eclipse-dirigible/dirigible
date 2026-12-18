@@ -165,6 +165,22 @@ class McpTokenFilterTest {
     }
 
     @Test
+    void aTokenDoesNotReachTheConfirmationOfAProposal() throws Exception {
+        MockFilterChain chain = new MockFilterChain();
+        MockHttpServletRequest request = request("/services/security/mcp/proposals/7/confirm", "Bearer " + TOKEN);
+        request.setMethod("POST");
+
+        filter.doFilter(request, new MockHttpServletResponse(), chain);
+
+        // a proposal is confirmed by its person signed in to the application, never by the assistant that
+        // made it
+        assertEquals(request, chain.getRequest());
+        assertNull(SecurityContextHolder.getContext()
+                                        .getAuthentication());
+        verify(connections, never()).verify(anyString());
+    }
+
+    @Test
     void whatIsNoTokenOfThePlatformIsLeftToTheLoginProfile() throws Exception {
         for (String authorization : new String[] {null, "Basic YWRtaW46YWRtaW4=", "Bearer eyJhbGciOiJSUzI1NiJ9.e30.x", "Bearer"}) {
             MockFilterChain chain = new MockFilterChain();

@@ -68,7 +68,11 @@ public final class ToolSupport {
         REPORT("report"),
         /** A hand-written controller class. */
         ENDPOINT("endpoint"),
-        /** An action of the application - known, and refused, because it changes data. */
+        /** A record of an entity the tool proposes to create. */
+        CREATE("create"),
+        /** A record of an entity the tool proposes to change. */
+        UPDATE("update"),
+        /** A transition of a record the tool proposes to run. */
         ACTION("action");
 
         private final String key;
@@ -84,6 +88,16 @@ public final class ToolSupport {
          */
         public String key() {
             return key;
+        }
+
+        /**
+         * Whether a tool of the kind proposes a change instead of reading: its call is stored for the
+         * person to confirm in the application and changes nothing.
+         *
+         * @return true for a create, an update and an action
+         */
+        public boolean proposes() {
+            return this == CREATE || this == UPDATE || this == ACTION;
         }
     }
 
@@ -138,6 +152,8 @@ public final class ToolSupport {
         addIfDeclared(kinds, Kind.SEARCH, tool.getSearch());
         addIfDeclared(kinds, Kind.REPORT, tool.getReport());
         addIfDeclared(kinds, Kind.ENDPOINT, tool.getEndpoint());
+        addIfDeclared(kinds, Kind.CREATE, tool.getCreate());
+        addIfDeclared(kinds, Kind.UPDATE, tool.getUpdate());
         addIfDeclared(kinds, Kind.ACTION, tool.getAction());
         return kinds;
     }
@@ -149,13 +165,89 @@ public final class ToolSupport {
     }
 
     /**
-     * The entity a {@code read} or {@code search} tool is over.
+     * The entity a {@code read}, {@code search}, {@code create} or {@code update} tool is over.
      *
      * @param tool the tool
      * @return the entity's name, or null for another kind of tool
      */
     public static String entityOf(ToolIntent tool) {
-        return tool.getRead() != null ? tool.getRead() : tool.getSearch();
+        if (tool.getRead() != null) {
+            return tool.getRead();
+        }
+        if (tool.getSearch() != null) {
+            return tool.getSearch();
+        }
+        return tool.getCreate() != null ? tool.getCreate() : tool.getUpdate();
+    }
+
+    /**
+     * Why a tool may not write a member of an entity, or null when it may. A tool proposes what a
+     * person could type into the record's form: never the key, a value the application computes or
+     * owns, the status a flow or a transition moves, a file, or a list of keys.
+     *
+     * @param member the member
+     * @param update whether the tool changes a record, as opposed to creating one
+     * @return the reason, as the end of a sentence, or null
+     */
+    public static String notWritable(Member member, boolean update) {
+        FieldIntent field = member.field();
+        if (field != null) {
+            if (field.isPrimaryKey()) {
+                return "is the primary key";
+            }
+            if (field.isGenerated() || field.isCalculated() || field.isAggregate() || field.getNumber() != null
+                    || field.getStampOn() != null) {
+                return "is computed by the application";
+            }
+            if (field.isReadOnly()) {
+                return "is read-only";
+            }
+            if (field.getFunction() != null) {
+                return "is written by the application (function: " + field.getFunction() + ")";
+            }
+            if (update && field.isFixedAfterCreate()) {
+                return "is fixed after the record is created";
+            }
+            return null;
+        }
+        RelationIntent relation = member.relation();
+        if ("subset".equals(relation.getKind())) {
+            return "is a subset relation, whose value is a list of keys";
+        }
+        if (relation.isEntityStatus() || relation.isLegacyDocumentStatus()) {
+            return "is the status, which a transition or a flow moves";
+        }
+        if (relation.getFunction() != null) {
+            return "is written by the application (function: " + relation.getFunction() + ")";
+        }
+        if (relation.isCalculated()) {
+            return "is computed by the application";
+        }
+        if (relation.isReadOnly()) {
+            return "is read-only";
+        }
+        if (update && (relation.isComposition() || relation.isFixedAfterCreate() || relation.isFixedOnceCreated())) {
+            return "is fixed after the record is created";
+        }
+        return null;
+    }
+
+    /**
+     * The tools that propose to run one transition, as its glue descriptor carries them: each with its
+     * name and its description.
+     *
+     * @param transition the transition's name
+     * @param model the intent
+     * @return the entries, empty when no tool is over the transition
+     */
+    public static List<Map<String, Object>> transitionTools(String transition, IntentModel model) {
+        List<Map<String, Object>> tools = new ArrayList<>();
+        for (ToolIntent tool : model.getTools()) {
+            if (transition != null && transition.equals(tool.getAction()) && kinds(tool).size() == 1) {
+                tools.add(entry(tool));
+            }
+        }
+        return tools;
     }
 
     /**
@@ -188,9 +280,10 @@ public final class ToolSupport {
 
     /**
      * The tools over one entity, as its {@code .model} entry carries them: each with its name, its
-     * description, its {@code kind} ({@code read} or {@code search}) and the properties it answers, and
-     * a search with the properties it is narrowed by and looks for text in. A member kept out of tools
-     * is in none of the lists.
+     * description, its {@code kind} ({@code read}, {@code search}, {@code create} or {@code update})
+     * and the properties it answers - or, for a create and an update, proposes to write - and a search
+     * with the properties it is narrowed by and looks for text in. A member kept out of tools is in
+     * none of the lists.
      *
      * @param entity the entity
      * @param model the intent
@@ -206,6 +299,13 @@ public final class ToolSupport {
             }
             Map<String, Object> entry = entry(tool);
             boolean search = tool.getSearch() != null;
+            if (tool.getCreate() != null || tool.getUpdate() != null) {
+                // a tool that proposes writes what it names, never "every member"
+                entry.put("kind", tool.getCreate() != null ? Kind.CREATE.key() : Kind.UPDATE.key());
+                entry.put("fields", properties(tool.getFields(), members));
+                tools.add(entry);
+                continue;
+            }
             entry.put("kind", search ? Kind.SEARCH.key() : Kind.READ.key());
             entry.put("fields", tool.getFields()
                                     .isEmpty() ? offered(members) : properties(tool.getFields(), members));

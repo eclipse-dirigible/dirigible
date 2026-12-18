@@ -293,7 +293,104 @@ public class ${name}Controller {
 ## properties the tool offers are in it, so a property kept out of tools is in no result and in no
 ## schema an assistant is shown. The roles on the operation are the read gate's, so a caller without
 ## them is not shown the tool either.
+##
+## A tool that writes (intent `create:` / `update:`, #9353) is this controller's own create or update
+## behind a typed input of the properties the tool names. A call of the tool never reaches it: the
+## platform stores the call as a proposal, the person it was made for reviews it in the application,
+## and only their confirmation makes this REST call - as them, with the roles they hold then. The
+## `/review` operation beside it is what the review page reads: the labels a person knows the
+## properties by and, for an update, the values the record holds now.
+#set($toolKeyClass = "")
+#set($toolKeyName = "")
+#foreach($property in $properties)#if($property.dataPrimaryKey)#set($toolKeyClass = $property.dataTypeJavaClass)#set($toolKeyName = $property.name)#end#end
+#set($toolEntityLabelKey = "null")
+#if($labelCatalogKeyJava)#set($toolEntityLabelKey = $labelCatalogKeyJava)#end
+#set($toolEntityLabel = '"' + $name + '"')
+#if($entityLabelJava)#set($toolEntityLabel = $entityLabelJava)#end
 #foreach($tool in $tools)
+#if($tool.kind == "create" || $tool.kind == "update")
+
+    /** What the tool {@code ${tool.name}} proposes to write of one ${name}#if($tool.kind == "update") - a property left out keeps its value#end. */
+    public record ${tool.javaName}Input(#foreach($toolField in $tool.fieldProperties)@Documentation("${toolField.documentationJava}") ${toolField.javaClass} ${toolField.name}#if($foreach.hasNext), #end#end) {
+    }
+#if($tool.kind == "create")
+
+    @Post("/tools/${tool.name}")
+    @Tool(name = "${tool.nameJava}", value = "${tool.descriptionJava}")
+#if($tool.rolesJava)
+    @Roles({${tool.rolesJava}})
+#end
+    @Documentation("${tool.descriptionJava}")
+    public ${name}Entity tool${tool.javaName}(@Body ${tool.javaName}Input input) {
+        // Reached only by the confirmation of the person the proposal waits for - never by the tool call.
+        ${name}Entity entity = new ${name}Entity();
+#foreach($toolField in $tool.fieldProperties)
+        entity.${toolField.name} = input.${toolField.name}();
+#end
+        return create(entity);
+    }
+
+    @Get("/tools/${tool.name}/review")
+#if($tool.rolesJava)
+    @Roles({${tool.rolesJava}})
+#end
+    @Documentation("What a proposal of the tool ${tool.nameJava} would write, as its person reviews it")
+    public org.eclipse.dirigible.sdk.mcp.ProposalReview tool${tool.javaName}Review() {
+#if($needsRoles)
+        checkPermissions("write");
+#end
+        return org.eclipse.dirigible.sdk.mcp.ProposalReview.of(org.eclipse.dirigible.sdk.db.CheckMessages.message(${toolEntityLabelKey}, ${toolEntityLabel}))
+#foreach($toolField in $tool.fieldProperties)
+                .with("${toolField.name}", org.eclipse.dirigible.sdk.db.CheckMessages.message(${toolField.labelKeyJava}, ${toolField.labelJava}), null)
+#end
+        ;
+    }
+#else
+
+    @Put("/tools/${tool.name}/{id}")
+    @Tool(name = "${tool.nameJava}", value = "${tool.descriptionJava}")
+#if($tool.rolesJava)
+    @Roles({${tool.rolesJava}})
+#end
+    @Documentation("${tool.descriptionJava}")
+    public ${name}Entity tool${tool.javaName}(@PathParam("id") @Documentation("The id of the ${name}") ${toolKeyClass} id, @Body ${tool.javaName}Input input) {
+        // Reached only by the confirmation of the person the proposal waits for - never by the tool call.
+#if($needsRoles)
+        checkPermissions("write");
+#end
+        // The record as it is stored now, with the proposed values over it: what its form would send.
+        ${name}Entity entity = repository.findOne(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "${name} not found"));
+#foreach($toolField in $tool.fieldProperties)
+        if (input.${toolField.name}() != null) {
+            entity.${toolField.name} = input.${toolField.name}();
+        }
+#end
+        return update(id, entity);
+    }
+
+    @Get("/tools/${tool.name}/{id}/review")
+#if($tool.rolesJava)
+    @Roles({${tool.rolesJava}})
+#end
+    @Documentation("What a proposal of the tool ${tool.nameJava} would change of ${name} {id}, as its person reviews it")
+    public org.eclipse.dirigible.sdk.mcp.ProposalReview tool${tool.javaName}Review(@PathParam("id") @Documentation("The id of the ${name}") ${toolKeyClass} id) {
+#if($needsRoles)
+        checkPermissions("read");
+#end
+        ${name}Entity entity = repository.findOne(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "${name} not found"));
+#if($isEntityPropertySecurityEnabled)
+        redactRead(entity);
+#end
+        return org.eclipse.dirigible.sdk.mcp.ProposalReview.of(org.eclipse.dirigible.sdk.db.CheckMessages.message(${toolEntityLabelKey}, ${toolEntityLabel}))
+#foreach($toolField in $tool.fieldProperties)
+                .with("${toolField.name}", org.eclipse.dirigible.sdk.db.CheckMessages.message(${toolField.labelKeyJava}, ${toolField.labelJava}), entity.${toolField.name})
+#end
+        ;
+    }
+#end
+#else
 
     /** What the tool {@code ${tool.name}} answers of one ${name}. */
     public record ${tool.javaName}Item(#foreach($toolField in $tool.fieldProperties)@Documentation("${toolField.documentationJava}") ${toolField.javaClass} ${toolField.name}#if($foreach.hasNext), #end#end) {
@@ -388,6 +485,7 @@ public class ${name}Controller {
                                              .map(${tool.javaName}Item::of)
                                              .toList());
     }
+#end
 #end
 #end
 #if($immutableStatusProperty || $immutableAlways || $periodLock)

@@ -30,10 +30,11 @@ import jakarta.servlet.http.HttpServletResponse;
 import tools.jackson.databind.JsonNode;
 
 /**
- * Calls the operation behind a tool the way its REST call is served: the path is resolved by the
- * controller router, the project's access constraints are checked for that path, and the controller
- * invoker checks the operation's roles, binds the parameters and writes the answer. No rule of the
- * REST call is restated here, so a tool cannot answer what the URL would refuse.
+ * Calls the operation behind a tool that reads the way its REST call is served: the path is
+ * resolved by the controller router, the project's access constraints are checked for that path,
+ * and the controller invoker checks the operation's roles, binds the parameters and writes the
+ * answer. No rule of the REST call is restated here, so a tool cannot answer what the URL would
+ * refuse.
  */
 @Component
 class ToolCaller {
@@ -67,8 +68,108 @@ class ToolCaller {
      * @return {@code true} when the tool is listed
      */
     boolean offers(ToolDefinition tool, HttpServletRequest request) {
-        return invoker.permits(tool.route(), request) && securityFilter.refusal(request, tool.restPath(), HttpMethod.GET.name())
+        return invoker.permits(tool.route(), request) && securityFilter.refusal(request, tool.restPath(), tool.route()
+                                                                                                              .httpMethod()
+                                                                                                              .name())
                                                                        .isEmpty();
+    }
+
+    /**
+     * Whether the caller holds a role of the operation right now.
+     *
+     * @param tool the tool
+     * @param request the request that carries the caller
+     * @return {@code true} when the operation's role check would pass
+     */
+    boolean permits(ToolDefinition tool, HttpServletRequest request) {
+        return invoker.permits(tool.route(), request);
+    }
+
+    /**
+     * The operation the tool's path names once its placeholders carry their values. The router decides
+     * what the path names, as for the URL. A value that turns the path into another operation's - an id
+     * spelled like a sibling's literal path - must not reach that operation through this tool, and a
+     * value the path cannot carry names nothing.
+     *
+     * @param tool the tool
+     * @param pathValues the values of the path's placeholders, all of them
+     * @return the tool's own operation at that path; empty when the path names another one or none
+     */
+    Optional<RouteMatch> matchOf(ToolDefinition tool, Map<String, String> pathValues) {
+        return router.match(tool.route()
+                                .httpMethod(),
+                tool.entry()
+                    .project(),
+                classPathOf(tool, pathValues))
+                     .filter(match -> match.route()
+                                           .method()
+                                           .equals(tool.route()
+                                                       .method()));
+    }
+
+    /**
+     * The path of the tool's REST call with its placeholders filled, without the secured prefix:
+     * {@code /<project>/<package-path>/<ClassName>/orders/7}.
+     *
+     * @param tool the tool
+     * @param pathValues the values of the path's placeholders, all of them
+     * @return the path
+     */
+    static String restPathOf(ToolDefinition tool, Map<String, String> pathValues) {
+        return "/" + tool.entry()
+                         .project()
+                + "/" + classPathOf(tool, pathValues);
+    }
+
+    /**
+     * Why the project's access constraints keep the caller from a path.
+     *
+     * @param request the request that carries the caller
+     * @param restPath the path, without the secured prefix
+     * @param method the method of the REST call
+     * @return the reason; empty when the caller may reach the path
+     */
+    Optional<String> constraintRefusal(HttpServletRequest request, String restPath, HttpMethod method) {
+        return securityFilter.refusal(request, restPath, method.name());
+    }
+
+    /**
+     * Serves a REST request in process: the invoker checks the operation's roles, binds the parameters
+     * and writes the answer, which is taken instead of sent.
+     *
+     * @param match the operation
+     * @param restRequest the REST request, with the secured prefix in its path
+     * @param request the request the caller arrived in
+     * @param response the response of that request, which the operation never writes to
+     * @return what the operation answered
+     */
+    ToolResponse serve(RouteMatch match, HttpServletRequest restRequest, HttpServletRequest request, HttpServletResponse response) {
+        ToolResponse answer = new ToolResponse(response);
+        boolean bound = bind(restRequest, answer);
+        try {
+            invoker.invoke(match, restRequest, answer);
+        } finally {
+            if (bound) {
+                bind(request, response);
+            }
+        }
+        return answer;
+    }
+
+    /**
+     * The address a REST path is served at.
+     *
+     * @param restPath the path, without the secured prefix
+     * @return the servlet path
+     */
+    static String servletPathOf(String restPath) {
+        return JAVA_PREFIX + restPath;
+    }
+
+    private static String classPathOf(ToolDefinition tool, Map<String, String> pathValues) {
+        return tool.entry()
+                   .basePath()
+                + filled(tool.suffix(), pathValues);
     }
 
     /**
@@ -81,6 +182,10 @@ class ToolCaller {
      * @return what the operation answered, or why it was not reached
      */
     ToolResult call(ToolDefinition tool, JsonNode arguments, HttpServletRequest request, HttpServletResponse response) {
+        if (tool.proposes()) {
+            // an operation that writes is reached by its person's confirmation only, never from here
+            return ToolResult.refused("This tool proposes a change and is not called.");
+        }
         Map<String, String> pathValues = new HashMap<>();
         Map<String, String[]> parameters = new LinkedHashMap<>();
         if (arguments != null) {
@@ -111,39 +216,18 @@ class ToolCaller {
             }
         }
 
-        String project = tool.entry()
-                             .project();
-        String classPath = tool.entry()
-                               .basePath()
-                + filled(tool.suffix(), pathValues);
-        // The router decides what the path names, as for the URL. A value that turns the path into
-        // another operation's - an id spelled like a sibling's literal path - must not reach that
-        // operation through this tool, and a value the path cannot carry names nothing.
-        Optional<RouteMatch> match = router.match(HttpMethod.GET, project, classPath);
-        if (match.isEmpty() || !match.get()
-                                     .route()
-                                     .method()
-                                     .equals(tool.route()
-                                                 .method())) {
+        Optional<RouteMatch> match = matchOf(tool, pathValues);
+        if (match.isEmpty()) {
             return ToolResult.refused("The arguments do not name a record this tool can read.");
         }
 
-        String restPath = "/" + project + "/" + classPath;
-        Optional<String> refusal = securityFilter.refusal(request, restPath, HttpMethod.GET.name());
+        String restPath = restPathOf(tool, pathValues);
+        Optional<String> refusal = constraintRefusal(request, restPath, HttpMethod.GET);
         if (refusal.isPresent()) {
             return ToolResult.refused("Forbidden: " + refusal.get());
         }
 
-        ToolResponse answer = new ToolResponse(response);
-        ToolRequest restRequest = new ToolRequest(request, JAVA_PREFIX + restPath, parameters);
-        boolean bound = bind(restRequest, answer);
-        try {
-            invoker.invoke(match.get(), restRequest, answer);
-        } finally {
-            if (bound) {
-                bind(request, response);
-            }
-        }
+        ToolResponse answer = serve(match.get(), new ToolRequest(request, servletPathOf(restPath), parameters), request, response);
         String text = answer.text();
         if (!text.isEmpty() && !isText(answer.getContentType())) {
             return ToolResult.refused("The operation answered [" + answer.getContentType() + "], which a tool cannot return.");

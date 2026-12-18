@@ -34,6 +34,15 @@ record ToolDefinition(String name, String description, ControllerEntry entry, Ro
     }
 
     /**
+     * Whether a call of the tool is kept as a proposal for its person to confirm instead of made.
+     *
+     * @return {@code true} for an operation that writes
+     */
+    boolean proposes() {
+        return ToolDeclarations.proposes(route);
+    }
+
+    /**
      * The path the operation is served at as a REST call, without the secured prefix and with its
      * placeholders as declared: {@code /<project>/<package-path>/<ClassName>/orders/{id}}.
      */
