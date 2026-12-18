@@ -26,7 +26,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -88,7 +91,12 @@ class TenantExportArchiveTest {
                 document("LIBRARY_BOOK.json", "{}"), document("LIBRARY_BOOK.csv", "BOOK_ID,BOOK_TITLE\n1,Dune\n2,\"Line one\nline two\"\n"),
                 document("LIBRARY_AUTHOR.json", "{}"), document("LIBRARY_AUTHOR.csv", "AUTHOR_ID,AUTHOR_NAME\n"));
 
-        Map<String, String> entries = write(database);
+        TenantExportCounters.Counters counters = new TenantExportCounters.Counters(
+                List.of(new TenantExportCounters.Identity("LIBRARY_BOOK", "BOOK_ID", 7),
+                        new TenantExportCounters.Identity("LIBRARY_LOAN", "LOAN_ID", 3)),
+                List.of(new TenantExportCounters.Sequence("LIBRARY_SHELF_MARK", 120)));
+
+        Map<String, String> entries = write(database, new TenantExportArchives.Details(TenantExportProfile.COMPLETE, counters));
 
         assertEquals(List.of("database/export-topology.json", "database/LIBRARY_BOOK.json", "database/LIBRARY_BOOK.csv",
                 "database/LIBRARY_AUTHOR.json", "database/LIBRARY_AUTHOR.csv", "files/contracts/acme.pdf", "files/logo.png",
@@ -98,15 +106,28 @@ class TenantExportArchiveTest {
 
         JsonObject manifest = JsonParser.parseString(entries.get("manifest.json"))
                                         .getAsJsonObject();
-        assertEquals(1, manifest.get("format")
+        assertEquals(2, manifest.get("format")
                                 .getAsInt());
+        assertEquals("COMPLETE", manifest.get("profile")
+                                         .getAsString());
+        assertTrue(manifest.has("applicationVersion"));
         assertEquals("acme", manifest.get("tenantId")
                                      .getAsString());
         assertEquals("2026-11-11T10:15:30Z", manifest.get("createdAt")
                                                      .getAsString());
         assertTrue(manifest.has("platformVersion"));
-        assertEquals(2, manifest.get("files")
+        assertEquals(2, manifest.getAsJsonObject("files")
+                                .get("count")
                                 .getAsInt());
+        assertEquals(6, manifest.getAsJsonObject("files")
+                                .get("bytes")
+                                .getAsLong(),
+                "the size of the documents, not of what else is in the archive");
+        assertEquals("[\"LIBRARY_AUTHOR\",\"LIBRARY_BOOK\"]", manifest.getAsJsonArray("tableOrder")
+                                                                      .toString(),
+                "the tables by their foreign keys, as the schema export sorted them");
+        assertEquals("[{\"name\":\"LIBRARY_SHELF_MARK\",\"next\":120}]", manifest.getAsJsonArray("sequences")
+                                                                                 .toString());
         JsonArray tables = manifest.getAsJsonArray("tables");
         assertEquals(2, tables.size());
         assertEquals("LIBRARY_AUTHOR", tables.get(0)
@@ -126,6 +147,40 @@ class TenantExportArchiveTest {
                               .get("rows")
                               .getAsLong(),
                 "a line break inside a quoted value does not start a row");
+        assertEquals(sha256("BOOK_ID,BOOK_TITLE\n1,Dune\n2,\"Line one\nline two\"\n"), tables.get(1)
+                                                                                             .getAsJsonObject()
+                                                                                             .get("checksum")
+                                                                                             .getAsString(),
+                "the SHA-256 of the table's CSV as it is in the archive");
+        assertEquals("[{\"column\":\"BOOK_ID\",\"next\":7}]", tables.get(1)
+                                                                    .getAsJsonObject()
+                                                                    .getAsJsonArray("counters")
+                                                                    .toString(),
+                "the value the next insert gets, as it was read from the database");
+        assertEquals("[]", tables.get(0)
+                                 .getAsJsonObject()
+                                 .getAsJsonArray("counters")
+                                 .toString(),
+                "a table without an identity column has none, and a counter of a table that is not exported is not carried");
+    }
+
+    /** A database system whose counters cannot be read: an owner's export says nothing about them. */
+    @Test
+    void withoutCountersTheManifestNamesNone() throws IOException {
+        Map<String, String> entries = write(List.of(document("LIBRARY_BOOK.csv", "BOOK_ID\n1\n")),
+                new TenantExportArchives.Details(TenantExportProfile.APPLICATION, null));
+
+        JsonObject manifest = JsonParser.parseString(entries.get("manifest.json"))
+                                        .getAsJsonObject();
+        assertEquals("APPLICATION", manifest.get("profile")
+                                            .getAsString());
+        assertFalse(manifest.has("sequences"));
+        assertFalse(manifest.getAsJsonArray("tables")
+                            .get(0)
+                            .getAsJsonObject()
+                            .has("counters"));
+        assertEquals(0, manifest.getAsJsonArray("tableOrder")
+                                .size());
     }
 
     @Test
@@ -246,8 +301,14 @@ class TenantExportArchiveTest {
     }
 
     private Map<String, String> write(List<TenantExportArchives.WorkFile> database) throws IOException {
+        return write(database,
+                new TenantExportArchives.Details(TenantExportProfile.APPLICATION, new TenantExportCounters.Counters(List.of(), List.of())));
+    }
+
+    private Map<String, String> write(List<TenantExportArchives.WorkFile> database, TenantExportArchives.Details details)
+            throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        archives.write(out, "acme", CREATED_AT, database);
+        String manifest = archives.write(out, "acme", CREATED_AT, database, details);
         Map<String, String> entries = new LinkedHashMap<>();
         try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(out.toByteArray()))) {
             ZipEntry entry;
@@ -255,10 +316,21 @@ class TenantExportArchiveTest {
                 entries.put(entry.getName(), new String(zip.readAllBytes(), StandardCharsets.UTF_8));
             }
         }
+        assertEquals(entries.get("manifest.json"), manifest, "the manifest answered is the one in the archive");
         return entries;
     }
 
     private static TenantExportArchives.WorkFile document(String name, String content) {
         return new TenantExportArchives.WorkFile(name, () -> new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private static String sha256(String content) {
+        try {
+            return HexFormat.of()
+                            .formatHex(MessageDigest.getInstance("SHA-256")
+                                                    .digest(content.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }

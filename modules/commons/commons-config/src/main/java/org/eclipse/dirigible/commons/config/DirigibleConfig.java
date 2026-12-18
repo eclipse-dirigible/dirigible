@@ -377,6 +377,14 @@ public enum DirigibleConfig {
      */
     TENANT_EXPORT_MAX_ARCHIVES("DIRIGIBLE_TENANT_EXPORT_MAX_ARCHIVES", "3"),
 
+    /**
+     * How many minutes a link to a tenant export's archive answers. The provisioning system asks for
+     * one ({@code POST /services/tenant-provisioning/tenants/{id}/exports/{exportId}/link}) and hands
+     * it to the instance that imports the archive; it answers once. Used when
+     * {@link #TENANT_EXPORT_ENABLED} is on.
+     */
+    TENANT_EXPORT_LINK_MINUTES("DIRIGIBLE_TENANT_EXPORT_LINK_MINUTES", "15"),
+
     SNOWFLAKE_ADMIN_USERNAME("DIRIGIBLE_SNOWFLAKE_ADMIN_USERNAME", null),
 
     /** The basic admin username. */
