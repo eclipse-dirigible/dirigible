@@ -39,7 +39,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @Conditional(TenantExportEnabledCondition.class)
-class TenantExportCounters {
+public class TenantExportCounters {
 
     private static final String H2_IDENTITIES = "SELECT TABLE_NAME, COLUMN_NAME, IDENTITY_BASE FROM INFORMATION_SCHEMA.COLUMNS"
             + " WHERE TABLE_SCHEMA = ? AND IS_IDENTITY = 'YES' ORDER BY TABLE_NAME, COLUMN_NAME";
@@ -61,7 +61,12 @@ class TenantExportCounters {
 
     private final DataSourcesManager dataSourcesManager;
 
-    TenantExportCounters(DataSourcesManager dataSourcesManager) {
+    /**
+     * Creates the reader of counters.
+     *
+     * @param dataSourcesManager the data sources whose counters are read
+     */
+    public TenantExportCounters(DataSourcesManager dataSourcesManager) {
         this.dataSourcesManager = dataSourcesManager;
     }
 
@@ -72,7 +77,7 @@ class TenantExportCounters {
      * @param column the column
      * @param next the value the next insert gets
      */
-    record Identity(String table, String column, long next) {
+    public record Identity(String table, String column, long next) {
     }
 
     /**
@@ -81,7 +86,7 @@ class TenantExportCounters {
      * @param name the sequence
      * @param next the value the next read of it gets
      */
-    record Sequence(String name, long next) {
+    public record Sequence(String name, long next) {
     }
 
     /**
@@ -90,9 +95,10 @@ class TenantExportCounters {
      * @param identities the identity columns'
      * @param sequences the sequences'
      */
-    record Counters(List<Identity> identities, List<Sequence> sequences) {
+    public record Counters(List<Identity> identities, List<Sequence> sequences) {
 
-        Counters {
+        /** Keeps its own copies of the lists. */
+        public Counters {
             identities = List.copyOf(identities);
             sequences = List.copyOf(sequences);
         }
@@ -103,7 +109,7 @@ class TenantExportCounters {
          * @param table the table
          * @return its counters, none when it has no identity column
          */
-        List<Identity> of(String table) {
+        public List<Identity> of(String table) {
             return identities.stream()
                              .filter(identity -> identity.table()
                                                          .equals(table))
@@ -117,7 +123,7 @@ class TenantExportCounters {
      * @param dataSourceName the data source
      * @return whether {@link #read} answers them
      */
-    boolean readable(String dataSourceName) {
+    public boolean readable(String dataSourceName) {
         return readable(dataSourcesManager.getDataSource(dataSourceName)
                                           .getDatabaseSystem());
     }
@@ -134,7 +140,7 @@ class TenantExportCounters {
      * @return the counters, or empty when this database system's counters cannot be read
      * @throws SQLException when the database cannot be read
      */
-    Optional<Counters> read(String dataSourceName, String schema) throws SQLException {
+    public Optional<Counters> read(String dataSourceName, String schema) throws SQLException {
         DirigibleDataSource dataSource = dataSourcesManager.getDataSource(dataSourceName);
         DatabaseSystem system = dataSource.getDatabaseSystem();
         if (!readable(system)) {

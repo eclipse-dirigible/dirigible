@@ -63,24 +63,27 @@ class RefusalSourcesTest {
      * Out of the rule by decision (conventions.md, "A refusal a person reads"), each with its reason: a
      * path prefix or a file name. An addition here is a reviewed decision, not silence (#9157).
      */
-    private static final Map<String, String> OUT_OF_SCOPE =
-            Map.ofEntries(Map.entry("components/ide/", "the IDE is English by decision and shows a failure's real cause (#8793, #9121)"),
-                    Map.entry("components/core/core-tenants-provisioning/", "machine-facing: the tenant provisioning API"),
-                    Map.entry("components/core/core-tenants-clients/", "machine-facing: the integration clients API"),
-                    Map.entry("components/core/core-tenants-webhooks/", "machine-facing: webhooks"),
-                    Map.entry("TenantUserReplicaService.java", "machine-facing: the provisioning system's user snapshot sync"),
-                    Map.entry("TenantExportProvisioningEndpoint.java",
-                            "machine-facing: the tenant provisioning API's export of a named tenant (#9508)"),
-                    Map.entry("TenantExportProvisioningService.java",
-                            "machine-facing: the tenant provisioning API's export of a named tenant (#9508)"),
-                    Map.entry("TenantEndpoint.java", "the IDE's Security perspective - its tenants view (view-security)"),
-                    Map.entry("UserService.java", "the IDE's Security perspective - its users dialog (view-security)"),
-                    Map.entry("ClientRegistrationEndpoint.java",
-                            "the IDE's Security perspective - its client registrations view (view-security)"),
-                    Map.entry("DependenciesEndpoint.java", "the IDE's Dependencies view (view-dependencies)"),
-                    Map.entry("DataSourceEndpoint.java", "the IDE's Databases view (view-databases)"),
-                    Map.entry("RequiredFields.java", "the IDE endpoints' required-field check - the four above are its only callers"),
-                    Map.entry("ExtensionModuleScriptEndpoint.java", "a module script request a page's loader makes - developer-facing"));
+    private static final Map<String, String> OUT_OF_SCOPE = Map.ofEntries(
+            Map.entry("components/ide/", "the IDE is English by decision and shows a failure's real cause (#8793, #9121)"),
+            Map.entry("components/core/core-tenants-provisioning/", "machine-facing: the tenant provisioning API"),
+            Map.entry("components/core/core-tenants-clients/", "machine-facing: the integration clients API"),
+            Map.entry("components/core/core-tenants-webhooks/", "machine-facing: webhooks"),
+            Map.entry("TenantUserReplicaService.java", "machine-facing: the provisioning system's user snapshot sync"),
+            Map.entry("TenantExportProvisioningEndpoint.java",
+                    "machine-facing: the tenant provisioning API's export of a named tenant (#9508)"),
+            Map.entry("TenantExportProvisioningService.java",
+                    "machine-facing: the tenant provisioning API's export of a named tenant (#9508)"),
+            Map.entry("TenantImportProvisioningEndpoint.java", "machine-facing: the tenant provisioning API's tenant import (#9509)"),
+            Map.entry("TenantImportProvisioningService.java", "machine-facing: the tenant provisioning API's tenant import (#9509)"),
+            Map.entry("TenantImportService.java",
+                    "machine-facing: the tenant import's rows, answered by the tenant provisioning API alone (#9509)"),
+            Map.entry("TenantEndpoint.java", "the IDE's Security perspective - its tenants view (view-security)"),
+            Map.entry("UserService.java", "the IDE's Security perspective - its users dialog (view-security)"),
+            Map.entry("ClientRegistrationEndpoint.java", "the IDE's Security perspective - its client registrations view (view-security)"),
+            Map.entry("DependenciesEndpoint.java", "the IDE's Dependencies view (view-dependencies)"),
+            Map.entry("DataSourceEndpoint.java", "the IDE's Databases view (view-databases)"),
+            Map.entry("RequiredFields.java", "the IDE endpoints' required-field check - the four above are its only callers"),
+            Map.entry("ExtensionModuleScriptEndpoint.java", "a module script request a page's loader makes - developer-facing"));
 
     /**
      * An IDE endpoint, English by decision wherever its module lives: mapped under

@@ -65,29 +65,29 @@ import com.google.gson.GsonBuilder;
  * tenant's context - outside one the CMS silently resolves the default tenant's tree.
  */
 @Component
-class TenantExportArchives {
+public class TenantExportArchives {
 
     /** The folder the CMS keeps exports in, which the documents of the tenant do not include. */
-    static final String EXPORTS_FOLDER = "/__EXPORTS";
+    public static final String EXPORTS_FOLDER = "/__EXPORTS";
 
     /** The folder of the tenant exports. */
     static final String ROOT = EXPORTS_FOLDER + "/tenant-exports";
 
     /** The archive's folder of the tables. */
-    static final String DATABASE_PREFIX = "database/";
+    public static final String DATABASE_PREFIX = "database/";
 
     /** The archive's folder of the documents. */
-    static final String FILES_PREFIX = "files/";
+    public static final String FILES_PREFIX = "files/";
 
     /** The archive's manifest. */
-    static final String MANIFEST = "manifest.json";
+    public static final String MANIFEST = "manifest.json";
 
     /**
      * The version of the manifest: 2 says what the archive holds (the profile), which application wrote
      * it, each table's checksum and counters, the tables' order by their foreign keys, and the size of
      * the documents. The archive's layout is the one of version 1.
      */
-    static final int FORMAT = 2;
+    public static final int FORMAT = 2;
 
     /**
      * The name of the manifest's copy beside the archive, which answers without opening the archive.
@@ -199,7 +199,7 @@ class TenantExportArchives {
      * @param path the absolute CMS path
      * @return whether it is
      */
-    static boolean isExportsPath(String path) {
+    public static boolean isExportsPath(String path) {
         return path != null && (path.equals(EXPORTS_FOLDER) || path.startsWith(EXPORTS_FOLDER + "/"));
     }
 
@@ -387,7 +387,7 @@ class TenantExportArchives {
      * @return how many records it holds
      * @throws IOException when the copy fails
      */
-    static long copyCountingCsvRecords(InputStream in, OutputStream out) throws IOException {
+    public static long copyCountingCsvRecords(InputStream in, OutputStream out) throws IOException {
         byte[] buffer = new byte[8192];
         long records = 0;
         boolean quoted = false;

@@ -11,9 +11,11 @@ package org.eclipse.dirigible.components.tenants.provisioning.external;
 
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
+import org.eclipse.dirigible.components.base.tenant.TenantResumeGuard;
 import org.eclipse.dirigible.components.base.tenant.TenantSuspensionParticipant;
 import org.eclipse.dirigible.components.tenants.domain.TenantIds;
 import org.eclipse.dirigible.components.tenants.domain.Tenant;
@@ -75,6 +77,9 @@ class TenantSuspensionService {
     /** Keeps the default tenant out of this API: it can never be suspended. */
     private final DefaultTenantGuard defaultTenantGuard;
 
+    /** What may refuse the resume of a suspended tenant. */
+    private final List<TenantResumeGuard> resumeGuards;
+
     /**
      * Instantiates a new tenant suspension service.
      *
@@ -82,9 +87,11 @@ class TenantSuspensionService {
      * @param registrationService renders the tenant
      * @param participants every suspension participant
      * @param defaultTenantGuard keeps the default tenant out of this API
+     * @param resumeGuards what may refuse the resume of a suspended tenant
      */
     TenantSuspensionService(TenantService tenantService, TenantRegistrationService registrationService,
-            List<TenantSuspensionParticipant> participants, DefaultTenantGuard defaultTenantGuard) {
+            List<TenantSuspensionParticipant> participants, DefaultTenantGuard defaultTenantGuard, List<TenantResumeGuard> resumeGuards) {
+        this.resumeGuards = List.copyOf(resumeGuards);
         this.tenantService = tenantService;
         this.registrationService = registrationService;
         this.participants = participants.stream()
@@ -143,6 +150,17 @@ class TenantSuspensionService {
         TenantStatus before = tenant.getStatus();
         if (TenantStatus.PROVISIONED == before) {
             LOGGER.info("Tenant [{}] is already provisioned. Resuming its runtime again.", LogSanitizer.sanitize(tenantId));
+        } else {
+            // asked before anything is started: a refused tenant stays suspended as a whole
+            for (TenantResumeGuard guard : resumeGuards) {
+                Optional<String> refusal = guard.refusal(tenantId);
+                if (refusal.isPresent()) {
+                    LOGGER.info("Tenant [{}] stays [{}]: [{}] refuses its resume.", LogSanitizer.sanitize(tenantId), before,
+                            ClassUtils.getUserClass(guard)
+                                      .getSimpleName());
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "Tenant [" + tenantId + "] cannot be resumed: " + refusal.get());
+                }
+            }
         }
         for (TenantSuspensionParticipant participant : participants.reversed()) {
             run(participant, tenantId, "Resuming", before, () -> participant.resume(tenantId));

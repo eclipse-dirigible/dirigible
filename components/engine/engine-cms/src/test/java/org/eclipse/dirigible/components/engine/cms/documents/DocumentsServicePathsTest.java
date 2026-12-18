@@ -40,6 +40,10 @@ class DocumentsServicePathsTest {
         assertTrue(DocumentsService.isHidden("/__internal"));
         assertTrue(DocumentsService.isHidden("__internal"));
         assertTrue(DocumentsService.isHidden("/__internal/roles-access.json"));
+        // the files of a tenant import: an archive of the whole tenant is nobody's document
+        assertTrue(DocumentsService.isHidden("/__IMPORTS"));
+        assertTrue(DocumentsService.isHidden("/__IMPORTS/tenant-imports/7/archive.zip"));
+        assertFalse(DocumentsService.isHidden("/__IMPORTSofLastYear"));
     }
 
     @Test

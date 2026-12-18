@@ -126,6 +126,73 @@ public class DocumentZipService {
     }
 
     /**
+     * What {@link #replaceTree} wrote.
+     *
+     * @param documents how many documents were written
+     * @param bytes their size together
+     */
+    public record Restored(int documents, long bytes) {
+    }
+
+    /**
+     * Replaces the store's documents by the part of an archive whose entry names start with a prefix:
+     * everything in the store is deleted, and the archive's documents are written in its place. The
+     * store's own folders ({@code __internal}, {@code __IMPORTS}) and what {@code keep} names are left
+     * as they are, and nothing of the archive is written into them.
+     * <p>
+     * It is the tenant import's write and not a person's: no caller's access is asked, and no access
+     * entry is changed. Running it again ends in the same store.
+     *
+     * @param entryPrefix what the names of the entries to take start with, e.g. {@code files/}
+     * @param keep answers true for the absolute CMS path of a folder or document at the root to keep
+     * @param archive the archive; read to its end, and closed by the caller
+     * @return what was written
+     * @throws IOException when the CMS cannot be written or the archive cannot be read
+     */
+    public Restored replaceTree(String entryPrefix, Predicate<String> keep, InputStream archive) throws IOException {
+        CmisFolder root = cmsService.getRootFolder();
+        for (CmisObject child : root.getChildren()) {
+            String childPath = DocumentsService.childPath(root.getPath(), child.getName());
+            if (DocumentsService.isHidden(childPath) || keep.test(childPath)) {
+                continue;
+            }
+            if (DocumentsService.isFolder(child)) {
+                documentsService.deleteTree((CmisFolder) child);
+            } else {
+                child.delete();
+            }
+        }
+        int documents = 0;
+        long bytes = 0;
+        ZipInputStream zip = new ZipInputStream(archive);
+        ZipEntry entry;
+        while ((entry = zip.getNextEntry()) != null) {
+            if (entry.isDirectory() || !entry.getName()
+                                             .startsWith(entryPrefix)) {
+                continue;
+            }
+            String name = safeEntryName(entry.getName()
+                                             .substring(entryPrefix.length()));
+            if (name.isBlank()) {
+                continue;
+            }
+            int firstSeparator = name.indexOf('/');
+            String rootPath = DocumentsService.childPath(root.getPath(), firstSeparator < 0 ? name : name.substring(0, firstSeparator));
+            if (DocumentsService.isHidden(rootPath) || keep.test(rootPath)) {
+                // what is kept is kept whole: an archive never writes into it
+                continue;
+            }
+            int separator = name.lastIndexOf('/');
+            CmisFolder parent = separator < 0 ? root : resolveFolder(root, name.substring(0, separator));
+            byte[] content = IOUtils.toByteArray(zip);
+            documentsService.restore(parent, separator < 0 ? name : name.substring(separator + 1), content);
+            documents++;
+            bytes += content.length;
+        }
+        return new Restored(documents, bytes);
+    }
+
+    /**
      * Unpacks an archive into a folder, creating intermediate folders as needed. Like a single-file
      * upload, it does not replace an existing document unless asked to: the archive is read once to
      * find every name it would replace, and one such name refuses the whole unpack before anything is
