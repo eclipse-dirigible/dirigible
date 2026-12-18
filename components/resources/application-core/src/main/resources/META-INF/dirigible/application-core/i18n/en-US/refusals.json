@@ -144,6 +144,17 @@
     "seedPacks": {
       "running": "This pack is being imported. Wait for it to finish.",
       "imported": "This pack is already imported. Rows a later release adds to it arrive with that release."
+    },
+    "mcp": {
+      "personRateLimited": "Too many tool calls: at most {limit} a minute are allowed for one person. Try again in {seconds} s.",
+      "tenantRateLimited": "Too many tool calls in this tenant: at most {limit} a minute are allowed for everybody together. Try again in {seconds} s.",
+      "resultTooLarge": "The result of this tool is {size} KB, more than the {limit} KB a result may carry. Ask for less, for example a smaller page or a narrower filter.",
+      "notRecorded": "The call could not be recorded, so its result is withheld. Try again later.",
+      "roleRequired": "Assistants may be used in this tenant only by people holding one of the roles its administrators chose.",
+      "enabledRequired": "Say whether assistant access is on.",
+      "roleInvalid": "A role name is empty, longer than 255 characters or spans more than one line.",
+      "platformRole": "{role} is a role of the instance, which an assistant never carries. Choose a role of the application.",
+      "rolesTooLong": "These are more roles than can be kept. Choose fewer."
     }
   }
 }

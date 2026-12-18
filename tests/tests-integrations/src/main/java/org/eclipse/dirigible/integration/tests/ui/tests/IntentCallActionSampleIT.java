@@ -16,8 +16,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.awaitility.Awaitility.await;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -524,9 +526,13 @@ class IntentCallActionSampleIT extends UserInterfaceIntegrationTest {
                 + " var s = Alpine.store('customActions');"
                 + " s.runCall(s.actions.find(a => a.label === 'Escalate'), 2, { level: 1 }).then(o => done(o.ok ? 'ok' : o.message));"));
 
-        // Retry on a FAILED escalation: a confirm, then a POST with no body.
-        assertEquals("Run this escalation again?", Selenide.executeJavaScript("var s = Alpine.store('customActions');"
-                + " s.trigger(s.actions.find(a => a.label === 'Retry'), 1); return s.confirmAction.confirm;"));
+        // Retry on a FAILED escalation: a confirm, then a POST with no body. The action's texts are in the
+        // model's catalog (#9495), so the confirm opens only once they are read in the user's language.
+        Selenide.executeJavaScript("var s = Alpine.store('customActions'); s.trigger(s.actions.find(a => a.label === 'Retry'), 1);");
+        await().pollInSameThread() // the browser driver is bound to the test thread
+               .atMost(Duration.ofSeconds(30))
+               .until(() -> Selenide.executeJavaScript("var a = Alpine.store('customActions').confirmAction; return a ? a.confirm : null;"),
+                       "Run this escalation again?"::equals);
         Selenide.executeJavaScript("Alpine.store('customActions').confirmRun();");
         awaitAnnouncement("Retry completed");
         List<Map<String, Object>> received = received();

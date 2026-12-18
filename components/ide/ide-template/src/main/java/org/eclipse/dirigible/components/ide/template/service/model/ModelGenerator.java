@@ -135,7 +135,7 @@ class ModelGenerator {
         annotateGuardedRollups(entities);
         // After both: they mark the bounded totals (#8096).
         for (Map<String, Object> entity : entities) {
-            ModelParameterProcessor.resolveOverflowChecks(entity, parameters);
+            ModelParameterProcessor.resolveOverflowChecks(entity);
         }
         applyDefaultEntityLabels(entities);
         // After the labels: a refusal message names the child by the label the UI shows.
@@ -648,14 +648,14 @@ class ModelGenerator {
     /**
      * Marks a decimal column a derived write fills - a document total, a roll-up target - so its
      * repository renders the bound check ({@code requireFits}) and its catalog the refusal (#8096). A
-     * column with no declared precision is left to the database.
+     * column with no declared precision - or one that is not a whole number - is left to the database.
      *
      * @param property the property, may be null
      * @return whether the property is now marked
      */
     private static boolean markOverflowChecked(Map<String, Object> property) {
-        if (property == null || !"DECIMAL".equalsIgnoreCase(str(property, "dataType")) || !truthy(property, "dataPrecision")
-                || !truthy(property, "dataScale")) {
+        if (property == null || !"DECIMAL".equalsIgnoreCase(str(property, "dataType"))
+                || ModelValues.wholeNumber(property, "dataPrecision") == null || ModelValues.wholeNumber(property, "dataScale") == null) {
             return false;
         }
         property.put("overflowChecked", "true");

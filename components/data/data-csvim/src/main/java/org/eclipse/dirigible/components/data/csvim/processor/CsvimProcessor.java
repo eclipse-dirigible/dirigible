@@ -550,17 +550,71 @@ public class CsvimProcessor {
      * @throws Exception when a table cannot be looked into
      */
     public boolean allTablesEmpty(List<CsvFile> csvFiles, String dataSourceName) throws Exception {
-        DirigibleDataSource dataSource = isDefaultDataSource(dataSourceName) ? datasourcesManager.getDefaultDataSource()
-                : datasourcesManager.getDataSource(dataSourceName);
+        DirigibleDataSource dataSource = dataSourceOf(dataSourceName);
         for (CsvFile csvFile : csvFiles) {
-            try (Connection connection = dataSource.getConnection()) {
-                String schema = selectTargetSchema(csvFile, dataSource, dataSourceName, connection);
-                if (!isEmptyTable(schema, csvFile.getTable(), connection)) {
-                    return false;
-                }
+            if (!isEmptyIn(csvFile, csvFile.getTable(), dataSource, dataSourceName)) {
+                return false;
             }
         }
         return true;
+    }
+
+    /**
+     * The tables a csvim lists in {@code alsoEmpty} that hold rows (#9480). A listed table is looked up
+     * in the schema of the first file; one that does not exist fails the check with its name, as a
+     * missing table of the files does, rather than passing as empty.
+     *
+     * @param csvFiles the csvim's files
+     * @param alsoEmpty the listed tables, or null for none
+     * @param dataSourceName the csvim's data source, or null for the default one
+     * @return the listed tables that hold at least one row, in the order they are listed
+     * @throws Exception when a table cannot be looked into
+     */
+    public List<String> listedTablesWithRows(List<CsvFile> csvFiles, String[] alsoEmpty, String dataSourceName) throws Exception {
+        List<String> withRows = new ArrayList<>();
+        if (alsoEmpty == null || csvFiles.isEmpty()) {
+            return withRows;
+        }
+        DirigibleDataSource dataSource = dataSourceOf(dataSourceName);
+        for (String table : alsoEmpty) {
+            try {
+                if (!isEmptyIn(csvFiles.get(0), table, dataSource, dataSourceName)) {
+                    withRows.add(table);
+                }
+            } catch (SQLException e) {
+                CsvimProcessingException failure = new CsvimProcessingException(
+                        "The table [" + table + "] listed in alsoEmpty cannot be looked into: " + e.getMessage());
+                failure.initCause(e);
+                throw failure;
+            }
+        }
+        return withRows;
+    }
+
+    /**
+     * Whether two csvim files name the same data source, the default one being named or left out.
+     *
+     * @param dataSourceName a csvim's data source, or null for the default one
+     * @param otherDataSourceName another csvim's data source, or null for the default one
+     * @return true when both import into the same data source
+     */
+    public boolean isSameDataSource(String dataSourceName, String otherDataSourceName) {
+        if (isDefaultDataSource(dataSourceName)) {
+            return isDefaultDataSource(otherDataSourceName);
+        }
+        return dataSourceName.equalsIgnoreCase(otherDataSourceName);
+    }
+
+    private DirigibleDataSource dataSourceOf(String dataSourceName) {
+        return isDefaultDataSource(dataSourceName) ? datasourcesManager.getDefaultDataSource()
+                : datasourcesManager.getDataSource(dataSourceName);
+    }
+
+    private boolean isEmptyIn(CsvFile schemaOf, String table, DirigibleDataSource dataSource, String dataSourceName) throws SQLException {
+        try (Connection connection = dataSource.getConnection()) {
+            String schema = selectTargetSchema(schemaOf, dataSource, dataSourceName, connection);
+            return isEmptyTable(schema, table, connection);
+        }
     }
 
     private boolean isDefaultDataSource(String dataSourceName) {

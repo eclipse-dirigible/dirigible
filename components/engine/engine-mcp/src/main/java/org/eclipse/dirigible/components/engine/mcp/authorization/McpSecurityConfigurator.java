@@ -43,10 +43,13 @@ class McpSecurityConfigurator implements CustomSecurityConfigurator {
 
     private final PersonRoles roles;
 
-    McpSecurityConfigurator(McpConnections connections, McpTenants tenants, PersonRoles roles) {
+    private final McpDiscoveryGate discovery;
+
+    McpSecurityConfigurator(McpConnections connections, McpTenants tenants, PersonRoles roles, McpDiscoveryGate discovery) {
         this.connections = connections;
         this.tenants = tenants;
         this.roles = roles;
+        this.discovery = discovery;
     }
 
     @Override
@@ -55,8 +58,8 @@ class McpSecurityConfigurator implements CustomSecurityConfigurator {
                                                  .permitAll()
                                                  .requestMatchers(McpOAuth.CONSENT_PAGE)
                                                  .authenticated())
-            .addFilterAfter(new McpResourceMetadataFilter(), CorsFilter.class)
-            .addFilterAfter(new McpTokenFilter(connections, tenants, roles), UsernamePasswordAuthenticationFilter.class)
-            .addFilterBefore(new McpChallengeFilter(), AuthorizationFilter.class);
+            .addFilterAfter(new McpResourceMetadataFilter(discovery), CorsFilter.class)
+            .addFilterAfter(new McpTokenFilter(connections, tenants, roles, discovery), UsernamePasswordAuthenticationFilter.class)
+            .addFilterBefore(new McpChallengeFilter(discovery), AuthorizationFilter.class);
     }
 }

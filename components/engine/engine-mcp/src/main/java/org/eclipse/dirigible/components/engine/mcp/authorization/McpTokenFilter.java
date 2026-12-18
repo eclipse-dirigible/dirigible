@@ -52,10 +52,13 @@ final class McpTokenFilter extends OncePerRequestFilter {
 
     private final PersonRoles roles;
 
-    McpTokenFilter(McpConnections connections, McpTenants tenants, PersonRoles roles) {
+    private final McpDiscoveryGate discovery;
+
+    McpTokenFilter(McpConnections connections, McpTenants tenants, PersonRoles roles, McpDiscoveryGate discovery) {
         this.connections = connections;
         this.tenants = tenants;
         this.roles = roles;
+        this.discovery = discovery;
     }
 
     @Override
@@ -67,7 +70,8 @@ final class McpTokenFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         String token = tokenOf(request);
-        if (token == null || !McpOAuth.enabled()) {
+        // a tenant whose assistant access is off has no sign-in to point a refused token to
+        if (token == null || !McpOAuth.enabled() || !discovery.answers(request)) {
             chain.doFilter(request, response);
             return;
         }
@@ -108,8 +112,8 @@ final class McpTokenFilter extends OncePerRequestFilter {
             FilterChain chain) throws ServletException, IOException {
         SecurityContext previous = SecurityContextHolder.getContext();
         SecurityContext context = SecurityContextHolder.createEmptyContext();
-        context.setAuthentication(
-                new McpTokenAuthentication(access.username(), access.connectionId(), AuthoritiesUtil.toAuthorities(held)));
+        context.setAuthentication(new McpTokenAuthentication(access.username(), access.connectionId(), access.clientId(),
+                access.clientName(), AuthoritiesUtil.toAuthorities(held)));
         SecurityContextHolder.setContext(context);
         try {
             chain.doFilter(new WithoutAuthorization(request), response);

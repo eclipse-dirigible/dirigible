@@ -15,6 +15,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 /**
  * Value handling for the model-generation parameter graph.
  *
@@ -34,6 +37,8 @@ import java.util.Map;
  * </ul>
  */
 final class ModelValues {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(ModelValues.class);
 
     /**
      * Not instantiable.
@@ -91,6 +96,32 @@ final class ModelValues {
     static String str(Map<String, Object> map, String key) {
         Object value = map == null ? null : map.get(key);
         return value == null ? null : value.toString();
+    }
+
+    /**
+     * Reads a whole-number key - a column's precision or scale - written as digits or as an integral
+     * number (the graph's {@code Double}).
+     *
+     * @param map the node
+     * @param key the key
+     * @return the value, or null when absent or not a whole number
+     */
+    static Integer wholeNumber(Map<String, Object> map, String key) {
+        Object value = map == null ? null : map.get(key);
+        if (value instanceof Number number) {
+            double whole = number.doubleValue();
+            return whole == Math.rint(whole) && Math.abs(whole) <= Integer.MAX_VALUE ? (int) whole : null;
+        }
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(value.toString()
+                                        .trim());
+        } catch (NumberFormatException e) {
+            LOGGER.debug("[{}] is not a whole number: [{}]", key, value, e);
+            return null;
+        }
     }
 
     /**

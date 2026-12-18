@@ -215,6 +215,17 @@ public class CsvimSynchronizer extends MultitenantBaseSynchronizer<Csvim, Long> 
             throw new ParseException(
                     "CSVIM importInto [" + importInto + "] is not known - the only value is \"" + CsvimImportGuard.EMPTY_TABLES + "\"", 0);
         }
+        String[] alsoEmpty = csvim.getAlsoEmpty();
+        if (alsoEmpty != null && alsoEmpty.length > 0) {
+            if (!CsvimImportGuard.EMPTY_TABLES.equals(importInto)) {
+                throw new ParseException("CSVIM alsoEmpty is read only with \"importInto\": \"" + CsvimImportGuard.EMPTY_TABLES + "\"", 0);
+            }
+            for (String table : alsoEmpty) {
+                if (table == null || table.isBlank()) {
+                    throw new ParseException("CSVIM alsoEmpty lists a blank table name", 0);
+                }
+            }
+        }
     }
 
     private void validateCSVFiles(Csvim csvim) throws ParseException {

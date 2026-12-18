@@ -23,9 +23,16 @@ import jakarta.servlet.http.HttpServletResponse;
  * Tells an assistant that calls an MCP endpoint without a sign-in where its user signs in. It runs
  * once the login profile has authenticated whatever the request carries, and answers only a request
  * that carries nothing: the profile's own answer to it - a redirect to a login page - is of no use
- * to a program.
+ * to a program. Where the tenant has assistant access off, nothing is said: the tenant has no MCP
+ * endpoint.
  */
 final class McpChallengeFilter extends OncePerRequestFilter {
+
+    private final McpDiscoveryGate discovery;
+
+    McpChallengeFilter(McpDiscoveryGate discovery) {
+        this.discovery = discovery;
+    }
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
@@ -39,7 +46,7 @@ final class McpChallengeFilter extends OncePerRequestFilter {
                                                              .getAuthentication();
         boolean signedIn =
                 authentication != null && authentication.isAuthenticated() && !(authentication instanceof AnonymousAuthenticationToken);
-        if (signedIn || !McpOAuth.enabled()) {
+        if (signedIn || !discovery.answers(request)) {
             chain.doFilter(request, response);
             return;
         }

@@ -12,6 +12,8 @@ package org.eclipse.dirigible.database.sql.dialects.mysql;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 
+import java.util.List;
+
 import org.junit.Test;
 
 /**
@@ -35,5 +37,11 @@ public class ColumnChangeStatementTest {
     @Test
     public void alterColumnTypeNeedsTheWholeColumnDefinition() {
         assertNull(dialect.alterColumnType("T_CITY", "ID", "BIGINT"));
+    }
+
+    @Test
+    public void createIndexQuotesWithBackticks() {
+        assertEquals("CREATE INDEX `IDX_T_LINE_PARENT` ON `T_LINE` (`PARENT`)",
+                dialect.createIndex("IDX_T_LINE_PARENT", null, "T_LINE", List.of("PARENT"), null));
     }
 }

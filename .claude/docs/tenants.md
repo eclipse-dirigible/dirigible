@@ -104,6 +104,7 @@ The default tenant is created by the application at boot, on the application's o
   - **200**, `TenantDataSourceTenantTeardown`: the `<id>_DefaultDB` data source. `DataSourceService.delete` → the lifecycle listener → `removeInitializedDataSource` closes the pool synchronously.
   - **300**, `TenantUsersTenantTeardown`: the user replica. The role rows cascade, and `TENUSER_TENANT_ID` has no foreign key, so the rows would otherwise be orphaned.
   - **350**, `TenantClientsTenantTeardown`: the integration client registry, the same way. From then on the tenant's clients are refused (401), whatever their tokens' lifetime.
+  - **355**, `McpConnectionsTenantTeardown` (engine-mcp): the tenant's assistant connections (#9350); **356**, `McpAdministrationTenantTeardown`: its assistant access switch and its record of tool calls (#9354).
   - **400**, `TenantInitializationTenantTeardown`: the `DIRIGIBLE_TENANT_INITIALIZATIONS` row.
   - **410**, `TenantPropertiesTenantTeardown` (core-tenants): the `DIRIGIBLE_TENANT_PROPERTIES` row, after the user replica whose screen reads it.
   - **500**, `TenantArtefactLedgerTenantTeardown`: the artefact ledger rows.

@@ -1757,10 +1757,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         }
         switch (property) {
 #foreach($property in $properties)
-#if($property.overflowMessageArgsJava)
+#if($property.overflowMax)
             case "${property.name}" -> {
                 if (value.setScale(${property.dataScale}, java.math.RoundingMode.HALF_UP).precision() > ${property.dataPrecision}) {
-                    throw org.eclipse.dirigible.sdk.db.CheckMessages.fieldRefusal("${property.name}", ${property.overflowMessageArgsJava}, "value", value.setScale(${property.dataScale}, java.math.RoundingMode.HALF_UP).toPlainString());
+                    throw org.eclipse.dirigible.sdk.db.FieldRefusals.overflow(${catalogJava}, ${property.refusalFieldArgsJava}, value.setScale(${property.dataScale}, java.math.RoundingMode.HALF_UP).toPlainString(), "${property.overflowMax}");
                 }
             }
 #end
@@ -2186,7 +2186,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
     }
 #end
-#if($slotMessageArgs)
+#if($slotRules)
 
     /**
      * The slot picker's promise (intent {@code slots:}), held for a user write - the generated
@@ -2213,15 +2213,15 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($slotDisabledDays)
             // 0 = Sunday .. 6 = Saturday, as the picker counts a weekday.
             if (java.util.List.of(${slotDisabledDays}).contains(local.getDayOfWeek().getValue() % 7)) {
-                throw org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${slotMessageArgs.closed});
+                throw org.eclipse.dirigible.sdk.db.RecordRefusals.slotsClosed(${catalogJava}, ${entityRefusalLabelJava});
             }
 #end
             int minute = local.getHour() * 60 + local.getMinute();
             if (minute < ${slotOpenMinute} || minute >= ${slotCloseMinute}) {
-                throw org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${slotMessageArgs.hours}, "open", "${slotOpen}", "close", "${slotClose}");
+                throw org.eclipse.dirigible.sdk.db.RecordRefusals.slotsHours(${catalogJava}, ${entityRefusalLabelJava}, "${slotOpen}", "${slotClose}");
             }
             if ((minute - ${slotOpenMinute}) % ${slotStepMinutes} != 0 || local.getSecond() != 0 || local.getNano() != 0) {
-                throw org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${slotMessageArgs.grid}, "step", ${slotStepMinutes}, "open", "${slotOpen}");
+                throw org.eclipse.dirigible.sdk.db.RecordRefusals.slotsGrid(${catalogJava}, ${entityRefusalLabelJava}, ${slotStepMinutes}, "${slotOpen}");
             }
         }
         if (moved#if($slotResourceProperty) || !java.util.Objects.equals(entity.${slotResourceProperty}, stored.${slotResourceProperty})#end) {
@@ -2232,7 +2232,11 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
             if (count(taken) > 0) {
                 // A 409 with the key and the start property, as every other refusal of the repository (#9359).
                 throw new org.eclipse.dirigible.sdk.db.ConflictException(
-                        org.eclipse.dirigible.sdk.db.CheckMessages.fieldRefusal("${slotStartProperty}", ${slotMessageArgs.booked}));
+#if($slotResourceLabelJava)
+                        org.eclipse.dirigible.sdk.db.RecordRefusals.slotsBookedFor(${catalogJava}, ${entityRefusalLabelJava}, ${slotResourceLabelJava}, "${slotStartProperty}"));
+#else
+                        org.eclipse.dirigible.sdk.db.RecordRefusals.slotsBooked(${catalogJava}, ${entityRefusalLabelJava}, "${slotStartProperty}"));
+#end
             }
         }
     }

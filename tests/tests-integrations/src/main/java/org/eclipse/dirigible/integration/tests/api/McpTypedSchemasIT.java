@@ -24,13 +24,16 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.eclipse.dirigible.components.engine.mcp.administration.McpTenantAccessService;
 import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.repository.api.IResource;
 import org.eclipse.dirigible.tests.base.IntegrationTest;
 import org.eclipse.dirigible.tests.framework.restassured.RestAssuredExecutor;
+import org.eclipse.dirigible.tests.framework.tenant.DirigibleTestTenant;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -148,6 +151,17 @@ class McpTypedSchemasIT extends IntegrationTest {
 
     @Autowired
     private SynchronizationProcessor synchronizationProcessor;
+
+    @Autowired
+    private McpTenantAccessService assistantAccess;
+
+    @BeforeEach
+    void turnAssistantAccessOn() {
+        // assistant access is off until a tenant turns it on (#9354)
+        assistantAccess.set(DirigibleTestTenant.createDefaultTenant()
+                                               .getId(),
+                true, List.of(), "mcp-it");
+    }
 
     @Test
     void the_openapi_document_and_the_tool_list_describe_an_operation_with_one_schema() throws Exception {

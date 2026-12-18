@@ -44,6 +44,12 @@ final class McpResourceMetadataFilter extends OncePerRequestFilter {
 
     private static final String ROOT = McpOAuth.PROTECTED_RESOURCE_METADATA + McpOAuth.RESOURCE_PATH;
 
+    private final McpDiscoveryGate discovery;
+
+    McpResourceMetadataFilter(McpDiscoveryGate discovery) {
+        this.discovery = discovery;
+    }
+
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         return !HttpMethod.GET.matches(request.getMethod()) || !McpChallenge.isAtOrUnder(McpUrls.pathOf(request), ROOT);
@@ -54,6 +60,11 @@ final class McpResourceMetadataFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         if (!McpOAuth.enabled()) {
             chain.doFilter(request, response);
+            return;
+        }
+        if (!discovery.answers(request)) {
+            // the tenant has assistant access off: it has no MCP endpoint to describe
+            response.setStatus(HttpServletResponse.SC_NOT_FOUND);
             return;
         }
         String base = McpUrls.baseOf(request);

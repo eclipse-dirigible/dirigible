@@ -283,7 +283,7 @@ public class ${name}PartnerController {
 #end
         }
 #end
-#if($slotMessageArgs)
+#if($slotRules)
         // The slot picker's promise (intent `slots:`, #8097): an open day, inside the window, on the grid,
         // in a slot nobody else holds.
         repository.requireBookableSlot(checked);
@@ -403,7 +403,7 @@ public class ${name}PartnerController {
 #end
         }
 #end
-#if($slotMessageArgs)
+#if($slotRules)
         // The slot picker's promise (intent `slots:`, #8097): an open day, inside the window, on the grid,
         // in a slot nobody else holds.
         repository.requireBookableSlot(checked);
