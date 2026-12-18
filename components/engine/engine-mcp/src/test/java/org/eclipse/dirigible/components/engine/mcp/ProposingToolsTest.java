@@ -147,29 +147,31 @@ class ProposingToolsTest {
         @Get("/read/{id}")
         @Tool(value = "Reads an order.", name = "read")
         public String read(@PathParam("id") Integer id) {
-            return "read";
+            return "read " + id;
         }
 
         @Post("/open")
         @Tool(value = "Opens an order.", name = "open")
         public String open(@Body Order order) {
-            return "opened";
+            return "opened " + order;
         }
 
         @Put("/change/{id}")
         @Tool(value = "Changes an order.", name = "change")
         public String change(@PathParam("id") Integer id, @Body Order order) {
-            return "changed";
+            return "changed " + id + " " + order;
         }
 
         @Delete("/remove/{id}")
         @Tool("Removes an order.")
-        public void remove(@PathParam("id") Integer id) {}
+        public String remove(@PathParam("id") Integer id) {
+            return "removed " + id;
+        }
 
         @Post("/flagged")
         @Tool("Opens an order with a flag beside its fields.")
         public String flagged(@QueryParam("flag") String flag, @Body Order order) {
-            return "flagged";
+            return "flagged " + flag + " " + order;
         }
     }
 }

@@ -103,7 +103,7 @@ final class ToolValidator {
                 case ENDPOINT -> validateEndpointTool(tool, subject, endpoints, issues);
                 case CREATE -> validateWriteTool(tool, kind, subject, entities, model, issues);
                 case UPDATE -> validateWriteTool(tool, kind, subject, entities, model, issues);
-                case ACTION -> validateActionTool(tool, subject, actions, entities, issues);
+                case ACTION -> validateActionTool(tool, subject, actions, issues);
             }
         }
     }
@@ -469,8 +469,7 @@ final class ToolValidator {
      * A tool that proposes to run a transition on a record. An on-demand action opens a page or runs
      * code of the application's own, and a create-from writes a second document: neither is offered.
      */
-    private static void validateActionTool(ToolIntent tool, String subject, Map<String, String> actions, Map<String, EntityIntent> entities,
-            List<String> issues) {
+    private static void validateActionTool(ToolIntent tool, String subject, Map<String, String> actions, List<String> issues) {
         String what = actions.get(tool.getAction());
         if (what == null) {
             issues.add(subject + " references unknown action [" + tool.getAction() + "]"
