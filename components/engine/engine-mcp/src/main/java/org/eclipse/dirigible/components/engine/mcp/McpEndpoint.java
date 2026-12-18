@@ -28,7 +28,8 @@ import jakarta.servlet.http.HttpServletResponse;
  *
  * <p>
  * The endpoint is a secured one: the security chain has required the sign-in, by whatever the
- * deployment accepts, before a message is read. It answers POST only, opens no stream and keeps no
+ * deployment accepts, before a message is read, and the tenant's assistant access has to admit the
+ * caller - off, the tenant has no MCP endpoint. It answers POST only, opens no stream and keeps no
  * session.
  *
  * <p>
@@ -43,8 +44,11 @@ public class McpEndpoint {
 
     private final McpServer server;
 
-    McpEndpoint(McpServer server) {
+    private final ToolCallGuard guard;
+
+    McpEndpoint(McpServer server, ToolCallGuard guard) {
         this.server = server;
+        this.guard = guard;
     }
 
     /**
@@ -59,7 +63,8 @@ public class McpEndpoint {
     @PostMapping(ENDPOINT)
     ResponseEntity<String> message(@PathVariable("project") String project, @RequestBody(required = false) byte[] message,
             HttpServletRequest request, HttpServletResponse response) {
-        return answered(server.handle(project, message, request, response));
+        return answered(guard.refusal(request)
+                             .orElseGet(() -> server.handle(project, message, request, response)));
     }
 
     /**
@@ -73,7 +78,8 @@ public class McpEndpoint {
     @PostMapping(GROUP_ENDPOINT)
     ResponseEntity<String> groupMessage(@RequestBody(required = false) byte[] message, HttpServletRequest request,
             HttpServletResponse response) {
-        return answered(server.handleGroup(message, request, response));
+        return answered(guard.refusal(request)
+                             .orElseGet(() -> server.handleGroup(message, request, response)));
     }
 
     private static ResponseEntity<String> answered(McpAnswer answer) {

@@ -94,6 +94,7 @@ class PersonRolesTest {
     }
 
     private static McpConnections.Access access(List<String> held, Instant observedAt) {
-        return new McpConnections.Access(1, "acme", "ada", "https://acme.example.com/services/mcp/shop", held, observedAt, null);
+        return new McpConnections.Access(1, "acme", "ada", "https://acme.example.com/services/mcp/shop", held, observedAt, null, null,
+                null);
     }
 }

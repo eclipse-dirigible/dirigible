@@ -674,6 +674,31 @@ public enum DirigibleConfig {
     MCP_OAUTH_ALLOW_LOOPBACK_CLIENTS_FOR_TESTS("DIRIGIBLE_MCP_OAUTH_ALLOW_LOOPBACK_CLIENTS_FOR_TESTS", Boolean.FALSE.toString()),
 
     /**
+     * How many tool calls one person may make through assistants in one tenant within a minute, all
+     * their assistants and sign-ins together. A call beyond it is refused with an answer the assistant
+     * can explain. Zero or less: no limit.
+     */
+    MCP_CALLS_PER_PERSON_PER_MINUTE("DIRIGIBLE_MCP_CALLS_PER_PERSON_PER_MINUTE", "60"),
+
+    /**
+     * How many tool calls all the people of one tenant may make through assistants within a minute.
+     * Zero or less: no limit.
+     */
+    MCP_CALLS_PER_TENANT_PER_MINUTE("DIRIGIBLE_MCP_CALLS_PER_TENANT_PER_MINUTE", "600"),
+
+    /**
+     * The largest result, in bytes of UTF-8, a tool call hands to an assistant. A larger one is
+     * withheld and the assistant is told to ask for less. Zero or less: no limit.
+     */
+    MCP_MAX_RESULT_BYTES("DIRIGIBLE_MCP_MAX_RESULT_BYTES", "262144"),
+
+    /**
+     * How many days the record of the tool calls assistants made is kept. The record never holds what a
+     * call asked or answered, only who, which assistant, which tool, when and how much.
+     */
+    MCP_CALL_RECORD_RETENTION_DAYS("DIRIGIBLE_MCP_CALL_RECORD_RETENTION_DAYS", "90"),
+
+    /**
      * Interval (seconds) between ticks of the watchdog that re-attempts client-Java runtime state a
      * previous pass could not establish - a JMS subscription the broker refused, a job registration
      * that threw.

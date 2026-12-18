@@ -586,6 +586,12 @@ document.addEventListener('alpine:init', () => {
       if (store) store.load();
     },
 
+    /** Reads the Assistants section - the store may be absent on a page that predates it. */
+    loadAssistants() {
+      const store = window.Alpine && Alpine.store('assistants');
+      if (store) store.load();
+    },
+
     /** Open the Settings master-detail (the aggregated SETTING entities from every app). */
     openSettings() {
       this.settingsMode = true;
@@ -621,6 +627,7 @@ document.addEventListener('alpine:init', () => {
       this.pointFrame(this.settingsFrame(), this.settingsUrl);
       if (item.id === 'tenant-configuration') this.loadTenantConfig();
       if (item.id === 'print-templates') this.loadPrintTemplates();
+      if (item.id === 'assistants') this.loadAssistants();
     },
 
     /** Nothing selected: the list alone (the frame, if any, keeps its last document out of sight until
@@ -646,6 +653,7 @@ document.addEventListener('alpine:init', () => {
       if (id === 'region-language') return { id: 'region-language' };
       if (id === 'tenant-configuration') return { id: 'tenant-configuration' };
       if (id === 'print-templates') return { id: 'print-templates' };
+      if (id === 'assistants') return { id: 'assistants' };
       return (this.settingsItems || []).find(i => i.id === id) || null;
     },
 
@@ -805,6 +813,7 @@ document.addEventListener('alpine:init', () => {
         'region-language': ['regionLanguage', 'Region & Language'],
         'tenant-configuration': ['tenantConfig', 'Tenant Configuration'],
         'print-templates': ['printTemplates', 'Print Templates'],
+        'assistants': ['assistants', 'Assistants'],
       };
       return BUILTIN[id] ? T('application-core:shell.settings.' + BUILTIN[id][0], BUILTIN[id][1]) : '';
     },

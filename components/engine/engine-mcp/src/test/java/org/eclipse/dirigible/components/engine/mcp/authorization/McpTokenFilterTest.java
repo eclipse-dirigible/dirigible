@@ -58,10 +58,12 @@ class McpTokenFilterTest {
 
     private final PersonRoles roles = mock(PersonRoles.class);
 
-    private final McpTokenFilter filter = new McpTokenFilter(connections, tenants, roles);
+    private final McpDiscoveryGate discovery = mock(McpDiscoveryGate.class);
+
+    private final McpTokenFilter filter = new McpTokenFilter(connections, tenants, roles, discovery);
 
     private final McpConnections.Access access = new McpConnections.Access(7, "acme", "ada", "https://acme.example.com/services/mcp/shop",
-            List.of("reader"), Instant.now(), null);
+            List.of("reader"), Instant.now(), null, "https://assistant.example.com/client.json", "Assistant");
 
     @BeforeEach
     void setUp() throws Exception {
@@ -71,6 +73,7 @@ class McpTokenFilterTest {
         when(tenants.in(eq("acme"), any())).thenAnswer(invocation -> invocation.getArgument(1, CallableResultAndException.class)
                                                                                .call());
         when(roles.of(eq(access), any())).thenReturn(Optional.of(Set.of("reader")));
+        when(discovery.answers(any())).thenReturn(true);
     }
 
     @AfterEach
@@ -183,6 +186,21 @@ class McpTokenFilterTest {
         filter.doFilter(request, new MockHttpServletResponse(), chain);
 
         assertEquals(request, chain.getRequest());
+        verify(connections, never()).verify(anyString());
+    }
+
+    @Test
+    void inATenantWhoseAssistantAccessIsOffATokenIsNotLookedAt() throws Exception {
+        when(discovery.answers(any())).thenReturn(false);
+        MockFilterChain chain = new MockFilterChain();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockHttpServletRequest request = request(SHOP, "Bearer " + TOKEN);
+
+        filter.doFilter(request, response, chain);
+
+        // left to the login profile, which knows no such token: no sign-in is pointed to
+        assertEquals(request, chain.getRequest());
+        assertNull(response.getHeader(HttpHeaders.WWW_AUTHENTICATE));
         verify(connections, never()).verify(anyString());
     }
 

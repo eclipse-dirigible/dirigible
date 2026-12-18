@@ -111,8 +111,7 @@ operations; nothing is generated and there is no per-application integration cod
   `outputSchema` and nothing here knows a tool was generated. The construct, its refusals and the
   `tools: false` field key are in [`intent-dsl-features.md`](intent-dsl-features.md); `IntentToolsIT`
   drives the result with the reference client as four users.
-- Not here yet, each with its issue: write tools (#9353), administration and audit (#9354). The
-  access switch per tenant has to cover the group's endpoint as well.
+- Not here yet, with its issue: write tools (#9353).
 - Tests: `McpEndpointTest` (the endpoint over the real router, invoker and access decision),
   `McpGroupEndpointTest` (the group's, two applications offering a tool of the same name),
   `ToolCatalogueTest` (the group's names included), `ToolSchemasTest` and `ToolClassConsumerTest` (the
@@ -193,9 +192,61 @@ address alone, and a session or a bearer token of the deployment's own login is 
 - The consent page is `static/mcp-consent.html` (Harmonia, keys under
   `application-core:shell.assistantConsent.*`), scanned by `HarmoniaContractIT`,
   `HarmoniaTemplateLiteralsIT` and `I18nKeyCoverageIT` like the tenant picker.
-- Not here: scopes, confidential clients, custom-scheme redirects, a screen for a person's
-  connections (the REST endpoint only), the per-tenant switch, the administrator's list and the audit
-  (#9354).
+- Not here: scopes, confidential clients, custom-scheme redirects. A person's connections, the
+  per-tenant switch, the administrator's list and the audit are #9354's, below.
 - Tests: `McpConnectionsTest`, `McpTokenFilterTest`, `ClientMetadataDocumentsTest`, `PersonRolesTest`,
   `McpUrlsTest`, and `McpOAuthIT` - the SDK's client given only the endpoint's address, with the test
   playing the browser through the hosted login of the `keycloak` profile and the consent page's calls.
+
+### Administration and audit of assistant access (`administration` package, #9354)
+
+- **Off until a tenant turns it on.** `DIRIGIBLE_MCP_TENANT_ACCESS` (SystemDB, one row per tenant,
+  Liquibase) holds the switch and the optional roles one of which a person must hold;
+  `McpTenantAccessService` reads it through a 10 s cache that `set` evicts. A tenant without a row is
+  off. **This changed the behaviour of 15.51.0**, where every signed-in person reached the endpoints:
+  after an upgrade an owner, administrator or operator turns assistants on in Settings > Assistants
+  (`GET`/`PUT /services/security/mcp/access`). Tests that use an endpoint turn it on in their
+  `@BeforeEach` (`assistantAccess.set(...)`).
+- **"Off" is everywhere.** `ToolCallGuard.refusal` answers 404 on both endpoints (the application's
+  and the group's) for whatever sign-in reached them - session, the deployment's bearer token, the
+  platform's own OAuth token. `McpDiscoveryGate` keeps the discovery from answering for such a tenant:
+  the protected resource metadata (404), the `resource_metadata` challenge, the authorization server
+  metadata, and `McpTokenFilter` leaves a token alone there (the login profile then answers 401 with
+  no pointer to a sign-in). `/authorize` sends the browser to the consent page with `problem=off`, or
+  `problem=role` for a person without the chosen roles, and the consent's decision re-checks. Under
+  `TOKEN_GROUPS` one address serves every tenant, so its discovery answers while any tenant is on;
+  the tenant is decided at the call. The filter that describes the resource runs before the tenant
+  is initialized, so the gate resolves it through `RequestTenantResolver` (core-base SPI, implemented
+  in core-tenants over `TenantExtractor`).
+- **Turning it off ends every connection of the tenant** (`McpAccessEndParticipant`, the connections'
+  implementation `McpConnectionsAccessEnd`): the next call of a connection made before is a 401, and
+  turning it on again does not bring a connection back. A person without the roles is answered 403
+  with a JSON-RPC error (code -32001, the `roleRequired` refusal) an assistant can explain.
+- **The record of every tool call** (`DIRIGIBLE_MCP_CALLS`, `McpCallRecord`, written in its own
+  transaction): tenant, person, how they signed in (`OAUTH`, `BEARER`, `BASIC`, `SESSION`), the
+  connection and assistant for an OAuth call, which endpoint, the application and the tool, the
+  outcome (`OK`, `ERROR`, `RATE_LIMITED`, `TOO_LARGE`, `UNKNOWN_TOOL`), the result's size and the
+  duration. **Never the arguments or the result.** A call that cannot be recorded has its result
+  withheld (`notRecorded`). Kept `DIRIGIBLE_MCP_CALL_RECORD_RETENTION_DAYS` (90) days, purged hourly;
+  deleted with a deprovisioned tenant (order 356) and with a forgotten person
+  (`McpCallRecordForgetParticipant`). Read by the administrators at
+  `GET /services/security/mcp/administration/calls?person&application&before&limit`.
+- **Limits** (`McpCallLimits`, in memory per instance, a sliding minute):
+  `DIRIGIBLE_MCP_CALLS_PER_PERSON_PER_MINUTE` (60), `DIRIGIBLE_MCP_CALLS_PER_TENANT_PER_MINUTE`
+  (600) and `DIRIGIBLE_MCP_MAX_RESULT_BYTES` (256 KiB, the UTF-8 size of the result text); 0 or less
+  is no limit. A refused call is a tool result with `isError` and a translated sentence
+  (`refusals.mcp.*`) that tells the person what to do, in the request's language. Behind a load
+  balancer each instance counts its own calls.
+- **Who administers:** the tenant's `Owner`, `ADMINISTRATOR`, `OPERATOR` (`McpAdministration`).
+  They list and end any connection of the tenant
+  (`GET`/`DELETE /services/security/mcp/administration/connections`); a person still ends their own
+  at `/services/security/mcp/connections`.
+- **The screen** is Settings > Assistants in every Harmonia shell and the generated application's
+  settings: `application-core/shell/js/stores/assistants.js` + `views/_assistants.html`, keys under
+  `shell.assistants.*`. It shows a person their own connections; the administrators also see the
+  switch, the roles, the limits, everybody's connections and the record of calls.
+- Tests: `ToolCallGuardTest`, `McpCallLimitsTest`, `McpTenantAccessServiceTest`,
+  `McpResourceMetadataFilterTest`, `McpTokenFilterTest`; `McpAdministrationIT` (two tenants, one never
+  turned on: both addresses, the switch, the roles, the record, the limits) and the administration
+  tests of `McpOAuthIT` (an administrator ends a connection; switching off stops the discovery, the
+  sign-in and the connections).

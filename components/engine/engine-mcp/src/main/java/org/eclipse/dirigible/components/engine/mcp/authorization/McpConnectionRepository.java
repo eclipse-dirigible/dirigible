@@ -57,6 +57,27 @@ public interface McpConnectionRepository extends JpaRepository<McpConnection, Lo
     List<McpConnection> findLive(@Param("tenantId") String tenantId, @Param("username") String username, @Param("now") Instant now);
 
     /**
+     * The connections of everybody in a tenant that an assistant holds tokens of.
+     *
+     * @param tenantId the tenant
+     * @param now this moment
+     * @return the connections, the newest first
+     */
+    @Query("select c from McpConnection c where c.tenantId = :tenantId and c.endedAt is null"
+            + " and exists (select t.id from McpToken t where t.connection = c and t.expiresAt > :now) order by c.createdAt desc")
+    List<McpConnection> findLiveOfTenant(@Param("tenantId") String tenantId, @Param("now") Instant now);
+
+    /**
+     * The connections of a tenant that have not ended, whether an assistant holds tokens of them or has
+     * still to redeem its code.
+     *
+     * @param tenantId the tenant
+     * @return their ids
+     */
+    @Query("select c.id from McpConnection c where c.tenantId = :tenantId and c.endedAt is null")
+    List<Long> findOpenIdsOfTenant(@Param("tenantId") String tenantId);
+
+    /**
      * Notes that a connection was just used. Only that is written, and only while the connection has
      * not ended: a write of the whole row would undo an end that happened in between.
      *

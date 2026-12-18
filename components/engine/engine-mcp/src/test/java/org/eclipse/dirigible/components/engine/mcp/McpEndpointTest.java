@@ -83,8 +83,9 @@ class McpEndpointTest {
         StaticListableBeanFactory noBeans = new StaticListableBeanFactory();
         ControllerInvoker invoker =
                 new ControllerInvoker(noBeans.getBeanProvider(ObjectMapper.class), noBeans.getBeanProvider(RefusalMessages.class));
+        ToolCallGuard guard = PassingGuard.create();
         ToolCaller caller = new ToolCaller(router, invoker, new SecurityFilter(accessVerifier));
-        mvc = MockMvcBuilders.standaloneSetup(new McpEndpoint(new McpServer(new ToolCatalogue(router), caller)))
+        mvc = MockMvcBuilders.standaloneSetup(new McpEndpoint(new McpServer(new ToolCatalogue(router), caller, guard), guard))
                              .build();
     }
 

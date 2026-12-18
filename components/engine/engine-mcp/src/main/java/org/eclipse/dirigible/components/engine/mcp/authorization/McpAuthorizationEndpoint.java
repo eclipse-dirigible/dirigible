@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
+import org.eclipse.dirigible.components.engine.mcp.administration.McpTenantAccessService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -75,16 +76,28 @@ class McpAuthorizationEndpoint {
 
     private static final String PROBLEM_REQUEST = "request";
 
+    /** Why the consent page has nothing to ask: the tenant has assistant access off. */
+    private static final String PROBLEM_OFF = "off";
+
+    /**
+     * Why the consent page has nothing to ask: the person holds none of the roles access is limited to.
+     */
+    private static final String PROBLEM_ROLE = "role";
+
     private final ClientMetadataDocuments clients;
 
     private final McpConnections connections;
 
     private final McpTenants tenants;
 
-    McpAuthorizationEndpoint(ClientMetadataDocuments clients, McpConnections connections, McpTenants tenants) {
+    private final McpTenantAccessService access;
+
+    McpAuthorizationEndpoint(ClientMetadataDocuments clients, McpConnections connections, McpTenants tenants,
+            McpTenantAccessService access) {
         this.clients = clients;
         this.connections = connections;
         this.tenants = tenants;
+        this.access = access;
     }
 
     /**
@@ -98,6 +111,14 @@ class McpAuthorizationEndpoint {
     @GetMapping(McpOAuth.AUTHORIZE)
     ResponseEntity<Void> authorize(@RequestParam Map<String, String> parameters, HttpServletRequest request) {
         McpDiscoveryEndpoint.requireEnabled();
+        switch (admission()) {
+            case OFF:
+                return redirect(McpOAuth.CONSENT_PAGE + "?problem=" + PROBLEM_OFF);
+            case ROLE:
+                return redirect(McpOAuth.CONSENT_PAGE + "?problem=" + PROBLEM_ROLE);
+            default:
+                break;
+        }
         Optional<ClientMetadata> client = Optional.ofNullable(parameters.get("client_id"))
                                                   .flatMap(clients::of);
         if (client.isEmpty()) {
@@ -178,12 +199,24 @@ class McpAuthorizationEndpoint {
         if (!Boolean.TRUE.equals(decision.get("allow"))) {
             return Map.of("redirect", answer(asked.redirectUri(), asked.issuer(), asked.state(), OAuthRefusal.ACCESS_DENIED));
         }
+        if (admission() != McpTenantAccessService.Admission.ADMITTED) {
+            // assistant access was turned off, or limited to roles the person lacks, while the page was open
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
         Authentication authentication = SecurityContextHolder.getContext()
                                                              .getAuthentication();
         String code = connections.allow(asked, PersonRoles.heldBy(authentication));
         Map<String, String> answer = new LinkedHashMap<>();
         answer.put("code", code);
         return Map.of("redirect", withParameters(asked.redirectUri(), answered(answer, asked.issuer(), asked.state())));
+    }
+
+    /** What the tenant's assistant access lets the signed-in person do. */
+    private McpTenantAccessService.Admission admission() {
+        return access.admission(tenants.current()
+                                       .getId(),
+                SecurityContextHolder.getContext()
+                                     .getAuthentication());
     }
 
     private String keep(HttpSession session, AuthorizationRequest asked) {

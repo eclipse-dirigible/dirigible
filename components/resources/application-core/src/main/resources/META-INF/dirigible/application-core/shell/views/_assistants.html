@@ -1,0 +1,279 @@
+<!--
+
+    Copyright (c) 2010-2026 Eclipse Dirigible contributors
+
+    All rights reserved. This program and the accompanying materials
+    are made available under the terms of the Eclipse Public License v2.0
+    which accompanies this distribution, and is available at
+    http://www.eclipse.org/legal/epl-v20.html
+
+    SPDX-FileCopyrightText: Eclipse Dirigible contributors
+    SPDX-License-Identifier: EPL-2.0
+
+-->
+<!--
+  Settings > Assistants - the ONE copy of the section, mounted through x-html on the shared assistants
+  store (shell/js/stores/assistants.js) by the application shells' Settings and by every generated
+  application shell. Every binding goes through $store.assistants. Stable ids for the browser tests:
+  assistants-page, assistants-refusal, assistants-access (the switch input assistants-enabled, the roles
+  input assistants-roles, assistants-roles-save), assistants-mine (rows tr[data-connection]),
+  assistants-connections (rows tr[data-connection]), assistants-calls (rows tr[data-call][data-outcome]),
+  assistants-calls-more, assistants-end-dialog, assistants-end-confirm, assistants-off-dialog,
+  assistants-off-confirm.
+-->
+<div id="assistants-page" class="vbox gap-4 p-4">
+  <div class="hbox items-center gap-2">
+    <div class="vbox gap-1 flex-1 min-w-0">
+      <span class="text-lg font-medium" x-text="$store.assistants.t('shell.assistants.title', 'Assistants')"></span>
+      <span x-h-text.muted class="text-sm"
+            x-text="$store.assistants.t('shell.assistants.description', 'AI assistants that use the applications of this tenant on behalf of a person, with that person\'s roles.')"></span>
+    </div>
+    <button x-h-button data-variant="outline" data-size="icon-sm" type="button" @click="$store.assistants.load()"
+            :aria-label="$store.assistants.t('shell.assistants.refresh', 'Refresh')">
+      <svg role="presentation" x-h-lucide data-lucide="refresh-cw"></svg>
+    </button>
+  </div>
+
+  <div x-show="$store.assistants.error && !$store.assistants.endTarget && !$store.assistants.confirmOff" x-cloak
+       x-h-alert data-variant="negative" role="alert" id="assistants-refusal">
+    <svg x-h-lucide role="presentation" data-lucide="circle-x"></svg>
+    <div x-h-alert-title x-text="$store.assistants.t('shell.assistants.alert.failed', 'Not done')"></div>
+    <div x-h-alert-description x-text="$store.assistants.error"></div>
+  </div>
+
+  <!-- the access of the tenant: shown to everybody, changed by the people who administer it -->
+  <div id="assistants-access" class="vbox gap-3">
+    <span class="font-medium" x-text="$store.assistants.t('shell.assistants.accessTitle', 'Access')"></span>
+    <template x-if="$store.assistants.canManage">
+      <div class="vbox gap-3">
+        <div x-h-field data-orientation="horizontal">
+          <span x-h-switch>
+            <input type="checkbox" id="assistants-enabled" :checked="$store.assistants.access?.enabled" :disabled="$store.assistants.busy"
+                   @change="$store.assistants.toggle($event.target.checked); $event.target.checked = !!$store.assistants.access?.enabled" />
+          </span>
+          <label x-h-label for="assistants-enabled" x-text="$store.assistants.t('shell.assistants.enabled', 'Assistants may use the applications of this tenant')"></label>
+        </div>
+        <span x-h-text.muted class="text-sm" x-text="$store.assistants.changedText"></span>
+        <div class="vbox gap-1" x-show="$store.assistants.access?.enabled">
+          <label x-h-label for="assistants-roles" x-text="$store.assistants.t('shell.assistants.roles', 'Only for these roles')"></label>
+          <div class="hbox items-center gap-2">
+            <input x-h-input id="assistants-roles" type="text" autocomplete="off" class="flex-1 min-w-0" x-model="$store.assistants.rolesDraft"
+                   :placeholder="$store.assistants.t('shell.assistants.rolesPlaceholder', 'Everybody signed in')" />
+            <button x-h-button data-variant="primary" type="button" id="assistants-roles-save"
+                    :disabled="$store.assistants.busy || !$store.assistants.rolesChanged" @click="$store.assistants.saveRoles()"
+                    x-text="$store.assistants.t('shell.assistants.save', 'Save')"></button>
+          </div>
+          <span x-h-text.muted class="text-xs"
+                x-text="$store.assistants.t('shell.assistants.rolesHint', 'Separate the roles with commas. A person needs one of them to connect an assistant and at every call. Leave it empty for everybody signed in.')"></span>
+        </div>
+        <div class="vbox gap-1">
+          <template x-for="limit in $store.assistants.limits" :key="limit.id">
+            <div class="hbox items-center gap-2 text-sm" :data-limit="limit.id">
+              <span x-h-text.muted class="flex-1 min-w-0" x-text="limit.label"></span>
+              <span x-text="limit.value"></span>
+            </div>
+          </template>
+        </div>
+      </div>
+    </template>
+    <template x-if="!$store.assistants.canManage">
+      <span x-h-text.muted class="text-sm"
+            x-text="$store.assistants.t('shell.assistants.accessOn', 'Assistants may use the applications of this tenant on your behalf.')"></span>
+    </template>
+  </div>
+
+  <!-- the assistants the signed-in person connected -->
+  <template x-if="$store.assistants.oauth">
+    <div class="vbox gap-3">
+      <div x-h-separator></div>
+      <span class="font-medium" x-text="$store.assistants.t('shell.assistants.mineTitle', 'Your assistants')"></span>
+      <span x-show="$store.assistants.loaded && $store.assistants.mine.length === 0" x-h-text.muted class="text-sm"
+            x-text="$store.assistants.t('shell.assistants.mineEmpty', 'You have not connected an assistant.')"></span>
+      <div x-show="$store.assistants.mine.length > 0" x-h-table-container.scroll>
+        <table id="assistants-mine" x-h-table data-borders="rows">
+          <thead x-h-table-header>
+            <tr x-h-table-row>
+              <th x-h-table-head scope="col" x-text="$store.assistants.t('shell.assistants.assistant', 'Assistant')"></th>
+              <th x-h-table-head scope="col" x-text="$store.assistants.t('shell.assistants.application', 'Application')"></th>
+              <th x-h-table-head scope="col" x-text="$store.assistants.t('shell.assistants.connected', 'Connected')"></th>
+              <th x-h-table-head scope="col" x-text="$store.assistants.t('shell.assistants.lastUsed', 'Last used')"></th>
+              <th x-h-table-head scope="col" data-sticky="end" :aria-label="$store.assistants.t('shell.assistants.actions', 'Actions')"></th>
+            </tr>
+          </thead>
+          <tbody x-h-table-body>
+            <template x-for="connection in $store.assistants.mine" :key="connection.id">
+              <tr x-h-table-row :data-connection="connection.id">
+                <td x-h-table-cell class="whitespace-nowrap" x-text="$store.assistants.assistantName(connection)"></td>
+                <td x-h-table-cell x-text="connection.resource"></td>
+                <td x-h-table-cell class="text-sm" x-text="$store.assistants.time(connection.createdAt)"></td>
+                <td x-h-table-cell class="text-sm" x-text="$store.assistants.time(connection.lastUsedAt)"></td>
+                <td x-h-table-cell data-sticky="end">
+                  <button x-h-button data-variant="outline" data-size="sm" type="button" @click="$store.assistants.openEnd(connection, true)"
+                          x-text="$store.assistants.t('shell.assistants.end', 'End')"></button>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </template>
+
+  <!-- every connection in the tenant, for the people who administer it -->
+  <template x-if="$store.assistants.canManage && $store.assistants.oauth">
+    <div class="vbox gap-3">
+      <div x-h-separator></div>
+      <span class="font-medium" x-text="$store.assistants.t('shell.assistants.connectionsTitle', 'Connections in this tenant')"></span>
+      <form class="hbox items-center gap-2" @submit.prevent="$store.assistants.loadConnections()">
+        <input x-h-input type="text" autocomplete="off" class="flex-1 min-w-0" x-model="$store.assistants.connectionsPerson"
+               :aria-label="$store.assistants.t('shell.assistants.person', 'Person')"
+               :placeholder="$store.assistants.t('shell.assistants.personPlaceholder', 'Every person')" />
+        <button x-h-button data-variant="outline" type="submit" x-text="$store.assistants.t('shell.assistants.show', 'Show')"></button>
+      </form>
+      <span x-show="$store.assistants.loaded && $store.assistants.connections.length === 0" x-h-text.muted class="text-sm"
+            x-text="$store.assistants.t('shell.assistants.connectionsEmpty', 'No assistant is connected.')"></span>
+      <div x-show="$store.assistants.connections.length > 0" x-h-table-container.scroll>
+        <table id="assistants-connections" x-h-table data-borders="rows">
+          <thead x-h-table-header>
+            <tr x-h-table-row>
+              <th x-h-table-head scope="col" x-text="$store.assistants.t('shell.assistants.person', 'Person')"></th>
+              <th x-h-table-head scope="col" x-text="$store.assistants.t('shell.assistants.assistant', 'Assistant')"></th>
+              <th x-h-table-head scope="col" x-text="$store.assistants.t('shell.assistants.application', 'Application')"></th>
+              <th x-h-table-head scope="col" x-text="$store.assistants.t('shell.assistants.connected', 'Connected')"></th>
+              <th x-h-table-head scope="col" x-text="$store.assistants.t('shell.assistants.lastUsed', 'Last used')"></th>
+              <th x-h-table-head scope="col" data-sticky="end" :aria-label="$store.assistants.t('shell.assistants.actions', 'Actions')"></th>
+            </tr>
+          </thead>
+          <tbody x-h-table-body>
+            <template x-for="connection in $store.assistants.connections" :key="connection.id">
+              <tr x-h-table-row :data-connection="connection.id">
+                <td x-h-table-cell class="whitespace-nowrap" x-text="connection.person"></td>
+                <td x-h-table-cell>
+                  <div class="vbox gap-1">
+                    <span x-text="$store.assistants.assistantName(connection)"></span>
+                    <span x-h-text.muted class="text-xs" x-text="connection.clientHost || ''"></span>
+                  </div>
+                </td>
+                <td x-h-table-cell x-text="$store.assistants.applicationName(connection)"></td>
+                <td x-h-table-cell class="text-sm" x-text="$store.assistants.time(connection.createdAt)"></td>
+                <td x-h-table-cell class="text-sm" x-text="$store.assistants.time(connection.lastUsedAt)"></td>
+                <td x-h-table-cell data-sticky="end">
+                  <button x-h-button data-variant="outline" data-size="sm" type="button" @click="$store.assistants.openEnd(connection, false)"
+                          x-text="$store.assistants.t('shell.assistants.end', 'End')"></button>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </template>
+
+  <!-- the record of the tool calls, for the people who administer the tenant -->
+  <template x-if="$store.assistants.canManage">
+    <div class="vbox gap-3">
+      <div x-h-separator></div>
+      <span class="font-medium" x-text="$store.assistants.t('shell.assistants.callsTitle', 'Record of calls')"></span>
+      <form class="hbox items-center gap-2 flex-wrap" @submit.prevent="$store.assistants.loadCalls()">
+        <input x-h-input type="text" autocomplete="off" class="flex-1 min-w-0" x-model="$store.assistants.callsPerson"
+               :aria-label="$store.assistants.t('shell.assistants.person', 'Person')"
+               :placeholder="$store.assistants.t('shell.assistants.personPlaceholder', 'Every person')" />
+        <input x-h-input type="text" autocomplete="off" class="flex-1 min-w-0" x-model="$store.assistants.callsApplication"
+               :aria-label="$store.assistants.t('shell.assistants.application', 'Application')"
+               :placeholder="$store.assistants.t('shell.assistants.applicationPlaceholder', 'Every application')" />
+        <button x-h-button data-variant="outline" type="submit" x-text="$store.assistants.t('shell.assistants.show', 'Show')"></button>
+      </form>
+      <span x-show="$store.assistants.loaded && $store.assistants.calls.length === 0" x-h-text.muted class="text-sm"
+            x-text="$store.assistants.t('shell.assistants.callsEmpty', 'No call is on the record.')"></span>
+      <div x-show="$store.assistants.calls.length > 0" x-h-table-container.scroll>
+        <table id="assistants-calls" x-h-table data-borders="rows">
+          <thead x-h-table-header>
+            <tr x-h-table-row>
+              <th x-h-table-head scope="col" data-sticky="start" x-text="$store.assistants.t('shell.assistants.calledAt', 'When')"></th>
+              <th x-h-table-head scope="col" x-text="$store.assistants.t('shell.assistants.person', 'Person')"></th>
+              <th x-h-table-head scope="col" x-text="$store.assistants.t('shell.assistants.assistant', 'Assistant')"></th>
+              <th x-h-table-head scope="col" x-text="$store.assistants.t('shell.assistants.application', 'Application')"></th>
+              <th x-h-table-head scope="col" x-text="$store.assistants.t('shell.assistants.tool', 'Tool')"></th>
+              <th x-h-table-head scope="col" x-text="$store.assistants.t('shell.assistants.outcomeColumn', 'Outcome')"></th>
+              <th x-h-table-head scope="col" class="text-right" x-text="$store.assistants.t('shell.assistants.size', 'Size')"></th>
+              <th x-h-table-head scope="col" class="text-right" x-text="$store.assistants.t('shell.assistants.duration', 'Duration')"></th>
+            </tr>
+          </thead>
+          <tbody x-h-table-body>
+            <template x-for="call in $store.assistants.calls" :key="call.id">
+              <tr x-h-table-row :data-call="call.id" :data-outcome="call.outcome">
+                <td x-h-table-cell data-sticky="start" class="text-sm whitespace-nowrap" x-text="$store.assistants.time(call.calledAt)"></td>
+                <td x-h-table-cell class="whitespace-nowrap" x-text="call.person"></td>
+                <td x-h-table-cell>
+                  <div class="vbox gap-1">
+                    <span x-text="call.signIn === 'OAUTH' ? $store.assistants.assistantName(call) : $store.assistants.signInLabel(call)"></span>
+                    <span x-show="call.signIn === 'OAUTH'" x-h-text.muted class="text-xs" x-text="$store.assistants.signInLabel(call)"></span>
+                  </div>
+                </td>
+                <td x-h-table-cell x-text="$store.assistants.applicationName(call)"></td>
+                <td x-h-table-cell class="whitespace-nowrap" x-text="call.tool"></td>
+                <td x-h-table-cell>
+                  <span x-h-badge :data-variant="$store.assistants.outcomeVariant(call)" x-text="$store.assistants.outcomeLabel(call)"></span>
+                </td>
+                <td x-h-table-cell class="text-sm text-right whitespace-nowrap" x-text="$store.assistants.bytes(call.resultBytes)"></td>
+                <td x-h-table-cell class="text-sm text-right whitespace-nowrap" x-text="$store.assistants.duration(call.durationMillis)"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+      <div x-show="$store.assistants.callsNext !== null" class="hbox">
+        <button x-h-button data-variant="outline" type="button" id="assistants-calls-more" @click="$store.assistants.moreCalls()"
+                x-text="$store.assistants.t('shell.assistants.more', 'Show older calls')"></button>
+      </div>
+    </div>
+  </template>
+
+  <div x-h-dialog-overlay :data-open="!!$store.assistants.endTarget" @click.self="$store.assistants.closeEnd()"
+       @keydown.escape.window="$store.assistants.endTarget && $store.assistants.closeEnd()">
+    <div x-h-dialog id="assistants-end-dialog">
+      <div x-h-dialog-header>
+        <h2 x-h-dialog-title x-text="$store.assistants.t('shell.assistants.endTitle', 'End connection')"></h2>
+        <p x-h-dialog-description
+           x-text="$store.assistants.t('shell.assistants.endQuestion', 'End the connection of {{assistant}}? It can no longer call a tool until a person connects it again.', { assistant: $store.assistants.endTarget ? $store.assistants.assistantName($store.assistants.endTarget.connection) : '' })"></p>
+      </div>
+      <div x-h-dialog-content class="vbox gap-3">
+        <div x-show="$store.assistants.error" x-cloak x-h-alert data-variant="negative" role="alert">
+          <svg x-h-lucide role="presentation" data-lucide="circle-x"></svg>
+          <div x-h-alert-title x-text="$store.assistants.t('shell.assistants.alert.notEnded', 'Connection not ended')"></div>
+          <div x-h-alert-description x-text="$store.assistants.error"></div>
+        </div>
+      </div>
+      <div x-h-dialog-footer>
+        <button x-h-button data-variant="outline" type="button" @click="$store.assistants.closeEnd()"
+                x-text="$store.assistants.t('shell.assistants.cancel', 'Cancel')"></button>
+        <button x-h-button data-variant="negative" type="button" id="assistants-end-confirm" :disabled="$store.assistants.busy"
+                @click="$store.assistants.endConnection()" x-text="$store.assistants.t('shell.assistants.end', 'End')"></button>
+      </div>
+    </div>
+  </div>
+
+  <div x-h-dialog-overlay :data-open="$store.assistants.confirmOff" @click.self="$store.assistants.closeConfirmOff()"
+       @keydown.escape.window="$store.assistants.confirmOff && $store.assistants.closeConfirmOff()">
+    <div x-h-dialog id="assistants-off-dialog">
+      <div x-h-dialog-header>
+        <h2 x-h-dialog-title x-text="$store.assistants.t('shell.assistants.offTitle', 'Turn assistant access off')"></h2>
+        <p x-h-dialog-description
+           x-text="$store.assistants.t('shell.assistants.offQuestion', 'Every assistant connected in this tenant is disconnected, and its MCP endpoints answer nothing until access is turned on again.')"></p>
+      </div>
+      <div x-h-dialog-content class="vbox gap-3">
+        <div x-show="$store.assistants.error" x-cloak x-h-alert data-variant="negative" role="alert">
+          <svg x-h-lucide role="presentation" data-lucide="circle-x"></svg>
+          <div x-h-alert-title x-text="$store.assistants.t('shell.assistants.alert.notChanged', 'Access not changed')"></div>
+          <div x-h-alert-description x-text="$store.assistants.error"></div>
+        </div>
+      </div>
+      <div x-h-dialog-footer>
+        <button x-h-button data-variant="outline" type="button" @click="$store.assistants.closeConfirmOff()"
+                x-text="$store.assistants.t('shell.assistants.cancel', 'Cancel')"></button>
+        <button x-h-button data-variant="negative" type="button" id="assistants-off-confirm" :disabled="$store.assistants.busy"
+                @click="$store.assistants.turnOff()" x-text="$store.assistants.t('shell.assistants.turnOff', 'Turn off')"></button>
+      </div>
+    </div>
+  </div>
+</div>
