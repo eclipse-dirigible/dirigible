@@ -155,6 +155,22 @@ The default tenant is created by the application at boot, on the application's o
 - **Single instance**, as for deprovisioning.
 - **Tests:** `TenantSuspensionServiceTest` (the table cell by cell, the orders, a failure in each direction finished by a repeat), `JobsTenantSuspensionTest`, `JobsManagerSuspendedTenantTest`, `BpmTenantSuspensionTest` (a real in-memory Flowable), `BpmTenantTeardownTest#deletesSuspendedInstances`, `ListenersManagerTest#startTenantListenersStartsOnlyTheTenantsOwn`, `ListenerSynchronizerRetryTest`, `TenantContextImplTest`, `TenantSelectionManagerTest`, `TenantSelectionFilterTest`, `TenantActivationServiceTest`; `TenantSuspensionIT` (keycloak profile + mock identity provider, two externally provisioned tenants: the suspended one's bearer user and integration client get `409 SUSPENDED`, its job is paused, its client-Java queue listener consumes nothing and its timer does not fire while the other tenant's do; a published column reaches it; resumed, the waiting message is consumed, the timer fires and its rows are unchanged; suspended again it is deprovisioned; the route's 400/404/409/403/401).
 
+## What runs for a tenant - the inventory (`core-tenants-provisioning`, #9510)
+
+`GET services/tenant-provisioning/tenants/{id}/inventory` (`TenantProvisioningEndpoint` → `TenantInventoryService`, the API's roles, condition and error body) answers `{processInstances, openTasks, timers, waitingMessages, byProcess[{process, name, instances, openTasks, timers, waitingMessages}]}`: what ends with the tenant when it is deprovisioned or copied elsewhere - process instances are the shared engine's rows and are in no export.
+
+- **Counts and names only.** No instance id, business key, variable or assignee - never add one: the caller shows a person "4 leave requests are under way" and must not learn more. `TenantInventoryIT` holds the answer to exactly these fields.
+- **For a `PROVISIONED` or a `SUSPENDED` tenant**; 404 unknown, 409 any other status. The default tenant has one too - the route reads.
+- **The SPI is `TenantProcessInventory` (core-base)**, so the route's module depends on no engine; every bean is asked and the processes are ordered by key. No bean is an empty inventory.
+- **`BpmTenantInventory` (engine-bpm-flowable)** counts in the engine - nothing is loaded - one process at a time, skipping a process the tenant has no running instance of:
+  - an instance, active or suspended, a called one under its own process; the platform's own processes (`SystemBpmProcess`) are left out;
+  - a timer **an instance** waits on - the engine moves it to its suspended jobs while the instance is suspended, so both are counted and a suspended tenant's inventory is what it was;
+  - a message or a signal **an instance** waits for;
+  - **not** a timer start event's job or a message start event's subscription: they are the definition's, exist with no instance, and come back wherever the process is deployed. The queries subtract `withoutProcessInstanceId()`.
+  - Event subscriptions are asked per definition **version** (there is no query of them by key): the versions of a process are summed and the process is named as its newest.
+- It reads; it locks nothing. A tenant's scheduled jobs and listeners are not in it - they are the application's, the same on every instance.
+- **Tests:** `BpmTenantInventoryEngineTest` (a real in-memory engine), `TenantInventoryServiceTest`; `TenantInventoryIT` (two tenants, the other's is empty, the same while suspended, the answer's fields).
+
 ## Tenant data export (`data-processes`, #8566)
 
 Off by default: `DIRIGIBLE_TENANT_EXPORT_ENABLED`. Every bean of the family is `@Conditional(TenantExportEnabledCondition)`, so with the flag off every route answers 404 and the shell hides the section. Two beans are unconditional, because rows may outlive the flag: `TenantExportTenantTeardown` and `TenantExportForgetParticipant`.
