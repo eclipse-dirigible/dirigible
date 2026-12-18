@@ -17,6 +17,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Enumeration;
@@ -58,6 +60,13 @@ class TenantImportFiles {
     private static final String REPORT = "report.json";
 
     private static final String CSV_EXTENSION = ".csv";
+    /**
+     * A folder no file is ever written to: entry names are resolved against it to tell a plain name
+     * from a path.
+     */
+    private static final Path UNPACK_ROOT = Path.of("tenant-import-work")
+                                                .toAbsolutePath()
+                                                .normalize();
 
     private static final String ZIP_MEDIA_TYPE = "application/zip";
 
@@ -186,17 +195,41 @@ class TenantImportFiles {
                 if (!name.startsWith(TenantExportArchives.DATABASE_PREFIX) || !name.endsWith(CSV_EXTENSION)) {
                     continue;
                 }
-                String file = name.substring(TenantExportArchives.DATABASE_PREFIX.length());
-                if (file.contains("/") || file.contains("\\")) {
+                Optional<String> file = plainName(name.substring(TenantExportArchives.DATABASE_PREFIX.length()));
+                if (file.isEmpty()) {
                     // a table's file is directly in database/: nothing else is taken for one
                     continue;
                 }
                 try (InputStream in = zip.getInputStream(entry)) {
-                    create(session, work, file, CSV_MEDIA_TYPE, in, entry.getSize());
+                    create(session, work, file.get(), CSV_MEDIA_TYPE, in, entry.getSize());
                 }
             }
         }
         return Optional.ofNullable(manifest);
+    }
+
+    /**
+     * An archive entry's name as the name of one document of the work folder: an archive is somebody
+     * else's file, and a name with a separator, {@code .} or {@code ..} in it would be a path.
+     *
+     * @param name the entry's name below {@code database/}
+     * @return the name, empty when it is not a plain file name
+     */
+    static Optional<String> plainName(String name) {
+        if (name.isBlank() || name.contains("/") || name.contains("\\")) {
+            return Optional.empty();
+        }
+        try {
+            Path resolved = UNPACK_ROOT.resolve(name)
+                                       .normalize();
+            if (!resolved.startsWith(UNPACK_ROOT) || !UNPACK_ROOT.equals(resolved.getParent())) {
+                return Optional.empty();
+            }
+            return Optional.of(resolved.getFileName()
+                                       .toString());
+        } catch (InvalidPathException ex) {
+            return Optional.empty();
+        }
     }
 
     /**

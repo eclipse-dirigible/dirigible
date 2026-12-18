@@ -15,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 
@@ -76,6 +77,17 @@ class TenantImportManifestTest {
         assertThrows(IllegalArgumentException.class, () -> TenantImportManifest.parse("not json"));
         assertThrows(IllegalArgumentException.class, () -> TenantImportManifest.parse("[]"));
         assertThrows(IllegalArgumentException.class, () -> TenantImportManifest.parse("{\"tables\":[{\"name\":\"A\"}]}"));
+    }
+
+    /** An archive is somebody else's file: only a plain name below database/ is a table's file. */
+    @Test
+    void anEntryWhoseNameIsAPathIsNotATablesFile() {
+        assertEquals(Optional.of("INVOICE.csv"), TenantImportFiles.plainName("INVOICE.csv"));
+        assertEquals(Optional.of("CODBEX_SALES INVOICE.csv"), TenantImportFiles.plainName("CODBEX_SALES INVOICE.csv"));
+        for (String path : List.of("", " ", ".", "..", "../INVOICE.csv", "sub/INVOICE.csv", "..\\INVOICE.csv", "/INVOICE.csv",
+                "sub/../../INVOICE.csv")) {
+            assertEquals(Optional.empty(), TenantImportFiles.plainName(path), "[" + path + "]");
+        }
     }
 
     @Test
