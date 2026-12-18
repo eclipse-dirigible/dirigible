@@ -36,7 +36,9 @@ import org.springframework.test.annotation.DirtiesContext;
  * A child demo csvim limited to empty tables that lists its parent csvim's table in
  * {@code alsoEmpty} (#9480), end to end: a tenant that holds a record in the parent table skips the
  * parent csvim and the child csvim too, although the child's own table is empty; a fresh tenant
- * imports both.
+ * imports both. The outcome does not depend on the order the csvim files are synchronized in: one
+ * child is published a pass before the parent, one together with it, and one a pass after it - when
+ * the fresh tenant's parent table already holds the parent demo's own rows.
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class CsvimAlsoEmptyIT extends IntegrationTest {
@@ -44,6 +46,9 @@ class CsvimAlsoEmptyIT extends IntegrationTest {
     private static final String PROJECT = "csvim-also-empty-it";
     private static final String PARENT = "ALSO_EMPTY_INVOICE";
     private static final String CHILD = "ALSO_EMPTY_ITEM";
+    private static final String EARLY_CHILD = "ALSO_EMPTY_EARLY_ITEM";
+    private static final String LATE_CHILD = "ALSO_EMPTY_LATE_ITEM";
+    private static final List<String> CHILDREN = List.of(EARLY_CHILD, CHILD, LATE_CHILD);
     private static final Duration WAIT = Duration.ofSeconds(120);
 
     @Autowired
@@ -74,21 +79,37 @@ class CsvimAlsoEmptyIT extends IntegrationTest {
         awaitTables(fresh);
         execute(used, "INSERT INTO \"" + PARENT + "\" (\"INVOICE_ID\", \"INVOICE_NAME\") VALUES (1, 'User invoice')");
 
-        publishDemos();
+        publishChild("demo-early-child.csvim", EARLY_CHILD, "early-items.csv");
+        synchronizationProcessor.forceProcessSynchronizers();
+        awaitRows(fresh, EARLY_CHILD, 1);
+
+        write(root() + "invoices.csv", "INVOICE_ID,INVOICE_NAME\n1,Demo invoice\n2,Second demo invoice\n");
+        write(root() + "demo-parent.csvim", demo("", PARENT, "invoices.csv"));
+        publishChild("demo-child.csvim", CHILD, "items.csv");
+        synchronizationProcessor.forceProcessSynchronizers();
+        awaitRows(fresh, PARENT, 2);
         awaitRows(fresh, CHILD, 1);
 
+        publishChild("demo-late-child.csvim", LATE_CHILD, "late-items.csv");
+        synchronizationProcessor.forceProcessSynchronizers();
+        awaitRows(fresh, LATE_CHILD, 1);
+
         assertEquals(1, count(used, PARENT), "the tenant's own record is the only parent row");
-        assertEquals(0, count(used, CHILD), "no demo child row is attached to the tenant's invoice");
         assertEquals(2, count(fresh, PARENT));
-        assertEquals(1, count(fresh, CHILD));
         assertEquals(1, decisions(used, "demo-parent.csvim", "SKIPPED"));
-        assertEquals(1, decisions(used, "demo-child.csvim", "SKIPPED"));
         assertEquals(1, decisions(fresh, "demo-parent.csvim", "IMPORTED"));
-        assertEquals(1, decisions(fresh, "demo-child.csvim", "IMPORTED"));
+        for (String child : CHILDREN) {
+            assertEquals(0, count(used, child), "no demo row of " + child + " is attached to the tenant's invoice");
+            assertEquals(1, count(fresh, child), "the fresh tenant has the demo row of " + child);
+        }
+        for (String csvim : List.of("demo-early-child.csvim", "demo-child.csvim", "demo-late-child.csvim")) {
+            assertEquals(1, decisions(used, "/" + csvim, "SKIPPED"), csvim);
+            assertEquals(1, decisions(fresh, "/" + csvim, "IMPORTED"), csvim);
+        }
     }
 
     private void publishTables() {
-        String root = IRepositoryStructure.PATH_REGISTRY_PUBLIC + "/" + PROJECT + "/";
+        String root = root();
         write(root + PARENT + ".table", """
                 {
                     "name": "%s",
@@ -99,27 +120,29 @@ class CsvimAlsoEmptyIT extends IntegrationTest {
                     ]
                 }
                 """.formatted(PARENT));
-        write(root + CHILD + ".table", """
-                {
-                    "name": "%s",
-                    "type": "TABLE",
-                    "columns": [
-                        { "name": "ITEM_ID", "type": "INTEGER", "length": "0", "nullable": "false", "primaryKey": "true" },
-                        { "name": "ITEM_INVOICE", "type": "INTEGER", "length": "0", "nullable": "false" },
-                        { "name": "ITEM_NAME", "type": "VARCHAR", "length": "100", "nullable": "true" }
-                    ]
-                }
-                """.formatted(CHILD));
+        for (String child : CHILDREN) {
+            write(root + child + ".table", """
+                    {
+                        "name": "%s",
+                        "type": "TABLE",
+                        "columns": [
+                            { "name": "ITEM_ID", "type": "INTEGER", "length": "0", "nullable": "false", "primaryKey": "true" },
+                            { "name": "ITEM_INVOICE", "type": "INTEGER", "length": "0", "nullable": "false" },
+                            { "name": "ITEM_NAME", "type": "VARCHAR", "length": "100", "nullable": "true" }
+                        ]
+                    }
+                    """.formatted(child));
+        }
         synchronizationProcessor.forceProcessSynchronizers();
     }
 
-    private void publishDemos() {
-        String root = IRepositoryStructure.PATH_REGISTRY_PUBLIC + "/" + PROJECT + "/";
-        write(root + "invoices.csv", "INVOICE_ID,INVOICE_NAME\n1,Demo invoice\n2,Second demo invoice\n");
-        write(root + "items.csv", "ITEM_ID,ITEM_INVOICE,ITEM_NAME\n1,1,Demo line\n");
-        write(root + "demo-parent.csvim", demo("", PARENT, "invoices.csv"));
-        write(root + "demo-child.csvim", demo("\"alsoEmpty\": [\"" + PARENT + "\"],", CHILD, "items.csv"));
-        synchronizationProcessor.forceProcessSynchronizers();
+    private void publishChild(String csvim, String table, String file) {
+        write(root() + file, "ITEM_ID,ITEM_INVOICE,ITEM_NAME\n1,1,Demo line\n");
+        write(root() + csvim, demo("\"alsoEmpty\": [\"" + PARENT + "\"],", table, file));
+    }
+
+    private static String root() {
+        return IRepositoryStructure.PATH_REGISTRY_PUBLIC + "/" + PROJECT + "/";
     }
 
     private static String demo(String alsoEmpty, String table, String file) {
@@ -147,7 +170,7 @@ class CsvimAlsoEmptyIT extends IntegrationTest {
                   .atMost(WAIT)
                   .pollInterval(Duration.ofSeconds(2))
                   .ignoreExceptions()
-                  .until(() -> count(tenant, PARENT) >= 0 && count(tenant, CHILD) >= 0);
+                  .until(() -> count(tenant, PARENT) >= 0 && count(tenant, LATE_CHILD) >= 0);
     }
 
     private void awaitRows(DirigibleTestTenant tenant, String table, int rows) {
