@@ -118,7 +118,7 @@ public class DatabaseExportService {
      *         a primary key
      * @throws SQLException when the key cannot be read
      */
-    static String orderByPrimaryKey(Connection connection, String schema, String table) throws SQLException {
+    public static String orderByPrimaryKey(Connection connection, String schema, String table) throws SQLException {
         SortedMap<Short, String> keyColumns = new TreeMap<>();
         try (ResultSet primaryKeys = connection.getMetaData()
                                                .getPrimaryKeys(connection.getCatalog(), schema, table)) {
