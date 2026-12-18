@@ -139,7 +139,7 @@
               <p class="text-lg font-semibold" x-text="uptime(state.metrics.runtime.uptimeMillis)"></p>
               <span x-h-text.muted class="text-xs" x-text="state.metrics.runtime.vmName"></span>
               <span x-h-text.muted class="text-xs"
-                    x-text="'Java ' + state.metrics.runtime.javaVersion + ' · pid ' + state.metrics.runtime.pid"></span>
+                    x-text="T('monitoring:system.javaRuntime', 'Java {{version}} · pid {{pid}}', { version: state.metrics.runtime.javaVersion, pid: state.metrics.runtime.pid })"></span>
             </div>
           </div>
         </div>

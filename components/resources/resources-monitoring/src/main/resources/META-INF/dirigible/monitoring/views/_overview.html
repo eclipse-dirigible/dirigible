@@ -62,7 +62,7 @@
         </div>
         <div x-h-card-content class="vbox gap-1">
           <span x-h-badge :data-variant="state.healthVariant" class="self-start"
-                x-text="state.errors.health ? '—' : ((state.health && state.health.status) || '—')"></span>
+                x-text="state.errors.health ? '—' : (state.health && state.health.status ? T('monitoring:overview.healthStatus.' + state.health.status, state.health.status) : '—')"></span>
           <span x-h-text.muted class="text-xs" x-show="!state.errors.health"
                 x-text="state.failedSynchronizers.length
                   ? T('monitoring:overview.synchronizersFailed', state.failedSynchronizers.length === 1 ? '{{count}} synchronizer failed' : '{{count}} synchronizers failed', { count: state.failedSynchronizers.length })
@@ -80,7 +80,7 @@
         </div>
         <div x-h-card-content class="vbox gap-1">
           <span x-h-badge :data-variant="state.readinessVariant" class="self-start"
-                x-text="state.errors.readiness ? '—' : ((state.readiness && state.readiness.status) || '—')"></span>
+                x-text="state.errors.readiness ? '—' : (state.readiness && state.readiness.status ? T('monitoring:overview.readinessState.' + state.readiness.status, state.readiness.status) : '—')"></span>
           <span x-h-text.muted class="text-xs" x-show="state.readiness && !state.errors.readiness"
                 x-text="T('monitoring:overview.readinessDetail', '{{pending}} pending, {{failed}} failed artefacts',
                           { pending: (state.readiness || {}).pendingArtefacts, failed: (state.readiness || {}).failedArtefacts })"></span>
@@ -145,7 +145,8 @@
                       : T('monitoring:overview.poolsOk', 'No waiting callers'))"></span>
           <template x-for="pool in state.pools" :key="pool.name">
             <span x-h-text.muted class="text-xs"
-                  x-text="pool.name + ': ' + pool.active + (pool.max ? '/' + pool.max : '') + ' active, ' + pool.awaiting + ' waiting'"></span>
+                  x-text="pool.max ? T('monitoring:overview.poolUsage', '{{name}}: {{active}}/{{max}} active, {{waiting}} waiting', { name: pool.name, active: pool.active, max: pool.max, waiting: pool.awaiting })
+                                   : T('monitoring:overview.poolUsageUnbounded', '{{name}}: {{active}} active, {{waiting}} waiting', { name: pool.name, active: pool.active, waiting: pool.awaiting })"></span>
           </template>
           <span x-h-text.muted class="text-xs" x-show="state.errors.counts" x-text="errorText('counts')"></span>
         </div>

@@ -357,7 +357,8 @@
 ## Read-only only when DERIVED - an expression, or an update-time recompute. A field whose only
 ## calculated aspect is calculatedActionOnCreate is a server-side DEFAULT (Due, Currency, a tax
 ## event date): pre-filled, but the user's pick is respected - it must stay editable (#6696).
-#set($readonly = ($property.isCalculatedProperty == "true" && ($property.calculatedPropertyExpressionCreate || $property.calculatedPropertyExpressionUpdate || $property.calculatedActionOnUpdate)))
+## A read-only following relation (#9475) is derived too: shown, previewed by the page, never picked.
+#set($readonly = (($property.isCalculatedProperty == "true" && ($property.calculatedPropertyExpressionCreate || $property.calculatedPropertyExpressionUpdate || $property.calculatedActionOnUpdate)) || $property.followsDerived == "true"))
 ## fixedAfterCreate (#7903): the relation is picked on the New form and fixed once the record exists -
 ## an Edit renders the picker read-only (the controller refuses a changed value with a 409).
 #set($fixed = $property.fixedAfterCreate == "true")
@@ -571,8 +572,8 @@
 #end
         <p x-h-field-error x-show="errors.${property.name}" x-text="errors.${property.name}"></p>
 #maxLengthHint($property)
-#if($property.description)
-        <p x-h-field-description data-hide-on-error="true">${property.description}</p>
+#if($property.descriptionJs)
+        <p x-h-field-description data-hide-on-error="true" x-text="T('$projectName:${tprefix}.t.${property.dataName}_description', '${property.descriptionJs}')"></p>
 #end
           </div>
         </template>

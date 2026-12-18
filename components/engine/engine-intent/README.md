@@ -652,6 +652,21 @@ relations:
   - { name: SettlementClass, kind: manyToOne, to: SettlementClass, follows: "Parent.SettlementClass" }
 ```
 
+The object form names the record taken when nothing matches (#9475), a seed row of the target by id
+or by name - a class that is the parent's, else None - so the relation may be `required`. Beside
+`readOnly: true` the relation is derived instead of picked: the form shows it disabled and previews
+it as the number is typed, and the server computes it again on every create and every update, whoever
+writes, never taking a caller's value. A required one that finds no record (and names no fallback)
+refuses the save with a 400 about the field it follows:
+
+```yaml
+relations:
+  - { name: SettlementClass, kind: manyToOne, to: SettlementClass, required: true,
+      follows: { of: Parent.SettlementClass, otherwise: None } }
+  - { name: Category, kind: manyToOne, to: Category, required: true, readOnly: true,
+      follows: "lookup(id, substring(number, 1, 1))" }
+```
+
 ## view - calendar, range, slots
 
 ```yaml

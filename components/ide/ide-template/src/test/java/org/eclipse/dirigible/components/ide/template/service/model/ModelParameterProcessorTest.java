@@ -2952,18 +2952,21 @@ class ModelParameterProcessorTest {
 
     /**
      * #8784: a page names an entity by its menu label inside a single-quoted JavaScript string, so the
-     * label arrives escaped for one; an entity without a menu label gets none.
+     * label arrives escaped for one. #9494: an entity without a menu label is named by the plural its
+     * catalog writes, in the pages and in its perspective descriptor alike.
      */
     @Test
     void theMenuLabelIsEscapedForAJavaScriptString() {
         Map<String, Object> report = entity("SalesByOwner", "Reports");
         report.put("menuLabel", "Owner's sales");
-        Map<String, Object> plain = entity("Customer", "Customers");
+        Map<String, Object> plain = entity("PurchaseOrder", "PurchaseOrders");
 
         ModelParameterProcessor.process(model(report, plain), parameters());
 
         assertEquals("Owner\\'s sales", report.get("menuLabelJs"));
-        assertNull(plain.get("menuLabelJs"));
+        assertEquals("Purchase Orders", plain.get("menuLabel"));
+        assertEquals("Purchase Orders", plain.get("menuLabelJs"));
+        assertEquals("Purchase Orders", plain.get("menuLabelJson"));
     }
 
     /** The condition over the lines (#7560) renders against the loop's `item`, a decimal by value. */

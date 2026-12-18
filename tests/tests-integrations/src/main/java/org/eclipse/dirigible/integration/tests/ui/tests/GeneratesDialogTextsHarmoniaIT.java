@@ -12,6 +12,7 @@ package org.eclipse.dirigible.integration.tests.ui.tests;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -61,6 +62,7 @@ class GeneratesDialogTextsHarmoniaIT extends UserInterfaceIntegrationTest {
 
     private static final String INTENT = """
             name: gdtexts
+            description: Tickets and their callbacks
             languages: [en, bg]
             entities:
               - name: Customer
@@ -70,7 +72,7 @@ class GeneratesDialogTextsHarmoniaIT extends UserInterfaceIntegrationTest {
               - name: Ticket
                 fields:
                   - { name: id,     type: integer, primaryKey: true, generated: true }
-                  - { name: number, type: string, required: true }
+                  - { name: number, type: string, required: true, description: "The ticket's number, < 20 characters" }
                 relations:
                   - { name: Customer, kind: manyToOne, to: Customer, required: true }
               - name: Callback
@@ -99,6 +101,23 @@ class GeneratesDialogTextsHarmoniaIT extends UserInterfaceIntegrationTest {
                 description: "Logs a visit for ticket {number}."
                 submit: Log
                 map: { ticket: id }
+            # #9495: a call's dialog is translated as a create-from's - one with a prompt, one with the
+            # plain confirm. Neither is run here.
+            actions:
+              - name: EscalateTicket
+                forEntity: Ticket
+                label: Escalate
+                description: "Sends ticket {number} to the second line."
+                submit: Send
+                prompt:
+                  - { name: reason, type: text, label: Reason, help: "Why it cannot wait." }
+                call: { method: POST, path: "/services/java/gdtexts/custom/api/Tickets/escalate/{id}" }
+              - name: CloseTicket
+                forEntity: Ticket
+                label: Close
+                description: "Closes ticket {number}."
+                submit: Close it
+                call: { method: POST, path: "/services/java/gdtexts/custom/api/Tickets/close/{id}" }
             """;
 
     private static final String BG_CATALOG = """
@@ -106,7 +125,26 @@ class GeneratesDialogTextsHarmoniaIT extends UserInterfaceIntegrationTest {
                 "record-callback": { "description": "Записва, че на {Customer} е върнато обаждане по заявка {number}. Не се изпраща имейл.",
                                      "submit": "Запиши",
                                      "help": { "Outcome": "Какво каза клиентът, с едно изречение." } },
-                "log-visit": { "description": "Отбелязва посещение по заявка {number}.", "submit": "Отбележи" } } } }
+                "log-visit": { "description": "Отбелязва посещение по заявка {number}.", "submit": "Отбележи" },
+                "EscalateTicket": { "description": "Изпраща заявка {number} към втората линия.", "submit": "Изпрати",
+                                    "help": { "reason": "Защо не може да чака." } },
+                "CloseTicket": { "description": "Затваря заявка {number}.", "submit": "Затвори" } },
+              "t": { "appDescription": "Заявки и обратните обаждания по тях", "%s": "Номерът на заявката, < 20 знака" } } }
+            """;
+
+    /** The visible help lines of the fields, on the page and in the same-origin frames it hosts. */
+    private static final String FIELD_HELP =
+            """
+                    var docs = [document].concat([...document.querySelectorAll('iframe')].map(f => { try { return f.contentDocument; } catch (e) { return null; } }));
+                    var lines = docs.filter(d => d).flatMap(d => [...d.querySelectorAll('[x-h-field-description]')])
+                        .filter(p => p.offsetParent !== null && p.innerText.trim()).map(p => p.innerText.trim());
+                    return lines.length ? lines.join('|') : 'pending';
+                    """;
+
+    /** The application's description, under its title in the shell's sidebar header. */
+    private static final String APP_DESCRIPTION = """
+            var line = [...document.querySelectorAll('.text-muted-foreground')].find(s => s.closest('[x-h-sidebar-header]'));
+            return line && line.innerText.trim() ? line.innerText.trim() : 'pending';
             """;
 
     /**
@@ -171,8 +209,22 @@ class GeneratesDialogTextsHarmoniaIT extends UserInterfaceIntegrationTest {
                 catalog.getString("'gdtexts-model'.actionTexts.'record-callback'.help.Outcome"));
         assertEquals("Logs a visit for ticket {number}.", catalog.getString("'gdtexts-model'.actionTexts.'log-visit'.description"));
 
+        // #9495: the call actions' texts, the field's help line and the application's description are
+        // catalog entries too.
+        assertEquals("Sends ticket {number} to the second line.",
+                catalog.getString("'gdtexts-model'.actionTexts.EscalateTicket.description"));
+        assertEquals("Why it cannot wait.", catalog.getString("'gdtexts-model'.actionTexts.EscalateTicket.help.reason"));
+        assertEquals("Tickets and their callbacks", catalog.getString("'gdtexts-model'.t.appDescription"));
+        Map<String, String> labels = catalog.getMap("'gdtexts-model'.t");
+        String helpKey = labels.entrySet()
+                               .stream()
+                               .filter(entry -> "The ticket's number, < 20 characters".equals(entry.getValue()))
+                               .map(Map.Entry::getKey)
+                               .findFirst()
+                               .orElseThrow(() -> new AssertionError("no catalog entry for the field's help line: " + labels));
+
         // A translator's bg-BG catalog, and the locale a deployment that speaks Bulgarian registers.
-        write("i18n/bg-BG/" + PROJECT + ".model.json", BG_CATALOG);
+        write("i18n/bg-BG/" + PROJECT + ".model.json", BG_CATALOG.formatted(helpKey));
         write("configs/bg-BG.json",
                 "{ \"id\": \"bg-BG\", \"label\": \"Български\", \"common\": \"/" + PROJECT + "/i18n/bg-BG/common.json\" }");
         write("i18n/bg-BG/common.json", "{}");
@@ -222,7 +274,23 @@ class GeneratesDialogTextsHarmoniaIT extends UserInterfaceIntegrationTest {
                 "the confirm dialog must show the description and the run caption");
         Selenide.executeJavaScript("Alpine.store('customActions').cancelConfirm();");
 
-        // The same two dialogs in Bulgarian, from the translator's catalog.
+        // The call actions' dialogs (#9495).
+        poll(TRIGGER.formatted("EscalateTicket", ticketId + ", " + ticket), "triggered"::equals);
+        String escalate = "Sends ticket T-001 to the second line.|Why it cannot wait.|Send";
+        assertEquals(escalate, poll(PROMPT_TEXTS, escalate::equals), "a call's prompt shows its description, help and run caption");
+        Selenide.executeJavaScript("Alpine.store('customActions').cancelPrompt();");
+        poll(TRIGGER.formatted("CloseTicket", ticketId + ", " + ticket), "triggered"::equals);
+        assertEquals("Closes ticket T-001.|Close it", poll(CONFIRM_TEXTS, texts -> texts.endsWith("|Close it")));
+        Selenide.executeJavaScript("Alpine.store('customActions').cancelConfirm();");
+
+        // The field's help line renders as text - its "<" included - and the header carries the
+        // application's description.
+        browser.openPath(APP + "/Ticket/" + ticketId + "/edit");
+        String help = poll(FIELD_HELP, line -> line.contains("ticket's number"));
+        assertTrue(help.contains("The ticket's number, < 20 characters"), help);
+        assertEquals("Tickets and their callbacks", poll(APP_DESCRIPTION, "Tickets and their callbacks"::equals));
+
+        // The same dialogs in Bulgarian, from the translator's catalog.
         Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "en,bg");
         Selenide.executeJavaScript("localStorage.setItem('codbex.harmonia.language', 'bg');");
         browser.openPath(APP + "/Ticket/" + ticketId + "/edit");
@@ -237,6 +305,19 @@ class GeneratesDialogTextsHarmoniaIT extends UserInterfaceIntegrationTest {
         poll(TRIGGER.formatted("log-visit", ticketId + ", " + ticket), "triggered"::equals);
         assertEquals("Отбелязва посещение по заявка T-001.|Отбележи", poll(CONFIRM_TEXTS, texts -> texts.endsWith("|Отбележи")),
                 "the confirm's texts must be translated from the model's catalog");
+        Selenide.executeJavaScript("Alpine.store('customActions').cancelConfirm();");
+
+        // #9495: a call's dialog, the field's help line and the application's description in Bulgarian.
+        poll(TRIGGER.formatted("EscalateTicket", ticketId + ", " + ticket), "triggered"::equals);
+        String escalateBg = "Изпраща заявка T-001 към втората линия.|Защо не може да чака.|Изпрати";
+        assertEquals(escalateBg, poll(PROMPT_TEXTS, escalateBg::equals), "a call's prompt must be translated from the model's catalog");
+        Selenide.executeJavaScript("Alpine.store('customActions').cancelPrompt();");
+        poll(TRIGGER.formatted("CloseTicket", ticketId + ", " + ticket), "triggered"::equals);
+        assertEquals("Затваря заявка T-001.|Затвори", poll(CONFIRM_TEXTS, texts -> texts.endsWith("|Затвори")));
+        Selenide.executeJavaScript("Alpine.store('customActions').cancelConfirm();");
+        String helpBg = poll(FIELD_HELP, line -> line.contains("Номерът"));
+        assertTrue(helpBg.contains("Номерът на заявката, < 20 знака"), helpBg);
+        assertEquals("Заявки и обратните обаждания по тях", poll(APP_DESCRIPTION, "Заявки и обратните обаждания по тях"::equals));
     }
 
     private int create(String controller, Map<String, Object> body) {

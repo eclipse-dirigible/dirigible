@@ -48,6 +48,17 @@ public final class ReportUnion {
     public static final String DEBIT = "debit";
     /** The credit side, of a union under a ledger kind (dirigible #8298). */
     public static final String CREDIT = "credit";
+    /** The member's document key, of a union under {@code kind: ledger} (dirigible #9336). */
+    public static final String ENTRY = "entry";
+    /** The member's own primary key, of a union under {@code kind: ledger} (dirigible #9336). */
+    public static final String LINE = "line";
+    /** The member's order among the union's members, of a union under {@code kind: ledger}. */
+    public static final String ORDINAL = "ordinal";
+    /**
+     * The flag column of a union whose members include an opening register (dirigible #9472): 1 for its
+     * rows.
+     */
+    public static final String OPENING = "openingRegister";
     /** The date function that reads a year number as the first day of that year. */
     public static final String START_OF_YEAR = "startOfYear";
 
@@ -225,6 +236,9 @@ public final class ReportUnion {
         if (declares(report, ReportUnionMemberIntent::getDue)) {
             fields.add(field(DUE, "date", false));
         }
+        if (hasOpeningRegister(report)) {
+            fields.add(field(OPENING, "integer", false));
+        }
         if (report.isLedgerKind()) {
             fields.add(field(DEBIT, "decimal", false));
             fields.add(field(CREDIT, "decimal", false));
@@ -248,6 +262,18 @@ public final class ReportUnion {
             entity.setRelations(relations);
         }
         return entity;
+    }
+
+    /**
+     * Whether any member is an opening-balance register ({@code opening: true}, dirigible #9472).
+     *
+     * @param report the union report
+     * @return whether the union carries the {@link #OPENING} flag column
+     */
+    public static boolean hasOpeningRegister(ReportIntent report) {
+        return report.getUnion()
+                     .stream()
+                     .anyMatch(member -> member != null && member.isOpening());
     }
 
     private static FieldIntent field(String name, String type, boolean required) {

@@ -154,6 +154,32 @@ public final class FieldRefusals {
      */
     public static final String REFERENCE_MISSING_TEXT = "{label} {id} does not exist";
 
+    /**
+     * The key, under a catalog's {@code checks}, of the sentence refusing a typed value no record of a
+     * derived relation's target corresponds to.
+     */
+    public static final String FOLLOWS_NO_MATCH_KEY = "fieldFollowsNoMatch";
+
+    /**
+     * The default-language sentence refusing a value a required, read-only following relation finds no
+     * record for: {@code {label}} is the typed field's, {@code {value}} what it holds and
+     * {@code {target}} the relation's label (dirigible #9475).
+     */
+    public static final String FOLLOWS_NO_MATCH_TEXT = "No {target} corresponds to the '{label}' {value}";
+
+    /**
+     * The key, under a catalog's {@code checks}, of the sentence refusing a picked record that carries
+     * nothing for a derived relation to take.
+     */
+    public static final String FOLLOWS_NONE_KEY = "fieldFollowsNone";
+
+    /**
+     * The default-language sentence refusing a picked record that gives a required, read-only following
+     * relation nothing: {@code {label}} is the picked relation's and {@code {target}} the following
+     * relation's label (dirigible #9475).
+     */
+    public static final String FOLLOWS_NONE_TEXT = "The selected '{label}' has no {target}";
+
     private FieldRefusals() {}
 
     /**
@@ -425,6 +451,58 @@ public final class FieldRefusals {
     public static ValidationException referenceMissing(String catalog, String field, String label, String labelKey, Object id) {
         return refusal(CheckMessages.language(), CheckMessages::readCatalog, catalog, REFERENCE_MISSING_KEY, REFERENCE_MISSING_TEXT, field,
                 label, labelKey, "id", id);
+    }
+
+    /**
+     * The refusal of a typed value for which a required, read-only following relation ({@code follows:}
+     * beside {@code readOnly: true}, dirigible #9475) finds no record - an account number whose first
+     * digit is no category's.
+     *
+     * @param catalog the entity's model catalog, or {@code null}
+     * @param field the typed property the relation is looked up by - the one to correct
+     * @param label that property's default-language label
+     * @param labelKey the fully qualified catalog key of that label, or {@code null}
+     * @param targetLabel the following relation's default-language label
+     * @param targetLabelKey the fully qualified catalog key of that label, or {@code null}
+     * @param value the typed value
+     * @return the exception to throw - mapped to HTTP 400 carrying the key, the parameters and the
+     *         field
+     */
+    public static ValidationException followsNoMatch(String catalog, String field, String label, String labelKey, String targetLabel,
+            String targetLabelKey, Object value) {
+        return followsNoMatch(CheckMessages.language(), CheckMessages::readCatalog, catalog, field, label, labelKey, targetLabel,
+                targetLabelKey, value);
+    }
+
+    static ValidationException followsNoMatch(String language, CheckMessages.CatalogReader catalogs, String catalog, String field,
+            String label, String labelKey, String targetLabel, String targetLabelKey, Object value) {
+        return refusal(language, catalogs, catalog, FOLLOWS_NO_MATCH_KEY, FOLLOWS_NO_MATCH_TEXT, field, label, labelKey, "target",
+                CheckMessages.resolve(language, catalogs, targetLabelKey, targetLabel, Map.of()), "value", value);
+    }
+
+    /**
+     * The refusal of a picked record that carries nothing for a required, read-only following relation
+     * to take ({@code follows: <to-one>.<to-one>} beside {@code readOnly: true}, dirigible #9475).
+     *
+     * @param catalog the entity's model catalog, or {@code null}
+     * @param field the relation the value is read through - the one to correct
+     * @param label that relation's default-language label
+     * @param labelKey the fully qualified catalog key of that label, or {@code null}
+     * @param targetLabel the following relation's default-language label
+     * @param targetLabelKey the fully qualified catalog key of that label, or {@code null}
+     * @return the exception to throw - mapped to HTTP 400 carrying the key, the parameters and the
+     *         field
+     */
+    public static ValidationException followsNone(String catalog, String field, String label, String labelKey, String targetLabel,
+            String targetLabelKey) {
+        return followsNone(CheckMessages.language(), CheckMessages::readCatalog, catalog, field, label, labelKey, targetLabel,
+                targetLabelKey);
+    }
+
+    static ValidationException followsNone(String language, CheckMessages.CatalogReader catalogs, String catalog, String field,
+            String label, String labelKey, String targetLabel, String targetLabelKey) {
+        return refusal(language, catalogs, catalog, FOLLOWS_NONE_KEY, FOLLOWS_NONE_TEXT, field, label, labelKey, "target",
+                CheckMessages.resolve(language, catalogs, targetLabelKey, targetLabel, Map.of()));
     }
 
     /**

@@ -286,6 +286,49 @@ class EdmIntentGeneratorTest {
     }
 
     /**
+     * A call action's dialog texts (#9495) reach the catalog's {@code actionTexts} beside a
+     * create-from's: its sentences, and per prompt input its caption, help and options.
+     */
+    @SuppressWarnings("unchecked")
+    @Test
+    void aCallActionsDialogTextsReachTheModelForTheCatalog() {
+        String yaml =
+                """
+                        name: helpdesk
+                        entities:
+                          - name: Ticket
+                            fields:
+                              - { name: id, type: integer, primaryKey: true, generated: true }
+                              - { name: subject, type: string }
+                        actions:
+                          - name: ReopenTicket
+                            forEntity: Ticket
+                            confirm: "Reopen {subject}?"
+                            call: { method: PUT, path: "/services/java/helpdesk/custom/api/TicketApi/tickets/{id}/reopen" }
+                          - name: EscalateTicket
+                            forEntity: Ticket
+                            description: Sends the ticket to the second line.
+                            submit: Escalate
+                            success: Escalation requested
+                            prompt:
+                              - { name: level, type: select, label: Level, help: How urgent it is., options: [ { value: high, label: High, help: Within the hour. }, { value: low } ] }
+                            call: { method: POST, path: "/services/java/helpdesk/custom/api/TicketApi/tickets/{id}/escalations" }
+                          - name: OpenNotes
+                            forEntity: Ticket
+                            page: /services/web/helpdesk/notes.html
+                        """;
+        Map<String, Object> body = (Map<String, Object>) EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml), "proj")
+                                                                           .get("model");
+        Map<String, Object> texts = (Map<String, Object>) body.get("customActionTexts");
+        assertEquals(Map.of("confirm", "Reopen {subject}?"), texts.get("ReopenTicket"));
+        assertEquals(Map.of("description", "Sends the ticket to the second line.", "submit", "Escalate", "success", "Escalation requested",
+                "label", Map.of("level", "Level"), "help", Map.of("level", "How urgent it is."), "options",
+                Map.of("level", Map.of("high", "High", "low", "low")), "optionHelp", Map.of("level", Map.of("high", "Within the hour."))),
+                texts.get("EscalateTicket"));
+        assertFalse(texts.containsKey("OpenNotes"), "a page action has no dialog");
+    }
+
+    /**
      * Every notify block's texts reach the catalog's mail section (#8787), nested by call site, with
      * the authored placeholders kept as the parameters a translation may move.
      */
