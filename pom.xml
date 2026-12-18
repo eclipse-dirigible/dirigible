@@ -267,7 +267,7 @@
         <mcp-sdk.version>2.2.1</mcp-sdk.version>
         <selenide.version>7.19.3</selenide.version>
         <axe-core-selenium.version>4.14.1</axe-core-selenium.version>
-        <rest-assured.version>6.3.0</rest-assured.version>
+        <rest-assured.version>7.0.0</rest-assured.version>
 
         <antlr4-maven-plugin.version>4.13.2</antlr4-maven-plugin.version>
         <antlr4-runtime.version>4.13.2</antlr4-runtime.version>
