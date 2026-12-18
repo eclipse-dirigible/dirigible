@@ -67,7 +67,7 @@ class IntentCaptureDuplicateIT extends IntegrationTest {
     private static final String BATCHES = "/services/java/" + PROJECT + "/gen/" + PROJECT + "/api/batch/BatchController";
     private static final String BATCH_CAPTURE = "/services/java/" + PROJECT + "/gen/events/" + PROJECT + "/BatchBillScanCapture";
     private static final String LEDGER = "BILLRESCAN_BILL_CAPTURES";
-    private static final String CODE = "Bill.duplicate.0";
+    private static final String CODE = "Bill_duplicate_Vendor_vendorNumber";
     private static final long TIMEOUT_SECONDS = 90;
 
     private static final String INTENT_YAML = """
@@ -244,8 +244,8 @@ class IntentCaptureDuplicateIT extends IntegrationTest {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> asked =
                 (List<Map<String, Object>>) upload(BATCH_CAPTURE + "/upload?Batch=" + batch, scan, null, 428).get("warnings");
-        assertEquals("BatchBill.duplicate.0", asked.get(0)
-                                                   .get("code"),
+        assertEquals("BatchBill_duplicate_Batch_vendorNumber", asked.get(0)
+                                                                    .get("code"),
                 "the same scan under the same batch is asked: " + asked);
         assertEquals(List.of(), upload(BATCH_CAPTURE + "/upload?Batch=" + otherBatch, scan, null, 200).get("flags"),
                 "the same scan under another batch is no duplicate");
