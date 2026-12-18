@@ -23,7 +23,7 @@ import org.eclipse.dirigible.engine.java.spi.LoadedClass;
 import org.eclipse.dirigible.sdk.http.Body;
 import org.eclipse.dirigible.sdk.http.Controller;
 import org.eclipse.dirigible.sdk.http.Get;
-import org.eclipse.dirigible.sdk.http.Post;
+import org.eclipse.dirigible.sdk.http.Delete;
 import org.eclipse.dirigible.sdk.mcp.Tool;
 import org.junit.jupiter.api.Test;
 
@@ -143,8 +143,8 @@ class ToolCatalogueTest {
             return "read";
         }
 
-        @Post("/write")
-        @Tool("Writes.")
+        @Delete("/write")
+        @Tool("Deletes.")
         public void write() {}
 
         @Get("/filtered")

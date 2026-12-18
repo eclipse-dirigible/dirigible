@@ -939,6 +939,8 @@
                 <div class="hbox items-center gap-2">
                   <span class="text-xs font-medium" x-text="historyLabel(entry.Property)"></span>
                   <span x-h-badge data-variant="outline" x-show="entry.Source === 'SYSTEM'" x-text="T('$projectName:${tprefix}.defaults.system', 'System')"></span>
+                  <!-- A change an assistant proposed and this person confirmed (#9353): theirs, with its origin kept. -->
+                  <span x-h-badge data-variant="information" x-show="entry.Source === 'ASSIST'" x-text="T('$projectName:${tprefix}.defaults.assistant', 'Assistant')"></span>
                 </div>
                 <span class="text-sm wrap-anywhere">
                   <span class="text-muted-foreground line-through" x-show="entry.OldValue" x-text="historyValue(entry.Property, entry.OldValue)"></span>

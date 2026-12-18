@@ -707,6 +707,24 @@ public enum DirigibleConfig {
     MCP_CALL_RECORD_RETENTION_DAYS("DIRIGIBLE_MCP_CALL_RECORD_RETENTION_DAYS", "90"),
 
     /**
+     * How many hours a change an assistant proposed waits for its author to confirm it in the
+     * application. After that it is refused and removed. At least one hour.
+     */
+    MCP_PROPOSAL_EXPIRY_HOURS("DIRIGIBLE_MCP_PROPOSAL_EXPIRY_HOURS", "72"),
+
+    /**
+     * How many proposals of assistants one person may have waiting in one tenant. A tool call beyond it
+     * is refused until the person has confirmed or dismissed some. At least one.
+     */
+    MCP_PROPOSALS_MAX_PENDING_PER_PERSON("DIRIGIBLE_MCP_PROPOSALS_MAX_PENDING_PER_PERSON", "20"),
+
+    /**
+     * The largest proposal, in bytes of UTF-8 of its arguments, a tool call may leave waiting. At least
+     * one kibibyte.
+     */
+    MCP_PROPOSAL_MAX_BYTES("DIRIGIBLE_MCP_PROPOSAL_MAX_BYTES", "65536"),
+
+    /**
      * The fewest records a group has for an aggregate tool to answer it, where the tool declares no
      * minimum of its own: a smaller group is left out, so that a count, a sum or an average cannot be
      * read as the value of one record. One or less: every group is answered.

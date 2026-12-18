@@ -108,7 +108,7 @@ final class ModelParameterProcessor {
             resolveRelatedRegisters(entities, parameters);
             resolveBanners(entities, parameters);
             resolveShare(entities, parameters);
-            resolveTools(entities);
+            resolveTools(entities, parameters);
             resolveCollectionColumns(entities, parameters);
             resolveRollupGuards(entities, parameters);
             resolveAgreeGuards(entities, parameters);
@@ -2654,26 +2654,32 @@ final class ModelParameterProcessor {
      *
      * @param entities every entity in the model
      */
-    private static void resolveTools(List<Map<String, Object>> entities) {
+    private static void resolveTools(List<Map<String, Object>> entities, Map<String, Object> parameters) {
+        String catalog = ModelTranslations.catalog(parameters);
         for (Map<String, Object> entity : entities) {
             List<Map<String, Object>> tools = asMaps(entity.get("tools"));
             if (tools.isEmpty()) {
                 continue;
             }
             String roles = ToolLiterals.roles(str(entity, "roleRead"), str(entity, "roleWrite"));
+            // A tool that proposes a write is shown to, and stored for, a caller who may make that write.
+            String writeRoles = str(entity, "roleRead") == null || str(entity, "roleRead").isBlank() ? null
+                    : ToolLiterals.roles(strOr(entity, "roleWrite", ""), null);
             Map<String, Map<String, Object>> repositories = new LinkedHashMap<>();
             for (Map<String, Object> tool : tools) {
                 ToolLiterals.name(tool);
-                if (roles != null) {
-                    tool.put("rolesJava", roles);
+                boolean proposes = "create".equals(str(tool, "kind")) || "update".equals(str(tool, "kind"));
+                String gate = proposes ? writeRoles : roles;
+                if (gate != null) {
+                    tool.put("rolesJava", gate);
                 }
                 if ("aggregate".equals(str(tool, "kind"))) {
                     resolveAggregate(entity, tool, entities, repositories);
                     continue;
                 }
-                tool.put("fieldProperties", toolProperties(entity, tool.get("fields")));
-                tool.put("byProperties", toolProperties(entity, tool.get("by")));
-                tool.put("textProperties", toolProperties(entity, tool.get("text")));
+                tool.put("fieldProperties", toolProperties(entity, tool.get("fields"), catalog));
+                tool.put("byProperties", toolProperties(entity, tool.get("by"), catalog));
+                tool.put("textProperties", toolProperties(entity, tool.get("text"), catalog));
             }
             if (!repositories.isEmpty()) {
                 entity.put("collectionRepositories", new ArrayList<>(repositories.values()));
@@ -2779,7 +2785,7 @@ final class ModelParameterProcessor {
     }
 
     /** The named properties of an entity as a tool reads them, in the order named. */
-    private static List<Object> toolProperties(Map<String, Object> entity, Object names) {
+    private static List<Object> toolProperties(Map<String, Object> entity, Object names, String catalog) {
         List<Object> properties = new ArrayList<>();
         if (!(names instanceof List<?> list)) {
             return properties;
@@ -2796,6 +2802,14 @@ final class ModelParameterProcessor {
             entry.put("javaClass", javaClass);
             entry.put("argumentJavaClass", ToolLiterals.argumentClass(javaClass));
             entry.put("documentationJava", toolDocumentation(property));
+            // The label a person reads the property by, and its catalog key: what a proposal's review names it
+            // by.
+            Object label = ModelTranslations.propertyLabel(property);
+            String dataName = str(property, "dataName");
+            entry.put("labelJava",
+                    "\"" + JavaLiterals.escape(label == null ? String.valueOf(property.get("name")) : label.toString()) + "\"");
+            entry.put("labelKeyJava",
+                    catalog == null || dataName == null ? "null" : "\"" + JavaLiterals.escape(catalog + ".t." + dataName) + "\"");
             properties.add(entry);
         }
         return properties;

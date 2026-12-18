@@ -43,6 +43,8 @@ final class ToolValidator {
     /** A fully qualified Java class name - what an {@code endpoint:} names. */
     private static final Pattern QUALIFIED_CLASS_NAME = Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)+");
 
+    private static final String TRANSITION = "a transition";
+
     private ToolValidator() {}
 
     /**
@@ -59,7 +61,7 @@ final class ToolValidator {
              .filter(report -> report.getName() != null)
              .forEach(report -> reports.put(report.getName(), report));
         rejectKeptOutKeys(model, issues);
-        Set<String> actions = actionNames(model);
+        Map<String, String> actions = actionNames(model);
         Set<String> names = new HashSet<>();
         Map<String, String> endpoints = new HashMap<>();
         for (ToolIntent tool : model.getTools()) {
@@ -88,7 +90,7 @@ final class ToolValidator {
                         : " declares " + kinds.stream()
                                               .map(Kind::key)
                                               .collect(Collectors.joining(", ")))
-                        + " - a tool offers exactly one of read, search, aggregate, report, endpoint or action");
+                        + " - a tool offers exactly one of read, search, aggregate, report, endpoint, create, update or action");
                 continue;
             }
             Kind kind = kinds.get(0);
@@ -99,23 +101,25 @@ final class ToolValidator {
                 case AGGREGATE -> validateAggregateTool(tool, subject, entities, model, issues);
                 case REPORT -> validateReportTool(tool, subject, reports, model, issues);
                 case ENDPOINT -> validateEndpointTool(tool, subject, endpoints, issues);
+                case CREATE -> validateWriteTool(tool, kind, subject, entities, model, issues);
+                case UPDATE -> validateWriteTool(tool, kind, subject, entities, model, issues);
                 case ACTION -> validateActionTool(tool, subject, actions, issues);
             }
         }
     }
 
     /**
-     * The names an {@code action:} may mean: the on-demand actions, the transitions and the
-     * create-froms.
+     * The names an {@code action:} may mean, each with what it is: a transition, which a tool may
+     * propose, or an on-demand action or a create-from, which it may not.
      */
-    private static Set<String> actionNames(IntentModel model) {
-        Set<String> names = new HashSet<>();
+    private static Map<String, String> actionNames(IntentModel model) {
+        Map<String, String> names = new HashMap<>();
         model.getActions()
-             .forEach(action -> names.add(action.getName()));
-        model.getTransitions()
-             .forEach(transition -> names.add(transition.getName()));
+             .forEach(action -> names.put(action.getName(), "an on-demand action"));
         model.getGenerates()
-             .forEach(generates -> names.add(generates.getName()));
+             .forEach(generates -> names.put(generates.getName(), "a create-from"));
+        model.getTransitions()
+             .forEach(transition -> names.put(transition.getName(), TRANSITION));
         names.remove(null);
         return names;
     }
@@ -159,9 +163,11 @@ final class ToolValidator {
                                         .isEmpty()) {
             issues.add(subject + " declares text, but only a search looks for text");
         }
-        if (kind != Kind.SEARCH && kind != Kind.READ && !tool.getFields()
-                                                             .isEmpty()) {
-            issues.add(subject + " declares fields, but only a read or a search of an entity chooses what it answers");
+        boolean entityTool = kind == Kind.SEARCH || kind == Kind.READ || kind == Kind.CREATE || kind == Kind.UPDATE;
+        if (!entityTool && !tool.getFields()
+                                .isEmpty()) {
+            issues.add(subject + " declares fields, but only a read or a search of an entity chooses what it answers, and only a"
+                    + " create or an update what it writes");
         }
     }
 
@@ -412,14 +418,67 @@ final class ToolValidator {
         }
     }
 
-    private static void validateActionTool(ToolIntent tool, String subject, Set<String> actions, List<String> issues) {
-        if (!actions.contains(tool.getAction())) {
-            issues.add(subject + " references unknown action [" + tool.getAction() + "]"
-                    + UnknownKeyValidator.suggestion(String.valueOf(tool.getAction()), actions));
+    /**
+     * A tool that proposes to create or to change a record: over an entity of this model that takes
+     * writes, naming the members it may write - each one a person could type into the record's form.
+     */
+    private static void validateWriteTool(ToolIntent tool, Kind kind, String subject, Map<String, EntityIntent> entities, IntentModel model,
+            List<String> issues) {
+        String entityName = ToolSupport.entityOf(tool);
+        EntityIntent entity = entities.get(entityName);
+        if (entity == null) {
+            issues.add(subject + " references unknown entity [" + entityName + "]"
+                    + UnknownKeyValidator.suggestion(String.valueOf(entityName), entities.keySet())
+                    + (ownedByAnotherModel(entityName, model)
+                            ? " - it is another model's entity, and a tool is declared in the model that owns what it writes"
+                            : ""));
             return;
         }
-        issues.add(subject + " offers action [" + tool.getAction() + "] - an action is a person's button that opens a page or"
-                + " changes data, and a tool that changes data is not generated; offer a read, a search, an aggregate, a report or"
-                + " an endpoint");
+        if (entity.getExtend() != null) {
+            issues.add(subject + " " + kind.key() + "s [" + entityName + "], an extension of another model's entity - it has no"
+                    + " records of its own to write");
+            return;
+        }
+        if (entity.isSystemWritten() || entity.isSnapshot() || entity.isAttachment() || entity.isFileChild()) {
+            issues.add(subject + " " + kind.key() + "s [" + entityName + "], whose records the application writes itself"
+                    + (entity.isSystemWritten() ? " (systemWritten: true)" : " (it holds files or snapshots)")
+                    + " - a tool proposes what a person could enter");
+            return;
+        }
+        if (kind == Kind.UPDATE && Boolean.TRUE.equals(entity.getImmutable())) {
+            issues.add(subject + " updates [" + entityName + "], which is immutable - its records are never changed");
+            return;
+        }
+        if (tool.getFields()
+                .isEmpty()) {
+            issues.add(subject + " " + kind.key() + "s [" + entityName + "] without fields - a tool that proposes a change names every"
+                    + " field and to-one relation it may write (fields: [name, email])");
+            return;
+        }
+        Map<String, Member> members = ToolSupport.members(entity);
+        for (String field : distinct(tool.getFields(), "fields", subject, issues)) {
+            Member member = member(field, "fields", entity, members, subject, issues);
+            String reason = member == null ? null : ToolSupport.notWritable(member, kind == Kind.UPDATE);
+            if (reason != null) {
+                issues.add(subject + " fields [" + field + "] " + reason + " - no tool proposes a value for it");
+            }
+        }
+    }
+
+    /**
+     * A tool that proposes to run a transition on a record. An on-demand action opens a page or runs
+     * code of the application's own, and a create-from writes a second document: neither is offered.
+     */
+    private static void validateActionTool(ToolIntent tool, String subject, Map<String, String> actions, List<String> issues) {
+        String what = actions.get(tool.getAction());
+        if (what == null) {
+            issues.add(subject + " references unknown action [" + tool.getAction() + "]"
+                    + UnknownKeyValidator.suggestion(String.valueOf(tool.getAction()), actions.keySet()));
+            return;
+        }
+        if (!TRANSITION.equals(what)) {
+            issues.add(subject + " offers action [" + tool.getAction() + "], " + what + " - a tool proposes a transition of a record"
+                    + " (transitions:), which its person confirms in the application; " + what + " is not offered as a tool");
+        }
     }
 }

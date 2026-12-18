@@ -154,7 +154,13 @@
       "enabledRequired": "Say whether assistant access is on.",
       "roleInvalid": "A role name is empty, longer than 255 characters or spans more than one line.",
       "platformRole": "{role} is a role of the instance, which an assistant never carries. Choose a role of the application.",
-      "rolesTooLong": "These are more roles than can be kept. Choose fewer."
+      "rolesTooLong": "These are more roles than can be kept. Choose fewer.",
+      "proposalTooLarge": "The proposal is {size} KB, more than the {limit} KB a proposal may carry. Propose less at once.",
+      "proposalLimit": "{limit} proposals already wait for this person, the most one person may have waiting. They confirm or dismiss some in the application first.",
+      "proposalExpired": "This proposal was not confirmed in time and no longer waits. Ask the assistant to propose it again.",
+      "proposalAccessEnded": "Assistants are no longer allowed for you in this tenant, so this proposal cannot be confirmed.",
+      "proposalToolGone": "The application no longer offers the tool this proposal was made with, so it cannot be confirmed.",
+      "proposalToolChanged": "The tool this proposal was made with has changed since, so it cannot be confirmed. Ask the assistant to propose it again."
     }
   }
 }

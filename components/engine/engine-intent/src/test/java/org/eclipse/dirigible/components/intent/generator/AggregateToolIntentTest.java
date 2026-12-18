@@ -242,7 +242,7 @@ class AggregateToolIntentTest {
         assertRefused(TOOL + "    dimensions: [city]\n    by: [city]\n    fields: [city]\n",
                 "declares by, but only a search is narrowed by arguments", "declares fields");
         assertRefused(TOOL + "    dimensions: [city]\n    search: Invoice\n", "declares search, aggregate",
-                "a tool offers exactly one of read, search, aggregate, report, endpoint or action");
+                "a tool offers exactly one of read, search, aggregate, report, endpoint, create, update or action");
         assertRefused("""
                   - { name: totals, description: Counts., aggregate: Ledger, dimensions: [city] }
                 """, "tool [totals] references unknown entity [Ledger]");

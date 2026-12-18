@@ -69,14 +69,22 @@ class McpConnections {
 
     private final Clock clock;
 
+    private final List<McpConnectionEndParticipant> endParticipants;
+
     @Autowired
     McpConnections(McpConnectionRepository connections, McpTokenRepository tokens,
-            @Qualifier("transactionManager") PlatformTransactionManager transactionManager) {
-        this(connections, tokens, transactionManager, Clock.systemUTC());
+            @Qualifier("transactionManager") PlatformTransactionManager transactionManager,
+            List<McpConnectionEndParticipant> endParticipants) {
+        this(connections, tokens, transactionManager, Clock.systemUTC(), endParticipants);
     }
 
     McpConnections(McpConnectionRepository connections, McpTokenRepository tokens, PlatformTransactionManager transactionManager,
             Clock clock) {
+        this(connections, tokens, transactionManager, clock, List.of());
+    }
+
+    McpConnections(McpConnectionRepository connections, McpTokenRepository tokens, PlatformTransactionManager transactionManager,
+            Clock clock, List<McpConnectionEndParticipant> endParticipants) {
         this.connections = connections;
         this.tokens = tokens;
         this.writes = new TransactionTemplate(transactionManager);
@@ -84,6 +92,7 @@ class McpConnections {
         this.reads = new TransactionTemplate(transactionManager);
         this.reads.setReadOnly(true);
         this.clock = clock;
+        this.endParticipants = List.copyOf(endParticipants);
     }
 
     /** The tokens handed to an assistant. */
@@ -441,6 +450,7 @@ class McpConnections {
         connection.end(by, now);
         tokens.deleteOf(connection);
         LOGGER.info("The connection [{}] of an assistant has ended: {}.", connection.getId(), logged);
+        endParticipants.forEach(participant -> participant.connectionEnded(connection.getId()));
     }
 
     /**

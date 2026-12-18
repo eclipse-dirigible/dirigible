@@ -15079,6 +15079,261 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "create-DIRIGIBLE_MCP_PROPOSALS",
+        "author": "dirigible",
+        "comment": "The changes assistants proposed that wait for their person to confirm them in the application (#9353).",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "tableExists": {
+                  "tableName": "DIRIGIBLE_MCP_PROPOSALS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "createTable": {
+              "columns": [
+                {
+                  "column": {
+                    "autoIncrement": true,
+                    "name": "MCPPROPOSAL_ID",
+                    "type": "BIGINT",
+                    "constraints": {
+                      "nullable": false,
+                      "primaryKey": true,
+                      "primaryKeyName": "PK_DIRIGIBLE_MCP_PROPOSALS"
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_TENANT_ID",
+                    "type": "VARCHAR(255)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_USERNAME",
+                    "type": "VARCHAR(320)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_APPLICATION",
+                    "type": "VARCHAR(255)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_TOOL",
+                    "type": "VARCHAR(255)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_ARGUMENTS",
+                    "type": "CLOB",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_SIGN_IN",
+                    "type": "VARCHAR(16)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_CONNECTION_ID",
+                    "type": "BIGINT"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_CLIENT_ID",
+                    "type": "VARCHAR(2000)"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_CLIENT_NAME",
+                    "type": "VARCHAR(255)"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_GROUP",
+                    "type": "BOOLEAN",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_CREATED_AT",
+                    "type": "TIMESTAMP",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_EXPIRES_AT",
+                    "type": "TIMESTAMP",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                }
+              ],
+              "tableName": "DIRIGIBLE_MCP_PROPOSALS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "IX_DIRIGIBLE_MCP_PROPOSALS_TENANT_USERNAME",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "indexExists": {
+                  "indexName": "IX_DIRIGIBLE_MCP_PROPOSALS_TENANT_USERNAME",
+                  "tableName": "DIRIGIBLE_MCP_PROPOSALS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "createIndex": {
+              "columns": [
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_TENANT_ID"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_USERNAME"
+                  }
+                }
+              ],
+              "indexName": "IX_DIRIGIBLE_MCP_PROPOSALS_TENANT_USERNAME",
+              "tableName": "DIRIGIBLE_MCP_PROPOSALS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "IX_DIRIGIBLE_MCP_PROPOSALS_EXPIRES_AT",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "indexExists": {
+                  "indexName": "IX_DIRIGIBLE_MCP_PROPOSALS_EXPIRES_AT",
+                  "tableName": "DIRIGIBLE_MCP_PROPOSALS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "createIndex": {
+              "columns": [
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_EXPIRES_AT"
+                  }
+                }
+              ],
+              "indexName": "IX_DIRIGIBLE_MCP_PROPOSALS_EXPIRES_AT",
+              "tableName": "DIRIGIBLE_MCP_PROPOSALS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "add-DIRIGIBLE_MCP_CALLS_MCPCALL_PROPOSAL_ID",
+        "author": "dirigible",
+        "comment": "The proposal a recorded call stored, confirmed, dismissed, refused or let expire (#9353).",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "columnExists": {
+                  "tableName": "DIRIGIBLE_MCP_CALLS",
+                  "columnName": "MCPCALL_PROPOSAL_ID"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "addColumn": {
+              "tableName": "DIRIGIBLE_MCP_CALLS",
+              "columns": [
+                {
+                  "column": {
+                    "name": "MCPCALL_PROPOSAL_ID",
+                    "type": "BIGINT"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
     }
   ]
 }

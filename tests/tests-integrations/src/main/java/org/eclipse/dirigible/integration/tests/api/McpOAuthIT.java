@@ -95,6 +95,7 @@ class McpOAuthIT extends IntegrationTest {
     private static final String REST = "/services/java/" + SHOP + "/oauthshop/Orders";
     private static final String CONNECTIONS = "/services/security/mcp/connections";
     private static final String ADMINISTRATION = "/services/security/mcp/administration";
+    private static final String PROPOSALS = "/services/security/mcp/proposals";
     private static final String TOOLS_LIST = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}";
 
     /** The roles the hosted login of the mock identity provider signs jane in with. */
@@ -322,6 +323,10 @@ class McpOAuthIT extends IntegrationTest {
         assertThat(get(platform() + REST + "/open", identityProvider.idToken("ada", List.of(READER))).statusCode()).isEqualTo(200);
         assertThat(get(platform() + REST + "/open", assistant.accessToken).statusCode()).isEqualTo(401);
         assertThat(get(platform() + CONNECTIONS, assistant.accessToken).statusCode()).isEqualTo(401);
+        // nor what a tool proposed for its person: an assistant reads, confirms and dismisses no proposal
+        assertThat(get(platform() + PROPOSALS, assistant.accessToken).statusCode()).isEqualTo(401);
+        assertThat(post(platform() + PROPOSALS + "/1/confirm", assistant.accessToken, "").statusCode()).isEqualTo(401);
+        assertThat(post(platform() + PROPOSALS + "/1/dismiss", assistant.accessToken, "").statusCode()).isEqualTo(401);
         // and a refresh token is no access token
         assertThat(post(endpoint(SHOP), assistant.refreshToken, TOOLS_LIST).statusCode()).isEqualTo(401);
     }

@@ -2681,6 +2681,27 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 }
                 e.put("promptFields", prompted);
             }
+            List<Map<String, Object>> tools = ToolSupport.transitionTools(t.getName(), model);
+            if (!tools.isEmpty()) {
+                // The move is offered to assistants (intent `tools:` with `action:`, #9353): a call of the
+                // tool is a proposal the person confirms in the application, and only the confirmation
+                // reaches this controller. Each input the move asks for is an argument, in the JSON type
+                // its answer is posted in.
+                List<Map<String, Object>> inputs = new ArrayList<>();
+                for (org.eclipse.dirigible.components.intent.model.PromptFieldIntent p : t.getPrompt()) {
+                    FieldIntent field = p.getField() == null ? null : fieldNamed(entity, p.getField());
+                    RelationIntent relation = field == null && p.getField() != null ? toOneRelation(entity, p.getField()) : null;
+                    if (field == null && relation == null) {
+                        continue;
+                    }
+                    Map<String, Object> input = new LinkedHashMap<>();
+                    input.put("prop", IntentNaming.pascalCase(p.getField()));
+                    input.put("type", field == null ? "relation" : field.getType());
+                    inputs.add(input);
+                }
+                tools.forEach(tool -> tool.put("inputs", inputs));
+                e.put("tools", tools);
+            }
             if (t.stampsNumber()) {
                 // The move issues the document (#8493): its stampOn: issue number is drawn and written
                 // with the status, as the NumberStamp delegate draws it at a process's issue step.
