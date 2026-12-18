@@ -127,7 +127,7 @@ public class ResultSetCsvWriter extends AbstractResultSetWriter<String> {
         CSVFormat csvFormat = CSVFormat.DEFAULT.builder()
                                                .setHeader(names.toArray(String[]::new))
                                                .setQuoteMode(QuoteMode.ALL_NON_NULL)
-                                               .build();
+                                               .get();
         // not closed: closing the printer would close the caller's output
         CSVPrinter printer = new CSVPrinter(sw, csvFormat);
         int count = 0;
