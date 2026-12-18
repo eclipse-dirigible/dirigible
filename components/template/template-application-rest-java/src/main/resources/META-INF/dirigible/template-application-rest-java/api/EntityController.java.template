@@ -726,15 +726,17 @@ public class ${name}Controller {
         // The copy is read like a GET and written like a POST: both gates, create() asks the second.
         checkPermissions("read");
 #end
+        // The request's own unit, so it repeats a deadlock victim (#9521): the copy's create names the
+        // source's parents, and the copy is built from what the block reads, never from an earlier run.
 #if($hasDuplicateKeys)
         try {
-            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> duplicateLocked(id, values));
+            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> duplicateLocked(id, values));
         } catch (RuntimeException e) {
             // Outside the unit: a duplicate business key is raised by its commit.
             throw repository.duplicateKeyOr(e);
         }
 #else
-        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> duplicateLocked(id, values));
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> duplicateLocked(id, values));
 #end
     }
 
@@ -885,10 +887,12 @@ public class ${name}Controller {
         // write (Resolve moving a ticket out of IN PROCESS) was reverted by a PUT carrying back the
         // status it had read, and the ended flow left the record open with no task. Locked, the step
         // either committed before the checks read the row - and the stale status is refused as any
-        // direct edit of it is - or waits for this write and lands after it.
+        // direct edit of it is - or waits for this write and lands after it. The unit is this request's
+        // own, so it is the one that repeats a deadlock victim (#9521): the repository's retrying unit
+        // only joins it, and a joined unit never repeats.
 #if($hasDuplicateKeys)
         try {
-            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> {
+            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
                 repository.lockForUpdate(id);
                 return updateLocked(id, entity);
             });
@@ -897,7 +901,7 @@ public class ${name}Controller {
             throw repository.duplicateKeyOr(e);
         }
 #else
-        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> {
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
             repository.lockForUpdate(id);
             return updateLocked(id, entity);
         });
