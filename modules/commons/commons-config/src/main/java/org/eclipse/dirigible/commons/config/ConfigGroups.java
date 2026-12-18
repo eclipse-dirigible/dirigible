@@ -53,7 +53,7 @@ public final class ConfigGroups {
             new Rule(ConfigGroup.WEB, "CORS_", "SECURITY_CROSS", "SECURITY_FRAME", "SECURITY_HSTS", "SECURITY_REFERRER", "SECURITY_CONTENT",
                     "SECURITY_PERMISSIONS", "SESSION_COOKIE", "PRODUCTIVE_IFRAME"), //
             new Rule(ConfigGroup.AUTH, "BASIC_", "OAUTH", "KEYCLOAK_", "COGNITO_", "GITHUB_", "ANONYMOUS_", "SECURITY_LOGIN", "ACT_AS",
-                    "JWT"), //
+                    "JWT", "MCP_OAUTH"), //
             new Rule(ConfigGroup.MAIL, SUBGROUP_PROCESS, List.of("FLOWABLE_MAIL_")), //
             new Rule(ConfigGroup.MAIL, "MAIL_"), //
             new Rule(ConfigGroup.BPM, "FLOWABLE_", "BPM_"), //

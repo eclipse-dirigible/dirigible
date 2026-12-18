@@ -21,6 +21,7 @@ import java.util.stream.Stream;
 
 import org.eclipse.dirigible.commons.config.AppLanguage;
 import org.eclipse.dirigible.commons.config.ApplicationLanguages;
+import org.eclipse.dirigible.components.base.i18n.CatalogMessages;
 import org.eclipse.dirigible.components.extensions.modules.ExtensionModule;
 import org.eclipse.dirigible.components.extensions.modules.ExtensionModuleReader;
 import org.eclipse.dirigible.repository.api.ICollection;
@@ -42,9 +43,10 @@ import tools.jackson.databind.json.JsonMapper;
  * A locale carries {@code id}, {@code label}, an optional {@code order}, and an optional
  * {@code common}: the registry path of its common catalog, served under the {@code common}
  * namespace (empty when the locale declares none). Every other namespace is a top-level registry
- * folder, whose catalogs are the {@code i18n/<locale>/*.json} files in it, merged. A catalog that
- * cannot be read - missing, malformed, not a JSON object - is logged and left out, and the rest of
- * the answer stands (#9459).
+ * folder, whose catalogs are the {@code i18n/<locale>/*.json} files in it, deep-merged in the order
+ * of {@link CatalogMessages#mergeOrder} (the author's files over the generated
+ * {@code *.model.json}, #9476). A catalog that cannot be read - missing, malformed, not a JSON
+ * object - is logged and left out, and the rest of the answer stands (#9459).
  *
  * <p>
  * Beside the registered locales, every language the instance offers ({@link ApplicationLanguages})
@@ -66,11 +68,6 @@ class LocalesAggregator {
     private static final String LABEL = "label";
 
     private static final String COMMON = "common";
-
-    /**
-     * A locale folder's catalogs are its {@code *.json} files; anything else beside them is not read.
-     */
-    private static final String CATALOG_EXTENSION = ".json";
 
     private static final Logger LOGGER = LoggerFactory.getLogger(LocalesAggregator.class);
 
@@ -213,12 +210,12 @@ class LocalesAggregator {
                 continue;
             }
             ICollection catalogs = registry.getCollection(module + "/i18n/" + folder.get());
-            for (String catalog : catalogs.getResourcesNames()) {
+            for (String catalog : CatalogMessages.mergeOrder(catalogs.getResourcesNames())) {
                 String catalogPath = "/" + module + "/i18n/" + folder.get() + "/" + catalog;
-                if (catalog.endsWith(CATALOG_EXTENSION) && !catalogPath.equals(commonPath)) {
+                if (!catalogPath.equals(commonPath)) {
                     @SuppressWarnings("unchecked")
                     Map<String, Object> merged = (Map<String, Object>) translations.computeIfAbsent(module, key -> new LinkedHashMap<>());
-                    merged.putAll(readCatalog(catalogPath));
+                    CatalogMessages.deepMerge(merged, readCatalog(catalogPath));
                 }
             }
         }

@@ -19,7 +19,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>${appTitle} - Administration</title>
+    <title>${appTitle}</title>
     <link href="/webjars/codbex__harmonia/dist/harmonia.css" rel="stylesheet" />
     <style>
         html, body { height: 100%; }

@@ -51,8 +51,6 @@ class PageCatalogs {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(PageCatalogs.class);
 
-    private static final String JSON = ".json";
-
     /**
      * The catalogs of one locale of one project.
      *
@@ -97,12 +95,10 @@ class PageCatalogs {
             return Catalog.NONE;
         }
         ICollection locale = i18n.getCollection(folder);
-        List<IResource> files = locale.getResourcesNames()
-                                      .stream()
-                                      .filter(name -> name.endsWith(JSON))
-                                      .sorted()
-                                      .map(locale::getResource)
-                                      .toList();
+        List<IResource> files = CatalogMessages.mergeOrder(locale.getResourcesNames())
+                                               .stream()
+                                               .map(locale::getResource)
+                                               .toList();
         String stamp = stampOf(files);
         String key = project + "/" + folder;
         Catalog known = catalogs.get(key);

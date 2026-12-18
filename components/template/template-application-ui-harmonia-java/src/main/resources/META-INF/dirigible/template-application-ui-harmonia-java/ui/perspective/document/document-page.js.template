@@ -921,6 +921,10 @@ document.addEventListener('alpine:init', () => {
         { conditions: [{ propertyName: '${property.followsTargetProperty}', operator: 'IN', value: prefixes }] }, { baseUrl: '' });
       let found = null;
       for (const row of rows || []) {
+#if($property.relationshipEntityName == $name)
+        // The record being edited is never its own match: its stored text may be a prefix of the new one (#9481).
+        if (this.form.${primaryKeysString} != null && row.${property.widgetDropDownKey} === this.form.${primaryKeysString}) continue;
+#end
         const candidate = row.${property.followsTargetProperty};
         if (candidate != null && (found == null || String(candidate).length > String(found.${property.followsTargetProperty}).length)) found = row;
       }
@@ -940,7 +944,12 @@ document.addEventListener('alpine:init', () => {
 #end
       const rows = await App.services.api.post('${property.widgetDropdownControllerUrl}/search',
         { equals: { ${property.followsTargetProperty}: value } }, { baseUrl: '' });
+#if($property.relationshipEntityName == $name)
+      const others = (rows || []).filter((row) => this.form.${primaryKeysString} == null || row.${property.widgetDropDownKey} !== this.form.${primaryKeysString});
+      return others.length === 1 ? others[0].${property.widgetDropDownKey} : null;
+#else
       return rows && rows.length === 1 ? rows[0].${property.widgetDropDownKey} : null;
+#end
 #end
 #end
     },

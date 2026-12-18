@@ -122,6 +122,8 @@ class PseudoLocaleHarmoniaIT extends UserInterfaceIntegrationTest {
      */
     private static final Map<Pattern, String> PLACES = Map.ofEntries( //
             entry(Pattern.compile("#monitoring-build>span\\{\\$store\\.version\\.summary}"), "the build the server reports"), //
+            entry(Pattern.compile("database/index\\.html#/explorer\\s.*\\{schema\\.name}$"),
+                    "the database's schemas, whatever the database names them (PostgreSQL: information_schema, pg_catalog, public)"), //
             entry(Pattern.compile("#/settings/tenant-configuration\\s.*input @placeholder$"),
                     "a key's platform value, or the key's name when it has none"), //
             entry(Pattern.compile("#/settings/region-language\\s.*input @placeholder$"), "a date or time format pattern"), //

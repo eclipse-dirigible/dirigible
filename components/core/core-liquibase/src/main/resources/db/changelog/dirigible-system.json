@@ -13984,6 +13984,433 @@
     },
     {
       "changeSet": {
+        "id": "create-DIRIGIBLE_MCP_CONNECTIONS",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "tableExists": {
+                  "tableName": "DIRIGIBLE_MCP_CONNECTIONS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "createTable": {
+              "columns": [
+                {
+                  "column": {
+                    "autoIncrement": true,
+                    "name": "MCPCONN_ID",
+                    "type": "BIGINT",
+                    "constraints": {
+                      "nullable": false,
+                      "primaryKey": true,
+                      "primaryKeyName": "PK_DIRIGIBLE_MCP_CONNECTIONS"
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_TENANT_ID",
+                    "type": "VARCHAR(255)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_USERNAME",
+                    "type": "VARCHAR(320)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_CLIENT_ID",
+                    "type": "VARCHAR(2000)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_CLIENT_NAME",
+                    "type": "VARCHAR(255)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_RESOURCE",
+                    "type": "VARCHAR(2000)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_REDIRECT_URI",
+                    "type": "VARCHAR(2000)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_CODE_HASH",
+                    "type": "VARCHAR(64)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_CODE_CHALLENGE",
+                    "type": "VARCHAR(128)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_CODE_EXPIRES_AT",
+                    "type": "TIMESTAMP",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_CODE_USED_AT",
+                    "type": "TIMESTAMP"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_ROLES",
+                    "type": "VARCHAR(4000)"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_ROLES_OBSERVED_AT",
+                    "type": "TIMESTAMP",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_CREATED_AT",
+                    "type": "TIMESTAMP",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_LAST_USED_AT",
+                    "type": "TIMESTAMP"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_ENDED_AT",
+                    "type": "TIMESTAMP"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_ENDED_BY",
+                    "type": "VARCHAR(320)"
+                  }
+                }
+              ],
+              "tableName": "DIRIGIBLE_MCP_CONNECTIONS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "create-DIRIGIBLE_MCP_TOKENS",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "tableExists": {
+                  "tableName": "DIRIGIBLE_MCP_TOKENS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "createTable": {
+              "columns": [
+                {
+                  "column": {
+                    "autoIncrement": true,
+                    "name": "MCPTOK_ID",
+                    "type": "BIGINT",
+                    "constraints": {
+                      "nullable": false,
+                      "primaryKey": true,
+                      "primaryKeyName": "PK_DIRIGIBLE_MCP_TOKENS"
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPTOK_CONNECTION",
+                    "type": "BIGINT",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPTOK_HASH",
+                    "type": "VARCHAR(64)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPTOK_KIND",
+                    "type": "VARCHAR(16)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPTOK_EXPIRES_AT",
+                    "type": "TIMESTAMP",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPTOK_USED_AT",
+                    "type": "TIMESTAMP"
+                  }
+                }
+              ],
+              "tableName": "DIRIGIBLE_MCP_TOKENS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "UK_DIRIGIBLE_MCP_CONNECTIONS_CODE_HASH",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "uniqueConstraintExists": {
+                  "constraintName": "UK_DIRIGIBLE_MCP_CONNECTIONS_CODE_HASH",
+                  "tableName": "DIRIGIBLE_MCP_CONNECTIONS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "addUniqueConstraint": {
+              "columnNames": "MCPCONN_CODE_HASH",
+              "constraintName": "UK_DIRIGIBLE_MCP_CONNECTIONS_CODE_HASH",
+              "tableName": "DIRIGIBLE_MCP_CONNECTIONS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "UK_DIRIGIBLE_MCP_TOKENS_HASH",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "uniqueConstraintExists": {
+                  "constraintName": "UK_DIRIGIBLE_MCP_TOKENS_HASH",
+                  "tableName": "DIRIGIBLE_MCP_TOKENS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "addUniqueConstraint": {
+              "columnNames": "MCPTOK_HASH",
+              "constraintName": "UK_DIRIGIBLE_MCP_TOKENS_HASH",
+              "tableName": "DIRIGIBLE_MCP_TOKENS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "FK_DIRIGIBLE_MCP_TOKENS__MCPTOK_CONNECTION",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "foreignKeyConstraintExists": {
+                  "foreignKeyName": "FK_DIRIGIBLE_MCP_TOKENS__MCPTOK_CONNECTION",
+                  "foreignKeyTableName": "DIRIGIBLE_MCP_TOKENS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "addForeignKeyConstraint": {
+              "baseColumnNames": "MCPTOK_CONNECTION",
+              "baseTableName": "DIRIGIBLE_MCP_TOKENS",
+              "constraintName": "FK_DIRIGIBLE_MCP_TOKENS__MCPTOK_CONNECTION",
+              "deferrable": false,
+              "initiallyDeferred": false,
+              "onDelete": "CASCADE",
+              "onUpdate": "RESTRICT",
+              "referencedColumnNames": "MCPCONN_ID",
+              "referencedTableName": "DIRIGIBLE_MCP_CONNECTIONS",
+              "validate": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "IX_DIRIGIBLE_MCP_CONNECTIONS_TENANT_USERNAME",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "indexExists": {
+                  "indexName": "IX_DIRIGIBLE_MCP_CONNECTIONS_TENANT_USERNAME",
+                  "tableName": "DIRIGIBLE_MCP_CONNECTIONS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "createIndex": {
+              "columns": [
+                {
+                  "column": {
+                    "name": "MCPCONN_TENANT_ID"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_USERNAME"
+                  }
+                }
+              ],
+              "indexName": "IX_DIRIGIBLE_MCP_CONNECTIONS_TENANT_USERNAME",
+              "tableName": "DIRIGIBLE_MCP_CONNECTIONS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "IX_DIRIGIBLE_MCP_TOKENS_MCPTOK_CONNECTION",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "indexExists": {
+                  "indexName": "IX_DIRIGIBLE_MCP_TOKENS_MCPTOK_CONNECTION",
+                  "tableName": "DIRIGIBLE_MCP_TOKENS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "createIndex": {
+              "columns": [
+                {
+                  "column": {
+                    "name": "MCPTOK_CONNECTION"
+                  }
+                }
+              ],
+              "indexName": "IX_DIRIGIBLE_MCP_TOKENS_MCPTOK_CONNECTION",
+              "tableName": "DIRIGIBLE_MCP_TOKENS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
         "id": "add-DIRIGIBLE_CSVIM_CSVIM_ALSO_EMPTY",
         "author": "dirigible",
         "comment": "Further tables that must be empty for a csvim limited to emptyTables to be imported (#9480).",

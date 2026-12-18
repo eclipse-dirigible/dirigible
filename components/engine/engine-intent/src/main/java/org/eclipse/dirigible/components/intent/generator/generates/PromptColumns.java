@@ -304,7 +304,14 @@ public final class PromptColumns {
                 + IntentNaming.upperSnake(property);
     }
 
-    private static String caption(String label, String field) {
+    /**
+     * What a prompt input is captioned by: its authored label, else its humanized name.
+     *
+     * @param label the authored label, may be blank
+     * @param field the input's or field's name
+     * @return the caption
+     */
+    public static String caption(String label, String field) {
         return label != null && !label.isBlank() ? label : IntentNaming.humanize(field);
     }
 

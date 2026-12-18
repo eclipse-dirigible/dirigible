@@ -64,9 +64,13 @@
               <svg role="presentation" x-h-lucide data-lucide="${appIcon}" class="size-8 text-primary"></svg>
 #end
               <div class="vbox min-w-0">
+#if($appTitleJs)
+                <span class="truncate" x-text="T('$projectName:${tprefix}.t.appTitle', '${appTitleJs}')">${appTitle}</span>
+#else
                 <span class="truncate">${appTitle}</span>
-#if($appDescription && $appDescription != '')
-                <span class="truncate text-sm font-normal text-muted-foreground">${appDescription}</span>
+#end
+#if($appDescriptionJs)
+                <span class="truncate text-sm font-normal text-muted-foreground" x-text="T('$projectName:${tprefix}.t.appDescription', '${appDescriptionJs}')"></span>
 #end
               </div>
             </div>

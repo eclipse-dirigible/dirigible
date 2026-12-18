@@ -104,9 +104,12 @@ class I18nKeyCoverageIT {
      */
     private static final String TENANT_PICKER = "classpath*:static/tenant-selection.html";
 
+    /** The consent page of an assistant's connection, a classpath static page of engine-mcp. */
+    private static final String ASSISTANT_CONSENT = "classpath*:static/mcp-consent.html";
+
     /**
-     * Where the keys are asked for: the generated-application templates, the shells, Home and the
-     * tenant picker.
+     * Where the keys are asked for: the generated-application templates, the shells, Home, the tenant
+     * picker and the consent page of an assistant's connection.
      */
     private static final List<String> SOURCES = List.of("classpath*:" + DIRIGIBLE + "template-application-ui-harmonia-java/**/*.template",
             "classpath*:" + DIRIGIBLE + "template-application-ui-harmonia-java/**/*.js", FORM_TEMPLATES,
@@ -118,7 +121,7 @@ class I18nKeyCoverageIT {
             "classpath*:" + DIRIGIBLE + "builder/**/*.js", "classpath*:" + DIRIGIBLE + "builder/**/*.html",
             "classpath*:" + DIRIGIBLE + "database/**/*.js", "classpath*:" + DIRIGIBLE + "database/**/*.html",
             "classpath*:" + DIRIGIBLE + "monitoring/**/*.js", "classpath*:" + DIRIGIBLE + "monitoring/**/*.html",
-            "classpath*:" + DIRIGIBLE + "home/**/*.js", "classpath*:" + DIRIGIBLE + "home/**/*.html", TENANT_PICKER);
+            "classpath*:" + DIRIGIBLE + "home/**/*.js", "classpath*:" + DIRIGIBLE + "home/**/*.html", TENANT_PICKER, ASSISTANT_CONSENT);
 
     /**
      * A generated page's own key: {@code T('$projectName:${tprefix}.<path>', ...)} with a literal path.
@@ -246,9 +249,10 @@ class I18nKeyCoverageIT {
     void everyGeneratedPageKeyIsInTheSharedChrome() {
         Map<String, String> catalog = generatedChrome("en-US");
         Map<String, Set<String>> used = usedKeys(GENERATED_KEY);
-        // A key built at run time ('...t.' + entity - the app's own entity names) is not a key.
+        // A key built at run time ('...t.' + entity - the app's own entity names) is not a key, and one
+        // of the `t` section (`t.appTitle`, #9495) is the model's own catalog that Generate writes.
         used.keySet()
-            .removeIf(key -> key.isEmpty() || key.endsWith("."));
+            .removeIf(key -> key.isEmpty() || key.endsWith(".") || key.startsWith("t."));
         assertTrue(used.size() > 50, "only " + used.size() + " generated-page keys found - a source pattern stopped matching");
         List<String> missing = new ArrayList<>();
         used.forEach((key, files) -> {

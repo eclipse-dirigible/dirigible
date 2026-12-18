@@ -25,6 +25,7 @@ import org.eclipse.dirigible.components.intent.generator.generates.PromptColumns
 import org.eclipse.dirigible.components.intent.model.ActionCallIntent;
 import org.eclipse.dirigible.components.intent.model.ActionIntent;
 import org.eclipse.dirigible.components.intent.model.ActionPromptIntent;
+import org.eclipse.dirigible.components.intent.model.ActionPromptOptionIntent;
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
 import org.eclipse.dirigible.components.intent.model.LifecycleStages;
@@ -135,6 +136,62 @@ public class ActionIntentGenerator implements IntentTargetGenerator {
         return JsonHelper.toJson(view);
     }
 
+    /**
+     * A {@code call:} action's dialog texts (#9495), in the shape the model catalog carries them under
+     * {@code actionTexts.<name>} - the shape a create-from's take (#9197), so the shell translates both
+     * the same way: {@code confirm}, {@code description}, {@code submit}, {@code success}, and per
+     * prompt input its caption ({@code label.<input>}), its help ({@code help.<input>}) and its
+     * options' captions and help lines ({@code options.<input>.<value>},
+     * {@code optionHelp.<input>.<value>}). The {@code {property}} placeholders stay as authored.
+     *
+     * @param action the action
+     * @return the texts, empty when the action is no {@code call:} or declares none
+     */
+    public static Map<String, Object> dialogTexts(ActionIntent action) {
+        Map<String, Object> texts = new LinkedHashMap<>();
+        if (action.getCall() == null) {
+            return texts;
+        }
+        putText(texts, "confirm", action.getConfirm());
+        putText(texts, "description", action.getDescription());
+        putText(texts, "submit", action.getSubmit());
+        putText(texts, "success", action.getSuccess());
+        Map<String, Object> labels = new LinkedHashMap<>();
+        Map<String, Object> help = new LinkedHashMap<>();
+        Map<String, Object> options = new LinkedHashMap<>();
+        Map<String, Object> optionHelp = new LinkedHashMap<>();
+        for (ActionPromptIntent input : action.getPrompt()) {
+            labels.put(input.getName(), PromptColumns.caption(input.getLabel(), input.getName()));
+            putText(help, input.getName(), input.getHelp());
+            if (input.choosesFromOptions()) {
+                Map<String, Object> captions = new LinkedHashMap<>();
+                Map<String, Object> lines = new LinkedHashMap<>();
+                for (ActionPromptOptionIntent option : input.getOptions()) {
+                    captions.put(option.getValue(), option.caption());
+                    putText(lines, option.getValue(), option.getHelp());
+                }
+                options.put(input.getName(), captions);
+                if (!lines.isEmpty()) {
+                    optionHelp.put(input.getName(), lines);
+                }
+            }
+        }
+        for (Map.Entry<String, Map<String, Object>> section : List.of(Map.entry("label", labels), Map.entry("help", help),
+                Map.entry("options", options), Map.entry("optionHelp", optionHelp))) {
+            if (!section.getValue()
+                        .isEmpty()) {
+                texts.put(section.getKey(), section.getValue());
+            }
+        }
+        return texts;
+    }
+
+    private static void putText(Map<String, Object> texts, String key, String text) {
+        if (text != null && !text.isBlank()) {
+            texts.put(key, text);
+        }
+    }
+
     private static void putCall(Map<String, Object> view, ActionIntent action, IntentGenerationContext context) {
         IntentModel model = context.getModel();
         ActionCallIntent call = action.getCall();
@@ -190,6 +247,11 @@ public class ActionIntentGenerator implements IntentTargetGenerator {
         if (action.getSuccess() != null && !action.getSuccess()
                                                   .isBlank()) {
             view.put("success", action.getSuccess());
+        }
+        if (!dialogTexts(action).isEmpty()) {
+            // Where the model catalog carries the dialog's texts (#9495): the shell reads them in the
+            // user's language before the dialog opens, as for a create-from (#9197).
+            view.put("texts", Map.of("key", IntentNaming.customActionTextsKey(context.getProjectName(), context, action.getName())));
         }
     }
 
