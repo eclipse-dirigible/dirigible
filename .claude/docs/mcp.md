@@ -121,6 +121,12 @@ operations; nothing is generated and there is no per-application integration cod
   validated, the same schemas and structured answer at the group's endpoint, the Problems entry), and `McpEndpointIT` / `McpGroupEndpointIT` (the MCP Java SDK's client of both eras
   with bearer tokens of the mock identity provider, each call compared with the REST call of the same
   user; the group's also removes and republishes an application under one open connection).
+- **The sample of the help pages is `sample-intent-assistant`** (`tests-integrations` resources, #9355):
+  an intent help desk with the four generated tool kinds, a hand-written `@Tool` class under `custom/`,
+  seeds and `tools: false` fields. `IntentAssistantSampleIT` generates and publishes it, turns access on
+  through `PUT /services/security/mcp/access` and calls every tool at both addresses. The dirigible.io
+  pages `/help/develop/assistant-tools` and `/help/operate/assistants` quote it: a change to the sample's
+  tools, role or answers updates them too.
 
 ### OAuth sign-in for assistants (`authorization` package, #9350)
 
