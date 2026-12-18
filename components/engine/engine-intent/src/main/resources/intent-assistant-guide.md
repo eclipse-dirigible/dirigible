@@ -4635,7 +4635,9 @@ tools:
     narrow by; without it the tool has no window.
   - **A group of fewer records than the minimum is not answered**, so a number cannot be read as one
     person's value: 5 by default, `minGroup: <n>` to set it for one tool (1 answers every group - only
-    for data that is about nobody). Do not lower it to make a small demo look fuller.
+    for data that is about nobody). Do not lower it to make a small demo look fuller. The minimum
+    bounds one answer, not what two answers compared give away, so over data about people declare
+    few dimensions and no finer one than the question needs.
   - On an entity with a lifecycle status only the live records are counted (not drafts, not cancelled
     ones); `scope: draft | live | cancelled | void | all` changes that, as on a report. A call that
     groups by the status itself counts every status.
