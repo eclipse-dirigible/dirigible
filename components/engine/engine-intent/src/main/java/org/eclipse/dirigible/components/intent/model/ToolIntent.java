@@ -27,13 +27,21 @@ import java.util.List;
  *   - { name: customer, description: Reads one customer by its id., read: Customer }
  *   - { name: revenue_by_month, description: The revenue of each month., report: RevenueByMonth }
  *   - { name: open_tickets, description: The tickets still open., endpoint: custom.tools.OpenTickets }
+ *   - name: sales_analysis
+ *     description: Counts invoices and sums their totals by month, customer or city.
+ *     aggregate: Invoice
+ *     dimensions: [issuedOn, customer, city]
+ *     measures: ["sum(total)", "avg(total)"]
+ *     date: issuedOn
  * }</pre>
  *
  * <p>
  * {@code read} answers one record of an entity by its key and {@code search} a page of them;
- * {@code report} answers the rows of a report; {@code endpoint} names a hand-written controller
- * class under {@code custom.}. {@code action} is known to the parser and refused: every action
- * changes data, and a tool that does is not generated.
+ * {@code aggregate} answers the entity's records counted, summed and averaged by the dimensions the
+ * call chooses among the declared ones (dirigible #9352), never a record; {@code report} answers
+ * the rows of a report; {@code endpoint} names a hand-written controller class under
+ * {@code custom.}. {@code action} is known to the parser and refused: every action changes data,
+ * and a tool that does is not generated.
  */
 public class ToolIntent {
 
@@ -41,6 +49,8 @@ public class ToolIntent {
     private String description;
     private String read;
     private String search;
+    /** The entity whose records an aggregate counts, sums and averages by group. */
+    private String aggregate;
     private String report;
     private String endpoint;
     /** The entity a record of which the tool proposes to create. */
@@ -60,6 +70,22 @@ public class ToolIntent {
      * members a create or an update may write, which are always named.
      */
     private List<String> fields = new ArrayList<>();
+    /**
+     * What an aggregate may group by: a date or timestamp field (by its period), a to-one relation (by
+     * its target), or a field whose values name a kind of record (a city, a type, a flag).
+     */
+    private List<String> dimensions = new ArrayList<>();
+    /** What an aggregate computes besides the count: {@code sum(field)} or {@code avg(field)}. */
+    private List<String> measures = new ArrayList<>();
+    /** The date or timestamp field an aggregate's {@code from} / {@code to} window is over. */
+    private String date;
+    /** The fewest records a group of an aggregate has to be answered; the deployment's when absent. */
+    private Integer minGroup;
+    /**
+     * The lifecycle stage of the records an aggregate counts ({@code live} when absent), or
+     * {@code all}.
+     */
+    private String scope;
 
     public String getName() {
         return name;
@@ -155,5 +181,53 @@ public class ToolIntent {
 
     public void setFields(List<String> fields) {
         this.fields = fields == null ? new ArrayList<>() : fields;
+    }
+
+    public String getAggregate() {
+        return aggregate;
+    }
+
+    public void setAggregate(String aggregate) {
+        this.aggregate = aggregate;
+    }
+
+    public List<String> getDimensions() {
+        return dimensions == null ? List.of() : dimensions;
+    }
+
+    public void setDimensions(List<String> dimensions) {
+        this.dimensions = dimensions == null ? new ArrayList<>() : dimensions;
+    }
+
+    public List<String> getMeasures() {
+        return measures == null ? List.of() : measures;
+    }
+
+    public void setMeasures(List<String> measures) {
+        this.measures = measures == null ? new ArrayList<>() : measures;
+    }
+
+    public String getDate() {
+        return date;
+    }
+
+    public void setDate(String date) {
+        this.date = date;
+    }
+
+    public Integer getMinGroup() {
+        return minGroup;
+    }
+
+    public void setMinGroup(Integer minGroup) {
+        this.minGroup = minGroup;
+    }
+
+    public String getScope() {
+        return scope;
+    }
+
+    public void setScope(String scope) {
+        this.scope = scope;
     }
 }

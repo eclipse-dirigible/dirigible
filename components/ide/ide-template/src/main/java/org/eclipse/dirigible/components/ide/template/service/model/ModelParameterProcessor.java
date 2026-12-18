@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.eclipse.dirigible.components.ide.template.service.model.ModelValues.asMap;
 import static org.eclipse.dirigible.components.ide.template.service.model.ModelValues.asMaps;
@@ -2647,7 +2648,9 @@ final class ModelParameterProcessor {
      * Prepares the tools an entity offers to assistants (the intent's {@code tools:}, #9351) for the
      * generated controller: each tool's Java names, its description as a string literal, the roles that
      * may see it, and the properties it answers, is narrowed by and looks for text in - each with the
-     * Java type the entity declares for it.
+     * Java type the entity declares for it. An aggregate (#9352) gets what {@link #resolveAggregate}
+     * adds instead, and the repositories it names its relation groups through are collected on the
+     * entity as {@code collectionRepositories}, which the controller injects.
      *
      * @param entities every entity in the model
      */
@@ -2662,6 +2665,7 @@ final class ModelParameterProcessor {
             // A tool that proposes a write is shown to, and stored for, a caller who may make that write.
             String writeRoles = str(entity, "roleRead") == null || str(entity, "roleRead").isBlank() ? null
                     : ToolLiterals.roles(strOr(entity, "roleWrite", ""), null);
+            Map<String, Map<String, Object>> repositories = new LinkedHashMap<>();
             for (Map<String, Object> tool : tools) {
                 ToolLiterals.name(tool);
                 boolean proposes = "create".equals(str(tool, "kind")) || "update".equals(str(tool, "kind"));
@@ -2669,11 +2673,115 @@ final class ModelParameterProcessor {
                 if (gate != null) {
                     tool.put("rolesJava", gate);
                 }
+                if ("aggregate".equals(str(tool, "kind"))) {
+                    resolveAggregate(entity, tool, entities, repositories);
+                    continue;
+                }
                 tool.put("fieldProperties", toolProperties(entity, tool.get("fields"), catalog));
                 tool.put("byProperties", toolProperties(entity, tool.get("by"), catalog));
                 tool.put("textProperties", toolProperties(entity, tool.get("text"), catalog));
             }
+            if (!repositories.isEmpty()) {
+                entity.put("collectionRepositories", new ArrayList<>(repositories.values()));
+            }
         }
+    }
+
+    /**
+     * Prepares an aggregate an entity offers to assistants (the intent's {@code aggregate:}, #9352) for
+     * the generated controller. Each dimension gets its description and, grouped by a to-one relation,
+     * the target's entity, repository, key and display property - the ones that relation's dropdown
+     * reads - and whether the display property is withheld from some callers; each measure a name of
+     * its own among the result's properties; the window whether its date carries a time of day; the
+     * lifecycle scope its status ids as literals of the status property's type.
+     *
+     * @param entity the entity the aggregate is over
+     * @param tool the tool entry
+     * @param entities every entity in the model
+     * @param repositories the repositories the entity's controller injects so far, by class
+     */
+    private static void resolveAggregate(Map<String, Object> entity, Map<String, Object> tool, List<Map<String, Object>> entities,
+            Map<String, Map<String, Object>> repositories) {
+        String owner = "The aggregate [" + str(tool, "name") + "] of entity [" + str(entity, "name") + "]";
+        Set<String> taken = new HashSet<>();
+        boolean periods = false;
+        boolean relations = false;
+        for (Map<String, Object> dimension : asMaps(tool.get("dimensions"))) {
+            Map<String, Object> property = aggregateProperty(entity, str(dimension, "name"), owner);
+            taken.add(str(dimension, "name"));
+            dimension.put("documentationJava", toolDocumentation(property));
+            String grouping = str(dimension, "grouping");
+            if ("period".equals(grouping)) {
+                periods = true;
+                ToolLiterals.isTimestamp(str(property, "dataTypeJavaClass"), owner + " groups by [" + dimension.get("name") + "]");
+            } else if ("relation".equals(grouping)) {
+                relations = true;
+                String targetRepositoryClass = str(property, "targetRepositoryClass");
+                if (targetRepositoryClass == null || !targetRepositoryClass.endsWith("Repository")) {
+                    throw new IllegalStateException(owner + " groups by the to-one [" + dimension.get("name")
+                            + "], whose target repository this model cannot resolve - regenerate the model");
+                }
+                String name = str(dimension, "name");
+                String targetText = strOr(property, "widgetDropDownValue", "Name");
+                Map<String, Object> target = findEntity(entities, str(property, "relationshipEntityName"));
+                Map<String, Object> shown = target == null ? null : findProperty(target, targetText);
+                dimension.put("variable", Character.toLowerCase(name.charAt(0)) + name.substring(1));
+                dimension.put("targetEntityClass",
+                        targetRepositoryClass.substring(0, targetRepositoryClass.length() - "Repository".length()) + "Entity");
+                dimension.put("targetRepository", repositoryField(repositories, targetRepositoryClass));
+                dimension.put("targetKey", strOr(property, "widgetDropDownKey", "Id"));
+                dimension.put("targetText", targetText);
+                dimension.put("targetTextWithheld", shown != null && str(shown, "roleRead") != null);
+            }
+        }
+        tool.put("hasPeriods", periods);
+        tool.put("hasRelations", relations);
+        tool.put("countName", ToolLiterals.property("Count", taken));
+        for (Map<String, Object> measure : asMaps(tool.get("measures"))) {
+            Map<String, Object> property = aggregateProperty(entity, str(measure, "property"), owner);
+            if (!ToolLiterals.isSummed(str(property, "dataTypeJavaClass"))) {
+                throw new IllegalStateException(
+                        owner + " computes over [" + measure.get("property") + "], which is not a number - regenerate the model");
+            }
+            measure.put("name", ToolLiterals.property(str(measure, "name"), taken));
+            measure.put("average", "avg".equals(str(measure, "function")));
+            measure.put("documentationJava", toolDocumentation(property));
+        }
+        String date = str(tool, "date");
+        if (date != null) {
+            Map<String, Object> property = aggregateProperty(entity, date, owner);
+            String javaClass = str(property, "dataTypeJavaClass");
+            tool.put("dateDocumentationJava", toolDocumentation(property));
+            tool.put("dateTimestamp", ToolLiterals.isTimestamp(javaClass, owner + " has its window over [" + date + "]"));
+        }
+        tool.put("minGroupJava", tool.get("minGroup") instanceof Number size ? "Integer.valueOf(" + size.intValue() + ")" : "null");
+        String scopeProperty = str(tool, "scopeProperty");
+        if (scopeProperty != null && tool.get("scopeValues") instanceof List<?> values && !values.isEmpty()) {
+            Map<String, Object> property = aggregateProperty(entity, scopeProperty, owner);
+            String suffix = "Long".equals(str(property, "dataTypeJavaClass")) ? "L" : "";
+            tool.put("scopeValuesJava", values.stream()
+                                              .map(value -> ((Number) value).longValue() + suffix)
+                                              .collect(Collectors.joining(", ")));
+            tool.put("scopeIsDimension", taken.contains(scopeProperty));
+        } else {
+            tool.remove("scopeProperty");
+        }
+    }
+
+    /** The property an aggregate names, or the failure that tells the model is not this pipeline's. */
+    private static Map<String, Object> aggregateProperty(Map<String, Object> entity, String name, String owner) {
+        Map<String, Object> property = findProperty(entity, name);
+        if (property == null) {
+            throw new IllegalStateException(
+                    owner + " names the property [" + name + "], which the entity does not have - regenerate the model");
+        }
+        return property;
+    }
+
+    /** What a tool tells an assistant a property is: its description, else its label, else its name. */
+    private static String toolDocumentation(Map<String, Object> property) {
+        return strOr(property, "descriptionJavaLiteral",
+                strOr(property, "widgetLabelJavaLiteral", JavaLiterals.escape(String.valueOf(property.get("name")))));
     }
 
     /** The named properties of an entity as a tool reads them, in the order named. */
@@ -2693,8 +2801,7 @@ final class ModelParameterProcessor {
             entry.put("name", property.get("name"));
             entry.put("javaClass", javaClass);
             entry.put("argumentJavaClass", ToolLiterals.argumentClass(javaClass));
-            entry.put("documentationJava", strOr(property, "descriptionJavaLiteral",
-                    strOr(property, "widgetLabelJavaLiteral", JavaLiterals.escape(String.valueOf(property.get("name"))))));
+            entry.put("documentationJava", toolDocumentation(property));
             // The label a person reads the property by, and its catalog key: what a proposal's review names it
             // by.
             Object label = ModelTranslations.propertyLabel(property);
@@ -2769,6 +2876,10 @@ final class ModelParameterProcessor {
                 continue;
             }
             Map<String, Map<String, Object>> repositories = new LinkedHashMap<>();
+            // the ones an aggregate of the entity already reads its relation groups through (#9352)
+            for (Map<String, Object> injected : asMaps(entity.get("collectionRepositories"))) {
+                repositories.put(str(injected, "className"), injected);
+            }
             for (Map<String, Object> column : columns) {
                 String owner = str(entity, "name") + "." + str(column, "name");
                 Map<String, Object> child = findEntity(entities, str(column, "collectionEntity"));

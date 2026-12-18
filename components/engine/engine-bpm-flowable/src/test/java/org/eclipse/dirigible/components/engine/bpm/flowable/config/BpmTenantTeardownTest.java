@@ -88,7 +88,7 @@ class BpmTenantTeardownTest {
             ProcessInstance instance = engine.getRuntimeService()
                                              .startProcessInstanceByKeyAndTenantId(BpmTenantSuspensionTest.PROCESS_KEY, null, Map.of(),
                                                      "acme");
-            new BpmTenantSuspension(engine).suspend("acme");
+            new BpmTenantSuspension(engine, List.of()).suspend("acme");
 
             new BpmTenantTeardown(engine).teardown("acme");
 

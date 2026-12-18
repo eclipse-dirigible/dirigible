@@ -390,6 +390,237 @@ public class ${name}Controller {
         ;
     }
 #end
+#elseif($tool.kind == "aggregate")
+## An aggregate (intent `aggregate:`, #9352) answers no record: the ${name} counted, summed and averaged
+## by the dimensions the call chooses among the declared ones, computed in the database. A group of
+## fewer records than the minimum is left out, so a number cannot be read as one record's value; a
+## dimension, a measure or a window over a property withheld from the caller is refused.
+
+    /** What the tool {@code ${tool.name}} may group ${name} by. */
+    public enum ${tool.javaName}Dimension {
+        #foreach($dimension in $tool.dimensions)${dimension.name}#if($foreach.hasNext), #end#end
+
+    }
+#if($tool.measures.size() > 0)
+
+    /** What the tool {@code ${tool.name}} computes over a group of ${name}. */
+    public enum ${tool.javaName}Measure {
+        #foreach($measure in $tool.measures)${measure.name}("${measure.property}")#if($foreach.hasNext), #end#end;
+
+        private final String property;
+
+        ${tool.javaName}Measure(String property) {
+            this.property = property;
+        }
+    }
+#end
+
+    /** One group of ${name} the tool {@code ${tool.name}} answers. */
+    public record ${tool.javaName}Group(
+#foreach($dimension in $tool.dimensions)
+            @Documentation("#if($dimension.grouping == "period")The period of#{else}The value of#end: ${dimension.documentationJava} - absent unless the groups are by it") String ${dimension.name},
+#end
+            @Documentation("The number of records in the group") long ${tool.countName}#foreach($measure in $tool.measures),
+            @Documentation("#if($measure.average)The average of#{else}The sum of#end: ${measure.documentationJava}") java.math.BigDecimal ${measure.name}#end) {
+    }
+
+    /** What the tool {@code ${tool.name}} answers: the groups of ${name}. */
+    public record ${tool.javaName}Result(@Documentation("The groups: in the order of time when grouped by a period, the largest first otherwise") List<${tool.javaName}Group> groups,
+            @Documentation("Whether groups of too few records to be answered were left out - the numbers answered do not add up to a total") boolean smallGroupsLeftOut,
+            @Documentation("Whether there are more groups than were answered") boolean moreGroups) {
+    }
+
+    @Get("/tools/${tool.name}")
+    @Tool(name = "${tool.nameJava}", value = "${tool.descriptionJava}")
+#if($tool.rolesJava)
+    @Roles({${tool.rolesJava}})
+#end
+    @Documentation("${tool.descriptionJava}")
+    public ${tool.javaName}Result tool${tool.javaName}(
+            @QueryParam("groupBy") @Documentation("What to group by; one group of every record when absent") ${tool.javaName}Dimension groupBy,
+            @QueryParam("thenBy") @Documentation("What to group by within each group of groupBy") ${tool.javaName}Dimension thenBy,
+#if($tool.hasPeriods)
+            @QueryParam("period") @Documentation("The period a date is grouped by: MONTH when absent; a WEEK is the ISO week, from Monday") org.eclipse.dirigible.components.data.store.java.repository.GroupedQuery.Period period,
+#end
+#if($tool.date)
+            @QueryParam("from") @Documentation("Only the records from this day on (YYYY-MM-DD), by: ${tool.dateDocumentationJava}") java.time.LocalDate from,
+            @QueryParam("to") @Documentation("Only the records up to and including this day (YYYY-MM-DD), by: ${tool.dateDocumentationJava}") java.time.LocalDate to,
+#end
+#if($tool.measures.size() > 0)
+            @QueryParam("measure") @Documentation("Only this measure, the groups ordered by it, largest first; every measure when absent") ${tool.javaName}Measure measure,
+#end
+            @QueryParam("limit") @Documentation("The most groups to answer: 100 when absent") Integer limit) {
+#if($needsRoles)
+        checkPermissions("read");
+#end
+        List<${tool.javaName}Dimension> by = new java.util.ArrayList<>();
+        if (groupBy != null) {
+            by.add(groupBy);
+        }
+        if (thenBy != null && thenBy != groupBy) {
+            by.add(thenBy);
+        }
+        org.eclipse.dirigible.components.data.store.java.repository.GroupedQuery query =
+                org.eclipse.dirigible.components.data.store.java.repository.GroupedQuery.create();
+        for (${tool.javaName}Dimension dimension : by) {
+#if($hasWithheldReads)
+            if (${name}Entity.isWithheldFromCaller(dimension.name())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not allowed to group by: " + dimension);
+            }
+#end
+            switch (dimension) {
+#foreach($dimension in $tool.dimensions)
+#if($dimension.grouping == "period")
+                case ${dimension.name} -> query.byPeriod("${dimension.name}", period == null
+                        ? org.eclipse.dirigible.components.data.store.java.repository.GroupedQuery.Period.MONTH
+                        : period);
+#elseif($dimension.targetTextWithheld)
+                case ${dimension.name} -> {
+                    // the group is named by a property of ${dimension.name} the caller may not read
+                    if (${dimension.targetEntityClass}.isWithheldFromCaller("${dimension.targetText}")) {
+                        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not allowed to group by: " + dimension);
+                    }
+                    query.by("${dimension.name}");
+                }
+#else
+                case ${dimension.name} -> query.by("${dimension.name}");
+#end
+#end
+            }
+        }
+#if($tool.measures.size() > 0)
+        // every measure the caller may read, or the one asked for - which is then refused, not left out
+        List<${tool.javaName}Measure> computed = new java.util.ArrayList<>();
+        for (${tool.javaName}Measure candidate : measure == null ? ${tool.javaName}Measure.values() : new ${tool.javaName}Measure[] {measure}) {
+#if($hasWithheldReads)
+            if (${name}Entity.isWithheldFromCaller(candidate.property)) {
+                if (measure != null) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not allowed to compute: " + candidate);
+                }
+                continue;
+            }
+#end
+            computed.add(candidate);
+            switch (candidate) {
+#foreach($measure in $tool.measures)
+                case ${measure.name} -> query.#if($measure.average)average#{else}sum#end("${measure.property}");
+#end
+            }
+        }
+        if (measure != null) {
+            query.largestFirstBy(0);
+        }
+#end
+        List<String> conditions = new java.util.ArrayList<>();
+        Map<String, Object> params = new LinkedHashMap<>();
+#if($tool.date)
+        if (from != null || to != null) {
+#if($hasWithheldReads)
+            if (${name}Entity.isWithheldFromCaller("${tool.date}")) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not allowed to filter by: ${tool.date}");
+            }
+#end
+#if($tool.dateTimestamp)
+            // A timestamp is narrowed by the day its periods are grouped by, so a window ends where a
+            // group does.
+            org.eclipse.dirigible.components.data.store.java.repository.GroupedQuery.Period day =
+                    org.eclipse.dirigible.components.data.store.java.repository.GroupedQuery.Period.DAY;
+            String windowDay = day.expression("e.${tool.date}");
+            if (from != null) {
+                conditions.add(windowDay + " >= :windowFrom");
+                params.put("windowFrom", day.number(from));
+            }
+            if (to != null) {
+                conditions.add(windowDay + " <= :windowTo");
+                params.put("windowTo", day.number(to));
+            }
+#else
+            if (from != null) {
+                conditions.add("e.${tool.date} >= :windowFrom");
+                params.put("windowFrom", from);
+            }
+            if (to != null) {
+                conditions.add("e.${tool.date} <= :windowTo");
+                params.put("windowTo", to);
+            }
+#end
+        }
+#end
+#if($tool.scopeProperty)
+        // The records of the lifecycle stage the aggregate counts (intent `scope:`, live when not
+        // declared): a draft or a cancelled ${name} is in no group#if($tool.scopeIsDimension) - unless the groups are by the status
+        // itself, which is then the breakdown asked for#end.
+#if($tool.scopeIsDimension)
+        if (!by.contains(${tool.javaName}Dimension.${tool.scopeProperty})) {
+            conditions.add("e.${tool.scopeProperty} in (:scope)");
+            params.put("scope", List.of(${tool.scopeValuesJava}));
+        }
+#else
+        conditions.add("e.${tool.scopeProperty} in (:scope)");
+        params.put("scope", List.of(${tool.scopeValuesJava}));
+#end
+#end
+        query.where(String.join(" and ", conditions), params)
+             .minimumGroupSize(org.eclipse.dirigible.components.data.store.java.repository.GroupLimits.minimumGroupSize(${tool.minGroupJava}))
+             .limit(org.eclipse.dirigible.components.data.store.java.repository.GroupLimits.groups(limit));
+        org.eclipse.dirigible.components.data.store.java.repository.Groups groups = repository.groups(query);
+#if($tool.hasRelations)
+        // A group by a to-one is named by its target's display text - the one that relation's dropdown
+        // shows, in the caller's language - read once for the groups answered. Two targets of the same
+        // name stay two groups: the database grouped them by their keys.
+#foreach($dimension in $tool.dimensions)
+#if($dimension.grouping == "relation")
+        Map<Object, String> ${dimension.variable}Labels = new java.util.HashMap<>();
+        if (by.contains(${tool.javaName}Dimension.${dimension.name})) {
+            int position = by.indexOf(${tool.javaName}Dimension.${dimension.name});
+            java.util.Set<Object> targets = new java.util.HashSet<>();
+            for (var group : groups.groups()) {
+                if (group.keys().get(position) != null) {
+                    targets.add(group.keys().get(position));
+                }
+            }
+            if (!targets.isEmpty()) {
+                for (var target : ${dimension.targetRepository}.findAll(
+                        org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().in("${dimension.targetKey}", targets))) {
+                    if (target.${dimension.targetText} != null) {
+                        ${dimension.variable}Labels.put(target.${dimension.targetKey}, String.valueOf(target.${dimension.targetText}));
+                    }
+                }
+            }
+        }
+#end
+#end
+#end
+        List<${tool.javaName}Group> answered = new java.util.ArrayList<>();
+        for (var group : groups.groups()) {
+            String[] keys = new String[${tool.dimensions.size()}];
+            for (int position = 0; position < by.size(); position++) {
+                Object key = group.keys().get(position);
+                if (key != null) {
+#if($tool.hasRelations)
+                    keys[by.get(position).ordinal()] = switch (by.get(position)) {
+#foreach($dimension in $tool.dimensions)
+#if($dimension.grouping == "relation")
+                        case ${dimension.name} -> ${dimension.variable}Labels.getOrDefault(key, String.valueOf(key));
+#end
+#end
+                        default -> String.valueOf(key);
+                    };
+#else
+                    keys[by.get(position).ordinal()] = String.valueOf(key);
+#end
+                }
+            }
+#if($tool.measures.size() > 0)
+            java.math.BigDecimal[] measures = new java.math.BigDecimal[${tool.measures.size()}];
+            for (int position = 0; position < computed.size(); position++) {
+                measures[computed.get(position).ordinal()] = group.measures().get(position);
+            }
+#end
+            answered.add(new ${tool.javaName}Group(#foreach($dimension in $tool.dimensions)keys[$foreach.index], #end group.count()#foreach($measure in $tool.measures), measures[$foreach.index]#end));
+        }
+        return new ${tool.javaName}Result(answered, groups.smallGroupsLeftOut(), groups.more());
+    }
 #else
 
     /** What the tool {@code ${tool.name}} answers of one ${name}. */

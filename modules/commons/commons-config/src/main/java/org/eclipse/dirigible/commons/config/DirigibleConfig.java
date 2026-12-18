@@ -377,6 +377,14 @@ public enum DirigibleConfig {
      */
     TENANT_EXPORT_MAX_ARCHIVES("DIRIGIBLE_TENANT_EXPORT_MAX_ARCHIVES", "3"),
 
+    /**
+     * How many minutes a link to a tenant export's archive answers. The provisioning system asks for
+     * one ({@code POST /services/tenant-provisioning/tenants/{id}/exports/{exportId}/link}) and hands
+     * it to the instance that imports the archive; it answers once. Used when
+     * {@link #TENANT_EXPORT_ENABLED} is on.
+     */
+    TENANT_EXPORT_LINK_MINUTES("DIRIGIBLE_TENANT_EXPORT_LINK_MINUTES", "15"),
+
     SNOWFLAKE_ADMIN_USERNAME("DIRIGIBLE_SNOWFLAKE_ADMIN_USERNAME", null),
 
     /** The basic admin username. */
@@ -715,6 +723,18 @@ public enum DirigibleConfig {
      * one kibibyte.
      */
     MCP_PROPOSAL_MAX_BYTES("DIRIGIBLE_MCP_PROPOSAL_MAX_BYTES", "65536"),
+
+    /**
+     * The fewest records a group has for an aggregate tool to answer it, where the tool declares no
+     * minimum of its own: a smaller group is left out, so that a count, a sum or an average cannot be
+     * read as the value of one record. One or less: every group is answered.
+     */
+    MCP_AGGREGATE_MIN_GROUP_SIZE("DIRIGIBLE_MCP_AGGREGATE_MIN_GROUP_SIZE", "5"),
+
+    /**
+     * The most groups one call of an aggregate tool answers, whatever the call asks for.
+     */
+    MCP_AGGREGATE_MAX_GROUPS("DIRIGIBLE_MCP_AGGREGATE_MAX_GROUPS", "500"),
 
     /**
      * Interval (seconds) between ticks of the watchdog that re-attempts client-Java runtime state a

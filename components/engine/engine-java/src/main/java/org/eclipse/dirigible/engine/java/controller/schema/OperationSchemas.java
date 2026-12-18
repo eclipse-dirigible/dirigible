@@ -38,7 +38,7 @@ public final class OperationSchemas {
     public static ObjectNode parameter(Route route, int index) {
         Parameter parameter = route.method()
                                    .getParameters()[index];
-        ObjectNode schema = JsonSchemas.of(parameter.getParameterizedType());
+        ObjectNode schema = JsonSchemas.ofParameter(parameter.getParameterizedType());
         Documentation documentation = parameter.getAnnotation(Documentation.class);
         if (documentation != null && !documentation.value()
                                                    .isBlank()) {
