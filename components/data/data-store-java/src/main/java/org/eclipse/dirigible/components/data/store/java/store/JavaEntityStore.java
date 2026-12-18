@@ -1470,16 +1470,16 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
             if (keys.isEmpty()) {
                 // every row is one group: its size is held to the minimum here, a query without a
                 // group by having no having
-                Query<?> total = session.createQuery(select.append(' ')
-                                                           .append(source)
-                                                           .toString());
+                Query<Object[]> total = session.createQuery(select.append(' ')
+                                                                  .append(source)
+                                                                  .toString(),
+                        Object[].class);
                 query.parameters()
                      .forEach(total::setParameter);
                 if (translated) {
                     total.setParameter(TranslatedRead.LANGUAGE_PARAMETER, language);
                 }
-                Object result = total.getSingleResult();
-                Groups.Group all = group(query, result instanceof Object[] row ? row : new Object[] {result});
+                Groups.Group all = group(query, total.getSingleResult());
                 boolean answered = all.count() >= query.minimumGroupSize();
                 return new Groups(answered ? List.of(all) : List.of(), !answered && all.count() > 0, false);
             }
@@ -1490,14 +1490,14 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
                   .append(" having count(*) >= :")
                   .append(GROUP_MINIMUM_PARAMETER)
                   .append(groupOrder(query, keys, measures));
-            Query<?> groups = session.createQuery(select.toString());
+            Query<Object[]> groups = session.createQuery(select.toString(), Object[].class);
             parameters.forEach(groups::setParameter);
             if (query.limit() > 0) {
                 groups.setMaxResults(query.limit() + 1);
             }
             List<Groups.Group> answered = new ArrayList<>();
-            for (Object result : groups.getResultList()) {
-                answered.add(group(query, (Object[]) result));
+            for (Object[] row : groups.getResultList()) {
+                answered.add(group(query, row));
             }
             boolean more = query.limit() > 0 && answered.size() > query.limit();
             if (more) {
@@ -1506,7 +1506,8 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
 
             boolean smallGroupsLeftOut = false;
             if (query.minimumGroupSize() > 1) {
-                Query<?> small = session.createQuery("select count(*) " + source + " having count(*) < :" + GROUP_MINIMUM_PARAMETER);
+                Query<Long> small =
+                        session.createQuery("select count(*) " + source + " having count(*) < :" + GROUP_MINIMUM_PARAMETER, Long.class);
                 parameters.forEach(small::setParameter);
                 small.setMaxResults(1);
                 smallGroupsLeftOut = !small.getResultList()
