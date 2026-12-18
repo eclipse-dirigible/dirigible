@@ -18,6 +18,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -2924,6 +2925,86 @@ class ModelParameterProcessorTest {
         assertEquals(List.of("Name"), ((List<Map<String, Object>>) tool.get("textProperties")).stream()
                                                                                               .map(text -> text.get("name"))
                                                                                               .toList());
+    }
+
+    /**
+     * #9352: an aggregate reaches the controller with what its template cannot work out itself - a
+     * result name per measure that no dimension already has, whether a call may choose a period,
+     * whether the window's date carries a time of day, the minimum group size and the lifecycle scope
+     * as literals - and a measure over something that is not a number is refused rather than rendered.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void anAggregateReachesTheControllerWithItsMeasureNamesItsWindowAndItsScope() {
+        Map<String, Object> sale = entity("Sale", "Sales", property("Id", "INTEGER"), property("SoldOn", "DATE"),
+                property("PaidAt", "TIMESTAMP"), property("City", "VARCHAR"), property("Total", "DECIMAL"), property("Status", "INTEGER"),
+                property("Count", "INTEGER"));
+        Map<String, Object> tool = new LinkedHashMap<>();
+        tool.put("name", "sales_analysis");
+        tool.put("description", "Counts sales.");
+        tool.put("kind", "aggregate");
+        tool.put("dimensions", List.of(dimension("SoldOn", "period"), dimension("City", "value"), dimension("Count", "value")));
+        tool.put("measures", List.of(measure("SumTotal", "sum", "Total"), measure("AvgTotal", "avg", "Total")));
+        tool.put("date", "PaidAt");
+        tool.put("minGroup", 3);
+        tool.put("scopeProperty", "Status");
+        tool.put("scopeValues", List.of(2, 3));
+        sale.put("tools", List.of(tool));
+        Map<String, Object> parameters = parameters();
+        parameters.put("javaRuntime", "true");
+
+        ModelParameterProcessor.process(model(sale), parameters);
+
+        assertEquals("SalesAnalysis", tool.get("javaName"));
+        assertEquals(Boolean.TRUE, tool.get("hasPeriods"));
+        assertEquals(Boolean.FALSE, tool.get("hasRelations"));
+        // a dimension is called Count, so the number of records takes another name
+        assertNotEquals("Count", tool.get("countName"));
+        List<Map<String, Object>> measures = (List<Map<String, Object>>) tool.get("measures");
+        assertEquals(List.of("SumTotal", "AvgTotal"), measures.stream()
+                                                              .map(measure -> measure.get("name"))
+                                                              .toList());
+        assertEquals(List.of(false, true), measures.stream()
+                                                   .map(measure -> measure.get("average"))
+                                                   .toList());
+        assertEquals(Boolean.TRUE, tool.get("dateTimestamp"));
+        assertEquals("Integer.valueOf(3)", tool.get("minGroupJava"));
+        assertEquals("2, 3", tool.get("scopeValuesJava"));
+        assertEquals(Boolean.FALSE, tool.get("scopeIsDimension"));
+
+        tool.put("date", "SoldOn");
+        tool.remove("minGroup");
+        tool.put("scopeValues", List.of());
+        Map<String, Object> again = parameters();
+        again.put("javaRuntime", "true");
+        ModelParameterProcessor.process(model(sale), again);
+        assertEquals(Boolean.FALSE, tool.get("dateTimestamp"));
+        assertEquals("null", tool.get("minGroupJava"));
+        assertFalse(tool.containsKey("scopeProperty"));
+
+        tool.put("measures", List.of(measure("SumCity", "sum", "City")));
+        Map<String, Object> refused = parameters();
+        refused.put("javaRuntime", "true");
+        IllegalStateException refusal =
+                assertThrows(IllegalStateException.class, () -> ModelParameterProcessor.process(model(sale), refused));
+        assertTrue(refusal.getMessage()
+                          .contains("[City]"),
+                refusal.getMessage());
+    }
+
+    private static Map<String, Object> dimension(String name, String grouping) {
+        Map<String, Object> dimension = new LinkedHashMap<>();
+        dimension.put("name", name);
+        dimension.put("grouping", grouping);
+        return dimension;
+    }
+
+    private static Map<String, Object> measure(String name, String function, String property) {
+        Map<String, Object> measure = new LinkedHashMap<>();
+        measure.put("name", name);
+        measure.put("function", function);
+        measure.put("property", property);
+        return measure;
     }
 
     /**

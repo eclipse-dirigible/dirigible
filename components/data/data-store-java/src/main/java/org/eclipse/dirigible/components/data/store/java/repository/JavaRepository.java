@@ -1088,6 +1088,17 @@ public abstract class JavaRepository<T> {
     }
 
     /**
+     * The entities counted, summed and averaged by group, in the database - without loading a row
+     * (dirigible #9352). A group of fewer rows than the query's minimum is not answered.
+     *
+     * @param query what to group by, what to compute and which rows to count
+     * @return the groups, in the query's order
+     */
+    public Groups groups(GroupedQuery query) {
+        return store().groups(entityClass, query, readLanguage());
+    }
+
+    /**
      * @return the number of stored entities of this repository's type
      */
     public long count() {

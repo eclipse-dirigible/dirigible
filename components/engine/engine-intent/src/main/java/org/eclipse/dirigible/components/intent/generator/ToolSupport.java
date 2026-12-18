@@ -12,13 +12,16 @@ package org.eclipse.dirigible.components.intent.generator;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.FieldIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
+import org.eclipse.dirigible.components.intent.model.LifecycleStages;
 import org.eclipse.dirigible.components.intent.model.RelationIntent;
 import org.eclipse.dirigible.components.intent.model.ReportIntent;
 import org.eclipse.dirigible.components.intent.model.ToolIntent;
@@ -56,6 +59,24 @@ public final class ToolSupport {
     /** The field types a search's {@code text:} may look in. */
     private static final Set<String> TEXT_TYPES = Set.of("string", "text");
 
+    /** The field types an aggregate groups by the period of. */
+    private static final Set<String> PERIOD_TYPES = Set.of("date", "timestamp");
+
+    /**
+     * The field types an aggregate groups by the value of: the ones whose values name a kind of record.
+     * A decimal is a quantity and a long text is prose - neither is a group.
+     */
+    private static final Set<String> VALUE_TYPES = Set.of("string", "integer", "int", "long", "boolean", "uuid", "month", "week");
+
+    /** The field types an aggregate sums and averages. */
+    private static final Set<String> NUMERIC_TYPES = Set.of("integer", "int", "long", "decimal", "double");
+
+    /** A measure of an aggregate: {@code sum(total)}, {@code avg(total)}. */
+    private static final Pattern MEASURE = Pattern.compile("\\s*([A-Za-z]+)\\s*\\(\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*\\)\\s*");
+
+    /** The functions a measure of an aggregate may compute. */
+    private static final Set<String> MEASURE_FUNCTIONS = Set.of("sum", "avg");
+
     private ToolSupport() {}
 
     /** What a tool offers. */
@@ -64,6 +85,8 @@ public final class ToolSupport {
         READ("read"),
         /** A page of an entity's records. */
         SEARCH("search"),
+        /** An entity's records counted, summed and averaged by group. */
+        AGGREGATE("aggregate"),
         /** The rows of a report. */
         REPORT("report"),
         /** A hand-written controller class. */
@@ -124,6 +147,103 @@ public final class ToolSupport {
         public boolean isComparable() {
             return relation == null || !"subset".equals(relation.getKind());
         }
+
+        /**
+         * How an aggregate groups by the member: by the period of a date, by the target of a to-one
+         * relation of this model, or by the value of a field that names a kind of record.
+         *
+         * @return the grouping, or null when the member is nothing to group by
+         */
+        public Grouping grouping() {
+            if (relation != null) {
+                return isComparable() && !relation.isCrossModel() ? Grouping.RELATION : null;
+            }
+            if (field.getType() == null || field.isPrimaryKey()) {
+                return null;
+            }
+            if (PERIOD_TYPES.contains(field.getType())) {
+                return Grouping.PERIOD;
+            }
+            return VALUE_TYPES.contains(field.getType()) ? Grouping.VALUE : null;
+        }
+
+        /**
+         * Whether an aggregate may sum and average the member.
+         *
+         * @return true for a numeric field that is not the key
+         */
+        public boolean isNumeric() {
+            return field != null && field.getType() != null && NUMERIC_TYPES.contains(field.getType()) && !field.isPrimaryKey();
+        }
+
+        /**
+         * Whether the member is a date an aggregate's window may be over.
+         *
+         * @return true for a date or timestamp field
+         */
+        public boolean isDate() {
+            return field != null && field.getType() != null && PERIOD_TYPES.contains(field.getType());
+        }
+    }
+
+    /** How an aggregate groups by a dimension. */
+    public enum Grouping {
+        /** A date or timestamp, by the period it falls in. */
+        PERIOD("period"),
+        /** A to-one relation, by its target - answered by the target's label. */
+        RELATION("relation"),
+        /** A field, by its value. */
+        VALUE("value");
+
+        private final String key;
+
+        Grouping(String key) {
+            this.key = key;
+        }
+
+        /**
+         * The word the grouping is written as in the model.
+         *
+         * @return the key
+         */
+        public String key() {
+            return key;
+        }
+    }
+
+    /**
+     * A measure of an aggregate as authored: a function over a field.
+     *
+     * @param function {@code sum} or {@code avg}
+     * @param field the authored name of the field
+     */
+    public record Measure(String function, String field) {
+    }
+
+    /**
+     * Reads a measure of an aggregate: {@code sum(total)}, {@code avg(total)}.
+     *
+     * @param text the authored measure
+     * @return the measure, or null when the text is not a function over one name
+     */
+    public static Measure measure(String text) {
+        Matcher parts = text == null ? null : MEASURE.matcher(text);
+        if (parts == null || !parts.matches()) {
+            return null;
+        }
+        return new Measure(parts.group(1)
+                                .toLowerCase(Locale.ROOT),
+                parts.group(2));
+    }
+
+    /**
+     * Whether an aggregate computes the function of a measure.
+     *
+     * @param measure the measure
+     * @return true for {@code sum} and {@code avg}
+     */
+    public static boolean isComputed(Measure measure) {
+        return MEASURE_FUNCTIONS.contains(measure.function());
     }
 
     /**
@@ -136,6 +256,7 @@ public final class ToolSupport {
         List<Kind> kinds = new ArrayList<>();
         addIfDeclared(kinds, Kind.READ, tool.getRead());
         addIfDeclared(kinds, Kind.SEARCH, tool.getSearch());
+        addIfDeclared(kinds, Kind.AGGREGATE, tool.getAggregate());
         addIfDeclared(kinds, Kind.REPORT, tool.getReport());
         addIfDeclared(kinds, Kind.ENDPOINT, tool.getEndpoint());
         addIfDeclared(kinds, Kind.ACTION, tool.getAction());
@@ -149,13 +270,16 @@ public final class ToolSupport {
     }
 
     /**
-     * The entity a {@code read} or {@code search} tool is over.
+     * The entity a {@code read}, {@code search} or {@code aggregate} tool is over.
      *
      * @param tool the tool
      * @return the entity's name, or null for another kind of tool
      */
     public static String entityOf(ToolIntent tool) {
-        return tool.getRead() != null ? tool.getRead() : tool.getSearch();
+        if (tool.getRead() != null) {
+            return tool.getRead();
+        }
+        return tool.getSearch() != null ? tool.getSearch() : tool.getAggregate();
     }
 
     /**
@@ -188,9 +312,10 @@ public final class ToolSupport {
 
     /**
      * The tools over one entity, as its {@code .model} entry carries them: each with its name, its
-     * description, its {@code kind} ({@code read} or {@code search}) and the properties it answers, and
-     * a search with the properties it is narrowed by and looks for text in. A member kept out of tools
-     * is in none of the lists.
+     * description, its {@code kind} ({@code read}, {@code search} or {@code aggregate}) and the
+     * properties it answers, a search with the properties it is narrowed by and looks for text in, and
+     * an aggregate with what {@link #aggregate} adds. A member kept out of tools is in none of the
+     * lists.
      *
      * @param entity the entity
      * @param model the intent
@@ -205,6 +330,11 @@ public final class ToolSupport {
                 continue;
             }
             Map<String, Object> entry = entry(tool);
+            if (tool.getAggregate() != null) {
+                aggregate(entry, tool, entity, members, model);
+                tools.add(entry);
+                continue;
+            }
             boolean search = tool.getSearch() != null;
             entry.put("kind", search ? Kind.SEARCH.key() : Kind.READ.key());
             entry.put("fields", tool.getFields()
@@ -216,6 +346,122 @@ public final class ToolSupport {
             tools.add(entry);
         }
         return tools;
+    }
+
+    /**
+     * What an aggregate adds to its entry: the {@code dimensions} it may group by (each a property with
+     * how it is grouped), the {@code measures} it computes (each a function over a property, under the
+     * name its result has), the {@code date} property its window is over, its own {@code minGroup}, and
+     * - for an entity with a lifecycle - the {@code scopeProperty} and {@code scopeValues} that keep
+     * the records outside the stage it counts out of every group.
+     */
+    private static void aggregate(Map<String, Object> entry, ToolIntent tool, EntityIntent entity, Map<String, Member> members,
+            IntentModel model) {
+        entry.put("kind", Kind.AGGREGATE.key());
+        List<Map<String, Object>> dimensions = new ArrayList<>();
+        for (String name : tool.getDimensions()) {
+            Member member = name == null ? null : members.get(name.trim());
+            Grouping grouping = member == null || member.keptOutOfTools() ? null : member.grouping();
+            if (grouping != null) {
+                Map<String, Object> dimension = new LinkedHashMap<>();
+                dimension.put("name", member.property());
+                dimension.put("grouping", grouping.key());
+                dimensions.add(dimension);
+            }
+        }
+        entry.put("dimensions", dimensions);
+        List<Map<String, Object>> measures = new ArrayList<>();
+        for (String text : tool.getMeasures()) {
+            Measure measure = measure(text);
+            Member member = measure == null ? null : members.get(measure.field());
+            if (member != null && member.isNumeric() && !member.keptOutOfTools() && isComputed(measure)) {
+                Map<String, Object> computed = new LinkedHashMap<>();
+                computed.put("name", IntentNaming.pascalCase(measure.function()) + member.property());
+                computed.put("function", measure.function());
+                computed.put("property", member.property());
+                measures.add(computed);
+            }
+        }
+        entry.put("measures", measures);
+        Member date = tool.getDate() == null ? null
+                : members.get(tool.getDate()
+                                  .trim());
+        if (date != null && date.isDate() && !date.keptOutOfTools()) {
+            entry.put("date", date.property());
+        }
+        if (tool.getMinGroup() != null) {
+            entry.put("minGroup", tool.getMinGroup());
+        }
+        List<Integer> stage = scopeOf(tool, entity, model);
+        if (!stage.isEmpty()) {
+            entry.put("scopeProperty", IntentNaming.pascalCase(LifecycleStages.statusRelation(entity)
+                                                                              .getName()));
+            entry.put("scopeValues", stage);
+        }
+    }
+
+    /**
+     * The statuses of the records an aggregate counts, as a report's {@code scope:} reads them
+     * (dirigible #6645): the seed ids of the declared stage, {@code live} when none is declared, and
+     * every status - an empty list - for {@code scope: all}, for an entity without a lifecycle, and
+     * where the status nomenclature classifies no row of the stage (another model's included).
+     *
+     * @param tool the aggregate
+     * @param entity the entity it is over
+     * @param model the intent
+     * @return the status ids to keep, empty for every status
+     */
+    public static List<Integer> scopeOf(ToolIntent tool, EntityIntent entity, IntentModel model) {
+        RelationIntent status = LifecycleStages.statusRelation(entity);
+        String declared = normalizedScope(tool);
+        if (status == null || status.getTo() == null || status.isCrossModel() || LifecycleStages.SCOPE_ALL.equals(declared)) {
+            return List.of();
+        }
+        List<Integer> ids = LifecycleStages.stagesOf(model, status.getTo())
+                                           .get(declared == null ? LifecycleStages.LIVE : declared);
+        return ids == null ? List.of() : List.copyOf(ids);
+    }
+
+    /**
+     * What the author of an aggregate over an entity with a lifecycle is told when nothing says which
+     * of its records count: no {@code scope:} and no seed row of the status nomenclature classified as
+     * live - so drafts and cancelled records are in every group, as a report's would be.
+     *
+     * @param entity the entity
+     * @param model the intent
+     * @return one sentence per such aggregate over the entity
+     */
+    public static List<String> unscopedAggregates(EntityIntent entity, IntentModel model) {
+        List<String> advice = new ArrayList<>();
+        RelationIntent status = LifecycleStages.statusRelation(entity);
+        if (status == null) {
+            return advice;
+        }
+        for (ToolIntent tool : model.getTools()) {
+            if (entity.getName()
+                      .equals(tool.getAggregate())
+                    && normalizedScope(tool) == null && scopeOf(tool, entity, model).isEmpty()) {
+                advice.add("tool [" + tool.getName() + "] aggregates [" + entity.getName() + "], which carries a lifecycle status ["
+                        + status.getName() + "], but no seed row of [" + status.getTo()
+                        + "] is classified as live - draft, cancelled and voided records are counted in every group. Classify the"
+                        + " seed rows with `stage:` (draft/live/cancelled/void), or declare `scope: all` to count them" + " deliberately.");
+            }
+        }
+        return advice;
+    }
+
+    /**
+     * The {@code scope:} of an aggregate as compared: trimmed, in lower case.
+     *
+     * @param tool the aggregate
+     * @return the scope, or null when none is declared
+     */
+    public static String normalizedScope(ToolIntent tool) {
+        return tool.getScope() == null || tool.getScope()
+                                              .isBlank() ? null
+                                                      : tool.getScope()
+                                                            .trim()
+                                                            .toLowerCase(Locale.ROOT);
     }
 
     /**
@@ -329,7 +575,14 @@ public final class ToolSupport {
         return false;
     }
 
-    private static boolean labelReadsKeptOut(EntityIntent target, RelationIntent relation) {
+    /**
+     * Whether showing a to-one relation by its target's label reads a member kept out of tools.
+     *
+     * @param target the relation's target entity
+     * @param relation the relation
+     * @return true when the label is, or is built from, a member declared {@code tools: false}
+     */
+    public static boolean labelReadsKeptOut(EntityIntent target, RelationIntent relation) {
         Map<String, Member> members = members(target);
         if (target.getLabel() != null) {
             java.util.regex.Matcher parts = PATH.matcher(target.getLabel());

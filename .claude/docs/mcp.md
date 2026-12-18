@@ -111,6 +111,17 @@ operations; nothing is generated and there is no per-application integration cod
   `outputSchema` and nothing here knows a tool was generated. The construct, its refusals and the
   `tools: false` field key are in [`intent-dsl-features.md`](intent-dsl-features.md); `IntentToolsIT`
   drives the result with the reference client as four users.
+- **An `aggregate` tool (#9352) is one more such operation** - counts, sums and averages of an
+  entity's records grouped by what the call chooses among the declared dimensions, computed in the
+  database through `JavaRepository.groups(GroupedQuery)`. Nothing here knows about it either: its
+  `groupBy` / `thenBy` / `period` / `measure` arguments are enums nested in the controller (listed as
+  `enum` in the `inputSchema`), `from` / `to` are `LocalDate` query parameters (`TypeCoercer` reads
+  the ISO form, `JsonSchemas.ofParameter` describes it), and the answer is a record. Two settings
+  bound what any aggregate answers: `DIRIGIBLE_MCP_AGGREGATE_MIN_GROUP_SIZE` (5; a group of fewer
+  records is not answered, a tool's `minGroup:` overrides it) and `DIRIGIBLE_MCP_AGGREGATE_MAX_GROUPS`
+  (500 groups per answer at most). The construct is in
+  [`intent-dsl-features.md`](intent-dsl-features.md); `IntentAggregateToolIT` drives it with the
+  reference client as four users.
 - Not here yet, with its issue: write tools (#9353).
 - Tests: `McpEndpointTest` (the endpoint over the real router, invoker and access decision),
   `McpGroupEndpointTest` (the group's, two applications offering a tool of the same name),

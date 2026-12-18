@@ -642,6 +642,10 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             List<Map<String, Object>> tools = ToolSupport.entityTools(entity, model);
             if (!tools.isEmpty()) {
                 entityMap.put(ToolSupport.MODEL_KEY, tools);
+                if (context != null) {
+                    ToolSupport.unscopedAggregates(entity, model)
+                               .forEach(context::addIssue);
+                }
             }
             // Custom Java imports for the generated entity Repository (e.g. a calculated-field action's
             // CalculatedField class). Base64-encoded to match the EDM editor's serialization, which the
