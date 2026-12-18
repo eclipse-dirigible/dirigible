@@ -28,7 +28,7 @@ import java.util.HexFormat;
  * ({@code TOKEN_GROUPS}); the prefix is an address, not a secret, and the hash covers the whole
  * value.
  */
-final class ShareTokens {
+public final class ShareTokens {
 
     /** Separates the tenant a token is addressed to from its secret; not a base64url character. */
     static final char TENANT_SEPARATOR = '.';
@@ -36,7 +36,7 @@ final class ShareTokens {
     /**
      * The longest token the public route looks at - anything longer is not one, and is not hashed.
      */
-    static final int MAX_LENGTH = 200;
+    public static final int MAX_LENGTH = 200;
 
     private static final int SECRET_BYTES = 32;
 
@@ -49,7 +49,7 @@ final class ShareTokens {
      *
      * @return 43 base64url characters carrying 256 random bits
      */
-    static String newSecret() {
+    public static String newSecret() {
         byte[] bytes = new byte[SECRET_BYTES];
         RANDOM.nextBytes(bytes);
         return Base64.getUrlEncoder()
@@ -63,7 +63,7 @@ final class ShareTokens {
      * @param token the plain token
      * @return its SHA-256, as 64 hex characters
      */
-    static String hash(String token) {
+    public static String hash(String token) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             return HexFormat.of()

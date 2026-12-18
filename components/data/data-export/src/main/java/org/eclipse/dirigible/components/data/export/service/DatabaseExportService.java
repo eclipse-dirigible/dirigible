@@ -17,6 +17,9 @@ import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Optional;
+import java.util.SortedMap;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -48,6 +51,9 @@ public class DatabaseExportService {
     /**
      * The Constant logger.
      */
+    /** The column of a primary key's row that says where the column stands in the key. */
+    private static final String JDBC_KEY_SEQUENCE_PROPERTY = "KEY_SEQ";
+
     private static final Logger logger = LoggerFactory.getLogger(DatabaseExportService.class);
 
     /**
@@ -80,29 +86,54 @@ public class DatabaseExportService {
      */
     public void exportStructure(String datasource, String schema, String structure, OutputStream output) {
         DirigibleDataSource dataSource = datasourceManager.getDataSource(datasource);
-        if (dataSource != null) {
-            String structureName = "\"" + schema + "\".\"" + structure + "\"";
-            String sql = null;
-            try (Connection connection = dataSource.getConnection()) {
-                ISqlDialect dialect = SqlDialectFactory.getDialect(dataSource);
-                sql = dialect.allQuery(structureName);
-                if (dataSource.getDatabaseSystem()
-                              .isMongoDB()) {
-                    dialect.exportData(connection, structure, output);
-                    return;
-                } else {
-                    String integerPrimaryKey = getIntegerPrimaryKey(connection, structure);
-                    if (integerPrimaryKey != null) {
-                        sql += " ORDER BY \"" + integerPrimaryKey + "\"";
-                    }
-                }
-            } catch (Exception e) {
-                logger.error(e.getMessage(), e);
+        if (dataSource == null) {
+            return;
+        }
+        String structureName = "\"" + schema + "\".\"" + structure + "\"";
+        String sql;
+        try (Connection connection = dataSource.getConnection()) {
+            ISqlDialect dialect = SqlDialectFactory.getDialect(dataSource);
+            if (dataSource.getDatabaseSystem()
+                          .isMongoDB()) {
+                dialect.exportData(connection, structure, output);
+                return;
             }
-
-            databaseExecutionService.executeStatement(dataSource, sql, true, false, true, false, output);
+            sql = dialect.allQuery(structureName) + orderByPrimaryKey(connection, schema, structure);
+        } catch (Exception e) {
+            // an export whose rows are in no defined order cannot be verified: it fails instead
+            throw new IllegalStateException("Could not prepare the export of [" + structure + "] in schema [" + schema + "]", e);
         }
 
+        databaseExecutionService.executeStatement(dataSource, sql, true, false, true, false, output);
+    }
+
+    /**
+     * The order a table's rows are exported in: by its primary key, every column of it in the key's
+     * order and whatever their types, so that the same rows are always written as the same file.
+     *
+     * @param connection the connection
+     * @param schema the schema
+     * @param table the table
+     * @return the {@code ORDER BY} clause with a leading space, or an empty string for a table without
+     *         a primary key
+     * @throws SQLException when the key cannot be read
+     */
+    static String orderByPrimaryKey(Connection connection, String schema, String table) throws SQLException {
+        SortedMap<Short, String> keyColumns = new TreeMap<>();
+        try (ResultSet primaryKeys = connection.getMetaData()
+                                               .getPrimaryKeys(connection.getCatalog(), schema, table)) {
+            while (primaryKeys.next()) {
+                keyColumns.put(primaryKeys.getShort(JDBC_KEY_SEQUENCE_PROPERTY),
+                        primaryKeys.getString(DatabaseParameters.JDBC_COLUMN_NAME_PROPERTY));
+            }
+        }
+        if (keyColumns.isEmpty()) {
+            return "";
+        }
+        return keyColumns.values()
+                         .stream()
+                         .map(column -> "\"" + column.replace("\"", "\"\"") + "\"")
+                         .collect(Collectors.joining(", ", " ORDER BY ", ""));
     }
 
     /**

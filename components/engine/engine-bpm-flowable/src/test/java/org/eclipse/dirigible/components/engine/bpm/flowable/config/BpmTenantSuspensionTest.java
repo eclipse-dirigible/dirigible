@@ -13,7 +13,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.flowable.engine.ProcessEngine;
 import org.flowable.engine.impl.cfg.StandaloneInMemProcessEngineConfiguration;
@@ -50,6 +53,8 @@ class BpmTenantSuspensionTest {
             </definitions>
             """.formatted(PROCESS_KEY);
 
+    private static final Set<String> RUNNING_ON = new HashSet<>();
+
     private static ProcessEngine engine;
     private static BpmTenantSuspension suspension;
 
@@ -58,7 +63,7 @@ class BpmTenantSuspensionTest {
         StandaloneInMemProcessEngineConfiguration configuration = new StandaloneInMemProcessEngineConfiguration();
         configuration.setJdbcUrl("jdbc:h2:mem:tenant-suspension-test;DB_CLOSE_DELAY=-1");
         engine = configuration.buildProcessEngine();
-        suspension = new BpmTenantSuspension(engine);
+        suspension = new BpmTenantSuspension(engine, List.of(tenantId -> "acme".equals(tenantId) ? Set.copyOf(RUNNING_ON) : Set.of()));
         for (String tenantId : new String[] {"acme", "globex"}) {
             engine.getRepositoryService()
                   .createDeployment()
@@ -75,6 +80,7 @@ class BpmTenantSuspensionTest {
 
     @AfterEach
     void cancelInstances() {
+        RUNNING_ON.clear();
         engine.getRuntimeService()
               .createProcessInstanceQuery()
               .list()
@@ -103,6 +109,27 @@ class BpmTenantSuspensionTest {
 
         suspension.suspend("acme");
         assertTrue(isSuspended(acme), "a repeated suspend is harmless");
+    }
+
+    /**
+     * What the platform does on a suspended tenant for the system that suspended it - a copy of its
+     * data - goes on; everything else of the tenant stops.
+     */
+    @Test
+    void anInstanceNamedToGoOnIsNotSuspended() {
+        ProcessInstance copy = start("acme");
+        ProcessInstance reminder = start("acme");
+        RUNNING_ON.add(copy.getId());
+
+        suspension.suspend("acme");
+
+        assertFalse(isSuspended(copy), "the named instance runs on");
+        assertEquals(1, timers(copy), "with its timer in place");
+        assertTrue(isSuspended(reminder), "the tenant's other instance is suspended");
+
+        suspension.resume("acme");
+        assertFalse(isSuspended(copy), "a resume leaves a running instance as it is");
+        assertFalse(isSuspended(reminder), "and activates the suspended one");
     }
 
     @Test
