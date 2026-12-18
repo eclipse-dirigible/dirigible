@@ -108,7 +108,10 @@ public class ConsumedAttributesAudit {
             // and a boolean's own words as catalog keys (ModelTranslations writes the text into the
             // en-US catalog, the templates read patternMessageTkey / booleanTrueKey), the rounding
             // currency's expression as roundToIndex (#9123).
-            "widgetPatternMessage", "widgetLabelTrue", "widgetLabelFalse", "roundToExpression");
+            "widgetPatternMessage", "widgetLabelTrue", "widgetLabelFalse", "roundToExpression",
+            // Read by the DAO stage, which turns it into numberPartitionColumnsJava for the repository's
+            // next<Field>Number draw; the UI template never names it (#9322, #9477).
+            "numberPartitionColumns");
 
     /**
      * Attributes the entity editor owns: it keeps them in the model for its own authoring surface

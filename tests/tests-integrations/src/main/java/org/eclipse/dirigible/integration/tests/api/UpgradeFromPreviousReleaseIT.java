@@ -190,6 +190,12 @@ class UpgradeFromPreviousReleaseIT extends IntegrationTest {
         assertThat(processInstanceIds(list(PROCESS_INSTANCES))).as("the reviews still running")
                                                                .containsAll(processInstances);
 
+        // A relation column of a table the previous release created is indexed by the first pass (#9488).
+        assertThat(columnsLeadingAnIndex("UPGRADE_TICKET")).as("the indexed columns of the tickets")
+                                                           .contains("TICKET_CUSTOMER");
+        assertThat(columnsLeadingAnIndex("UPGRADE_TICKET_DIGEST")).as("the indexed columns of the digests")
+                                                                  .contains("TICKET_DIGEST_TICKET");
+
         // The release under test serves the application, starts its process and fires its job.
         int customer = id(customers.get(0));
         AtomicReference<String> created = new AtomicReference<>();
@@ -220,6 +226,21 @@ class UpgradeFromPreviousReleaseIT extends IntegrationTest {
                                                           .extract()
                                                           .asString()));
         return GSON.fromJson(body.get(), new TypeToken<List<Map<String, Object>>>() {}.getType());
+    }
+
+    private Set<String> columnsLeadingAnIndex(String table) throws SQLException {
+        Set<String> columns = new HashSet<>();
+        try (Connection connection = dataSourcesManager.getDefaultDataSource()
+                                                       .getConnection();
+                ResultSet indexes = connection.getMetaData()
+                                              .getIndexInfo(null, connection.getSchema(), table, false, false)) {
+            while (indexes.next()) {
+                if (indexes.getShort("ORDINAL_POSITION") == 1) {
+                    columns.add(indexes.getString("COLUMN_NAME"));
+                }
+            }
+        }
+        return columns;
     }
 
     private Set<String> appliedChangeSets() throws SQLException {

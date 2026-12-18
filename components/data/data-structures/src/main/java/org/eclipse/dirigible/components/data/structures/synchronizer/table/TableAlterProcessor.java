@@ -70,8 +70,9 @@ public class TableAlterProcessor {
             + " this database cannot widen a column in place; widen it with a migration";
 
     /**
-     * The tables, by {@link #tableIdentity}, whose declared unique keys and checks this process saw
-     * holding - the ones {@link #retryConstraints} has nothing to attempt on (#8317, #8794).
+     * The tables, by {@link #tableIdentity}, whose declared unique keys, checks and plain indexes this
+     * process saw holding - the ones {@link #retryConstraints} has nothing to attempt on (#8317, #8794,
+     * #9488).
      */
     private static final Set<String> DECLARED_CONSTRAINTS_HOLD = ConcurrentHashMap.newKeySet();
 
@@ -236,6 +237,8 @@ public class TableAlterProcessor {
         IdentityFloors.reconcile(connection, tableName, tableModel);
         boolean declaredConstraintsHold = reconcileUniqueConstraints(connection, tableName, tableModel);
         declaredConstraintsHold &= reconcileCheckConstraints(connection, tableName, tableModel);
+        // after the keys: a declared index a key's own index already leads is not created beside it
+        declaredConstraintsHold &= TableIndexes.createMissing(connection, tableModel);
         rememberWhetherDeclaredConstraintsHold(connection, tableName, declaredConstraintsHold);
         if (!refusedTypeChanges.isEmpty()) {
             throw new SQLException(String.join("; ", refusedTypeChanges));
@@ -554,10 +557,11 @@ public class TableAlterProcessor {
     }
 
     /**
-     * Attempts again the declared UNIQUE keys and CHECK constraints of an existing table that this
-     * process has not yet seen holding (#8317, #8794) - one the alter could not add, the rows that
-     * blocked it since fixed by a migration or by hand, or any table not checked since the process
-     * started. Only the missing constraints are added; nothing is dropped, that stays the alter's. A
+     * Attempts again the declared UNIQUE keys, CHECK constraints and plain indexes
+     * ({@link TableIndexes}, #9488) of an existing table that this process has not yet seen holding
+     * (#8317, #8794) - one the alter could not add, the rows that blocked it since fixed by a migration
+     * or by hand, or any table not checked since the process started. Only what is missing is added;
+     * nothing is dropped - a plain index never is, and an undeclared unique key stays the alter's. A
      * table whose constraints hold is remembered and costs nothing on later calls; one that is still
      * refused is logged and attempted again on the next call, without failing anything - its artefact
      * stays as it is.
@@ -580,6 +584,7 @@ public class TableAlterProcessor {
         }
         boolean declaredConstraintsHold = reconcileUniqueConstraints(connection, quotedTableName, tableModel, false);
         declaredConstraintsHold &= reconcileCheckConstraints(connection, quotedTableName, tableModel);
+        declaredConstraintsHold &= TableIndexes.createMissing(connection, tableModel);
         rememberWhetherDeclaredConstraintsHold(connection, quotedTableName, declaredConstraintsHold);
     }
 

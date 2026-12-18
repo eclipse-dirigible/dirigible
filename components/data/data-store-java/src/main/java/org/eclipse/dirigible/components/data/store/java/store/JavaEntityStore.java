@@ -25,7 +25,9 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
@@ -277,8 +279,9 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
 
     /**
      * Runs the block as {@link #inUnitOfWork(Supplier)} does, and runs it again when the database
-     * rolled the unit back to break a deadlock (dirigible #8341, #8507) - up to
-     * {@value #DEADLOCK_ATTEMPTS} attempts in all, pausing a little longer before each one.
+     * rolled the unit back to break a deadlock (dirigible #8341, #8507, #9483) - for as long as
+     * {@value #DEADLOCK_RETRY_MILLIS} ms after the first attempt started, the longest the platform's H2
+     * lets one statement wait for a lock, pausing a little longer before each repeat.
      *
      * <p>
      * A deadlock is not a conflict over data: two transactions each wait for a row the other holds, and
@@ -292,13 +295,17 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      * changed it.
      *
      * <p>
-     * One immediate repeat was not enough (#8507): the transaction that survived the deadlock is still
-     * running and still taking locks - a posting locks its lines one after another - so a repeat that
-     * starts at once can lock a row the survivor reaches only later and be chosen as the victim again.
-     * Each repeat therefore first waits for the survivor to get further (a randomised pause that
-     * doubles: about 25-50, 50-100, 100-200 and 200-400 ms, under a second in all). Only a write that
-     * keeps losing every one of them, and every other conflict - a lock-wait timeout, a stale row -
-     * reaches the caller as the {@link ConcurrentWriteException}.
+     * The repeats are bounded by time, not counted (#9483): H2 rolls back the YOUNGEST transaction of a
+     * deadlock, and every repeat is a new transaction, younger than the asynchronous derived writes
+     * (postings, roll-ups) the previous write left running. So the caller loses every deadlock with
+     * them until they have committed, and five attempts were spent by four postings of one approval
+     * before the last of them was done - the next document of the same supplier answered 409 while
+     * nothing had changed it. Being made the victim is a lock wait the database turned into a restart:
+     * the caller is given the time a lock wait would have had, and the derived writes, never the
+     * victim, are certain to finish. Each repeat first waits for them to get further (a randomised
+     * pause that doubles from about 25-50 ms up to 200-400 ms, then stays there). A write still losing
+     * when the time is up, and every other conflict - a lock-wait timeout, a stale row - reaches the
+     * caller as the {@link ConcurrentWriteException}.
      *
      * <p>
      * The block must be safe to run again: whatever it writes it builds from its own arguments and what
@@ -316,16 +323,20 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         if (isInUnitOfWork()) {
             return work.get();
         }
+        long deadline = clock.getAsLong() + DEADLOCK_RETRY_MILLIS;
         for (int attempt = 1;; attempt++) {
             try {
                 return inUnitOfWork(work);
             } catch (ConcurrentWriteException conflict) {
-                if (attempt >= DEADLOCK_ATTEMPTS || !isDeadlockVictim(conflict)) {
+                if (!isDeadlockVictim(conflict)) {
                     throw conflict;
                 }
                 long pause = deadlockPause(attempt);
-                LOGGER.debug("A unit of work was rolled back to break a deadlock (attempt {} of {}) - running it again in {} ms", attempt,
-                        DEADLOCK_ATTEMPTS, pause, conflict);
+                if (clock.getAsLong() + pause >= deadline) {
+                    throw conflict;
+                }
+                LOGGER.debug("A unit of work was rolled back to break a deadlock (attempt {}) - running it again in {} ms", attempt, pause,
+                        conflict);
                 try {
                     pauser.pause(pause);
                 } catch (InterruptedException interrupted) {
@@ -338,19 +349,27 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         }
     }
 
-    /** How many times a deadlock victim is run in all, the first run included (#8507). */
-    static final int DEADLOCK_ATTEMPTS = 5;
+    /**
+     * How long after its first attempt started a deadlock victim is still run again (#9483): the lock
+     * timeout the platform's H2 data sources set, so a write the database made the victim waits as long
+     * as one that simply waited for the lock.
+     */
+    static final long DEADLOCK_RETRY_MILLIS = 10_000;
 
-    /** The longest pause before the first repeat; it doubles before each further one. */
+    /** The longest pause before the first repeat; it doubles before each further one, up to a cap. */
     static final long DEADLOCK_PAUSE_MILLIS = 50;
+
+    /** How many times the pause doubles before it stays the same. */
+    static final int DEADLOCK_PAUSE_DOUBLINGS = 3;
 
     /**
      * The pause before the repeat that follows the given failed attempt: a random value in the upper
-     * half of {@code 50 ms * 2^(attempt - 1)}, so that two victims of the same deadlock do not come
-     * back in step.
+     * half of {@code 50 ms * 2^(attempt - 1)}, the exponent capped at
+     * {@value #DEADLOCK_PAUSE_DOUBLINGS}, so that two victims of the same deadlock do not come back in
+     * step.
      */
     static long deadlockPause(int attempt) {
-        long ceiling = DEADLOCK_PAUSE_MILLIS << (attempt - 1);
+        long ceiling = DEADLOCK_PAUSE_MILLIS << Math.min(attempt - 1, DEADLOCK_PAUSE_DOUBLINGS);
         return ceiling / 2 + ThreadLocalRandom.current()
                                               .nextLong(ceiling / 2 + 1);
     }
@@ -364,6 +383,13 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
 
     void setPauser(Pauser pauser) {
         this.pauser = pauser;
+    }
+
+    /** The monotonic time in milliseconds the repeats are measured on; replaced by tests. */
+    private LongSupplier clock = () -> TimeUnit.NANOSECONDS.toMillis(System.nanoTime());
+
+    void setClock(LongSupplier clock) {
+        this.clock = clock;
     }
 
     /**

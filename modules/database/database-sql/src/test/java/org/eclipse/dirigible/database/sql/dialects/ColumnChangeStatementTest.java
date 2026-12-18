@@ -11,6 +11,8 @@ package org.eclipse.dirigible.database.sql.dialects;
 
 import static org.junit.Assert.assertEquals;
 
+import java.util.List;
+
 import org.junit.Test;
 
 /**
@@ -34,6 +36,17 @@ public class ColumnChangeStatementTest {
     @Test
     public void alterColumnTypeChangesTheTypeAlone() {
         assertEquals("ALTER TABLE \"T_CITY\" ALTER COLUMN \"ID\" SET DATA TYPE BIGINT", dialect.alterColumnType("T_CITY", "ID", "BIGINT"));
+    }
+
+    @Test
+    public void createIndexIsPlainAndKeepsTheColumnOrder() {
+        assertEquals("CREATE INDEX \"IDX_T_LINE_PARENT\" ON \"T_LINE\" (\"PARENT\", \"DAY\")",
+                dialect.createIndex("IDX_T_LINE_PARENT", "", "T_LINE", List.of("PARENT", "DAY"), null));
+    }
+
+    @Test
+    public void createIndexCarriesADeclaredTypeAndOrder() {
+        assertEquals("CREATE HASH INDEX \"I\" ON \"T\" (\"A\") DESC", dialect.createIndex("I", "HASH", "T", List.of("A"), "DESC"));
     }
 
     @Test

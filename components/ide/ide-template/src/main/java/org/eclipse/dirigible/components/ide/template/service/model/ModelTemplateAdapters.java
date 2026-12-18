@@ -190,6 +190,15 @@ final class ModelTemplateAdapters {
         // string.
         parameters.put("appTitleJson", JsonLiterals.escape(String.valueOf(parameters.get("appTitle"))));
         parameters.put("appDescription", strOr(model, "description", ""));
+        // The header names the application in the reader's language (#9495) when the model authors its
+        // title or description: catalog entries t.appTitle / t.appDescription, read through T() from an
+        // attribute. A bare project name is no text to translate.
+        if (blankToNull(str(model, "title")) != null) {
+            parameters.put("appTitleJs", JsLiterals.attributeSafe(str(model, "title")));
+        }
+        if (blankToNull(str(model, "description")) != null) {
+            parameters.put("appDescriptionJs", JsLiterals.attributeSafe(str(model, "description")));
+        }
         // An explicit generate-time icon wins over the model's, which wins over a neutral default.
         String appIcon = blankToNull(str(parameters, "appIcon"));
         if (appIcon == null) {
