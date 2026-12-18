@@ -193,7 +193,7 @@ document.addEventListener('alpine:init', () => {
         }
         return parsed;
       } catch (e) {
-        console.error('proposals: ' + method + ' ' + url + ' failed', e);
+        console.error('proposals: %s %s failed', method, url, e);
         this.error = this.messageFor(0, null);
         return null;
       } finally {
