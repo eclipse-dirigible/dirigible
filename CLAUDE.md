@@ -37,6 +37,7 @@ Area-specific guidance. **Read the file before changing anything in the area it 
 | [`messaging.md`](.claude/docs/messaging.md) | `engine-listeners` broker config, `ide-messaging-monitoring`, messaging perspective |
 | [`java-debugger.md`](.claude/docs/java-debugger.md) | `ide-java-debug`, `view-java-debug`, debug glyphs in `editor-monaco` |
 | [`native-apps.md`](.claude/docs/native-apps.md) | `engine-native-apps` |
+| [`keeping-master-green.md`](.claude/docs/keeping-master-green.md) | adding or changing any `*IT` / `*Test`, running an IT on PostgreSQL locally, or fixing a red master / nightly |
 | [`mcp.md`](.claude/docs/mcp.md) | `engine-mcp`, the `sdk.mcp.Tool` annotation, the `/services/mcp` and `/services/mcp/<project>` endpoints |
 | [`pages-engine.md`](.claude/docs/pages-engine.md) | `engine-pages`, a `*.ssr.html` page file, the `sdk.pages` types, `DIRIGIBLE_PAGES_SITES` |
 

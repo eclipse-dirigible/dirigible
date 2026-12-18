@@ -12,11 +12,13 @@ package org.eclipse.dirigible.integration.tests.ui.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.Executors;
 
 import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
@@ -88,8 +90,10 @@ class BuilderShellLanguageIT extends UserInterfaceIntegrationTest {
 
     @BeforeEach
     void startStubbedAssistant() throws IOException {
-        upstream = HttpServer.create(new InetSocketAddress(0), 0);
+        upstream = HttpServer.create(new InetSocketAddress(0), 16);
         upstream.createContext("/v1/messages", this::respond);
+        // one exchange the client is still uploading to must not hold up the next request
+        upstream.setExecutor(Executors.newCachedThreadPool());
         upstream.start();
         Configuration.set(API_KEY_ENV, "test-key");
         Configuration.set(BASE_URL_ENV, "http://localhost:" + upstream.getAddress()
@@ -164,6 +168,12 @@ class BuilderShellLanguageIT extends UserInterfaceIntegrationTest {
 
     /** One {@code propose_intent} tool call streamed as the agent service reads it, or a 500. */
     private void respond(HttpExchange exchange) throws IOException {
+        // The request carries the whole assistant guide (~480 KB): read it before answering. Answered
+        // unread, the server drains only 64 KB and closes the connection under a client still uploading,
+        // and that request can hang past the test's wait.
+        try (InputStream body = exchange.getRequestBody()) {
+            body.readAllBytes();
+        }
         if (proposal == null) {
             exchange.sendResponseHeaders(500, -1);
             exchange.close();
