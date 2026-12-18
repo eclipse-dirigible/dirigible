@@ -11,6 +11,9 @@ package org.eclipse.dirigible.database.sql.dialects.snowflake;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+
+import java.util.List;
 
 import org.eclipse.dirigible.database.sql.DataType;
 import org.eclipse.dirigible.database.sql.SqlFactory;
@@ -94,4 +97,12 @@ public class CreateTableTest {
         assertEquals("CREATE  TABLE \"my-schema\".\"CUSTOMERS\" ( \"ID\" INTEGER )", sql);
     }
 
+
+    /**
+     * A standard table has no indexes, so the table paths are told to leave a declared one out.
+     */
+    @Test
+    public void aPlainIndexHasNoStatement() {
+        assertNull(new SnowflakeSqlDialect().createIndex("IDX_T_LINE_PARENT", null, "T_LINE", List.of("PARENT"), null));
+    }
 }
