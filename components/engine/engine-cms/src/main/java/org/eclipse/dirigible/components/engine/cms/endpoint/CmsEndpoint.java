@@ -63,6 +63,12 @@ public class CmsEndpoint extends BaseEndpoint {
      */
     private static final String EXPORTS_FOLDER_NAME = "__EXPORTS";
 
+    /**
+     * The CMS folder a tenant import keeps its fetched archive and work files in. An archive is a
+     * tenant's whole data, of another tenant's before it is this one's: the same roles only.
+     */
+    private static final String IMPORTS_FOLDER_NAME = "__IMPORTS";
+
     /** The cms service. */
     private final CmsService cmsService;
 
@@ -126,13 +132,18 @@ public class CmsEndpoint extends BaseEndpoint {
         while (normalized.startsWith("/")) {
             normalized = normalized.substring(1);
         }
-        if (!normalized.equals(EXPORTS_FOLDER_NAME) && !normalized.startsWith(EXPORTS_FOLDER_NAME + "/")) {
-            return; // the folder itself or anything under it - not merely a name starting with it
+        if (!isOrIsUnder(normalized, EXPORTS_FOLDER_NAME) && !isOrIsUnder(normalized, IMPORTS_FOLDER_NAME)) {
+            return;
         }
         if (!request.isUserInRole(Roles.ADMINISTRATOR.getRoleName()) && !request.isUserInRole(Roles.OPERATOR.getRoleName())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access to the database exports requires the "
                     + Roles.ADMINISTRATOR.getRoleName() + " or " + Roles.OPERATOR.getRoleName() + " role.");
         }
+    }
+
+    /** The folder itself or anything under it - not merely a name starting with it. */
+    private static boolean isOrIsUnder(String path, String folder) {
+        return path.equals(folder) || path.startsWith(folder + "/");
     }
 
     /**

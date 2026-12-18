@@ -13,6 +13,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
@@ -47,7 +48,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @Conditional(TenantExportEnabledCondition.class)
-class TenantExportTables {
+public class TenantExportTables {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(TenantExportTables.class);
 
@@ -69,6 +70,12 @@ class TenantExportTables {
      */
     static final Set<String> BOUND_TO_THE_TENANT_ID =
             Set.of("DIRIGIBLE_WEBHOOK_DELIVERIES", "DIRIGIBLE_WEBHOOK_ATTEMPTS", "DIRIGIBLE_SHARE_LINKS", "DIRIGIBLE_SHARE_LINK_OPENS");
+
+    /**
+     * The columns of the tables copied with a tenant that hold the tenant's id, by table. An import
+     * into another tenant writes its own id there: a copy never names the tenant it came from.
+     */
+    public static final Map<String, String> NAMES_THE_TENANT = Map.of("DIRIGIBLE_MIGRATIONS", "MIGRATION_TENANT");
 
     private final DataSourcesManager dataSourcesManager;
     private final TableService tableService;
