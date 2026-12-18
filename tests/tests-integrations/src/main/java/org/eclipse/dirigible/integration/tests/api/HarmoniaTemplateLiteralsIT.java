@@ -68,14 +68,15 @@ class HarmoniaTemplateLiteralsIT {
                     "classpath*:META-INF/dirigible/template-form-builder-harmonia/**/*.template");
 
     /**
-     * The shells' pages: the shared views, every Harmonia platform shell, Home and the tenant picker.
+     * The shells' pages: the shared views, every Harmonia platform shell, Home, the tenant picker and
+     * the consent page of an assistant's connection.
      */
     private static final List<String> SHELL_PAGES = List.of("classpath*:META-INF/dirigible/application-core/shell/views/*.html",
             "classpath*:META-INF/dirigible/application/**/*.html", "classpath*:META-INF/dirigible/admin/**/*.html",
             "classpath*:META-INF/dirigible/partner/**/*.html", "classpath*:META-INF/dirigible/personal/**/*.html",
             "classpath*:META-INF/dirigible/builder/**/*.html", "classpath*:META-INF/dirigible/database/**/*.html",
             "classpath*:META-INF/dirigible/monitoring/**/*.html", "classpath*:META-INF/dirigible/home/**/*.html",
-            "classpath*:static/tenant-selection.html");
+            "classpath*:static/tenant-selection.html", "classpath*:static/mcp-consent.html");
 
     /** A static attribute a screen reader speaks or a tooltip shows; a bound one is preceded by ':'. */
     static final Pattern STATIC_ATTRIBUTE = Pattern.compile("(?<![:\\w.-])(aria-label|title|placeholder)=\"([A-Z][^\"]*)\"");
@@ -167,6 +168,13 @@ class HarmoniaTemplateLiteralsIT {
     /** An English word in quotes. */
     static final Pattern QUOTED_WORDS = Pattern.compile("'([A-Z][a-z][^']*)'");
 
+    /**
+     * A word written after a reference in a generated page's own title - {@code <title>${appTitle} -
+     * Administration</title>} - which {@link #VISIBLE_TEXT} misses, the text not starting with a
+     * capital (#9495).
+     */
+    static final Pattern TITLE_WORD_AFTER_REFERENCE = Pattern.compile("<title>[^<]*\\}[^<A-Za-z]*([A-Za-z]{2,}[^<]*)</title>");
+
     /** A page's own title element, which no one reads in a shell (see the class comment). */
     private static final Pattern PAGE_TITLE = Pattern.compile("<title>[^<]*</title>");
 
@@ -231,6 +239,7 @@ class HarmoniaTemplateLiteralsIT {
                 collect(problems, path, content, STATIC_LOWERCASE_LABEL, 1);
                 if (path != null && path.endsWith(".html.template")) {
                     collect(problems, path, content, VISIBLE_TEXT, 1);
+                    collect(problems, path, content, TITLE_WORD_AFTER_REFERENCE, 1);
                     collectScreenReaderShapes(problems, path, content);
                 }
             }
@@ -372,7 +381,10 @@ class HarmoniaTemplateLiteralsIT {
                 <input x-h-select-input placeholder="Language" />
                 """, STATIC_ATTRIBUTE, 2);
         collect(problems, "sample", "<button type=\"button\">Cancel</button>\n<span x-text=\"T('k', 'Fine')\"></span>", VISIBLE_TEXT, 1);
-        assertEquals(List.of("sample:1 Choose date", "sample:2 Report preview", "sample:6 Language", "sample:1 Cancel"), problems);
+        collect(problems, "sample", "<title>${appTitle} - Administration</title>\n<title>${appTitle}</title>", TITLE_WORD_AFTER_REFERENCE,
+                1);
+        assertEquals(List.of("sample:1 Choose date", "sample:2 Report preview", "sample:6 Language", "sample:1 Cancel",
+                "sample:1 Administration"), problems);
     }
 
     /**

@@ -31,6 +31,8 @@ import java.util.stream.Collectors;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import org.eclipse.dirigible.components.base.helpers.JsonHelper;
+import org.eclipse.dirigible.components.intent.model.ActionIntent;
+import org.eclipse.dirigible.components.intent.generator.action.ActionIntentGenerator;
 import org.eclipse.dirigible.components.intent.LoggedValue;
 import org.eclipse.dirigible.components.intent.generator.CreateItemsSupport;
 import org.eclipse.dirigible.components.intent.generator.ExportSupport;
@@ -60,6 +62,7 @@ import org.eclipse.dirigible.components.intent.generator.PermissionSupport;
 import org.eclipse.dirigible.components.intent.generator.PickableSupport;
 import org.eclipse.dirigible.components.intent.generator.ProcessAbortSupport;
 import org.eclipse.dirigible.components.intent.generator.StatusStepsSupport;
+import org.eclipse.dirigible.components.intent.generator.ToolSupport;
 import org.eclipse.dirigible.components.intent.generator.TriggerSupport;
 import org.eclipse.dirigible.components.intent.generator.report.ReportIntentGenerator;
 import org.eclipse.dirigible.components.intent.model.AggregateIntent;
@@ -633,6 +636,13 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                        .isEmpty()) {
                 putWebhooks(entityMap, entity, exportLedger);
             }
+            // The tools the application offers to assistants over this entity (#9351): the REST template
+            // renders each into the entity's controller, so it reads through the controller's own gate.
+            // Emitted only when declared, so a model that offers nothing generates byte-identically.
+            List<Map<String, Object>> tools = ToolSupport.entityTools(entity, model);
+            if (!tools.isEmpty()) {
+                entityMap.put(ToolSupport.MODEL_KEY, tools);
+            }
             // Custom Java imports for the generated entity Repository (e.g. a calculated-field action's
             // CalculatedField class). Base64-encoded to match the EDM editor's serialization, which the
             // generation pipeline decodes before emitting them into the import block.
@@ -1183,6 +1193,15 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 own.put("help", help);
             }
             texts.put(generates.getName(), own);
+        }
+        // A call action's dialog texts (#9495), under its own name beside the create-froms'.
+        for (ActionIntent action : model.getActions()) {
+            Map<String, Object> own = ActionIntentGenerator.dialogTexts(action);
+            if (action.getName() != null && !action.getName()
+                                                   .isBlank()
+                    && !own.isEmpty()) {
+                texts.put(action.getName(), own);
+            }
         }
         return texts;
     }
@@ -2794,11 +2813,14 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
      * {@code readOnly: true} relation (#8662) - one only the system sets - carries the
      * {@code isReadOnlyProperty} flag a {@code readOnly} field does, so the same templates keep it off
      * the New/Edit inputs, show a set value in the read-only details, drop it from a user create and
-     * keep the stored value on a user update. Nothing is emitted for an ordinary relation.
+     * keep the stored value on a user update. A {@code readOnly} relation that {@code follows:} (#9475)
+     * is not system-owned in that sense - its value is derived, not kept - so it carries
+     * {@code followsDerived} instead (see {@code buildFollows}). Nothing is emitted for an ordinary
+     * relation.
      */
     private static void putFixedRelation(Map<String, Object> p, String ownerEntity, RelationIntent relation) {
         String name = IntentNaming.pascalCase(relation.getName());
-        if (relation.isReadOnly()) {
+        if (relation.isReadOnly() && relation.getFollows() == null) {
             p.put("isReadOnlyProperty", "true");
         }
         if (relation.isFixedOnceCreated()) {
@@ -4381,6 +4403,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 property.put("followsPathExpression", path.expression());
                 property.put("followsPathRelation", IntentNaming.pascalCase(follows.relation()));
                 property.put("followsPathProperty", path.property());
+                putFollowsWriter(property, relation);
                 continue;
             }
             FieldIntent compared = target.getFields()
@@ -4409,10 +4432,26 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 property.put("followsFrom", String.valueOf(follows.from()));
                 property.put("followsLength", String.valueOf(follows.length()));
             }
+            putFollowsWriter(property, relation);
         }
         if (walker != null && !walker.hops()
                                      .isEmpty()) {
             entityMap.put("followsLoads", pathLoadsOf(walker));
+        }
+    }
+
+    /**
+     * Who writes a following to-one (#9475): {@code followsOtherwise} is the key of the record it takes
+     * when what it follows gives none (as text, the model turns a number into a double), and
+     * {@code followsDerived} marks a {@code readOnly} one - never a caller's, computed again by the
+     * repository on every create and full-row update and shown disabled by the forms.
+     */
+    private static void putFollowsWriter(Map<String, Object> property, RelationIntent relation) {
+        if (relation.getFollowsOtherwise() != null) {
+            property.put("followsOtherwise", relation.getFollowsOtherwise());
+        }
+        if (relation.isReadOnly()) {
+            property.put("followsDerived", "true");
         }
     }
 
@@ -6804,10 +6843,11 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
      */
     // The singular "rollupGuard" is no longer emitted (#7448 made it a list) but stays here so an .edm
     // authored before that keeps round-tripping as an object rather than a JSON string.
-    private static final Set<String> STRUCTURED_ATTRIBUTES = Set.of("rollupGuards", "rollupGuard", "checks", "labelParts", "aggregateKeys",
-            "groupingKeys", "relatedEntities", "scopedCalendars", "agreeGuards", "lifecycleStatusNameList", "duplicateReset",
-            "duplicateDefaults", "lookupColumns", "languages", "widgets", "customActionLabels", "customActionTexts", "generateRefusals",
-            "processTaskLabels", "mailTexts", "singleFlags", "reports", "collectionColumns", "roundToLoads", "resolveCopies", "share");
+    private static final Set<String> STRUCTURED_ATTRIBUTES =
+            Set.of("rollupGuards", "rollupGuard", "checks", "labelParts", "aggregateKeys", "groupingKeys", "relatedEntities",
+                    "scopedCalendars", "agreeGuards", "lifecycleStatusNameList", "duplicateReset", "duplicateDefaults", "lookupColumns",
+                    "languages", "widgets", "customActionLabels", "customActionTexts", "generateRefusals", "processTaskLabels", "mailTexts",
+                    "singleFlags", "reports", "collectionColumns", "roundToLoads", "resolveCopies", "share", "tools");
 
     /**
      * Compact, non-HTML-escaping JSON for the structured {@code .edm} attributes. Compact so the value

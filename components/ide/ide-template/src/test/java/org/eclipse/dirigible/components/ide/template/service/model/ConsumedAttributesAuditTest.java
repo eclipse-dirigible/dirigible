@@ -52,6 +52,19 @@ class ConsumedAttributesAuditTest {
     }
 
     @Test
+    void staysSilentForNumberPartitionColumnsTheDaoStageReads() {
+        String model = """
+                {"model":{"entities":[{"name":"Invoice","properties":[
+                  {"name":"Number","dataType":"VARCHAR","numberPer":"Company","numberPartitionColumns":"INVOICE_COMPANY"}]}]}}
+                """;
+
+        List<String> warnings = ConsumedAttributesAudit.unconsumed("invoices.model", model, "template-x/template.js",
+                Set.of("name", "dataType", "numberPer"));
+
+        assertTrue(warnings.isEmpty(), warnings.toString());
+    }
+
+    @Test
     void staysSilentWhenTheTemplateReadsIt() {
         String model = """
                 {"model":{"entities":[{"name":"Book","properties":[

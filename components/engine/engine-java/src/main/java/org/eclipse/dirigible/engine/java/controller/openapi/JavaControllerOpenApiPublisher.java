@@ -10,11 +10,10 @@
 package org.eclipse.dirigible.engine.java.controller.openapi;
 
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
+import java.util.Map.Entry;
 
 import org.eclipse.dirigible.components.openapi.domain.OpenAPI;
 import org.eclipse.dirigible.components.openapi.service.OpenAPIService;
@@ -22,6 +21,7 @@ import org.eclipse.dirigible.sdk.platform.Documentation;
 import org.eclipse.dirigible.engine.java.controller.ControllerEntry;
 import org.eclipse.dirigible.engine.java.controller.ParamBinding;
 import org.eclipse.dirigible.engine.java.controller.Route;
+import org.eclipse.dirigible.engine.java.controller.schema.OperationSchemas;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -29,7 +29,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.JsonNodeFactory;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Reflects a {@link ControllerEntry} into a minimal OpenAPI 3.0 fragment and persists it through
@@ -37,9 +41,11 @@ import tools.jackson.databind.ObjectMapper;
  * automatically.
  *
  * <p>
- * The schema content is deliberately conservative: bodies and return types are described as
- * {@code object} / {@code array} / scalar with no property-level introspection. We can enrich the
- * generator in a follow-up without changing the publish/retract contract.
+ * Parameters, bodies and results are described by {@link OperationSchemas}, the schemas the Model
+ * Context Protocol tool list shows for the same operation (#9349). Those are JSON Schema 2020-12
+ * and the aggregated document is OpenAPI 3.0, so each is written through
+ * {@link #openApi30(JsonNode)}: a value that may be {@code null} is {@code nullable: true} here, a
+ * {@code ["string", "null"]} type there. Nothing else differs.
  */
 @Component
 public class JavaControllerOpenApiPublisher {
@@ -155,26 +161,23 @@ public class JavaControllerOpenApiPublisher {
         op.put("tags", List.of(simpleName(entry.fqn())));
 
         List<Map<String, Object>> parameters = new ArrayList<>();
-        for (ParamBinding b : route.paramBindings()) {
+        List<ParamBinding> bindings = route.paramBindings();
+        for (int i = 0; i < bindings.size(); i++) {
+            ParamBinding b = bindings.get(i);
             if (b.kind() == ParamBinding.Kind.PATH) {
-                parameters.add(parameterSpec(b.name(), "path", true, b.targetType()));
+                parameters.add(parameterSpec(b.name(), "path", true, OperationSchemas.parameter(route, i)));
             } else if (b.kind() == ParamBinding.Kind.QUERY) {
-                parameters.add(parameterSpec(b.name(), "query", false, b.targetType()));
+                parameters.add(parameterSpec(b.name(), "query", false, OperationSchemas.parameter(route, i)));
             }
         }
         if (!parameters.isEmpty()) {
             op.put("parameters", parameters);
         }
 
-        for (ParamBinding b : route.paramBindings()) {
-            if (b.kind() == ParamBinding.Kind.BODY) {
-                op.put("requestBody", requestBodySpec(b.targetType()));
-                break;
-            }
-        }
+        OperationSchemas.body(route)
+                        .ifPresent(schema -> op.put("requestBody", requestBodySpec(schema)));
 
-        op.put("responses", responsesSpec(route.method()
-                                               .getReturnType()));
+        op.put("responses", responsesSpec(route));
 
         if (route.roles() != null && !route.roles()
                                            .isEmpty()) {
@@ -188,70 +191,102 @@ public class JavaControllerOpenApiPublisher {
         return op;
     }
 
-    private static Map<String, Object> parameterSpec(String name, String in, boolean required, Class<?> type) {
+    private static Map<String, Object> parameterSpec(String name, String in, boolean required, ObjectNode schema) {
         Map<String, Object> p = new LinkedHashMap<>();
         p.put("name", name);
         p.put("in", in);
+        JsonNode description = schema.get("description");
+        if (description != null) {
+            p.put("description", description.asString());
+        }
         p.put("required", required);
-        p.put("schema", schemaFor(type));
+        p.put("schema", openApi30(schema));
         return p;
     }
 
-    private static Map<String, Object> requestBodySpec(Class<?> type) {
+    private static Map<String, Object> requestBodySpec(ObjectNode schema) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("required", true);
         Map<String, Object> jsonMedia = new LinkedHashMap<>();
-        jsonMedia.put("schema", schemaFor(type));
+        jsonMedia.put("schema", openApi30(schema));
         body.put("content", Map.of("application/json", jsonMedia));
         return body;
     }
 
-    private static Map<String, Object> responsesSpec(Class<?> returnType) {
+    private static Map<String, Object> responsesSpec(Route route) {
         Map<String, Object> responses = new LinkedHashMap<>();
-        if (returnType == void.class) {
-            responses.put("200", Map.of("description", "OK"));
-            return responses;
-        }
         Map<String, Object> ok = new LinkedHashMap<>();
         ok.put("description", "OK");
-        Map<String, Object> jsonMedia = new LinkedHashMap<>();
-        jsonMedia.put("schema", schemaFor(returnType));
-        ok.put("content", Map.of("application/json", jsonMedia));
+        Class<?> returnType = route.method()
+                                   .getReturnType();
+        if (returnType != void.class) {
+            Map<String, Object> media = new LinkedHashMap<>();
+            String mediaType = CharSequence.class.isAssignableFrom(returnType) ? "text/plain" : "application/json";
+            media.put("schema", OperationSchemas.result(route.method())
+                                                .map(JavaControllerOpenApiPublisher::openApi30)
+                                                .orElseGet(() -> JsonNodeFactory.instance.objectNode()
+                                                                                         .put("type", "string")));
+            ok.put("content", Map.of(mediaType, media));
+        }
         responses.put("200", ok);
         return responses;
     }
 
-    private static Map<String, Object> schemaFor(Class<?> type) {
-        Map<String, Object> schema = new LinkedHashMap<>();
-        if (type == String.class || type == CharSequence.class) {
-            schema.put("type", "string");
-            return schema;
+    /**
+     * A JSON Schema 2020-12 of {@link OperationSchemas} as an OpenAPI 3.0 schema: a type that also
+     * names {@code null} becomes the other type with {@code nullable: true}, and an enumeration drops
+     * its {@code null}. The one difference between the schema this document shows and the one the tool
+     * list shows.
+     *
+     * @param schema the schema, which is not changed
+     * @return the OpenAPI 3.0 schema
+     */
+    static ObjectNode openApi30(JsonNode schema) {
+        ObjectNode converted = (ObjectNode) schema.deepCopy();
+        convert(converted);
+        return converted;
+    }
+
+    private static void convert(ObjectNode schema) {
+        JsonNode type = schema.get("type");
+        if (type != null && type.isArray()) {
+            ArrayNode named = JsonNodeFactory.instance.arrayNode();
+            boolean nullable = false;
+            for (JsonNode element : type) {
+                if ("null".equals(element.asString())) {
+                    nullable = true;
+                } else {
+                    named.add(element);
+                }
+            }
+            if (named.size() == 1) {
+                schema.set("type", named.get(0));
+            } else {
+                schema.set("type", named);
+            }
+            if (nullable) {
+                schema.put("nullable", true);
+                if (schema.get("enum") instanceof ArrayNode constants) {
+                    for (int i = constants.size() - 1; i >= 0; i--) {
+                        if (constants.get(i)
+                                     .isNull()) {
+                            constants.remove(i);
+                        }
+                    }
+                }
+            }
         }
-        if (type == int.class || type == Integer.class || type == long.class || type == Long.class || type == short.class
-                || type == Short.class || type == byte.class || type == Byte.class) {
-            schema.put("type", "integer");
-            return schema;
+        if (schema.get("properties") instanceof ObjectNode properties) {
+            for (Entry<String, JsonNode> property : properties.properties()) {
+                convert((ObjectNode) property.getValue());
+            }
         }
-        if (type == double.class || type == Double.class || type == float.class || type == Float.class) {
-            schema.put("type", "number");
-            return schema;
+        if (schema.get("items") instanceof ObjectNode items) {
+            convert(items);
         }
-        if (type == boolean.class || type == Boolean.class) {
-            schema.put("type", "boolean");
-            return schema;
+        if (schema.get("additionalProperties") instanceof ObjectNode values) {
+            convert(values);
         }
-        if (type == UUID.class) {
-            schema.put("type", "string");
-            schema.put("format", "uuid");
-            return schema;
-        }
-        if (Collection.class.isAssignableFrom(type)) {
-            schema.put("type", "array");
-            schema.put("items", Map.of("type", "object"));
-            return schema;
-        }
-        schema.put("type", "object");
-        return schema;
     }
 
     private static String simpleName(String fqn) {

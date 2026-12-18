@@ -472,12 +472,18 @@ document.addEventListener('alpine:init', () => {
       // record, the defaults and the URL prefills are in the form, so only a change the user makes
       // moves the value, and the first pass decides whether what the form holds is the computed record
       // or the user's own pick.
+#if($property.followsDerived == "true")
+      // Read-only (#9475): the picker is disabled and the server derives the value on every save, so
+      // the preview always follows - there is no pick of the user's to keep.
+      this.follows${property.name} = { on: true, value: null, pass: 0 };
+#else
       this.follows${property.name} = { on: true, value: null, pass: 0 };
       this.${dollar}watch('form.${property.name}', (v) => {
         const follows = this.follows${property.name};
         if (v == null || v === '') follows.on = true;
         else if (String(v) !== follows.value) follows.on = false;
       });
+#end
 #if($property.followsKind == "path")
       this.${dollar}watch('form.${property.followsPathRelation}', () => this.applyFollows${property.name}(false));
 #else
@@ -807,7 +813,7 @@ document.addEventListener('alpine:init', () => {
         if (id == null) return;
         const option = await this.adoptCreatedOption(this['options' + field], id, lookups[field]);
         this.form[field] = String(id);
-        this.rememberInlineCreated(this.inlineCreated, T('$projectName:${tprefix}.t.' + entity, entity), id, option);
+        this.rememberInlineCreated(this.inlineCreated, label || entity, id, option);
       });
     },
 #end
@@ -1000,6 +1006,10 @@ document.addEventListener('alpine:init', () => {
         { conditions: [{ propertyName: '${property.followsTargetProperty}', operator: 'IN', value: prefixes }] }, { baseUrl: '' });
       let found = null;
       for (const row of rows || []) {
+#if($property.relationshipEntityName == $name)
+        // The record being edited is never its own match: its stored text may be a prefix of the new one (#9481).
+        if (this.form.${primaryKeysString} != null && row.${property.widgetDropDownKey} === this.form.${primaryKeysString}) continue;
+#end
         const candidate = row.${property.followsTargetProperty};
         if (candidate != null && (found == null || String(candidate).length > String(found.${property.followsTargetProperty}).length)) found = row;
       }
@@ -1019,7 +1029,12 @@ document.addEventListener('alpine:init', () => {
 #end
       const rows = await App.services.api.post('${property.widgetDropdownControllerUrl}/search',
         { equals: { ${property.followsTargetProperty}: value } }, { baseUrl: '' });
+#if($property.relationshipEntityName == $name)
+      const others = (rows || []).filter((row) => this.form.${primaryKeysString} == null || row.${property.widgetDropDownKey} !== this.form.${primaryKeysString});
+      return others.length === 1 ? others[0].${property.widgetDropDownKey} : null;
+#else
       return rows && rows.length === 1 ? rows[0].${property.widgetDropDownKey} : null;
+#end
 #end
 #end
     },
@@ -1037,25 +1052,45 @@ document.addEventListener('alpine:init', () => {
       } catch (e) {
         console.error('[${name}FormPage] follows refresh failed for ${property.name}', e);
       }
+#if($property.followsOtherwise)
+      // Nothing to follow gives the record the model names (otherwise:, #9475), as the server does.
+      if (next == null) next = '${property.followsOtherwise}';
+#end
+#if($property.followsDerived == "true" && !$property.followsOtherwise)
+      if (pass !== follows.pass) return;
+      // Read-only (#9475): no match shows no record - the server refuses a required one on save.
+      const current = this.form.${property.name};
+      const computed = next == null ? '' : String(next);
+      follows.value = computed;
+      if (!this.isPreview && String(current ?? '') !== computed) {
+        this.form.${property.name} = computed === '' ? null : computed;
+        if (computed !== '') await this.ensureHeldOptions();
+      }
+#else
       if (next == null || pass !== follows.pass) return;
       const current = this.form.${property.name};
       const computed = String(next);
+#if($property.followsDerived != "true")
       if (first) follows.on = current == null || current === '' || String(current) === computed;
+#end
       follows.value = computed;
       if (follows.on && !this.isPreview && String(current ?? '') !== computed) {
         this.form.${property.name} = computed;
         await this.ensureHeldOptions();
       }
+#end
     },
 #end
 #end
 
     // Client-side schema (mirrors NOT NULL / format constraints). The server remains
     // the source of truth — its 422 causes are mapped via baseFormPage.applyApiError.
+    // A read-only following relation (#9475) is not checked here: the server derives it on save and
+    // names the field to correct when it finds no record.
     validationSchema() {
       return {
 #foreach($property in $properties)
-#if(!$property.dataAutoIncrement && !$property.isCalculatedProperty && $property.isRequiredProperty == "true" && !$property.dataDefaultValue)
+#if(!$property.dataAutoIncrement && !$property.isCalculatedProperty && $property.followsDerived != "true" && $property.isRequiredProperty == "true" && !$property.dataDefaultValue)
         ${property.name}: [{ rule: 'required', message: T('$projectName:${tprefix}.messages.error.required', 'This field is required.') }],
 #elseif(!$property.dataAutoIncrement && !$property.isCalculatedProperty && $property.widgetType == "EMAIL")
         ${property.name}: [{ rule: 'email', message: T('$projectName:${tprefix}.messages.error.email', 'Enter a valid email address.') }],
@@ -1069,7 +1104,7 @@ document.addEventListener('alpine:init', () => {
     validationLabels() {
       return {
 #foreach($property in $properties)
-#if(!$property.dataAutoIncrement && !$property.isCalculatedProperty && (($property.isRequiredProperty == "true" && !$property.dataDefaultValue) || $property.widgetType == "EMAIL"))
+#if(!$property.dataAutoIncrement && !$property.isCalculatedProperty && $property.followsDerived != "true" && (($property.isRequiredProperty == "true" && !$property.dataDefaultValue) || $property.widgetType == "EMAIL"))
 #if($property.widgetLabel)#set($vlabel = $property.widgetLabelJs)#else#set($vlabel = $property.name)#end
         ${property.name}: T('$projectName:${tprefix}.t.${property.dataName}', '${vlabel}'),
 #end

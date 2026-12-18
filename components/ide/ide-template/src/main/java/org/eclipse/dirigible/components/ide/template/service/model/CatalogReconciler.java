@@ -35,6 +35,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
+import com.google.gson.JsonParseException;
+
 /**
  * Brings a model's catalogs in the other languages along with a Generate, and reports in the
  * Problems view what a person has to decide. Each Generate of the model file replaces its entries.
@@ -48,6 +50,8 @@ import org.springframework.stereotype.Component;
  * replaced by the platform's plural forms where the catalog still carries the platform's old text
  * ({@link ModelCatalogMigration}); one the project translated itself is reported.</li>
  * </ul>
+ * A catalog that cannot be read - a translator's trailing comma - is left as it is and reported
+ * (#9498): the English output does not depend on it, so the Generate still writes it.
  */
 @Component
 class CatalogReconciler {
@@ -146,14 +150,14 @@ class CatalogReconciler {
             if (catalog == null || !catalog.exists()) {
                 continue;
             }
-            Map<String, Object> root = ModelJson.parseObject(content(catalog));
-            Map<String, Object> translations = section(root, prefix, TEXTS_SECTION);
+            String localePath = CATALOGS_FOLDER + "/" + locale.getName() + "/" + catalogName;
+            Map<String, Object> root = readCatalog(catalog, localePath, warnings);
+            Map<String, Object> translations = root == null ? null : section(root, prefix, TEXTS_SECTION);
             if (translations == null) {
                 continue;
             }
             if (FormCatalogMigration.migrate(fields, translations, used)) {
-                migrated.add(
-                        new GeneratedFile(null, CATALOGS_FOLDER + "/" + locale.getName() + "/" + catalogName, JavaScriptJson.pretty(root)));
+                migrated.add(new GeneratedFile(null, localePath, JavaScriptJson.pretty(root)));
             }
             for (String key : FormCatalogMigration.unusedKeys(translations, used)) {
                 warnings.add("The " + locale.getName() + " catalog of the form keeps [t." + key
@@ -165,9 +169,11 @@ class CatalogReconciler {
             }
         }
 
-        File previous = projectObject.getFile(ModelTranslations.catalogPath(path));
-        if (previous != null && previous.exists()) {
-            Map<String, Object> previousTranslations = section(ModelJson.parseObject(content(previous)), prefix, TEXTS_SECTION);
+        String previousPath = ModelTranslations.catalogPath(path);
+        File previous = projectObject.getFile(previousPath);
+        Map<String, Object> previousRoot = previous != null && previous.exists() ? readCatalog(previous, previousPath, warnings) : null;
+        if (previousRoot != null) {
+            Map<String, Object> previousTranslations = section(previousRoot, prefix, TEXTS_SECTION);
             List<Map.Entry<Field, String>> changes =
                     previousTranslations == null ? List.of() : FormCatalogMigration.changedTexts(fields, previousTranslations);
             for (Map.Entry<Field, String> change : changes) {
@@ -197,16 +203,19 @@ class CatalogReconciler {
             if (catalog == null || !catalog.exists()) {
                 continue;
             }
-            Map<String, Object> root = ModelJson.parseObject(content(catalog));
-            Map<String, Object> checks = section(root, prefix, CHECKS_SECTION);
+            String localePath = CATALOGS_FOLDER + "/" + locale.getName() + "/" + catalogName;
+            Map<String, Object> root = readCatalog(catalog, localePath, warnings);
+            Map<String, Object> checks = root == null ? null : section(root, prefix, CHECKS_SECTION);
             if (checks == null) {
                 continue;
             }
             ModelCatalogMigration.Result result = ModelCatalogMigration.migrate(checks, written, locale.getName(), platform);
             if (result.changed()) {
-                migrated.add(
-                        new GeneratedFile(null, CATALOGS_FOLDER + "/" + locale.getName() + "/" + catalogName, JavaScriptJson.pretty(root)));
+                migrated.add(new GeneratedFile(null, localePath, JavaScriptJson.pretty(root)));
             }
+            result.unread()
+                  .forEach((key, error) -> warnings.add("The platform's " + locale.getName() + " catalog cannot be read (" + error
+                          + "), so [checks." + key + "] of " + localePath + " was not brought to its plural forms."));
             for (String key : result.kept()) {
                 String forms = ModelCatalogMigration.pluralForms(key, written)
                                                     .stream()
@@ -218,6 +227,24 @@ class CatalogReconciler {
         }
         report("/" + project + "/" + path, MODEL_PROBLEM_TYPE, MODEL_PROBLEM_CATEGORY, warnings);
         return migrated;
+    }
+
+    /**
+     * Reads a catalog of the project.
+     *
+     * @param catalog the catalog file
+     * @param path its project-relative path, for the warning
+     * @param warnings where an unreadable catalog is reported
+     * @return the catalog, or {@code null} when it is not a JSON object
+     */
+    private static Map<String, Object> readCatalog(File catalog, String path, List<String> warnings) {
+        try {
+            return ModelJson.parseObject(content(catalog));
+        } catch (JsonParseException e) {
+            LOGGER.debug("The catalog [{}] cannot be read", LogSanitizer.sanitize(path), e);
+            warnings.add(path + " cannot be read (" + ModelJson.parseError(e) + "); its translations were not checked.");
+            return null;
+        }
     }
 
     /** The project's locale folders other than the generated one. */

@@ -190,6 +190,15 @@ final class ModelTemplateAdapters {
         // string.
         parameters.put("appTitleJson", JsonLiterals.escape(String.valueOf(parameters.get("appTitle"))));
         parameters.put("appDescription", strOr(model, "description", ""));
+        // The header names the application in the reader's language (#9495) when the model authors its
+        // title or description: catalog entries t.appTitle / t.appDescription, read through T() from an
+        // attribute. A bare project name is no text to translate.
+        if (blankToNull(str(model, "title")) != null) {
+            parameters.put("appTitleJs", JsLiterals.attributeSafe(str(model, "title")));
+        }
+        if (blankToNull(str(model, "description")) != null) {
+            parameters.put("appDescriptionJs", JsLiterals.attributeSafe(str(model, "description")));
+        }
         // An explicit generate-time icon wins over the model's, which wins over a neutral default.
         String appIcon = blankToNull(str(parameters, "appIcon"));
         if (appIcon == null) {
@@ -440,7 +449,43 @@ final class ModelTemplateAdapters {
         parameters.put("javaGenFolderName", NamingHelper.sanitizeJavaIdentifier(str(parameters, "genFolderName")));
         parameters.put("javaPerspectiveName", NamingHelper.sanitizeJavaIdentifier(str(parameters, "perspectiveName")));
         parameters.put("roles", reportRoles(model));
+        resolveReportTools(model);
         return new PreparedModel(model, false);
+    }
+
+    /**
+     * Prepares the tools a report offers to assistants (the intent's {@code tools:}, #9351) for the
+     * generated controller: each tool's Java names, its description as a string literal and the roles
+     * that may see it, and - for the typed row a tool answers - each column's property name and Java
+     * type.
+     *
+     * @param model the parsed report model
+     */
+    private static void resolveReportTools(Map<String, Object> model) {
+        List<Map<String, Object>> tools = asMaps(model.get("tools"));
+        if (tools.isEmpty()) {
+            return;
+        }
+        Map<String, Object> security = asMap(model.get("security"));
+        String roles = security == null ? null : ToolLiterals.roles(str(security, "roleRead"), null);
+        for (Map<String, Object> tool : tools) {
+            ToolLiterals.name(tool);
+            if (roles != null) {
+                tool.put("rolesJava", roles);
+            }
+        }
+        Set<String> taken = new HashSet<>();
+        for (Map<String, Object> column : asMaps(model.get("columns"))) {
+            String alias = strOr(column, "alias", "");
+            column.put("toolProperty", ToolLiterals.property(alias, taken));
+            column.put("toolJavaClass", ToolLiterals.rowClass(ModelDataTypes.parse(str(column, "type"))
+                                                                            .javaClass()));
+            column.put("aliasJava", JavaLiterals.escape(alias));
+            column.put("labelJava", JavaLiterals.escape(strOr(column, "label", alias)));
+        }
+        for (Map<String, Object> parameter : asMaps(model.get("parameters"))) {
+            parameter.put("nameJava", JavaLiterals.escape(str(parameter, "name")));
+        }
     }
 
     /**

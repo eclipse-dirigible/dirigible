@@ -194,6 +194,10 @@
   // catalogs, i18next not even loaded), true when the catalogs are live.
   let initPromise;
 
+  // Whether the last init failed - its false is then no default language but a load still to do,
+  // which the next AppI18nAddNamespaces runs again (#9461).
+  let initFailed = false;
+
   const alpineStarted = new Promise(resolve => document.addEventListener('alpine:init', resolve, { once: true }));
 
   // The language the labels render in: the locale store's, once settled. The store checks the saved
@@ -294,6 +298,7 @@
     } catch (e) {
       // Untranslated fallbacks keep rendering - the page stays fully usable in English.
       console.error('i18n: catalogs unavailable, using built-in labels', e);
+      initFailed = true;
       return false;
     }
   };
@@ -330,11 +335,21 @@
   // the projects of the perspectives it aggregates (their generated entity/label keys live in each
   // project's own namespace). In the default language only the chrome overrides of the namespaces are read (#9325); no-op for namespaces
   // already loaded; already-rendered T() bindings re-evaluate through the store's version bump.
+  // A namespace is marked loaded before its request, so the calls that arrive together ask for it once,
+  // and unmarked when the request fails, so the next call asks again (#9461).
   window.AppI18nAddNamespaces = async (extra) => {
+    let missing = [];
     try {
-      const active = await initPromise;
+      const pending = initPromise;
+      let active = await pending;
+      // A failed first load is run again, once per call; the calls that arrive together share the run.
+      if (initFailed && initPromise === pending) {
+        initFailed = false;
+        initPromise = init();
+      }
+      if (initPromise !== pending) active = await initPromise;
       if (!active && !defaultLanguage) return;
-      const missing = (extra || []).filter(ns => ns && !loadedNamespaces.has(ns));
+      missing = (extra || []).filter(ns => ns && !loadedNamespaces.has(ns));
       if (!missing.length) return;
       missing.forEach(ns => loadedNamespaces.add(ns));
       if (!active) {
@@ -357,6 +372,7 @@
       const store = window.Alpine && Alpine.store('i18n');
       if (store) store.version++;
     } catch (e) {
+      missing.forEach(ns => loadedNamespaces.delete(ns));
       console.error('i18n: additional catalogs unavailable', e);
     }
   };

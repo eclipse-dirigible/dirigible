@@ -181,7 +181,20 @@ final class StatusSymbolResolver {
             // OWN target, which need not be a status (a payment method, a document kind).
             for (Object relationNode : asList(entity.get("relations"))) {
                 Map<?, ?> relation = asMap(relationNode);
-                if (relation == null || relation.get("init") == null) {
+                if (relation == null) {
+                    continue;
+                }
+                // The record a following to-one falls back to (`follows: { of, otherwise }`, #9475) is a
+                // seed row of its target too, by id or by name.
+                Map<?, ?> follows = asMap(relation.get("follows"));
+                if (follows != null && follows.get("otherwise") != null) {
+                    Integer fallback = resolveScalar(follows.get("otherwise"), new Target(text(relation, "to"), text(relation, "model")),
+                            "entity [" + entityName + "] relation [" + text(relation, "name") + "] follows otherwise");
+                    if (fallback != null) {
+                        put(follows, "otherwise", String.valueOf(fallback));
+                    }
+                }
+                if (relation.get("init") == null) {
                     continue;
                 }
                 Target target = new Target(text(relation, "to"), text(relation, "model"));
