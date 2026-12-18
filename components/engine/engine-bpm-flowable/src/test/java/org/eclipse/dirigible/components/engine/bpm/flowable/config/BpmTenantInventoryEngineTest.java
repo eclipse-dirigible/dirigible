@@ -171,7 +171,7 @@ class BpmTenantInventoryEngineTest {
         start(ALPHA, REMINDER);
         start(BETA, ORDER);
         List<TenantProcessCount> before = inventory.count(ALPHA);
-        BpmTenantSuspension suspension = new BpmTenantSuspension(engine);
+        BpmTenantSuspension suspension = new BpmTenantSuspension(engine, List.of());
 
         suspension.suspend(ALPHA);
         assertEquals(0, engine.getManagementService()
