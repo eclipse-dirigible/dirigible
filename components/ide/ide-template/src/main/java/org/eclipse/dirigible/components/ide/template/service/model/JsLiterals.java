@@ -69,6 +69,28 @@ final class JsLiterals {
     }
 
     /**
+     * Escapes a value for the body of a single-quoted JavaScript string that is also safe inside a
+     * double-quoted HTML attribute ({@code x-text="T('key', '...')"}): letters, digits and a few
+     * punctuation marks verbatim, everything else - quotes, {@code <}, {@code &}, any non-ASCII letter
+     * - as {@code \\uXXXX}.
+     *
+     * @param value the raw value
+     * @return the escaped value, ready to be placed between two apostrophes in an attribute
+     */
+    static String attributeSafe(String value) {
+        StringBuilder escaped = new StringBuilder(value.length() * 2);
+        for (int index = 0; index < value.length(); index++) {
+            char character = value.charAt(index);
+            if (Character.isLetterOrDigit(character) && character < 128 || " -_.,:;()+/*=!?@%".indexOf(character) >= 0) {
+                escaped.append(character);
+            } else {
+                escaped.append(String.format("\\u%04x", (int) character));
+            }
+        }
+        return escaped.toString();
+    }
+
+    /**
      * The authored default of a property as the JavaScript value the item dialog seeds a new line with,
      * or null when the property has no default to seed.
      *

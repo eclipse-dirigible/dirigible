@@ -249,9 +249,10 @@ class I18nKeyCoverageIT {
     void everyGeneratedPageKeyIsInTheSharedChrome() {
         Map<String, String> catalog = generatedChrome("en-US");
         Map<String, Set<String>> used = usedKeys(GENERATED_KEY);
-        // A key built at run time ('...t.' + entity - the app's own entity names) is not a key.
+        // A key built at run time ('...t.' + entity - the app's own entity names) is not a key, and one
+        // of the `t` section (`t.appTitle`, #9495) is the model's own catalog that Generate writes.
         used.keySet()
-            .removeIf(key -> key.isEmpty() || key.endsWith("."));
+            .removeIf(key -> key.isEmpty() || key.endsWith(".") || key.startsWith("t."));
         assertTrue(used.size() > 50, "only " + used.size() + " generated-page keys found - a source pattern stopped matching");
         List<String> missing = new ArrayList<>();
         used.forEach((key, files) -> {
