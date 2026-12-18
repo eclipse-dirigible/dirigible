@@ -9,6 +9,7 @@
  */
 package org.eclipse.dirigible.components.data.csvim.synchronizer;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -139,6 +140,28 @@ class CsvimSynchronizerSeedPackTest {
     @Test
     void anUnknownImportIntoIsRefused() {
         assertThrows(ParseException.class, () -> synchronizer.parseImpl("/project/demo.csvim", csvimInto("\"importInto\": \"never\",")));
+    }
+
+    @Test
+    void aCsvimNamesTheFurtherTablesThatMustBeEmpty() throws ParseException {
+        Csvim csvim = synchronizer
+                                  .parseImpl("/project/demo.csvim", csvimInto(
+                                          "\"importInto\": \"emptyTables\", \"alsoEmpty\": [\"CUSTOMERS_CUSTOMER\", \"STORES_STORE\"],"))
+                                  .get(0);
+
+        assertArrayEquals(new String[] {"CUSTOMERS_CUSTOMER", "STORES_STORE"}, csvim.getAlsoEmpty());
+    }
+
+    @Test
+    void alsoEmptyWithoutImportIntoIsRefused() {
+        assertThrows(ParseException.class,
+                () -> synchronizer.parseImpl("/project/demo.csvim", csvimInto("\"alsoEmpty\": [\"CUSTOMERS_CUSTOMER\"],")));
+    }
+
+    @Test
+    void aBlankAlsoEmptyTableIsRefused() {
+        assertThrows(ParseException.class,
+                () -> synchronizer.parseImpl("/project/demo.csvim", csvimInto("\"importInto\": \"emptyTables\", \"alsoEmpty\": [\" \"],")));
     }
 
     @Test

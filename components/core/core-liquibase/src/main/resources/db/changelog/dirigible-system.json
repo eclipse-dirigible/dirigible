@@ -14408,6 +14408,43 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "add-DIRIGIBLE_CSVIM_CSVIM_ALSO_EMPTY",
+        "author": "dirigible",
+        "comment": "Further tables that must be empty for a csvim limited to emptyTables to be imported (#9480).",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "columnExists": {
+                  "tableName": "DIRIGIBLE_CSVIM",
+                  "columnName": "CSVIM_ALSO_EMPTY"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "addColumn": {
+              "tableName": "DIRIGIBLE_CSVIM",
+              "columns": [
+                {
+                  "column": {
+                    "name": "CSVIM_ALSO_EMPTY",
+                    "type": "VARCHAR(2000)"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
     }
   ]
 }
