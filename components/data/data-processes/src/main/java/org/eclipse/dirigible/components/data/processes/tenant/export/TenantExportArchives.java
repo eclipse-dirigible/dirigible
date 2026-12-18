@@ -348,7 +348,10 @@ class TenantExportArchives {
                                            .open()) {
                 if (name.endsWith(CSV_EXTENSION)) {
                     MessageDigest digest = sha256();
-                    long records = copyCountingCsvRecords(new DigestInputStream(content, digest), zip);
+                    long records;
+                    try (DigestInputStream digested = new DigestInputStream(content, digest)) {
+                        records = copyCountingCsvRecords(digested, zip);
+                    }
                     // the first record is the header
                     tables.add(new TableEntry(name.substring(0, name.length() - CSV_EXTENSION.length()), Math.max(0, records - 1),
                             HexFormat.of()

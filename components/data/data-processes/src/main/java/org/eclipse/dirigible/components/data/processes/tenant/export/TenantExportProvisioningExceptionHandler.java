@@ -34,7 +34,7 @@ class TenantExportProvisioningExceptionHandler {
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
-    ResponseEntity<TenantProvisioningError> handleUnreadableBody(HttpMessageNotReadableException ex) {
+    ResponseEntity<TenantProvisioningError> handleUnreadableBody() {
         return body(HttpStatus.BAD_REQUEST, "The request body is not valid");
     }
 
