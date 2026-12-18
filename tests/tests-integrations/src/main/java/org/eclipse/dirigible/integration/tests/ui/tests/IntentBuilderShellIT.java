@@ -10,11 +10,13 @@
 package org.eclipse.dirigible.integration.tests.ui.tests;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.Executors;
 
 import org.awaitility.Awaitility;
 import org.eclipse.dirigible.commons.config.Configuration;
@@ -94,8 +96,10 @@ public class IntentBuilderShellIT extends UserInterfaceIntegrationTest {
 
     @BeforeEach
     void startStubbedAssistant() throws IOException {
-        upstream = HttpServer.create(new InetSocketAddress(0), 0);
+        upstream = HttpServer.create(new InetSocketAddress(0), 16);
         upstream.createContext("/v1/messages", this::respondWithProposal);
+        // one exchange the client is still uploading to must not hold up the next request
+        upstream.setExecutor(Executors.newCachedThreadPool());
         upstream.start();
         Configuration.set(API_KEY_ENV, "test-key");
         Configuration.set(BASE_URL_ENV, "http://localhost:" + upstream.getAddress()
@@ -121,6 +125,12 @@ public class IntentBuilderShellIT extends UserInterfaceIntegrationTest {
      * is exactly the assembly this journey is meant to exercise end to end.
      */
     private void respondWithProposal(HttpExchange exchange) throws IOException {
+        // The request carries the whole assistant guide (~480 KB): read it before answering. Answered
+        // unread, the server drains only 64 KB and closes the connection under a client still uploading,
+        // and that request can hang past the test's wait.
+        try (InputStream body = exchange.getRequestBody()) {
+            body.readAllBytes();
+        }
         String toolInput = new Gson().toJson(
                 Map.of("explanation", "Added an Expense entity with a description and an amount.", "yaml", PROPOSED_INTENT));
         StringBuilder stream = new StringBuilder();
