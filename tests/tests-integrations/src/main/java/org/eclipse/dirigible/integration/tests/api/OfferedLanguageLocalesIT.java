@@ -179,6 +179,40 @@ class OfferedLanguageLocalesIT extends IntegrationTest {
         }
     }
 
+    /**
+     * #9476: a module's own chrome override file and the generated {@code <model>.model.json} carry the
+     * same top-level key; the answer has both sections, and the override wins the leaf they share, in
+     * the default language and in Bulgarian. {@code -chrome} sorts before {@code .model}, so a plain
+     * name order would let the generated file win.
+     */
+    @Test
+    void a_chrome_override_file_merges_into_the_generated_catalog_of_its_namespace() {
+        for (String locale : List.of("en-US", "bg-BG")) {
+            write("/i18n/" + locale + "/acc.model.json", "{ \"acc-model\": { \"t\": { \"name\": \"generated " + locale
+                    + "\" }, \"defaults\": { \"addChild\": \"Add child\"," + " \"other\": \"kept\" } } }");
+            write("/i18n/" + locale + "/acc-chrome.json",
+                    "{ \"acc-model\": { \"defaults\": { \"addChild\": \"Add sub-account " + locale + "\" } } }");
+        }
+        synchronizationProcessor.forceProcessSynchronizers();
+
+        for (String language : List.of("en", "bg")) {
+            String locale = "en".equals(language) ? "en-US" : "bg-BG";
+            String base = "translations.'" + locale + "'.'" + PROJECT + "'.'acc-model'";
+            restAssuredExecutor.execute(() -> given().queryParam("extensionPoints", "platform-locales", "application-locales")
+                                                     .queryParam("langs", language)
+                                                     .queryParam("namespaces", PROJECT)
+                                                     .header("Cache-Control", "no-cache")
+                                                     .when()
+                                                     .get(LOCALES)
+                                                     .then()
+                                                     .statusCode(200)
+                                                     .body(base + ".t.name", equalTo("generated " + locale))
+                                                     .body(base + ".defaults.other", equalTo("kept"))
+                                                     .body(base + ".defaults.addChild", equalTo("Add sub-account " + locale)),
+                    ASSERTION_TIMEOUT_SECONDS);
+        }
+    }
+
     private void write(String path, String content) {
         repository.createResource(PROJECT_PATH + path, content.getBytes(StandardCharsets.UTF_8), false, "application/json", true);
     }
