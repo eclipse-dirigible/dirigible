@@ -1017,7 +1017,7 @@ document.addEventListener('alpine:init', () => {
       if (this.currentPath.indexOf('/app/') === 0) return this.hostedAppTrail();
       const [top, rest, ...inner] = this.currentPath.split('/').filter(Boolean);
       if (top === 'settings') return this.settingsTrail(rest ? decodeURIComponent(rest) : '', inner.join('/'));
-      const BUILTIN = { inbox: 'Inbox', issues: 'Issues', documents: 'Documents', reports: 'Reports' };
+      const BUILTIN = { inbox: 'Inbox', proposals: 'Proposals', issues: 'Issues', documents: 'Documents', reports: 'Reports' };
       if (!BUILTIN[top]) return [];
       const label = T('application-core:shell.nav.' + top, BUILTIN[top]);
       const reports = Alpine.store('reports');

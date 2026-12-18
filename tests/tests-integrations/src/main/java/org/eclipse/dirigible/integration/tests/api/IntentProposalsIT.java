@@ -579,8 +579,10 @@ class IntentProposalsIT extends IntegrationTest {
                                                        .getConnection();
                 PreparedStatement statement = connection.prepareStatement(
                         "UPDATE DIRIGIBLE_MCP_PROPOSALS SET MCPPROPOSAL_EXPIRES_AT = ? WHERE MCPPROPOSAL_ID = ?")) {
+            // a day back: JDBC writes the timestamp in the JVM's zone and the entity reads the
+            // column as UTC, so a minute back is still ahead on a machine east of UTC
             statement.setTimestamp(1, Timestamp.from(Instant.now()
-                                                            .minus(1, ChronoUnit.MINUTES)));
+                                                            .minus(1, ChronoUnit.DAYS)));
             statement.setLong(2, proposalId);
             assertEquals(1, statement.executeUpdate(), "the proposal's row");
         }
