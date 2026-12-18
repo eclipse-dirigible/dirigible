@@ -134,12 +134,30 @@ class TenantImportServiceTest {
         verify(process, times(1)).start(anyLong());
     }
 
+    /** An export's link is good once, so a caller that asks again has a new one. */
     @Test
-    void anImportFromAnotherArchiveIsRefusedWhileOneRuns() {
+    void askedAgainWhileItRunsWithANewLinkToTheSameTenantsArchiveAnswersTheImportThatRuns() {
+        TenantImport first = service.request(ACME, "provisioner", from("source", LINK));
+
+        TenantImport again = service.request(ACME, "provisioner", from("source", LINK + "-a-newer-link"));
+
+        assertEquals(first.getId(), again.getId());
+        assertEquals(LINK + "-a-newer-link", again.getLink(), "not fetched yet: the newer link ended the one it was asked with");
+        assertEquals(1, rows.size());
+        verify(process, times(1)).start(anyLong());
+
+        service.archived(first.getId(), "/__IMPORTS/tenant-imports/1/archive.zip");
+        TenantImport afterTheFetch = service.request(ACME, "provisioner", from("source", LINK + "-a-third-link"));
+        assertEquals(first.getId(), afterTheFetch.getId());
+        assertNull(afterTheFetch.getLink(), "fetched: no link is kept any more");
+    }
+
+    @Test
+    void anImportFromAnotherTenantsArchiveIsRefusedWhileOneRuns() {
         service.request(ACME, "provisioner", from("source", LINK));
 
         ResponseStatusException refused =
-                assertThrows(ResponseStatusException.class, () -> service.request(ACME, "provisioner", from("source", LINK + "-other")));
+                assertThrows(ResponseStatusException.class, () -> service.request(ACME, "provisioner", from("another-source", LINK)));
 
         assertEquals(HttpStatus.CONFLICT, refused.getStatusCode());
         assertFalse(refused.getReason()

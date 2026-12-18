@@ -88,7 +88,7 @@ class TenantImportService {
     record Source(String tenantId, String link, String path) {
 
         /**
-         * What a repeated request is recognised by. The link itself is not kept.
+         * What a request repeated after a failure is recognised by. The link itself is not kept.
          *
          * @return a hash of the tenant and of the link or the path
          */
@@ -112,9 +112,10 @@ class TenantImportService {
      * @param tenantId the tenant
      * @param requestedBy who asks
      * @param source where the archive comes from
-     * @return the import: the one that runs when this request is the one it was asked for with, the
-     *         failed one of this request started again, or a new one
-     * @throws ResponseStatusException 409 while an import from another archive runs
+     * @return the import: the one that runs when it is from the same tenant's archive (whatever the
+     *         link of this request - a repeat brings a new one), the failed one of this very request
+     *         started again, or a new one
+     * @throws ResponseStatusException 409 while an import from another tenant's archive runs
      */
     TenantImport request(String tenantId, String requestedBy, Source source) {
         String hash = source.hash();
@@ -126,13 +127,19 @@ class TenantImportService {
                                                    .filter(TenantImport::isActive)
                                                    .findFirst();
                 if (active.isPresent()) {
-                    if (hash.equals(active.get()
-                                          .getSourceHash())) {
-                        return new Asked(active.get(), false);
+                    // a caller that asks again does so with a new link - an export's link is good once -
+                    // so the import that runs is recognised by the tenant its archive is of
+                    if (source.tenantId()
+                              .equals(active.get()
+                                            .getSourceTenantId())) {
+                        TenantImport running = active.get();
+                        // the link it was asked with may have been ended by the new one
+                        running.renewLink(hash, source.link());
+                        return new Asked(imports.save(running), false);
                     }
                     throw new ResponseStatusException(HttpStatus.CONFLICT, "Import [" + active.get()
                                                                                               .getId()
-                            + "] of tenant [" + tenantId + "] is still running, from another archive");
+                            + "] of tenant [" + tenantId + "] is still running, from the archive of another tenant");
                 }
                 Optional<TenantImport> failed = all.stream()
                                                    .filter(earlier -> earlier.getStatus() == TenantImportStatus.FAILED)

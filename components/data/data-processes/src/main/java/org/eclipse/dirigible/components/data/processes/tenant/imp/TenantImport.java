@@ -158,6 +158,20 @@ public class TenantImport {
         this.status = status;
     }
 
+    /**
+     * Takes the link of a request that asks again while this import has not fetched its archive: asking
+     * the export for a new link ended the one this import was asked with.
+     *
+     * @param newHash what the request is recognised by
+     * @param newLink its link, null for a request that names a path
+     */
+    void renewLink(String newHash, String newLink) {
+        if (archivePath == null && link != null && newLink != null) {
+            this.link = newLink;
+            this.sourceHash = newHash;
+        }
+    }
+
     /** @return whether it is asked for or running */
     public boolean isActive() {
         return status == TenantImportStatus.REQUESTED || status == TenantImportStatus.RUNNING;
