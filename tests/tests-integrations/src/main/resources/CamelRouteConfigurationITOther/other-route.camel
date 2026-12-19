@@ -1,0 +1,10 @@
+- route:
+    id: CamelRouteConfigurationITOtherRoute
+    from:
+      uri: platform-http
+      parameters:
+        path: CamelRouteConfigurationITOtherRoute
+        httpMethodRestrict: GET
+      steps:
+        - setBody:
+            constant: Answered by the other route

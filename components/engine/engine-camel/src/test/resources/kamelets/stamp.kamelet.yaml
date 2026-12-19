@@ -1,0 +1,15 @@
+apiVersion: camel.apache.org/v1
+kind: Kamelet
+metadata:
+  name: stamp
+spec:
+  definition:
+    title: Stamp
+    description: Sets the body to a fixed text
+    type: object
+  template:
+    from:
+      uri: kamelet:source
+      steps:
+        - setBody:
+            constant: stamped
