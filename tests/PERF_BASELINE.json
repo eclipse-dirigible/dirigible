@@ -1,5 +1,5 @@
 {
-  "recordedAt": "2026-12-18T14:57:51.517592341Z",
+  "recordedAt": "2026-12-19T08:05:28.488727818Z",
   "environment": {
     "hikariMaximumPoolSize": {
       "DefaultDB": 20,
@@ -15,38 +15,38 @@
   },
   "steps": {
     "listPage": {
-      "p50Millis": 292.9,
-      "p95Millis": 428.6,
+      "p50Millis": 272.6,
+      "p95Millis": 372.6,
       "statements": 8
     },
     "listCount": {
-      "p50Millis": 259.2,
-      "p95Millis": 374.7,
+      "p50Millis": 239.7,
+      "p95Millis": 372.6,
       "statements": 8
     },
     "search": {
-      "p50Millis": 260.9,
-      "p95Millis": 375.3,
+      "p50Millis": 324.3,
+      "p95Millis": 445.0,
       "statements": 8
     },
     "create": {
-      "p50Millis": 282.5,
-      "p95Millis": 433.7,
+      "p50Millis": 268.3,
+      "p95Millis": 432.4,
       "statements": 14
     },
     "transition": {
-      "p50Millis": 317.1,
-      "p95Millis": 440.1,
+      "p50Millis": 282.3,
+      "p95Millis": 445.0,
       "statements": 15
     },
     "print": {
-      "p50Millis": 464.9,
-      "p95Millis": 683.7,
+      "p50Millis": 506.1,
+      "p95Millis": 626.3,
       "statements": 7
     },
     "inbox": {
-      "p50Millis": 392.3,
-      "p95Millis": 577.0,
+      "p50Millis": 380.2,
+      "p95Millis": 545.7,
       "statements": 10
     }
   }
