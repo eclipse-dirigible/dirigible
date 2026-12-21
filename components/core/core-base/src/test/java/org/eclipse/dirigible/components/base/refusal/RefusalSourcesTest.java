@@ -113,9 +113,8 @@ class RefusalSourcesTest {
             new OutOfScopeForm("EntityController.java.template", "CONTAINS needs a text field", DEVELOPER_FACING),
             new OutOfScopeForm("EntityController.java.template", "Unknown filter field", DEVELOPER_FACING),
             new OutOfScopeForm("reportFileEntity.java.template", "e.getMessage()",
-                    "developer-facing: a report parameter's syntax (conventions.md)"),
-            new OutOfScopeForm("Export.java.template", "ex.getMessage()",
-                    "developer-facing: a report source's parameter, refused by the report's own repository (conventions.md)"));
+                    "developer-facing: an unknown report column or operator, or a pattern on a number column - what only a hand-made"
+                            + " request sends; a value that does not read as its type is a keyed refusal (#9542)"));
 
     /**
      * Files still answering a refusal in English, each with the issue that moves it to the catalog. An

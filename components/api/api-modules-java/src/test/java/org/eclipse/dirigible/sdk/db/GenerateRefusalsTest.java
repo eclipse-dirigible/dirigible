@@ -163,4 +163,28 @@ class GenerateRefusalsTest {
                 refusal.getMessage());
         assertNull(refusal.getMessageKey());
     }
+
+    /**
+     * dirigible #9542: a report value that does not read as its type names the column by its translated
+     * label, in the reader's language, carrying the report's key.
+     */
+    @Test
+    void aReportValueOfTheWrongTypeNamesTheColumnByItsTranslatedLabel() {
+        String report = "shop:Sales-report";
+        CheckMessages.CatalogReader catalogs = (language, key) -> !"bg".equals(language) ? null : switch (key) {
+            case "application-core:generated.checks.reportValueInvalid" -> "„{value}“ не е валидна стойност за „{column}“";
+            case "shop:Sales-report.t.Quantity" -> "Количество";
+            default -> null;
+        };
+        GenerateRefusals.Label quantity = new GenerateRefusals.Label("Quantity", report + ".t.Quantity");
+
+        ValidationException refusal = GenerateRefusals.reportValueInvalid("bg", catalogs, report, "1.5", quantity);
+
+        assertEquals("„1.5“ не е валидна стойност за „Количество“", refusal.getMessage());
+        assertEquals(report + ".checks.reportValueInvalid", refusal.getMessageKey());
+        assertEquals(Map.of("value", "1.5", "column", "Количество"), refusal.getMessageParams());
+        assertEquals("\"1.5\" is not a valid value for Quantity",
+                GenerateRefusals.reportValueInvalid(null, catalogs, report, "1.5", quantity)
+                                .getMessage());
+    }
 }

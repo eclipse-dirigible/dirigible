@@ -99,6 +99,18 @@ public final class GenerateRefusals {
     public static final String REPORT_VALUE_TOO_LARGE_TEXT = "report column [{column}] holds [{value}], too large to be read exactly";
 
     /**
+     * The key, under a catalog's {@code checks}, of the sentence refusing a report filter or parameter
+     * value that does not read as its column's or parameter's type (#9542).
+     */
+    public static final String REPORT_VALUE_INVALID_KEY = "reportValueInvalid";
+
+    /**
+     * The default-language sentence refusing a report value that does not read as its type:
+     * {@code {value}} is the value as sent, {@code {column}} the label of the column or parameter.
+     */
+    public static final String REPORT_VALUE_INVALID_TEXT = "\"{value}\" is not a valid value for {column}";
+
+    /**
      * The key, under a catalog's {@code checks}, of the sentence refusing a report value the target
      * field cannot hold without rounding.
      */
@@ -279,6 +291,26 @@ public final class GenerateRefusals {
      */
     public static ValidationException fromItem(String catalog, ValidationException refused, Label item, Object id) {
         return fromItem(CheckMessages.language(), CheckMessages::readCatalog, catalog, refused, item, id);
+    }
+
+    /**
+     * The refusal of a report filter or parameter value that does not read as its type - a fraction for
+     * a whole-number column, a number beyond its type, a date that is none (#9542) - naming the column
+     * or parameter by its label in the reader's language.
+     *
+     * @param catalog the report's catalog, or {@code null}
+     * @param value the value as sent
+     * @param column the column's or parameter's label
+     * @return the exception to throw - mapped to HTTP 400 carrying the key and the parameters
+     */
+    public static ValidationException reportValueInvalid(String catalog, Object value, Label column) {
+        return reportValueInvalid(CheckMessages.language(), CheckMessages::readCatalog, catalog, value, column);
+    }
+
+    static ValidationException reportValueInvalid(String language, CheckMessages.CatalogReader catalogs, String catalog, Object value,
+            Label column) {
+        return refusal(language, catalogs, catalog, REPORT_VALUE_INVALID_KEY, REPORT_VALUE_INVALID_TEXT,
+                CheckMessages.params("value", value, "column", label(language, catalogs, column)));
     }
 
     /**
