@@ -270,8 +270,8 @@ document.addEventListener('alpine:init', () => App.leaveGuard.install());
  *   - FIXED widths. The columns are sized from their kind (a number column narrower than a text one,
  *     the trailing row-actions column narrow) and the space the list has - never from the values in
  *     it - so loading, paging, sorting or filtering never moves a column.
- *   - TRUNCATION with a tooltip. A value that does not fit ends in an ellipsis; hovering the cell shows
- *     the whole value (a native title, set only while the text is actually cut).
+ *   - TRUNCATION with a tooltip. A value that does not fit ends in an ellipsis; hovering or focusing
+ *     the cell shows the whole value (only while the text is actually cut).
  *   - DRAG to resize. Each header has a grip on its right edge, a focusable separator operated like
  *     Harmonia's Split gutter: ArrowLeft / ArrowRight by 10 px, with Shift by 100 px. Widths are NOT
  *     persisted in v1: a reload starts from the defaults again.
@@ -290,11 +290,12 @@ document.addEventListener('alpine:init', () => App.leaveGuard.install());
  * policy sets table-layout: fixed in css/app.css TOGETHER with an explicit table width (the sum of
  * the columns), which is what lets a fixed-layout list scroll sideways.
  *
- * The tooltip is the native `title`, not `x-h-tooltip-trigger.truncated`. Harmonia's tooltip is an
- * absolutely positioned sibling of its trigger, so in the header and first-column cells - sticky,
- * hence positioned, and truncating (overflow: hidden) - it is clipped by its own cell; and it needs a
- * trigger and a tooltip element in every cell of every row, each trigger a tab stop. The full value
- * also stays one click away in the record's own form.
+ * The tooltip is Harmonia's: since 3.10 the list templates put `x-h-tooltip-trigger.truncated.auto` on
+ * every value cell, on a sort header's button and on a plain header, and the trigger shows its own
+ * text in a tooltip it builds the first time it is needed. A cut cell is a tab stop, so the keyboard
+ * reaches the whole value too. Measured on 3.10.0, a 20-row page of 8 columns takes 3 ms more to
+ * render in Chromium and 11 ms more in Firefox. `tooltip` below, the native `title`, serves the list
+ * pages generated before that, which carry no trigger until their next Generate (#7427).
  */
 App.listColumns = {
   // Default and minimum widths per column kind, in rem so they follow the user's zoom/font size.
@@ -389,9 +390,20 @@ App.listColumns = {
     });
   },
 
+  // The grip is absolute, so its header has to be positioned. A pinned header is (sticky); any other is
+  // made `relative`, with priority: Harmonia unpins a `data-sticky-from` header in a narrow container
+  // with an important `static`, and the grip would hang from the table instead of from its header.
+  // A header that can be pinned is read again on every pass without the value written here, so it is
+  // sticky again once its container is wide enough.
+  anchor(th) {
+    const pinnable = th.hasAttribute('data-sticky');
+    if (!pinnable && th.style.position) return;
+    if (pinnable) th.style.removeProperty('position');
+    if (getComputedStyle(th).position === 'static') th.style.setProperty('position', 'relative', 'important');
+  },
+
   addGrip(th, state) {
     if (th.querySelector(':scope > [data-col-grip]')) return;
-    if (getComputedStyle(th).position === 'static') th.style.position = 'relative';
     const grip = document.createElement('span');
     grip.setAttribute('data-col-grip', '');
     grip.setAttribute('role', 'separator');
@@ -457,6 +469,13 @@ App.listColumns = {
     return range.getBoundingClientRect().width > content + 0.05;
   },
 
+  // Is this element a Harmonia tooltip trigger? The directive keeps its state on the element.
+  hasOwnTooltip(el) {
+    return !!el && Object.prototype.hasOwnProperty.call(el, '_h_tooltip');
+  },
+
+  // The native title of a list page generated before Harmonia 3.10; a cell or a sort header that is
+  // a Harmonia tooltip trigger shows its own tooltip and gets none.
   // Tooltip only while the value is actually cut; the cell (or a header's label) is what truncates.
   // The row-actions cell holds no value, and an open menu inside a cell is measured with it: either
   // would put the menu's items on the cell as a native title, a second menu under the real one (#8432).
@@ -464,6 +483,7 @@ App.listColumns = {
     if (!event.target.closest || event.target.closest('[role="menu"]')) return;
     const cell = event.target.closest('td, th');
     if (!cell || cell.hasAttribute('data-row-actions')) return;
+    if (this.hasOwnTooltip(cell) || this.hasOwnTooltip(cell.querySelector('[data-slot="table-head-button"]'))) return;
     const label = cell.tagName === 'TH' ? cell.querySelector('[data-col-label], span') : null;
     const target = label || cell;
     const cut = this.isCut(target);
@@ -480,9 +500,13 @@ App.listColumns = {
     const container = table.closest('[data-slot="table-container"]') || table.parentElement;
     const state = { table, userSized: false, scheduled: false };
     table.setAttribute('data-list-columns', '');
+    let observer;
     const layout = () => {
       state.scheduled = false;
-      this.heads(table).forEach((th) => this.addGrip(th, state));
+      this.heads(table).forEach((th) => {
+        this.anchor(th);
+        this.addGrip(th, state);
+      });
       if (state.userSized) {
         // A column that appeared after the user resized others gets its default, not zero.
         this.heads(table).forEach((th) => { if (!th.style.width) this.setWidth(th, this.baseWidth(th)); });
@@ -490,6 +514,8 @@ App.listColumns = {
       } else {
         this.fit(table, container);
       }
+      // What this pass wrote to the header is not a change to lay out again for.
+      observer.takeRecords();
     };
     const schedule = () => {
       if (state.scheduled) return;
@@ -497,7 +523,7 @@ App.listColumns = {
       requestAnimationFrame(layout);
     };
     // Header cells rendered by x-for (the self-service lists) or shown by a role gate arrive later.
-    const observer = new MutationObserver(schedule);
+    observer = new MutationObserver(schedule);
     if (table.tHead) observer.observe(table.tHead, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
     const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
     if (resizeObserver && container) resizeObserver.observe(container);

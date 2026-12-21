@@ -93,11 +93,6 @@
          the shell that embeds it. */
       html, body { height: 100%; background-color: var(--background); color: var(--foreground); }
       [x-cloak] { display: none !important; }
-      /* On a phone the first column scrolls with the others (#8676), as in the shell's app.css: its
-         nowrap text, pinned, could take the whole table. */
-      @media (width < 48rem) {
-        th[data-sticky="start"], td[data-sticky="start"] { position: static; }
-      }
     </style>
   </head>
   <body class="vbox size-full" x-data="reportPage" x-cloak>
@@ -361,7 +356,7 @@
           <table x-h-table :data-borders="preview ? null : 'both'">
             <thead x-h-table-header>
               <tr x-h-table-row>
-                <template x-for="(col, i) in columns" :key="i"><th x-h-table-head scope="col" :data-sticky="i === 0 ? 'start' : null" :class="alignClass(col)" x-text="columnLabel(col)"></th></template>
+                <template x-for="(col, i) in columns" :key="i"><th x-h-table-head scope="col" :data-sticky="i === 0 ? 'start' : null" :data-sticky-from="i === 0 ? '2xl' : null" :class="alignClass(col)" x-text="columnLabel(col)"></th></template>
               </tr>
             </thead>
             <tbody x-h-table-body>
@@ -370,13 +365,13 @@
 #if($drill)
                   <!-- Drill-down (#8374): the first cell opens the list of the records this row counts. -->
                   <template x-for="(col, ci) in columns" :key="ci">
-                    <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="alignClass(col)">
+                    <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" :class="alignClass(col)">
                       <template x-if="ci === 0 && drillHref(row)"><a :href="drillHref(row)" target="_parent" class="font-medium underline" x-text="cellText(col, row)"></a></template>
                       <template x-if="!(ci === 0 && drillHref(row))"><span x-text="cellText(col, row)"></span></template>
                     </td>
                   </template>
 #else
-                  <template x-for="(col, ci) in columns" :key="ci"><td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="alignClass(col)" x-text="cellText(col, row)"></td></template>
+                  <template x-for="(col, ci) in columns" :key="ci"><td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" :class="alignClass(col)" x-text="cellText(col, row)"></td></template>
 #end
                 </tr>
               </template>
@@ -387,7 +382,7 @@
             <tfoot x-h-table-footer x-show="showTotals">
               <tr x-h-table-row>
                 <template x-for="(col, ci) in columns" :key="ci">
-                  <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" class="font-semibold" :class="alignClass(col)" x-text="ci === 0 ? T('application-core:shell.report.total', 'Total') : totalText(col)"></td>
+                  <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" class="font-semibold" :class="alignClass(col)" x-text="ci === 0 ? T('application-core:shell.report.total', 'Total') : totalText(col)"></td>
                 </template>
               </tr>
             </tfoot>

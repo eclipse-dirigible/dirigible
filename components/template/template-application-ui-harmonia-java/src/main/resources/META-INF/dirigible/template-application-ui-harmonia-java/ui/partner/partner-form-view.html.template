@@ -327,7 +327,7 @@
             <div x-show="child.error" x-h-alert data-variant="negative" role="alert"><div x-h-alert-description x-text="child.error"></div></div>
             <template x-if="child.calendar">
               <div x-show="child.state === 'default'" style="min-height: 420px">
-                <div x-h-calendar="child.calCfg" style="height: 420px"
+                <div x-h-calendar="child.calCfg" class="border rounded-md" style="height: 420px"
                      :aria-label="T('$projectName:${tprefix}.defaults.calendar', 'Calendar')"
                      :data-today-label="T('$projectName:${tprefix}.defaults.today', 'Today')"
                      :data-day-label="T('$projectName:${tprefix}.defaults.day', 'Day')"
@@ -353,7 +353,7 @@
                   <thead x-h-table-header>
                     <tr x-h-table-row>
                       <template x-for="(col, ci) in child.columns" :key="col.name">
-                        <th x-h-table-head scope="col" :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''" x-text="T(col.tkey, col.label)"></th>
+                        <th x-h-table-head scope="col" :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" :class="col.number ? 'text-right' : ''" x-text="T(col.tkey, col.label)"></th>
                       </template>
                       <!-- As wide as its one button: an unsized header takes an equal share of the table. -->
                       <th x-h-table-head scope="col" style="width: 3.5rem" x-show="childEditable(child)"></th>
@@ -365,16 +365,18 @@
                            a record that may not change lists its rows read only. -->
                       <tr x-h-table-row :data-hoverable="childEditable(child) ? 'true' : null" :class="childEditable(child) ? 'cursor-pointer' : ''" @click="childRowClicked($event, child, row)">
                         <template x-for="(col, ci) in child.columns" :key="col.name">
-                          <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''"><a x-show="col.link &amp;&amp; linkHref(row[col.name])" :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" data-row-control x-text="linkHref(row[col.name])"></a><span x-show="!(col.link &amp;&amp; linkHref(row[col.name]))" x-text="displayChild(child, row, col)"></span></td>
+                          <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" :class="col.number ? 'text-right' : ''"><a x-show="col.link &amp;&amp; linkHref(row[col.name])" :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" data-row-control x-text="linkHref(row[col.name])"></a><span x-show="!(col.link &amp;&amp; linkHref(row[col.name]))" x-text="displayChild(child, row, col)"></span></td>
                         </template>
                         <td x-h-table-cell class="text-right" x-show="childEditable(child)">
                           <button x-h-button data-variant="transparent" data-size="icon-sm" :aria-label="T('$projectName:${tprefix}.defaults.delete', 'Delete')" data-row-control @click="deleteChildRow(child, row)"><svg role="presentation" x-h-lucide data-lucide="trash-2"></svg></button>
                         </td>
                       </tr>
                     </template>
-                    <tr x-h-table-row x-show="child.rows.length === 0">
-                      <td x-h-table-cell :colspan="child.columns.length + (childEditable(child) ? 1 : 0)" class="text-center" x-text="T('$projectName:${tprefix}.messages.noDataYet', 'No {{name}} yet', { name: T(child.tkey, child.label) })"></td>
-                    </tr>
+                    <template x-if="child.rows.length === 0">
+                      <tr x-h-table-row>
+                        <td x-h-table-cell :colspan="child.columns.length + (childEditable(child) ? 1 : 0)" class="text-center" x-text="T('$projectName:${tprefix}.messages.noDataYet', 'No {{name}} yet', { name: T(child.tkey, child.label) })"></td>
+                      </tr>
+                    </template>
                   </tbody>
                 </table>
               </div>
@@ -424,7 +426,6 @@
     <div x-h-dialog style="width: 92vw; max-width: 640px;">
       <div x-h-dialog-header>
         <h2 x-h-dialog-title x-text="childFor ? T(childFor.tkey, childFor.label) : ''"></h2>
-        <button type="button" x-h-dialog-close @click="childDialog = false" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
       </div>
       <div x-h-dialog-content>
         <div x-show="childError" x-h-alert data-variant="negative" role="alert"><div x-h-alert-description x-text="childError"></div></div>
@@ -497,7 +498,6 @@
     <div x-h-dialog role="alertdialog">
       <div x-h-dialog-header>
         <h2 x-h-dialog-title x-text="childDeleteTarget ? T('$projectName:${tprefix}.defaults.deleteTitle', 'Delete {{name}}?', { name: T(childDeleteTarget.child.rowTkey, childDeleteTarget.child.rowLabel) }) : ''"></h2>
-        <button type="button" x-h-dialog-close @click="childDeleteOpen = false" :disabled="childDeleteBusy" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
       </div>
       <div x-h-dialog-content><p x-h-text.muted x-text="childDeleteTarget ? T('$projectName:${tprefix}.messages.deleteConfirm', 'Are you sure you want to delete {{name}}? This action cannot be undone.', { name: T(childDeleteTarget.child.rowTkey, childDeleteTarget.child.rowLabel) }) : ''"></p></div>
       <div x-h-dialog-footer>
@@ -517,7 +517,6 @@
     <div x-h-dialog>
       <div x-h-dialog-header>
         <span x-h-dialog-title x-text="T('$projectName:${tprefix}.defaults.deleteTitle', 'Delete {{name}}?', { name: T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}') })"></span>
-        <button type="button" x-h-dialog-close @click="deleteOpen = false" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
       </div>
       <div x-h-dialog-content><p x-h-text.muted x-text="T('$projectName:${tprefix}.messages.deleteConfirm', 'Are you sure you want to delete {{name}}? This action cannot be undone.', { name: T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}') })"></p></div>
       <div x-h-dialog-footer>
@@ -538,7 +537,6 @@
     <div x-h-dialog>
       <div x-h-dialog-header>
         <h2 x-h-dialog-title x-text="T('$projectName:${tprefix}.messages.unsavedChanges', 'Unsaved changes')"></h2>
-        <button x-h-dialog-close @click="leaveKeepEditing()" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
       </div>
       <div x-h-dialog-content>
         <p x-text="T('$projectName:${tprefix}.messages.unsavedChangesConfirm', 'This form has changes that have not been saved yet.')"></p>
