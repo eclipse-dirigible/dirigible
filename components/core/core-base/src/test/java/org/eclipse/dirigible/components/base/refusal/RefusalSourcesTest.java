@@ -166,29 +166,35 @@ class RefusalSourcesTest {
 
     private static final String PREFIX = "application-core:refusals.";
 
+    /** The language the code's default texts are written in. */
+    private static final String DEFAULT_LOCALE = "en-US";
+
     @Test
     void everyRefusalSentenceIsInTheCatalogInEveryLanguage() {
         Path root = repositoryRoot();
         Map<String, String> used = refusalsInSources(root);
         assertFalse(used.isEmpty(), "no refusal sentence found - the source pattern stopped matching");
-        Map<String, String> english = catalog(root, "en-US");
-        Map<String, String> bulgarian = catalog(root, "bg-BG");
+        // Every shipped language, whichever locale folders there are (#9590); English is the one whose
+        // text must equal the code's.
+        List<String> locales = locales(root);
+        assertTrue(locales.contains(DEFAULT_LOCALE) && locales.size() > 1,
+                "the platform catalog's locale folders stopped being found: " + locales);
         List<String> problems = new ArrayList<>();
-        used.forEach((key, text) -> {
-            String path = key.substring(PREFIX.length());
-            String en = english.get(path);
-            if (en == null && english.get(path + "_other") == null) {
-                problems.add("en-US: " + key + " missing");
-            } else if (en != null && !en.equals(unescape(text))) {
-                problems.add("en-US: " + key + " reads [" + en + "], the code's [" + unescape(text) + "]");
-            }
-            String bg = bulgarian.getOrDefault(path, bulgarian.get(path + "_other"));
-            if (bg == null) {
-                problems.add("bg-BG: " + key + " missing");
-            } else if (!placeholders(bg).equals(placeholders(unescape(text)))) {
-                problems.add("bg-BG: " + key + " placeholders " + placeholders(bg) + " != " + placeholders(unescape(text)));
-            }
-        });
+        for (String locale : locales) {
+            Map<String, String> catalog = catalog(root, locale);
+            used.forEach((key, text) -> {
+                String path = key.substring(PREFIX.length());
+                String translated = catalog.getOrDefault(path, catalog.get(path + "_other"));
+                if (translated == null) {
+                    problems.add(locale + ": " + key + " missing");
+                } else if (DEFAULT_LOCALE.equals(locale) && catalog.get(path) != null && !catalog.get(path)
+                                                                                                 .equals(unescape(text))) {
+                    problems.add(locale + ": " + key + " reads [" + catalog.get(path) + "], the code's [" + unescape(text) + "]");
+                } else if (!placeholders(translated).equals(placeholders(unescape(text)))) {
+                    problems.add(locale + ": " + key + " placeholders " + placeholders(translated) + " != " + placeholders(unescape(text)));
+                }
+            });
+        }
         assertEquals(List.of(), problems, "refusal sentences out of step with the platform catalog");
     }
 
@@ -392,6 +398,19 @@ class RefusalSourcesTest {
     }
 
     /** The {@code refusals} section of a language's platform catalog, flattened. */
+    /** The platform catalog's locale folders that carry a {@code refusals.json}, by name. */
+    private static List<String> locales(Path root) {
+        try (Stream<Path> folders = Files.list(root.resolve(CATALOG))) {
+            return folders.filter(folder -> Files.isRegularFile(folder.resolve("refusals.json")))
+                          .map(folder -> folder.getFileName()
+                                               .toString())
+                          .sorted()
+                          .toList();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
     private static Map<String, String> catalog(Path root, String locale) {
         JsonObject refusals = JsonParser.parseString(read(root.resolve(CATALOG + locale + "/refusals.json")))
                                         .getAsJsonObject()

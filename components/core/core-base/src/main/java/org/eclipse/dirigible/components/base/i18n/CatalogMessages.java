@@ -273,7 +273,8 @@ public final class CatalogMessages {
     /**
      * Reads a key from the registry catalogs of its project in one language, the way the platform's
      * locales service serves them to the UI: every JSON file of {@code /<project>/i18n/<locale>/},
-     * merged in listing order. The locale folder is the one named exactly like the language, else the
+     * merged in {@link #mergeOrder(List)} - the generated catalogs first, then the author's files, so
+     * the author's text wins. The locale folder is the one named exactly like the language, else the
      * first whose primary subtag matches ({@code bg} reads {@code bg-BG}).
      *
      * @param registry the registry's collection at a repository path
