@@ -195,7 +195,7 @@ public final class DeleteRefusals {
             String entityLabelKey, List<Reference> references) {
         Map<String, Object> params = CheckMessages.params("entity", label(language, catalogs, entityLabelKey, entityLabel), "references",
                 listReferences(language, catalogs, catalog, references, INLINE_SEPARATOR));
-        String messageKey = checkKey(catalog, LEAF_REFERENCED_KEY);
+        String messageKey = CheckMessages.checkKey(catalog, LEAF_REFERENCED_KEY);
         return new ValidationException(CheckMessages.resolve(language, catalogs, messageKey, LEAF_REFERENCED_TEXT, params), messageKey,
                 params);
     }
@@ -224,20 +224,20 @@ public final class DeleteRefusals {
             String entityLabelKey, List<Reference> references) {
         Map<String, Object> params = CheckMessages.params("entity", label(language, catalogs, entityLabelKey, entityLabel), "references",
                 listReferences(language, catalogs, catalog, references, LINE_SEPARATOR));
-        return refusal(language, catalogs, checkKey(catalog, REFERENCED_KEY), REFERENCED_TEXT, params);
+        return refusal(language, catalogs, CheckMessages.checkKey(catalog, REFERENCED_KEY), REFERENCED_TEXT, params);
     }
 
     static DeleteRestrictionException referencedByOthers(String language, CheckMessages.CatalogReader catalogs, String catalog,
             String entityLabel, String entityLabelKey) {
         Map<String, Object> params = CheckMessages.params("entity", label(language, catalogs, entityLabelKey, entityLabel));
-        return refusal(language, catalogs, checkKey(catalog, REFERENCED_BY_OTHERS_KEY), REFERENCED_BY_OTHERS_TEXT, params);
+        return refusal(language, catalogs, CheckMessages.checkKey(catalog, REFERENCED_BY_OTHERS_KEY), REFERENCED_BY_OTHERS_TEXT, params);
     }
 
     static ValidationException hasChildren(String language, CheckMessages.CatalogReader catalogs, String catalog, String entityLabel,
             String entityLabelKey, String childLabel, String childLabelKey) {
         Map<String, Object> params = CheckMessages.params("entity", label(language, catalogs, entityLabelKey, entityLabel), "children",
                 label(language, catalogs, childLabelKey, childLabel));
-        String messageKey = checkKey(catalog, HAS_CHILDREN_KEY);
+        String messageKey = CheckMessages.checkKey(catalog, HAS_CHILDREN_KEY);
         return new ValidationException(CheckMessages.resolve(language, catalogs, messageKey, HAS_CHILDREN_TEXT, params), messageKey,
                 params);
     }
@@ -246,7 +246,7 @@ public final class DeleteRefusals {
             String entityLabelKey, String childLabel, String childLabelKey, long count) {
         Map<String, Object> params = CheckMessages.params("entity", label(language, catalogs, entityLabelKey, entityLabel), "children",
                 label(language, catalogs, childLabelKey, childLabel), "count", count);
-        String messageKey = checkKey(catalog, HAS_CHILDREN_KEY);
+        String messageKey = CheckMessages.checkKey(catalog, HAS_CHILDREN_KEY);
         return new ValidationException(
                 CheckMessages.resolve(language, catalogs, messageKey, plural(HAS_CHILDREN_COUNT_ONE_TEXT, HAS_CHILDREN_COUNT_TEXT), params),
                 messageKey, params);
@@ -264,7 +264,7 @@ public final class DeleteRefusals {
      */
     private static String listReferences(String language, CheckMessages.CatalogReader catalogs, String catalog, List<Reference> references,
             String separator) {
-        String referenceKey = checkKey(catalog, REFERENCE_KEY);
+        String referenceKey = CheckMessages.checkKey(catalog, REFERENCE_KEY);
         List<String> listed = new ArrayList<>(references.size());
         for (Reference reference : references) {
             String label = CheckMessages.resolve(language, catalogs, reference.labelKey(), reference.label(), Map.of());
@@ -281,10 +281,5 @@ public final class DeleteRefusals {
     /** An English default text by its plural category. */
     private static Map<String, String> plural(String one, String other) {
         return Map.of(PluralCategories.ONE, one, PluralCategories.OTHER, other);
-    }
-
-    /** The fully qualified key of a catalog's {@code checks} entry; {@code null} without a catalog. */
-    private static String checkKey(String catalog, String key) {
-        return catalog == null || catalog.isBlank() ? null : catalog + ".checks." + key;
     }
 }
