@@ -338,7 +338,7 @@ class IntentCheckMessageI18nIT extends IntegrationTest {
                                                              .then()
                                                              .statusCode(409)
                                                              .body("message", equalTo(notAllowed))
-                                                             .body("error", equalTo(notAllowed))
+                                                             .body("error", equalTo("Conflict"))
                                                              .body("messageKey", equalTo(CATALOG + "actionStatusNotAllowed"))
                                                              .body("messageParams.status", equalTo("Чернова")),
                 TIMEOUT_SECONDS);

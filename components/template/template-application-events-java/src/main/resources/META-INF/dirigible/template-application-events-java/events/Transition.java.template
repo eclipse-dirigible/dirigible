@@ -772,6 +772,6 @@ public class ${controllerClass} {
     /** Answers a refused move with 409 and the refusal's body - its message, key, parameters and field. */
     private static String refused(org.eclipse.dirigible.sdk.db.ValidationException refusal) {
         Response.setStatus(409);
-        return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(refusal));
+        return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(409, refusal));
     }
 }
