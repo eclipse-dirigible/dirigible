@@ -1774,7 +1774,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             }
             putRefusalNames(g, e, model, context, projectName, crossModelSource, crossModel);
             if (g.readsReport()) {
-                ReportItemsSupport.put(g, e, source, byName, model);
+                ReportItemsSupport.put(g, e, source, byName, model, projectName);
             }
             if (g.hasReportItems()) {
                 // The lines are a report's result rows (#8329), each cell read off the row; the items
