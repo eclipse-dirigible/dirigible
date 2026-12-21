@@ -18,7 +18,9 @@ import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
+import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
@@ -161,6 +163,8 @@ class IntentReversalIT extends IntegrationTest {
               - name: Journal
                 fields:
                   - { name: id,   type: integer, primaryKey: true, generated: true }
+                  # Its number names it in a refusal, not its key (#9548).
+                  - { name: number, type: string, length: 20, function: DocumentTitle, number: { series: Year Journal, stampOn: create } }
                   - { name: date, type: date, required: true }
                   - { name: note, type: string, length: 200 }
                 relations:
@@ -553,8 +557,14 @@ class IntentReversalIT extends IntegrationTest {
         assertBalance(revenue, "2020-12-31", "300.10", "300.10");
         assertBalance(profitAndLoss, "2020-12-31", "150.25", "300.10");
 
-        // A second run is refused while the closing journal stands.
-        closeYear(year, 409);
+        // A second run is refused while the closing journal stands - naming it by its number, not its
+        // key (#9548).
+        String closingNumber = journalNumber(closing);
+        JsonPath secondRun = refusal(CLOSE_YEAR + "/run", year);
+        assertTrue(secondRun.getString("message")
+                            .contains("already generated Journal [" + closingNumber + "]"),
+                secondRun.prettify());
+        assertEquals(closingNumber, secondRun.getString("messageParams.id"));
 
         // Undo books the journal's reversal: a negated twin linked both ways.
         AtomicReference<String> undone = new AtomicReference<>();
@@ -573,14 +583,15 @@ class IntentReversalIT extends IntegrationTest {
                 "the undo should answer the one reversal it booked, got: " + undone.get());
         assertEquals(closing, reversals.getInt("[0].Storno"));
         int twin = reversals.getInt("[0].Id");
-        restAssuredExecutor.execute(() -> given().contentType("application/json")
-                                                 .body("{\"id\":" + year + "}")
-                                                 .when()
-                                                 .post(CLOSE_YEAR + "/undo")
-                                                 .then()
-                                                 .statusCode(409)
-                                                 .body(containsString("is already reversed by [" + twin + "]")),
-                TIMEOUT_SECONDS);
+        // Both journals are named by their numbers, not their keys (#9548).
+        String twinNumber = journalNumber(twin);
+        assertNotEquals(closingNumber, twinNumber, "the reversal has a number of its own");
+        JsonPath reversed = refusal(CLOSE_YEAR + "/undo", year);
+        assertTrue(reversed.getString("message")
+                           .contains("Journal [" + closingNumber + "] is already reversed by [" + twinNumber + "]"),
+                reversed.prettify());
+        assertEquals(closingNumber, reversed.getString("messageParams.id"));
+        assertEquals(twinNumber, reversed.getString("messageParams.reversal"));
         // Not posted yet, the reversal retires nothing: the year stays closed.
         closeYear(year, 409);
 
@@ -757,6 +768,34 @@ class IntentReversalIT extends IntegrationTest {
     }
 
     /** Runs the close; the journal it answers on 200, else 0. */
+    /** A 409 a create-from endpoint answers, its JSON read from the text it is sent as. */
+    private JsonPath refusal(String url, int id) {
+        AtomicReference<String> body = new AtomicReference<>();
+        restAssuredExecutor.execute(() -> body.set(given().contentType("application/json")
+                                                          .body("{\"id\":" + id + "}")
+                                                          .when()
+                                                          .post(url)
+                                                          .then()
+                                                          .statusCode(409)
+                                                          .extract()
+                                                          .asString()),
+                TIMEOUT_SECONDS);
+        return JsonPath.from(body.get());
+    }
+
+    private String journalNumber(int journal) {
+        AtomicReference<String> number = new AtomicReference<>();
+        restAssuredExecutor.execute(() -> number.set(given().when()
+                                                            .get(JOURNALS + "/" + journal)
+                                                            .then()
+                                                            .statusCode(200)
+                                                            .body("Number", startsWith("YJ"))
+                                                            .extract()
+                                                            .path("Number")),
+                TIMEOUT_SECONDS);
+        return number.get();
+    }
+
     private int closeYear(int year, int status) {
         AtomicInteger journal = new AtomicInteger();
         restAssuredExecutor.execute(() -> {
@@ -978,12 +1017,17 @@ class IntentReversalIT extends IntegrationTest {
     }
 
     private void writeIntent() {
-        String path = PROJECT_PATH + "/app.intent";
+        writeProjectFile("app.intent", INTENT_YAML);
+        writeProjectFile(PROJECT + ".numbers", "{\"series\": [{\"name\": \"Year Journal\", \"prefix\": \"YJ\", \"size\": 8}]}");
+    }
+
+    private void writeProjectFile(String relativePath, String content) {
+        String path = PROJECT_PATH + "/" + relativePath;
         IResource existing = repository.getResource(path);
         if (existing.exists()) {
-            existing.setContent(INTENT_YAML.getBytes(StandardCharsets.UTF_8));
+            existing.setContent(content.getBytes(StandardCharsets.UTF_8));
         } else {
-            repository.createResource(path, INTENT_YAML.getBytes(StandardCharsets.UTF_8));
+            repository.createResource(path, content.getBytes(StandardCharsets.UTF_8));
         }
     }
 

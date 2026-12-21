@@ -1531,6 +1531,10 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             e.put("toProject", crossModel ? uses.resolveProject() : "");
             e.put("toPerspective", toPerspective);
             e.put("toPk", toPk);
+            // What a refusal names a row by instead of its key (#9548): the entity's label property - a
+            // document's number, a name - or "" to keep the key. Another model's entity is not known here.
+            e.put("toLabelProperty", crossModel ? "" : IntentEntities.labelFieldOf(byName.get(g.getTo())));
+            e.put("fromLabelProperty", crossModelSource ? "" : IntentEntities.labelFieldOf(source));
             // The role gate of the click (issue #7913): run() changes the source (its sourceStatus flip, a
             // back-link, a link row) and creates the target, so its caller must hold the WRITE gate of
             // both - exactly the roles their own generated controllers demand for the same writes. Without
@@ -1676,6 +1680,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 // from ("... from EmployeeTimesheet [7]") instead of the target property alone - which of a
                 // hundred lines is missing a value is the whole question the caller has (#7069).
                 e.put("fromItemPk", itemSource != null ? itemSource.keyField() : IntentEntities.keyFieldName(byName.get(items.getFrom())));
+                e.put("fromItemLabelProperty", itemSource != null ? "" : IntentEntities.labelFieldOf(byName.get(items.getFrom())));
                 // A document child's FK back to its master is, by convention, the master entity's name.
                 e.put("srcFkProperty", IntentNaming.pascalCase(g.getFrom()));
                 e.put("toFkProperty", IntentNaming.pascalCase(g.getTo()));

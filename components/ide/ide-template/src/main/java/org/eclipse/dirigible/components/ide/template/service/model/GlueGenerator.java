@@ -1455,6 +1455,11 @@ class GlueGenerator {
         // the key existed defaults to the intent convention rather than rendering its own literal into
         // Java that would not compile.
         context.put("fromItemPk", strOr(item, "fromItemPk", "Id"));
+        // What a refusal names a row by instead of its key (#9548): the target's, the source's and the
+        // source line's label property. A .glue written before the keys existed names the key, as before.
+        context.put("toLabelProperty", strOr(item, "toLabelProperty", ""));
+        context.put("fromLabelProperty", strOr(item, "fromLabelProperty", ""));
+        context.put("fromItemLabelProperty", strOr(item, "fromItemLabelProperty", ""));
         // The source-row rule (issue #7091): the Criteria tail that narrows the item query, and the
         // authored message an unqualified row refuses the whole create-from with. Both default to the
         // empty string, so a .glue written before the keys existed renders the unfiltered clone loop it

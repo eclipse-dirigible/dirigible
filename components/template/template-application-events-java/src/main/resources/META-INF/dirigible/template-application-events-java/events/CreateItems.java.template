@@ -65,8 +65,9 @@ public final class ${className} {
                     lineRepository.save(item);
                 } catch (org.eclipse.dirigible.sdk.db.ValidationException ex) {
                     // Name the SOURCE line the refused one was mapped from, as a create-from does (#7069).
+                    // Named by its label where the source line has one, else its key (#9548).
                     throw org.eclipse.dirigible.sdk.db.GenerateRefusals.fromItem(REFUSAL_CATALOG, ex, ${fromItemEntityLabelJava},
-                            srcItem.${fromItemPk});
+                            #if($fromItemLabelProperty != "")srcItem.${fromItemLabelProperty} != null ? (Object) srcItem.${fromItemLabelProperty} : srcItem.${fromItemPk}#{else}srcItem.${fromItemPk}#end);
                 }
             }
             return saved;
