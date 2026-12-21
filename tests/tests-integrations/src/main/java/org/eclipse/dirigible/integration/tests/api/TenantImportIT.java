@@ -50,6 +50,7 @@ import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
+import org.eclipse.dirigible.components.configurations.tenant.TenantConfigurationService;
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.engine.cms.CmisDocument;
 import org.eclipse.dirigible.components.engine.cms.CmisFolder;
@@ -124,6 +125,9 @@ class TenantImportIT extends IntegrationTest {
     private static final LocalDateTime AT = LocalDateTime.of(2026, 3, 29, 3, 30, 0, 250_000_000);
     private static final OffsetDateTime SEEN = OffsetDateTime.parse("2026-03-29T03:30:00.5+02:00");
     private static final Duration WAIT = Duration.ofSeconds(120);
+    /** The table of a tenant's settings, which the platform makes at the tenant's first use of them. */
+    private static final String SETTINGS = "DIRIGIBLE_CONFIGURATIONS";
+    private static final String SETTING = "TENANT_IMPORT_IT_SETTING";
     private static final Duration WAIT_FOR_A_STEP_TO_GIVE_UP = Duration.ofMinutes(5);
 
     private static DirigibleTestTenant source;
@@ -148,6 +152,9 @@ class TenantImportIT extends IntegrationTest {
 
     @Autowired
     private TenantContext tenantContext;
+
+    @Autowired
+    private TenantConfigurationService configurations;
 
     private final ObjectMapper json = new ObjectMapper();
 
@@ -194,6 +201,13 @@ class TenantImportIT extends IntegrationTest {
         insertEntry(second, "an entry of the target", null, null, null, null, null, null, null);
         execute(second, "CREATE TABLE \"" + EXTRA + "\" (\"ONLY_ID\" INTEGER PRIMARY KEY)");
         execute(second, "INSERT INTO \"" + EXTRA + "\" VALUES (1)");
+
+        // the source has used its settings, so the platform made their table there; the target never has
+        tenantContext.execute(first.getId(), () -> {
+            configurations.set(SETTING, "carried with the tenant");
+            return null;
+        });
+        execute(second, "DROP TABLE IF EXISTS \"" + SETTINGS + "\"");
 
         source = first;
         target = second;
@@ -320,6 +334,10 @@ class TenantImportIT extends IntegrationTest {
                               .toUpperCase(Locale.ROOT));
         }
         assertTrue(verified.contains(LEDGER) && verified.contains(NOTES), verified.toString());
+        // a table of the platform's own that the target had not needed yet is made, then loaded
+        assertTrue(verified.contains(SETTINGS), verified.toString());
+        assertEquals("carried with the tenant",
+                tenantContext.execute(target.getId(), () -> configurations.readStoredForCurrentTenant(SETTING)));
         assertTrue(report.get("counters")
                          .get("matches")
                          .asBoolean(),
