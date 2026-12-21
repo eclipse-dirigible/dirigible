@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.base.http.request.RequestIds;
@@ -180,9 +181,13 @@ public class ControllerInvoker {
             // own status.
             return (RuntimeException) cause;
         }
+        // The source names a request's path and the message may quote its input: neither is written to
+        // the log as it is (log forging).
+        String where = LogSanitizer.sanitize(source);
+        String reason = LogSanitizer.sanitize(cause.getMessage());
         if (cause instanceof Refusal refusal) {
             // A platform refusal raised in the call's body (#9545), answered like one raised in binding.
-            LOGGER.debug("{} was refused: {}", source, refusal.getMessage());
+            LOGGER.debug("{} was refused: {}", where, reason);
             return refusal;
         }
         if (cause instanceof DuplicateKeyException) {
@@ -190,38 +195,38 @@ public class ControllerInvoker {
             // another record holds the same key right now - a conflict with current state, answered
             // with the key's authored message, whichever endpoint made the write. Its cause is the
             // driver's violation, which quotes the refused value: it stays out of the log (#9198).
-            LOGGER.debug("{} collided with a business key: {}", source, cause.getMessage());
+            LOGGER.debug("{} collided with a business key: {}", where, reason);
             return new ResponseStatusException(HttpStatus.CONFLICT, cause.getMessage(), cause);
         }
         if (cause instanceof ConflictException) {
             // A write the record's current state refuses (#8775) - a locked record, a fixed field, a
             // workflow-owned status: well-formed, refused only because of what the record is now.
-            LOGGER.debug("{} refused the write in the record's current state: {}", source, cause.getMessage());
+            LOGGER.debug("{} refused the write in the record's current state: {}", where, reason);
             return new ResponseStatusException(HttpStatus.CONFLICT, cause.getMessage(), cause);
         }
         if (cause instanceof ValidationException) {
             // A client-side domain validation (a generated repository's checks: gate or capacity
             // guard, or hand-written validation) is a user-fixable client error, not a server
             // fault - surface it as 400 with the authored message instead of a 500.
-            LOGGER.debug("{} rejected the request: {}", source, cause.getMessage());
+            LOGGER.debug("{} rejected the request: {}", where, reason);
             return new ResponseStatusException(HttpStatus.BAD_REQUEST, cause.getMessage(), cause);
         }
         if (cause instanceof DeleteRestrictionException) {
             // whenTargetDeleted: restrict - the row still exists, the request is well-formed, and the
             // only reason it is refused is other rows that reference it RIGHT NOW - a conflict with
             // current state, not a malformed request.
-            LOGGER.debug("{} refused the delete: {}", source, cause.getMessage());
+            LOGGER.debug("{} refused the delete: {}", where, reason);
             return new ResponseStatusException(HttpStatus.CONFLICT, cause.getMessage(), cause);
         }
         if (cause instanceof ConcurrentWriteException) {
             // Another writer changed the same rows while this write was in progress, and the write was
             // rolled back whole - a conflict with current state the caller can repeat, as for a
             // restricted delete, not a server fault (dirigible #7716).
-            LOGGER.debug("{} collided with a concurrent write: {}", source, cause.getMessage(), cause);
+            LOGGER.debug("{} collided with a concurrent write: {}", where, reason, cause);
             return new ResponseStatusException(HttpStatus.CONFLICT, cause.getMessage(), cause);
         }
         // A fault, not a refusal: logged with its stack trace, its text never reaches the body (#8856).
-        LOGGER.error("{} threw: {}", source, cause.getMessage(), cause);
+        LOGGER.error("{} threw: {}", where, reason, cause);
         return new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, null, cause);
     }
 
