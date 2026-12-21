@@ -134,13 +134,16 @@ class RefusalSourcesTest {
      * "text"}, {@code Refusal.conflict("key", "text"}, or a helper that passes them on, such as
      * {@code conflict(reason, "key", "text")} (#9540). Only a key of the platform's refusals counts.
      */
-    private static final Pattern REFUSAL = Pattern.compile("[(,]\\s*(\"[^\"]+\"|[A-Z][A-Z0-9_]*)\\s*,\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+    private static final Pattern REFUSAL =
+            Pattern.compile("[(,]\\s*(\"[^\"]+\"|[A-Z][A-Z0-9_]*)\\s*,\\s*\"([^\"\\\\]*(?:\\\\.[^\"\\\\]*)*)\"");
 
     /**
-     * A statement's arguments, string literals skipped whole - so a {@code ;} inside a sentence does
-     * not end the statement (#9540).
+     * One character of a statement's arguments. A {@code ;} inside a string literal does not end the
+     * statement: {@link #maskLiteralSemicolons} replaces it before the patterns run (#9540) - a linear
+     * scan, where a pattern skipping literals recurses once per character and overflows the stack on a
+     * long literal.
      */
-    private static final String ARGUMENTS = "(?:[^;\"]|\"(?:[^\"\\\\]|\\\\.)*\")";
+    private static final String ARGUMENTS = "[^;]";
 
     /** {@code static final String NAME = "value";} - a key held in a constant. */
     private static final Pattern CONSTANT = Pattern.compile("static\\s+final\\s+String\\s+([A-Z][A-Z0-9_]*)\\s*=\\s*\"([^\"]*)\"\\s*;");
@@ -350,7 +353,8 @@ class RefusalSourcesTest {
      * @param staff whether the source serves a staff shell, whose 500s carry the failure's text
      * @return the violations, one per line
      */
-    static List<Violation> violations(String content, boolean staff) {
+    static List<Violation> violations(String source, boolean staff) {
+        String content = maskLiteralSemicolons(source);
         Map<Integer, String> found = new TreeMap<>();
         Matcher status = LITERAL_REASON.matcher(content);
         while (status.find()) {
@@ -396,6 +400,59 @@ class RefusalSourcesTest {
         List<Violation> violations = new ArrayList<>();
         found.forEach((line, text) -> violations.add(new Violation(line, text)));
         return violations;
+    }
+
+    /**
+     * What a masked semicolon reads as - a full-width one, so the text a violation quotes still reads.
+     */
+    private static final char MASKED_SEMICOLON = '\uFF1B';
+
+    /**
+     * The source with every {@code ;} inside a string literal or text block replaced by a full-width
+     * one, so a statement ends at its own {@code ;} only. Comments and char literals are skipped, and
+     * the length - so every line number - is kept.
+     */
+    static String maskLiteralSemicolons(String source) {
+        StringBuilder out = new StringBuilder(source);
+        int length = source.length();
+        int i = 0;
+        while (i < length) {
+            char c = source.charAt(i);
+            if (source.startsWith("//", i)) {
+                i = indexOrEnd(source, "\n", i);
+            } else if (source.startsWith("/*", i)) {
+                i = indexOrEnd(source, "*/", i + 2) + 2;
+            } else if (source.startsWith("\"\"\"", i)) {
+                int end = indexOrEnd(source, "\"\"\"", i + 3);
+                mask(out, i + 3, end);
+                i = end + 3;
+            } else if (c == '"' || c == '\'') {
+                int j = i + 1;
+                while (j < length && source.charAt(j) != c && source.charAt(j) != '\n') {
+                    j += source.charAt(j) == '\\' ? 2 : 1;
+                }
+                if (c == '"') {
+                    mask(out, i + 1, Math.min(j, length));
+                }
+                i = j + 1;
+            } else {
+                i++;
+            }
+        }
+        return out.toString();
+    }
+
+    private static void mask(StringBuilder out, int from, int to) {
+        for (int k = from; k < to; k++) {
+            if (out.charAt(k) == ';') {
+                out.setCharAt(k, MASKED_SEMICOLON);
+            }
+        }
+    }
+
+    private static int indexOrEnd(String source, String token, int from) {
+        int index = source.indexOf(token, from);
+        return index < 0 ? source.length() : index;
     }
 
     private static boolean outOfScope(String relative, String file) {
