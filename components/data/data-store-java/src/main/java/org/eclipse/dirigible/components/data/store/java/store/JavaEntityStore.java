@@ -1944,8 +1944,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      */
     private static void requireNoConcurrentWrite(Throwable failure) {
         if (!(failure instanceof ConcurrentWriteException) && isConcurrentWrite(failure)) {
-            throw new ConcurrentWriteException("The record was changed by another write while this one was in progress - nothing was"
-                    + " saved; reload it and try again", failure);
+            throw ConcurrentWriteException.collided(failure);
         }
     }
 

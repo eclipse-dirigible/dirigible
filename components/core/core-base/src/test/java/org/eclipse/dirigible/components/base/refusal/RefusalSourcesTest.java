@@ -97,9 +97,9 @@ class RefusalSourcesTest {
             "developer-facing: the generated controller's filter syntax and multipart (conventions.md)";
 
     /** Out of the rule by decision, one form of one file each, with the reason. */
-    private static final List<OutOfScopeForm> OUT_OF_SCOPE_FORMS = List.of(
-            new OutOfScopeForm("ControllerInvoker.java", "cause.getMessage()",
-                    "the SDK's refusals of a generated application: their message IS the catalog sentence the SDK resolved (#7611, #8775)"),
+    private static final List<OutOfScopeForm> OUT_OF_SCOPE_FORMS = List.of(new OutOfScopeForm("ControllerInvoker.java",
+            "cause.getMessage()",
+            "the SDK's refusals of a generated application: their message IS the catalog sentence the SDK resolved (#7611, #8775, #9539)"),
             new OutOfScopeForm("TenantUsersExceptionHandler.java", "ex.getMessage(), ex.reason()",
                     "the tenant users endpoints' statuses that are no refusal (403, 404, 5xx): the Owner's page shows a sentence of its"
                             + " own and reads only the reason (#9093)"),
@@ -153,8 +153,8 @@ class RefusalSourcesTest {
     private static final Pattern MESSAGE_BODY = Pattern.compile("\\.body\\(([^;]*?getMessage\\(\\)[^;]*)\\)\\s*;", Pattern.DOTALL);
 
     /** A refusal exception of the SDK built from text - group 1 is its arguments. */
-    private static final Pattern REFUSAL_EXCEPTION =
-            Pattern.compile("new\\s+(?:[\\w.]+\\.)?(?:Validation|Conflict)Exception\\(([^;]*)\\)\\s*;", Pattern.DOTALL);
+    private static final Pattern REFUSAL_EXCEPTION = Pattern.compile(
+            "new\\s+(?:[\\w.]+\\.)?(?:Validation|Conflict|ConcurrentWrite|DeleteRestriction)Exception\\(([^;]*)\\)\\s*;", Pattern.DOTALL);
 
     /**
      * A string literal that is a sentence for a person - capitalised, or words with a space between -
@@ -272,6 +272,12 @@ class RefusalSourcesTest {
                 "a fully qualified exception, as the templates write it");
         assertEquals(List.of(), violations("throw new ValidationException(refusal + \" (\" + rows + \")\", key, params);", false),
                 "punctuation glued to a catalog sentence is no sentence");
+        assertEquals(1,
+                violations("throw new ConcurrentWriteException(\"The record was changed by another write\", failure);", false).size(),
+                "#9539: a concurrent write refused in English");
+        assertEquals(1,
+                violations("throw new org.eclipse.dirigible.sdk.db.DeleteRestrictionException(\"Referenced by \" + count);", false).size(),
+                "a delete refused in English");
     }
 
     private static void assertCaught(String code) {
@@ -297,7 +303,8 @@ class RefusalSourcesTest {
      * any whose reason reads {@code getMessage()} - but a staff shell's 500;</li>
      * <li>a 400 / 409 {@code ResponseEntity} body carrying a sentence or an exception's text;</li>
      * <li>any body built from {@code getMessage()} - but a keyed refusal's or a staff shell's 500;</li>
-     * <li>an SDK {@code ValidationException} / {@code ConflictException} built from a sentence.</li>
+     * <li>an SDK {@code ValidationException} / {@code ConflictException} /
+     * {@code ConcurrentWriteException} / {@code DeleteRestrictionException} built from a sentence.</li>
      * </ul>
      *
      * @param content the source
