@@ -140,6 +140,7 @@ document.addEventListener('alpine:init', () => {
       // Named through the same keys as their sidebar entries (#8950).
       const SHELL = {
         inbox: ['application-core:shell.nav.inbox', 'Inbox'],
+        proposals: ['application-core:shell.nav.proposals', 'Proposals'],
         documents: ['application-core:shell.nav.documents', 'Documents'],
         settings: ['application-core:shell.nav.settings', 'Settings'],
         reports: ['application-core:shell.nav.reports', 'Reports'],

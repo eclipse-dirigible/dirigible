@@ -1,0 +1,43 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:flowable="http://flowable.org/bpmn" typeLanguage="http://www.w3.org/2001/XMLSchema" expressionLanguage="http://www.w3.org/1999/XPath" targetNamespace="http://www.flowable.org/processdef">
+  <process id="import-tenant" name="Import Tenant" isExecutable="true">
+    <startEvent id="start-event"/>
+    <serviceTask id="prepare" name="Fetch and check the archive" flowable:async="true" flowable:delegateExpression="${PrepareTask_ImportTenantProcess}"/>
+    <exclusiveGateway id="accepted" name="Archive accepted?" default="refused"/>
+    <serviceTask id="documents" name="Replace the documents" flowable:async="true" flowable:delegateExpression="${DocumentsTask_ImportTenantProcess}"/>
+    <serviceTask id="empty" name="Empty the tables" flowable:async="true" flowable:delegateExpression="${EmptyTask_ImportTenantProcess}"/>
+    <subProcess id="load-tables" name="Load the tables" flowable:async="true">
+      <multiInstanceLoopCharacteristics isSequential="true" flowable:collection="${tables}" flowable:elementVariable="table">
+        <extensionElements/>
+      </multiInstanceLoopCharacteristics>
+      <startEvent id="load-start"/>
+      <serviceTask id="load-table" name="Load a table" flowable:async="true" flowable:delegateExpression="${LoadTableTask_ImportTenantProcess}"/>
+      <endEvent id="load-end"/>
+      <sequenceFlow id="load-start-to-table" sourceRef="load-start" targetRef="load-table"/>
+      <sequenceFlow id="load-table-to-end" sourceRef="load-table" targetRef="load-end"/>
+    </subProcess>
+    <serviceTask id="counters" name="Set the counters" flowable:async="true" flowable:delegateExpression="${CountersTask_ImportTenantProcess}"/>
+    <serviceTask id="verify" name="Verify" flowable:async="true" flowable:delegateExpression="${VerifyTask_ImportTenantProcess}"/>
+    <exclusiveGateway id="verified" name="Matches the archive?" default="differs"/>
+    <serviceTask id="complete" name="Complete" flowable:async="true" flowable:delegateExpression="${CompleteTask_ImportTenantProcess}"/>
+    <endEvent id="end-event"/>
+    <endEvent id="refused-end"/>
+    <endEvent id="differs-end"/>
+    <sequenceFlow id="start-to-prepare" sourceRef="start-event" targetRef="prepare"/>
+    <sequenceFlow id="prepare-to-gateway" sourceRef="prepare" targetRef="accepted"/>
+    <sequenceFlow id="accepted-to-documents" sourceRef="accepted" targetRef="documents">
+      <conditionExpression xsi:type="tFormalExpression"><![CDATA[${proceed}]]></conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="refused" sourceRef="accepted" targetRef="refused-end"/>
+    <sequenceFlow id="documents-to-empty" sourceRef="documents" targetRef="empty"/>
+    <sequenceFlow id="empty-to-load" sourceRef="empty" targetRef="load-tables"/>
+    <sequenceFlow id="load-to-counters" sourceRef="load-tables" targetRef="counters"/>
+    <sequenceFlow id="counters-to-verify" sourceRef="counters" targetRef="verify"/>
+    <sequenceFlow id="verify-to-gateway" sourceRef="verify" targetRef="verified"/>
+    <sequenceFlow id="verified-to-complete" sourceRef="verified" targetRef="complete">
+      <conditionExpression xsi:type="tFormalExpression"><![CDATA[${proceed}]]></conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="differs" sourceRef="verified" targetRef="differs-end"/>
+    <sequenceFlow id="complete-to-end" sourceRef="complete" targetRef="end-event"/>
+  </process>
+</definitions>

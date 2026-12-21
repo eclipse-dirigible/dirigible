@@ -70,6 +70,45 @@ class ToolsIntentTest {
         return IntentParser.parse(MODEL + "tools:\n" + tools);
     }
 
+    /** The model with a status, a field only a transition writes, and the transition that writes it. */
+    private static final String WRITES = MODEL.replace("""
+                  - { name: total, type: decimal }
+                relations:
+            """, """
+                  - { name: total, type: decimal }
+                  - { name: cancelReason, type: string, length: 200, readOnly: true }
+                relations:
+                  - { name: Status, kind: manyToOne, to: OrderStatus, function: EntityStatus, init: 1 }
+            """)
+                                              .replace("reports:\n", """
+                                                        - name: OrderStatus
+                                                          kind: setting
+                                                          fields:
+                                                            - { name: id, type: integer, primaryKey: true, generated: true }
+                                                            - { name: name, type: string, length: 100 }
+                                                      transitions:
+                                                        - name: CancelOrder
+                                                          forEntity: Order
+                                                          from: [1]
+                                                          setStatus: 2
+                                                          prompt:
+                                                            - { field: cancelReason, required: true }
+                                                      reports:
+                                                      """);
+
+    private static IntentModel parseWrites(String tools) {
+        return IntentParser.parse(WRITES + "tools:\n" + tools);
+    }
+
+    private static void assertWriteRefused(String tools, String... fragments) {
+        List<String> issues = assertThrows(IntentValidationException.class, () -> parseWrites(tools)).getIssues();
+        for (String fragment : fragments) {
+            assertTrue(issues.stream()
+                             .anyMatch(issue -> issue.contains(fragment)),
+                    "no issue containing [" + fragment + "] in " + issues);
+        }
+    }
+
     private static List<String> issues(String tools) {
         return assertThrows(IntentValidationException.class, () -> parse(tools)).getIssues();
     }
@@ -235,8 +274,66 @@ class ToolsIntentTest {
     }
 
     @Test
-    void aToolOverAnActionIsRefusedBecauseAnActionChangesData() {
-        assertRefused("  - { name: a, description: d, action: recalculate }\n", "tool [a] offers action [recalculate]", "changes data");
+    void onlyATransitionIsOfferedAsAnActionTool() {
+        // an on-demand action runs a page or a job nobody could review field by field
+        assertRefused("  - { name: a, description: d, action: recalculate }\n", "tool [a] offers action [recalculate], an on-demand action",
+                "a tool proposes a transition of a record");
+        IntentModel model = parseWrites("  - { name: cancel_order, description: Cancels an order., action: CancelOrder }\n");
+        List<Map<String, Object>> tools = ToolSupport.transitionTools("CancelOrder", model);
+        assertEquals(1, tools.size());
+        assertEquals("cancel_order", tools.get(0)
+                                          .get("name"));
+        assertEquals("Cancels an order.", tools.get(0)
+                                               .get("description"));
+        // the tool rides its transition, never the entity's controller
+        assertTrue(entityTools(model, "Order").isEmpty());
+        assertTrue(ToolSupport.transitionTools("ShipOrder", model)
+                              .isEmpty());
+    }
+
+    // --- tools that propose a change (#9353) ------------------------------------------------
+
+    @Test
+    void aCreateAndAnUpdateLandOnTheirEntityWithTheMembersTheyMayWrite() {
+        IntentModel model = parseWrites("""
+                  - { name: add_customer, description: Proposes a new customer., create: Customer, fields: [name, city, country] }
+                  - { name: move_customer, description: Proposes another city for a customer., update: Customer, fields: [city] }
+                """);
+
+        List<Map<String, Object>> tools = entityTools(model, "Customer");
+        assertEquals(2, tools.size());
+        assertEquals("create", tools.get(0)
+                                    .get("kind"));
+        assertEquals(List.of("Name", "City", "Country"), tools.get(0)
+                                                              .get("fields"));
+        assertEquals("update", tools.get(1)
+                                    .get("kind"));
+        assertEquals(List.of("City"), tools.get(1)
+                                           .get("fields"));
+    }
+
+    @Test
+    void aToolThatProposesNamesEveryFieldItMayWrite() {
+        assertWriteRefused("  - { name: a, description: d, create: Customer }\n", "tool [a] creates [Customer] without fields");
+        assertWriteRefused("  - { name: a, description: d, update: Customer }\n", "tool [a] updates [Customer] without fields");
+        assertWriteRefused("  - { name: a, description: d, create: Custmer, fields: [name] }\n",
+                "tool [a] references unknown entity [Custmer]", "did you mean [Customer]");
+        assertWriteRefused("  - { name: a, description: d, create: Customer, fields: [town] }\n",
+                "tool [a] fields [town] is not a field or a to-one relation of [Customer]");
+        assertWriteRefused("  - { name: a, description: d, create: Customer, update: Customer, fields: [name] }\n",
+                "tool [a] declares create, update");
+    }
+
+    @Test
+    void aToolNeverProposesAValueThePersonCouldNotEnter() {
+        assertWriteRefused("  - { name: a, description: d, update: Customer, fields: [id] }\n",
+                "tool [a] fields [id] is the primary key - no tool proposes a value for it");
+        assertWriteRefused("  - { name: a, description: d, create: Customer, fields: [name, taxNumber] }\n",
+                "tool [a] fields [taxNumber] is kept out of tools");
+        assertWriteRefused("  - { name: a, description: d, update: Order, fields: [cancelReason] }\n",
+                "tool [a] fields [cancelReason] is read-only - no tool proposes a value for it");
+        assertWriteRefused("  - { name: a, description: d, update: Order, fields: [Status] }\n",
+                "tool [a] fields [Status] is the status, which a transition or a flow moves");
     }
 
     @Test

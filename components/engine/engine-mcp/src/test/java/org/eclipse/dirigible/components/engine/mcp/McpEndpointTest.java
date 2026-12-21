@@ -38,7 +38,7 @@ import org.eclipse.dirigible.engine.java.spi.LoadedClass;
 import org.eclipse.dirigible.sdk.http.Controller;
 import org.eclipse.dirigible.sdk.http.Get;
 import org.eclipse.dirigible.sdk.http.PathParam;
-import org.eclipse.dirigible.sdk.http.Post;
+import org.eclipse.dirigible.sdk.http.Delete;
 import org.eclipse.dirigible.sdk.http.QueryParam;
 import org.eclipse.dirigible.sdk.mcp.Tool;
 import org.eclipse.dirigible.sdk.security.Roles;
@@ -85,7 +85,8 @@ class McpEndpointTest {
                 new ControllerInvoker(noBeans.getBeanProvider(ObjectMapper.class), noBeans.getBeanProvider(RefusalMessages.class));
         ToolCallGuard guard = PassingGuard.create();
         ToolCaller caller = new ToolCaller(router, invoker, new SecurityFilter(accessVerifier));
-        mvc = MockMvcBuilders.standaloneSetup(new McpEndpoint(new McpServer(new ToolCatalogue(router), caller, guard), guard))
+        mvc = MockMvcBuilders.standaloneSetup(
+                new McpEndpoint(new McpServer(new ToolCatalogue(router), caller, mock(ToolProposer.class), guard), guard))
                              .build();
     }
 
@@ -448,7 +449,7 @@ class McpEndpointTest {
             return Map.of("margin", 12);
         }
 
-        @Post("/cancel")
+        @Delete("/cancel")
         @Tool("Cancels an order.")
         public void cancel() {
             throw new IllegalStateException("A write is never reached through a tool");

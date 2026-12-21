@@ -136,6 +136,16 @@ class JsonSchemasTest {
     }
 
     @Test
+    void aDateParameterIsAnIsoDate() {
+        ObjectNode date = JsonSchemas.ofParameter(LocalDate.class);
+        assertThat(date.path("type")
+                       .asString()).isEqualTo("string");
+        assertThat(date.path("format")
+                       .asString()).isEqualTo("date");
+        assertThat(JsonSchemas.ofParameter(Integer.class)).isEqualTo(JsonSchemas.of(Integer.class));
+    }
+
+    @Test
     void aTypeThatSaysNothingOfItsShapeIsOpen() {
         assertThat(JsonSchemas.isOpen(JsonSchemas.of(Object.class))).isTrue();
         assertThat(JsonSchemas.isOpen(JsonSchemas.of(new TypeReference<Map<String, Object>>() {}.getType()))).isTrue();

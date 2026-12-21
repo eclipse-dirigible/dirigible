@@ -25,10 +25,11 @@ operations; nothing is generated and there is no per-application integration cod
 - **Opt-in is `@Tool` on a controller method** (`org.eclipse.dirigible.sdk.mcp.Tool`): the value is
   the description the model chooses by, `name` defaults to `<ClassName>_<methodName>` and is 1 to 64
   characters of letters, digits, `_` and `-` (narrower than the protocol, because assistants are).
-  Only a `@Get` without a `@Body` is offered; arguments are the path parameters (required) and the
-  query parameters. `ToolDeclarations` is the one rule: `ToolCatalogue` lists by it and
-  `ToolClassConsumer` reports by it at publish, so a declaration that is not listed has a WARN and a
-  Problems entry saying why.
+  A `@Get` without a `@Body` reads; its arguments are the path parameters (required) and the query
+  parameters. A `@Post` or a `@Put` **proposes** (#9353, "Tools that change data" below) and is never
+  run by a tool call; a `@Delete`, and any other verb, is never a tool. `ToolDeclarations` is the
+  one rule: `ToolCatalogue` lists by it and `ToolClassConsumer` reports by it at publish, so a
+  declaration that is not listed has a WARN and a Problems entry saying why.
   A name declared twice in a project is offered by neither declaration.
 - **Nothing is registered.** `ToolCatalogue` reads `ControllerRouter.snapshot()` on every request, so
   the tools follow a publish the moment the controllers do and there is no second state to keep in
@@ -111,7 +112,18 @@ operations; nothing is generated and there is no per-application integration cod
   `outputSchema` and nothing here knows a tool was generated. The construct, its refusals and the
   `tools: false` field key are in [`intent-dsl-features.md`](intent-dsl-features.md); `IntentToolsIT`
   drives the result with the reference client as four users.
-- Not here yet, with its issue: write tools (#9353).
+- **An `aggregate` tool (#9352) is one more such operation** - counts, sums and averages of an
+  entity's records grouped by what the call chooses among the declared dimensions, computed in the
+  database through `JavaRepository.groups(GroupedQuery)`. Nothing here knows about it either: its
+  `groupBy` / `thenBy` / `period` / `measure` arguments are enums nested in the controller (listed as
+  `enum` in the `inputSchema`), `from` / `to` are `LocalDate` query parameters (`TypeCoercer` reads
+  the ISO form, `JsonSchemas.ofParameter` describes it), and the answer is a record. Two settings
+  bound what any aggregate answers: `DIRIGIBLE_MCP_AGGREGATE_MIN_GROUP_SIZE` (5; a group of fewer
+  records is not answered, a tool's `minGroup:` overrides it) and `DIRIGIBLE_MCP_AGGREGATE_MAX_GROUPS`
+  (500 groups per answer at most). The construct is in
+  [`intent-dsl-features.md`](intent-dsl-features.md); `IntentAggregateToolIT` drives it with the
+  reference client as four users.
+- **A tool that changes data stores a proposal (#9353)** - see "Tools that change data" below.
 - Tests: `McpEndpointTest` (the endpoint over the real router, invoker and access decision),
   `McpGroupEndpointTest` (the group's, two applications offering a tool of the same name),
   `ToolCatalogueTest` (the group's names included), `ToolSchemasTest` and `ToolClassConsumerTest` (the
@@ -121,6 +133,102 @@ operations; nothing is generated and there is no per-application integration cod
   validated, the same schemas and structured answer at the group's endpoint, the Problems entry), and `McpEndpointIT` / `McpGroupEndpointIT` (the MCP Java SDK's client of both eras
   with bearer tokens of the mock identity provider, each call compared with the REST call of the same
   user; the group's also removes and republishes an application under one open connection).
+- **The sample of the help pages is `sample-intent-assistant`** (`tests-integrations` resources, #9355):
+  an intent help desk with the four generated tool kinds, a hand-written `@Tool` class under `custom/`,
+  seeds and `tools: false` fields. `IntentAssistantSampleIT` generates and publishes it, turns access on
+  through `PUT /services/security/mcp/access` and calls every tool at both addresses. The dirigible.io
+  pages `/help/develop/assistant-tools` and `/help/operate/assistants` quote it: a change to the sample's
+  tools, role or answers updates them too.
+
+### Tools that change data: proposals a person confirms (`proposal` package, #9353)
+
+Text a model reads may carry somebody else's instructions, so **nothing in a tool call commits**. A
+tool over an operation that writes stores a proposal; its person confirms it in the application, and
+that confirmation - an ordinary signed-in request - makes the REST call.
+
+- **The verb decides, and there is no flag to get wrong.** `ToolDeclarations.proposes(route)` is
+  "not a GET": `@Tool` on a `@Post` / `@Put` proposes, `@Delete` and the rest are refused with a
+  Problems entry. A proposing operation takes path parameters and one `@Body`, no `@QueryParam` -
+  everything it would write is a field its person reviews. `McpServer` lists it with
+  `readOnlyHint: false`, `ToolProposer.NOTICE` in front of its description ("Proposes a change and
+  does not make it...") and a fixed `outputSchema` (`proposalId`, `status`, `expiresAt`,
+  `reviewUrl`, `message`), and routes its call to `ToolProposer.propose` instead of `ToolCaller.call`.
+- **The arguments are the path parameters and the properties of the body's type, and nothing else**
+  (`ToolSchemas.inputOf`, `additionalProperties: false`). `ProposalArguments` refuses an argument the
+  tool does not declare, a value of the wrong shape and a nested object, so nothing unreviewed rides
+  along. A body property whose schema admits `null` is optional (records are "required + nullable"
+  in `JsonSchemas`; a proposal carries what it changes), and an argument given as `null` is neither
+  sent to the operation nor shown in the review: what the review shows is what the operation
+  receives.
+- **At the call** (`ToolProposer.propose`): the arguments conform, the caller holds the operation's
+  `@Roles` now, the path it names resolves to the tool's own operation, the project's `.access`
+  constraints admit the caller there, the proposal fits `DIRIGIBLE_MCP_PROPOSAL_MAX_BYTES` (64 KiB),
+  the person has fewer than `DIRIGIBLE_MCP_PROPOSALS_MAX_PENDING_PER_PERSON` (20) waiting, and - where
+  the application describes its proposals - it can describe this one (a record that does not exist
+  is refused here, not at the review). Then the arguments are stored **exactly as given** and the
+  operation is not run. The call still passes `ToolCallGuard` (the tenant's switch, the limits) and
+  is recorded with the outcome `PROPOSED`.
+- **The store** is `DIRIGIBLE_MCP_PROPOSALS` (SystemDB, Liquibase): tenant, person, application,
+  tool (its declared name, also for a call at the group's endpoint), the arguments, how the
+  assistant signed in and its connection, created and expires. It holds **waiting rows only**: a
+  confirmed or dismissed proposal is deleted, and so is one that expired
+  (`DIRIGIBLE_MCP_PROPOSAL_EXPIRY_HOURS`, 72, hourly, recorded `EXPIRED`), one whose connection
+  ended (`McpConnectionEndParticipant`), every one of a tenant whose assistant access is turned off
+  or which is deprovisioned, and every one of a forgotten person (`McpProposalsEnd`). What happened
+  is in the record of calls, which gained `MCPCALL_PROPOSAL_ID` and the outcomes `PROPOSED`,
+  `CONFIRMED`, `DISMISSED`, `REFUSED`, `EXPIRED` - still without arguments or results.
+- **The review** is `GET /services/security/mcp/proposals` (the signed-in person's own, in the
+  request's tenant) and `/{id}`: the application, the tool and its description as offered now, the
+  assistant, the times, and the fields - name, label, current value, proposed value, `changed`.
+  Where the tool's controller has a `@Get` at the tool's path followed by `/review` answering a
+  `ProposalReview` (`sdk.mcp`; the generated tools have one), the labels and the current values come
+  from it, read as the person; every other field the proposal carries follows under its own name, so
+  nothing the operation would receive is left out. The page is `application-core/shell`
+  (`stores/proposals.js`, `views/_proposals.html`, `#/proposals[/:id]`, keys `shell.proposals.*`),
+  in the generated shell and the platform's Application shell (where `reviewUrl` points); values
+  are bound with `x-text` only, and a proposal cannot be edited - it is confirmed as stored or
+  dismissed.
+- **The confirmation** is `POST /services/security/mcp/proposals/{id}/confirm`
+  (`ToolProposer.confirm`). Under a row lock it re-checks that assistants are still admitted for the
+  person, that the application still offers the tool as a proposing one and that the stored
+  arguments are still ones it takes, then makes the tool's REST call in process
+  (`ToolCaller.serve` with a `ProposedRequest`: the stored body, the person's own request for
+  everything else, so `X-Confirm-Warnings` passes through) under `AssistantOrigin.bind()`. A 2xx
+  deletes the proposal (`CONFIRMED`) and is answered as the operation answered; anything else - a
+  403 of a role the person no longer holds, a 409 of a record that moved on, a 400 of a validation -
+  is handed back as the application gave it (`REFUSED`) and the proposal keeps waiting until it
+  expires; a 428 (warnings to confirm) is neither. `POST .../dismiss` deletes it (`DISMISSED`).
+- **The origin is kept**: while `AssistantOrigin` is bound, `sdk.db.History` writes `Source = ASSIST`
+  whatever source the writer passes, with `ChangedBy` the person. The generated history panel shows
+  an "Assistant" badge for it. Events, validations, numbering and the outbox are the ordinary write's.
+- **Every way to confirm without the person's own action in the application is closed - keep it so:**
+  - no tool reads, changes, confirms or withdraws a proposal, and the endpoints above are not under
+    `/services/mcp/`;
+  - an assistant's OAuth token is read only under `/services/mcp/` (`McpTokenFilter`), so at the
+    proposals endpoints it is a stranger's token; `ToolProposer.person()` additionally answers
+    nobody for an `AssistantAuthentication`, whatever address it reached (404);
+  - only `POST` confirms (a `GET` of `.../confirm` is 405), and a cross-site POST carrying the
+    person's session is refused by `CrossSiteRequestFilter` (#7644);
+  - another person's proposal, another tenant's and an unknown id are the same 404, for the
+    administrators too - nobody confirms for somebody else;
+  - two confirmations at once: the row is locked (`findForUpdate`), the second finds it gone (404);
+  - the stored arguments are immutable and the confirmation takes no body: what was reviewed is what
+    is written, or nothing;
+  - the roles are the person's at the confirmation, never the ones held at the call;
+  - turning assistants off, ending the connection or losing the admitting role removes or refuses
+    what waits.
+  **Out of scope, by design of what a credential is:** a person who hands an assistant their own
+  password or the deployment's bearer token has given it everything they may do, the REST API
+  included - only the platform's OAuth sign-in (#9350) confines an assistant to tools. Also out:
+  unattended writes, deletes, several records in one proposal, and any step that needs a signature
+  or a second factor.
+- Tests: `ProposingToolsTest` (the verb rule, the schema, the arguments), `McpProposalsTest` (the
+  store: the lifetime, the limit, the decision under the lock, the hourly removal recorded `EXPIRED`), `McpTokenFilterTest`
+  (a token is not read at the confirmation), `McpOAuthIT` (an assistant's real token is answered 401
+  at the list, the confirmation and the dismissal), and `IntentProposalsIT` - the SDK's client against a
+  generated application and a hand-written `@Put` tool: nothing changes until the person confirms,
+  the other person / cross-site / second confirmation, a validation, a moved-on record, a lost role,
+  expiry, the record of calls.
 
 ### OAuth sign-in for assistants (`authorization` package, #9350)
 

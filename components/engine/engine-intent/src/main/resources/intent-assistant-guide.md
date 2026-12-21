@@ -4573,7 +4573,9 @@ no convention role, so there `additive` changes nothing.
 ### tools - what the application offers to assistants
 
 **Use when:** an AI assistant connected to the application (over its Model Context Protocol endpoint)
-should be able to look something up - "find the customer", "what is overdue", "sales by region".
+should be able to look something up - "find the customer", "what is overdue", "sales by region" - or
+to propose a change its person then confirms in the application - "add this customer", "close the
+ticket".
 Nothing is offered by default: an application without `tools:` offers no tool, and a tool is a
 decision about one task, not a switch that opens an entity's whole API. Keep the list short and
 task-shaped; the description is what the assistant's model reads to decide when to call the tool, so
@@ -4603,30 +4605,99 @@ tools:
   - name: sales_by_region
     description: The revenue of each region, to answer questions about where sales come from.
     report: SalesByRegion
+  - name: sales_analysis
+    description: Counts invoices and sums their totals by month, customer or city, to answer questions about revenue.
+    aggregate: Invoice
+    dimensions: [issuedOn, customer, city]   # what a call may group by, at most two at a time
+    measures: ["sum(total)", "avg(total)"]   # the count is always answered
+    date: issuedOn                           # the from / to arguments narrow by this date
   - name: top_customers
     description: The customers worth a call this week.
     endpoint: custom.tools.TopCustomers
+  - name: add_customer
+    description: Proposes a new customer with its name and city.
+    create: Customer
+    fields: [name, city, country]   # required here: the only values a proposal may carry
+  - name: correct_customer
+    description: Proposes a correction of a customer's city or country.
+    update: Customer
+    fields: [city, country]         # a field left out of a call keeps its value
+  - name: block_customer
+    description: Proposes to block a customer, with the reason.
+    action: BlockCustomer           # a transition declared under transitions:; its prompt: fields are the arguments
 ```
 
 **Rules:**
 - `name` is lower snake case (`find_customers`), at most 64 characters, unique in the intent.
   `description` is required.
 - A tool offers **exactly one** of `read` (one record of an entity by its id), `search` (a page of an
-  entity's records), `report` (the rows of a declared report) or `endpoint` (a hand-written class
-  under `custom.`).
+  entity's records), `aggregate` (counts, sums and averages of an entity's records, grouped),
+  `report` (the rows of a declared report), `endpoint` (a hand-written class under `custom.`), or -
+  the three that propose a change - `create` (a new record of an entity), `update` (new values for
+  some fields of one record) or `action` (a declared transition of one record).
 - `by:`, `text:` and `fields:` belong to an entity tool: `by` and `text` to a `search` only, `fields`
-  to a `read` or a `search`. Each names a field or a to-one relation of the entity (`subset` relations
+  to a `read`, a `search`, a `create` or an `update`; `dimensions:`, `measures:`, `date:`, `minGroup:` and `scope:` to an
+  `aggregate` only. Each names a field or a to-one relation of the entity (`subset` relations
   only in `fields`); `text` names `string` / `text` fields only. A `search` answers at most 50 rows
   unless the caller asks for more (200 at most) and takes an offset.
-- A tool only reads. **A tool that changes data is not generated**: `action: <name>` naming a declared
-  action, transition or create-from is refused at parse - report such a requirement as a boundary
-  instead of modeling it.
-- **Who may use a tool is who may read what it reads** - the entity's or the report's read permission
-  (`permissions:`). A user without it is neither shown the tool nor answered by it. There is no
-  separate permission token for tools.
+- **`aggregate: <Entity>`** answers analytic questions ("revenue by month", "orders by customer")
+  without a report per question: the call chooses what to group by among the declared `dimensions:`
+  and the database counts, sums and averages. Use it instead of a `search` when the answer is a
+  number over many records, and instead of a `report` when the grouping is the caller's choice.
+  - `dimensions:` (at least one) names the entity's own members: a `date` / `timestamp` field (grouped
+    by day, week, month, quarter or year - the call's `period`, a month by default), a to-one relation
+    (a group per target, named by its label) or a `string` / `integer` / `long` / `boolean` / `uuid` /
+    `month` / `week` field (a group per value). Not a `decimal` or a `text` field, not the primary
+    key, not a `subset` or a collection relation, not a relation to another model, not a
+    `relation.field` path.
+  - `measures:` are `sum(<field>)` and `avg(<field>)` over a numeric field of the entity, nothing
+    else; the number of records in a group is always answered, so `count(*)` is not declared.
+  - `date:` names the `date` / `timestamp` field the `from` / `to` arguments (both inclusive days)
+    narrow by; without it the tool has no window.
+  - **A group of fewer records than the minimum is not answered**, so a number cannot be read as one
+    person's value: 5 by default, `minGroup: <n>` to set it for one tool (1 answers every group - only
+    for data that is about nobody). Do not lower it to make a small demo look fuller. The minimum
+    bounds one answer, not what two answers compared give away, so over data about people declare
+    few dimensions and no finer one than the question needs.
+  - On an entity with a lifecycle status only the live records are counted (not drafts, not cancelled
+    ones); `scope: draft | live | cancelled | void | all` changes that, as on a report. A call that
+    groups by the status itself counts every status.
+  - A call answers at most 100 groups unless it asks for more (500 at most); grouped by a period they
+    come in the order of time, otherwise the largest first.
+  - A dimension or a measure over a field with `visibleTo:` is refused to a caller outside those
+    roles; a field or relation with `tools: false` cannot be a dimension, a measure or the `date`.
+- **A tool never changes data. `create`, `update` and `action` propose.** A call of such a tool
+  stores a proposal and changes nothing; the person the assistant works for opens it in the
+  application (the "Proposals" page), reads what would be written beside what is there now, and
+  confirms or dismisses it. Only the confirmation writes, as that person and by the application's own
+  rules - validations, permissions, events, the record's history - exactly as if they had typed it. A
+  proposal that is not confirmed in time is removed. Say "proposes" in the description, never
+  "creates" or "updates": the platform also tells the assistant so in front of every such description.
+  - `create: <Entity>` and `update: <Entity>` **must** list `fields:` - the fields and to-one
+    relations the tool may carry a value for, and nothing else is ever written by it. An `update`
+    takes the record's id and whichever of the fields the call names; one left out keeps its value.
+  - A tool can propose only what a person could type into the record's form. Refused in `fields:`:
+    the primary key, a `generated` / `calculated` / numbered / stamped field, a `readOnly` one, one
+    the application writes (`function:`), the status relation (a transition moves it - offer the
+    transition as an `action` tool), a `subset` relation, a field or relation with `tools: false`,
+    and on an `update` a member that is fixed after the record is created.
+  - Refused as the entity: one of another model, an extension entity, a `systemWritten` one, an
+    entity that holds files or snapshots, and for `update` an `immutable` one.
+  - `action: <name>` names a declared **transition** (`transitions:`). The tool takes the record's id
+    and the transition's `prompt:` fields. An on-demand action (`actions:`) and a create-from
+    (`generates:`) are not offered - report such a requirement as a boundary.
+  - One proposal is one record. There is no tool that deletes, none that writes several records at
+    once, and none that confirms a proposal: when a requirement asks for an assistant that changes
+    data without a person confirming each change, say that it is not available and model the proposal.
+- **Who may use a tool is who may do by hand what it does** - a reading tool needs the entity's or
+  the report's read permission, a `create` / `update` tool the entity's write permission, an `action`
+  tool the transition's roles (`permissions:`). A user without it is neither shown the tool nor
+  answered by it, and a proposal is refused at its confirmation when its person no longer holds the
+  permission or the record no longer allows the change. There is no separate permission token for
+  tools.
 - **`tools: false`** on a field or a to-one relation keeps it out of every tool: it is in no tool's
-  result and cannot be named in `by` / `text` / `fields`, and a report that reads it cannot be offered
-  as a tool. Use it for personal data (a tax number, a birth date, a salary). The application's own
+  result, no tool proposes a value for it, it cannot be named in `by` / `text` / `fields`, and a
+  report that reads it cannot be offered as a tool. Use it for personal data (a tax number, a birth date, a salary). The application's own
   pages and REST API are unchanged by it. The primary key cannot be kept out.
 - An `endpoint:` class is scaffolded once under `custom/` (a controller with the tool's name and
   description on one read operation) and is the developer's from then on; one tool per class. Use it

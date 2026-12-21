@@ -94,6 +94,18 @@ public final class JsonSchemas {
     }
 
     /**
+     * The schema of a path or query parameter. A parameter's value is text whatever the body's date
+     * format is, so a {@link LocalDate} parameter is always an ISO date ({@code YYYY-MM-DD}) - the one
+     * form the controller invoker reads it in.
+     *
+     * @param type the parameter's declared type
+     * @return the schema of its value
+     */
+    public static ObjectNode ofParameter(Type type) {
+        return type == LocalDate.class ? typed("string").put("format", "date") : of(type);
+    }
+
+    /**
      * Whether a schema leaves the shape of its value open: it names no type, or it is an object with
      * neither properties nor a schema of its values, or an array of such values.
      *

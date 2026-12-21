@@ -52,7 +52,22 @@ public class McpCall {
         /** The call was refused for the rate limit; the operation was not called. */
         RATE_LIMITED,
         /** The operation answered more than a result may carry; the answer was withheld. */
-        TOO_LARGE
+        TOO_LARGE,
+
+        /** A tool that changes data was called: the change was stored as a proposal and not made. */
+        PROPOSED,
+
+        /** The person confirmed a proposal in the application and the application made the change. */
+        CONFIRMED,
+
+        /** The person dismissed a proposal; nothing was changed. */
+        DISMISSED,
+
+        /** The person confirmed a proposal and the application refused the change; nothing was changed. */
+        REFUSED,
+
+        /** A proposal was not confirmed in time and was removed; nothing was changed. */
+        EXPIRED
     }
 
     /** How the caller signed in. */
@@ -113,6 +128,9 @@ public class McpCall {
     @Column(name = "MCPCALL_CALLED_AT", columnDefinition = "TIMESTAMP", nullable = false)
     private Instant calledAt;
 
+    @Column(name = "MCPCALL_PROPOSAL_ID", columnDefinition = "BIGINT")
+    private Long proposalId;
+
     /**
      * For JPA.
      */
@@ -139,6 +157,7 @@ public class McpCall {
         this.resultBytes = call.resultBytes();
         this.durationMillis = call.durationMillis();
         this.calledAt = calledAt;
+        this.proposalId = call.proposalId();
     }
 
     private static String cut(String value, int length) {
@@ -199,5 +218,9 @@ public class McpCall {
 
     public Instant getCalledAt() {
         return calledAt;
+    }
+
+    public Long getProposalId() {
+        return proposalId;
     }
 }

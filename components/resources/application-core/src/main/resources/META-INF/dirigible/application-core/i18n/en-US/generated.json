@@ -91,6 +91,7 @@
       "send": "Send",
       "status": "Status",
       "system": "System",
+      "assistant": "Assistant",
       "internal": "Internal",
       "internalNote": "Internal note (not visible to the requester)",
       "writeMessage": "Write a message...",

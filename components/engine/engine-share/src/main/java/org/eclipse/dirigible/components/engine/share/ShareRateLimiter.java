@@ -42,7 +42,7 @@ import org.springframework.stereotype.Component;
  * to agree with it. Behind N nodes the limits are N times looser, never unbounded.
  */
 @Component
-class ShareRateLimiter {
+public class ShareRateLimiter {
 
     static final Duration REQUEST_WINDOW = Duration.ofMinutes(1);
 
@@ -76,7 +76,7 @@ class ShareRateLimiter {
      * @param tokenHash the hash of the presented token
      * @return the seconds the caller is asked to wait, {@code 0} when the link may be looked up
      */
-    long acquire(String tokenHash) {
+    public long acquire(String tokenHash) {
         long now = clock.getAsLong();
         purgeWhenLarge(now);
         return count("token:" + tokenHash, REQUEST_WINDOW, requestLimit, now);
@@ -89,7 +89,7 @@ class ShareRateLimiter {
      * @param address the remote address
      * @return the seconds the caller is asked to wait, {@code 0} when the miss may be answered as one
      */
-    long miss(String address) {
+    public long miss(String address) {
         return count("miss:" + address, MISS_WINDOW, missLimit, clock.getAsLong());
     }
 

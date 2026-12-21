@@ -24,6 +24,7 @@ import org.eclipse.dirigible.components.engine.mcp.administration.McpCallLimits;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpCallRecord;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpCaller;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpTenantAccessService;
+import org.eclipse.dirigible.components.engine.mcp.proposal.McpProposals;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -61,6 +62,8 @@ class ToolCallGuard {
 
     private final McpCallRecord record;
 
+    private final McpProposals proposals;
+
     private final RefusalMessages messages;
 
     private final TenantContext tenantContext;
@@ -68,16 +71,17 @@ class ToolCallGuard {
     private final Clock clock;
 
     @Autowired
-    ToolCallGuard(McpTenantAccessService access, McpCallLimits limits, McpCallRecord record, RefusalMessages messages,
-            TenantContext tenantContext) {
-        this(access, limits, record, messages, tenantContext, Clock.systemUTC());
+    ToolCallGuard(McpTenantAccessService access, McpCallLimits limits, McpCallRecord record, McpProposals proposals,
+            RefusalMessages messages, TenantContext tenantContext) {
+        this(access, limits, record, proposals, messages, tenantContext, Clock.systemUTC());
     }
 
-    ToolCallGuard(McpTenantAccessService access, McpCallLimits limits, McpCallRecord record, RefusalMessages messages,
-            TenantContext tenantContext, Clock clock) {
+    ToolCallGuard(McpTenantAccessService access, McpCallLimits limits, McpCallRecord record, McpProposals proposals,
+            RefusalMessages messages, TenantContext tenantContext, Clock clock) {
         this.access = access;
         this.limits = limits;
         this.record = record;
+        this.proposals = proposals;
         this.messages = messages;
         this.tenantContext = tenantContext;
         this.clock = clock;
@@ -106,7 +110,8 @@ class ToolCallGuard {
     /**
      * Makes a tool call within the limits and records it. A call over the rate limit is not made; a
      * result larger than a result may be is withheld; a call that cannot be recorded has its result
-     * withheld too, since what is not on the record must not leave.
+     * withheld too, since what is not on the record must not leave - and the proposal it stored, if
+     * any, is removed.
      *
      * @param tool the tool
      * @param request the request the call arrived in
@@ -127,14 +132,23 @@ class ToolCallGuard {
         long bytes = result.text()
                            .getBytes(StandardCharsets.UTF_8).length;
         Optional<Refusal> oversized = limits.refusalOfResult(bytes);
-        McpCall.Outcome outcome =
-                oversized.isPresent() ? McpCall.Outcome.TOO_LARGE : result.error() ? McpCall.Outcome.ERROR : McpCall.Outcome.OK;
+        McpCall.Outcome outcome = oversized.isPresent() ? McpCall.Outcome.TOO_LARGE
+                : result.error() ? McpCall.Outcome.ERROR : result.proposalId() != null ? McpCall.Outcome.PROPOSED : McpCall.Outcome.OK;
         try {
-            record.record(caller, call(request, application, tool.name(), outcome, bytes, calledAt), calledAt);
+            record.record(caller, new McpCallRecord.Call(isGroup(request), application, tool.name(), outcome, bytes,
+                    Math.max(0, clock.millis() - calledAt.toEpochMilli()), result.proposalId()), calledAt);
         } catch (RuntimeException e) {
             LOGGER.error("A tool call of an assistant could not be recorded; its result is withheld.", e);
+            if (result.proposalId() != null) {
+                // what is not on the record does not wait for anybody either
+                proposals.discard(result.proposalId());
+            }
             return ToolResult.refused(text(Refusal.conflict("application-core:refusals.mcp.notRecorded",
                     "The call could not be recorded, so its result is withheld. Try again later."), request));
+        }
+        if (oversized.isPresent() && result.proposalId() != null) {
+            // the assistant is told the call failed, so nothing of it waits
+            proposals.discard(result.proposalId());
         }
         return oversized.map(refusal -> ToolResult.refused(text(refusal, request)))
                         .orElse(result);
@@ -205,7 +219,13 @@ class ToolCallGuard {
                 : null;
     }
 
-    private static boolean isGroup(HttpServletRequest request) {
+    /**
+     * Whether a request was sent to the endpoint of every application.
+     *
+     * @param request the request
+     * @return {@code true} for the group's endpoint
+     */
+    static boolean isGroup(HttpServletRequest request) {
         String path = request.getRequestURI()
                              .substring(request.getContextPath()
                                                .length());

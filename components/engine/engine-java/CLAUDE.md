@@ -232,7 +232,7 @@ instantiate client classes.
   of an `engine-java` dependency).
 - `HandlerClassConsumer` — `JavaHandler` (see below).
 - `ToolClassConsumer` (`engine-mcp`, `@Order(310)`) — registers nothing: it reports, once per publish, every `@Tool`
-  declaration that is not offered (not a `@Get`, a `@Body`, a blank description, a name outside the rule, a name declared
+  declaration that is not offered (a verb that neither reads nor proposes - only `@Get`, `@Post` and `@Put` are tools, #9353 -, a `@Body` on a `@Get`, a `@QueryParam` on a proposing one, a blank description, a name outside the rule, a name declared
   twice, a name in the group of every application that two projects' tools would carry) and every offered one whose answer
   has no schema. The tools themselves are read from `ControllerRouter` on every request. See `.claude/docs/mcp.md`.
 - **A consumer can put a warning in the Problems view** (#9349): `JavaClassConsumer.warnings()` (default empty, read after

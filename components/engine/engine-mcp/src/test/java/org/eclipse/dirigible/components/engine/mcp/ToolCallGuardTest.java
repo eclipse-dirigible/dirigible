@@ -34,6 +34,7 @@ import org.eclipse.dirigible.components.engine.mcp.administration.McpCallLimits;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpCallRecord;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpCaller;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpTenantAccessService;
+import org.eclipse.dirigible.components.engine.mcp.proposal.McpProposals;
 import org.eclipse.dirigible.engine.java.controller.ControllerEntry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -56,6 +57,8 @@ class ToolCallGuardTest {
 
     private final McpCallRecord record = mock(McpCallRecord.class);
 
+    private final McpProposals proposals = mock(McpProposals.class);
+
     private final RefusalMessages messages = mock(RefusalMessages.class);
 
     private final TenantContext tenantContext = mock(TenantContext.class);
@@ -77,7 +80,7 @@ class ToolCallGuardTest {
         SecurityContextHolder.getContext()
                              .setAuthentication(new UsernamePasswordAuthenticationToken("ada", null,
                                      List.of(new SimpleGrantedAuthority("ROLE_Sales"))));
-        guard = new ToolCallGuard(access, limits, record, messages, tenantContext,
+        guard = new ToolCallGuard(access, limits, record, proposals, messages, tenantContext,
                 Clock.fixed(Instant.parse("2026-12-15T10:00:00Z"), ZoneOffset.UTC));
     }
 

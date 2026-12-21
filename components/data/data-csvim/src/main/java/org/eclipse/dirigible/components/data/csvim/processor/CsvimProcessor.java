@@ -304,8 +304,13 @@ public class CsvimProcessor {
      * Failures here are logged and swallowed — the CSV data is already persisted, and not every dialect
      * supports identity restart in a portable way. Production traffic will surface the same collision
      * the user already saw if the restart fails, but at least the seeded rows survive.
+     *
+     * @param dataSource the data source the table is in
+     * @param connection a connection to it
+     * @param schema the table's schema
+     * @param tableName the table that was loaded
      */
-    private void restartIdentityColumns(DirigibleDataSource dataSource, Connection connection, String schema, String tableName) {
+    public void restartIdentityColumns(DirigibleDataSource dataSource, Connection connection, String schema, String tableName) {
         try (ResultSet cols = connection.getMetaData()
                                         .getColumns(connection.getCatalog(), schema, tableName, "%")) {
             while (cols.next()) {
