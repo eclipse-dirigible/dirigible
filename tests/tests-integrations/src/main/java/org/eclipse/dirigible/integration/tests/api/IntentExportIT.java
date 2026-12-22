@@ -59,6 +59,8 @@ class IntentExportIT extends IntegrationTest {
     private static final String EXPORTS = "/services/java/" + PROJECT + "/gen/events/" + PROJECT;
     private static final String LEDGER = API + "/exportrun/ExportRunController";
     private static final String REPORT = "/services/java/" + PROJECT + "/gen/purchasesbysupplier/api/reports/PurchasesBySupplierController";
+    private static final String PERIOD_REPORT =
+            "/services/java/" + PROJECT + "/gen/purchasesofperiod/api/reports/PurchasesOfPeriodController";
     private static final Charset WINDOWS_1251 = Charset.forName("windows-1251");
 
     private static final String INTENT_YAML = """
@@ -90,6 +92,11 @@ class IntentExportIT extends IntegrationTest {
                 parameters:
                   - { name: fromDate, target: documentDate, op: ge }
                   - { name: fromId,   target: id, op: ge, initial: "0" }
+              - name: PurchasesOfPeriod
+                source: PurchaseInvoice
+                dimensions: [supplier.name]
+                measures: [count(*)]
+                period: { target: documentDate, default: yearToDate, presets: [yearToDate, previousMonth] }
 
             exports:
               - name: VatPurchaseLedger
@@ -217,10 +224,13 @@ class IntentExportIT extends IntegrationTest {
     void every_declared_format_is_written_exactly_and_every_run_is_recorded() {
         generateProject();
         writeProjectFile("custom/ExportRunner.java", EXPORT_RUNNER);
-        // The report's Bulgarian catalog, as a translator writes it: the column a refused filter names
-        // (#9542).
+        // The reports' Bulgarian catalogs, as a translator writes them: the column (#9542) and the
+        // parameters (#9617) a refusal names, under the ids the en-US catalog carries.
         writeProjectFile("i18n/bg-BG/PurchasesBySupplier.report.json",
-                "{ \"PurchasesBySupplier-report\": { \"t\": { \"Count\": \"Брой фактури\" } } }");
+                "{ \"PurchasesBySupplier-report\": { \"t\": { \"Count\": \"Брой фактури\","
+                        + " \"paramFromDate\": \"От дата\", \"paramFromId\": \"От номер\" } } }");
+        writeProjectFile("i18n/bg-BG/PurchasesOfPeriod.report.json",
+                "{ \"PurchasesOfPeriod-report\": { \"t\": { \"paramFromDate\": \"От дата\", \"paramToDate\": \"До дата\" } } }");
         publishProject();
         synchronizationProcessor.forceProcessSynchronizers();
 
@@ -365,9 +375,14 @@ class IntentExportIT extends IntegrationTest {
         assertAnswered(EXPORTS + "/SupplierPurchasesExport/download?fromDate=2026-13-45", null, 400, "is not a valid value for From Date");
         // A fraction in a whole-number parameter - what the page's number input sends - is the shared
         // sentence in the reader's language, keyed, on the report and on the export (#9542).
-        assertRefusedInBulgarian(REPORT + "?fromId=1.5", null, "„1.5“ не е валидна стойност за „From Id“");
+        assertRefusedInBulgarian(REPORT + "?fromId=1.5", null, "„1.5“ не е валидна стойност за „От номер“");
         assertRefusedInBulgarian(EXPORTS + "/SupplierPurchasesExport/download?fromId=1.5", null,
-                "„1.5“ не е валидна стойност за „From Id“");
+                "„1.5“ не е валидна стойност за „От номер“");
+        // The parameter is named as the page labels its input, a movable period's two dates too (#9617).
+        assertRefusedInBulgarian(REPORT + "?fromDate=abc", null, "„abc“ не е валидна стойност за „От дата“");
+        assertRefusedInBulgarian(PERIOD_REPORT + "?fromDate=abc", null, "PurchasesOfPeriod", "„abc“ не е валидна стойност за „От дата“");
+        assertRefusedInBulgarian(PERIOD_REPORT + "/count?toDate=abc", null, "PurchasesOfPeriod",
+                "„abc“ не е валидна стойност за „До дата“");
         assertEquals(beforeRefusedRuns, ledgerRuns().size(), "a parameter refused before the run must not record one");
         // A negative page bound is ignored, as the entity controllers ignore it (#7828).
         assertEquals(2, reportRows(REPORT + "?$limit=-1&$offset=-1", null).size(), "a negative $limit/$offset is ignored");
@@ -395,6 +410,10 @@ class IntentExportIT extends IntegrationTest {
 
     /** A report value refused in Bulgarian with the shared sentence and the report's key (#9542). */
     private void assertRefusedInBulgarian(String url, String body, String message) {
+        assertRefusedInBulgarian(url, body, "PurchasesBySupplier", message);
+    }
+
+    private void assertRefusedInBulgarian(String url, String body, String report, String message) {
         restAssuredExecutor.execute(() -> (body == null ? given().header("Accept-Language", "bg")
                                                                  .when()
                                                                  .get(url)
@@ -404,7 +423,7 @@ class IntentExportIT extends IntegrationTest {
                          .when()
                          .post(url)).then()
                                     .statusCode(400)
-                                    .body("messageKey", equalTo(PROJECT + ":PurchasesBySupplier-report.checks.reportValueInvalid"))
+                                    .body("messageKey", equalTo(PROJECT + ":" + report + "-report.checks.reportValueInvalid"))
                                     .body("message", equalTo(message)),
                 90);
     }

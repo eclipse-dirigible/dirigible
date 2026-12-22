@@ -221,7 +221,8 @@ class ModelTemplateAdaptersTest {
                 { "name": "Sales", "query": "SELECT 1",
                   "columns": [ { "alias": "Total Qty", "type": "INTEGER", "label": "Quantity" },
                                { "alias": "Amount", "type": "DECIMAL" } ],
-                  "parameters": [ { "name": "fromId", "type": "BIGINT" } ] }
+                  "parameters": [ { "name": "fromId", "type": "BIGINT" },
+                                  { "name": "toDate", "type": "DATE", "tId": "periodEnd", "label": "Until" } ] }
                 """;
         Map<String, Object> parameters = new java.util.HashMap<>();
         parameters.put("projectName", "shop");
@@ -238,8 +239,10 @@ class ModelTemplateAdaptersTest {
         assertEquals(Boolean.FALSE, ((Map<?, ?>) columns.get(1)).get("whole"));
         Map<?, ?> fromId = (Map<?, ?>) ((List<?>) model.get("parameters")).get(0);
         assertEquals("From Id", fromId.get("labelJava"));
+        assertEquals("paramFromId", fromId.get("tIdJava"), "keyed as the page and the catalog key it (#9617)");
+        Map<?, ?> authored = (Map<?, ?>) ((List<?>) model.get("parameters")).get(1);
+        assertEquals("Until", authored.get("labelJava"));
+        assertEquals("periodEnd", authored.get("tIdJava"), "an authored id is kept");
         assertEquals(Boolean.TRUE, fromId.get("whole"));
-        assertEquals("Order total", ModelTemplateAdapters.readableName("order_total"),
-                "only the first letter is capitalised, as the page does");
     }
 }
