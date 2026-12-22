@@ -11,6 +11,7 @@ package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.both;
+import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.lessThan;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -44,6 +45,7 @@ class IntentUnionLedgerIT extends IntegrationTest {
     private static final String WORKSPACE = "workspace";
     private static final String PROJECT = "union-ledger";
     private static final String MODEL = "books";
+    private static final String CARD = "/services/java/" + PROJECT + "/gen/accountcard/api/reports/AccountCardController";
 
     private static final String INTENT = """
             name: books
@@ -98,6 +100,9 @@ class IntentUnionLedgerIT extends IntegrationTest {
     void the_card_opens_with_the_register_and_runs_its_balance_across_both_members() {
         writeResource("app.intent", INTENT);
         generateProject();
+        // The card's Bulgarian catalog, as a translator writes it, keyed as the generated en-US one.
+        writeResource("i18n/bg-BG/AccountCard.report.json",
+                "{ \"AccountCard-report\": { \"t\": { \"paramFromDate\": \"От дата\", \"paramAccount\": \"Сметка\" } } }");
         publishProject();
         synchronizationProcessor.forceProcessSynchronizers();
 
@@ -144,6 +149,21 @@ class IntentUnionLedgerIT extends IntegrationTest {
 
         // Another account carries its own register row as its opening.
         assertBalances(List.of("-400", "-600", "-600"), card("2026-01-01", "2026-12-31", other));
+
+        // An unreadable parameter is named in the reader's language, as the page labels its input (#9617).
+        assertRefusedInBulgarian("fromDate", "„abc“ не е валидна стойност за „От дата“");
+        assertRefusedInBulgarian("account", "„abc“ не е валидна стойност за „Сметка“");
+    }
+
+    private void assertRefusedInBulgarian(String parameter, String message) {
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", "bg-BG")
+                                                 .queryParam(parameter, "abc")
+                                                 .when()
+                                                 .get(CARD)
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("message", equalTo(message)),
+                60);
     }
 
     private static String item(int entry, int account, String side) {
@@ -157,8 +177,7 @@ class IntentUnionLedgerIT extends IntegrationTest {
                                                           .queryParam("toDate", to)
                                                           .queryParam("account", account)
                                                           .when()
-                                                          .get("/services/java/" + PROJECT
-                                                                  + "/gen/accountcard/api/reports/AccountCardController")
+                                                          .get(CARD)
                                                           .then()
                                                           .statusCode(200)
                                                           .extract()

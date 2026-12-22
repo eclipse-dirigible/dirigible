@@ -1024,11 +1024,11 @@ final class ModelTranslations {
     static void labelReportParameters(Map<String, Object> report) {
         for (Map<String, Object> parameter : asMaps(report.get("parameters"))) {
             String name = strOr(parameter, "name", "");
-            if (!parameter.containsKey("tId")) {
+            if (!ModelValues.truthy(parameter, "tId")) {
                 String id = translationId(name);
                 parameter.put("tId", "param" + (id.isEmpty() ? id : Character.toUpperCase(id.charAt(0)) + id.substring(1)));
             }
-            if (!parameter.containsKey("label")) {
+            if (!ModelValues.truthy(parameter, "label")) {
                 parameter.put("label", spelledOut(name));
             }
         }
