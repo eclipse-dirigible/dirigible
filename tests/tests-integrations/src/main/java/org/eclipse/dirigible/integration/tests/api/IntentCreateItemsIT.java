@@ -191,7 +191,7 @@ class IntentCreateItemsIT extends IntegrationTest {
         int bill = create("/bill/BillController", "{\"Number\":\"B-2\"}");
         create("/bill/BillItemController", "{\"Bill\":" + bill + ",\"Name\":\"good\",\"Quantity\":2,\"Price\":10}");
         // No quantity: a bill line may leave it empty, a protocol line may not.
-        int refused = create("/bill/BillItemController", "{\"Bill\":" + bill + ",\"Name\":\"bad\",\"Price\":5}");
+        create("/bill/BillItemController", "{\"Bill\":" + bill + ",\"Name\":\"bad\",\"Price\":5}");
 
         AtomicReference<String> answered = new AtomicReference<>();
         restAssuredExecutor.execute(() -> answered.set(given().contentType("application/json")
@@ -203,10 +203,11 @@ class IntentCreateItemsIT extends IntegrationTest {
                                                               .extract()
                                                               .asString()),
                 TIMEOUT_SECONDS);
-        // The refusal names the bill line the refused protocol line was mapped from.
+        // The refusal names the bill line the refused protocol line was mapped from - by its name, not
+        // its key (#9548).
         assertTrue(answered.get()
-                           .contains("[" + refused + "]"),
-                "the refusal should name the source line [" + refused + "], got: " + answered.get());
+                           .contains("(from Bill Item [bad])"),
+                "the refusal should name the source line by its name [bad], got: " + answered.get());
         // One unit of work: neither the header nor the line copied before the refused one is left.
         restAssuredExecutor.execute(() -> given().when()
                                                  .get(API + PROTOCOLS)

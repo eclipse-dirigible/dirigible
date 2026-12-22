@@ -202,7 +202,7 @@ public final class GenerateRefusals {
      *
      * @param catalog the intent's model catalog ({@code <project>:<catalog prefix>}), or {@code null}
      * @param entity the source entity
-     * @param id the source's key
+     * @param id the source's label - its number, its name - else its key (#9548)
      * @param property the source property the parameter reads
      * @param report the report
      * @param parameter the report parameter
@@ -274,7 +274,7 @@ public final class GenerateRefusals {
      * @param catalog the intent's model catalog, or {@code null}
      * @param refused the target line's refusal
      * @param item the source's item entity
-     * @param id the source row's key
+     * @param id the source row's label, else its key (#9548)
      * @return the exception to throw - mapped to HTTP 400, or to 409 for a business-key collision
      */
     public static ValidationException fromItem(String catalog, ValidationException refused, Label item, Object id) {
@@ -382,7 +382,7 @@ public final class GenerateRefusals {
      * @param catalog the intent's model catalog, or {@code null}
      * @param action the create-from
      * @param target the generated entity
-     * @param id the standing document's key
+     * @param id the standing document's label - its number - else its key (#9548)
      * @param entity the source entity
      * @return the refusal, carrying the key and the parameters
      */
@@ -418,8 +418,8 @@ public final class GenerateRefusals {
      *
      * @param catalog the intent's model catalog, or {@code null}
      * @param target the generated entity
-     * @param id the document's key
-     * @param reversal the reversal's key
+     * @param id the document's label - its number - else its key (#9548)
+     * @param reversal the reversal's label, else its key (#9548)
      * @return the refusal, carrying the key and the parameters
      */
     public static ValidationException alreadyReversed(String catalog, Label target, Object id, Object reversal) {
@@ -433,7 +433,7 @@ public final class GenerateRefusals {
      *
      * @param catalog the intent's model catalog, or {@code null}
      * @param target the generated entity
-     * @param id the document's key
+     * @param id the document's label - its number - else its key (#9548)
      * @param allowed the labels of the statuses the reversal accepts
      * @param status the label of the document's status
      * @return the refusal, carrying the key and the parameters
