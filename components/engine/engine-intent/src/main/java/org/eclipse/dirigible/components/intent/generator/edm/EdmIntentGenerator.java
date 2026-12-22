@@ -680,6 +680,12 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                     continue;
                 }
                 Map<String, Object> property = propertyMap(name, field);
+                // A value the platform issues - a uuid, a document number - is no label to translate
+                // (#9614): without the marker the schema gave it a language column nobody fills, and
+                // every condition on it read coalesce(translation, base), past the column's index.
+                if (entity.isMultilingual() && field.isPlatformIssued()) {
+                    property.put("translatable", "false");
+                }
                 // The identity is stored in its LoginIdentity canonical form - trimmed and lower-cased -
                 // by the repository's normalize, the one writer of every write path, so the login,
                 // brought to the same form, is matched exactly, and a plain unique key refuses the
@@ -716,7 +722,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             // a meaningful display name everywhere (the platform's label resolution prefers "Name").
             if (entity.getLabel() != null && !entity.getLabel()
                                                     .isBlank()) {
-                properties.add(labelNameProperty(name));
+                properties.add(untranslatedOn(entity, labelNameProperty(name)));
             }
             // An entity a process starts on create carries a ProcessId back-reference (the runtime
             // listener/handler writes the started process-instance id here). See TriggerSupport.
@@ -731,8 +737,8 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                     processId.put("roleDisplay", processIdRoles);
                     processIds.put("roleDisplay", processIdRoles);
                 }
-                properties.add(processId);
-                properties.add(processIds);
+                properties.add(untranslatedOn(entity, processId));
+                properties.add(untranslatedOn(entity, processIds));
             }
             // The parent of a capacity roll-up with a status remembers the status that roll-up displaced,
             // so a sum back at zero can restore it (#7016). See displacedStatusProperty.
@@ -5946,6 +5952,19 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     private static String keyFieldName(EntityIntent target) {
         FieldIntent pk = primaryKeyOf(target);
         return pk == null ? "Id" : IntentNaming.pascalCase(pk.getName());
+    }
+
+    /**
+     * A platform-owned property of a multilingual entity - the {@code label:} Name the repository
+     * recomputes, the process back-references - marked {@code translatable: false} (#9614), so the
+     * schema gives it no language column and the entity does not read it through the overlay. A
+     * property of an entity that is not multilingual is returned as it is, so its model is unchanged.
+     */
+    private static Map<String, Object> untranslatedOn(EntityIntent entity, Map<String, Object> property) {
+        if (entity.isMultilingual()) {
+            property.put("translatable", "false");
+        }
+        return property;
     }
 
     /**
