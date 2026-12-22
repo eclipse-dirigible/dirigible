@@ -2171,9 +2171,11 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($property.dataUniqueIgnoreCase)
 #set($refusalField = '"' + $property.name + '", "' + $property.name + '", null')
 #if($property.refusalFieldArgsJava)#set($refusalField = $property.refusalFieldArgsJava)#end
-        if (entity.${property.name} != null && count(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()
-                                                                                                          .eqNormalized("${property.name}", entity.${property.name})
-                                                                                                          .ne("${pkPropertyName}", entity.${pkPropertyName})) > 0) {
+        // Compared with the other rows' BASE values (#9596): a translated count would hold the value
+        // written against their translations, and the writer's language would decide the refusal.
+        if (entity.${property.name} != null && countBase(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()
+                                                                                                              .eqNormalized("${property.name}", entity.${property.name})
+                                                                                                              .ne("${pkPropertyName}", entity.${pkPropertyName})) > 0) {
             ${name}Entity stored = entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName});
             if (stored == null || !entity.${property.name}.equals(stored.${property.name})) {
                 // The refusal the column's own UNIQUE gets (#8669), so every writer - controller, generate
@@ -2391,7 +2393,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
                     // until the write commits, so the second writer waits and then counts the first one's
                     // row. One lock per move, the same one for every writer, so the turns cannot deadlock.
                     // (checkFor() asks outside a unit and takes no lock; the write it precedes does.)
-                    java.util.List<${name}Entity> lockScope = findAll(#duplicateCriteria($check).orderByAsc("${pkPropertyName}"), 1, 0);
+                    java.util.List<${name}Entity> lockScope = findAllBase(#duplicateCriteria($check).orderByAsc("${pkPropertyName}"), 1, 0);
                     if (!lockScope.isEmpty()) {
                         lockForUpdate(lockScope.get(0).${pkPropertyName});
                     }
@@ -2401,7 +2403,8 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
                 if (entity.${pkPropertyName} != null) {
                     duplicateOf.ne("${pkPropertyName}", entity.${pkPropertyName});
                 }
-                java.util.List<${name}Entity> duplicates = findAll(duplicateOf, 1, 0);
+                // the other rows' base values, as the value written is one (#9596)
+                java.util.List<${name}Entity> duplicates = findAllBase(duplicateOf, 1, 0);
                 if (!duplicates.isEmpty()) {
 #if($check.matchProperty)
                     throw org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${check.messageArgsJava}, "match", duplicates.get(0).${check.matchProperty});
@@ -3220,10 +3223,11 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($check.normalizedFields && $check.normalizedFields.contains($field))
                 || duplicateStored.${field} == null || !entity.${field}.trim().equalsIgnoreCase(duplicateStored.${field}.trim())#else
                 || !java.util.Objects.equals(entity.${field}, duplicateStored.${field})#end#end)) {
-            for (${name}Entity other : findAll(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()#foreach($field in $check.fields)
+            // the other rows' base values, as the value written is one (#9596)
+            for (${name}Entity other : findAllBase(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()#foreach($field in $check.fields)
 #if($check.normalizedFields && $check.normalizedFields.contains($field))
                                                                                                                          .eqNormalized("${field}", entity.${field})#else
-                                                                                                                         .eq("${field}", entity.${field})#end#end)) {
+                                                                                                                         .eq("${field}", entity.${field})#end#end, -1, -1)) {
                 if (!java.util.Objects.equals(other.${pkPropertyName}, entity.${pkPropertyName})) {
 #if($check.matchProperty)
                     warnings.add(org.eclipse.dirigible.sdk.db.CheckMessages.warning("${check.codeJavaLiteral}", ${check.messageArgsJava}, "match",
