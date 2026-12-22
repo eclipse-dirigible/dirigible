@@ -1,5 +1,27 @@
 # engine-native-apps
 
+**Contents** (each line is the opening of one entry; search for its first words)
+
+- Artefact type string `nativeapp`, file extension `.nativeapp`, JPA table `DIRIGIBLE_NATIVE_APPS`
+- Two kinds: `local` and `remote`
+- Start modes (local only): `lazy` vs `always`
+- Port resolution: prefer-then-allocate
+- Readiness probe
+- Working directory: `command.dir` resolves under the artefact's project root
+- Premature-exit diagnostics
+- Stop / teardown — three layered guarantees in `NativeAppProcessManager.stop`
+- Synchronizer DELETE has two paths into `processManager.stop` — both must rehydrate config
+- Lifecycle logging is PID + port everywhere
+- `lifecycle.stop` subprocess env: `DIRIGIBLE_NATIVE_APP_PORT` AND `DIRIGIBLE_NATIVE_APP_PID`
+- Proxy chain — Spring Cloud Gateway WebMvc, modelled on `engine-proxy`
+- Placeholder expansion via `Configuration.configureObject`
+- JSON schema gotcha
+- Credentials field naming
+- Management REST
+- Integration-test patterns
+- ITs do not need manual cleanup
+- Gotchas worth remembering
+
 User projects can declare a `*.nativeapp` JSON file that turns an external web server — local OS process or remote HTTP(S) endpoint — into a first-class Dirigible artefact, reverse-proxied under `/services/native-apps-proxy/v1/<basePath>/...` with optional Dirigible-managed authentication and role-based access. The whole feature lives in this module (`org.eclipse.dirigible.components.engine.nativeapps`); the management surface lives in `org.eclipse.dirigible.components.engine.nativeapps.endpoint`.
 
 - **Artefact type string `nativeapp`, file extension `.nativeapp`, JPA table `DIRIGIBLE_NATIVE_APPS`.** Synchronizer order is `SynchronizersOrder.NATIVE_APP = 440` (after `PROXY = 430`, before `OPENAPI = 510`). `NativeAppSynchronizer` extends `BaseSynchronizer` (single-tenant — apps are platform-global). The table carries two unique constraints: `UK_DIRIGIBLE_NATIVE_APPS_NAME` (on `ARTEFACT_NAME`) and `UK_DIRIGIBLE_NATIVE_APPS_BASE_PATH` (on `NATIVE_APP_BASE_PATH`) — the registry maps each basePath to exactly one app, duplicates would silently overwrite without the DB-level constraint.

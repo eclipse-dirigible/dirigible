@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.dirigible.sdk.db.Database;
+import org.eclipse.dirigible.sdk.db.GenerateRefusals;
 #if($query && $query.contains(":language"))
 import org.eclipse.dirigible.sdk.security.User;
 #end
@@ -52,6 +53,24 @@ public class ${name}Repository {
     private static final Map<String, String> FILTER_COLUMNS = Map.ofEntries(
 #foreach($column in $columns)
             Map.entry("${column.alias}", "${column.type}")#if($foreach.hasNext),#end
+#end
+    );
+
+#if($catalogJava)
+    /** The report's catalog - the root its column labels and its refusals are translated under. */
+    private static final String CATALOG = "${catalogJava}";
+#else
+    /** No catalog: a bare render names a column by its default-language label. */
+    private static final String CATALOG = null;
+#end
+
+    /**
+     * What a refused value names each output column by: its label, as the page heads the column - so a
+     * person reads the label in their language, never the column's technical name (#9542).
+     */
+    private static final Map<String, GenerateRefusals.Label> COLUMN_LABELS = Map.ofEntries(
+#foreach($column in $columns)
+            Map.entry("${column.aliasJava}", label("${column.labelJava}", "${column.tIdJava}"))#if($foreach.hasNext),#end
 #end
     );
 
@@ -165,8 +184,9 @@ public class ${name}Repository {
 
     /**
      * Reads the request's declared parameters as their types without running the report, refusing an
-     * unreadable one with an {@link IllegalArgumentException} - what an export over this report calls
-     * before it records a run, so a refused request leaves no FAILED filing behind (#8098).
+     * unreadable one with a {@link org.eclipse.dirigible.sdk.db.ValidationException} - what an export
+     * over this report calls before it records a run, so a refused request leaves no FAILED filing
+     * behind (#8098).
      */
     public static void checkParameters(Map<String, Object> filter) {
         baseParameters(filter);
@@ -210,7 +230,7 @@ public class ${name}Repository {
             sql.append("\"").append(column).append("\" ").append(operator).append(" :").append(marker);
             Object value = condition.get("value");
             parameters.add(parameter(marker, parameterType(type),
-                    value == null ? null : typed(type, value, "Report filter value of column [" + column + "]")));
+                    value == null ? null : typed(type, value, COLUMN_LABELS.get(column))));
         }
         if (!ORDER_BY.isEmpty()) {
             sql.append(" ORDER BY ").append(ORDER_BY);
@@ -262,16 +282,23 @@ public class ${name}Repository {
      * here, naming it, rather than failing the query inside the binder as a 500 (#7828, #8098, #8177):
      * a number exactly (an integer outside its type is refused, never wrapped), a date or timestamp in
      * the near-ISO shapes the generated REST layer accepts. Text, and any other type, binds as given.
+     * A refusal names the column or parameter by its label, in the reader's language (#9542) - the page
+     * sends such a value: its number inputs accept what the browser does.
      *
-     * @param subject what the value is, for the refusal
-     * @throws IllegalArgumentException when the value does not read as the type
+     * @param subject the column's or parameter's label, for the refusal
+     * @throws org.eclipse.dirigible.sdk.db.ValidationException when the value does not read as the type
      */
-    private static Object typed(String type, Object value, String subject) {
+    private static Object typed(String type, Object value, GenerateRefusals.Label subject) {
         Object converted = converted(type.toUpperCase(Locale.ROOT), String.valueOf(value).trim(), value);
         if (converted == null) {
-            throw new IllegalArgumentException(subject + " is not a valid " + type + ": " + value);
+            throw GenerateRefusals.reportValueInvalid(CATALOG, value, subject);
         }
         return converted;
+    }
+
+    /** A label, keyed in the report's catalog when it has one - by translation id, as the page keys it. */
+    private static GenerateRefusals.Label label(String text, String translationId) {
+        return new GenerateRefusals.Label(text, CATALOG == null || translationId == null ? null : CATALOG + ".t." + translationId);
     }
 
     /** The value converted to its type, or null when the text does not read as one. */
@@ -311,12 +338,12 @@ public class ${name}Repository {
 #foreach($parameter in $parameters)
 #if($parameter.type == "DATE" && $parameter.initial == "CURRENT_DATE")
         // initial: CURRENT_DATE - the day the report is run, resolved per request.
-        parameters.add(parameter("${parameter.name}", "${parameter.type}", value(filter, "${parameter.name}", "${parameter.type}", java.time.LocalDate.now().toString())));
+        parameters.add(parameter("${parameter.name}", "${parameter.type}", value(filter, "${parameter.name}", "${parameter.type}", label("${parameter.labelJava}", #if($parameter.tIdJava)"${parameter.tIdJava}"#{else}null#end), java.time.LocalDate.now().toString())));
 #elseif($parameter.initialMoment)
         // initial: ${parameter.initialMoment} - a relative moment, resolved per request (#8506).
-        parameters.add(parameter("${parameter.name}", "${parameter.type}", value(filter, "${parameter.name}", "${parameter.type}", moment("${parameter.initialMoment}"))));
+        parameters.add(parameter("${parameter.name}", "${parameter.type}", value(filter, "${parameter.name}", "${parameter.type}", label("${parameter.labelJava}", #if($parameter.tIdJava)"${parameter.tIdJava}"#{else}null#end), moment("${parameter.initialMoment}"))));
 #else
-        parameters.add(parameter("${parameter.name}", "${parameter.type}", value(filter, "${parameter.name}", "${parameter.type}", "${parameter.initialJavaLiteral}")));
+        parameters.add(parameter("${parameter.name}", "${parameter.type}", value(filter, "${parameter.name}", "${parameter.type}", label("${parameter.labelJava}", #if($parameter.tIdJava)"${parameter.tIdJava}"#{else}null#end), "${parameter.initialJavaLiteral}")));
 #end
 #end
         return parameters;
@@ -372,9 +399,9 @@ public class ${name}Repository {
     }
 
     /** A declared parameter's value: the caller's, read as the parameter's type - else its initial. */
-    private static Object value(Map<String, Object> filter, String name, String type, Object initial) {
+    private static Object value(Map<String, Object> filter, String name, String type, GenerateRefusals.Label label, Object initial) {
         if (filter != null && filter.get(name) != null) {
-            return typed(type, filter.get(name), "Report parameter [" + name + "]");
+            return typed(type, filter.get(name), label);
         }
         return initial;
     }

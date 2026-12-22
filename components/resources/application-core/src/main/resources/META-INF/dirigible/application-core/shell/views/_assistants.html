@@ -89,7 +89,7 @@
       <span class="font-medium" x-text="$store.assistants.t('shell.assistants.mineTitle', 'Your assistants')"></span>
       <span x-show="$store.assistants.loaded && $store.assistants.mine.length === 0" x-h-text.muted class="text-sm"
             x-text="$store.assistants.t('shell.assistants.mineEmpty', 'You have not connected an assistant.')"></span>
-      <div x-show="$store.assistants.mine.length > 0" x-h-table-container.scroll>
+      <div x-show="$store.assistants.mine.length > 0" x-h-table-container.scroll data-border="true">
         <table id="assistants-mine" x-h-table data-borders="rows">
           <thead x-h-table-header>
             <tr x-h-table-row>
@@ -132,7 +132,7 @@
       </form>
       <span x-show="$store.assistants.loaded && $store.assistants.connections.length === 0" x-h-text.muted class="text-sm"
             x-text="$store.assistants.t('shell.assistants.connectionsEmpty', 'No assistant is connected.')"></span>
-      <div x-show="$store.assistants.connections.length > 0" x-h-table-container.scroll>
+      <div x-show="$store.assistants.connections.length > 0" x-h-table-container.scroll data-border="true">
         <table id="assistants-connections" x-h-table data-borders="rows">
           <thead x-h-table-header>
             <tr x-h-table-row>
@@ -185,11 +185,11 @@
       </form>
       <span x-show="$store.assistants.loaded && $store.assistants.calls.length === 0" x-h-text.muted class="text-sm"
             x-text="$store.assistants.t('shell.assistants.callsEmpty', 'No call is on the record.')"></span>
-      <div x-show="$store.assistants.calls.length > 0" x-h-table-container.scroll>
+      <div x-show="$store.assistants.calls.length > 0" x-h-table-container.scroll data-border="true">
         <table id="assistants-calls" x-h-table data-borders="rows">
           <thead x-h-table-header>
             <tr x-h-table-row>
-              <th x-h-table-head scope="col" data-sticky="start" x-text="$store.assistants.t('shell.assistants.calledAt', 'When')"></th>
+              <th x-h-table-head scope="col" data-sticky="start" data-sticky-from="2xl" x-text="$store.assistants.t('shell.assistants.calledAt', 'When')"></th>
               <th x-h-table-head scope="col" x-text="$store.assistants.t('shell.assistants.person', 'Person')"></th>
               <th x-h-table-head scope="col" x-text="$store.assistants.t('shell.assistants.assistant', 'Assistant')"></th>
               <th x-h-table-head scope="col" x-text="$store.assistants.t('shell.assistants.application', 'Application')"></th>
@@ -202,7 +202,7 @@
           <tbody x-h-table-body>
             <template x-for="call in $store.assistants.calls" :key="call.id">
               <tr x-h-table-row :data-call="call.id" :data-outcome="call.outcome">
-                <td x-h-table-cell data-sticky="start" class="text-sm whitespace-nowrap" x-text="$store.assistants.time(call.calledAt)"></td>
+                <td x-h-table-cell data-sticky="start" data-sticky-from="2xl" class="text-sm whitespace-nowrap" x-text="$store.assistants.time(call.calledAt)"></td>
                 <td x-h-table-cell class="whitespace-nowrap" x-text="call.person"></td>
                 <td x-h-table-cell>
                   <div class="vbox gap-1">

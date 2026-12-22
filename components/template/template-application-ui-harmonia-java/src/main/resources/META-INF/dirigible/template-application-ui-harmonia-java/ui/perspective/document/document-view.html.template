@@ -587,7 +587,7 @@
         <button type="button" x-h-button data-variant="outline" data-size="sm" x-show="!isPreview && fillDateColumn()" @click="openFillDialog()"><svg role="presentation" x-h-lucide data-lucide="calendar-plus"></svg><span x-text="T('$projectName:${tprefix}.defaults.fillMonth', 'Fill Month')"></span></button>
       </div>
       <div x-show="itemsError" x-h-alert data-variant="negative" role="alert"><div x-h-alert-description x-text="itemsError"></div></div>
-      <div x-h-calendar="itemsCalCfg" style="height: 420px"
+      <div x-h-calendar="itemsCalCfg" class="border rounded-md" style="height: 420px"
            :aria-label="T('$projectName:${tprefix}.defaults.calendar', 'Calendar')"
            :data-today-label="T('$projectName:${tprefix}.defaults.today', 'Today')"
            :data-day-label="T('$projectName:${tprefix}.defaults.day', 'Day')"
@@ -622,11 +622,11 @@
 
       <!-- The container gives an over-wide table its OWN horizontal scrollbar (w-full overflow-x-auto),
            so it can never grow past the page column and render under the status stepper. -->
-      <div x-h-table-container>
+      <div x-h-table-container data-border="true">
       <table x-h-table data-borders="rows" class="w-full">
         <thead x-h-table-header>
           <tr x-h-table-row>
-            <template x-for="(col, ci) in tableColumns" :key="col.name"><th x-h-table-head scope="col" :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''" x-text="T(col.tkey, col.label)"></th></template>
+            <template x-for="(col, ci) in tableColumns" :key="col.name"><th x-h-table-head scope="col" :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" :class="col.number ? 'text-right' : ''" x-text="T(col.tkey, col.label)"></th></template>
             <th x-h-table-head scope="col" data-col-actions data-sticky="end" x-show="!isPreview"></th>
           </tr>
         </thead>
@@ -640,7 +640,7 @@
                      (overflow-wrap:anywhere on the cell let the column collapse to ~one character
                      per line: it reduces the column's min-content to a single character. The block's
                      break-word keeps min-content = the longest word; max-width caps the paragraph.) -->
-                <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : 'whitespace-normal'">
+                <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" :class="col.number ? 'text-right' : 'whitespace-normal'">
                   <template x-if="col.number"><span x-text="cellDisplay(col, row)"></span></template>
                   <template x-if="!col.number">
                     <div style="overflow-wrap: break-word; max-width: 28rem;"><a x-show="col.widget === 'URL' &amp;&amp; linkHref(row[col.name])" :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" data-row-control x-text="linkHref(row[col.name])"></a><span x-show="!(col.widget === 'URL' &amp;&amp; linkHref(row[col.name]))" x-text="cellDisplay(col, row)"></span></div>
@@ -659,9 +659,11 @@
               </td>
             </tr>
           </template>
-          <tr x-h-table-row x-show="items.length === 0">
-            <td x-h-table-cell :colspan="tableColumns.length + (isPreview ? 0 : 1)" class="text-center" x-text="T('$projectName:${tprefix}.messages.noLineItemsYet', 'No line items yet.')"></td>
-          </tr>
+          <template x-if="items.length === 0">
+            <tr x-h-table-row>
+              <td x-h-table-cell :colspan="tableColumns.length + (isPreview ? 0 : 1)" class="text-center" x-text="T('$projectName:${tprefix}.messages.noLineItemsYet', 'No line items yet.')"></td>
+            </tr>
+          </template>
         </tbody>
       </table>
       </div>
@@ -714,7 +716,7 @@
                empty-day click creates one with the document FK + the clicked date preset. -->
           <template x-if="def.calendar">
             <div x-show="state === 'default'" style="min-height: 420px">
-              <div x-h-calendar="calCfg" style="height: 420px"
+              <div x-h-calendar="calCfg" class="border rounded-md" style="height: 420px"
                    :aria-label="T('$projectName:${tprefix}.defaults.calendar', 'Calendar')"
                    :data-today-label="T('$projectName:${tprefix}.defaults.today', 'Today')"
                    :data-day-label="T('$projectName:${tprefix}.defaults.day', 'Day')"
@@ -783,12 +785,12 @@
             </div>
           </template>
           <template x-if="!def.calendar &amp;&amp; !def.files">
-          <div x-show="state === 'default'" x-h-table-container.scroll style="max-height: 320px">
+          <div x-show="state === 'default'" x-h-table-container.scroll data-border="true" style="max-height: 320px">
             <table x-h-table data-borders="rows">
               <thead x-h-table-header>
                 <tr x-h-table-row>
                   <template x-for="(col, ci) in def.columns" :key="col.name">
-                    <th x-h-table-head scope="col" :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''" x-text="T(col.tkey, col.label || col.name)"></th>
+                    <th x-h-table-head scope="col" :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" :class="col.number ? 'text-right' : ''" x-text="T(col.tkey, col.label || col.name)"></th>
                   </template>
                   <th x-h-table-head scope="col" data-col-actions data-sticky="end" x-show="((!isPreview || def.locksWithMaster === false) && !isForbidden('delete')) || rows.some(r => $store.processTasks.getTasks(r).length)"></th>
                 </tr>
@@ -797,7 +799,7 @@
                 <template x-for="row in rows" :key="row[def.primaryKey]">
                   <tr x-h-table-row data-hoverable="true">
                     <template x-for="(col, ci) in def.columns" :key="col.name">
-                      <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : 'whitespace-normal'">
+                      <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" :class="col.number ? 'text-right' : 'whitespace-normal'">
 #if($rendersCollectionColumns)
                         <template x-if="col.list"><div class="hbox flex-wrap gap-1"><template x-for="(text, i) in (row[col.name] || [])" :key="i"><span x-h-chip x-text="text"></span></template></div></template>
 #end
@@ -833,7 +835,6 @@
           <div x-h-dialog>
             <div x-h-dialog-header>
               <h2 x-h-dialog-title x-text="T('$projectName:${tprefix}.defaults.deleteNamed', 'Delete {{name}}', { name: T(def.tkey, def.label) })"></h2>
-              <button x-h-dialog-close @click="deleteOpen = false" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
             </div>
             <div x-h-dialog-content><p x-text="T('$projectName:${tprefix}.messages.deleteItemsRecalc', 'Are you sure? This cannot be undone. The document totals will be recalculated.')"></p></div>
             <div x-h-dialog-footer>
@@ -857,12 +858,12 @@
           <div x-show="state === 'loading'"><div x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></div></div>
           <div x-show="state === 'error'" x-h-text.muted x-text="error"></div>
           <div x-show="state === 'empty'" x-h-text.muted x-text="T('$projectName:${tprefix}.messages.noRecordsYet', 'No records yet.')"></div>
-          <div x-show="state === 'default'" x-h-table-container.scroll style="max-height: 320px">
+          <div x-show="state === 'default'" x-h-table-container.scroll data-border="true" style="max-height: 320px">
             <table x-h-table data-borders="rows">
               <thead x-h-table-header>
                 <tr x-h-table-row>
                   <template x-for="(col, ci) in def.columns" :key="col.name">
-                    <th x-h-table-head scope="col" :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''" x-text="columnHeader(col)"></th>
+                    <th x-h-table-head scope="col" :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" :class="col.number ? 'text-right' : ''" x-text="columnHeader(col)"></th>
                   </template>
                   <th x-h-table-head scope="col" data-col-actions data-sticky="end"></th>
                 </tr>
@@ -871,7 +872,7 @@
                 <template x-for="row in rows" :key="row[def.primaryKey]">
                   <tr x-h-table-row data-hoverable="true">
                     <template x-for="(col, ci) in def.columns" :key="col.name">
-                      <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : 'whitespace-normal'">
+                      <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" :class="col.number ? 'text-right' : 'whitespace-normal'">
 #if($rendersCollectionColumns)
                         <template x-if="col.list"><div class="hbox flex-wrap gap-1"><template x-for="(text, i) in (row[col.name] || [])" :key="i"><span x-h-chip x-text="text"></span></template></div></template>
 #end
@@ -1057,7 +1058,6 @@
             <div x-h-dialog>
               <div x-h-dialog-header>
                 <h2 x-h-dialog-title x-text="t('revokeTitle', 'Revoke link')"></h2>
-                <button type="button" x-h-dialog-close @click="revokeOpen = false" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
               </div>
               <div x-h-dialog-content>
                 <p x-text="t('revokeConfirm', 'Are you sure you want to revoke this link? Whoever has it will no longer be able to open the document. This action cannot be undone.')"></p>
@@ -1084,7 +1084,6 @@
     <div x-h-dialog>
       <div x-h-dialog-header>
         <h2 x-h-dialog-title x-text="draftMode === 'edit' ? T('$projectName:${tprefix}.defaults.editLine', 'Edit line') : (draftMode === 'fill' ? T('$projectName:${tprefix}.defaults.fillMonth', 'Fill Month') : T('$projectName:${tprefix}.defaults.addLine', 'Add line'))"></h2>
-        <button x-h-dialog-close @click="closeRowDialog()" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
       </div>
       <div x-h-dialog-content>
         <div x-show="draftError" x-h-alert data-variant="negative" role="alert"><div x-h-alert-description><div x-text="draftError"></div><div x-show="savedAlongside(draftInlineCreated)" x-text="savedAlongside(draftInlineCreated)"></div></div></div>
@@ -1231,7 +1230,6 @@
       <div x-h-dialog-header>
         <h2 x-h-dialog-title x-text="T('$projectName:${tprefix}.defaults.deleteLine', 'Delete line')"></h2>
         <p x-h-dialog-description x-text="T('$projectName:${tprefix}.messages.deleteLineConfirm', 'Delete this line item? This cannot be undone.')"></p>
-        <button x-h-dialog-close @click="deleteOpen = false" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
       </div>
       <div x-h-dialog-footer>
         <button x-h-button data-variant="transparent" @click="deleteOpen = false" x-text="T('$projectName:${tprefix}.defaults.cancel', 'Cancel')"></button>
@@ -1248,7 +1246,6 @@
       <div x-h-dialog-header>
         <h2 x-h-dialog-title x-text="T('$projectName:${tprefix}.defaults.print', 'Print')"></h2>
         <p x-h-dialog-description x-text="printLanguages.length > 1 ? T('$projectName:${tprefix}.messages.printLanguage', 'Choose the template language.') : T('$projectName:${tprefix}.messages.printLayout', 'Choose the layout.')"></p>
-        <button x-h-dialog-close @click="printLangOpen = false" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
       </div>
       <div x-h-dialog-content>
         <div class="vbox gap-2">
@@ -1284,7 +1281,6 @@
     <div x-h-dialog>
       <div x-h-dialog-header>
         <h2 x-h-dialog-title x-text="T('$projectName:${tprefix}.messages.unsavedChanges', 'Unsaved changes')"></h2>
-        <button x-h-dialog-close @click="leaveKeepEditing()" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
       </div>
       <div x-h-dialog-content>
         <p x-text="T('$projectName:${tprefix}.messages.unsavedChangesConfirm', 'This form has changes that have not been saved yet.')"></p>

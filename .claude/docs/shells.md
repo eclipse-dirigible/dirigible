@@ -1,3 +1,10 @@
+**Contents**
+
+- Application shell (`resources-application`) — the pure-Harmonia app launchpad
+- Builder shell (`resources-builder`) — the conversational AI intent builder
+- Monitoring shell (`resources-monitoring`) — the operations surface
+- The tenant chip — every shell names the tenant it runs in (#7459)
+
 ### Application shell (`resources-application`) — the pure-Harmonia app launchpad
 
 `components/resources/resources-application` (`dirigible-components-resources-application`), served at **`/services/web/application/`**, is the shell **for the application layer** — the IDE stays AngularJS + BlimpKit, but the app layer is pure Java + Harmonia (the AngularJS Dashboard shell it replaced, `resources-dashboard`, was removed in #6589). It reuses the shared runtime for the built-in Dashboard/Inbox/Documents/Reports pages (Pinecone routes into `#app`) and aggregates the **`application-perspectives`** extension point for the domain apps, hosting each one's generated SPA in an embedded iframe (`?embedded`). It shows **named perspective groups only**, so the platform's AngularJS *utility* perspectives (e.g. `platformSettings` → `/services/web/perspective-settings/settings.html`, `ng-app="settings"`) are excluded — **never iframe an AngularJS perspective into the Harmonia shell, it won't bootstrap standalone**. Each generated app contributes one per-entity perspective to `application-perspectives` whose `groupId` is the intent entity's `group:`; the groups are defined once in a dedicated navigation-groups project (the codbex pattern). Wired into `components/pom.xml` (modules + dependencyManagement) and `group-ui`.

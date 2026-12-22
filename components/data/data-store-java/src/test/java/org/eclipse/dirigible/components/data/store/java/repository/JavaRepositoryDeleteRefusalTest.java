@@ -10,7 +10,6 @@
 package org.eclipse.dirigible.components.data.store.java.repository;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -95,16 +94,19 @@ class JavaRepositoryDeleteRefusalTest {
         verify(store, never()).deleteById(Product.class, 2);
     }
 
-    /** A hand-written repository names no catalog: the same refusal, in the default text, no key. */
+    /**
+     * A hand-written repository names no catalog: the same refusal, in the default text where no
+     * language is asked for, keyed by the platform's shared sentence (#9544).
+     */
     @Test
-    void aRepositoryWithoutACatalogRefusesInTheDefaultText() {
+    void aRepositoryWithoutACatalogRefusesWithTheSharedSentence() {
         ProductRepository repository = new ProductRepository(store, null, null);
 
         DeleteRestrictionException refusal = assertThrows(DeleteRestrictionException.class, () -> repository.deleteById(2));
 
         assertEquals("This Product is referenced by these records and cannot be deleted:\n1 Product Cost record\n2 Stock Movement records\n"
                 + "Remove or change the links in these records, then try deleting again.", refusal.getMessage());
-        assertNull(refusal.getMessageKey());
+        assertEquals("application-core:generated.checks.deleteReferenced", refusal.getMessageKey());
     }
 
     /**

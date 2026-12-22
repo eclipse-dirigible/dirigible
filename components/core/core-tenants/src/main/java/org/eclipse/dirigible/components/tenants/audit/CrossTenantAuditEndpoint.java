@@ -14,6 +14,7 @@ import java.util.List;
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
 import org.eclipse.dirigible.components.base.http.roles.ApplicationRoles;
 import org.eclipse.dirigible.components.base.http.roles.Roles.RoleNames;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.base.tenant.Tenant;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.springframework.http.HttpStatus;
@@ -73,7 +74,7 @@ class CrossTenantAuditEndpoint extends BaseEndpoint {
     ResponseEntity<List<View>> ofCurrentTenant(@RequestParam(name = "limit", defaultValue = DEFAULT_LIMIT) int limit) {
         Tenant tenant = tenantContext.isNotInitialized() ? null : tenantContext.getCurrentTenant();
         if (tenant == null || tenant.isDefault()) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
+            throw Refusal.conflict("application-core:refusals.tenants.auditNeedsTenant",
                     "The cross-tenant audit trail is read per tenant - select a tenant first; the default tenant has none");
         }
         return ResponseEntity.ok(views(audit.ofTenant(tenant.getId(), limit)));

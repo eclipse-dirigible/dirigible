@@ -1,5 +1,17 @@
 # engine-document
 
+**Contents**
+
+- The contract (read this first)
+- The print template catalogue (`PrintTemplateCatalog`)
+- Endpoints
+- Structure notes
+- Images in a template (`PrintImageResolver`)
+- Links in a template (`href`, #8615)
+- QR codes in a template (`PrintQrCodeEncoder`, #8608)
+- Renderer v1 limits (documented in `XslFoRenderer`, deliberate)
+- Registration
+
 Print templates for generated applications: the runtime half of the document-template engine
 (the authoring half is `modules/parsers/document` + `engine-intent`'s `PrintIntentGenerator`).
 Merged via PR [#6119](https://github.com/eclipse-dirigible/dirigible/pull/6119).

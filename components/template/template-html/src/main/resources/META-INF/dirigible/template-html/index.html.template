@@ -45,13 +45,15 @@
       </button>
     </div>
 
-    <div class="vbox gap-4 p-4" style="flex: 1 1 auto;">
+    <div class="vbox" style="flex: 1 1 auto;">
 
-      <div x-show="error" x-h-alert data-variant="negative" role="alert">
-        <div x-h-alert-description x-text="error"></div>
+      <div x-show="error" class="p-4">
+        <div x-h-alert data-variant="negative" role="alert">
+          <div x-h-alert-description x-text="error"></div>
+        </div>
       </div>
 
-      <div x-show="loading" x-h-text.muted>Loading...</div>
+      <div x-show="loading" x-h-text.muted class="p-4">Loading...</div>
 
       <div x-show="!loading && !error" x-h-table-container.scroll>
         <table x-h-table data-borders="rows">
@@ -70,9 +72,11 @@
                 </template>
               </tr>
             </template>
-            <tr x-h-table-row x-show="rows.length === 0">
-              <td x-h-table-cell :colspan="columns().length" class="text-center">No data</td>
-            </tr>
+            <template x-if="rows.length === 0">
+              <tr x-h-table-row>
+                <td x-h-table-cell :colspan="columns().length" class="text-center">No data</td>
+              </tr>
+            </template>
           </tbody>
         </table>
       </div>
