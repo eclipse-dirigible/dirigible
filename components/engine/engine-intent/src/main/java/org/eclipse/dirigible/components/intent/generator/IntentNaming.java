@@ -172,7 +172,21 @@ public final class IntentNaming {
      * @return the catalog prefix
      */
     public static String catalogPrefix(String modelName) {
-        String fileName = modelName + ".model";
+        return filePrefix(modelName + ".model");
+    }
+
+    /**
+     * The catalog prefix of a report's own catalog, the template engine's rule for the report file
+     * {@code <report>.report} - its column labels are translated under {@code <prefix>.t.<id>} (#9588).
+     *
+     * @param reportName the report's name
+     * @return the prefix, {@code <report>-report}
+     */
+    public static String reportCatalogPrefix(String reportName) {
+        return filePrefix(reportName + ".report");
+    }
+
+    private static String filePrefix(String fileName) {
         return fileName.substring(fileName.lastIndexOf('/') + 1)
                        .replace(" ", "")
                        .replace("_", "")

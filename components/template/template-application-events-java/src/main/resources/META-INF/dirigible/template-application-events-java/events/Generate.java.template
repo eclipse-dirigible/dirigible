@@ -970,6 +970,23 @@ public class ${className}Generate {
 #if($hasReportItems || $hasReportRows)
 
     /**
+     * What a refused report value names its column by (#9588): the label the report heads the column
+     * with, translated under the report's catalog - not the alias the row is keyed by.
+     */
+    private static final java.util.Map<String, org.eclipse.dirigible.sdk.db.GenerateRefusals.Label> REPORT_COLUMNS =
+            java.util.Map.ofEntries(
+#foreach($c in $reportColumns)
+                    java.util.Map.entry("${c.aliasJavaLiteral}", new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label("${c.labelJavaLiteral}", #if($reportCatalogJava != "" && $c.tIdJavaLiteral != "")"${reportCatalogJava}.t.${c.tIdJavaLiteral}"#{else}null#end))#if($foreach.hasNext),#end
+#end
+            );
+
+    /** A report column's label, else its alias. */
+    private static org.eclipse.dirigible.sdk.db.GenerateRefusals.Label reportColumn(String alias) {
+        org.eclipse.dirigible.sdk.db.GenerateRefusals.Label label = REPORT_COLUMNS.get(alias);
+        return label != null ? label : new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label(alias, null);
+    }
+
+    /**
      * The closing balance as one exact number (#8329): the closing debit less the closing credit
      * ({@code signed}), or the side it stands on ({@code netDebit} / {@code netCredit}) with the other side
      * zero - converted as {@link #decimalCell} converts an amount, and refused rather than rounded.
@@ -1004,7 +1021,7 @@ public class ${className}Generate {
         if (value instanceof Double || value instanceof Float) {
             double reading = ((Number) value).doubleValue();
             if (!(Math.abs(reading) < Math.pow(10, 15 - sourceScale))) {
-                throw org.eclipse.dirigible.sdk.db.GenerateRefusals.reportValueTooLarge(REFUSAL_CATALOG, column, value);
+                throw org.eclipse.dirigible.sdk.db.GenerateRefusals.reportValueTooLarge(REFUSAL_CATALOG, reportColumn(column), value);
             }
             amount = java.math.BigDecimal.valueOf(reading);
         } else {
@@ -1013,7 +1030,7 @@ public class ${className}Generate {
         try {
             return amount.setScale(scale, java.math.RoundingMode.UNNECESSARY);
         } catch (ArithmeticException needsRounding) {
-            throw org.eclipse.dirigible.sdk.db.GenerateRefusals.reportValueRounding(REFUSAL_CATALOG, column, amount.toPlainString(), scale);
+            throw org.eclipse.dirigible.sdk.db.GenerateRefusals.reportValueRounding(REFUSAL_CATALOG, reportColumn(column), amount.toPlainString(), scale);
         }
     }
 
@@ -1021,7 +1038,7 @@ public class ${className}Generate {
     private static Integer integerCell(java.util.Map<String, Object> row, String column, int scale, int sourceScale) {
         Long value = longCell(row, column, scale, sourceScale);
         if (value != null && (value < Integer.MIN_VALUE || value > Integer.MAX_VALUE)) {
-            throw org.eclipse.dirigible.sdk.db.GenerateRefusals.reportValueTooLarge(REFUSAL_CATALOG, column, value);
+            throw org.eclipse.dirigible.sdk.db.GenerateRefusals.reportValueTooLarge(REFUSAL_CATALOG, reportColumn(column), value);
         }
         return value == null ? null : value.intValue();
     }
@@ -1035,7 +1052,7 @@ public class ${className}Generate {
         try {
             return new java.math.BigDecimal(String.valueOf(value)).longValueExact();
         } catch (NumberFormatException | ArithmeticException notWhole) {
-            throw org.eclipse.dirigible.sdk.db.GenerateRefusals.reportValueNotWhole(REFUSAL_CATALOG, column, value);
+            throw org.eclipse.dirigible.sdk.db.GenerateRefusals.reportValueNotWhole(REFUSAL_CATALOG, reportColumn(column), value);
         }
     }
 

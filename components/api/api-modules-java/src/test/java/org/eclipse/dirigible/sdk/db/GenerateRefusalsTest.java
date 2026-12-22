@@ -163,4 +163,28 @@ class GenerateRefusalsTest {
                 refusal.getMessage());
         assertNull(refusal.getMessageKey());
     }
+
+    /**
+     * dirigible #9588: a report value its target cannot hold names the column by the label the report
+     * heads it with, translated under the report's catalog.
+     */
+    @Test
+    void aReportValueNamesItsColumnByTheReportsTranslatedLabel() {
+        String report = "ledger:YearBalance-report";
+        CheckMessages.CatalogReader catalogs = (language, key) -> !"bg".equals(language) ? null : switch (key) {
+            case "application-core:generated.checks.generateReportValueNotWhole" -> "колоната [{column}] на справката съдържа [{value}], което не е цяло число";
+            case "ledger:YearBalance-report.t.ClosingDebit" -> "Крайно салдо дебит";
+            default -> null;
+        };
+        GenerateRefusals.Label column = new GenerateRefusals.Label("Closing Debit", report + ".t.ClosingDebit");
+
+        ValidationException refusal = GenerateRefusals.reportValueNotWhole("bg", catalogs, CATALOG, column, "150.25");
+
+        assertEquals("колоната [Крайно салдо дебит] на справката съдържа [150.25], което не е цяло число", refusal.getMessage());
+        assertEquals(CATALOG + ".checks.generateReportValueNotWhole", refusal.getMessageKey());
+        assertEquals(Map.of("column", "Крайно салдо дебит", "value", "150.25"), refusal.getMessageParams());
+        assertEquals("report column [Closing Debit] holds [150.25], which is not a whole number",
+                GenerateRefusals.reportValueNotWhole(null, catalogs, CATALOG, column, "150.25")
+                                .getMessage());
+    }
 }

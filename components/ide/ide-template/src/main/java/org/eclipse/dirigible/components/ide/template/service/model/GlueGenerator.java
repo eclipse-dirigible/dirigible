@@ -1503,6 +1503,10 @@ class GlueGenerator {
         context.put("reportPerspective", NamingHelper.sanitizeJavaIdentifier(REPORT_PERSPECTIVE));
         context.put("reportParameters", asMaps(item.get("reportParameters")));
         context.put("reportCells", reportCells(item.get("reportCells")));
+        // What a refused cell names its column by (#9588): each column's label and its key in the
+        // report's catalog. A .glue written before the keys existed names the column by its alias.
+        context.put("reportCatalogJava", JavaLiterals.escape(strOr(item, "reportCatalog", "")));
+        context.put("reportColumns", reportColumns(item.get("reportColumns")));
         context.put("counterCells", reportCells(item.get("counterCells")));
         List<Map<String, Object>> where = reportCells(item.get("reportWhere"));
         where.forEach(term -> term.put("valueJavaLiteral", JavaLiterals.escape(strOr(term, "value", ""))));
@@ -1549,6 +1553,19 @@ class GlueGenerator {
      * @param raw the declared cells, may be absent
      * @return the cells the template renders
      */
+    /** The report columns a create-from's cells read, as Java string literals' content (#9588). */
+    private static List<Map<String, Object>> reportColumns(Object raw) {
+        List<Map<String, Object>> columns = new ArrayList<>();
+        for (Map<String, Object> declared : asMaps(raw)) {
+            Map<String, Object> column = new LinkedHashMap<>();
+            column.put("aliasJavaLiteral", JavaLiterals.escape(str(declared, "alias")));
+            column.put("labelJavaLiteral", JavaLiterals.escape(strOr(declared, "label", str(declared, "alias"))));
+            column.put("tIdJavaLiteral", JavaLiterals.escape(strOr(declared, "tId", "")));
+            columns.add(column);
+        }
+        return columns;
+    }
+
     private static List<Map<String, Object>> reportCells(Object raw) {
         List<Map<String, Object>> cells = new ArrayList<>();
         for (Map<String, Object> declared : asMaps(raw)) {
