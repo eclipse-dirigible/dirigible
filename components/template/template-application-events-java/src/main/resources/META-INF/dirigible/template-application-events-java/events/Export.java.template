@@ -112,17 +112,8 @@ public class ${className}Export {
 #if($hasLanguages)
         parameters.put("language", language);
 #end
-#if($reportSource)
-        ${ledger}Entity run;
-        try {
-            run = run(parameters#if($hasWithheld), true#end);
-        } catch (IllegalArgumentException ex) {
-            // A report parameter its repository cannot read - named the way the report itself names it.
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ex.getMessage(), ex);
-        }
-#else
+        // A report parameter its repository cannot read is refused there, translated and keyed (#9542).
         ${ledger}Entity run = run(parameters#if($hasWithheld), true#end);
-#end
         Response.setContentType(run.ContentType);
         Response.setHeader("Content-Disposition", disposition(run.FileName));
         Response.setHeader("X-Export-Run", String.valueOf(run.Id));
@@ -144,14 +135,8 @@ public class ${className}Export {
      *        the first when absent
 #end
      * @return the recorded run, carrying the stored file
-#if($reportSource)
-     * @throws org.eclipse.dirigible.sdk.db.ValidationException when a parameter is missing - nothing is
-     *         recorded
-     * @throws IllegalArgumentException when the report cannot read a parameter - nothing is recorded
-#else
      * @throws org.eclipse.dirigible.sdk.db.ValidationException when a parameter is missing or
      *         unreadable - nothing is recorded
-#end
      * @throws org.eclipse.dirigible.sdk.db.ConflictException when the data cannot be written in the
      *         format - the run is recorded FAILED
      */

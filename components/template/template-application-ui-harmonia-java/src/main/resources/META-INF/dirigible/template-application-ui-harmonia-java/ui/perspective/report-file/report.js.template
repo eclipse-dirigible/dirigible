@@ -23,10 +23,11 @@ document.addEventListener('alpine:init', () => {
     // The report's typed output columns (generation-time metadata) — the filterable surface. Each
     // entry is { key: <result-set alias>, kind: date|number|boolean|text }, driving the per-column
     // filter controls (date/number ranges, boolean select, text contains), plus the column's catalog
-    // id and default-language label (tId, label) that head it (#8671).
+    // id and default-language label (tId, label) that head it (#8671), and `whole` for a whole-number
+    // column, whose range inputs step by one so a fraction is refused before it is sent (#9542).
     reportColumns: [
 #foreach($column in $columns)
-      { key: '${column.aliasJs}', kind: #if($column.typeTypescript == "Date")'date'#elseif($column.typeTypescript == "number")'number'#elseif($column.typeTypescript == "boolean")'boolean'#{else}'text'#end, align: '${column.alignJs}', agg: '${column.aggregateJs}'#if($column.patternJs), pattern: '${column.patternJs}'#end, tId: '${column.tIdJs}', label: '${column.labelJs}' },
+      { key: '${column.aliasJs}', kind: #if($column.typeTypescript == "Date")'date'#elseif($column.typeTypescript == "number")'number'#elseif($column.typeTypescript == "boolean")'boolean'#{else}'text'#end, align: '${column.alignJs}', agg: '${column.aggregateJs}'#if($column.whole), whole: true#end#if($column.patternJs), pattern: '${column.patternJs}'#end, tId: '${column.tIdJs}', label: '${column.labelJs}' },
 #end
     ],
     // The report's declared runtime parameters (the .report `parameters` block - e.g. the balance
@@ -35,7 +36,7 @@ document.addEventListener('alpine:init', () => {
     reportParams: [
 #if($parameters)
 #foreach($parameter in $parameters)
-      { name: '${parameter.name}', tId: '${parameter.tId}', kind: #if($parameter.typeTypescript == "Date")'date'#elseif($parameter.typeTypescript == "number")'number'#{else}'text'#end },
+      { name: '${parameter.name}', tId: '${parameter.tId}', kind: #if($parameter.typeTypescript == "Date")'date'#elseif($parameter.typeTypescript == "number")'number'#{else}'text'#end#if($parameter.whole), whole: true#end },
 #end
 #end
     ],

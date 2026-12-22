@@ -217,6 +217,10 @@ class IntentExportIT extends IntegrationTest {
     void every_declared_format_is_written_exactly_and_every_run_is_recorded() {
         generateProject();
         writeProjectFile("custom/ExportRunner.java", EXPORT_RUNNER);
+        // The report's Bulgarian catalog, as a translator writes it: the column a refused filter names
+        // (#9542).
+        writeProjectFile("i18n/bg-BG/PurchasesBySupplier.report.json",
+                "{ \"PurchasesBySupplier-report\": { \"t\": { \"Count\": \"Брой фактури\" } } }");
         publishProject();
         synchronizationProcessor.forceProcessSynchronizers();
 
@@ -351,27 +355,32 @@ class IntentExportIT extends IntegrationTest {
                                      .get("ErrorMessage")));
 
         // A report parameter is read as its type before the report runs: a value that is not one, or an
-        // integer beyond its type, is a 400 naming the parameter and the type - on the report and on the
-        // export over it, which then records nothing (#7828, #8098).
-        assertAnswered(REPORT + "?fromDate=abc", null, 400, "Report parameter [fromDate] is not a valid DATE: abc");
-        assertAnswered(REPORT + "?fromId=99999999999", null, 400, "Report parameter [fromId] is not a valid INTEGER: 99999999999");
-        assertAnswered(REPORT + "/count?fromId=abc", null, 400, "Report parameter [fromId] is not a valid INTEGER: abc");
+        // integer beyond its type, is a 400 naming the parameter by its label - on the report and on the
+        // export over it, which then records nothing (#7828, #8098, #9542).
+        assertAnswered(REPORT + "?fromDate=abc", null, 400, "is not a valid value for From Date");
+        assertAnswered(REPORT + "?fromId=99999999999", null, 400, "is not a valid value for From Id");
+        assertAnswered(REPORT + "/count?fromId=abc", null, 400, "is not a valid value for From Id");
         int beforeRefusedRuns = ledgerRuns().size();
-        assertAnswered(EXPORTS + "/SupplierPurchasesExport/download?fromId=abc", null, 400,
-                "Report parameter [fromId] is not a valid INTEGER: abc");
-        assertAnswered(EXPORTS + "/SupplierPurchasesExport/download?fromDate=2026-13-45", null, 400,
-                "Report parameter [fromDate] is not a valid DATE: 2026-13-45");
+        assertAnswered(EXPORTS + "/SupplierPurchasesExport/download?fromId=abc", null, 400, "is not a valid value for From Id");
+        assertAnswered(EXPORTS + "/SupplierPurchasesExport/download?fromDate=2026-13-45", null, 400, "is not a valid value for From Date");
+        // A fraction in a whole-number parameter - what the page's number input sends - is the shared
+        // sentence in the reader's language, keyed, on the report and on the export (#9542).
+        assertRefusedInBulgarian(REPORT + "?fromId=1.5", null, "„1.5“ не е валидна стойност за „From Id“");
+        assertRefusedInBulgarian(EXPORTS + "/SupplierPurchasesExport/download?fromId=1.5", null,
+                "„1.5“ не е валидна стойност за „From Id“");
         assertEquals(beforeRefusedRuns, ledgerRuns().size(), "a parameter refused before the run must not record one");
         // A negative page bound is ignored, as the entity controllers ignore it (#7828).
         assertEquals(2, reportRows(REPORT + "?$limit=-1&$offset=-1", null).size(), "a negative $limit/$offset is ignored");
 
         // A /search condition is read as its column's type: a word in a decimal, a pattern on a number
         // and an integer beyond its type are 400s naming the column and the value (#8177) ...
-        assertAnswered(REPORT + "/search", conditions("Sum Tax Base", "GT", "abc"), 400,
-                "Report filter value of column [Sum Tax Base] is not a valid DECIMAL: abc");
+        assertAnswered(REPORT + "/search", conditions("Sum Tax Base", "GT", "abc"), 400, "is not a valid value for Sum Tax Base");
         assertAnswered(REPORT + "/search", conditions("Sum Tax Base", "LIKE", "1%"), 400,
                 "Report filter operator LIKE does not apply to column [Sum Tax Base]");
-        assertAnswered(REPORT + "/search", conditions("Count", "GT", "1e99"), 400, "Report filter value of column [Count]");
+        assertAnswered(REPORT + "/search", conditions("Count", "GT", "1e99"), 400, "is not a valid value for Count");
+        // A fraction in a whole-number column names the column by its label in the reader's language
+        // (#9542).
+        assertRefusedInBulgarian(REPORT + "/search", conditions("Count", "GTE", "1.5"), "„1.5“ не е валидна стойност за „Брой фактури“");
         // ... while a condition of the right type still filters: Beta's three invoices, Alfa's one.
         assertEquals(1, reportRows(REPORT + "/search", conditions("Count", "GTE", "2")).size(), "a typed condition filters");
 
@@ -382,6 +391,22 @@ class IntentExportIT extends IntegrationTest {
                 "cannot be created over REST");
         assertEquals(beforeCreateRuns, ledgerRuns().size(), "a ledger row made over REST must not be stored");
         assertAnswered(LEDGER + "/" + failed.get("Id") + "/download", null, 404, "has no stored file");
+    }
+
+    /** A report value refused in Bulgarian with the shared sentence and the report's key (#9542). */
+    private void assertRefusedInBulgarian(String url, String body, String message) {
+        restAssuredExecutor.execute(() -> (body == null ? given().header("Accept-Language", "bg")
+                                                                 .when()
+                                                                 .get(url)
+                : given().header("Accept-Language", "bg")
+                         .contentType("application/json")
+                         .body(body)
+                         .when()
+                         .post(url)).then()
+                                    .statusCode(400)
+                                    .body("messageKey", equalTo(PROJECT + ":PurchasesBySupplier-report.checks.reportValueInvalid"))
+                                    .body("message", equalTo(message)),
+                90);
     }
 
     /** A GET (no body) or a JSON POST answered with the status and a reason containing the text. */
