@@ -1138,6 +1138,32 @@ class ReportIntentGeneratorTest {
     }
 
     /**
+     * #9610: a parameter's value is typed by the reader, looking at the translated column - so a
+     * parameter on a translated target compares the same COALESCE the column shows. A parameter on an
+     * untranslated column and the author's filter stay on the base table.
+     */
+    @Test
+    void aParameterOnATranslatedColumnComparesTheTranslation() {
+        IntentModel model = IntentParser.parse(MULTILINGUAL_INTENT.replace("""
+                    filter: "Unit.code != 'X'"
+                """, """
+                    filter: "Unit.code != 'X'"
+                    parameters:
+                      - { name: unitName, target: Unit.name, op: like }
+                      - { name: lineNote, target: note, op: like }
+                """));
+        String query = (String) ReportIntentGenerator.buildForTest(TestContexts.context(model), model.getReports()
+                                                                                                     .get(0))
+                                                     .get("query");
+
+        assertTrue(query.contains("COALESCE(COALESCE(Unit_LANG.\"Name\", Unit.\"UNIT_NAME\"), '') LIKE '%' || :unitName || '%'"), query);
+        assertTrue(query.contains("COALESCE(Line.\"LINE_NOTE\", '') LIKE '%' || :lineNote || '%'"), query);
+        assertTrue(query.contains("Unit.\"UNIT_CODE\" != 'X'"), query);
+        assertEquals(1, query.split("LEFT JOIN \"SHOP_UNIT_LANG\"", -1).length - 1,
+                "the parameter shares the column's language join: " + query);
+    }
+
+    /**
      * A key is not a label: {@code code} on the unit nomenclature is what a determination rule and a
      * report filter match on, so it declares {@code translatable: false} and has no language column at
      * all. The report must then read it from the base table like any other untranslated property -

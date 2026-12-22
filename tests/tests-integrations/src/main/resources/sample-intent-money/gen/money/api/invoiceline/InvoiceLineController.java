@@ -44,8 +44,8 @@ public class InvoiceLineController {
 
     @Get
     @Documentation("List InvoiceLine")
-    public List<InvoiceLineEntity> getAll(@QueryParam("$limit") Integer limit,
-                                      @QueryParam("$offset") Integer offset) {
+    public List<InvoiceLineEntity> getAll(@QueryParam("$limit") @Documentation("The most records to answer") Integer limit,
+                                      @QueryParam("$offset") @Documentation("How many records to skip before the first one answered") Integer offset) {
         checkPermissions("read");
         int actualLimit = limit != null ? limit.intValue() : 20;
         int actualOffset = offset != null ? offset.intValue() : 0;
@@ -79,7 +79,7 @@ public class InvoiceLineController {
 
     @Get("/{id}")
     @Documentation("Get InvoiceLine by id")
-    public InvoiceLineEntity getById(@PathParam("id") Integer id) {
+    public InvoiceLineEntity getById(@PathParam("id") @Documentation("The id of the InvoiceLine") Integer id) {
         checkPermissions("read");
         InvoiceLineEntity entity = repository.findOne(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "InvoiceLine not found"));
@@ -112,7 +112,7 @@ public class InvoiceLineController {
 
     @Put("/{id}")
     @Documentation("Update InvoiceLine by id")
-    public InvoiceLineEntity update(@PathParam("id") Integer id, @Body InvoiceLineEntity entity) {
+    public InvoiceLineEntity update(@PathParam("id") @Documentation("The id of the InvoiceLine") Integer id, @Body InvoiceLineEntity entity) {
         checkPermissions("write");
         entity.Id = id;
         // The checks read the record as the write will store it - its calculated fields computed, not
@@ -124,7 +124,7 @@ public class InvoiceLineController {
 
     @Delete("/{id}")
     @Documentation("Delete InvoiceLine by id")
-    public void deleteById(@PathParam("id") Integer id) {
+    public void deleteById(@PathParam("id") @Documentation("The id of the InvoiceLine") Integer id) {
         checkPermissions("write");
         if (repository.findOne(id).isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "InvoiceLine not found");
@@ -167,6 +167,9 @@ public class InvoiceLineController {
         } else {
             // a stable order, so that a page of the result means the same rows on every call
             orderBy = "e.Id";
+            if (filter != null && filter.get("$labelOrder") instanceof Map<?, ?> label) {
+                orderBy = labelOrder(label, params, orderBy);
+            }
         }
         // The page the caller asked for, in the body next to the conditions (dirigible #7982): the
         // shell's report widgets ask for $limit 1 or 5 and were handed every matching row. On a
@@ -262,24 +265,61 @@ public class InvoiceLineController {
     }
 
     /**
-     * The LIKE pattern of a CONTAINS condition: the value lower-cased, its wildcards escaped with
-     * {@code !}, between two {@code %}. Only a text field can be matched this way.
+     * The order a relation picker reads a page of its options in (dirigible #9622, #9629): of the rows
+     * matching the text typed into it, the one whose label is that text first, then those whose label
+     * starts with it, then the rest; within that by label, ignoring case, unless the picker lists the
+     * rows in {@code declared}, the entity's own order. On a multilingual entity the label is the
+     * translated one. The typed text is bound into {@code params}, its wildcards taken literally.
      */
-    private static String containsPattern(String field, Object value) {
+    private static String labelOrder(Map<?, ?> label, Map<String, Object> params, String declared) {
+        String field = String.valueOf(label.get("propertyName"));
+        boolean text = isTextField(requireKnownField(field));
+        String expression = text ? "lower(e." + field + ")" : "e." + field;
+        StringBuilder order = new StringBuilder();
+        String match = label.get("match") == null ? "" : String.valueOf(label.get("match"))
+                                                               .trim()
+                                                               .toLowerCase(Locale.ROOT);
+        if (text && !match.isEmpty()) {
+            order.append("case when ").append(expression).append(" = :labelText then 0 when ")
+                 .append(expression).append(" like :labelPrefix escape '!' then 1 else 2 end, ");
+            params.put("labelText", match);
+            params.put("labelPrefix", escapeLike(match) + "%");
+        }
+        if (Boolean.TRUE.equals(label.get("sort"))) {
+            order.append(expression).append(", ");
+        }
+        return order.append(declared)
+                    .toString();
+    }
+
+    /** Whether a filter field holds text. */
+    private static boolean isTextField(String field) {
         try {
-            if (InvoiceLineEntity.class.getField(field)
-                                      .getType() != String.class) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "CONTAINS needs a text field: " + field);
-            }
+            return InvoiceLineEntity.class.getField(field)
+                                      .getType() == String.class;
         } catch (NoSuchFieldException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown filter field: " + field, e);
         }
-        String text = value == null ? "" : String.valueOf(value)
-                                                 .toLowerCase(Locale.ROOT);
-        return "%" + text.replace("!", "!!")
-                         .replace("%", "!%")
-                         .replace("_", "!_")
+    }
+
+    /**
+     * The LIKE pattern of a CONTAINS condition: the value lower-cased, its wildcards escaped, between
+     * two {@code %}. Only a text field can be matched this way.
+     */
+    private static String containsPattern(String field, Object value) {
+        if (!isTextField(field)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "CONTAINS needs a text field: " + field);
+        }
+        return "%" + escapeLike(value == null ? "" : String.valueOf(value)
+                                                           .toLowerCase(Locale.ROOT))
                 + "%";
+    }
+
+    /** A text with its LIKE wildcards escaped with {@code !}. */
+    private static String escapeLike(String text) {
+        return text.replace("!", "!!")
+                   .replace("%", "!%")
+                   .replace("_", "!_");
     }
 
     private static String requireKnownField(String field) {

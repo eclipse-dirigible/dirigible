@@ -122,33 +122,6 @@ class FormTranslationKeysTest {
         assertEquals("Заявител", bulgarian.get("requesterId"));
     }
 
-    @Test
-    void a_key_no_element_uses_is_reported() {
-        Map<String, Object> bulgarian = new LinkedHashMap<>(Map.of("requesterId", "Заявител", "Confirm", "Потвърди"));
-
-        assertEquals(Set.of("Confirm"), FormCatalogMigration.unusedKeys(bulgarian, ModelTranslations.formTranslations(form())
-                                                                                                    .keySet()));
-    }
-
-    @Test
-    void a_field_whose_english_text_changed_is_reported_with_its_previous_text() {
-        Map<String, Object> form = form();
-        element(form, 1).put("label", "Applicant");
-
-        List<Map.Entry<Field, String>> changed = FormCatalogMigration.changedTexts(FormCatalogMigration.fields(form),
-                Map.of("requesterId", "Requester", "approverId", "Requester"));
-
-        assertEquals(1, changed.size());
-        assertEquals("requesterId", changed.get(0)
-                                           .getKey()
-                                           .controlId());
-        assertEquals("Applicant", changed.get(0)
-                                         .getKey()
-                                         .text());
-        assertEquals("Requester", changed.get(0)
-                                         .getValue());
-    }
-
     /** A header, two fields with one label (the first with an error message), a select and a button. */
     private static Map<String, Object> form() {
         Map<String, Object> select = new LinkedHashMap<>(Map.of("controlId", "input-select", "id", "kindId", "label", "Kind", "options",

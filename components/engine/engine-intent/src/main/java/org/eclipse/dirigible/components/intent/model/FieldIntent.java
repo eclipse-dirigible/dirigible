@@ -146,6 +146,13 @@ public class FieldIntent {
     private boolean sensitive;
 
     /**
+     * Whether a tool may answer this field (dirigible #9351). {@code tools: false} keeps it out of
+     * every tool the application offers to assistants - its result, its arguments and what a report
+     * tool reads - while the pages and the REST API keep answering it. Absent means offered.
+     */
+    private Boolean tools;
+
+    /**
      * Role allow-list scoping this field on EVERY generated surface: the value is stripped from the
      * REST responses and ignored on writes unless the caller holds one of the listed roles, and the
      * generated UI leaves out the column / input for everyone else. An allow-list on purpose - a role
@@ -675,7 +682,8 @@ public class FieldIntent {
      * the language column, the report generator that overlays it, the CSVIM generator that seeds it,
      * and the parser that refuses a translation seeding what has no column. A character-typed field
      * that is neither the primary key (the language row's own reference to the base row) nor calculated
-     * (assigned by the repository on every write) nor marked {@code translatable: false}.
+     * (assigned by the repository on every write) nor issued by the platform
+     * ({@link #isPlatformIssued}, #9614) nor marked {@code translatable: false}.
      *
      * <p>
      * Says nothing about the owning entity: a field of a non-multilingual entity has no language table
@@ -684,11 +692,21 @@ public class FieldIntent {
      * @return true when the field's value can carry a per-language translation
      */
     public boolean hasLanguageColumn() {
-        if (primaryKey || isCalculated() || !isTranslatable()) {
+        if (primaryKey || isCalculated() || isPlatformIssued() || !isTranslatable()) {
             return false;
         }
         String logical = type == null ? "string" : type.toLowerCase(java.util.Locale.ROOT);
         return "string".equals(logical) || "text".equals(logical);
+    }
+
+    /**
+     * Whether the platform issues the field's value - a {@code uuid}, or a document number
+     * ({@code number:}, its placeholder included) - rather than a person writing a label (#9614).
+     *
+     * @return true for a uuid or a numbered field
+     */
+    public boolean isPlatformIssued() {
+        return "uuid".equalsIgnoreCase(type) || number != null;
     }
 
     public String getDefaultValue() {
@@ -775,6 +793,23 @@ public class FieldIntent {
 
     public boolean isSensitive() {
         return sensitive;
+    }
+
+    public Boolean getTools() {
+        return tools;
+    }
+
+    public void setTools(Boolean tools) {
+        this.tools = tools;
+    }
+
+    /**
+     * Whether this field is kept out of tools ({@code tools: false}).
+     *
+     * @return true when no tool may answer it
+     */
+    public boolean isKeptOutOfTools() {
+        return Boolean.FALSE.equals(tools);
     }
 
     public void setSensitive(boolean sensitive) {

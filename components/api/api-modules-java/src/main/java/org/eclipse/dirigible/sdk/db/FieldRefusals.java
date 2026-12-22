@@ -143,6 +143,18 @@ public final class FieldRefusals {
     public static final String WORKFLOW_OWNED_TEXT = "'{label}' changes through the workflow, not a direct edit";
 
     /**
+     * The key, under a catalog's {@code checks}, of the sentence refusing an edit of a translated
+     * value.
+     */
+    public static final String TRANSLATED_KEY = "fieldTranslated";
+
+    /**
+     * The default-language sentence refusing an edit of a translated value in the language it is
+     * translated into: the application stores translations only through its seeds (dirigible #9597).
+     */
+    public static final String TRANSLATED_TEXT = "'{label}' is translated and cannot be changed in this language";
+
+    /**
      * The key, under a catalog's {@code checks}, of the sentence refusing a reference to a record that
      * does not exist.
      */
@@ -153,6 +165,45 @@ public final class FieldRefusals {
      * value (dirigible #8100, #8978).
      */
     public static final String REFERENCE_MISSING_TEXT = "{label} {id} does not exist";
+
+    /**
+     * The key, under a catalog's {@code checks}, of the sentence refusing a derived total its column
+     * cannot hold.
+     */
+    public static final String OVERFLOW_KEY = "fieldOverflow";
+
+    /**
+     * The default-language sentence refusing a derived total its column cannot hold - a roll-up or a
+     * calculated sum pushed past its {@code DECIMAL(p, s)}: {@code {value}} is the total the write
+     * would have produced, {@code {max}} the largest value the column stores (dirigible #8096, #9491).
+     */
+    public static final String OVERFLOW_TEXT = "'{label}' would become {value}, more than the {max} it can hold";
+
+    /**
+     * The key, under a catalog's {@code checks}, of the sentence refusing a typed value no record of a
+     * derived relation's target corresponds to.
+     */
+    public static final String FOLLOWS_NO_MATCH_KEY = "fieldFollowsNoMatch";
+
+    /**
+     * The default-language sentence refusing a value a required, read-only following relation finds no
+     * record for: {@code {label}} is the typed field's, {@code {value}} what it holds and
+     * {@code {target}} the relation's label (dirigible #9475).
+     */
+    public static final String FOLLOWS_NO_MATCH_TEXT = "No {target} corresponds to the '{label}' {value}";
+
+    /**
+     * The key, under a catalog's {@code checks}, of the sentence refusing a picked record that carries
+     * nothing for a derived relation to take.
+     */
+    public static final String FOLLOWS_NONE_KEY = "fieldFollowsNone";
+
+    /**
+     * The default-language sentence refusing a picked record that gives a required, read-only following
+     * relation nothing: {@code {label}} is the picked relation's and {@code {target}} the following
+     * relation's label (dirigible #9475).
+     */
+    public static final String FOLLOWS_NONE_TEXT = "The selected '{label}' has no {target}";
 
     private FieldRefusals() {}
 
@@ -428,6 +479,75 @@ public final class FieldRefusals {
     }
 
     /**
+     * The refusal of a derived total its column cannot hold (dirigible #9491).
+     *
+     * @param catalog the entity's model catalog ({@code <project>:<catalog prefix>}), or {@code null}
+     * @param field the total's property
+     * @param label the property's default-language label
+     * @param labelKey the fully qualified catalog key of that label, or {@code null}
+     * @param value the total the write would have produced
+     * @param max the largest value the column stores
+     * @return the exception to throw - mapped to HTTP 400 carrying the key, the parameters and the
+     *         field
+     */
+    public static ValidationException overflow(String catalog, String field, String label, String labelKey, Object value, Object max) {
+        return refusal(CheckMessages.language(), CheckMessages::readCatalog, catalog, OVERFLOW_KEY, OVERFLOW_TEXT, field, label, labelKey,
+                "value", value, "max", max);
+    }
+
+    /**
+     * The refusal of a typed value for which a required, read-only following relation ({@code follows:}
+     * beside {@code readOnly: true}, dirigible #9475) finds no record - an account number whose first
+     * digit is no category's.
+     *
+     * @param catalog the entity's model catalog, or {@code null}
+     * @param field the typed property the relation is looked up by - the one to correct
+     * @param label that property's default-language label
+     * @param labelKey the fully qualified catalog key of that label, or {@code null}
+     * @param targetLabel the following relation's default-language label
+     * @param targetLabelKey the fully qualified catalog key of that label, or {@code null}
+     * @param value the typed value
+     * @return the exception to throw - mapped to HTTP 400 carrying the key, the parameters and the
+     *         field
+     */
+    public static ValidationException followsNoMatch(String catalog, String field, String label, String labelKey, String targetLabel,
+            String targetLabelKey, Object value) {
+        return followsNoMatch(CheckMessages.language(), CheckMessages::readCatalog, catalog, field, label, labelKey, targetLabel,
+                targetLabelKey, value);
+    }
+
+    static ValidationException followsNoMatch(String language, CheckMessages.CatalogReader catalogs, String catalog, String field,
+            String label, String labelKey, String targetLabel, String targetLabelKey, Object value) {
+        return refusal(language, catalogs, catalog, FOLLOWS_NO_MATCH_KEY, FOLLOWS_NO_MATCH_TEXT, field, label, labelKey, "target",
+                CheckMessages.resolve(language, catalogs, targetLabelKey, targetLabel, Map.of()), "value", value);
+    }
+
+    /**
+     * The refusal of a picked record that carries nothing for a required, read-only following relation
+     * to take ({@code follows: <to-one>.<to-one>} beside {@code readOnly: true}, dirigible #9475).
+     *
+     * @param catalog the entity's model catalog, or {@code null}
+     * @param field the relation the value is read through - the one to correct
+     * @param label that relation's default-language label
+     * @param labelKey the fully qualified catalog key of that label, or {@code null}
+     * @param targetLabel the following relation's default-language label
+     * @param targetLabelKey the fully qualified catalog key of that label, or {@code null}
+     * @return the exception to throw - mapped to HTTP 400 carrying the key, the parameters and the
+     *         field
+     */
+    public static ValidationException followsNone(String catalog, String field, String label, String labelKey, String targetLabel,
+            String targetLabelKey) {
+        return followsNone(CheckMessages.language(), CheckMessages::readCatalog, catalog, field, label, labelKey, targetLabel,
+                targetLabelKey);
+    }
+
+    static ValidationException followsNone(String language, CheckMessages.CatalogReader catalogs, String catalog, String field,
+            String label, String labelKey, String targetLabel, String targetLabelKey) {
+        return refusal(language, catalogs, catalog, FOLLOWS_NONE_KEY, FOLLOWS_NONE_TEXT, field, label, labelKey, "target",
+                CheckMessages.resolve(language, catalogs, targetLabelKey, targetLabel, Map.of()));
+    }
+
+    /**
      * The refusal of a direct edit of the status a workflow owns - a {@code processes:} step or a
      * {@code transitions:} button.
      *
@@ -443,6 +563,23 @@ public final class FieldRefusals {
                 labelKey);
     }
 
+    /**
+     * The refusal of an edit of a translated value of a multilingual record, made in the language the
+     * value is translated into (dirigible #9597): the write would store the base value and lose the
+     * edit.
+     *
+     * @param catalog the entity's model catalog, or {@code null}
+     * @param field the translated property
+     * @param label the property's default-language label
+     * @param labelKey the fully qualified catalog key of that label, or {@code null}
+     * @return the refusal, carrying the key, the parameters and the field; a repository wraps it in a
+     *         {@link ConflictException}
+     */
+    public static ValidationException translated(String catalog, String field, String label, String labelKey) {
+        return refusal(CheckMessages.language(), CheckMessages::readCatalog, catalog, TRANSLATED_KEY, TRANSLATED_TEXT, field, label,
+                labelKey);
+    }
+
     static ValidationException refusal(String language, CheckMessages.CatalogReader catalogs, String catalog, String key, String text,
             String field, String label, String labelKey, Object... params) {
         Object[] all = new Object[params.length + 2];
@@ -450,7 +587,7 @@ public final class FieldRefusals {
         all[1] = CheckMessages.resolve(language, catalogs, labelKey, label, Map.of());
         System.arraycopy(params, 0, all, 2, params.length);
         Map<String, Object> values = CheckMessages.params(all);
-        String messageKey = catalog == null || catalog.isBlank() ? null : catalog + ".checks." + key;
+        String messageKey = CheckMessages.checkKey(catalog, key);
         return new ValidationException(CheckMessages.resolve(language, catalogs, messageKey, text, values), messageKey, values, field);
     }
 }

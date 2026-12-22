@@ -29,6 +29,12 @@ public class RelationIntent {
     private boolean composition;
     private String description;
     /**
+     * Whether a tool may answer this relation (dirigible #9351). {@code tools: false} keeps it out of
+     * every tool the application offers to assistants - its result, its arguments and what a report
+     * tool reads - while the pages and the REST API keep answering it. Absent means offered.
+     */
+    private Boolean tools;
+    /**
      * Optional cross-model reference: the {@code uses[].model} alias of the intent model that owns the
      * {@link #to} target entity. Absent (the default) means the target is an entity in this same model.
      * Present means the relation is a cross-model association - the generator emits a
@@ -137,9 +143,20 @@ public class RelationIntent {
      * ({@code lookup(id, substring(number, 1,
      * 1))}), or the record another to-one of the entity points at ({@code Parent.SettlementClass}). The
      * generated form previews it while the field is empty or still holds the value it computed; the
-     * generated repository fills it only when it arrives empty, and no match leaves it empty.
+     * generated repository fills it only when it arrives empty, and no match leaves it empty. Its
+     * object form ({@code follows: { of: Parent.SettlementClass, otherwise: 1 }}, dirigible #9475)
+     * names the record taken when nothing matches - see {@link #followsOtherwise}. Beside
+     * {@code readOnly: true} the relation is never a caller's: the form shows it disabled and previews
+     * it, and the repository derives it again on every create and every full-row update.
      */
     private String follows;
+    /**
+     * The record a following relation takes when what it follows gives none ({@code follows: { of: ...,
+     * otherwise: <seed id or name> }}, dirigible #9475) - the key of a row of the relation's target.
+     * Transient: the parser lifts it off the raw {@code follows} mapping, so it is never a key an
+     * author spells on its own.
+     */
+    private transient String followsOtherwise;
 
     /**
      * Optional static option filter: a single {@code <target property>: <literal>} pair that narrows
@@ -296,7 +313,9 @@ public class RelationIntent {
      * {@code isReadOnlyProperty}, the same flag a {@code readOnly} field carries: the New and Edit
      * forms render no picker (a set value is shown in the record's read-only details), the generated
      * controllers drop a value a create carries and keep the stored one on update, and repository
-     * writes (create-from, postings, delegates, workflow steps) still set it. Valid on a plain
+     * writes (create-from, postings, delegates, workflow steps) still set it. Beside {@code follows:}
+     * (dirigible #9475) the value is derived instead: the forms show the picker disabled, and the
+     * repository computes it on every create and full-row update, whoever writes. Valid on a plain
      * {@code manyToOne}/{@code oneToOne} - not an EntityStatus, a composition parent, the
      * personal/partner/owner relation, nor beside a calculated action or the fixed keys.
      */
@@ -329,6 +348,23 @@ public class RelationIntent {
 
     public void setKind(String kind) {
         this.kind = kind;
+    }
+
+    public Boolean getTools() {
+        return tools;
+    }
+
+    public void setTools(Boolean tools) {
+        this.tools = tools;
+    }
+
+    /**
+     * Whether this relation is kept out of tools ({@code tools: false}).
+     *
+     * @return true when no tool may answer it
+     */
+    public boolean isKeptOutOfTools() {
+        return Boolean.FALSE.equals(tools);
     }
 
     public String getTo() {
@@ -480,6 +516,14 @@ public class RelationIntent {
 
     public void setFollows(String follows) {
         this.follows = follows;
+    }
+
+    public String getFollowsOtherwise() {
+        return followsOtherwise;
+    }
+
+    public void setFollowsOtherwise(String followsOtherwise) {
+        this.followsOtherwise = followsOtherwise;
     }
 
     public Map<String, Object> getWhere() {

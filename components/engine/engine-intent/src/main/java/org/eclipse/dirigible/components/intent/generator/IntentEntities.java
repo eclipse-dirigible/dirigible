@@ -336,28 +336,117 @@ public final class IntentEntities {
     }
 
     /**
-     * The property a to-one target's records are LABELED by, resolving broader than the authored
-     * {@code name} field so a document back-reference labels as its number: (1) an authored
-     * {@code name} field; (2) the stored {@code Name} a {@code label:} expression generates; (3) the
-     * {@code function: DocumentTitle} field - a document's human identity (its number). Empty when
-     * nothing resolves - the caller then omits the {@code __label} put / the scaffold field rather than
-     * reference a value that cannot exist.
+     * The property a to-one relation's target is LABELED by wherever a record's text is SHOWN to
+     * whoever reads the surface - the print scaffold and feeder and the prompt lookups (#9427): (1) the
+     * stored {@code Name} a {@code label:} expression generates; (2) an authored {@code name} field;
+     * (3) the {@code function: DocumentTitle} field - a document's human identity (its number); (4) the
+     * first string field that is not a paragraph ({@code text}). It is {@link #viewLabelFieldOf} with
+     * one exclusion: a {@code sensitive} or {@code visibleTo} field is never the fallback label,
+     * because a printout or a prompt is read by people the field is withheld from. Empty when nothing
+     * resolves - the caller then omits the {@code __label} put / the scaffold field rather than
+     * reference a value that cannot exist (the views would fall back to the record's key, which no
+     * printout may copy).
      *
      * @param target the relation's target entity, may be {@code null}
      * @return the PascalCase label property, or {@code ""}
      */
     public static String labelFieldOf(EntityIntent target) {
+        return labelFieldOf(target, null);
+    }
+
+    /**
+     * {@link #labelFieldOf(EntityIntent)} for one relation: a target without a {@code Name} (no
+     * {@code label:}, no {@code name} field) is labelled by the first entry of the relation's
+     * {@code show:} that is one of its (unrestricted) fields (#9320), before the rest of the chain.
+     *
+     * @param target the relation's target entity, may be {@code null}
+     * @param relation the to-one relation, may be {@code null}
+     * @return the PascalCase label property, or {@code ""}
+     */
+    public static String labelFieldOf(EntityIntent target, RelationIntent relation) {
+        return resolveLabel(target, relation, false);
+    }
+
+    /**
+     * The label the generated VIEWS (the relation's picker, list column and filters) give a target: the
+     * chain of {@link #labelFieldOf(EntityIntent, RelationIntent)} without its exclusion - the views
+     * have always labelled by the first string field even where it is {@code sensitive} or
+     * {@code visibleTo}, and what they show does not change (#9427).
+     *
+     * @param target the relation's target entity, may be {@code null}
+     * @param relation the to-one relation, may be {@code null}
+     * @return the PascalCase label property, or {@code ""}
+     */
+    public static String viewLabelFieldOf(EntityIntent target, RelationIntent relation) {
+        return resolveLabel(target, relation, true);
+    }
+
+    private static String resolveLabel(EntityIntent target, RelationIntent relation, boolean includeRestricted) {
         if (target == null) {
             return "";
+        }
+        String named = namedLabelOf(target);
+        if (hasNameLabel(target)) {
+            return named;
+        }
+        if (relation != null && relation.getShow() != null && !hasNameLabel(target)) {
+            for (String shown : relation.getShow()) {
+                for (FieldIntent field : target.getFields()) {
+                    if (shown != null && field.getName() != null && field.getName()
+                                                                         .equalsIgnoreCase(shown.trim())
+                            && (includeRestricted || !isRestricted(field))) {
+                        return IntentNaming.pascalCase(field.getName());
+                    }
+                }
+            }
+        }
+        if (!named.isEmpty()) {
+            return named;
+        }
+        for (FieldIntent field : target.getFields()) {
+            if (field.getName() != null
+                    && !field.isPrimaryKey() && "VARCHAR".equals(sqlType(field.getType())) && !"text"
+                                                                                                     .equalsIgnoreCase(
+                                                                                                             field.getType() == null ? ""
+                                                                                                                     : field.getType()
+                                                                                                                            .trim())
+                    && (includeRestricted || !isRestricted(field))) {
+                return IntentNaming.pascalCase(field.getName());
+            }
+        }
+        return "";
+    }
+
+    /**
+     * Whether the field is withheld from some readers: {@code sensitive} or limited by
+     * {@code visibleTo}.
+     */
+    private static boolean isRestricted(FieldIntent field) {
+        return field.isSensitive() || !field.getVisibleTo()
+                                            .isEmpty();
+    }
+
+    /**
+     * What the author named the record by: the stored {@code Name} of a {@code label:} expression, a
+     * {@code name} field, or the {@code function: DocumentTitle} field - the first three steps of
+     * {@link #labelFieldOf(EntityIntent)}, without the first-string-field fallback. For a message that
+     * names a record only when the author gave it a name (the duplicate check's {@code {match}}).
+     *
+     * @param target the entity, may be {@code null}
+     * @return the PascalCase property, or {@code ""}
+     */
+    public static String namedLabelOf(EntityIntent target) {
+        if (target == null) {
+            return "";
+        }
+        if (target.getLabel() != null && !target.getLabel()
+                                                .isBlank()) {
+            return "Name"; // the stored, repository-recomputed label property the expression generates
         }
         for (FieldIntent field : target.getFields()) {
             if (field.getName() != null && "name".equalsIgnoreCase(field.getName())) {
                 return IntentNaming.pascalCase(field.getName());
             }
-        }
-        if (target.getLabel() != null && !target.getLabel()
-                                                .isBlank()) {
-            return "Name"; // the stored, repository-recomputed label property the expression generates
         }
         for (FieldIntent field : target.getFields()) {
             if (field.isDocumentTitle() && field.getName() != null) {
@@ -365,6 +454,14 @@ public final class IntentEntities {
             }
         }
         return "";
+    }
+
+    private static boolean hasNameLabel(EntityIntent target) {
+        return (target.getLabel() != null && !target.getLabel()
+                                                    .isBlank())
+                || target.getFields()
+                         .stream()
+                         .anyMatch(field -> field.getName() != null && "name".equalsIgnoreCase(field.getName()));
     }
 
     public static FieldIntent primaryKeyOf(EntityIntent entity) {
@@ -431,6 +528,37 @@ public final class IntentEntities {
             }
         }
         return ids;
+    }
+
+    /**
+     * The keys of the rows this model seeds an entity with - the base rows only, never a translation
+     * seed's - named or not: what a literal id written in the model can be held against.
+     *
+     * @param seeds the model's seeds
+     * @param entity the seeded entity, may be {@code null}
+     * @return the seeded keys, empty when the entity is not seeded here
+     */
+    public static Set<Integer> seededKeys(Collection<SeedIntent> seeds, EntityIntent entity) {
+        Set<Integer> keys = new LinkedHashSet<>();
+        if (entity == null || seeds == null) {
+            return keys;
+        }
+        FieldIntent key = primaryKeyOf(entity);
+        String keyName = key == null ? "id" : key.getName();
+        for (SeedIntent seed : seeds) {
+            if (seed.getLanguage() != null || !entity.getName()
+                                                     .equals(seed.getEntity())
+                    || seed.getRows() == null) {
+                continue;
+            }
+            for (Map<String, Object> row : seed.getRows()) {
+                Integer id = seedId(row.get(keyName));
+                if (id != null) {
+                    keys.add(id);
+                }
+            }
+        }
+        return keys;
     }
 
     private static Integer seedId(Object value) {

@@ -196,11 +196,11 @@ public class CheckIntent {
     private String message;
     /**
      * An optional stable name for the check's message in the module's translation catalogs (issue
-     * #7611): the catalog key is {@code checks.<Entity>_<id>} instead of the positional
-     * {@code checks.<Entity>_<kind>_<index>}, so reordering the entity's checks does not orphan the
-     * translations already written for it. A warning ({@link #isWarning()}, or the gated one a
-     * create-from button asks) is confirmed by it as well (issue #9126): its code is
-     * {@code <Entity>_<id>} instead of the positional {@code <Entity>.<kind>.<index>}.
+     * #7611): the catalog key is {@code checks.<Entity>_<id>} instead of the one {@link CheckKeys}
+     * derives - what the check is about, or its position where that does not single it out (#9492) - so
+     * reordering the entity's checks does not orphan the translations already written for it. A warning
+     * ({@link #isWarning()}, or the gated one a create-from button asks) is confirmed by it as well
+     * (issue #9126): its code is {@code <Entity>_<id>}.
      */
     private String id;
     /**

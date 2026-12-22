@@ -15,12 +15,32 @@ import org.eclipse.dirigible.engine.java.controller.Route;
 /**
  * A controller operation offered to assistants.
  *
- * @param name the name the tool is called by, unique in its project
+ * @param name the name the tool is called by: in its project's endpoint the declared one, in the
+ *        group's the one {@link ToolDeclarations#groupNameOf} gives it
  * @param description what the operation answers, written for the model
  * @param entry the controller the operation belongs to
  * @param route the operation
  */
 record ToolDefinition(String name, String description, ControllerEntry entry, Route route) {
+
+    /**
+     * The same operation offered under another name.
+     *
+     * @param offeredAs the name
+     * @return the tool under that name
+     */
+    ToolDefinition named(String offeredAs) {
+        return new ToolDefinition(offeredAs, description, entry, route);
+    }
+
+    /**
+     * Whether a call of the tool is kept as a proposal for its person to confirm instead of made.
+     *
+     * @return {@code true} for an operation that writes
+     */
+    boolean proposes() {
+        return ToolDeclarations.proposes(route);
+    }
 
     /**
      * The path the operation is served at as a REST call, without the secured prefix and with its

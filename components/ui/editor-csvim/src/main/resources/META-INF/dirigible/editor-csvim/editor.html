@@ -112,6 +112,10 @@
                                         <bk-checkbox id="idDistinguishEmptyFromNull" compact="false" ng-change="fileChanged()" ng-model="csvimData.files[activeItemId].distinguishEmptyFromNull" ng-disabled="!editEnabled"></bk-checkbox>
                                         <bk-checkbox-label for="idDistinguishEmptyFromNull">Distinguish empty from null</bk-checkbox-label>
                                     </bk-form-item>
+                                    <bk-form-item>
+                                        <bk-checkbox id="idUpsert" compact="false" ng-change="upsertChanged()" ng-model="csvimData.files[activeItemId].upsert" ng-disabled="!editEnabled"></bk-checkbox>
+                                        <bk-checkbox-label for="idUpsert">Update existing rows (upsert)</bk-checkbox-label>
+                                    </bk-form-item>
                                     <div class="bk-hbox">
                                         <div class="bk-vbox bk-full-width fd-margin-end--tiny">
                                             <bk-form-label required="true" colon="true">Delimiter</bk-form-label>
@@ -133,6 +137,22 @@
                                                 text="This quote character is not supported!"></span>
                                         </div>
                                     </div>
+                                    <bk-form-item horizontal="false" class="fd-margin-top--tiny">
+                                        <bk-form-label colon="true">Match rows by</bk-form-label>
+                                        <span class="fd-margin-bottom--tiny" ng-if="!matchColumns.available" bk-object-status status="informative" glyph="sap-icon--hint"
+                                            text="{{ matchColumns.hint }}"></span>
+                                        <span class="fd-margin-bottom--tiny" ng-if="matchColumns.available && matchColumns.options.length === 0" bk-object-status status="informative"
+                                            glyph="sap-icon--hint" text="The CSV header names no columns."></span>
+                                        <div ng-repeat="column in matchColumns.options track by column">
+                                            <bk-checkbox id="idMatch{{$index}}" compact="false" ng-model="matchColumns.selected[column]" ng-change="matchColumnChanged()"
+                                                ng-disabled="!editEnabled || (!matchColumns.available && !matchColumns.selected[column])"></bk-checkbox>
+                                            <bk-checkbox-label for="idMatch{{$index}}">{{ column }}</bk-checkbox-label>
+                                            <span ng-if="matchColumns.available && !isMatchColumnInHeader(column)" bk-object-status status="negative" glyph="sap-icon--error"
+                                                text="Not in the CSV header - the import refuses the file"></span>
+                                        </div>
+                                        <span class="fd-margin-top--tiny" ng-if="matchColumns.available && matchColumns.options.length > 0 && !csvimData.files[activeItemId].keyColumns"
+                                            bk-object-status status="informative" glyph="sap-icon--hint" text="No column selected: rows are matched by the table's primary key."></span>
+                                    </bk-form-item>
                                     <!-- 
                                     <bk-form-item>
                                         <bk-toolbar class="bk-padding--none fd-margin-top-bottom--tiny" no-bottom-border="true" type="transparent">

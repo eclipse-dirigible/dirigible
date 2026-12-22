@@ -144,111 +144,9 @@ One Spring-singleton container, rebuilt per `ClientClassLoader` generation.
   `ComponentContainerDelegateRuleTest` (with a name-only `org.flowable.engine.delegate.JavaDelegate`
   stand-in under `src/test/java`, which is how the by-name match is testable without the dependency).
 
-## Behaviour consumers (`JavaClassConsumer` SPI)
+## Behaviour consumers
 
-Consumers are pure **behaviour wirers** now — they fetch the already-built instance from the container
-(`componentContainer.instanceOf(type)`) and register routes/schedules/subscriptions. They no longer
-instantiate client classes.
-
-- `EntityClassConsumer` (data-store-java) — `@Entity` → `JavaEntityManager` (Hibernate dynamic-map).
-- `ControllerClassConsumer` — `@Controller` → `ControllerRouter` + OpenAPI via
-  `JavaControllerOpenApiPublisher`. (A `@Controller` must not also implement `JavaHandler`.)
-- `ScheduledClassConsumer` — jobs (see two styles below) → a real `Job` row per tenant on the platform's
-  **shared Quartz scheduler** (#6375), under the synthetic `RUNTIME_LOCATION_PREFIX` location so the job
-  synchronizer does not reap it as a registry orphan. So a client-Java job is listed, enable/disable-able,
-  trigger-now-able and job-logged in the Jobs perspective like any `.job`, and fires **once cluster-wide**
-  — not once per JVM, as the private `ThreadPoolTaskScheduler` this replaced did. At fire time the jobs
-  engine dispatches back through the `JavaJobExecutor` SPI (engine `java`); both that path and the manual
-  trigger go through `JobHandlerRunner`, which is the ONLY place the engine→runner dispatch lives —
-  trigger-now was written out separately once and stayed JavaScript-only, so triggering a client-Java job
-  ran its class name as a JS path and 500'd (#6305).
-- `ListenerClassConsumer` — listeners → ActiveMQ; re-establishes the message's tenant context.
-  **A topic subscription is DURABLE**, because this consumer tears every subscription down and
-  re-registers it on each republish, and a plain topic subscriber receives only what is published
-  while it is connected — so an event raised in that window was dropped, and a record created
-  mid-republish silently never started its process or ran its glue. The broker therefore holds a
-  topic's messages against a `clientId` + subscription name derived from the handler's label and the
-  tenant-resolved destination; that id must stay **stable**, since a varying one would open an empty
-  subscription on every reload and strand the messages held for the previous one. Queues are left as
-  plain consumers — a queue already retains messages for an absent consumer. Two consequences: a
-  topic's messages now accumulate in the broker's store (SystemDB) while a handler is down instead of
-  being discarded, and a subscription nobody reconnects to is reclaimed only by the broker's
-  `offlineDurableSubscriberTimeout` (7 days, set in `MessagingConfig`) — the consumer cannot
-  unsubscribe on its own, because `onClassUnloaded` fires for a *replaced* class as well as a deleted
-  one, and a class deleted while the server was down is never reported at all.
-  **The shared client ids carry the deployment's identity** (#8655, `DIRIGIBLE_MESSAGING_CLIENT_ID_PREFIX`,
-  else `DIRIGIBLE_APP_ID`): two applications on one broker no longer claim one `dirigible-java-tenant-default-tenant`;
-  unset, the ids are unprefixed as before. `.claude/docs/messaging.md` has the reclaim and the refusal report.
-  **The subscriptions of a scope share one connection** (#7875, `DIRIGIBLE_MESSAGING_LISTENER_CONNECTIONS`,
-  default `shared`): one client-id connection per tenant plus one for the global destinations, every
-  subscription a session on it, so an instance holds `tenants + 2` connections however many handlers
-  the generation declares - a suite of 130 handlers used to need `130 x (tenants + 1)`, past a small
-  broker's quota. The durable subscription name still derives from the handler and the physical
-  destination; only the client id moved from the subscription to its scope. A refused shared
-  connection is reported once per scope (not once per handler), a refused session closes the session
-  and keeps the connection, and the loss of the connection is the loss of the whole scope, which the
-  next reconciliation pass closes and subscribes again. `per-listener` restores a connection per
-  subscription. The modes' durable identities differ, so once a scope is subscribed the reconciliation
-  pass unsubscribes the other mode's identity of each of its durable subscriptions (#7890), retrying a
-  client id still held by the previous instance of a rolling deploy. See `.claude/docs/messaging.md`.
-- **A subscription (or a job registration) that could not be established is retried on a JVM-local
-  timer.** `JavaConsumersReconciler` calls `JavaClassConsumer.reconcile()` on every consumer every
-  `DIRIGIBLE_JAVA_RECONCILE_INTERVAL_SECONDS` (30), and `ListenerClassConsumer` /
-  `ScheduledClassConsumer` implement it by re-attempting what is still not open. Before that, a
-  subscription that lost the boot race against the embedded broker's `vm://localhost` transport was
-  never retried at all and the handler stayed silent for the life of the process — a topic discards
-  what it delivers to nobody, so an intent app's `onCreate` trigger wrote the row and started nothing
-  while every controller answered 200 (#7217). Neither of the two triggers the consumers relied on
-  ever arrives on a steady instance: a generation is rebuilt only on publish, and the
-  `TenantPostProvisioningStep` runs only when `TenantsProvisioner` actually provisioned a tenant
-  (`if (!tenants.isEmpty())` over `findByStatus(INITIAL)`). Three things about the shape:
-  **it is a timer of its own, not Quartz and not Spring's `@Scheduled`** — a `SystemJob` fires once
-  cluster-wide (`isClustered=true`) and this state is per-JVM, while Spring's scheduling pool is a
-  single thread shared with `AccessVerifier` and `TscWatcherService` that an unreachable `failover:`
-  broker would block indefinitely; **`subscribe` catches `RuntimeException` as well as `JMSException`**,
-  because `ActiveMQConnectionArtifactsFactory` reports a broker that is not accepting by wrapping the
-  `JMSException` in an `IllegalStateException` — uncaught, it escaped the per-tenant fan-out, skipped
-  every tenant behind the failing one and leaked whatever had already opened; and **a pass re-checks
-  registration identity** (`registrations.get(fqn) != registration`) before subscribing, because a
-  republish can swap the registration mid-pass and connections opened for the superseded one could
-  never be closed. Log volume is bounded on purpose: WARN on a subscription's first failure, DEBUG on
-  the repeats, plus one WARN summary per incomplete pass — a permanently refused subscription (every
-  node of a deployment derives the same durable id, so the second one to attach is turned away for
-  good) would otherwise emit a line per tenant per tick forever.
-- **A retry pass touches only what is still missing, on both sides.** Each consumer records the
-  `(declaration, tenant)` pairs that landed — `Registration.isSubscribed` / `isRegistered` — and a
-  pass skips them. The bound matters most on the scheduled side, because a registration there is a
-  *write*: `ScheduledClassConsumer` used to re-run `jobService.save` (`saveAndFlush`) +
-  `jobsManager.scheduleJob` + an INFO line for every job of every loaded class in every tenant on
-  every tick while any ONE job's registration was failing, so N x T row writes and reschedules every
-  30 s from every node of the cluster onto the same shared `DIRIGIBLE_JOBS` rows, burying the single
-  WARN that was the actual fault (#7265). A class **reload** still re-registers everything the class
-  declares: a fresh `Registration` records nothing as landed, which is what lets a changed cron reach
-  the row. The per-tenant work also sits in a `try` **inside** the `executeForEachTenant` body, since
-  that helper propagates the first throw — without it one tenant's refusal leaves every tenant behind
-  it untouched and forces the ones in front of it to be redone by the retry.
-- `WebsocketClassConsumer` + `JavaWebsocketRegistry` — websockets; `WebsocketProcessor`
-  (`engine-websockets`) calls `JavaWebsocketRegistry.dispatch(...)` reflectively (keeps that module free
-  of an `engine-java` dependency).
-- `HandlerClassConsumer` — `JavaHandler` (see below).
-- `ToolClassConsumer` (`engine-mcp`, `@Order(310)`) — registers nothing: it reports, once per publish, every `@Tool`
-  declaration that is not offered (not a `@Get`, a `@Body`, a blank description, a name outside the rule, a name declared
-  twice). The tools themselves are read from `ControllerRouter` on every request. See `.claude/docs/mcp.md`.
-- `PageClassConsumer` (`engine-pages`, `@Order(350)`) — `PageHandler` → the routes of the project's server-rendered site. It is
-  a class consumer because only `LoadedClass` names the project a handler belongs to, and its `endGeneration()` drops the
-  compiled page files and the expression context, which hold on to the classes of the generation they were built against.
-  See `.claude/docs/pages-engine.md`.
-
-**A `.job` artefact can run a client-Java bean method, and the method receives the parameters the
-artefact declares (#8017).** `"engine": "java"` with `"handler": "<fqn>#<method>"` names a method of a
-`@Component`; `JavaJobExecutorImpl` passes it a `Map<String, String>` when it declares one (the no-arg
-variant runs as before, and the `Map` variant wins when both exist). `JobExecutionService` resolves the
-values for a Java run only - the rule a script applies through `job.getParameter`: the configuration
-value of the same name (where `JobService.trigger` puts the values it was given, thread-scoped), else
-the declared default. Before that, the parameters reached nothing at all: `Job.parameters` and the
-`JobParameter` fields carried no `@Expose`, so the `.job` parser (Gson, exposed fields only) dropped every
-declaration - on both engines - and a trigger refused every value. A declaration removed from the
-artefact is removed with it (`orphanRemoval`). Covered by `JavaJobParametersIT`.
+The `JavaClassConsumer` SPI and every consumer built on it are described in [`docs/behaviour-consumers.md`](docs/behaviour-consumers.md). Read it before changing a consumer or adding one.
 
 ## Two handler styles — never mixed (jobs, listeners, websockets)
 
@@ -363,6 +261,8 @@ publish-time wiring error); a class declaring **no injection point is built exac
 field — a `fields:` name and an injected member must therefore not collide. `Beans.get(...)` inside
 `execute` keeps working and remains the escape hatch for a lazy or deliberately ambiguous lookup.
 
+- **A BPMN `JavaDelegate` is injected too, and must NOT be a `@Component`** (#7058). Flowable creates it, so it never becomes a bean — annotating it made the container build a fully-injected singleton the engine never runs, beside the un-injected instance it does, with the fields reading `null` at runtime while everything looked wired. Both delegate paths (`flowable:class`, i.e. what the intent `delegate:` step emits, and `${JavaTask}` + `handler`) now wire the instance the engine builds, through the container's own rules (`ClientBeanFactory.createUnmanaged`), so a delegate can be unit-tested with doubles instead of only end to end. A delegate declaring no injection point is built exactly as before; the failure of an unsatisfiable one stays on the **step** (routed by its `retry:` / `onError:`), never at publish; and `Beans.get(...)` inside `execute` keeps working as the lazy escape hatch.
+
 ## Extension points (no annotation)
 
 An extension point is a **plain Java interface**; a contribution is a `@Component` implementing it (its
@@ -384,29 +284,7 @@ ListenerKind, MessageHandler}`, `net.{Websocket, WebsocketHandler, OnOpen, OnMes
 
 ## data-store-java
 
-Hibernate **dynamic-map mode** — `session.save(entityName, Map<String,Object>)`, never the user's
-`Class<?>` (sidesteps cross-classloader issues). `JavaEntityStore` is the typed CRUD API; `@Repository
-extends JavaRepository<T>` is the recommended client pattern (`super(Entity.class)`; resolves the store
-lazily). `EntityBeanMapper` does bean↔map; `JavaEntityToHbmMapper` reflects annotations → HBM XML
-(shares `HbmXmlDescriptor` with `data-store` — audit both if you change either). SessionFactory roots at
-the default user-data datasource, not SystemDB.
-
-**An absent id reads back as `null`, it does not throw.** `findById(id)` answers `null` when there is no such row, and `findOne(id)` is its `Optional` sibling — both are ordinary lookups, and the caller owns what absence means: a `404` at a controller boundary, a skip in an event handler. It used to throw `IllegalArgumentException` while its javadoc promised `null`, which made every documented `findById` + null-guard dead code — a controller looking a record up by a path parameter answered `500` for an unknown id, and a handler meant to skip a dangling FK failed its whole run instead (issue #6420; the generated glue and DAO templates were all written against the documented contract). Do NOT reintroduce a throwing lookup: a caller who needs "must exist" writes `findOne(id).orElseThrow(...)` and chooses its own failure. `JavaRepositoryFindByIdIT` covers it end-to-end.
-
-**A large-text column needs `@Lob` — the mapping resizes the column to whatever it claims.** Entity registration runs Hibernate's `hbm2ddl.auto = update`, which does not only create missing tables: it ALTERS an existing column to match the mapping. A plain `String` property claims `@Column(length = ...)`, whose default is **255**, so a `CLOB` / `TEXT` column declared by the project's `.table` silently became a `VARCHAR(255)` on every deploy (issue #6346's recurring "Incompatible change ... VARCHAR to be changed to CLOB" was the schema layer noticing). Annotate the property `@Lob` and it is mapped past the dialect's maximum `VARCHAR`, which resolves to the database's own large-text type (`CLOB` on H2, `TEXT` on PostgreSQL) and leaves the column alone. Do NOT try to pin the type with `@Column(columnDefinition = ...)` — the mapper ignores it, and a raw SQL type name is not portable across dialects anyway. Generated entities don't need `@Lob`: an intent `type: text` field is a `VARCHAR(4000)` whose length the generated `@Column` declares. `JavaEntityLobColumnIT` covers the contract end-to-end.
-
-**A write and the event announcing it commit together — the transactional outbox.** A repository that publishes an entity event does not commit the row and then call the broker: it hands the topic to the write itself (`save(entity, topic)`, `update(entity, topic[, extraEvents])`, `updateProperties(id, values, topic)`, `delete(entity, topic)`, `deleteById(id, topic)`), which records the event in the tenant's `DIRIGIBLE_EVENT_OUTBOX` **on the write's own connection, inside its transaction**, and only then — after the commit — hands it to the broker in-process. Two failures die with this: an event lost for good because the broker was briefly down while its row committed anyway (nothing retried it), and a `500` raised to a REST caller whose write had actually succeeded, inviting a retry that duplicated the record (issue #6816). What the in-process dispatch cannot deliver simply stays in the table, and `EventOutboxRelayJob` retries it per tenant every `DIRIGIBLE_EVENT_OUTBOX_RELAY_INTERVAL_SECONDS` (30) for entries idle longer than `DIRIGIBLE_EVENT_OUTBOX_RELAY_GRACE_SECONDS` (60). Consequences to keep in mind:
-
-- **Where that in-process hand-off runs is the deployment's choice: `DIRIGIBLE_EVENT_OUTBOX_DISPATCH` (#8923).** `caller` (the default) hands the event to the broker on the writing thread, so a write returns only once the broker has answered for each of its events - a `PERSISTENT` send, one round trip per event. With the embedded broker that is in-process and does not show; with an external one (`DIRIGIBLE_MESSAGING_BROKER_URL`) a broker that stalls for some seconds stalls every write of every caller for those seconds, silently: the write succeeded, the request is just slow, and a caller with a deadline fails although its row committed in milliseconds. `background` returns the write after its commit and sends from one thread of the outbox (`BackgroundDispatcher`): one thread so the order of hand-off holds, inside the tenant of the write that handed over, with the user and the language of the entry as always. Nothing it holds is anywhere but in the outbox table too, so what it does not send - its queue was full (10 000 entries), an entry waited past its grace period, the instance stopped - is the relay's, and nothing is drained at shutdown. What changes for the application: a listener sees the event after the write has returned, not before. Any other value stops the start. In both modes a hand-off the broker took a second or more to accept is a `WARN` naming the topic and the time (`The broker took [N] ms to accept outbox entry ...`) - it is the only trace a slow broker leaves. `BackgroundDispatcherTest` and `EventOutboxDispatchModeTest` cover it; a static mock of `MessagingFacade` answers only on the thread that made it, so a test that sends from another thread puts a producer behind the real facade (`TestMessaging`).
-- **Delivery is at-least-once, not exactly-once.** "Sent" is only known once the entry is gone, so an entry published just before the node died is published again. Handlers must tolerate a repeat — which the generated glue already does, since it recomputes from the store rather than accumulating.
-- **`Producer.sendToTopic` in hand-written client code is still a bare publish** with none of this. It is the raw messaging API; the outbox is reached only by giving a *write* its topic. Announce an entity change through its repository, not by publishing next to it. For an announcement that is deliberately DECOUPLED from any single write - deferred past a workflow chain's commit, or ordered after several transactions - use **`Producer.sendToTopicDurable`**: the message is recorded in the outbox in its own short transaction and the relay retries whatever the broker refuses, so an outage delays it instead of losing it (at-least-once; the generated deferred publishes - setField, Writer, Numbering, step events, the create-from completion announce - all use it).
-- **The event's payload is the row as the transaction left it** — read back on the write's own connection for the targeted path, never a re-read afterwards that a concurrent write could have moved on. On a `multilingual: true` entity that means the untranslated row: an event carries canonical data, not the writer's `Accept-Language`.
-- **A repository that overrides targeted writes must override the event-carrying form.** `updateProperties(id, values, topic)` is where a generated repository hangs its declarative checks, stored label and document resum; the plain two-argument form delegates to it. The base two-argument form deliberately does NOT re-dispatch, because `recalculate` reaches it through `super` precisely to bypass those semantics.
-- **No outbox, no write.** If the entry cannot be recorded the transaction fails, which is the whole contract: a row whose event was never recorded is exactly the state this replaces. `JavaEventOutboxIT` covers both halves — an ordinary create reaching its listener, and an entry only the relay can deliver.
-
-**Several writes that only make sense together are ONE transaction — `UnitOfWork.call(...)`.** Every store call is otherwise its own transaction, which is right for a single write and wrong for an operation built out of several: an intent create-from writes the target header, then its lines, then flips the source's status, and a line the target refused used to leave the first two behind — a document that exists, is marked as the period's billing, and is missing exactly what it was for, answering `500` while doing it (issue #7069). `org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> { ... })` (and its `run` sibling) runs the block on ONE session and ONE transaction: it commits when the block returns and rolls back whole when it throws. It is thread-bound, so every repository the block reaches joins it without being told; blocks nest, and the outermost owns the commit. Reads inside the block go through the same session, so a guard that re-reads the row it just wrote sees it. The events the writes record ride that transaction as always and reach the broker only once the WHOLE unit committed — which is why an announcement about the unit's outcome (the create-from's `-transitioned`) is RECORDED INSIDE the block, on the write it is about: the unit's commit is what makes it true, and only what committed is ever handed out, so a transition a rolled-back unit undid is never announced while a crash after the commit no longer loses the event (issue #7160). A bare publish after the block was the one event of that flow outside the outbox, and `EventOutboxRelayJob` cannot recover what was never recorded. Deliberately outside the unit, each on its own connection: the `History` trail and the outbox table's DDL — a rolled-back unit can leave a history row, a record of an attempt rather than business state. A document number drawn inside the unit joins it (#8113) and comes back with a rollback. Read-your-own-writes covers by-id reads and targeted mutations too, and this needs help from the store rather than falling out of the shared session: inside a unit a `findById` resolves through a flushed HQL query, not `session.find` — a just-persisted `IDENTITY` dynamic-map entity, once any later write in the block has flushed the session, is NOT returned by a subsequent `session.find` on its id (it comes back `null`), and a targeted `updateProperty`/`updateProperties` flushes the block's pending inserts before its `update … where id` runs. Without both, a generated document's synchronous total recompute (reload the header, sum the lines by FK, write the totals through the targeted mutation) run inside a create-from's unit reloaded its own just-created header as `null` and gave up before summing a line, committing the zeros the header was inserted with while the identical line recomputed correctly when POSTed on its own connection (issue #7096). `JavaUnitOfWorkIT` covers the rollback, the control case without the block, and both halves of the read-your-own-writes contract (a guard re-reading its own write, and the write-then-query-then-targeted-update recompute); `IntentGeneratesItemsIT` proves the header total equals the sum of the lines end-to-end through a published create-from with `items:`.
-
-**Manage entities ONLY through their generated `<Entity>Repository` — NEVER the generic `Store`/`Database` for entity CRUD.** The generated repository (`@Repository extends JavaRepository<T>`) is the *only* sanctioned way to load/save/update/delete a managed entity, because it carries validations, **event publishing** (the create/`-updated`/`-deleted` topics that intent triggers/reactions/rollups/notifications listen on, recorded through the transactional outbox above), the multilingual read (a `@Multilingual` entity's finds translate its `@Translatable` properties in the query, through a read-only mapping of its `<TABLE>_LANG` table that `JavaRepository` joins for the caller's language, so ordering, paging and conditions apply to the translation, #9165), and other per-entity behaviour. The generic `org.eclipse.dirigible.sdk.db.Store` (name-keyed dynamic map) and raw `Database` SQL **bypass all of that silently** and MUST NOT be used to read or mutate a managed entity. (`updateWithoutEvent` is fine — it's a deliberate repository method that keeps `super.update`'s validations/i18n and only omits the event, for workflow-driven system writes: intent SetField/Writer/trigger delegates.) The **targeted** writes are the write-back primitives a workflow should reach for instead of a full-row merge: `updateProperty`/`updateProperties` persist only the named columns (still gated by the entity's `checks:`, still refreshing a `label:`), `updateDerived` adds back the `-updated` event for recomputed totals. A generated repository routes those through its own bookkeeping (the `history:` trail as SYSTEM, the stored `label:` Name) and its declarative gates — except that `checks:` is skipped for a write touching only platform-owned columns (`ProcessId`), because recording WHICH process handles a record must not be refusable by a business gate, and for the recomputed columns of an `updateDerived` (#8443) - whose status column is not held to the entity's `lifecycle:` either (#8750) - because that write follows a child change that already committed. Consequence for a *reusable* delegate/service: it can't statically import a foreign `<Entity>Entity`, so the code that touches a specific entity must live **in that entity's project** (where it imports that project's repository); keep only entity-agnostic helpers (e.g. a number generator over its own `NumberRepository`) in a shared project. Don't make code "general" by reaching into arbitrary entities through `Store`. **A full-row `update()` never writes the system-owned columns at all** — it reloads the stored row and takes the `readOnly:`/roll-up/aggregate values from THERE, so a partial payload cannot erase them (#6689) — and since #6937 it **WARNs** when the payload carried a value of its own that is not the stored one, naming the entity, the columns and the discarded values. That warning is a *contract violation being reported*, not a hiccup: a writer that computes such a column belongs on a targeted primitive. Silence there is how a hand-written listener maintaining a costing pool through `update()` kept answering 200 for weeks while the column never moved — every step green, the derived data frozen at its created value. A payload that carries the stored value back (every ordinary form round-trip) stays silent, and a date is never reported: the form's own round-trip truncates it, so a difference there says nothing about who wrote it. **A `delete` announces the row it removed, not the caller's argument**, for the same reason and read the same way: the row is still there to be read until the removal, so the store reads it inside the deleting transaction and publishes THAT (#7146). Published the caller's way, a partial snapshot's unset columns arrived null and every reaction reading one no-oped in silence — the `abortOn` listener reads `ProcessIds` off the delete payload, so a process outlived its record on exactly the path the cascade relies on.
+This section moved to [`components/data/data-store-java/CLAUDE.md`](../../data/data-store-java/CLAUDE.md), which loads by itself when a file of that module is read: dynamic-map persistence, the transactional outbox, `UnitOfWork` and the repository-only rule.
 
 ## Errors are surfaced to developers
 
@@ -453,6 +331,7 @@ developer who wrote the line, not the operator who happened to run the process.
   (both BPMN delegate paths injected, the unsatisfiable one failing the step and not the deployment,
   and a recompiled collaborator reaching the cached delegate), `JavaNoMixingIT` (the
   no-mixing rejection), `JavaTemplateIT` (generated DAO/REST shape), `IntentEngineIT` (intent glue).
+- **`custom/test/**` is a project's unit tests, never part of its client codebase** (#7643). `JavaSynchronizer.isAccepted` skips it (one rule, `ClientTestSources.isTestSource`, shared with the slice), because those tests import JUnit and the slice, which the platform does not ship. They run in-process with `mvn test` through `tests/tests-sdk` (`dirigible-sdk-test`, `@IntentSlice`): the module compiles the project folder as a TEST source root, so `gen/`, `custom/` and `custom/test/` share one `Class` per type, and the slice loads those classes from the test classpath instead of compiling them - a slice compiling into its own `ClientClassLoader` would hand the test a different `InvoiceLineEntity` than the one it imports. The slice is a hand-filled context behind `BeanProvider` (entity store, numbering, tenant, client bean container) on a private H2, reset before each test; the platform services with package-private constructors are built by same-package helpers in its jar (`IntentSlice*` under `data.store.java.manager`/`outbox`, `engine.numbering`, `api.messaging`), so a signature change breaks its compile rather than a downstream run. `sample-intent-money` (its `gen/` checked in) is its reference and test suite; `IntentSliceSampleIT` publishes it. See `tests/tests-sdk/README.md` for what it does not cover.
 
 ## Cross-repo effort (three repos)
 
@@ -464,3 +343,4 @@ developer who wrote the line, not the operator who happened to run the process.
   old API doesn't compile against the new engine). Re-enable it after.
 - Docs: `dirigible-io/dirigible-io.github.io` — `/help/develop` (incl. a "Coming from Spring Boot"
   guide) and `/sdk`.
+- **The client-Java effort is split across three repositories.** The platform code (engine-java, data-store-java, IT) ships in this repo via PR [#5923](https://github.com/eclipse-dirigible/dirigible/pull/5923). The sample project that `JavaSampleProjectsIT` clones lives in [`dirigiblelabs/sample-java-entity-decorators`](https://github.com/dirigiblelabs/sample-java-entity-decorators) (initial content from PR [#1](https://github.com/dirigiblelabs/sample-java-entity-decorators/pull/1)). The announcement blog "Return of the Java – Decorators Awaken in Eclipse Dirigible" (sister piece to the December 2025 TS decorators post) goes through the docs portal in PR [`dirigible-io/dirigible-io.github.io#123`](https://github.com/dirigible-io/dirigible-io.github.io/pull/123). Follow-up Java-runtime features generally touch the same three places.

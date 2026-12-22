@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.parsers.document.renderer;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import org.eclipse.dirigible.parsers.document.Attributes;
@@ -48,9 +49,13 @@ import org.eclipse.dirigible.parsers.document.layout.Measurement;
  *
  * <p>
  * Deliberate v1 simplifications: {@code header}/{@code footer} render once in the flow (not as
- * repeated page regions), {@code repeatHeader} and {@code pageBreak} are ignored, a data-less
- * {@code table} is skipped entirely (FOP rejects an empty table body), and measurements map
- * 1&nbsp;px&nbsp;=&nbsp;1&nbsp;pt.
+ * repeated page regions), {@code repeatHeader} and {@code pageBreak} are ignored, a data-less or
+ * column-less {@code table} is skipped entirely (FOP rejects an empty table body, and a row without
+ * cells), and measurements map 1&nbsp;px&nbsp;=&nbsp;1&nbsp;pt.
+ *
+ * <p>
+ * A word wider than the space it is printed in - a table cell, a {@code row} child, the page - is
+ * broken inside it and the element grows ({@link WordBreaker}); a figure stays unbroken.
  *
  * <p>
  * An {@code href} on a {@code text}, an {@code image}, a {@code qrcode} or a table {@code column}
@@ -64,12 +69,30 @@ public final class XslFoRenderer implements DocumentRenderer<String> {
     private static final double DEFAULT_PAGE_WIDTH = 595;
     private static final double DEFAULT_PAGE_HEIGHT = 842;
     private static final double DEFAULT_PAGE_PADDING = 40;
+    private static final double BODY_FONT_SIZE = 10;
+    private static final double FOOTER_FONT_SIZE = 8;
+    private static final double TOTAL_FONT_SIZE = 12;
     private static final String FONT_SIZE = "fontSize";
     private static final String SIZE = "size";
     private static final String LEVEL = "level";
 
     /** The side of a {@code <qrcode>} that sets no {@code size}, in points - about 32 mm. */
     private static final double DEFAULT_QR_CODE_SIZE = 90;
+
+    /**
+     * The space an element is printed in.
+     *
+     * @param width its width, in points
+     * @param fontSize the font size text inherits in it, in points
+     * @param inRow whether it is inside a free-standing row, where a table takes its font size from its
+     *        column count
+     */
+    private record Space(double width, double fontSize, boolean inRow) {
+
+        Space withFontSize(double size) {
+            return new Space(width, size, inRow);
+        }
+    }
 
     /** Resolves an {@code <image>} source into something FOP can read. */
     private final ImageResolver imageResolver;
@@ -130,7 +153,7 @@ public final class XslFoRenderer implements DocumentRenderer<String> {
           .append(points(padding))
           .append("\"><fo:region-body/></fo:simple-page-master></fo:layout-master-set>\n");
         fo.append("<fo:page-sequence master-reference=\"page\"><fo:flow flow-name=\"xsl-region-body\">\n");
-        appendChildren(fo, page == null ? root : page, width - 2 * padding);
+        appendChildren(fo, page == null ? root : page, new Space(width - 2 * padding, BODY_FONT_SIZE, false));
         fo.append("</fo:flow></fo:page-sequence>\n");
         fo.append("</fo:root>\n</xsl:template>\n</xsl:stylesheet>\n");
         return fo.toString();
@@ -165,27 +188,27 @@ public final class XslFoRenderer implements DocumentRenderer<String> {
     /**
      * Emits the children of a node.
      *
-     * @param width the width the children span, in points; {@link Double#NaN} where it is not known
-     *        (inside a row), which leaves a table there to the column-count rule
+     * @param space the space the children are printed in
      */
-    private void appendChildren(StringBuilder fo, LayoutNode node, double width) {
+    private void appendChildren(StringBuilder fo, LayoutNode node, Space space) {
         for (LayoutNode child : node.children()) {
-            appendNode(fo, child, width);
+            appendNode(fo, child, space);
         }
     }
 
-    private void appendNode(StringBuilder fo, LayoutNode node, double width) {
+    private void appendNode(StringBuilder fo, LayoutNode node, Space space) {
         switch (node.source()) {
-            case HeaderNode ignored -> appendBlockContainer(fo, node, width, "space-after=\"10pt\"");
-            case FooterNode ignored -> appendBlockContainer(fo, node, width, "space-before=\"14pt\" font-size=\"8pt\" color=\"#666666\"");
-            case SectionNode ignored -> appendBlockContainer(fo, node, width, "space-after=\"8pt\"");
-            case StackNode ignored -> appendBlockContainer(fo, node, width, "");
-            case ColumnNode ignored -> appendBlockContainer(fo, node, width, "");
-            case TextNode text -> appendText(fo, node, text);
-            case FieldNode field -> appendField(fo, node, field);
-            case TotalNode total -> appendTotal(fo, node, total);
-            case RowNode ignored -> appendRow(fo, node);
-            case TableNode ignored -> appendTable(fo, node, width);
+            case HeaderNode ignored -> appendBlockContainer(fo, node, space, "space-after=\"10pt\"");
+            case FooterNode ignored -> appendBlockContainer(fo, node, space.withFontSize(FOOTER_FONT_SIZE),
+                    "space-before=\"14pt\" font-size=\"8pt\" color=\"#666666\"");
+            case SectionNode ignored -> appendBlockContainer(fo, node, space, "space-after=\"8pt\"");
+            case StackNode ignored -> appendBlockContainer(fo, node, space, "");
+            case ColumnNode ignored -> appendBlockContainer(fo, node, space, "");
+            case TextNode text -> appendText(fo, node, space, text);
+            case FieldNode field -> appendField(fo, node, space, field);
+            case TotalNode total -> appendTotal(fo, node, space, total);
+            case RowNode ignored -> appendRow(fo, node, space);
+            case TableNode ignored -> appendTable(fo, node, space);
             case ImageNode image -> appendImage(fo, node, image);
             case QrCodeNode qrCode -> appendQrCode(fo, node, qrCode);
             case LineNode ignored -> fo.append(
@@ -193,18 +216,18 @@ public final class XslFoRenderer implements DocumentRenderer<String> {
             case SpaceNode ignored -> fo.append("<fo:block space-after=\"")
                                         .append(points(heightOr(node, 10)))
                                         .append("\"><fo:leader/></fo:block>\n");
-            case DocumentNode ignored -> appendChildren(fo, node, width);
-            case PageNode ignored -> appendChildren(fo, node, width);
-            case IfNode ignored -> appendChildren(fo, node, width); // pre-expanded by the DataBinder
-            case ForNode ignored -> appendChildren(fo, node, width); // pre-expanded by the DataBinder
+            case DocumentNode ignored -> appendChildren(fo, node, space);
+            case PageNode ignored -> appendChildren(fo, node, space);
+            case IfNode ignored -> appendChildren(fo, node, space); // pre-expanded by the DataBinder
+            case ForNode ignored -> appendChildren(fo, node, space); // pre-expanded by the DataBinder
             case CustomNode custom -> {
-                appendTextBlock(fo, node, custom.text(), "", "");
-                appendChildren(fo, node, width);
+                appendTextBlock(fo, node, space, custom.text(), "", "", space.fontSize(), false);
+                appendChildren(fo, node, space);
             }
         }
     }
 
-    private void appendBlockContainer(StringBuilder fo, LayoutNode node, double width, String extraAttributes) {
+    private void appendBlockContainer(StringBuilder fo, LayoutNode node, Space space, String extraAttributes) {
         fo.append("<fo:block")
           .append(alignAttribute(node))
           .append(extraAttributes.isEmpty() ? "" : " " + extraAttributes)
@@ -213,15 +236,16 @@ public final class XslFoRenderer implements DocumentRenderer<String> {
                  .text()
                  .isEmpty()) {
             fo.append("<fo:block>")
-              .append(escape(node.source()
-                                 .text()))
+              .append(wrapped(node.source()
+                                  .text(),
+                      space, false))
               .append("</fo:block>\n");
         }
-        appendChildren(fo, node, width);
+        appendChildren(fo, node, space);
         fo.append("</fo:block>\n");
     }
 
-    private void appendText(StringBuilder fo, LayoutNode node, TextNode text) {
+    private void appendText(StringBuilder fo, LayoutNode node, Space space, TextNode text) {
         String style = text.attributes()
                            .getOrDefault("style", "");
         String styleAttributes = switch (style) {
@@ -231,20 +255,28 @@ public final class XslFoRenderer implements DocumentRenderer<String> {
             case "link" -> " color=\"#0563C1\" text-decoration=\"underline\"";
             default -> "";
         };
-        appendTextBlock(fo, node, text.text(), styleAttributes, linkTarget(text.attributes()));
+        double fontSize = switch (style) {
+            case "title" -> 18;
+            case "subtitle" -> 12;
+            case "caption" -> 9;
+            default -> space.fontSize();
+        };
+        boolean bold = style.equals("title") || style.equals("caption");
+        appendTextBlock(fo, node, space, text.text(), styleAttributes, linkTarget(text.attributes()), fontSize, bold);
     }
 
-    private void appendTextBlock(StringBuilder fo, LayoutNode node, String text, String styleAttributes, String linkTarget) {
+    private void appendTextBlock(StringBuilder fo, LayoutNode node, Space space, String text, String styleAttributes, String linkTarget,
+            double fontSize, boolean bold) {
         fo.append("<fo:block")
           .append(alignAttribute(node))
           .append(styleAttributes)
           .append(">")
-          .append(linked(linkTarget, escape(text)))
+          .append(linked(linkTarget, wrapped(text, space.withFontSize(fontSize), bold)))
           .append("</fo:block>\n");
-        appendChildren(fo, node, Double.NaN);
+        appendChildren(fo, node, new Space(space.width(), space.fontSize(), true));
     }
 
-    private void appendField(StringBuilder fo, LayoutNode node, FieldNode field) {
+    private void appendField(StringBuilder fo, LayoutNode node, Space space, FieldNode field) {
         String label = field.attributes()
                             .getOrDefault("label", "");
         fo.append("<fo:block")
@@ -252,23 +284,23 @@ public final class XslFoRenderer implements DocumentRenderer<String> {
           .append(">");
         if (!label.isEmpty()) {
             fo.append("<fo:inline font-weight=\"bold\">")
-              .append(escape(label))
-              .append(": </fo:inline>");
+              .append(wrapped(label + ":", space, true))
+              .append(" </fo:inline>");
         }
-        fo.append(escape(field.text()))
+        fo.append(wrapped(field.text(), space, false))
           .append("</fo:block>\n");
     }
 
-    private void appendTotal(StringBuilder fo, LayoutNode node, TotalNode total) {
+    private void appendTotal(StringBuilder fo, LayoutNode node, Space space, TotalNode total) {
         fo.append("<fo:block")
           .append(alignAttribute(node))
           .append(" font-size=\"12pt\" font-weight=\"bold\" space-before=\"6pt\">")
-          .append(escape(total.text()))
+          .append(wrapped(total.text(), space.withFontSize(TOTAL_FONT_SIZE), true))
           .append("</fo:block>\n");
     }
 
     /** A free-standing row is a single-row table whose columns come from the children's widths. */
-    private void appendRow(StringBuilder fo, LayoutNode node) {
+    private void appendRow(StringBuilder fo, LayoutNode node, Space space) {
         if (node.children()
                 .isEmpty()) {
             return;
@@ -276,13 +308,15 @@ public final class XslFoRenderer implements DocumentRenderer<String> {
         fo.append("<fo:table table-layout=\"fixed\" width=\"100%\">\n");
         List<Measurement> widths = new ArrayList<>();
         for (LayoutNode child : node.children()) {
-            widths.add(child.width());
+            widths.add(fractionIfAuto(child.width()));
         }
         appendColumnDefinitions(fo, widths);
+        double[] cellWidths = TableFontSizer.resolve(space.width(), widths);
+        int cell = 0;
         fo.append("<fo:table-body><fo:table-row>\n");
         for (LayoutNode child : node.children()) {
             fo.append("<fo:table-cell>");
-            appendNode(fo, child, Double.NaN);
+            appendNode(fo, child, new Space(cellWidths[cell++], space.fontSize(), true));
             fo.append("</fo:table-cell>\n");
         }
         fo.append("</fo:table-row></fo:table-body></fo:table>\n");
@@ -292,7 +326,7 @@ public final class XslFoRenderer implements DocumentRenderer<String> {
      * A data table: column definitions carry widths and optional {@code label}s (a header row is
      * emitted when any label is present); the {@code row} children are the data rows.
      */
-    private void appendTable(StringBuilder fo, LayoutNode node, double width) {
+    private void appendTable(StringBuilder fo, LayoutNode node, Space space) {
         List<LayoutNode> columns = new ArrayList<>();
         List<LayoutNode> rows = new ArrayList<>();
         for (LayoutNode child : node.children()) {
@@ -302,16 +336,19 @@ public final class XslFoRenderer implements DocumentRenderer<String> {
                 rows.add(child);
             }
         }
-        if (rows.isEmpty()) {
-            return; // FOP rejects an empty fo:table-body
+        if (rows.isEmpty() || columns.isEmpty()) {
+            return; // FOP rejects an empty fo:table-body, and a fo:table-row without cells
         }
         List<Measurement> widths = new ArrayList<>();
         for (LayoutNode column : columns) {
-            widths.add(column.width()
-                             .type() == Measurement.Type.AUTO ? Measurement.fraction(1) : column.width());
+            widths.add(fractionIfAuto(column.width()));
         }
+        double fontSize = tableFontSize(node, space, widths, columns, rows);
+        List<Space> cellSpaces = Arrays.stream(TableFontSizer.resolve(space.width(), widths))
+                                       .mapToObj(width -> new Space(width - TableFontSizer.CELL_PADDING, fontSize, space.inRow()))
+                                       .toList();
         fo.append("<fo:table table-layout=\"fixed\" width=\"100%\" space-after=\"8pt\" font-size=\"")
-          .append(points(tableFontSize(node, width, widths, columns, rows)))
+          .append(points(fontSize))
           .append("\">\n");
         appendColumnDefinitions(fo, widths);
         boolean hasLabels = columns.stream()
@@ -320,13 +357,15 @@ public final class XslFoRenderer implements DocumentRenderer<String> {
                                                              .has("label"));
         if (hasLabels) {
             fo.append("<fo:table-header><fo:table-row border-bottom=\"0.5pt solid #999999\">\n");
-            for (LayoutNode column : columns) {
+            for (int i = 0; i < columns.size(); i++) {
+                LayoutNode column = columns.get(i);
                 fo.append("<fo:table-cell padding=\"2pt\"><fo:block font-weight=\"bold\"")
                   .append(alignAttribute(column))
                   .append(">")
-                  .append(escape(column.source()
-                                       .attributes()
-                                       .getOrDefault("label", "")))
+                  .append(wrapped(column.source()
+                                        .attributes()
+                                        .getOrDefault("label", ""),
+                          cellSpaces.get(i), true))
                   .append("</fo:block></fo:table-cell>\n");
             }
             fo.append("</fo:table-row></fo:table-header>\n");
@@ -334,14 +373,19 @@ public final class XslFoRenderer implements DocumentRenderer<String> {
         fo.append("<fo:table-body>\n");
         for (LayoutNode row : rows) {
             fo.append("<fo:table-row>\n");
-            for (LayoutNode cell : row.children()) {
+            for (int i = 0; i < row.children()
+                                   .size(); i++) {
+                LayoutNode cell = row.children()
+                                     .get(i);
+                String text = cell.source()
+                                  .text();
                 fo.append("<fo:table-cell padding=\"2pt\"><fo:block")
                   .append(alignAttribute(cell))
                   .append(">")
                   .append(linked(linkTarget(cell.source()
                                                 .attributes()),
-                          escape(cell.source()
-                                     .text())))
+                          // a cell beyond the declared columns has no known width to break it to
+                          i < cellSpaces.size() ? wrapped(text, cellSpaces.get(i), false) : escape(text)))
                   .append("</fo:block></fo:table-cell>\n");
             }
             fo.append("</fo:table-row>\n");
@@ -352,15 +396,15 @@ public final class XslFoRenderer implements DocumentRenderer<String> {
     /**
      * The table's {@code fontSize} in points when the template sets one, else the automatic size: the
      * body size when the columns' content fits, else the largest size at which it does, never below 8pt
-     * ({@link TableFontSizer}, #8321). Where the table's width is not known (inside a row) the size
-     * drops a point for every column beyond three instead, to the same floor.
+     * ({@link TableFontSizer}, #8321). Inside a row the size drops a point for every column beyond
+     * three instead, to the same floor.
      */
-    private static double tableFontSize(LayoutNode table, double width, List<Measurement> widths, List<LayoutNode> columns,
+    private static double tableFontSize(LayoutNode table, Space space, List<Measurement> widths, List<LayoutNode> columns,
             List<LayoutNode> rows) {
         Attributes attributes = table.source()
                                      .attributes();
         if (!attributes.has(FONT_SIZE)) {
-            if (Double.isNaN(width)) {
+            if (space.inRow()) {
                 return Math.max(TableFontSizer.MIN_SIZE, TableFontSizer.MAX_SIZE - Math.max(0, columns.size() - 3));
             }
             List<String> labels = columns.stream()
@@ -375,7 +419,7 @@ public final class XslFoRenderer implements DocumentRenderer<String> {
                                                                            .text())
                                                           .toList())
                                            .toList();
-            return TableFontSizer.fit(width, widths, labels, cells);
+            return TableFontSizer.fit(space.width(), widths, labels, cells);
         }
         return positivePoints(attributes, FONT_SIZE);
     }
@@ -405,6 +449,11 @@ public final class XslFoRenderer implements DocumentRenderer<String> {
     private static LayoutException invalidPoints(String name, String raw, Attributes attributes) {
         return new LayoutException("Invalid " + name + ": '" + raw + "' (expected a positive number of points)",
                 attributes.positionOf(name));
+    }
+
+    /** A width that was not given shares the leftover space like {@code *}. */
+    private static Measurement fractionIfAuto(Measurement width) {
+        return width.type() == Measurement.Type.AUTO ? Measurement.fraction(1) : width;
     }
 
     private void appendColumnDefinitions(StringBuilder fo, List<Measurement> widths) {
@@ -549,6 +598,11 @@ public final class XslFoRenderer implements DocumentRenderer<String> {
 
     private static String trim(double value) {
         return value == Math.rint(value) ? String.valueOf((long) value) : String.valueOf(value);
+    }
+
+    /** The escaped text, with a word wider than the space made to break inside it. */
+    private static String wrapped(String text, Space space, boolean bold) {
+        return escape(WordBreaker.breakable(text, space.width(), space.fontSize(), bold));
     }
 
     private static String escape(String text) {

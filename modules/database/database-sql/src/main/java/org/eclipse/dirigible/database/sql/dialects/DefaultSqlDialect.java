@@ -182,7 +182,25 @@ public class DefaultSqlDialect<SELECT extends SelectBuilder, INSERT extends Inse
             return DataType.NVARCHAR.toString();
         }
 
+        if (dataType.isTransferOnly() && !getTransferOnlyDataTypes().contains(dataType)) {
+            throw new SqlException(String.format("A column of type %s cannot be created in a %s database: it has no such type.", dataType,
+                    getClass().getSimpleName()
+                              .replace("SqlDialect", "")));
+        }
+
         return dataType.toString();
+    }
+
+    /**
+     * The transfer-only types (see {@link DataType#isTransferOnly()}) this database has natively and
+     * renders as the type's own name. A dialect that stores one under another name overrides
+     * {@link #getDataTypeName(DataType)} for it and lists it here too; every other one is refused when
+     * the table is created, never emitted as SQL the database rejects.
+     *
+     * @return the supported transfer-only types, none by default
+     */
+    protected Set<DataType> getTransferOnlyDataTypes() {
+        return Set.of();
     }
 
     /**
@@ -449,6 +467,41 @@ public class DefaultSqlDialect<SELECT extends SelectBuilder, INSERT extends Inse
     @Override
     public String alterColumnType(String table, String column, String type) {
         return "ALTER TABLE " + quoteIdentifier(table) + " ALTER COLUMN " + quoteIdentifier(column) + " SET DATA TYPE " + type;
+    }
+
+    /**
+     * The form every relational database shipped here accepts: {@code CREATE [type] INDEX name ON table
+     * (columns) [order]}.
+     *
+     * @param name the index name
+     * @param type the index type, or {@code null}
+     * @param table the table
+     * @param columns the columns, in the index's order
+     * @param order the order, or {@code null}
+     * @return the statement
+     */
+    @Override
+    public String createIndex(String name, String type, String table, List<String> columns, String order) {
+        StringBuilder sql = new StringBuilder("CREATE ");
+        if (type != null && !type.isBlank()) {
+            sql.append(type.trim())
+               .append(' ');
+        }
+        sql.append("INDEX ")
+           .append(quoteIdentifier(name))
+           .append(" ON ")
+           .append(quoteIdentifier(table))
+           .append(" (");
+        for (int i = 0; i < columns.size(); i++) {
+            sql.append(i == 0 ? "" : ", ")
+               .append(quoteIdentifier(columns.get(i)));
+        }
+        sql.append(')');
+        if (order != null && !order.isBlank()) {
+            sql.append(' ')
+               .append(order.trim());
+        }
+        return sql.toString();
     }
 
     /**

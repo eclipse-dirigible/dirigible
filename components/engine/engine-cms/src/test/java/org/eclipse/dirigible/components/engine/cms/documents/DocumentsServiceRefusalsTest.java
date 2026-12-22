@@ -89,7 +89,7 @@ class DocumentsServiceRefusalsTest {
     void aDocumentKeepsItsOwnName() throws Exception {
         documentsService.rename("/docs/report.pdf", "report.pdf", null);
 
-        verify(accessService).relocate(eq("/docs/report.pdf"), eq("/docs/report.pdf"), isNull(), any());
+        verify(accessService).relocate(eq("/docs/report.pdf"), eq("/docs/report.pdf"), isNull(), any(), any());
     }
 
     @Test

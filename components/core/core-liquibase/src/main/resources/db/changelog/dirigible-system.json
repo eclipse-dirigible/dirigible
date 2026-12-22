@@ -13981,6 +13981,1396 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "create-DIRIGIBLE_MCP_CONNECTIONS",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "tableExists": {
+                  "tableName": "DIRIGIBLE_MCP_CONNECTIONS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "createTable": {
+              "columns": [
+                {
+                  "column": {
+                    "autoIncrement": true,
+                    "name": "MCPCONN_ID",
+                    "type": "BIGINT",
+                    "constraints": {
+                      "nullable": false,
+                      "primaryKey": true,
+                      "primaryKeyName": "PK_DIRIGIBLE_MCP_CONNECTIONS"
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_TENANT_ID",
+                    "type": "VARCHAR(255)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_USERNAME",
+                    "type": "VARCHAR(320)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_CLIENT_ID",
+                    "type": "VARCHAR(2000)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_CLIENT_NAME",
+                    "type": "VARCHAR(255)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_RESOURCE",
+                    "type": "VARCHAR(2000)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_REDIRECT_URI",
+                    "type": "VARCHAR(2000)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_CODE_HASH",
+                    "type": "VARCHAR(64)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_CODE_CHALLENGE",
+                    "type": "VARCHAR(128)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_CODE_EXPIRES_AT",
+                    "type": "TIMESTAMP",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_CODE_USED_AT",
+                    "type": "TIMESTAMP"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_ROLES",
+                    "type": "VARCHAR(4000)"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_ROLES_OBSERVED_AT",
+                    "type": "TIMESTAMP",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_CREATED_AT",
+                    "type": "TIMESTAMP",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_LAST_USED_AT",
+                    "type": "TIMESTAMP"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_ENDED_AT",
+                    "type": "TIMESTAMP"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_ENDED_BY",
+                    "type": "VARCHAR(320)"
+                  }
+                }
+              ],
+              "tableName": "DIRIGIBLE_MCP_CONNECTIONS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "create-DIRIGIBLE_MCP_TOKENS",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "tableExists": {
+                  "tableName": "DIRIGIBLE_MCP_TOKENS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "createTable": {
+              "columns": [
+                {
+                  "column": {
+                    "autoIncrement": true,
+                    "name": "MCPTOK_ID",
+                    "type": "BIGINT",
+                    "constraints": {
+                      "nullable": false,
+                      "primaryKey": true,
+                      "primaryKeyName": "PK_DIRIGIBLE_MCP_TOKENS"
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPTOK_CONNECTION",
+                    "type": "BIGINT",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPTOK_HASH",
+                    "type": "VARCHAR(64)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPTOK_KIND",
+                    "type": "VARCHAR(16)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPTOK_EXPIRES_AT",
+                    "type": "TIMESTAMP",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPTOK_USED_AT",
+                    "type": "TIMESTAMP"
+                  }
+                }
+              ],
+              "tableName": "DIRIGIBLE_MCP_TOKENS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "UK_DIRIGIBLE_MCP_CONNECTIONS_CODE_HASH",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "uniqueConstraintExists": {
+                  "constraintName": "UK_DIRIGIBLE_MCP_CONNECTIONS_CODE_HASH",
+                  "tableName": "DIRIGIBLE_MCP_CONNECTIONS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "addUniqueConstraint": {
+              "columnNames": "MCPCONN_CODE_HASH",
+              "constraintName": "UK_DIRIGIBLE_MCP_CONNECTIONS_CODE_HASH",
+              "tableName": "DIRIGIBLE_MCP_CONNECTIONS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "UK_DIRIGIBLE_MCP_TOKENS_HASH",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "uniqueConstraintExists": {
+                  "constraintName": "UK_DIRIGIBLE_MCP_TOKENS_HASH",
+                  "tableName": "DIRIGIBLE_MCP_TOKENS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "addUniqueConstraint": {
+              "columnNames": "MCPTOK_HASH",
+              "constraintName": "UK_DIRIGIBLE_MCP_TOKENS_HASH",
+              "tableName": "DIRIGIBLE_MCP_TOKENS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "FK_DIRIGIBLE_MCP_TOKENS__MCPTOK_CONNECTION",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "foreignKeyConstraintExists": {
+                  "foreignKeyName": "FK_DIRIGIBLE_MCP_TOKENS__MCPTOK_CONNECTION",
+                  "foreignKeyTableName": "DIRIGIBLE_MCP_TOKENS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "addForeignKeyConstraint": {
+              "baseColumnNames": "MCPTOK_CONNECTION",
+              "baseTableName": "DIRIGIBLE_MCP_TOKENS",
+              "constraintName": "FK_DIRIGIBLE_MCP_TOKENS__MCPTOK_CONNECTION",
+              "deferrable": false,
+              "initiallyDeferred": false,
+              "onDelete": "CASCADE",
+              "onUpdate": "RESTRICT",
+              "referencedColumnNames": "MCPCONN_ID",
+              "referencedTableName": "DIRIGIBLE_MCP_CONNECTIONS",
+              "validate": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "IX_DIRIGIBLE_MCP_CONNECTIONS_TENANT_USERNAME",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "indexExists": {
+                  "indexName": "IX_DIRIGIBLE_MCP_CONNECTIONS_TENANT_USERNAME",
+                  "tableName": "DIRIGIBLE_MCP_CONNECTIONS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "createIndex": {
+              "columns": [
+                {
+                  "column": {
+                    "name": "MCPCONN_TENANT_ID"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCONN_USERNAME"
+                  }
+                }
+              ],
+              "indexName": "IX_DIRIGIBLE_MCP_CONNECTIONS_TENANT_USERNAME",
+              "tableName": "DIRIGIBLE_MCP_CONNECTIONS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "IX_DIRIGIBLE_MCP_TOKENS_MCPTOK_CONNECTION",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "indexExists": {
+                  "indexName": "IX_DIRIGIBLE_MCP_TOKENS_MCPTOK_CONNECTION",
+                  "tableName": "DIRIGIBLE_MCP_TOKENS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "createIndex": {
+              "columns": [
+                {
+                  "column": {
+                    "name": "MCPTOK_CONNECTION"
+                  }
+                }
+              ],
+              "indexName": "IX_DIRIGIBLE_MCP_TOKENS_MCPTOK_CONNECTION",
+              "tableName": "DIRIGIBLE_MCP_TOKENS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "create-DIRIGIBLE_MCP_TENANT_ACCESS",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "tableExists": {
+                  "tableName": "DIRIGIBLE_MCP_TENANT_ACCESS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "createTable": {
+              "columns": [
+                {
+                  "column": {
+                    "name": "MCPACC_TENANT_ID",
+                    "type": "VARCHAR(255)",
+                    "constraints": {
+                      "nullable": false,
+                      "primaryKey": true,
+                      "primaryKeyName": "PK_DIRIGIBLE_MCP_TENANT_ACCESS"
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPACC_ENABLED",
+                    "type": "BOOLEAN",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPACC_ROLES",
+                    "type": "VARCHAR(4000)"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPACC_CHANGED_BY",
+                    "type": "VARCHAR(320)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPACC_CHANGED_AT",
+                    "type": "TIMESTAMP",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                }
+              ],
+              "tableName": "DIRIGIBLE_MCP_TENANT_ACCESS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "create-DIRIGIBLE_MCP_CALLS",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "tableExists": {
+                  "tableName": "DIRIGIBLE_MCP_CALLS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "createTable": {
+              "columns": [
+                {
+                  "column": {
+                    "autoIncrement": true,
+                    "name": "MCPCALL_ID",
+                    "type": "BIGINT",
+                    "constraints": {
+                      "nullable": false,
+                      "primaryKey": true,
+                      "primaryKeyName": "PK_DIRIGIBLE_MCP_CALLS"
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCALL_TENANT_ID",
+                    "type": "VARCHAR(255)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCALL_USERNAME",
+                    "type": "VARCHAR(320)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCALL_SIGN_IN",
+                    "type": "VARCHAR(16)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCALL_CONNECTION_ID",
+                    "type": "BIGINT"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCALL_CLIENT_ID",
+                    "type": "VARCHAR(2000)"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCALL_CLIENT_NAME",
+                    "type": "VARCHAR(255)"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCALL_GROUP",
+                    "type": "BOOLEAN",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCALL_APPLICATION",
+                    "type": "VARCHAR(255)"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCALL_TOOL",
+                    "type": "VARCHAR(255)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCALL_OUTCOME",
+                    "type": "VARCHAR(32)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCALL_RESULT_BYTES",
+                    "type": "BIGINT",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCALL_DURATION_MS",
+                    "type": "BIGINT",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCALL_CALLED_AT",
+                    "type": "TIMESTAMP",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                }
+              ],
+              "tableName": "DIRIGIBLE_MCP_CALLS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "IX_DIRIGIBLE_MCP_CALLS_TENANT_USERNAME",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "indexExists": {
+                  "indexName": "IX_DIRIGIBLE_MCP_CALLS_TENANT_USERNAME",
+                  "tableName": "DIRIGIBLE_MCP_CALLS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "createIndex": {
+              "columns": [
+                {
+                  "column": {
+                    "name": "MCPCALL_TENANT_ID"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCALL_USERNAME"
+                  }
+                }
+              ],
+              "indexName": "IX_DIRIGIBLE_MCP_CALLS_TENANT_USERNAME",
+              "tableName": "DIRIGIBLE_MCP_CALLS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "IX_DIRIGIBLE_MCP_CALLS_TENANT_APPLICATION",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "indexExists": {
+                  "indexName": "IX_DIRIGIBLE_MCP_CALLS_TENANT_APPLICATION",
+                  "tableName": "DIRIGIBLE_MCP_CALLS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "createIndex": {
+              "columns": [
+                {
+                  "column": {
+                    "name": "MCPCALL_TENANT_ID"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPCALL_APPLICATION"
+                  }
+                }
+              ],
+              "indexName": "IX_DIRIGIBLE_MCP_CALLS_TENANT_APPLICATION",
+              "tableName": "DIRIGIBLE_MCP_CALLS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "IX_DIRIGIBLE_MCP_CALLS_CALLED_AT",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "indexExists": {
+                  "indexName": "IX_DIRIGIBLE_MCP_CALLS_CALLED_AT",
+                  "tableName": "DIRIGIBLE_MCP_CALLS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "createIndex": {
+              "columns": [
+                {
+                  "column": {
+                    "name": "MCPCALL_CALLED_AT"
+                  }
+                }
+              ],
+              "indexName": "IX_DIRIGIBLE_MCP_CALLS_CALLED_AT",
+              "tableName": "DIRIGIBLE_MCP_CALLS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "add-DIRIGIBLE_CSVIM_CSVIM_ALSO_EMPTY",
+        "author": "dirigible",
+        "comment": "Further tables that must be empty for a csvim limited to emptyTables to be imported (#9480).",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "columnExists": {
+                  "tableName": "DIRIGIBLE_CSVIM",
+                  "columnName": "CSVIM_ALSO_EMPTY"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "addColumn": {
+              "tableName": "DIRIGIBLE_CSVIM",
+              "columns": [
+                {
+                  "column": {
+                    "name": "CSVIM_ALSO_EMPTY",
+                    "type": "VARCHAR(2000)"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "add-DIRIGIBLE_TENANT_EXPORTS_TENEXPORT_PROFILE",
+        "author": "dirigible",
+        "comment": "What a tenant export takes of the tenant's schema; a row without it is an owner's export (#9508).",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "columnExists": {
+                  "tableName": "DIRIGIBLE_TENANT_EXPORTS",
+                  "columnName": "TENEXPORT_PROFILE"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "addColumn": {
+              "tableName": "DIRIGIBLE_TENANT_EXPORTS",
+              "columns": [
+                {
+                  "column": {
+                    "name": "TENEXPORT_PROFILE",
+                    "type": "VARCHAR(50)"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "add-DIRIGIBLE_TENANT_EXPORTS_TENEXPORT_LINK_HASH",
+        "author": "dirigible",
+        "comment": "The hash of the one link a tenant export's archive can be fetched with (#9508).",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "columnExists": {
+                  "tableName": "DIRIGIBLE_TENANT_EXPORTS",
+                  "columnName": "TENEXPORT_LINK_HASH"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "addColumn": {
+              "tableName": "DIRIGIBLE_TENANT_EXPORTS",
+              "columns": [
+                {
+                  "column": {
+                    "name": "TENEXPORT_LINK_HASH",
+                    "type": "VARCHAR(64)"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "add-DIRIGIBLE_TENANT_EXPORTS_TENEXPORT_LINK_EXPIRES_AT",
+        "author": "dirigible",
+        "comment": "Until when the link to a tenant export's archive answers (#9508).",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "columnExists": {
+                  "tableName": "DIRIGIBLE_TENANT_EXPORTS",
+                  "columnName": "TENEXPORT_LINK_EXPIRES_AT"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "addColumn": {
+              "tableName": "DIRIGIBLE_TENANT_EXPORTS",
+              "columns": [
+                {
+                  "column": {
+                    "name": "TENEXPORT_LINK_EXPIRES_AT",
+                    "type": "TIMESTAMP"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "create-DIRIGIBLE_TENANT_IMPORTS",
+        "author": "dirigible",
+        "comment": "The imports of a tenant's data from an exported archive (#9509).",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "tableExists": {
+                  "tableName": "DIRIGIBLE_TENANT_IMPORTS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "createTable": {
+              "columns": [
+                {
+                  "column": {
+                    "autoIncrement": true,
+                    "name": "TENIMPORT_ID",
+                    "type": "BIGINT",
+                    "constraints": {
+                      "nullable": false,
+                      "primaryKey": true,
+                      "primaryKeyName": "PK_DIRIGIBLE_TENANT_IMPORTS"
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "TENIMPORT_TENANT_ID",
+                    "type": "VARCHAR(255)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "TENIMPORT_STATUS",
+                    "type": "VARCHAR(50)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "TENIMPORT_REQUESTED_BY",
+                    "type": "VARCHAR(320)"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "TENIMPORT_REQUESTED_AT",
+                    "type": "TIMESTAMP",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "TENIMPORT_COMPLETED_AT",
+                    "type": "TIMESTAMP"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "TENIMPORT_PROCESS_INSTANCE_ID",
+                    "type": "VARCHAR(255)"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "TENIMPORT_SOURCE_TENANT_ID",
+                    "type": "VARCHAR(255)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "TENIMPORT_SOURCE_HASH",
+                    "type": "VARCHAR(64)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "TENIMPORT_LINK",
+                    "type": "VARCHAR(2000)"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "TENIMPORT_SOURCE_PATH",
+                    "type": "VARCHAR(1000)"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "TENIMPORT_ARCHIVE_PATH",
+                    "type": "VARCHAR(1000)"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "TENIMPORT_STEP",
+                    "type": "VARCHAR(50)"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "TENIMPORT_TABLE_NAME",
+                    "type": "VARCHAR(255)"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "TENIMPORT_TOUCHED",
+                    "type": "BOOLEAN",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "TENIMPORT_ERROR",
+                    "type": "VARCHAR(2000)"
+                  }
+                }
+              ],
+              "tableName": "DIRIGIBLE_TENANT_IMPORTS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "IX_DIRIGIBLE_TENANT_IMPORTS_TENIMPORT_TENANT_ID",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "indexExists": {
+                  "indexName": "IX_DIRIGIBLE_TENANT_IMPORTS_TENIMPORT_TENANT_ID",
+                  "tableName": "DIRIGIBLE_TENANT_IMPORTS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "createIndex": {
+              "columns": [
+                {
+                  "column": {
+                    "name": "TENIMPORT_TENANT_ID"
+                  }
+                }
+              ],
+              "indexName": "IX_DIRIGIBLE_TENANT_IMPORTS_TENIMPORT_TENANT_ID",
+              "tableName": "DIRIGIBLE_TENANT_IMPORTS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "create-DIRIGIBLE_MCP_PROPOSALS",
+        "author": "dirigible",
+        "comment": "The changes assistants proposed that wait for their person to confirm them in the application (#9353).",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "tableExists": {
+                  "tableName": "DIRIGIBLE_MCP_PROPOSALS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "createTable": {
+              "columns": [
+                {
+                  "column": {
+                    "autoIncrement": true,
+                    "name": "MCPPROPOSAL_ID",
+                    "type": "BIGINT",
+                    "constraints": {
+                      "nullable": false,
+                      "primaryKey": true,
+                      "primaryKeyName": "PK_DIRIGIBLE_MCP_PROPOSALS"
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_TENANT_ID",
+                    "type": "VARCHAR(255)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_USERNAME",
+                    "type": "VARCHAR(320)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_APPLICATION",
+                    "type": "VARCHAR(255)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_TOOL",
+                    "type": "VARCHAR(255)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_ARGUMENTS",
+                    "type": "CLOB",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_SIGN_IN",
+                    "type": "VARCHAR(16)",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_CONNECTION_ID",
+                    "type": "BIGINT"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_CLIENT_ID",
+                    "type": "VARCHAR(2000)"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_CLIENT_NAME",
+                    "type": "VARCHAR(255)"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_GROUP",
+                    "type": "BOOLEAN",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_CREATED_AT",
+                    "type": "TIMESTAMP",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_EXPIRES_AT",
+                    "type": "TIMESTAMP",
+                    "constraints": {
+                      "nullable": false
+                    }
+                  }
+                }
+              ],
+              "tableName": "DIRIGIBLE_MCP_PROPOSALS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "IX_DIRIGIBLE_MCP_PROPOSALS_TENANT_USERNAME",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "indexExists": {
+                  "indexName": "IX_DIRIGIBLE_MCP_PROPOSALS_TENANT_USERNAME",
+                  "tableName": "DIRIGIBLE_MCP_PROPOSALS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "createIndex": {
+              "columns": [
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_TENANT_ID"
+                  }
+                },
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_USERNAME"
+                  }
+                }
+              ],
+              "indexName": "IX_DIRIGIBLE_MCP_PROPOSALS_TENANT_USERNAME",
+              "tableName": "DIRIGIBLE_MCP_PROPOSALS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "IX_DIRIGIBLE_MCP_PROPOSALS_EXPIRES_AT",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "indexExists": {
+                  "indexName": "IX_DIRIGIBLE_MCP_PROPOSALS_EXPIRES_AT",
+                  "tableName": "DIRIGIBLE_MCP_PROPOSALS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "createIndex": {
+              "columns": [
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_EXPIRES_AT"
+                  }
+                }
+              ],
+              "indexName": "IX_DIRIGIBLE_MCP_PROPOSALS_EXPIRES_AT",
+              "tableName": "DIRIGIBLE_MCP_PROPOSALS"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "add-DIRIGIBLE_MCP_CALLS_MCPCALL_PROPOSAL_ID",
+        "author": "dirigible",
+        "comment": "The proposal a recorded call stored, confirmed, dismissed, refused or let expire (#9353).",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "columnExists": {
+                  "tableName": "DIRIGIBLE_MCP_CALLS",
+                  "columnName": "MCPCALL_PROPOSAL_ID"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "addColumn": {
+              "tableName": "DIRIGIBLE_MCP_CALLS",
+              "columns": [
+                {
+                  "column": {
+                    "name": "MCPCALL_PROPOSAL_ID",
+                    "type": "BIGINT"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "add-DIRIGIBLE_CSV_FILE_CSV_FILE_KEY_COLUMNS",
+        "author": "dirigible",
+        "comment": "The columns a CSV file's rows are matched by, in place of the primary key (#9595).",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "columnExists": {
+                  "tableName": "DIRIGIBLE_CSV_FILE",
+                  "columnName": "CSV_FILE_KEY_COLUMNS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "addColumn": {
+              "tableName": "DIRIGIBLE_CSV_FILE",
+              "columns": [
+                {
+                  "column": {
+                    "name": "CSV_FILE_KEY_COLUMNS",
+                    "type": "VARCHAR(2000)"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
     }
   ]
 }

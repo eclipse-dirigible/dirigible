@@ -12,9 +12,12 @@ package org.eclipse.dirigible.components.engine.cms.documents;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -159,9 +162,101 @@ class DocumentZipServiceTest {
         }
         byte[] truncated = Arrays.copyOf(out.toByteArray(), 60);
 
-        Refusal refusal = assertThrows(Refusal.class, () -> zipService.unpack("/", new ByteArrayInputStream(truncated), null));
+        Refusal refusal = assertThrows(Refusal.class, () -> zipService.unpack("/", new ByteArrayInputStream(truncated), false, null));
 
         assertEquals("application-core:refusals.cms.archiveInvalid", refusal.getMessageKey());
+    }
+
+    @Test
+    void anArchiveHoldingANameThatIsTakenIsRefusedBeforeAnythingIsWritten() throws IOException {
+        CmisFolder contracts = documentsService.folderOrRoot("/contracts");
+        when(cmsService.getChildDocumentByName(contracts, "acme.pdf")).thenReturn(mock(CmisDocument.class));
+        byte[] archive = archive("fresh.txt", "acme.pdf");
+
+        Refusal refusal =
+                assertThrows(Refusal.class, () -> zipService.unpack("/contracts", new ByteArrayInputStream(archive), false, null));
+
+        assertEquals("application-core:refusals.cms.documentExists", refusal.getMessageKey());
+        assertEquals("acme.pdf", refusal.getMessageParams()
+                                        .get("name"));
+        verify(documentsService, never()).upload(any(), any(), any(), anyInt(), any(), anyBoolean(), any());
+    }
+
+    @Test
+    void anArchiveReplacesTakenNamesWhenAskedTo() throws IOException {
+        CmisFolder contracts = documentsService.folderOrRoot("/contracts");
+        when(cmsService.getChildDocumentByName(contracts, "acme.pdf")).thenReturn(mock(CmisDocument.class));
+        when(contracts.getPath()).thenReturn("/contracts");
+        byte[] archive = archive("fresh.txt", "acme.pdf");
+
+        zipService.unpack("/contracts", new ByteArrayInputStream(archive), true, null);
+
+        verify(documentsService).upload(eq("/contracts"), eq("fresh.txt"), any(), anyInt(), any(), eq(true), any());
+        verify(documentsService).upload(eq("/contracts"), eq("acme.pdf"), any(), anyInt(), any(), eq(true), any());
+    }
+
+    private static byte[] archive(String... names) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(out)) {
+            for (String name : names) {
+                zip.putNextEntry(new ZipEntry(name));
+                zip.write(name.getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
+        }
+        return out.toByteArray();
+    }
+
+    /**
+     * The tenant import's write: what the tenant held is gone, the archive's documents are written as
+     * they are, and what is kept is neither deleted nor written into.
+     */
+    @Test
+    void aTreeIsReplacedByAnArchivesDocumentsExceptWhatIsKept() throws IOException {
+        CmisDocument logo = document("logo.png", "png");
+        CmisFolder contracts = folder("/contracts", "contracts", document("acme.pdf", "acme"));
+        CmisFolder internal = folder("/__internal", "__internal", document("state.json", "{}"));
+        CmisFolder imports = folder("/__IMPORTS", "__IMPORTS", document("archive.zip", "zip"));
+        CmisFolder exports = folder("/__EXPORTS", "__EXPORTS", document("dump.csv", "A,B"));
+        CmisFolder root = folder("/", "", contracts, logo, internal, imports, exports);
+        when(cmsService.getRootFolder()).thenReturn(root);
+        CmisFolder invoices = folder("/invoices", "invoices");
+        CmisFolder year = folder("/invoices/2026", "2026");
+        when(cmsService.createFolder(root, "invoices")).thenReturn(invoices);
+        when(cmsService.createFolder(invoices, "2026")).thenReturn(year);
+        ByteArrayOutputStream archive = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(archive)) {
+            entry(zip, "manifest.json", "{}");
+            entry(zip, "database/INVOICE.csv", "ID");
+            entry(zip, "files/readme.txt", "read me");
+            entry(zip, "files/invoices/2026/first.pdf", "first");
+            entry(zip, "files/__internal/roles-access.json", "never written by an archive");
+            entry(zip, "files/__IMPORTS/planted.zip", "never written by an archive");
+            entry(zip, "files/__EXPORTS/old-export.zip", "kept means kept whole");
+        }
+
+        DocumentZipService.Restored restored = zipService.replaceTree("files/",
+                path -> path.equals("/__EXPORTS") || path.startsWith("/__EXPORTS/"), new ByteArrayInputStream(archive.toByteArray()));
+
+        assertEquals(2, restored.documents());
+        assertEquals("read me".length() + "first".length(), restored.bytes());
+        verify(documentsService).deleteTree(contracts);
+        verify(logo).delete();
+        verify(documentsService, never()).deleteTree(internal);
+        verify(documentsService, never()).deleteTree(imports);
+        verify(documentsService, never()).deleteTree(exports);
+        verify(documentsService).restore(root, "readme.txt", "read me".getBytes(StandardCharsets.UTF_8));
+        verify(documentsService).restore(year, "first.pdf", "first".getBytes(StandardCharsets.UTF_8));
+        verify(documentsService, never()).restore(any(), eq("roles-access.json"), any());
+        verify(documentsService, never()).restore(any(), eq("planted.zip"), any());
+        verify(documentsService, never()).restore(any(), eq("old-export.zip"), any());
+        verify(documentsService, never()).restore(any(), eq("INVOICE.csv"), any());
+    }
+
+    private static void entry(ZipOutputStream zip, String name, String content) throws IOException {
+        zip.putNextEntry(new ZipEntry(name));
+        zip.write(content.getBytes(StandardCharsets.UTF_8));
+        zip.closeEntry();
     }
 
     private static Map<String, String> entries(ByteArrayOutputStream out) throws IOException {

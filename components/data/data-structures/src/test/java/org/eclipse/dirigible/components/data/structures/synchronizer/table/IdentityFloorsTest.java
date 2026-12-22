@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.data.structures.synchronizer.table;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -134,6 +135,25 @@ class IdentityFloorsTest {
             TableAlterProcessor.execute(connection, cities("BIGINT", FLOOR));
 
             assertEquals(FLOOR, insert(connection, "Varna"));
+        }
+    }
+
+    /**
+     * #9598: where the counter stands, read from the catalog - a deleted highest row does not move it.
+     */
+    @Test
+    void theNextValueIsWhereTheCounterStands() throws SQLException {
+        try (Connection connection = connect("counter_next")) {
+            TableCreateProcessor.execute(connection, cities(null));
+            assertEquals(1L, IdentityFloors.liveNext(connection, null, "T_CITY", "ID"));
+            insert(connection, "Sofia");
+            long plovdiv = insert(connection, "Plovdiv");
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("DELETE FROM \"T_CITY\" WHERE \"ID\" = " + plovdiv);
+            }
+
+            assertEquals(plovdiv + 1, IdentityFloors.liveNext(connection, null, "T_CITY", "ID"));
+            assertNull(IdentityFloors.liveNext(connection, null, "T_CITY", "NAME"), "a column that is no identity has no counter");
         }
     }
 

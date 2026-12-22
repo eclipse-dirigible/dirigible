@@ -45,6 +45,17 @@
             <groupId>org.eclipse.dirigible</groupId>
             <artifactId>dirigible-components-core-tenants</artifactId>
         </dependency>
+        <!-- The tenant export for the provisioning system: the API's roles, condition and error body -->
+        <dependency>
+            <groupId>org.eclipse.dirigible</groupId>
+            <artifactId>dirigible-components-core-tenants-provisioning</artifactId>
+        </dependency>
+        <!-- The tenant export's one-time link: the share links' tokens and rate limit -->
+        <dependency>
+            <groupId>org.eclipse.dirigible</groupId>
+            <artifactId>dirigible-components-engine-share</artifactId>
+            <version>${project.version}</version>
+        </dependency>
         <!-- The tenant export: which tables the applications declare -->
         <dependency>
             <groupId>org.eclipse.dirigible</groupId>

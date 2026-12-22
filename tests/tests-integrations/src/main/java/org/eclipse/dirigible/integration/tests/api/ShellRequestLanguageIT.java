@@ -82,6 +82,7 @@ class ShellRequestLanguageIT {
             Map.entry("application-core/shell/js/stores/tenantUsers.js",
                     new Allowed(2, "the section's markup and its context: flags, limits and role ids, labelled here")),
             Map.entry("application-core/shell/js/stores/seedPacks.js", new Allowed(1, "the section's markup")),
+            Map.entry("application-core/shell/js/stores/assistants.js", new Allowed(1, "the section's markup")),
             Map.entry("application-core/shell/js/stores/languageCoverage.js",
                     new Allowed(3, "the applications' config.js, counts of untranslated rows, and every language's catalogs at once")),
             Map.entry("application-core/shell/js/stores/tenant.js",

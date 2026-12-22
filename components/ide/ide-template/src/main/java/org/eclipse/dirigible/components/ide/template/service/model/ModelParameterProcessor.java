@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.eclipse.dirigible.components.ide.template.service.model.ModelValues.asMap;
 import static org.eclipse.dirigible.components.ide.template.service.model.ModelValues.asMaps;
@@ -107,11 +108,12 @@ final class ModelParameterProcessor {
             resolveRelatedRegisters(entities, parameters);
             resolveBanners(entities, parameters);
             resolveShare(entities, parameters);
+            resolveTools(entities, parameters);
             resolveCollectionColumns(entities, parameters);
             resolveRollupGuards(entities, parameters);
             resolveAgreeGuards(entities, parameters);
             resolveLeafOnlyTargets(entities, parameters);
-            resolveTargetAgreementRules(entities);
+            resolveTargetAgreementRules(entities, parameters);
         }
         markCollectionColumnRendering(entities);
         resolveDependentWidgets(entities);
@@ -130,14 +132,16 @@ final class ModelParameterProcessor {
     private static void processEntity(Map<String, Object> entity, List<Map<String, Object>> entities, Map<String, Object> parameters) {
         resolveDataSource(entity, parameters);
         entity.put("javaPerspectiveName", NamingHelper.sanitizeJavaIdentifier(str(entity, "perspectiveName")));
+        // A hand-authored model may leave the menu label out (an intent model always sets it): it is then
+        // the plural the catalog writes as the entity's `_plural`, so a page's English literal and its
+        // translation name the entity alike (#9494).
+        String menuLabel = ModelTranslations.entityPluralLabel(entity);
+        entity.put("menuLabel", menuLabel);
         // The perspective descriptors are JSON documents, so the label is written into a JSON string;
         // a page names the entity by it inside a single-quoted JavaScript string (a report's no-rows
         // sentence, dirigible #8784).
-        String menuLabel = str(entity, "menuLabel");
-        if (menuLabel != null) {
-            entity.put("menuLabelJson", JsonLiterals.escape(menuLabel));
-            entity.put("menuLabelJs", JsLiterals.escape(menuLabel));
-        }
+        entity.put("menuLabelJson", JsonLiterals.escape(menuLabel));
+        entity.put("menuLabelJs", JsLiterals.escape(menuLabel));
         String tablePrefix = resolveTablePrefix(parameters);
         if (entity.get("dataCount") != null) {
             entity.put("dataCount", str(entity, "dataCount").replace("${tablePrefix}", tablePrefix));
@@ -176,6 +180,7 @@ final class ModelParameterProcessor {
         resolveStatusLabel(entity);
         resolveDetailLayoutWithoutMaster(entity);
         resolveVisibleWhen(entity);
+        RequiredByChecks.resolve(entity);
         resolveListProperties(entity);
         resolveSubtitleProperties(entity);
     }
@@ -979,25 +984,25 @@ final class ModelParameterProcessor {
 
     /**
      * Hands a slots entity whose start is a timestamp what its repository's {@code requireBookableSlot}
-     * holds a user write to (#8097): {@code slotMessageArgs}, each rule's catalog key and
-     * default-language text by rule, and the window in minutes of the day - read as the picker reads
-     * it, so 09:00-18:00 by 30 means the same grid on both sides.
+     * holds a user write to (#8097): the {@code slotRules} flag, the resource the slots are booked per
+     * as a refusal names it ({@code slotResourceLabelJava}, its label and the label's catalog key,
+     * #9491), and the window in minutes of the day - read as the picker reads it, so 09:00-18:00 by 30
+     * means the same grid on both sides.
      *
      * @param entity the entity
      * @param parameters the generation parameters (project name and model file path)
      */
     private static void resolveSlotRules(Map<String, Object> entity, Map<String, Object> parameters) {
-        Map<String, Object> args = new LinkedHashMap<>();
-        for (Map.Entry<String, String> rule : ModelTranslations.slotMessages(entity)
-                                                               .entrySet()) {
-            String messageKey = ModelTranslations.slotMessageKey(entity, rule.getKey());
-            String catalogKey = ModelTranslations.catalogKey(parameters, ModelTranslations.CHECKS_CATALOG + "." + messageKey);
-            args.put(rule.getKey(), "\"" + JavaLiterals.escape(catalogKey) + "\", \"" + JavaLiterals.escape(rule.getValue()) + "\"");
-        }
-        if (args.isEmpty()) {
+        if (!ModelTranslations.hasSlotRules(entity)) {
             return;
         }
-        entity.put("slotMessageArgs", args);
+        entity.put("slotRules", Boolean.TRUE);
+        String resource = str(entity, "slotResourceProperty");
+        if (resource != null) {
+            String catalog = ModelTranslations.catalog(parameters);
+            propertyNamed(entity, resource).ifPresent(property -> entity.put("slotResourceLabelJava",
+                    "new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label(" + labelArgsJava(property, catalog) + ")"));
+        }
         entity.put("slotOpenMinute", minuteOfDay(strOr(entity, "slotOpen", "08:00")));
         entity.put("slotCloseMinute", minuteOfDay(strOr(entity, "slotClose", "18:00")));
         entity.put("slotStepMinutes", Integer.parseInt(strOr(entity, "slotStep", "30").trim()));
@@ -1011,24 +1016,30 @@ final class ModelParameterProcessor {
     }
 
     /**
-     * Hands every bounded derived column (#8096) the arguments of its refusal - the catalog key the
-     * en-US catalog writes it under and the default-language text - for the repository's
-     * {@code requireFits}. Run by {@code ModelGenerator} once it has marked the columns, which is after
-     * {@link #process}.
+     * Hands every bounded derived column (#8096) the largest value it stores, {@code overflowMax},
+     * which the repository's {@code requireFits} refuses a larger total with as a value of the shared
+     * {@code fieldOverflow} sentence (#9491), the field named by its label. Run by
+     * {@code ModelGenerator} once it has marked the columns, which is after {@link #process}.
      *
      * @param entity the entity
-     * @param parameters the generation parameters (project name and model file path)
      */
-    static void resolveOverflowChecks(Map<String, Object> entity, Map<String, Object> parameters) {
+    static void resolveOverflowChecks(Map<String, Object> entity) {
         for (Map<String, Object> property : asMaps(entity.get("properties"))) {
-            String messageKey = ModelTranslations.overflowMessageKey(entity, property);
-            if (messageKey != null) {
-                String catalogKey = ModelTranslations.catalogKey(parameters, ModelTranslations.CHECKS_CATALOG + "." + messageKey);
-                property.put("overflowMessageArgsJava", "\"" + JavaLiterals.escape(catalogKey) + "\", \""
-                        + JavaLiterals.escape(ModelTranslations.overflowMessage(entity, property)) + "\"");
+            if ("true".equals(property.get("overflowChecked"))) {
+                property.put("overflowMax", columnMaximum(property));
                 entity.put("hasOverflowChecks", Boolean.TRUE);
             }
         }
+    }
+
+    /**
+     * The largest value a {@code DECIMAL(p, s)} column stores, e.g. {@code 9999.99} for (6, 2). Only a
+     * column whose precision and scale are whole numbers is marked {@code overflowChecked}.
+     */
+    private static String columnMaximum(Map<String, Object> property) {
+        int precision = ModelValues.wholeNumber(property, "dataPrecision");
+        int scale = ModelValues.wholeNumber(property, "dataScale");
+        return (precision > scale ? "9".repeat(precision - scale) : "0") + (scale > 0 ? "." + "9".repeat(scale) : "");
     }
 
     /**
@@ -1211,7 +1222,10 @@ final class ModelParameterProcessor {
     /**
      * Resolves the records a following date reads its days from (intent {@code follows:}, issue #9210)
      * into what the repository renders: the hops to load, as generated classes (a cross-model one in
-     * its owner's generation folder). An entity without the key is left untouched.
+     * its owner's generation folder). A read-only following relation (#9475) gets what its refusal
+     * names when nothing matches: {@code followsSourceArgsJava}, the property it follows (name, label
+     * and the label's catalog key), and {@code followsLabelArgsJava}, its own label. An entity without
+     * the key is left untouched.
      *
      * @param entity the entity
      * @param parameters the generation parameters
@@ -1240,6 +1254,18 @@ final class ModelParameterProcessor {
         }
         entity.put("followsLoads", loads);
         entity.put("haveFollows", "true");
+        String catalog = ModelTranslations.catalog(parameters);
+        for (Map<String, Object> property : asMaps(entity.get("properties"))) {
+            if (!truthy(property, "followsDerived")) {
+                continue;
+            }
+            String followed = str(property, "followsInput") == null ? str(property, "followsPathRelation") : str(property, "followsInput");
+            Map<String, Object> source = followed == null ? null : findProperty(entity, followed);
+            if (source != null && str(source, "refusalFieldArgsJava") != null) {
+                property.put("followsSourceArgsJava", source.get("refusalFieldArgsJava"));
+                property.put("followsLabelArgsJava", labelArgsJava(property, catalog));
+            }
+        }
     }
 
     /**
@@ -1375,6 +1401,10 @@ final class ModelParameterProcessor {
         // class). Escaped once here, the same way widgetPatternJs is, so every template can write
         // '${property.widgetLabelJs}' instead of '${property.widgetLabel}' without re-deriving it.
         property.put("widgetLabelJs", JsLiterals.escape(str(property, "widgetLabel")));
+        // The label describes the property in the generated entity's @Documentation when the model
+        // gives it no description, and so in the schema of every operation that takes or answers it
+        // (#9349) - a Java string literal there, escaped for the same reason as the description below.
+        property.put("widgetLabelJavaLiteral", JavaLiterals.escape(str(property, "widgetLabel")));
         // The text an empty value reads as (#8605) prints inside single-quoted JS literals and T()
         // arguments, so it is escaped for the same reason as the label (an apostrophe in "Doesn't
         // expire" must not close the literal). Only when authored: a model without it is unchanged.
@@ -1395,11 +1425,15 @@ final class ModelParameterProcessor {
         }
         // The authored description is the property's @Documentation argument in the generated entity -
         // a Java string literal, so a quote in it ({@code Customer's "trade" name}) would end that
-        // literal and fail the compile of the whole generated module (#7295). The raw value stays for
-        // the form's own description paragraph, which is HTML text.
+        // literal and fail the compile of the whole generated module (#7295). The form's help line binds
+        // it through T() with its catalog entry `t.<COLUMN>_description` (#9495), so there the default
+        // text sits inside an attribute's JS string.
         String description = str(property, "description");
         if (description != null) {
             property.put("descriptionJavaLiteral", JavaLiterals.escape(description));
+            if (!description.isBlank()) {
+                property.put("descriptionJs", JsLiterals.attributeSafe(description));
+            }
         }
         // The series a document number is allocated from: authored free text ("Sales Invoice"), written
         // into the allocator call as a literal by both the repository and the numbering delegate.
@@ -2138,17 +2172,21 @@ final class ModelParameterProcessor {
      * the {@code targetAgreementRules} its generated repository contributes as a
      * {@code TargetAgreementRule}: keyed by the parent's generated entity class - what the parent's
      * repository names itself by when it asks - next to the junction's foreign key, the parent's
-     * relied-on property and the check's message as a Java literal. The entity class is the twin of the
+     * relied-on property and the check's refusal - its catalog key in this model and its message, the
+     * same entry the junction's own write is refused with (#9359). The entity class is the twin of the
      * repository the dropdown resolution already placed on the foreign key, so a parent owned by
      * another model resolves into that model's package. A foreign key that resolved no repository is
      * dropped rather than emitted as a broken reference.
      *
      * @param entities every entity in the model
+     * @param parameters the generation parameters
      */
-    private static void resolveTargetAgreementRules(List<Map<String, Object>> entities) {
+    private static void resolveTargetAgreementRules(List<Map<String, Object>> entities, Map<String, Object> parameters) {
         for (Map<String, Object> entity : entities) {
             List<Map<String, Object>> rules = new ArrayList<>();
+            int index = -1;
             for (Map<String, Object> check : asMaps(entity.get("checks"))) {
+                index++;
                 if (!"agree".equals(str(check, "kind")) || "warn".equals(str(check, "severity"))) {
                     continue;
                 }
@@ -2167,8 +2205,8 @@ final class ModelParameterProcessor {
                             repositoryClass.substring(0, repositoryClass.length() - "Repository".length()) + "Entity");
                     rule.put("fkProperty", str(parent, "fkProperty"));
                     rule.put("property", str(parent, "property"));
-                    rule.put("message", str(check, "message"));
-                    resolveMessageLiteral(rule);
+                    rule.put("messageArgsJava",
+                            messageArgsJava(parameters, ModelTranslations.checkMessageKey(entity, check, index), str(check, "message")));
                     rules.add(rule);
                 }
             }
@@ -2607,6 +2645,177 @@ final class ModelParameterProcessor {
         }
     }
 
+    /**
+     * Prepares the tools an entity offers to assistants (the intent's {@code tools:}, #9351) for the
+     * generated controller: each tool's Java names, its description as a string literal, the roles that
+     * may see it, and the properties it answers, is narrowed by and looks for text in - each with the
+     * Java type the entity declares for it. An aggregate (#9352) gets what {@link #resolveAggregate}
+     * adds instead, and the repositories it names its relation groups through are collected on the
+     * entity as {@code collectionRepositories}, which the controller injects.
+     *
+     * @param entities every entity in the model
+     */
+    private static void resolveTools(List<Map<String, Object>> entities, Map<String, Object> parameters) {
+        String catalog = ModelTranslations.catalog(parameters);
+        for (Map<String, Object> entity : entities) {
+            List<Map<String, Object>> tools = asMaps(entity.get("tools"));
+            if (tools.isEmpty()) {
+                continue;
+            }
+            String roles = ToolLiterals.roles(str(entity, "roleRead"), str(entity, "roleWrite"));
+            // A tool that proposes a write is shown to, and stored for, a caller who may make that write.
+            String writeRoles = str(entity, "roleRead") == null || str(entity, "roleRead").isBlank() ? null
+                    : ToolLiterals.roles(strOr(entity, "roleWrite", ""), null);
+            Map<String, Map<String, Object>> repositories = new LinkedHashMap<>();
+            for (Map<String, Object> tool : tools) {
+                ToolLiterals.name(tool);
+                boolean proposes = "create".equals(str(tool, "kind")) || "update".equals(str(tool, "kind"));
+                String gate = proposes ? writeRoles : roles;
+                if (gate != null) {
+                    tool.put("rolesJava", gate);
+                }
+                if ("aggregate".equals(str(tool, "kind"))) {
+                    resolveAggregate(entity, tool, entities, repositories);
+                    continue;
+                }
+                tool.put("fieldProperties", toolProperties(entity, tool.get("fields"), catalog));
+                tool.put("byProperties", toolProperties(entity, tool.get("by"), catalog));
+                tool.put("textProperties", toolProperties(entity, tool.get("text"), catalog));
+            }
+            if (!repositories.isEmpty()) {
+                entity.put("collectionRepositories", new ArrayList<>(repositories.values()));
+            }
+        }
+    }
+
+    /**
+     * Prepares an aggregate an entity offers to assistants (the intent's {@code aggregate:}, #9352) for
+     * the generated controller. Each dimension gets its description and, grouped by a to-one relation,
+     * the target's entity, repository, key and display property - the ones that relation's dropdown
+     * reads - and whether the display property is withheld from some callers; each measure a name of
+     * its own among the result's properties; the window whether its date carries a time of day; the
+     * lifecycle scope its status ids as literals of the status property's type.
+     *
+     * @param entity the entity the aggregate is over
+     * @param tool the tool entry
+     * @param entities every entity in the model
+     * @param repositories the repositories the entity's controller injects so far, by class
+     */
+    private static void resolveAggregate(Map<String, Object> entity, Map<String, Object> tool, List<Map<String, Object>> entities,
+            Map<String, Map<String, Object>> repositories) {
+        String owner = "The aggregate [" + str(tool, "name") + "] of entity [" + str(entity, "name") + "]";
+        Set<String> taken = new HashSet<>();
+        boolean periods = false;
+        boolean relations = false;
+        for (Map<String, Object> dimension : asMaps(tool.get("dimensions"))) {
+            Map<String, Object> property = aggregateProperty(entity, str(dimension, "name"), owner);
+            taken.add(str(dimension, "name"));
+            dimension.put("documentationJava", toolDocumentation(property));
+            String grouping = str(dimension, "grouping");
+            if ("period".equals(grouping)) {
+                periods = true;
+                ToolLiterals.isTimestamp(str(property, "dataTypeJavaClass"), owner + " groups by [" + dimension.get("name") + "]");
+            } else if ("relation".equals(grouping)) {
+                relations = true;
+                String targetRepositoryClass = str(property, "targetRepositoryClass");
+                if (targetRepositoryClass == null || !targetRepositoryClass.endsWith("Repository")) {
+                    throw new IllegalStateException(owner + " groups by the to-one [" + dimension.get("name")
+                            + "], whose target repository this model cannot resolve - regenerate the model");
+                }
+                String name = str(dimension, "name");
+                String targetText = strOr(property, "widgetDropDownValue", "Name");
+                Map<String, Object> target = findEntity(entities, str(property, "relationshipEntityName"));
+                Map<String, Object> shown = target == null ? null : findProperty(target, targetText);
+                dimension.put("variable", Character.toLowerCase(name.charAt(0)) + name.substring(1));
+                dimension.put("targetEntityClass",
+                        targetRepositoryClass.substring(0, targetRepositoryClass.length() - "Repository".length()) + "Entity");
+                dimension.put("targetRepository", repositoryField(repositories, targetRepositoryClass));
+                dimension.put("targetKey", strOr(property, "widgetDropDownKey", "Id"));
+                dimension.put("targetText", targetText);
+                dimension.put("targetTextWithheld", shown != null && str(shown, "roleRead") != null);
+            }
+        }
+        tool.put("hasPeriods", periods);
+        tool.put("hasRelations", relations);
+        tool.put("countName", ToolLiterals.property("Count", taken));
+        for (Map<String, Object> measure : asMaps(tool.get("measures"))) {
+            Map<String, Object> property = aggregateProperty(entity, str(measure, "property"), owner);
+            if (!ToolLiterals.isSummed(str(property, "dataTypeJavaClass"))) {
+                throw new IllegalStateException(
+                        owner + " computes over [" + measure.get("property") + "], which is not a number - regenerate the model");
+            }
+            measure.put("name", ToolLiterals.property(str(measure, "name"), taken));
+            measure.put("average", "avg".equals(str(measure, "function")));
+            measure.put("documentationJava", toolDocumentation(property));
+        }
+        String date = str(tool, "date");
+        if (date != null) {
+            Map<String, Object> property = aggregateProperty(entity, date, owner);
+            String javaClass = str(property, "dataTypeJavaClass");
+            tool.put("dateDocumentationJava", toolDocumentation(property));
+            tool.put("dateTimestamp", ToolLiterals.isTimestamp(javaClass, owner + " has its window over [" + date + "]"));
+        }
+        tool.put("minGroupJava", tool.get("minGroup") instanceof Number size ? "Integer.valueOf(" + size.intValue() + ")" : "null");
+        String scopeProperty = str(tool, "scopeProperty");
+        if (scopeProperty != null && tool.get("scopeValues") instanceof List<?> values && !values.isEmpty()) {
+            Map<String, Object> property = aggregateProperty(entity, scopeProperty, owner);
+            String suffix = "Long".equals(str(property, "dataTypeJavaClass")) ? "L" : "";
+            tool.put("scopeValuesJava", values.stream()
+                                              .map(value -> ((Number) value).longValue() + suffix)
+                                              .collect(Collectors.joining(", ")));
+            tool.put("scopeIsDimension", taken.contains(scopeProperty));
+        } else {
+            tool.remove("scopeProperty");
+        }
+    }
+
+    /** The property an aggregate names, or the failure that tells the model is not this pipeline's. */
+    private static Map<String, Object> aggregateProperty(Map<String, Object> entity, String name, String owner) {
+        Map<String, Object> property = findProperty(entity, name);
+        if (property == null) {
+            throw new IllegalStateException(
+                    owner + " names the property [" + name + "], which the entity does not have - regenerate the model");
+        }
+        return property;
+    }
+
+    /** What a tool tells an assistant a property is: its description, else its label, else its name. */
+    private static String toolDocumentation(Map<String, Object> property) {
+        return strOr(property, "descriptionJavaLiteral",
+                strOr(property, "widgetLabelJavaLiteral", JavaLiterals.escape(String.valueOf(property.get("name")))));
+    }
+
+    /** The named properties of an entity as a tool reads them, in the order named. */
+    private static List<Object> toolProperties(Map<String, Object> entity, Object names, String catalog) {
+        List<Object> properties = new ArrayList<>();
+        if (!(names instanceof List<?> list)) {
+            return properties;
+        }
+        for (Object name : list) {
+            Map<String, Object> property = findProperty(entity, String.valueOf(name));
+            if (property == null) {
+                throw new IllegalStateException("A tool of entity [" + str(entity, "name") + "] names the property [" + name
+                        + "], which the entity does not have - regenerate the model");
+            }
+            Map<String, Object> entry = new LinkedHashMap<>();
+            String javaClass = str(property, "dataTypeJavaClass");
+            entry.put("name", property.get("name"));
+            entry.put("javaClass", javaClass);
+            entry.put("argumentJavaClass", ToolLiterals.argumentClass(javaClass));
+            entry.put("documentationJava", toolDocumentation(property));
+            // The label a person reads the property by, and its catalog key: what a proposal's review names it
+            // by.
+            Object label = ModelTranslations.propertyLabel(property);
+            String dataName = str(property, "dataName");
+            entry.put("labelJava",
+                    "\"" + JavaLiterals.escape(label == null ? String.valueOf(property.get("name")) : label.toString()) + "\"");
+            entry.put("labelKeyJava",
+                    catalog == null || dataName == null ? "null" : "\"" + JavaLiterals.escape(catalog + ".t." + dataName) + "\"");
+            properties.add(entry);
+        }
+        return properties;
+    }
+
     /** A condition's term list, or the empty list - which every row and record satisfies. */
     private static String termsOrEmpty(String condition) {
         String terms = VisibleWhenLiterals.termsLiteral(condition);
@@ -2668,6 +2877,10 @@ final class ModelParameterProcessor {
                 continue;
             }
             Map<String, Map<String, Object>> repositories = new LinkedHashMap<>();
+            // the ones an aggregate of the entity already reads its relation groups through (#9352)
+            for (Map<String, Object> injected : asMaps(entity.get("collectionRepositories"))) {
+                repositories.put(str(injected, "className"), injected);
+            }
             for (Map<String, Object> column : columns) {
                 String owner = str(entity, "name") + "." + str(column, "name");
                 Map<String, Object> child = findEntity(entities, str(column, "collectionEntity"));
@@ -3142,7 +3355,7 @@ final class ModelParameterProcessor {
         if (hasStrip) {
             property.put("normalizeStripJava", JavaLiterals.escape(strip));
             js.append(".split('').filter((c) => !'")
-              .append(attributeSafeJs(strip))
+              .append(JsLiterals.attributeSafe(strip))
               .append("'.includes(c)).join('')");
         }
         if (hasCase) {
@@ -3151,24 +3364,6 @@ final class ModelParameterProcessor {
         js.append(" : v)");
         property.put("normalizeJs", js.toString());
         return true;
-    }
-
-    /**
-     * The body of a single-quoted JavaScript string that is also safe inside a double-quoted HTML
-     * attribute: letters, digits and a few punctuation marks verbatim, everything else as
-     * {@code \\uXXXX}.
-     */
-    private static String attributeSafeJs(String raw) {
-        StringBuilder out = new StringBuilder(raw.length() * 2);
-        for (int i = 0; i < raw.length(); i++) {
-            char c = raw.charAt(i);
-            if (Character.isLetterOrDigit(c) && c < 128 || " -_.,:;()+/*=!?@%".indexOf(c) >= 0) {
-                out.append(c);
-            } else {
-                out.append(String.format("\\u%04x", (int) c));
-            }
-        }
-        return out.toString();
     }
 
     /**

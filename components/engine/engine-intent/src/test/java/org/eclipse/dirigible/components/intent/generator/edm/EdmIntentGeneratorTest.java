@@ -286,6 +286,49 @@ class EdmIntentGeneratorTest {
     }
 
     /**
+     * A call action's dialog texts (#9495) reach the catalog's {@code actionTexts} beside a
+     * create-from's: its sentences, and per prompt input its caption, help and options.
+     */
+    @SuppressWarnings("unchecked")
+    @Test
+    void aCallActionsDialogTextsReachTheModelForTheCatalog() {
+        String yaml =
+                """
+                        name: helpdesk
+                        entities:
+                          - name: Ticket
+                            fields:
+                              - { name: id, type: integer, primaryKey: true, generated: true }
+                              - { name: subject, type: string }
+                        actions:
+                          - name: ReopenTicket
+                            forEntity: Ticket
+                            confirm: "Reopen {subject}?"
+                            call: { method: PUT, path: "/services/java/helpdesk/custom/api/TicketApi/tickets/{id}/reopen" }
+                          - name: EscalateTicket
+                            forEntity: Ticket
+                            description: Sends the ticket to the second line.
+                            submit: Escalate
+                            success: Escalation requested
+                            prompt:
+                              - { name: level, type: select, label: Level, help: How urgent it is., options: [ { value: high, label: High, help: Within the hour. }, { value: low } ] }
+                            call: { method: POST, path: "/services/java/helpdesk/custom/api/TicketApi/tickets/{id}/escalations" }
+                          - name: OpenNotes
+                            forEntity: Ticket
+                            page: /services/web/helpdesk/notes.html
+                        """;
+        Map<String, Object> body = (Map<String, Object>) EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml), "proj")
+                                                                           .get("model");
+        Map<String, Object> texts = (Map<String, Object>) body.get("customActionTexts");
+        assertEquals(Map.of("confirm", "Reopen {subject}?"), texts.get("ReopenTicket"));
+        assertEquals(Map.of("description", "Sends the ticket to the second line.", "submit", "Escalate", "success", "Escalation requested",
+                "label", Map.of("level", "Level"), "help", Map.of("level", "How urgent it is."), "options",
+                Map.of("level", Map.of("high", "High", "low", "low")), "optionHelp", Map.of("level", Map.of("high", "Within the hour."))),
+                texts.get("EscalateTicket"));
+        assertFalse(texts.containsKey("OpenNotes"), "a page action has no dialog");
+    }
+
+    /**
      * Every notify block's texts reach the catalog's mail section (#8787), nested by call site, with
      * the authored placeholders kept as the parameters a translation may move.
      */
@@ -2421,7 +2464,7 @@ class EdmIntentGeneratorTest {
 
         Map<String, Object> duplicate = ((List<Map<String, Object>>) entityByName(entities(model), "Customer").get("checks")).get(0);
         assertEquals("warn", duplicate.get("severity"));
-        assertEquals("Customer.duplicate.0", duplicate.get("code"));
+        assertEquals("Customer_duplicate_name", duplicate.get("code"));
         assertEquals(List.of("Name"), duplicate.get("fields"));
         // #7524: a text member is compared normalised, and `{match}` names the record by its label.
         assertEquals(List.of("Name"), duplicate.get("normalizedFields"));
@@ -2443,7 +2486,7 @@ class EdmIntentGeneratorTest {
                                  .containsKey("code"));
         Map<String, Object> items = invoiceChecks.get(1);
         assertEquals("warn", items.get("severity"));
-        assertEquals("SalesInvoice.itemsCompare.1", items.get("code"));
+        assertEquals("SalesInvoice_itemsCompare_price_gt", items.get("code"));
         assertEquals("SalesInvoiceItem", items.get("itemsEntity"));
         assertEquals("SalesInvoice", items.get("itemsFk"));
         assertEquals("Price", items.get("field"));
@@ -2460,8 +2503,8 @@ class EdmIntentGeneratorTest {
     /**
      * #9126: a warning is confirmed by the check's authored {@code id} - {@code <Entity>_<id>}, the
      * last segment of its catalog key - so adding, removing or reordering the entity's checks leaves
-     * the code a client confirms with untouched. A check without an id keeps its positional code, and
-     * so does one whose id an optional-uses strip pinned to its position.
+     * the code a client confirms with untouched. #9492: so does a check without an id, by what it is
+     * about; one whose id an optional-uses strip pinned to its position keeps the positional code.
      */
     @Test
     @SuppressWarnings("unchecked")
@@ -2484,7 +2527,7 @@ class EdmIntentGeneratorTest {
         assertEquals("Month_oddName", codes.get("Odd"));
         assertEquals("Month_runningMonth", codes.get("Not ended"));
         assertEquals("Month_zeroLines", codes.get("{count} zero"));
-        assertEquals("Month.compare.6", codes.get("Negative"), "a check without an id keeps its positional code");
+        assertEquals("Month_compare_discount_ge", codes.get("Negative"), "a check without an id is confirmed by what it is about");
         assertEquals("Month.compare.7", codes.get("Unlucky"), "an id spelling the positional key keeps the positional code");
 
         List<String> lines = new java.util.ArrayList<>(checks.lines()
@@ -2495,10 +2538,9 @@ class EdmIntentGeneratorTest {
         java.util.Collections.reverse(reordered);
         reordered.add(reordered.indexOf(lines.get(4)) + 1, gatedTail);
         Map<String, String> moved = warningCodes(String.join("\n", reordered) + "\n");
-        for (String id : List.of("Same name: {match}", "High", "None", "Odd", "Not ended", "{count} zero", "Unlucky")) {
+        for (String id : List.of("Same name: {match}", "High", "None", "Odd", "Not ended", "{count} zero", "Unlucky", "Negative")) {
             assertEquals(codes.get(id), moved.get(id), "reordering the checks must not change the code of [" + id + "]");
         }
-        assertEquals("Month.compare.1", moved.get("Negative"), "only the check without an id answers its new position");
     }
 
     @SuppressWarnings("unchecked")
@@ -2592,8 +2634,8 @@ class EdmIntentGeneratorTest {
                 """;
         Map<String, Object> model = EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml), "billing");
         List<Map<String, Object>> checks = (List<Map<String, Object>>) entityByName(entities(model), "Customer").get("checks");
-        assertEquals("Customer_compare_0", checks.get(0)
-                                                 .get("messageKey"));
+        assertEquals("Customer_compare_credit_ge", checks.get(0)
+                                                         .get("messageKey"));
         assertFalse(checks.get(0)
                           .containsKey("messageTranslations"));
         assertEquals("Customer_discountCap", checks.get(1)

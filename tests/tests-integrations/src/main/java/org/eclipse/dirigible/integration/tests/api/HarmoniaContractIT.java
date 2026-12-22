@@ -21,6 +21,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.jar.JarEntry;
@@ -59,6 +60,13 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
  * the token, instead of quietly degrading a page somewhere in the fleet.
  *
  * <p>
+ * Four shapes are refused besides: a directive that replaces the content of a part Harmonia builds
+ * itself ({@code x-text} on an {@code x-h-select-option}, an {@code x-h-tooltip}, ...), which
+ * throws since 3.9 and leaves the page unbound, a dialog that offers two ways to dismiss it, and a
+ * calendar or slot picker without a frame inside a padded element, both against the skill's rules,
+ * and a first column pinned at every width, which covers the table on a phone.
+ *
+ * <p>
  * Two kinds of input: every Harmonia page on the classpath (the platform shells, the shared shell
  * views, the tenant picker) and the RENDERED output of the generated-application templates over the
  * {@code ModelGenerationIT} fixtures - rendered, so Velocity noise never reaches the scan and what
@@ -67,14 +75,14 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 class HarmoniaContractIT extends IntegrationTest {
 
     /** Classpath patterns of the Harmonia pages; a page is one that carries at least one directive. */
-    private static final List<String> PAGE_PATTERNS =
-            List.of("classpath*:META-INF/dirigible/application/**/*.html", "classpath*:META-INF/dirigible/admin/**/*.html",
-                    "classpath*:META-INF/dirigible/personal/**/*.html", "classpath*:META-INF/dirigible/partner/**/*.html",
-                    "classpath*:META-INF/dirigible/monitoring/**/*.html", "classpath*:META-INF/dirigible/database/**/*.html",
-                    "classpath*:META-INF/dirigible/builder/**/*.html", "classpath*:META-INF/dirigible/home/**/*.html",
-                    "classpath*:META-INF/dirigible/application-core/shell/views/*.html", "classpath*:static/tenant-selection.html",
-                    // the server-rendered pages of the pages engine's fixture: Harmonia markup the server fills in
-                    "classpath*:PagesEngineIT/**/*.html");
+    private static final List<String> PAGE_PATTERNS = List.of("classpath*:META-INF/dirigible/application/**/*.html",
+            "classpath*:META-INF/dirigible/admin/**/*.html", "classpath*:META-INF/dirigible/personal/**/*.html",
+            "classpath*:META-INF/dirigible/partner/**/*.html", "classpath*:META-INF/dirigible/monitoring/**/*.html",
+            "classpath*:META-INF/dirigible/database/**/*.html", "classpath*:META-INF/dirigible/builder/**/*.html",
+            "classpath*:META-INF/dirigible/home/**/*.html", "classpath*:META-INF/dirigible/application-core/shell/views/*.html",
+            "classpath*:static/tenant-selection.html", "classpath*:static/mcp-consent.html",
+            // the server-rendered pages of the pages engine's fixture: Harmonia markup the server fills in
+            "classpath*:PagesEngineIT/**/*.html");
 
     /** The shared shell runtime's stylesheet, loaded by every shell and every generated application. */
     private static final String CORE_CSS = "META-INF/dirigible/application-core/shell/css/app.css";
@@ -154,6 +162,50 @@ class HarmoniaContractIT extends IntegrationTest {
 
     private static final Pattern TAG = Pattern.compile("<(\\w+)\\b([^>]*)>");
 
+    /**
+     * A part whose own content Harmonia builds (its button, chevron, arrow or label): since 3.9 it
+     * throws when a directive replaces that content, which aborts Alpine's walk of the page. The
+     * sidebar's group label and menu button throw only in a collapsible group, so they are not listed.
+     */
+    private static final Pattern CONTENT_OWNING_PART = Pattern.compile("\\bx-h-(accordion-trigger|activity-trigger|breadcrumb-item"
+            + "|exp-panel-trigger|menu-checkbox-item|menu-sub|nav-trigger|select-option|table-group-button|tooltip|tree-row)(?![\\w-])");
+
+    /** A directive that replaces its element's content. */
+    private static final Pattern CONTENT_WRITER =
+            Pattern.compile("(?<![\\w:.-])x-(text|html|h-translate|h-date-format|h-include)(?![\\w-])");
+
+    /** Where a dialog starts. */
+    private static final Pattern DIALOG = Pattern.compile("<\\w+\\b[^>]*\\bx-h-dialog(?![\\w-])[^>]*>");
+
+    /** A button with its content. */
+    private static final Pattern BUTTON = Pattern.compile("<button\\b(.*?)</button>", Pattern.DOTALL);
+
+    /** A button that dismisses its dialog, by the key or the text of its label. */
+    private static final Pattern DISMISSING_LABEL = Pattern.compile("(?i)['.](cancel|close|keepEditing)'|'(cancel|close|keep editing)'");
+
+    /** A calendar or a slot picker itself, not one of its controls ({@code x-h-slot-picker-today}). */
+    private static final Pattern FLUSH_COMPONENT = Pattern.compile("(?<![\\w:.-])x-h-(calendar|slot-picker)(?![\\w-])");
+
+    /** A padding class with a value other than zero, at any breakpoint. */
+    private static final Pattern PADDING_CLASS = Pattern.compile("(?<![\\w-])p[xytblrse]?-(?:[1-9]|0\\.)[\\w.]*");
+
+    /** The class that frames its element. */
+    private static final Pattern BORDER_CLASS = Pattern.compile("(?<![\\w:-])border(?![\\w-])");
+
+    /** A pin to the start edge: a static one, or a bound one that can answer {@code 'start'}. */
+    private static final Pattern START_PIN =
+            Pattern.compile("(?<![:\\w-])data-sticky=\"start\"|(?::|x-bind:)data-sticky=\"[^\"]*'start'[^\"]*\"");
+
+    /** An opening or a closing tag, with its attributes read past a {@code >} inside quotes. */
+    private static final Pattern OPENING_OR_CLOSING_TAG = Pattern.compile("<(/?)(\\w+)((?:[^>\"']|\"[^\"]*\"|'[^']*')*)>");
+
+    /** A script or a style block, whose content is not markup. */
+    private static final Pattern SCRIPT_OR_STYLE_BLOCK = Pattern.compile("<(script|style)\\b[^>]*>.*?</\\1>", Pattern.DOTALL);
+
+    /** The elements that never take a closing tag. */
+    private static final Set<String> VOID_ELEMENTS =
+            Set.of("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr");
+
     /** A static variant attribute inside a tag's attribute list. */
     private static final Pattern STATIC_VARIANT = Pattern.compile("(?<![:\\w-])data-variant=\"([^\"]*)\"");
 
@@ -172,6 +224,10 @@ class HarmoniaContractIT extends IntegrationTest {
     private ModelGenerationService modelGenerationService;
 
     /** What the pinned release ships: the directive names and the utility classes. */
+    /** An element whose closing tag has not been read yet, with its static classes. */
+    private record OpenElement(String name, String classes) {
+    }
+
     private record Contract(Set<String> directives, Set<String> classes) {
     }
 
@@ -317,6 +373,132 @@ class HarmoniaContractIT extends IntegrationTest {
             }
             if (attributes.matches("(?s).*\\bx-h-badge\\b.*") && !BADGE_VARIANTS.contains(variant.group(1))) {
                 problems.add(page + ": x-h-badge data-variant=\"" + variant.group(1) + "\" is not a Harmonia badge variant");
+            }
+        }
+
+        Matcher element = TAG.matcher(content);
+        while (element.find()) {
+            Matcher part = CONTENT_OWNING_PART.matcher(element.group(2));
+            Matcher writer = CONTENT_WRITER.matcher(element.group(2));
+            if (part.find() && writer.find()) {
+                problems.add(page + ": x-h-" + part.group(1) + " with x-" + writer.group(1) + " - the directive replaces the content"
+                        + " Harmonia builds there, so it throws and aborts the walk; bind the text on an element inside");
+            }
+        }
+
+        problems.addAll(dialogsDismissedTwice(page, content));
+        problems.addAll(flushComponentsInPaddedBoxes(page, content));
+        problems.addAll(startPinsAtEveryWidth(page, content));
+        return problems;
+    }
+
+    /**
+     * A cell pinned to the start edge says from which width of its table it is pinned
+     * ({@code data-sticky-from}, Harmonia 3.10). Pinned at every width it keeps its own width, and on a
+     * phone that is most of the table, with nothing left to scroll the other columns into (#8676).
+     */
+    private static List<String> startPinsAtEveryWidth(String page, String content) {
+        List<String> problems = new ArrayList<>();
+        Matcher tag = OPENING_OR_CLOSING_TAG.matcher(SCRIPT_OR_STYLE_BLOCK.matcher(content)
+                                                                          .replaceAll(""));
+        while (tag.find()) {
+            String attributes = tag.group(3);
+            if (START_PIN.matcher(attributes)
+                         .find()
+                    && !attributes.contains("data-sticky-from=")) {
+                problems.add(page + ": a <" + tag.group(2) + "> pinned with data-sticky=\"start\" has no data-sticky-from - give the"
+                        + " header cell and every cell of the column the same size, so the column scrolls with the others while"
+                        + " the table is narrower than that");
+            }
+        }
+        return problems;
+    }
+
+    /**
+     * A calendar or a slot picker reaches the edges of its box, the skill's rule for both: neither has
+     * a border of its own, so inside a padded element it looks detached and its lines stop short of the
+     * box. One embedded in a padded form column is framed with {@code border} instead.
+     */
+    private static List<String> flushComponentsInPaddedBoxes(String page, String content) {
+        List<String> problems = new ArrayList<>();
+        List<OpenElement> open = new ArrayList<>();
+        Matcher tag = OPENING_OR_CLOSING_TAG.matcher(SCRIPT_OR_STYLE_BLOCK.matcher(content)
+                                                                          .replaceAll(""));
+        while (tag.find()) {
+            String name = tag.group(2)
+                             .toLowerCase(Locale.ROOT);
+            String attributes = tag.group(3);
+            if (!tag.group(1)
+                    .isEmpty()) {
+                closeElement(open, name);
+                continue;
+            }
+            Matcher staticClass = STATIC_CLASS.matcher(attributes);
+            String classes = staticClass.find() ? staticClass.group(1) : "";
+            Matcher component = FLUSH_COMPONENT.matcher(attributes);
+            if (component.find() && !BORDER_CLASS.matcher(classes)
+                                                 .find()) {
+                for (OpenElement ancestor : open) {
+                    Matcher padding = PADDING_CLASS.matcher(ancestor.classes());
+                    if (padding.find()) {
+                        problems.add(page + ": an x-h-" + component.group(1) + " without a frame inside a <" + ancestor.name()
+                                + "> padded by " + padding.group() + " - it has no border of its own, so give the padding to the"
+                                + " elements beside it and let it reach the edges of its box (the skill's \"Place the calendar and"
+                                + " the slot picker flush with their box\"), or frame it with class=\"border rounded-md\" in a padded form column");
+                        break;
+                    }
+                }
+            }
+            if (!attributes.strip()
+                           .endsWith("/")
+                    && !VOID_ELEMENTS.contains(name)) {
+                open.add(new OpenElement(name, classes));
+            }
+        }
+        return problems;
+    }
+
+    /** Closes the innermost open element of that name, and every element left open inside it. */
+    private static void closeElement(List<OpenElement> open, String name) {
+        for (int i = open.size() - 1; i >= 0; i--) {
+            if (open.get(i)
+                    .name()
+                    .equals(name)) {
+                open.subList(i, open.size())
+                    .clear();
+                return;
+            }
+        }
+    }
+
+    /**
+     * A dialog gives one way to dismiss it (the skill's rule): a header {@code x-h-dialog-close} beside
+     * a footer Cancel, Close or Keep editing does the same thing twice.
+     */
+    private static List<String> dialogsDismissedTwice(String page, String content) {
+        List<String> problems = new ArrayList<>();
+        Matcher dialog = DIALOG.matcher(content);
+        List<Integer> starts = new ArrayList<>();
+        while (dialog.find()) {
+            starts.add(dialog.start());
+        }
+        for (int i = 0; i < starts.size(); i++) {
+            String body = content.substring(starts.get(i), i + 1 < starts.size() ? starts.get(i + 1) : content.length());
+            int footer = body.indexOf("x-h-dialog-footer");
+            if (footer < 0 || !body.substring(0, footer)
+                                   .contains("x-h-dialog-close")) {
+                continue;
+            }
+            Matcher button = BUTTON.matcher(body.substring(footer));
+            while (button.find()) {
+                if (DISMISSING_LABEL.matcher(button.group(1))
+                                    .find()) {
+                    String snippet = button.group()
+                                           .replaceAll("\\s+", " ");
+                    problems.add(page + ": a dialog with a header x-h-dialog-close and a footer button that dismisses it too -"
+                            + " give a dialog one way to dismiss it: " + snippet.substring(0, Math.min(120, snippet.length())));
+                    break;
+                }
             }
         }
         return problems;

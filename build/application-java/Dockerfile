@@ -32,7 +32,12 @@ RUN mkdir -p /modules /root/.dirigible/resolved-modules
 # PropertiesLauncher honors -Dloader.path. The memory the platform's heap leaves is where the Java
 # editor's language servers (one JVM per open workspace) run: each is sized from it and refused, not
 # started, when it does not fit - raise the container's memory, not MaxRAMPercentage, for the editor.
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50.0", "-XX:+ExitOnOutOfMemoryError", "-XX:+UseCompactObjectHeaders", "--add-opens", "java.base/java.lang=ALL-UNNAMED", "--add-opens", "java.base/java.lang.reflect=ALL-UNNAMED", "--add-opens", "java.base/java.nio=ALL-UNNAMED", "-Dloader.path=/modules", "-jar", "/dirigible.jar"]
+# The JVM options are in docker-entrypoint.sh, which adds a JDWP agent for the IDE's Java debugger when
+# DIRIGIBLE_JAVA_DEBUG_JDWP_PORT is set (loopback only, off by default; development instances only, never a
+# shared multi-tenant one: every process in the container, and a debugger, reaches every tenant's data).
+COPY docker-entrypoint.sh /docker-entrypoint.sh
+RUN chmod +x /docker-entrypoint.sh
+ENTRYPOINT ["/docker-entrypoint.sh"]
 
 # 8080 for the spring boot application
 EXPOSE 8080

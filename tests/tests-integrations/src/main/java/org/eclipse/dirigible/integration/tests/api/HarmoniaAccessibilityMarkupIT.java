@@ -27,12 +27,17 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
  * Accessibility rules of the Harmonia templates that the axe-core scan of a generated application
  * ({@code AccessibilityHarmoniaIT}) cannot reach, because no intent application renders the markup
  * - the perspective list view exists only for hand-authored models (#7645).
+ *
+ * <p>
+ * One layout rule of the table markup besides: a table body ends with a row that is in the page, so
+ * Harmonia can drop the last row's line under the table's frame.
  */
 class HarmoniaAccessibilityMarkupIT {
 
     private static final List<String> TEMPLATE_PATTERNS =
             List.of("classpath*:META-INF/dirigible/template-application-ui-harmonia-java/**/*.template",
-                    "classpath*:META-INF/dirigible/template-form-builder-harmonia/**/*.template");
+                    "classpath*:META-INF/dirigible/template-form-builder-harmonia/**/*.template",
+                    "classpath*:META-INF/dirigible/template-html/**/*.template");
 
     /** The opening tag of a table header cell. */
     private static final Pattern TABLE_HEAD = Pattern.compile("<th\\b[^>]*>");
@@ -54,6 +59,15 @@ class HarmoniaAccessibilityMarkupIT {
 
     /** A line that holds only a Velocity comment or directive, which renders no markup of its own. */
     private static final Pattern VELOCITY_LINE = Pattern.compile("(?m)^[ \\t]*#.*$");
+
+    /** A Harmonia table body with its content. */
+    private static final Pattern TABLE_BODY = Pattern.compile("<tbody\\b[^>]*\\bx-h-table-body\\b[^>]*>(.*?)</tbody>", Pattern.DOTALL);
+
+    /** The opening tag of a table row. */
+    private static final Pattern TABLE_ROW = Pattern.compile("<tr\\b[^>]*>");
+
+    /** An {@code x-show} attribute. */
+    private static final Pattern X_SHOW = Pattern.compile("(?<![\\w:.-])x-show=");
 
     @Test
     void aSortableHeaderSortsThroughAButton() throws IOException {
@@ -102,6 +116,40 @@ class HarmoniaAccessibilityMarkupIT {
         assertTrue(buttons > 0, "no template carries an x-h-table-head-button - has the sort header moved?");
         assertTrue(problems.isEmpty(),
                 "an x-h-table-head-button must be the direct child of its x-h-table-head:\n" + String.join("\n", problems));
+    }
+
+    /**
+     * Harmonia drops the last row's line through {@code tr:last-of-type}, which a row hidden with
+     * {@code x-show} still matches: the last visible row then keeps its line, and under a framed table
+     * ({@code data-border="true"}) that line doubles the frame. An empty-state row is rendered with
+     * {@code x-if}, so it is in the page only while it is shown.
+     */
+    @Test
+    void aTableBodyEndsWithARowThatIsThere() throws IOException {
+        List<String> problems = new ArrayList<>();
+        int bodies = 0;
+        for (Template template : templates()) {
+            String markup = VELOCITY_LINE.matcher(HTML_COMMENT.matcher(template.content())
+                                                              .replaceAll(""))
+                                         .replaceAll("");
+            Matcher body = TABLE_BODY.matcher(markup);
+            while (body.find()) {
+                bodies++;
+                Matcher row = TABLE_ROW.matcher(body.group(1));
+                String lastRow = null;
+                while (row.find()) {
+                    lastRow = row.group();
+                }
+                if (lastRow != null && X_SHOW.matcher(lastRow)
+                                             .find()) {
+                    problems.add(template.name() + ": " + lastRow);
+                }
+            }
+        }
+        assertTrue(bodies > 0, "no template carries an x-h-table-body - has the table markup moved?");
+        assertTrue(problems.isEmpty(),
+                "a table body ends with a row hidden with x-show, so Harmonia drops the line of that hidden row and the last visible"
+                        + " row's line doubles the table's frame - render the row with <template x-if>:\n" + String.join("\n", problems));
     }
 
     private static List<String> scan(Pattern tags, Predicate<String> isProblem) throws IOException {

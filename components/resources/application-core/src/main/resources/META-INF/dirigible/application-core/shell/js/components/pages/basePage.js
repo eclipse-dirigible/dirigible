@@ -551,6 +551,44 @@ function basePage() {
     },
 
     /**
+     * The fields of this page's `form` a check requires (dirigible #9626), as `{ <Property>: [{ when,
+     * tkey, message }] }`; a page whose entity has such a check overrides it.
+     */
+    requiredChecks: {},
+
+    /**
+     * The first of a field's checks whose condition holds for the record, or null: what decides the
+     * required marker of a header field (`requiredChecks.<Property>`) and of a line column
+     * (`col.requiredBy`).
+     */
+    requiredByCheck(checks, record) {
+      return (record && (checks || []).find((check) => check.when(record))) || null;
+    },
+
+    /**
+     * The first of the columns (`{ name, requiredBy }`) a check requires and the record leaves empty,
+     * as `{ field, message }`, or null. A check without a message is the server's to judge: it may
+     * fill the value itself.
+     */
+    missingByCheck(columns, record) {
+      for (const col of columns) {
+        const check = col.readonly ? null : this.requiredByCheck(col.requiredBy, record);
+        const value = record[col.name];
+        if (check && check.message && (value == null || String(value).trim() === '')) {
+          return { field: col.name, message: T(check.tkey, check.message) };
+        }
+      }
+      return null;
+    },
+
+    /** The same for the page's own form: a field withheld from this caller is not theirs to fill. */
+    missingRequiredCheck() {
+      return this.missingByCheck(Object.entries(this.requiredChecks)
+        .filter(([name]) => this.canSee(name))
+        .map(([name, requiredBy]) => ({ name, requiredBy })), this.form);
+    },
+
+    /**
      * The row a record-page banner speaks about (intent `banners:`, dirigible #8371), or null when it
      * does not hold. Its own `when` terms read the record; a `related` banner then reads the rows of
      * the register it names - `rowsByRegister[banner.related.register]`, as the page searched them -
@@ -736,7 +774,8 @@ function basePage() {
     // and a target holding more than that is searched on the server as the user types, so opening a
     // record never waits on, transfers or renders the whole referenced table (1,393 customers held a
     // sales invoice's page for 20 s). Per field: where its rows come from and whether that first page
-    // was all of them.
+    // was all of them. `partial` says whether the open list leaves matches out as it stands - the first
+    // page, or a search the server answered with a full page - which pickerHint tells the reader.
     pickers: {},
     pickerPageSize: 100,
 
@@ -747,11 +786,48 @@ function basePage() {
      */
     async pickerRows(field, url, { conditions = [], text, ordered, merge } = {}) {
       const limit = this.pickerPageSize;
-      const rows = await App.services.api.post(url + '/search', { conditions, $limit: limit + 1 }, { baseUrl: '' });
+      const body = { conditions, $limit: limit + 1 };
+      if (text) body.$labelOrder = this.labelOrder(text, ordered);
+      const rows = await App.services.api.post(url + '/search', body, { baseUrl: '' });
       const list = Array.isArray(rows) ? rows : [];
       const complete = list.length !== limit + 1;
-      this.pickers[field] = { url, conditions, text, ordered, merge, complete, sequence: 0 };
+      this.pickers[field] = { url, conditions, text, ordered, merge, complete, partial: !complete, sequence: 0 };
       return complete ? list : list.slice(0, limit);
+    },
+
+    /**
+     * The order a picker asks a page of its target in (#9622, #9629), as the search body's `$labelOrder`:
+     * the rows whose label equals the typed `match`, then those starting with it, then the rest, and
+     * within that by label - unless the picker is `ordered`, i.e. lists its target in the order the
+     * target declares. A controller generated before it existed ignores the key and answers as before.
+     */
+    labelOrder(text, ordered, match) {
+      const order = { propertyName: text, sort: !ordered };
+      if (match) order.match = match;
+      return order;
+    },
+
+    /**
+     * What an open picker says under a list that is not all of its target (#9622); empty for a list
+     * that is, so a complete one shows nothing.
+     */
+    pickerHint(field) {
+      const picker = this.pickers[field];
+      if (!picker || !picker.partial) return '';
+      return picker.typed
+        ? T('application-core:shell.picker.firstMatches', 'First {{count}} matches shown - type more to narrow them', { count: this.pickerPageSize })
+        : T('application-core:shell.picker.firstRows', 'First {{count}} shown - type to search all', { count: this.pickerPageSize });
+    },
+
+    /** `options` and, after them, those of `added` it does not list yet - each value once (#9620). */
+    withOptions(options, added) {
+      const listed = new Set(options.map(o => String(o.value)));
+      return options.concat(added.filter((o) => {
+        const value = String(o.value);
+        if (listed.has(value)) return false;
+        listed.add(value);
+        return true;
+      }));
     },
 
     /**
@@ -765,8 +841,14 @@ function basePage() {
     async searchPicker(field, term) {
       const picker = this.pickers[field];
       const typed = String(term || '').trim();
-      if (!picker || picker.complete || !picker.text || !typed) return;
+      if (!picker || picker.complete || !picker.text) return;
       const sequence = ++picker.sequence;
+      if (!typed) {
+        // The search box was emptied: the list is the first page again.
+        picker.typed = false;
+        picker.partial = true;
+        return;
+      }
       let rows;
       try {
         rows = await this.pickerMatches(picker, typed);
@@ -776,30 +858,35 @@ function basePage() {
       }
       // A newer keystroke, or a reload of the list, has superseded this answer.
       if (sequence !== picker.sequence || this.pickers[field] !== picker) return;
+      picker.typed = true;
+      picker.partial = Array.isArray(rows) && rows.length >= this.pickerPageSize;
       if (picker.merge) {
         picker.merge(rows);
         return;
       }
       const options = this['options' + field] || [];
-      const listed = new Set(options.map(o => String(o.value)));
-      const found = this['optionsFrom' + field](rows).filter(o => !listed.has(String(o.value)));
-      if (found.length) this['options' + field] = this.sortOptions(options.concat(found), picker.ordered);
+      const all = this.withOptions(options, this['optionsFrom' + field](rows));
+      if (all.length > options.length) this['options' + field] = this.sortOptions(all, picker.ordered);
     },
 
     // CONTAINS is case-insensitive; a controller generated before it existed refuses it with a 400,
     // and is asked again with a plain LIKE.
     pickerMatches(picker, typed) {
-      return this.labelMatches(picker.url, picker.text, typed, picker.conditions);
+      return this.labelMatches(picker.url, picker.text, typed, picker.conditions, picker.ordered);
     },
 
     /**
      * The first page of a target's rows whose label (`text`) contains `typed`, under `conditions`:
-     * what a picker's search and a list's search over a relation column ask for. CONTAINS is
+     * what a picker's search and a list's search over a relation column ask for. The label that is the
+     * typed text comes first, then those starting with it, so a page of a common word never leaves the
+     * row called exactly that word out (#9629). CONTAINS is
      * case-insensitive; a controller generated before it existed refuses it with a 400, and is asked
      * again with a plain LIKE.
      */
-    async labelMatches(url, text, typed, conditions = []) {
-      const body = (condition) => ({ conditions: conditions.concat([condition]), $limit: this.pickerPageSize });
+    async labelMatches(url, text, typed, conditions = [], ordered) {
+      const body = (condition) => ({
+        conditions: conditions.concat([condition]), $limit: this.pickerPageSize, $labelOrder: this.labelOrder(text, ordered, typed),
+      });
       try {
         return await App.services.api.post(url + '/search', body({ propertyName: text, operator: 'CONTAINS', value: typed }), { baseUrl: '' });
       } catch (e) {
@@ -834,9 +921,9 @@ function basePage() {
       const lookup = col.lookup;
       const merge = (rows) => {
         const current = get() || [];
-        const seen = new Set(current.map(o => String(o.value)));
-        const added = toOptions(rows || []).filter(o => !seen.has(String(o.value)));
-        if (added.length || !get()) set(this.sortOptions(current.concat(added), col.ordered));
+        // A row a line holds is often on the first page too, so the batch may name it twice (#9620).
+        const all = this.withOptions(current, toOptions(rows || []));
+        if (all.length > current.length || !get()) set(this.sortOptions(all, col.ordered));
       };
       const held = new Set((get() || []).map(o => String(o.value)));
       const missing = this.keysOf(lines, col.name, col.widget === 'MULTISELECT').filter(k => !held.has(String(k)));

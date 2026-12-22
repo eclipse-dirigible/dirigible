@@ -66,7 +66,7 @@
 
         <div x-show="state.running" class="p-4"><div x-h-spinner :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></div></div>
 
-        <div x-show="!state.running && state.rows.length" x-h-table-container.scroll class="flex-1" data-border="true">
+        <div x-show="!state.running && state.rows.length" x-h-table-container.scroll class="flex-1">
           <table id="database-sql-results" x-h-table data-borders="rows">
             <thead x-h-table-header>
               <tr x-h-table-row>
@@ -103,9 +103,6 @@
     <div x-h-dialog>
       <div x-h-dialog-header>
         <h2 x-h-dialog-title x-text="T('database:sql.confirmTitle', 'Run a write statement?')"></h2>
-        <button x-h-dialog-close @click="confirmOpen = false" :aria-label="T('database:explorer.close', 'Close')">
-          <svg x-h-lucide role="presentation" data-lucide="x"></svg>
-        </button>
       </div>
       <div x-h-dialog-content>
         <p x-text="T('database:sql.confirmBody', 'This statement is not a read. It will be executed against {{datasource}}.', { datasource: datasource })"></p>

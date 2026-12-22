@@ -209,15 +209,15 @@ class IntentCheckMessageI18nIT extends IntegrationTest {
 
     /**
      * A translator's overlay: the bg-BG catalog translates three of the four messages by their keys and
-     * leaves {@code Customer_compare_2} untranslated, so that one falls back to the default text. The
-     * {@code zeroLines} translation moves {@code {count}}, the i18next spelling included.
+     * leaves {@code Customer_compare_credit_ge} untranslated, so that one falls back to the default
+     * text. The {@code zeroLines} translation moves {@code {count}}, the i18next spelling included.
      */
     private static final String BG_OVERLAY = """
             {
               "checkmsg-model": {
                 "checks": {
-                  "Customer_duplicate_0": "Вече има клиент с име {match}",
-                  "Customer_compare_1": "Отстъпката е най-много 50%",
+                  "Customer_duplicate_name": "Вече има клиент с име {match}",
+                  "Customer_compare_discount_le": "Отстъпката е най-много 50%",
                   "Invoice_zeroLines": "Редове с нулева цена: {{count}}"
                 }
               }
@@ -570,7 +570,7 @@ class IntentCheckMessageI18nIT extends IntegrationTest {
         // A refusal translated by the language's catalog: each reader gets their own, with the key next to
         // it.
         refused("{\"Name\":\"Acme\",\"Discount\":60}", "bg").body("message", equalTo("Отстъпката е най-много 50%"))
-                                                            .body("messageKey", equalTo(CATALOG + "Customer_compare_1"));
+                                                            .body("messageKey", equalTo(CATALOG + "Customer_compare_discount_le"));
         refused("{\"Name\":\"Acme\",\"Discount\":60}", "en").body("message", equalTo("The discount is at most 50%"));
         refused("{\"Name\":\"Acme\",\"Discount\":60}", "bg-BG").body("message", equalTo("Отстъпката е най-много 50%"));
         // A language the module does not translate falls back to the default-language text.
@@ -579,15 +579,15 @@ class IntentCheckMessageI18nIT extends IntegrationTest {
 
         // A key the language's catalog does not translate falls back to the default-language text.
         refused("{\"Name\":\"Acme\",\"Credit\":-1}", "bg").body("message", equalTo("The credit is never negative"))
-                                                          .body("messageKey", equalTo(CATALOG + "Customer_compare_2"));
+                                                          .body("messageKey", equalTo(CATALOG + "Customer_compare_credit_ge"));
         refused("{\"Name\":\"Acme\",\"Credit\":-1}", "en").body("message", equalTo("The credit is never negative"));
 
         // A warning: translated, {match} interpolated AFTER translation, key and params in the body.
         create(CUSTOMERS, "{\"Name\":\"Acme\"}", null, "en");
         warned(CUSTOMERS, "{\"Name\":\"Acme\"}", "bg").body("warnings", hasSize(1))
-                                                      .body("warnings[0].code", equalTo("Customer.duplicate.0"))
+                                                      .body("warnings[0].code", equalTo("Customer_duplicate_name"))
                                                       .body("warnings[0].message", equalTo("Вече има клиент с име Acme"))
-                                                      .body("warnings[0].messageKey", equalTo(CATALOG + "Customer_duplicate_0"))
+                                                      .body("warnings[0].messageKey", equalTo(CATALOG + "Customer_duplicate_name"))
                                                       .body("warnings[0].messageParams.match", equalTo("Acme"));
         warned(CUSTOMERS, "{\"Name\":\"Acme\"}", "en").body("warnings[0].message", equalTo("A customer named Acme already exists"));
 
@@ -615,11 +615,11 @@ class IntentCheckMessageI18nIT extends IntegrationTest {
      */
     private void assertGeneratedCatalog() {
         JsonObject checks = generatedCatalog().getAsJsonObject("checks");
-        assertEquals("A customer named {match} already exists", checks.get("Customer_duplicate_0")
+        assertEquals("A customer named {match} already exists", checks.get("Customer_duplicate_name")
                                                                       .getAsString());
-        assertEquals("The discount is at most 50%", checks.get("Customer_compare_1")
+        assertEquals("The discount is at most 50%", checks.get("Customer_compare_discount_le")
                                                           .getAsString());
-        assertEquals("The credit is never negative", checks.get("Customer_compare_2")
+        assertEquals("The credit is never negative", checks.get("Customer_compare_credit_ge")
                                                            .getAsString());
         assertEquals("{count} line(s) at price zero", checks.get("Invoice_zeroLines")
                                                             .getAsString());

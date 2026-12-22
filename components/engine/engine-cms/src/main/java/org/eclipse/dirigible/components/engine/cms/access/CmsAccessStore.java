@@ -19,6 +19,7 @@ import java.util.List;
 
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.database.DirigibleDataSource;
+import org.eclipse.dirigible.components.database.TenantSchemaTable;
 import org.eclipse.dirigible.database.sql.DataType;
 import org.eclipse.dirigible.database.sql.SqlFactory;
 import org.slf4j.Logger;
@@ -37,7 +38,7 @@ import org.springframework.stereotype.Component;
  * stores are written the same way.
  */
 @Component
-class CmsAccessStore {
+class CmsAccessStore implements TenantSchemaTable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(CmsAccessStore.class);
 
@@ -233,6 +234,16 @@ class CmsAccessStore {
                 return resultSet.next();
             }
         }
+    }
+
+    @Override
+    public String tableName() {
+        return TABLE_NAME;
+    }
+
+    @Override
+    public void ensureTable(Connection connection) throws SQLException {
+        ensureTableExists(connection);
     }
 
     private void ensureTableExists(Connection connection) throws SQLException {

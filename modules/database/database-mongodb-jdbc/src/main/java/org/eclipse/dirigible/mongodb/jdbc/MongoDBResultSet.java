@@ -32,14 +32,18 @@ import java.sql.Time;
 import java.sql.Timestamp;
 import java.text.DecimalFormat;
 import java.text.ParsePosition;
+import java.util.ArrayDeque;
 import java.util.Base64;
 import java.util.Calendar;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Queue;
 import java.util.Set;
 
+import org.bson.BsonType;
 import org.bson.BsonValue;
 import org.bson.Document;
+import org.bson.types.Decimal128;
 
 import com.mongodb.MongoClientSettings;
 import com.mongodb.client.FindIterable;
@@ -49,6 +53,9 @@ import com.mongodb.client.MongoCursor;
  * The Class MongoDBResultSet.
  */
 public class MongoDBResultSet implements ResultSet {
+
+    /** How many documents are read ahead to find the columns of the result set. */
+    static final int COLUMN_WINDOW = 1000;
 
     /** The Constant RAW_DOCUMENT_INDEX. */
     public static final int RAW_DOCUMENT_INDEX = -100;
@@ -78,6 +85,11 @@ public class MongoDBResultSet implements ResultSet {
     private MongoDBResultSetMetaData metadata;
 
     /**
+     * The documents read ahead to find the columns, handed out as rows before the cursor is read again.
+     */
+    private final Queue<Document> readAhead = new ArrayDeque<>();
+
+    /**
      * Instantiates a new mongo DB result set.
      *
      * @param stmnt the stmnt
@@ -91,23 +103,42 @@ public class MongoDBResultSet implements ResultSet {
     }
 
     /**
-     * Builds the metadata.
+     * Builds the metadata once for the whole result set: a JDBC result set has one column list for its
+     * whole life, so it is the union of the keys of the first {@link #COLUMN_WINDOW} documents, read
+     * ahead and kept for the rows. A document without a key reads null for it; a key that first appears
+     * in a document past the window is not a column.
      *
      * @throws SQLException the SQL exception
      */
     private void buildMetadata() throws SQLException {
+        while (this.readAhead.size() < COLUMN_WINDOW && this.findIterator.hasNext()) {
+            this.readAhead.add(this.findIterator.next());
+        }
         this.metadata = new MongoDBResultSetMetaData(this.stmnt.getConnection()
                                                                .unwrap(MongoDBConnection.class)
                                                                .getCollectionName());
-        this.metadata.setColumnCount(this.currentDoc.size());
-        Set<Entry<String, BsonValue>> docEntries =
-                this.currentDoc.toBsonDocument(this.currentDoc.getClass(), MongoClientSettings.getDefaultCodecRegistry())
-                               .entrySet();
-        for (Entry<String, BsonValue> docEntry : docEntries) {
-            this.metadata.keys()
-                         .put(docEntry.getKey(), docEntry.getValue()
-                                                         .getBsonType());
+        for (Document document : this.readAhead) {
+            Set<Entry<String, BsonValue>> docEntries =
+                    document.toBsonDocument(document.getClass(), MongoClientSettings.getDefaultCodecRegistry())
+                            .entrySet();
+            for (Entry<String, BsonValue> docEntry : docEntries) {
+                BsonType type = docEntry.getValue()
+                                        .getBsonType();
+                // a null in one document must not hide the real type the key has in another
+                this.metadata.keys()
+                             .merge(docEntry.getKey(), type, (known, found) -> known == BsonType.NULL ? found : known);
+            }
         }
+        this.metadata.setColumnCount(this.metadata.keys()
+                                                  .size());
+    }
+
+    private boolean hasMoreDocuments() {
+        return !this.readAhead.isEmpty() || this.findIterator.hasNext();
+    }
+
+    private Document nextDocument() {
+        return this.readAhead.isEmpty() ? this.findIterator.next() : this.readAhead.poll();
     }
 
     /**
@@ -147,11 +178,13 @@ public class MongoDBResultSet implements ResultSet {
      */
     @Override
     public boolean next() throws SQLException {
-        boolean hasNext = this.findIterator.hasNext();
-        if (hasNext) {
-            this.currentDoc = this.findIterator.next();
-            this.rowNumber++;
+        if (this.metadata == null) {
             this.buildMetadata();
+        }
+        boolean hasNext = this.hasMoreDocuments();
+        if (hasNext) {
+            this.currentDoc = this.nextDocument();
+            this.rowNumber++;
         }
         return hasNext;
     }
@@ -191,16 +224,8 @@ public class MongoDBResultSet implements ResultSet {
         if (columnIndex == RAW_DOCUMENT_INDEX) {
             return this.currentDoc.toJson();
         }
-        String name = this.metadata.getColumnName(columnIndex - 1);
-        Object object = this.currentDoc.get(name);
-        if (object != null) {
-            if (object instanceof String) {
-                return (String) name;
-            } else {
-                return name.toString();
-            }
-        }
-        return null;
+        Object object = MongoDBValues.toJdbc(this.currentDoc.get(this.metadata.getColumnName(columnIndex)));
+        return object == null ? null : object.toString();
 
     }
 
@@ -213,7 +238,7 @@ public class MongoDBResultSet implements ResultSet {
      */
     @Override
     public boolean getBoolean(int columnIndex) throws SQLException {
-        String name = this.metadata.getColumnName(columnIndex - 1);
+        String name = this.metadata.getColumnName(columnIndex);
         return this.currentDoc.getBoolean(name);
     }
 
@@ -226,7 +251,7 @@ public class MongoDBResultSet implements ResultSet {
      */
     @Override
     public byte getByte(int columnIndex) throws SQLException {
-        String name = this.metadata.getColumnName(columnIndex - 1);
+        String name = this.metadata.getColumnName(columnIndex);
         return this.currentDoc.getInteger(name)
                               .byteValue();
     }
@@ -240,7 +265,7 @@ public class MongoDBResultSet implements ResultSet {
      */
     @Override
     public short getShort(int columnIndex) throws SQLException {
-        String name = this.metadata.getColumnName(columnIndex - 1);
+        String name = this.metadata.getColumnName(columnIndex);
         return this.currentDoc.getInteger(name)
                               .shortValue();
     }
@@ -254,7 +279,7 @@ public class MongoDBResultSet implements ResultSet {
      */
     @Override
     public int getInt(int columnIndex) throws SQLException {
-        String name = this.metadata.getColumnName(columnIndex - 1);
+        String name = this.metadata.getColumnName(columnIndex);
         return this.currentDoc.getInteger(name);
     }
 
@@ -267,7 +292,7 @@ public class MongoDBResultSet implements ResultSet {
      */
     @Override
     public long getLong(int columnIndex) throws SQLException {
-        String name = this.metadata.getColumnName(columnIndex - 1);
+        String name = this.metadata.getColumnName(columnIndex);
         return this.currentDoc.getLong(name);
     }
 
@@ -280,7 +305,7 @@ public class MongoDBResultSet implements ResultSet {
      */
     @Override
     public float getFloat(int columnIndex) throws SQLException {
-        String name = this.metadata.getColumnName(columnIndex - 1);
+        String name = this.metadata.getColumnName(columnIndex);
         return this.currentDoc.getDouble(name)
                               .floatValue();
     }
@@ -294,7 +319,7 @@ public class MongoDBResultSet implements ResultSet {
      */
     @Override
     public double getDouble(int columnIndex) throws SQLException {
-        String name = this.metadata.getColumnName(columnIndex - 1);
+        String name = this.metadata.getColumnName(columnIndex);
         return this.currentDoc.getDouble(name);
     }
 
@@ -308,7 +333,7 @@ public class MongoDBResultSet implements ResultSet {
      */
     @Override
     public BigDecimal getBigDecimal(int columnIndex, int scale) throws SQLException {
-        String name = this.metadata.getColumnName(columnIndex - 1);
+        String name = this.metadata.getColumnName(columnIndex);
         return new BigDecimal(this.currentDoc.getDouble(name));
     }
 
@@ -333,7 +358,7 @@ public class MongoDBResultSet implements ResultSet {
      */
     @Override
     public Date getDate(int columnIndex) throws SQLException {
-        String name = this.metadata.getColumnName(columnIndex - 1);
+        String name = this.metadata.getColumnName(columnIndex);
         return new Date(this.currentDoc.getDate(name)
                                        .getTime());
     }
@@ -347,7 +372,7 @@ public class MongoDBResultSet implements ResultSet {
      */
     @Override
     public Time getTime(int columnIndex) throws SQLException {
-        String name = this.metadata.getColumnName(columnIndex - 1);
+        String name = this.metadata.getColumnName(columnIndex);
         return new Time(this.currentDoc.getDate(name)
                                        .getTime());
     }
@@ -361,7 +386,7 @@ public class MongoDBResultSet implements ResultSet {
      */
     @Override
     public Timestamp getTimestamp(int columnIndex) throws SQLException {
-        String name = this.metadata.getColumnName(columnIndex - 1);
+        String name = this.metadata.getColumnName(columnIndex);
         return new Timestamp(this.currentDoc.getDate(name)
                                             .getTime());
     }
@@ -411,7 +436,7 @@ public class MongoDBResultSet implements ResultSet {
      */
     @Override
     public String getString(String columnLabel) throws SQLException {
-        return String.valueOf(this.currentDoc.get(columnLabel));
+        return String.valueOf(MongoDBValues.toJdbc(this.currentDoc.get(columnLabel)));
     }
 
     /**
@@ -646,6 +671,9 @@ public class MongoDBResultSet implements ResultSet {
      */
     @Override
     public ResultSetMetaData getMetaData() throws SQLException {
+        if (this.metadata == null) {
+            this.buildMetadata();
+        }
         return this.metadata;
     }
 
@@ -661,8 +689,8 @@ public class MongoDBResultSet implements ResultSet {
         if (columnIndex == RAW_DOCUMENT_INDEX) {
             return this.currentDoc.toJson();
         }
-        String name = this.metadata.getColumnName(columnIndex - 1);
-        return this.currentDoc.get(name);
+        String name = this.metadata.getColumnName(columnIndex);
+        return MongoDBValues.toJdbc(this.currentDoc.get(name));
     }
 
     /**
@@ -674,7 +702,7 @@ public class MongoDBResultSet implements ResultSet {
      */
     @Override
     public Object getObject(String columnLabel) throws SQLException {
-        return this.currentDoc.get(columnLabel);
+        return MongoDBValues.toJdbc(this.currentDoc.get(columnLabel));
     }
 
     /**
@@ -723,7 +751,11 @@ public class MongoDBResultSet implements ResultSet {
      */
     @Override
     public BigDecimal getBigDecimal(int columnIndex) throws SQLException {
-        throw new SQLFeatureNotSupportedException();
+        Object value = MongoDBValues.toJdbc(this.currentDoc.get(this.metadata.getColumnName(columnIndex)));
+        if (value == null) {
+            return null;
+        }
+        return value instanceof BigDecimal decimal ? decimal : new BigDecimal(value.toString());
     }
 
     /**
@@ -735,6 +767,9 @@ public class MongoDBResultSet implements ResultSet {
      */
     @Override
     public BigDecimal getBigDecimal(String columnLabel) throws SQLException {
+        if (this.currentDoc.get(columnLabel) instanceof Decimal128 decimal) {
+            return decimal.bigDecimalValue();
+        }
         DecimalFormat df = new DecimalFormat();
         df.setParseBigDecimal(true);
         return (BigDecimal) df.parse(this.currentDoc.getString(columnLabel), new ParsePosition(0));
@@ -783,7 +818,7 @@ public class MongoDBResultSet implements ResultSet {
      */
     @Override
     public boolean isLast() throws SQLException {
-        return this.findIterator.hasNext();
+        return this.hasMoreDocuments();
     }
 
     /**

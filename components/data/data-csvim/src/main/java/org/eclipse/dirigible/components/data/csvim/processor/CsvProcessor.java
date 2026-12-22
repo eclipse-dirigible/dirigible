@@ -134,19 +134,37 @@ public class CsvProcessor {
     }
 
     /**
-     * Update.
+     * Update, matching each row by the primary key.
      *
      * @param connection the connection
      * @param schema the schema
      * @param tableMetadata the table metadata
      * @param csvRecords the csv records
      * @param headerNames the header names
-     * @param pkName the pk name
+     * @param pkName the pk name, null for the table's first column
      * @param csvFile the csv file
      * @throws SQLException the SQL exception
      */
     public void update(Connection connection, String schema, TableMetadata tableMetadata, List<CsvRecord> csvRecords,
             List<String> headerNames, String pkName, CsvFile csvFile) throws SQLException {
+        update(connection, schema, tableMetadata, csvRecords, headerNames, pkName == null ? List.of() : List.of(pkName), csvFile);
+    }
+
+    /**
+     * Update, matching each row by the given key columns (#9595): the statement's {@code WHERE} binds
+     * every one of them, and none of them is set.
+     *
+     * @param connection the connection
+     * @param schema the schema
+     * @param tableMetadata the table metadata
+     * @param csvRecords the csv records
+     * @param headerNames the header names
+     * @param keyColumnNames the columns a row is matched by, empty for the table's first column
+     * @param csvFile the csv file
+     * @throws SQLException the SQL exception
+     */
+    public void update(Connection connection, String schema, TableMetadata tableMetadata, List<CsvRecord> csvRecords,
+            List<String> headerNames, List<String> keyColumnNames, CsvFile csvFile) throws SQLException {
         if (csvRecords.isEmpty()) {
             logger.debug("Skipping update - CSV records are empty for csv file [{}].", csvFile);
             return;
@@ -160,21 +178,23 @@ public class CsvProcessor {
         }
         List<ColumnMetadata> availableTableColumns = tableMetadata.getColumns();
 
-        // One name for both the skipped SET column and the WHERE column: the statement then always
-        // carries one placeholder per SET column plus the WHERE, which is the shape both binders rely
-        // on. Resolving them separately let a null pkName emit a SET for the key column too, so a
-        // headerless CSV produced one placeholder too many and could never be bound.
-        String pkColumnName = pkName != null ? pkName
-                : availableTableColumns.get(0)
-                                       .getName();
-        ColumnMetadata pkColumn = availableTableColumns.stream()
-                                                       .filter(column -> column.getName()
-                                                                               .equals(pkColumnName))
-                                                       .findFirst()
-                                                       .orElseThrow();
+        // One set of names for both the skipped SET columns and the WHERE columns: the statement then
+        // always carries one placeholder per SET column plus one per key, which is the shape both
+        // binders rely on. Resolving them separately let a missing key emit a SET for the key column
+        // too, so a headerless CSV produced one placeholder too many and could never be bound.
+        List<String> keyNames = keyColumnNames.isEmpty() ? List.of(availableTableColumns.get(0)
+                                                                                        .getName())
+                : keyColumnNames;
+        List<ColumnMetadata> keyColumns = keyNames.stream()
+                                                  .map(name -> availableTableColumns.stream()
+                                                                                    .filter(column -> column.getName()
+                                                                                                            .equals(name))
+                                                                                    .findFirst()
+                                                                                    .orElseThrow())
+                                                  .toList();
         List<ColumnMetadata> setColumns = columnsCarriedByCsv(availableTableColumns, headerNames).stream()
-                                                                                                 .filter(column -> !column.getName()
-                                                                                                                          .equals(pkColumnName))
+                                                                                                 .filter(column -> !keyNames.contains(
+                                                                                                         column.getName()))
                                                                                                  .toList();
         if (setColumns.isEmpty()) {
             logger.debug("Skipping update - csv file [{}] carries no column of table [{}] besides its key.", csvFile,
@@ -189,11 +209,13 @@ public class CsvProcessor {
             updateBuilder.set("\"" + columnMetadata.getName() + "\"", "?");
         }
 
-        updateBuilder.where(String.format("%s = ?", pkColumnName));
+        updateBuilder.where(keyNames.stream()
+                                    .map(name -> name + " = ?")
+                                    .collect(Collectors.joining(" AND ")));
 
         try (PreparedStatement preparedStatement = connection.prepareStatement(updateBuilder.generate())) {
             for (CsvRecord next : csvRecords) {
-                executeUpdatePreparedStatement(next, availableTableColumns, setColumns, pkColumn, preparedStatement);
+                executeUpdatePreparedStatement(next, availableTableColumns, setColumns, keyColumns, preparedStatement);
                 preparedStatement.addBatch();
             }
             logger.debug("CSV records with Ids [{}] were successfully added in BATCH UPDATED for table [{}].", csvRecords.stream()
@@ -241,15 +263,15 @@ public class CsvProcessor {
      * @param csvRecord the csv record
      * @param tableColumns the table columns
      * @param setColumns the columns the statement sets, in placeholder order
-     * @param pkColumn the key column the statement's WHERE binds
+     * @param keyColumns the key columns the statement's WHERE binds, in placeholder order
      * @param statement the statement
      * @throws SQLException the SQL exception
      */
     private void executeUpdatePreparedStatement(CsvRecord csvRecord, List<ColumnMetadata> tableColumns, List<ColumnMetadata> setColumns,
-            ColumnMetadata pkColumn, PreparedStatement statement) throws SQLException {
+            List<ColumnMetadata> keyColumns, PreparedStatement statement) throws SQLException {
         if (csvRecord.getHeaderNames()
                      .size() > 0) {
-            updateCsvWithHeader(csvRecord, setColumns, pkColumn, statement);
+            updateCsvWithHeader(csvRecord, setColumns, keyColumns, statement);
         } else {
             updateCsvWithoutHeader(csvRecord, tableColumns, statement);
         }
@@ -322,16 +344,16 @@ public class CsvProcessor {
 
     /**
      * Update csv with header. The statement built by {@link #update} carries one SET placeholder per
-     * non-primary-key column the header names, followed by the WHERE placeholder, so a column the CSV
-     * does not carry keeps its stored value and the primary key is bound right after the SET columns.
+     * non-key column the header names, followed by one WHERE placeholder per key column, so a column
+     * the CSV does not carry keeps its stored value and the keys are bound right after the SET columns.
      *
      * @param csvRecord the csv record
      * @param setColumns the columns the statement sets, in placeholder order
-     * @param pkColumn the key column the WHERE binds
+     * @param keyColumns the key columns the WHERE binds
      * @param statement the statement
      * @throws SQLException the SQL exception
      */
-    private void updateCsvWithHeader(CsvRecord csvRecord, List<ColumnMetadata> setColumns, ColumnMetadata pkColumn,
+    private void updateCsvWithHeader(CsvRecord csvRecord, List<ColumnMetadata> setColumns, List<ColumnMetadata> keyColumns,
             PreparedStatement statement) throws SQLException {
         for (int i = 0; i < setColumns.size(); i++) {
             ColumnMetadata column = setColumns.get(i);
@@ -341,7 +363,11 @@ public class CsvProcessor {
                     csvRecord.getLocale());
         }
 
-        setValue(statement, setColumns.size() + 1, pkColumn.getType(), csvRecord.getCsvRecordPkValue(), csvRecord.getLocale());
+        for (int i = 0; i < keyColumns.size(); i++) {
+            ColumnMetadata key = keyColumns.get(i);
+            setValue(statement, setColumns.size() + i + 1, key.getType(), csvRecord.getCsvValueForColumn(key.getName()),
+                    csvRecord.getLocale());
+        }
     }
 
     /**

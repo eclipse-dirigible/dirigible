@@ -98,4 +98,27 @@ public interface TenantExportRepository extends JpaRepository<TenantExport, Long
     @Transactional
     @Query("update TenantExport e set e.requestedBy = null where e.tenantId = :tenantId and lower(e.requestedBy) = :email")
     int clearRequestedBy(@Param("tenantId") String tenantId, @Param("email") String email);
+
+    /**
+     * The export a link's hash belongs to.
+     *
+     * @param linkHash the hash
+     * @return the export, or empty
+     */
+    Optional<TenantExport> findByLinkHash(String linkHash);
+
+    /**
+     * Uses a link up: of the requests that present it at once, the one whose update changes the row has
+     * it, and no other request ever does.
+     *
+     * @param id the export
+     * @param linkHash the link's hash
+     * @param now the moment
+     * @return 1 when this call used the link up, 0 when it no longer answers
+     */
+    @Modifying
+    @Transactional
+    @Query("update TenantExport e set e.linkHash = null, e.linkExpiresAt = null"
+            + " where e.id = :id and e.linkHash = :linkHash and e.linkExpiresAt > :now")
+    int useLinkUp(@Param("id") Long id, @Param("linkHash") String linkHash, @Param("now") Instant now);
 }

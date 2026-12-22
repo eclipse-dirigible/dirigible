@@ -9,6 +9,7 @@
  */
 package org.eclipse.dirigible.components.intent.generator;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -181,5 +182,109 @@ class PrintScaffoldFeederContractTest {
                 }
             }
         }
+    }
+
+    private static final String LIBRARY = """
+            name: library
+            entities:
+              - name: Member
+                fields:
+                  - { name: id,    type: integer, primaryKey: true, generated: true }
+                  - { name: title, type: string }
+              - name: Book
+                fields:
+                  - { name: id,    type: integer, primaryKey: true, generated: true }
+                  - { name: blurb, type: text }
+                  - { name: title, type: string }
+              - name: Tag
+                label: "{code} / {text}"
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: code, type: integer }
+                  - { name: text, type: string }
+              - name: Shelf
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: size, type: integer }
+                  - { name: room, type: string }
+              - name: Bare
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: code, type: integer }
+              - name: Loan
+                function: Document
+                fields:
+                  - { name: id,     type: integer, primaryKey: true, generated: true }
+                  - { name: number, type: string, function: DocumentTitle }
+                relations:
+                  - { name: Member, kind: manyToOne, to: Member, required: true }
+                  - { name: Place,  kind: manyToOne, to: Shelf, show: [size, room] }
+                  - { name: Void,   kind: manyToOne, to: Bare }
+              - name: LoanItem
+                function: DocumentItem
+                fields:
+                  - { name: id, type: integer, primaryKey: true, generated: true }
+                relations:
+                  - { name: Loan, kind: manyToOne, to: Loan, composition: true, required: true }
+                  - { name: Book, kind: manyToOne, to: Book, required: true }
+                  - { name: Tag,  kind: manyToOne, to: Tag }
+                  - { name: Gap,  kind: manyToOne, to: Bare }
+            """;
+
+    /**
+     * A target the views label by its first string field (no {@code name}, no {@code label:}) prints by
+     * that text too - the header relation and the line column alike, the paragraph field passed over, a
+     * {@code label:} expression by its stored {@code Name}, a {@code show:} entry before the first
+     * string field - and a target the views could only show by its key warns instead of vanishing.
+     */
+    @Test
+    void aRelationIsPrintedByTheTextTheViewsShowIt() {
+        IntentModel library = IntentParser.parse(LIBRARY);
+        Map<String, EntityIntent> entities = IntentEntities.byName(library);
+        String scaffold = PrintIntentGenerator.buildTemplate(entities.get("Loan"), entities.get("LoanItem"), entities);
+
+        assertTrue(scaffold.contains("{{document.Member}}"), scaffold);
+        assertTrue(scaffold.contains("{{document.Place}}"), scaffold);
+        assertFalse(scaffold.contains("{{document.Void}}"), scaffold);
+        assertTrue(scaffold.contains("label=\"Book\">{{Book}}</column>"), scaffold);
+        assertTrue(scaffold.contains("label=\"Tag\">{{Tag}}</column>"), scaffold);
+        assertFalse(scaffold.contains("{{Gap}}"), scaffold);
+
+        IntentGenerationContext context = new IntentGenerationContext(library, "/proj", "proj", "workspace", "app", null);
+        Map<String, Map<String, Object>> labels = new LinkedHashMap<>();
+        Map<String, Object> loan =
+                PrintFeederSupport.buildPrintFeeders(library, entities, IntentEntities.compositionParents(library), null, context)
+                                  .get(0);
+        for (String key : List.of("nodes", "itemNodes")) {
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> nodes = (List<Map<String, Object>>) loan.get(key);
+            for (Map<String, Object> node : nodes) {
+                labels.put((String) node.get("keyInParent"), node);
+            }
+        }
+        assertEquals("Title", labels.get("Member")
+                                    .get("labelField"));
+        assertEquals("Title", labels.get("Book")
+                                    .get("labelField"));
+        assertEquals("Name", labels.get("Tag")
+                                   .get("labelField"));
+        assertEquals("Size", labels.get("Place")
+                                   .get("labelField"));
+        assertEquals("", labels.get("Void")
+                               .get("labelField"));
+
+        List<String> warnings = PrintIntentGenerator.unlabelledRelations(entities.get("Loan"), entities.get("Loan"), entities);
+        warnings.addAll(PrintIntentGenerator.unlabelledRelations(entities.get("Loan"), entities.get("LoanItem"), entities));
+        assertEquals(2, warnings.size(), warnings.toString());
+        assertTrue(warnings.get(0)
+                           .contains("Void")
+                && warnings.get(0)
+                           .contains("Bare"),
+                warnings.get(0));
+        assertTrue(warnings.get(1)
+                           .contains("Gap")
+                && warnings.get(1)
+                           .contains("Bare"),
+                warnings.get(1));
     }
 }

@@ -143,7 +143,7 @@
           <div x-h-sidebar-footer data-borderless="true">
             <nav :aria-label="T('application-core:shell.nav.settings', 'Settings')">
               <ul x-h-sidebar-menu>
-                <li x-h-sidebar-menu-item x-show="visibleSettingsItems().length > 0 || ($store.printTemplates && $store.printTemplates.visible)">
+                <li x-h-sidebar-menu-item x-show="visibleSettingsItems().length > 0 || ($store.printTemplates && $store.printTemplates.visible) || ($store.assistants && $store.assistants.visible)">
                   <button x-h-sidebar-menu-nav :data-active="settingsMode" @click="openSettings()">
                     <svg role="presentation" x-h-lucide data-lucide="settings"></svg><span x-text="T('application-core:shell.nav.settings', 'Settings')"></span>
                   </button>
@@ -329,7 +329,6 @@
         <div x-h-dialog-header>
           <h2 x-h-dialog-title x-text="($store.customActions.confirmAction && $store.customActions.confirmAction.label) || T('application-core:shell.customActions.confirmTitle', 'Run action')"></h2>
           <p x-h-dialog-description x-show="$store.customActions.dialogDescription" x-text="$store.customActions.dialogDescription"></p>
-          <button x-h-dialog-close @click="$store.customActions.cancelConfirm()" :aria-label="T('application-core:generated.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
         </div>
         <div x-h-dialog-content>
           <p
@@ -358,7 +357,6 @@
           <div x-h-dialog-header>
             <h2 x-h-dialog-title x-text="(s.promptAction && s.promptAction.label) || T('application-core:shell.customActions.promptTitle', 'Run action')"></h2>
             <p x-h-dialog-description x-show="s.dialogDescription" x-text="s.dialogDescription"></p>
-            <button x-h-dialog-close @click="s.cancelPrompt()" :aria-label="T('application-core:generated.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
           </div>
           <div x-h-dialog-content>
             <div x-show="s.promptRefusal" x-h-alert data-variant="negative" role="alert" data-prompt-refusal>
@@ -525,6 +523,7 @@
     <script src="/services/web/application-core/shell/js/stores/issues.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/about.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/printTemplates.js" defer></script>
+    <script src="/services/web/application-core/shell/js/stores/assistants.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/shells.js" defer></script>
     <script src="/services/web/application-core/shell/js/components/pages/inboxPage.js" defer></script>
     <script src="/services/web/application-core/shell/js/components/pages/documentsPage.js" defer></script>

@@ -9,6 +9,8 @@
  */
 package org.eclipse.dirigible.engine.java.spi;
 
+import java.util.Map;
+
 /**
  * Extension point implemented by modules that wish to react to client {@code .java} classes once
  * they have been compiled and loaded by {@code engine-java}.
@@ -71,6 +73,18 @@ public interface JavaClassConsumer {
      */
     default void endGeneration() {
         // Nothing deferred by default.
+    }
+
+    /**
+     * What this consumer found wrong with classes of the generation it last installed that still work:
+     * a declaration it took but cannot serve as written. Read once after {@link #endGeneration()} of a
+     * generation compiled from the registry, each entry lands in the Problems view on the file of its
+     * class, next to the bean container's own warnings, without failing the artefact.
+     *
+     * @return per FQN, the warning to show the developer; empty by default
+     */
+    default Map<String, String> warnings() {
+        return Map.of();
     }
 
     /**

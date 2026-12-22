@@ -15,9 +15,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import org.eclipse.dirigible.commons.config.AppLanguage;
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
 import org.eclipse.dirigible.components.base.http.roles.ApplicationRoles;
 import org.eclipse.dirigible.components.base.http.roles.Roles;
+import org.eclipse.dirigible.components.base.i18n.EffectiveLanguage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ContentDisposition;
@@ -50,8 +52,9 @@ import jakarta.servlet.http.HttpServletRequest;
  * <li>{@code GET /services/print/{entity}/languages} — the languages a print template exists for
  * (the child folders of the entity's CMS {@code Print} folder).</li>
  * <li>{@code POST /services/print/{entity}?lang=en&template=} — renders the entity's print template
- * (the requested one, else the active one) with the posted JSON data and responds with the
- * PDF.</li>
+ * (the requested one, else the active one) with the posted JSON data and responds with the PDF.
+ * Without {@code lang}, here and below, the template language is the one the request is answered
+ * in: its {@code Accept-Language}, else the installation's default language.</li>
  * <li>{@code /services/print/{entity}/templates...} — the entity's template catalogue: list, read,
  * write, duplicate and delete (see {@link PrintTemplateCatalog}). Reading a source and changing the
  * catalogue is a task for the tenant's {@link ApplicationRoles#OWNER} or platform staff - the
@@ -66,6 +69,12 @@ class PrintEndpoint extends BaseEndpoint {
 
     private static final Logger logger = LoggerFactory.getLogger(PrintEndpoint.class);
 
+    /**
+     * The template language the template management endpoints - list, read, write, copy, delete - take
+     * when the call names none: English, as they always did. Only a print follows the request's
+     * language (#9373): which folder a management call reads or changes must not depend on the caller's
+     * {@code Accept-Language}.
+     */
     private static final String DEFAULT_LANGUAGE = "en";
 
     /**
@@ -102,7 +111,7 @@ class PrintEndpoint extends BaseEndpoint {
      * Lists the languages the given entity has print templates for.
      *
      * @param entity the domain entity name
-     * @param uiLocale the caller's language, from its {@code Accept-Language}
+     * @param request the request, whose language names the languages
      * @return a JSON array of {@code {"code": "en", "name": "English", "selectionKey":
      *         "DIRIGIBLE_PRINT_TEMPLATE_SALESINVOICE_EN"}} entries - the selection key is the tenant
      *         configuration that selects the language's active template, the name in the caller's
@@ -110,7 +119,8 @@ class PrintEndpoint extends BaseEndpoint {
      *         empty when the entity has no templates
      */
     @GetMapping(value = "/{entity}/languages", produces = MediaType.APPLICATION_JSON_VALUE)
-    ResponseEntity<List<Map<String, String>>> getLanguages(@PathVariable("entity") String entity, Locale uiLocale) {
+    ResponseEntity<List<Map<String, String>>> getLanguages(@PathVariable("entity") String entity, HttpServletRequest request) {
+        Locale uiLocale = Locale.forLanguageTag(EffectiveLanguage.current(request));
         try {
             List<Map<String, String>> languages = catalog.languages(entity)
                                                          .stream()
@@ -129,15 +139,16 @@ class PrintEndpoint extends BaseEndpoint {
      * Renders the entity's print template with the posted data and responds with the PDF.
      *
      * @param entity the domain entity name
-     * @param language the template language, defaults to {@code en}
+     * @param lang the template language, defaults to the language the request is answered in
      * @param template the template to print with, defaults to the active one
      * @param body the JSON data context, e.g. {@code {"document": {...}, "items": [...]}}
+     * @param request the request, whose language the template language defaults to
      * @return the PDF bytes, served inline as {@code <entity>.pdf}
      */
     @PostMapping(value = "/{entity}", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_PDF_VALUE)
-    ResponseEntity<byte[]> print(@PathVariable("entity") String entity,
-            @RequestParam(name = "lang", defaultValue = DEFAULT_LANGUAGE) String language,
-            @RequestParam(name = "template", required = false) String template, @RequestBody String body) {
+    ResponseEntity<byte[]> print(@PathVariable("entity") String entity, @RequestParam(name = "lang", required = false) String lang,
+            @RequestParam(name = "template", required = false) String template, @RequestBody String body, HttpServletRequest request) {
+        String language = templateLanguage(lang, request);
         String templateSource = resolve(entity, language, template);
         Map<String, Object> data = GSON.fromJson(body, new TypeToken<Map<String, Object>>() {}.getType());
 
@@ -275,6 +286,20 @@ class PrintEndpoint extends BaseEndpoint {
         } catch (IOException | SQLException e) {
             throw serverError("Failed to delete the print template [" + name + "]", e);
         }
+    }
+
+    /**
+     * The requested template language, else the language the request is answered in - its
+     * {@code Accept-Language}, else the installation's default language - not English (#9373). For a
+     * print only; the template management endpoints take {@link #DEFAULT_LANGUAGE}.
+     */
+    private static String templateLanguage(String lang, HttpServletRequest request) {
+        if (lang != null && !lang.isBlank()) {
+            return lang;
+        }
+        return AppLanguage.of(EffectiveLanguage.current(request))
+                          .map(AppLanguage::code)
+                          .orElseThrow();
     }
 
     private String resolve(String entity, String language, String template) {

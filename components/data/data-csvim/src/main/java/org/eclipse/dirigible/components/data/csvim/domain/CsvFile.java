@@ -16,6 +16,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import org.eclipse.dirigible.components.base.artefact.Artefact;
+import org.eclipse.dirigible.components.base.converters.ArrayOfStringsToCsvConverter;
 import org.hibernate.annotations.OnDelete;
 import org.hibernate.annotations.OnDeleteAction;
 import org.slf4j.Logger;
@@ -24,6 +25,7 @@ import org.slf4j.LoggerFactory;
 import com.google.gson.annotations.Expose;
 
 import jakarta.persistence.Column;
+import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
@@ -128,6 +130,17 @@ public class CsvFile extends Artefact {
     @Column(name = "CSV_FILE_UPSERT", columnDefinition = "boolean", nullable = false)
     @Expose
     private Boolean upsert = false;
+    /**
+     * The columns a CSV row is matched by, in place of the primary key (#9595): an existing row is the
+     * one whose key columns hold the row's values, and an update's {@code WHERE} binds them. A file
+     * whose rows carry no primary key value - a translation table's {@code GUID} is the database's
+     * identity - is then still updated rather than inserted again on a re-import. Absent from the
+     * .csvim, rows are matched by the primary key, as before. Needs a header naming every key column.
+     */
+    @Column(name = "CSV_FILE_KEY_COLUMNS", columnDefinition = "VARCHAR", length = 2000)
+    @Convert(converter = ArrayOfStringsToCsvConverter.class)
+    @Expose
+    private String[] keyColumns;
     /**
      * Whether the file is an optional seed pack (#9275): it is not imported on synchronization unless
      * the tenant's Owner chose its {@link #pack} - from then on every synchronization imports it for
@@ -462,6 +475,24 @@ public class CsvFile extends Artefact {
      */
     public void setUpsert(Boolean upsert) {
         this.upsert = upsert;
+    }
+
+    /**
+     * Gets the columns a row is matched by.
+     *
+     * @return the key columns, null when rows are matched by the primary key
+     */
+    public String[] getKeyColumns() {
+        return keyColumns;
+    }
+
+    /**
+     * Sets the columns a row is matched by.
+     *
+     * @param keyColumns the key columns, null to match rows by the primary key
+     */
+    public void setKeyColumns(String[] keyColumns) {
+        this.keyColumns = keyColumns;
     }
 
     /**

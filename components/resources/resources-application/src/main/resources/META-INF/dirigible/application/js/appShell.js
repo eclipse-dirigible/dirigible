@@ -90,8 +90,13 @@ document.addEventListener('alpine:init', () => {
 
     /** The "not overridden" option of a boolean key, naming the platform value it falls back to. */
     tenantConfigDefaultLabel(entry) {
-      const label = T('application-core:shell.settings.tenantConfigDefault', 'Platform default');
-      return entry.defaultValue ? label + ' (' + entry.defaultValue + ')' : label;
+      if (!entry.defaultValue) return T('application-core:shell.settings.tenantConfigDefault', 'Platform default');
+      // One sentence with the value in it, a boolean read as its On / Off word (#9158).
+      const platform = entry.defaultValue.toLowerCase();
+      const value = platform === 'true' ? T('application-core:shell.settings.tenantConfigOn', 'On')
+        : platform === 'false' ? T('application-core:shell.settings.tenantConfigOff', 'Off')
+          : entry.defaultValue;
+      return T('application-core:shell.settings.tenantConfigDefaultValue', 'Platform default ({{value}})', { value });
     },
 
     /** A localized label for a predefined key, falling back to a title-cased form of its name. */
@@ -110,9 +115,16 @@ document.addEventListener('alpine:init', () => {
         DIRIGIBLE_BRANDING_THEME: 'theme',
         DIRIGIBLE_BRANDING_PREFIX: 'prefix',
         DIRIGIBLE_BRANDING_ANALYTICS: 'analytics',
+        DIRIGIBLE_APP_BASE_URL: 'appBaseUrl',
+        DIRIGIBLE_PAGES_SITES: 'pagesSites',
         DIRIGIBLE_APPLICATION_LANGUAGES: 'languages',
+        DIRIGIBLE_APPLICATION_COUNTRY: 'country',
         DIRIGIBLE_CMS_ROLES_ENABLED: 'cmsRoles',
         DIRIGIBLE_DOCUMENTS_EXT_CONTENT_TYPE_MS_ENABLED: 'msOfficeContentTypes',
+        DIRIGIBLE_DOCUMENTS_SHARE_ENABLED: 'documentsShare',
+        DIRIGIBLE_DOCUMENTS_SHARE_MAX_EXPIRY_DAYS: 'documentsShareMaxDays',
+        DIRIGIBLE_MAIL_SENDER: 'mailSender',
+        DIRIGIBLE_MAIL_REPLY_TO: 'mailReplyTo',
       }[key];
       return suffix ? T('application-core:shell.settings.tenantConfigLabels.' + suffix, derived) : derived;
     },
@@ -723,6 +735,12 @@ document.addEventListener('alpine:init', () => {
       if (store) store.load();
     },
 
+    /** Reads the Assistants section - the store may be absent on a page that predates it. */
+    loadAssistants() {
+      const store = window.Alpine && Alpine.store('assistants');
+      if (store) store.load();
+    },
+
     /** Open the Settings master-detail (the aggregated SETTING entities from every app). */
     openSettings() {
       this.settingsMode = true;
@@ -759,6 +777,7 @@ document.addEventListener('alpine:init', () => {
       this.pointFrame(this.settingsFrame(), this.settingsUrl);
       if (item.id === 'tenant-configuration') this.loadTenantConfig();
       if (item.id === 'print-templates') this.loadPrintTemplates();
+      if (item.id === 'assistants') this.loadAssistants();
       if (item.id === 'document-numbering') this.loadNumbering();
       if (item.id === 'tenant-users') this.loadTenantUsers();
       if (item.id === 'tenant-export') this.loadTenantExport();
@@ -788,6 +807,7 @@ document.addEventListener('alpine:init', () => {
       if (id === 'region-language') return { id: 'region-language' };
       if (id === 'tenant-configuration') return { id: 'tenant-configuration' };
       if (id === 'print-templates') return { id: 'print-templates' };
+      if (id === 'assistants') return { id: 'assistants' };
       if (id === 'document-numbering') return { id: 'document-numbering' };
       if (id === 'tenant-users') return { id: 'tenant-users' };
       if (id === 'tenant-export') return { id: 'tenant-export' };
@@ -997,7 +1017,7 @@ document.addEventListener('alpine:init', () => {
       if (this.currentPath.indexOf('/app/') === 0) return this.hostedAppTrail();
       const [top, rest, ...inner] = this.currentPath.split('/').filter(Boolean);
       if (top === 'settings') return this.settingsTrail(rest ? decodeURIComponent(rest) : '', inner.join('/'));
-      const BUILTIN = { inbox: 'Inbox', issues: 'Issues', documents: 'Documents', reports: 'Reports' };
+      const BUILTIN = { inbox: 'Inbox', proposals: 'Proposals', issues: 'Issues', documents: 'Documents', reports: 'Reports' };
       if (!BUILTIN[top]) return [];
       const label = T('application-core:shell.nav.' + top, BUILTIN[top]);
       const reports = Alpine.store('reports');
@@ -1014,6 +1034,7 @@ document.addEventListener('alpine:init', () => {
         'document-numbering': ['numbering', 'Document Numbering'],
         'tenant-users': ['tenantUsers', 'Users'],
         'print-templates': ['printTemplates', 'Print Templates'],
+        'assistants': ['assistants', 'Assistants'],
         'tenant-export': ['tenantExport', 'Data export'],
         'seed-packs': ['seedPacks', 'Data packs'],
       };

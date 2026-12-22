@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+import org.eclipse.dirigible.components.base.tenant.TenantResumeGuard;
 import org.eclipse.dirigible.components.base.tenant.TenantSuspensionParticipant;
 import org.eclipse.dirigible.components.tenants.domain.Tenant;
 import org.eclipse.dirigible.components.tenants.domain.TenantStatus;
@@ -43,6 +44,8 @@ class TenantSuspensionServiceTest {
     private final TenantService tenantService = mock(TenantService.class);
     private final List<String> calls = new ArrayList<>();
 
+    private final List<String> resumeRefusals = new ArrayList<>();
+
     private RecordingParticipant jobs;
     private RecordingParticipant listeners;
     private TenantSuspensionService service;
@@ -54,8 +57,10 @@ class TenantSuspensionServiceTest {
         TenantRegistrationService registrationService = new TenantRegistrationService(tenantService,
                 mock(TenantInitializationStatusCalculator.class), new DefaultTenantGuard("default-tenant"));
         // registered out of order on purpose: the service sorts them
+        TenantResumeGuard guard = tenantId -> resumeRefusals.stream()
+                                                            .findFirst();
         service = new TenantSuspensionService(tenantService, registrationService, List.of(listeners, jobs),
-                new DefaultTenantGuard("default-tenant"));
+                new DefaultTenantGuard("default-tenant"), List.of(guard));
         when(tenantService.save(any())).thenAnswer(invocation -> {
             Tenant saved = invocation.getArgument(0);
             calls.add("save " + saved.getStatus());
@@ -88,6 +93,37 @@ class TenantSuspensionServiceTest {
     /**
      * Suspending a suspended tenant runs the suspend half again - how a half-done suspend is finished.
      */
+    @Test
+    void aGuardRefusesTheResumeOfASuspendedTenantBeforeAnythingIsStarted() {
+        Tenant tenant = known("acme", TenantStatus.SUSPENDED);
+        resumeRefusals.add("its data is being imported");
+
+        ResponseStatusException refused =
+                assertThrows(ResponseStatusException.class, () -> service.changeStatus("acme", TenantStatus.PROVISIONED));
+
+        assertEquals(HttpStatus.CONFLICT, refused.getStatusCode());
+        assertTrue(refused.getReason()
+                          .contains("its data is being imported"),
+                refused.getReason());
+        assertEquals(List.of(), calls, "no participant resumed and nothing saved");
+        assertEquals(TenantStatus.SUSPENDED, tenant.getStatus());
+
+        resumeRefusals.clear();
+        service.changeStatus("acme", TenantStatus.PROVISIONED);
+        assertEquals(TenantStatus.PROVISIONED, tenant.getStatus(), "resumed once the guard has nothing against it");
+    }
+
+    @Test
+    void aGuardIsNotAskedForATenantThatRunsAndNeverForASuspend() {
+        known("acme", TenantStatus.PROVISIONED);
+        resumeRefusals.add("its data is being imported");
+
+        service.changeStatus("acme", TenantStatus.PROVISIONED);
+        service.changeStatus("acme", TenantStatus.SUSPENDED);
+
+        assertTrue(calls.contains("suspend jobs"), calls.toString());
+    }
+
     @Test
     void suspendingASuspendedTenantRunsTheSuspendHalfAgain() {
         known("acme", TenantStatus.SUSPENDED);

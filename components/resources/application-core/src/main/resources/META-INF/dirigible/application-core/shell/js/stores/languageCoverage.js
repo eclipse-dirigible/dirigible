@@ -118,8 +118,10 @@ document.addEventListener('alpine:init', () => {
         const data = await res.json();
         const locales = (Array.isArray(data.locales) ? data.locales : []).map(l => l.id || '');
         const translations = data.translations || {};
+        // A language finds its catalog by the platform's one rule, as the pages load it (#9463): de-AT
+        // reads a de-DE catalog by its primary subtag.
         return (app) => Alpine.store('locale').languages().filter(code => {
-          const locale = locales.find(id => id === code) || locales.find(id => id.indexOf(code + '-') === 0);
+          const locale = Alpine.store('locale').pick(locales, code);
           const catalog = locale && translations[locale] && translations[locale][app];
           return !!catalog && Object.keys(catalog).length > 0;
         });
@@ -141,7 +143,7 @@ document.addEventListener('alpine:init', () => {
 
     // What each app does not translate into the platform languages - the developers' to-do list, as
     // the lines of one warning per app: the languages it has no label catalog for (its pages fall back
-    // to the baked English labels, which is why English itself never counts), then per multilingual
+    // to the baked English labels, which is why English itself, in any region, never counts), then per multilingual
     // entity the records with no translation in a language it has labels for (or, without a readable
     // coverage, the languages it does not declare). An app with nothing to report is not listed.
     // Reactive on the scan, the platform set and the label catalogs.
@@ -149,7 +151,9 @@ document.addEventListener('alpine:init', () => {
       const platform = Alpine.store('locale').languages();
       return this.apps
                  .map(({ app, provided, translatableData, entities, labelled }) => {
-                   const screens = labelled ? platform.filter(code => code !== 'en' && !labelled.includes(code)) : [];
+                   const screens = labelled
+                     ? platform.filter(code => Alpine.store('locale').primarySubtag(code) !== 'en' && !labelled.includes(code))
+                     : [];
                    const lines = [];
                    if (screens.length > 0) {
                      lines.push(T('application-core:shell.settings.missingScreens', '{{app}} has no {{missing}} translation of its screens - its labels show in the default language.', { app, missing: screens.join(', ') }));
@@ -157,7 +161,8 @@ document.addEventListener('alpine:init', () => {
                    const judged = platform.filter(code => !screens.includes(code));
                    if (entities) {
                      entities.forEach(entity => judged.forEach(code => {
-                       const count = entity.untranslated[code];
+                       // the server counts by the primary subtag: a configured bg-BG is bg there (#9599)
+                       const count = entity.untranslated[Alpine.store('locale').primarySubtag(code)];
                        if (!(count > 0)) return;
                        lines.push(T('application-core:shell.settings.untranslatedRecords',
                          count === 1 ? '{{entity}}: {{count}} of {{total}} records has no {{language}} translation.'

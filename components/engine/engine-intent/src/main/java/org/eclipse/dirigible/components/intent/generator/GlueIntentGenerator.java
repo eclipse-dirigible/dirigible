@@ -1531,6 +1531,10 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             e.put("toProject", crossModel ? uses.resolveProject() : "");
             e.put("toPerspective", toPerspective);
             e.put("toPk", toPk);
+            // What a refusal names a row by instead of its key (#9548): the entity's label property - a
+            // document's number, a name - or "" to keep the key. Another model's entity is not known here.
+            e.put("toLabelProperty", crossModel ? "" : IntentEntities.labelFieldOf(byName.get(g.getTo())));
+            e.put("fromLabelProperty", crossModelSource ? "" : IntentEntities.labelFieldOf(source));
             // The role gate of the click (issue #7913): run() changes the source (its sourceStatus flip, a
             // back-link, a link row) and creates the target, so its caller must hold the WRITE gate of
             // both - exactly the roles their own generated controllers demand for the same writes. Without
@@ -1676,6 +1680,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 // from ("... from EmployeeTimesheet [7]") instead of the target property alone - which of a
                 // hundred lines is missing a value is the whole question the caller has (#7069).
                 e.put("fromItemPk", itemSource != null ? itemSource.keyField() : IntentEntities.keyFieldName(byName.get(items.getFrom())));
+                e.put("fromItemLabelProperty", itemSource != null ? "" : IntentEntities.labelFieldOf(byName.get(items.getFrom())));
                 // A document child's FK back to its master is, by convention, the master entity's name.
                 e.put("srcFkProperty", IntentNaming.pascalCase(g.getFrom()));
                 e.put("toFkProperty", IntentNaming.pascalCase(g.getTo()));
@@ -1774,7 +1779,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             }
             putRefusalNames(g, e, model, context, projectName, crossModelSource, crossModel);
             if (g.readsReport()) {
-                ReportItemsSupport.put(g, e, source, byName, model);
+                ReportItemsSupport.put(g, e, source, byName, model, projectName);
             }
             if (g.hasReportItems()) {
                 // The lines are a report's result rows (#8329), each cell read off the row; the items
@@ -1850,7 +1855,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * ({@link IntentNaming#customActionTranslationKey}).
      */
     static String refusalCatalog(IntentModel model, IntentGenerationContext context, String projectName) {
-        return projectName + ":" + modelBaseName(model, context) + "-model";
+        return projectName + ":" + IntentNaming.catalogPrefix(modelBaseName(model, context));
     }
 
     /**
@@ -2680,6 +2685,27 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                     }
                 }
                 e.put("promptFields", prompted);
+            }
+            List<Map<String, Object>> tools = ToolSupport.transitionTools(t.getName(), model);
+            if (!tools.isEmpty()) {
+                // The move is offered to assistants (intent `tools:` with `action:`, #9353): a call of the
+                // tool is a proposal the person confirms in the application, and only the confirmation
+                // reaches this controller. Each input the move asks for is an argument, in the JSON type
+                // its answer is posted in.
+                List<Map<String, Object>> inputs = new ArrayList<>();
+                for (org.eclipse.dirigible.components.intent.model.PromptFieldIntent p : t.getPrompt()) {
+                    FieldIntent field = p.getField() == null ? null : fieldNamed(entity, p.getField());
+                    RelationIntent relation = field == null && p.getField() != null ? toOneRelation(entity, p.getField()) : null;
+                    if (field == null && relation == null) {
+                        continue;
+                    }
+                    Map<String, Object> input = new LinkedHashMap<>();
+                    input.put("prop", IntentNaming.pascalCase(p.getField()));
+                    input.put("type", field == null ? "relation" : field.getType());
+                    inputs.add(input);
+                }
+                tools.forEach(tool -> tool.put("inputs", inputs));
+                e.put("tools", tools);
             }
             if (t.stampsNumber()) {
                 // The move issues the document (#8493): its stampOn: issue number is drawn and written

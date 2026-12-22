@@ -1,0 +1,79 @@
+name: helpdesk
+description: A small help desk whose tickets an AI assistant may read on a person's behalf, through the tools the intent declares
+
+entities:
+  - name: TicketStatus
+    fields:
+      - { name: id,   type: integer, primaryKey: true, generated: true }
+      - { name: name, type: string, required: true, length: 40 }
+
+  - name: Customer
+    fields:
+      - { name: id,    type: integer, primaryKey: true, generated: true }
+      - { name: name,  type: string, required: true, length: 80, description: The name the customer trades under }
+      - { name: city,  type: string, length: 80 }
+      # personal data the people of the help desk use, never handed to an assistant
+      - { name: email, type: string, length: 120, tools: false }
+
+  - name: Ticket
+    fields:
+      - { name: id,       type: integer, primaryKey: true, generated: true }
+      - { name: subject,  type: string, required: true, length: 200, description: "What the customer asked for, in one line" }
+      - { name: priority, type: string, length: 10, description: "LOW, NORMAL or HIGH" }
+      - { name: openedOn, type: date, description: The day the customer asked }
+      # the internal note stays in the application
+      - { name: internalNote, type: string, length: 500, tools: false }
+    relations:
+      - { name: customer, kind: manyToOne, to: Customer }
+      - { name: status,   kind: manyToOne, to: TicketStatus }
+
+reports:
+  - name: TicketsByStatus
+    source: Ticket
+    dimensions: [status]
+    measures: ["count(*)"]
+
+permissions:
+  - { role: SupportAgent, description: Works the tickets of the help desk, can: [Ticket:write, Customer:read, TicketStatus:read, TicketsByStatus:read] }
+
+tools:
+  - name: ticket
+    description: Reads one ticket by its id - its subject, priority, status, customer and the day it was opened.
+    read: Ticket
+  - name: find_tickets
+    description: Finds tickets by their status or their customer, or by a word of their subject.
+    search: Ticket
+    by: [status, customer]
+    text: [subject]
+    fields: [subject, priority, status, customer, openedOn]
+  - name: find_customers
+    description: Finds customers by their city or a part of their name, to learn the id a ticket search needs.
+    search: Customer
+    by: [city]
+    text: [name]
+  - name: tickets_by_status
+    description: How many tickets each status holds.
+    report: TicketsByStatus
+  - name: oldest_open_tickets
+    description: The tickets that are still open, the longest waiting first.
+    endpoint: custom.helpdesk.OldestOpenTickets
+
+seeds:
+  - name: ticket-statuses
+    entity: TicketStatus
+    rows:
+      - { id: 1, name: Open }
+      - { id: 2, name: Waiting }
+      - { id: 3, name: Closed }
+  - name: customers
+    entity: Customer
+    rows:
+      - { id: 1, name: Northwind Traders, city: Sofia, email: orders@northwind.example }
+      - { id: 2, name: Blue Harbour,      city: Varna, email: desk@blueharbour.example }
+  - name: tickets
+    entity: Ticket
+    rows:
+      - { id: 1, subject: Invoice 2041 shows the wrong address, priority: HIGH,   openedOn: "2026-11-02", internalNote: Call before noon, customer: 1, status: 1 }
+      - { id: 2, subject: Add a second delivery address,        priority: NORMAL, openedOn: "2026-11-20", customer: 1, status: 2 }
+      - { id: 3, subject: Export of last month's orders,        priority: LOW,    openedOn: "2026-12-01", customer: 2, status: 1 }
+      - { id: 4, subject: Password reset for the warehouse,     priority: NORMAL, openedOn: "2026-10-15", customer: 2, status: 3 }

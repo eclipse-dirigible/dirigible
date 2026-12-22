@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.data.processes.tenant.export;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -22,6 +23,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -125,6 +127,22 @@ class TenantExportServiceTest {
             found.sort((left, right) -> right.getId()
                                              .compareTo(left.getId()));
             return found;
+        });
+        when(exports.findByLinkHash(anyString())).thenAnswer(invocation -> rows.values()
+                                                                               .stream()
+                                                                               .filter(export -> invocation.getArgument(0)
+                                                                                                           .equals(export.getLinkHash()))
+                                                                               .findFirst());
+        when(exports.useLinkUp(anyLong(), anyString(), any())).thenAnswer(invocation -> {
+            TenantExport export = rows.get(invocation.<Long>getArgument(0));
+            boolean answers = export != null && invocation.getArgument(1)
+                                                          .equals(export.getLinkHash())
+                    && export.getLinkExpiresAt()
+                             .isAfter(invocation.getArgument(2));
+            if (answers) {
+                export.setLink(null, null);
+            }
+            return answers ? 1 : 0;
         });
         org.mockito.Mockito.doAnswer(invocation -> rows.remove(invocation.<Long>getArgument(0)))
                            .when(exports)
@@ -424,6 +442,126 @@ class TenantExportServiceTest {
         assertEquals(NOW.plus(Duration.ofDays(7)), rows.get(id)
                                                        .getExpiresAt(),
                 "a read failure does not expire the export");
+    }
+
+    /** A caller that did not get the first answer repeats the request, and starts nothing twice. */
+    @Test
+    void aCompleteExportAskedAgainWhileItRunsAnswersTheOneThatRuns() {
+        TenantExport first = service.requestComplete(ACME, "provisioner");
+
+        assertEquals(TenantExportProfile.COMPLETE, first.getProfile());
+        assertEquals(first.getId(), service.requestComplete(ACME, "provisioner")
+                                           .getId());
+        service.markRunning(first.getId());
+        assertEquals(first.getId(), service.requestComplete(ACME, "provisioner")
+                                           .getId());
+        assertEquals(1, rows.size());
+        verify(process, times(1)).start(first.getId());
+
+        // once it ended, the next request is a new export
+        service.complete(first.getId(), ARCHIVE, 3);
+        assertNotEquals(first.getId(), service.requestComplete(ACME, "provisioner")
+                                              .getId());
+    }
+
+    /**
+     * The one that runs is not the export the caller asked for, so it is not answered as if it were.
+     */
+    @Test
+    void aCompleteExportIsRefusedWhileAnOwnersRunsAndAnOwnersWhileACompleteOneDoes() {
+        service.request(ACME, "ann@example.com");
+        assertEquals("application-core:refusals.tenantExport.running", refusalKey(() -> service.requestComplete(ACME, "provisioner")));
+
+        service.requestComplete(GLOBEX, "provisioner");
+        assertEquals("application-core:refusals.tenantExport.running", refusalKey(() -> service.request(GLOBEX, "cid@example.com")));
+    }
+
+    @Test
+    void anOwnersExportIsOfTheApplicationsTables() {
+        long id = service.request(ACME, "ann@example.com")
+                         .id();
+
+        assertEquals(TenantExportProfile.APPLICATION, rows.get(id)
+                                                          .getProfile());
+    }
+
+    @Test
+    void aLinkAnswersOnceAndIsStoredAsItsHashOnly() {
+        long id = service.requestComplete(ACME, "provisioner")
+                         .getId();
+        service.complete(id, ARCHIVE, 3);
+
+        TenantExportService.Link link = service.link(ACME, id);
+
+        assertEquals(NOW.plus(Duration.ofMinutes(15)), link.expiresAt());
+        assertEquals(64, rows.get(id)
+                             .getLinkHash()
+                             .length());
+        assertNotEquals(link.token(), rows.get(id)
+                                          .getLinkHash());
+        assertEquals(Optional.of(id), service.useLink(link.token())
+                                             .map(TenantExport::getId));
+        assertEquals(Optional.empty(), service.useLink(link.token()), "the first request used it up");
+        assertNull(rows.get(id)
+                       .getLinkHash());
+    }
+
+    @Test
+    void aNewLinkEndsTheOneBefore() {
+        long id = service.requestComplete(ACME, "provisioner")
+                         .getId();
+        service.complete(id, ARCHIVE, 3);
+        TenantExportService.Link first = service.link(ACME, id);
+
+        TenantExportService.Link second = service.link(ACME, id);
+
+        assertEquals(Optional.empty(), service.useLink(first.token()));
+        assertEquals(Optional.of(id), service.useLink(second.token())
+                                             .map(TenantExport::getId));
+    }
+
+    @Test
+    void aLinkDoesNotAnswerPastItsLifeNorForAnExpiredExportNorForWhatIsNoLink() {
+        long id = service.requestComplete(ACME, "provisioner")
+                         .getId();
+        service.complete(id, ARCHIVE, 3);
+
+        TenantExportService.Link late = service.link(ACME, id);
+        now = NOW.plus(Duration.ofMinutes(15));
+        assertEquals(Optional.empty(), service.useLink(late.token()), "its life is over at the minute it ends");
+
+        TenantExportService.Link ofExpired = service.link(ACME, id);
+        rows.get(id)
+            .setExpiresAt(now);
+        assertEquals(Optional.empty(), service.useLink(ofExpired.token()), "the export itself expired");
+
+        assertEquals(Optional.empty(), service.useLink("never-made"));
+        assertEquals(Optional.empty(), service.useLink(""));
+        assertEquals(Optional.empty(), service.useLink(null));
+        assertEquals(Optional.empty(), service.useLink("x".repeat(201)), "what is longer than any token is not hashed");
+    }
+
+    @Test
+    void aLinkIsMadeOnlyForAnExportThatHasAnArchive() {
+        long running = service.requestComplete(ACME, "provisioner")
+                              .getId();
+        assertEquals("application-core:refusals.tenantExport.running", refusalKey(() -> service.link(ACME, running)));
+
+        service.fail(running, "stopped");
+        assertEquals("application-core:refusals.tenantExport.failed", refusalKey(() -> service.link(ACME, running)));
+
+        assertEquals(HttpStatus.NOT_FOUND, refusal(() -> service.link(GLOBEX, running)), "another tenant's export is not found");
+    }
+
+    @Test
+    void theManifestIsReadOnceThereIsAnArchive() throws IOException {
+        TenantExport export = service.requestComplete(ACME, "provisioner");
+        assertEquals(Optional.empty(), service.manifest(export));
+
+        service.complete(export.getId(), ARCHIVE, 3);
+        when(archives.manifest(export.getId())).thenReturn(Optional.of("{}"));
+
+        assertEquals(Optional.of("{}"), service.manifest(rows.get(export.getId())));
     }
 
     private static HttpStatus refusal(Executable call) {

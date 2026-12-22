@@ -1455,6 +1455,11 @@ class GlueGenerator {
         // the key existed defaults to the intent convention rather than rendering its own literal into
         // Java that would not compile.
         context.put("fromItemPk", strOr(item, "fromItemPk", "Id"));
+        // What a refusal names a row by instead of its key (#9548): the target's, the source's and the
+        // source line's label property. A .glue written before the keys existed names the key, as before.
+        context.put("toLabelProperty", strOr(item, "toLabelProperty", ""));
+        context.put("fromLabelProperty", strOr(item, "fromLabelProperty", ""));
+        context.put("fromItemLabelProperty", strOr(item, "fromItemLabelProperty", ""));
         // The source-row rule (issue #7091): the Criteria tail that narrows the item query, and the
         // authored message an unqualified row refuses the whole create-from with. Both default to the
         // empty string, so a .glue written before the keys existed renders the unfiltered clone loop it
@@ -1503,6 +1508,10 @@ class GlueGenerator {
         context.put("reportPerspective", NamingHelper.sanitizeJavaIdentifier(REPORT_PERSPECTIVE));
         context.put("reportParameters", asMaps(item.get("reportParameters")));
         context.put("reportCells", reportCells(item.get("reportCells")));
+        // What a refused cell names its column by (#9588): each column's label and its key in the
+        // report's catalog. A .glue written before the keys existed names the column by its alias.
+        context.put("reportCatalogJava", JavaLiterals.escape(strOr(item, "reportCatalog", "")));
+        context.put("reportColumns", reportColumns(item.get("reportColumns")));
         context.put("counterCells", reportCells(item.get("counterCells")));
         List<Map<String, Object>> where = reportCells(item.get("reportWhere"));
         where.forEach(term -> term.put("valueJavaLiteral", JavaLiterals.escape(strOr(term, "value", ""))));
@@ -1549,6 +1558,19 @@ class GlueGenerator {
      * @param raw the declared cells, may be absent
      * @return the cells the template renders
      */
+    /** The report columns a create-from's cells read, as Java string literals' content (#9588). */
+    private static List<Map<String, Object>> reportColumns(Object raw) {
+        List<Map<String, Object>> columns = new ArrayList<>();
+        for (Map<String, Object> declared : asMaps(raw)) {
+            Map<String, Object> column = new LinkedHashMap<>();
+            column.put("aliasJavaLiteral", JavaLiterals.escape(str(declared, "alias")));
+            column.put("labelJavaLiteral", JavaLiterals.escape(strOr(declared, "label", str(declared, "alias"))));
+            column.put("tIdJavaLiteral", JavaLiterals.escape(strOr(declared, "tId", "")));
+            columns.add(column);
+        }
+        return columns;
+    }
+
     private static List<Map<String, Object>> reportCells(Object raw) {
         List<Map<String, Object>> cells = new ArrayList<>();
         for (Map<String, Object> declared : asMaps(raw)) {
@@ -1693,6 +1715,49 @@ class GlueGenerator {
         bindPromptFields(item, context);
         context.put("refusalCatalogJava", javaStringOrNull(strOr(item, "refusalCatalog", "")));
         context.put("personalSurface", "false");
+        bindTransitionTools(item, context);
+    }
+
+    /**
+     * Binds the tools that propose the transition to assistants (intent {@code tools:} with
+     * {@code action:}, #9353): each tool's Java names, the write gate as a {@code @Roles} array, and
+     * the inputs the move asks for as typed arguments, each with the label its prompt is asked by. A
+     * .glue without the key offers none.
+     *
+     * @param item the descriptor
+     * @param context the template context, with its prompt fields bound
+     */
+    @SuppressWarnings("unchecked")
+    private static void bindTransitionTools(Map<String, Object> item, Map<String, Object> context) {
+        List<Map<String, Object>> tools = new ArrayList<>();
+        Map<String, Map<String, Object>> prompts = new LinkedHashMap<>();
+        ((List<Map<String, Object>>) context.get("promptFields")).forEach(field -> prompts.put(str(field, "prop"), field));
+        String writeRoles = strOr(item, "writeRoles", "");
+        for (Map<String, Object> declared : asMaps(item.get("tools"))) {
+            Map<String, Object> tool = new LinkedHashMap<>(declared);
+            ToolLiterals.name(tool);
+            // an empty gate admits nobody, as the run itself: the tool is then shown to nobody either
+            tool.put("rolesJava", writeRoles.isBlank() ? "\"\"" : ToolLiterals.quoted(writeRoles, null));
+            List<Map<String, Object>> inputs = new ArrayList<>();
+            for (Map<String, Object> input : asMaps(declared.get("inputs"))) {
+                Map<String, Object> prompt = prompts.get(str(input, "prop"));
+                if (prompt == null) {
+                    continue;
+                }
+                Map<String, Object> bound = new LinkedHashMap<>();
+                bound.put("prop", str(input, "prop"));
+                bound.put("javaClass", ToolLiterals.promptClass(str(input, "type")));
+                bound.put("labelJava", prompt.get("labelJava"));
+                bound.put("labelKeyJava", prompt.get("labelKeyJava"));
+                bound.put("documentationJava", JavaLiterals.escape(strOr(prompt, "label", str(input, "prop"))));
+                inputs.add(bound);
+            }
+            tool.put("inputs", inputs);
+            tools.add(tool);
+        }
+        context.put("tools", tools);
+        context.put("toolActionLabelJava", javaString(strOr(item, "actionLabel", NamingHelper.humanizeName(strOr(item, "name", "")))));
+        context.put("toolActionLabelKeyJava", javaStringOrNull(strOr(item, "actionLabelKey", "")));
     }
 
     /**

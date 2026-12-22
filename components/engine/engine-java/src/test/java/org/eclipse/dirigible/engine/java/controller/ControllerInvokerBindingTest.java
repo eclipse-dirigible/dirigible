@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import org.eclipse.dirigible.components.base.refusal.RefusalMessages;
+import org.eclipse.dirigible.sdk.db.ConcurrentWriteException;
 import org.eclipse.dirigible.sdk.http.Body;
 import org.eclipse.dirigible.sdk.http.Controller;
 import org.eclipse.dirigible.sdk.http.Get;
@@ -78,6 +79,41 @@ class ControllerInvokerBindingTest {
 
         assertEquals(200, resp.status());
         assertEquals("got-42", resp.body());
+    }
+
+    /**
+     * #9352: a date query parameter is read as an ISO date, absent when not sent, and a value that is
+     * not a date is refused about the parameter like any other value that does not bind.
+     */
+    @Test
+    void a_date_query_param_is_an_iso_date() throws Exception {
+        ControllerEntry entry = consumer.build(loaded(Demo.class));
+        Route since = entry.routes()
+                           .stream()
+                           .filter(r -> r.method()
+                                         .getName()
+                                         .equals("since"))
+                           .findFirst()
+                           .orElseThrow();
+
+        HttpServletRequest sent = mockRequest(null);
+        when(sent.getParameter("from")).thenReturn("2026-03-01");
+        FakeResponse read = new FakeResponse();
+        invoker.invoke(new RouteMatch(entry, since, Map.of()), sent, read);
+        assertEquals("from=2026-03-01", read.body());
+
+        FakeResponse absent = new FakeResponse();
+        invoker.invoke(new RouteMatch(entry, since, Map.of()), mockRequest(null), absent);
+        assertEquals("from=null", absent.body());
+
+        HttpServletRequest wrong = mockRequest(null);
+        when(wrong.getParameter("from")).thenReturn("01.03.2026");
+        FakeResponse refused = new FakeResponse();
+        invoker.invoke(new RouteMatch(entry, since, Map.of()), wrong, refused);
+        assertEquals(HttpStatus.BAD_REQUEST.value(), refused.getStatus(), refused.body());
+        Map<?, ?> body = new ObjectMapper().readValue(refused.body(), Map.class);
+        assertEquals("application-core:refusals.request.invalidValue", body.get("messageKey"), refused.body());
+        assertEquals("from", body.get("field"), refused.body());
     }
 
     @Test
@@ -445,7 +481,7 @@ class ControllerInvokerBindingTest {
     }
 
     @Test
-    void concurrent_write_exception_yields_409() {
+    void concurrent_write_exception_yields_409() throws Exception {
         ControllerEntry entry = consumer.build(loaded(Demo.class));
         Route route = entry.routes()
                            .stream()
@@ -458,11 +494,12 @@ class ControllerInvokerBindingTest {
         FakeResponse response = new FakeResponse();
         invoker.invoke(new RouteMatch(entry, route, Map.of()), mockRequest(null), response);
         // Another writer changed the same rows mid-write and the write was rolled back whole (#7716):
-        // a conflict the caller can repeat, not a server fault.
+        // a conflict the caller can repeat, not a server fault - refused with the platform's shared
+        // sentence, whose key the body carries (#9539).
         assertEquals(HttpStatus.CONFLICT.value(), response.getStatus());
-        assertTrue(response.body()
-                           .contains("try again"),
-                response.body());
+        Map<?, ?> body = new ObjectMapper().readValue(response.body(), Map.class);
+        assertEquals(ConcurrentWriteException.COLLIDED_TEXT, body.get("message"), response.body());
+        assertEquals("application-core:generated.checks.recordChangedConcurrently", body.get("messageKey"), response.body());
     }
 
     // --- fixtures --------------------------------------------------------------------------------
@@ -478,6 +515,11 @@ class ControllerInvokerBindingTest {
         @Get("/list")
         public String list(@QueryParam("limit") Integer limit) {
             return "limit=" + limit;
+        }
+
+        @Get("/since")
+        public String since(@QueryParam("from") java.time.LocalDate from) {
+            return "from=" + from;
         }
 
         @Post
@@ -557,8 +599,7 @@ class ControllerInvokerBindingTest {
 
         @Get("/collide")
         public String collide() {
-            throw new org.eclipse.dirigible.sdk.db.ConcurrentWriteException("changed by another write - reload it and try again",
-                    new IllegalStateException("Unexpected row count (expected row count 1 but was 0)"));
+            throw ConcurrentWriteException.collided(new IllegalStateException("Unexpected row count (expected row count 1 but was 0)"));
         }
     }
 

@@ -198,6 +198,13 @@
                 </executions>
                 <configuration>
                     <dotGitDirectory>../../.git</dotGitDirectory>
+                    <!-- Only the commit id is used (dirigible.properties). Every property the plugin
+                         sets becomes a system property of the test JVMs, where Hibernate resolves
+                         placeholders in all of them: a commit message containing "${" failed every
+                         application context at start, on the build of that commit only. -->
+                    <includeOnlyProperties>
+                        <includeOnlyProperty>^git\.commit\.id$</includeOnlyProperty>
+                    </includeOnlyProperties>
                 </configuration>
             </plugin>
         </plugins>

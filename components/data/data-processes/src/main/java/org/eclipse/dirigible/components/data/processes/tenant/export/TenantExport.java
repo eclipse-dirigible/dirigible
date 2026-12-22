@@ -81,10 +81,36 @@ public class TenantExport {
     @Column(name = "TENEXPORT_ERROR", columnDefinition = "VARCHAR", length = ERROR_LENGTH)
     private String error;
 
+    /** What it takes of the tenant's schema; a row from before the profiles is an owner's export. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "TENEXPORT_PROFILE", columnDefinition = "VARCHAR", length = 50)
+    private TenantExportProfile profile;
+
+    /**
+     * The SHA-256 of the one link its archive can be fetched with now; the link itself is kept nowhere.
+     */
+    @Column(name = "TENEXPORT_LINK_HASH", columnDefinition = "VARCHAR", length = 64)
+    private String linkHash;
+
+    /** Until when that link answers. */
+    @Column(name = "TENEXPORT_LINK_EXPIRES_AT", columnDefinition = "TIMESTAMP")
+    private Instant linkExpiresAt;
+
     /**
      * Instantiates an export for JPA.
      */
     TenantExport() {}
+
+    /**
+     * Instantiates a requested export of the application's tables.
+     *
+     * @param tenantId the tenant
+     * @param requestedBy who asks
+     * @param requestedAt when
+     */
+    TenantExport(String tenantId, String requestedBy, Instant requestedAt) {
+        this(tenantId, requestedBy, requestedAt, TenantExportProfile.APPLICATION);
+    }
 
     /**
      * Instantiates a requested export.
@@ -92,12 +118,14 @@ public class TenantExport {
      * @param tenantId the tenant
      * @param requestedBy who asks
      * @param requestedAt when
+     * @param profile what it takes
      */
-    TenantExport(String tenantId, String requestedBy, Instant requestedAt) {
+    TenantExport(String tenantId, String requestedBy, Instant requestedAt, TenantExportProfile profile) {
         this.tenantId = tenantId;
         this.requestedBy = requestedBy;
         this.requestedAt = requestedAt;
         this.status = TenantExportStatus.REQUESTED;
+        this.profile = profile;
     }
 
     public Long getId() {
@@ -187,5 +215,28 @@ public class TenantExport {
      */
     boolean isActive() {
         return status == TenantExportStatus.REQUESTED || status == TenantExportStatus.RUNNING;
+    }
+
+    public TenantExportProfile getProfile() {
+        return profile == null ? TenantExportProfile.APPLICATION : profile;
+    }
+
+    String getLinkHash() {
+        return linkHash;
+    }
+
+    Instant getLinkExpiresAt() {
+        return linkExpiresAt;
+    }
+
+    /**
+     * Gives the export the one link that answers from now on; a link it had no longer does.
+     *
+     * @param linkHash the link's hash
+     * @param linkExpiresAt until when it answers
+     */
+    void setLink(String linkHash, Instant linkExpiresAt) {
+        this.linkHash = linkHash;
+        this.linkExpiresAt = linkExpiresAt;
     }
 }

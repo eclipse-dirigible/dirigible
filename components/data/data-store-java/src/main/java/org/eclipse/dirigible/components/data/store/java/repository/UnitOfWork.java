@@ -34,7 +34,8 @@ import org.eclipse.dirigible.components.data.store.java.store.JavaEntityStore;
  * row it just wrote behaves as it would after a commit. Blocks nest; the outermost one owns the
  * commit. The events the writes record are handed to the broker only once the whole unit committed.
  * A document number drawn inside the block is part of it and comes back if the unit rolls back. The
- * change history deliberately stays outside it — a record of an attempt, not business state.
+ * change history deliberately stays outside it — a record of an attempt, not business state — and
+ * is written once the unit has ended.
  */
 public final class UnitOfWork {
 
@@ -53,10 +54,11 @@ public final class UnitOfWork {
     }
 
     /**
-     * Runs the given work as one transaction and returns its result, running it again (a few times,
-     * after a short pause) when the database rolled it back to break a deadlock - see
-     * {@link JavaEntityStore#inUnitOfWorkRetryingDeadlock(Supplier)}. Only for work that is safe to run
-     * again: it builds what it writes from its arguments and from what it reads inside the block.
+     * Runs the given work as one transaction and returns its result, running it again (after a short
+     * pause, for as long as a lock wait could last) when the database rolled it back to break a
+     * deadlock - see {@link JavaEntityStore#inUnitOfWorkRetryingDeadlock(Supplier)}. Only for work that
+     * is safe to run again: it builds what it writes from its arguments and from what it reads inside
+     * the block.
      *
      * @param <T> the result type
      * @param work the writes to perform together
@@ -65,6 +67,22 @@ public final class UnitOfWork {
     public static <T> T callRetryingDeadlock(Supplier<T> work) {
         return BeanProvider.getBean(JavaEntityStore.class)
                            .inUnitOfWorkRetryingDeadlock(work);
+    }
+
+    /**
+     * {@link #callRetryingDeadlock(Supplier)} for work that writes an entity its caller built, and
+     * changes it on the way (fills defaults, draws a number, takes over the generated key): every run
+     * starts from the entity as it was handed over - see
+     * {@link JavaEntityStore#inUnitOfWorkRetryingDeadlock(Object, Supplier)}.
+     *
+     * @param <T> the result type
+     * @param entity the entity the work writes
+     * @param work the writes to perform together
+     * @return whatever the work returned
+     */
+    public static <T> T callRetryingDeadlock(Object entity, Supplier<T> work) {
+        return BeanProvider.getBean(JavaEntityStore.class)
+                           .inUnitOfWorkRetryingDeadlock(entity, work);
     }
 
     /**

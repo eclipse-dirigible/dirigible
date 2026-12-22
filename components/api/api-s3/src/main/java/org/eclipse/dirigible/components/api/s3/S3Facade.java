@@ -9,7 +9,9 @@
  */
 package org.eclipse.dirigible.components.api.s3;
 
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.commons.config.Configuration;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.cms.TenantPathResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,18 +19,26 @@ import org.springframework.stereotype.Component;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.ResponseInputStream;
+import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.S3AsyncClient;
+import software.amazon.awssdk.services.s3.S3BaseClientBuilder;
 import software.amazon.awssdk.services.s3.model.*;
 import software.amazon.awssdk.transfer.s3.S3TransferManager;
+import software.amazon.awssdk.transfer.s3.model.CompletedDirectoryUpload;
 import software.amazon.awssdk.transfer.s3.model.DirectoryUpload;
+import software.amazon.awssdk.transfer.s3.model.FailedFileUpload;
 import software.amazon.awssdk.transfer.s3.model.UploadDirectoryRequest;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 /**
@@ -40,12 +50,6 @@ public class S3Facade {
      * The Constant logger.
      */
     private static final Logger logger = LoggerFactory.getLogger(S3Facade.class);
-    /** The Constant AWS_ACCESS_KEY_ID. */
-    private static final String AWS_ACCESS_KEY_ID = Configuration.get("AWS_ACCESS_KEY_ID");
-    /** The Constant AWS_SECRET_ACCESS_KEY. */
-    private static final String AWS_SECRET_ACCESS_KEY = Configuration.get("AWS_SECRET_ACCESS_KEY");
-    /** The Constant DIRIGIBLE_S3_PROVIDER. */
-    private static final String DIRIGIBLE_S3_PROVIDER = Configuration.get("DIRIGIBLE_S3_PROVIDER", "aws");
     /** The Constant LOCALSTACK_URI. */
     private static final String DEFAULT_LOCALSTACK_URI = "https://s3.localhost.localstack.cloud:4566";
 
@@ -60,7 +64,12 @@ public class S3Facade {
     /** The tenant path resolved. */
     private final TenantPathResolver tenantPathResolver;
     /** The s 3. */
-    private S3Client s3;
+    private volatile S3Client s3;
+    /**
+     * The message of the last failed initialisation, so a failure retried on every call is logged in
+     * full once.
+     */
+    private String lastInitFailure;
 
     /**
      * Instantiates a new s 3 facade.
@@ -79,15 +88,34 @@ public class S3Facade {
      */
     public static void uploadDirectory(String sourceDirectory) {
         String bucket = getBucketName();
-        S3TransferManager transferManager = S3TransferManager.create();
+        // creates the bucket of a configured store the first time, as every other operation does
+        S3Facade.get();
+        try (S3AsyncClient asyncClient = ClientSettings.fromConfiguration()
+                                                       .asyncClient();
+                S3TransferManager transferManager = S3TransferManager.builder()
+                                                                     .s3Client(asyncClient)
+                                                                     .build()) {
+            DirectoryUpload directoryUpload = transferManager.uploadDirectory(UploadDirectoryRequest.builder()
+                                                                                                    .source(Paths.get(sourceDirectory))
+                                                                                                    .s3Prefix(
+                                                                                                            INSTANCE.tenantPathResolver.resolve(
+                                                                                                                    FOLDER_SUFFIX))
+                                                                                                    .bucket(bucket)
+                                                                                                    .build());
 
-        DirectoryUpload directoryUpload = transferManager.uploadDirectory(UploadDirectoryRequest.builder()
-                                                                                                .source(Paths.get(sourceDirectory))
-                                                                                                .bucket(bucket)
-                                                                                                .build());
-
-        directoryUpload.completionFuture()
-                       .join();
+            CompletedDirectoryUpload completed = directoryUpload.completionFuture()
+                                                                .join();
+            if (!completed.failedTransfers()
+                          .isEmpty()) {
+                FailedFileUpload first = completed.failedTransfers()
+                                                  .get(0);
+                throw new IllegalStateException("Uploading [" + sourceDirectory + "] failed for " + completed.failedTransfers()
+                                                                                                             .size()
+                        + " file(s), the first: " + first.exception()
+                                                         .getMessage(),
+                        first.exception());
+            }
+        }
     }
 
     /**
@@ -156,6 +184,19 @@ public class S3Facade {
                                                                                      .key(o.key())
                                                                                      .build())
                                                            .collect(Collectors.toList());
+        deleteObjects(s3Client, bucket, objectIdentifiers, tenantPrefix);
+    }
+
+    /**
+     * Deletes the keys in batches of at most {@value #DELETE_BATCH_SIZE}.
+     *
+     * @param s3Client the client
+     * @param bucket the bucket
+     * @param objectIdentifiers the keys
+     * @param scope the prefix or key the delete is about, named in the error
+     * @throws IllegalStateException if S3 reports a key it could not delete
+     */
+    private static void deleteObjects(S3Client s3Client, String bucket, List<ObjectIdentifier> objectIdentifiers, String scope) {
         for (int from = 0; from < objectIdentifiers.size(); from += DELETE_BATCH_SIZE) {
             List<ObjectIdentifier> batch = objectIdentifiers.subList(from, Math.min(from + DELETE_BATCH_SIZE, objectIdentifiers.size()));
             DeleteObjectsRequest deleteObjectsRequest = DeleteObjectsRequest.builder()
@@ -169,11 +210,12 @@ public class S3Facade {
                                            .errors();
             if (!errors.isEmpty()) {
                 S3Error first = errors.get(0);
-                throw new IllegalStateException("Could not delete [" + errors.size() + "] object(s) under [" + tenantPrefix
-                        + "] in bucket [" + bucket + "], the first one [" + first.key() + "]: " + first.code() + " " + first.message());
+                throw new IllegalStateException("Could not delete [" + errors.size() + "] object(s) under [" + scope + "] in bucket ["
+                        + bucket + "], the first one [" + first.key() + "]: " + first.code() + " " + first.message());
             }
         }
     }
+
 
     /**
      * Gets the s3 client.
@@ -191,53 +233,191 @@ public class S3Facade {
      */
     public static S3Facade get() {
         if (INSTANCE.s3 == null) {
-            INSTANCE.initClient();
+            try {
+                INSTANCE.initClient();
+            } catch (RuntimeException ex) {
+                INSTANCE.logInitFailure(ex);
+                throw ex;
+            }
         }
         return INSTANCE;
     }
 
     /**
-     * Initializes the client.
+     * Initializes the client once, for concurrent first callers alike. The client is published only
+     * after the bucket of a configured store is known to exist, so a failed initialization leaves no
+     * half-initialized client for later calls to use silently - the next call tries again.
      */
-    private void initClient() {
-        String bucket = getBucketName();
+    private synchronized void initClient() {
+        if (s3 != null) {
+            return;
+        }
+        String provider = Configuration.get("DIRIGIBLE_S3_PROVIDER", "aws");
+        ClientSettings settings = ClientSettings.fromConfiguration();
 
-        if (DIRIGIBLE_S3_PROVIDER.equals("aws")) {
-            if (AWS_ACCESS_KEY_ID == null || AWS_SECRET_ACCESS_KEY == null) {
+        boolean ensureBucket;
+        if (provider.equals("aws")) {
+            if (settings.accessKeyId() == null || settings.secretAccessKey() == null) {
                 logger.warn("AWS_ACCESS_KEY_ID or AWS_SECRET_ACCESS_KEY not set, so assuming runing on AWS");
-                s3 = S3Client.builder()
-                             .build();
-            } else {
-                AwsBasicCredentials credentials = AwsBasicCredentials.create(AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY);
-                s3 = S3Client.builder()
-                             .credentialsProvider(StaticCredentialsProvider.create(credentials))
-                             .build();
             }
-        } else if (DIRIGIBLE_S3_PROVIDER.equals("localstack")) {
-            s3 = S3Client.builder()
-                         .endpointOverride(URI.create(DEFAULT_LOCALSTACK_URI))
-                         .build();
-            createBucket(bucket);
+            ensureBucket = settings.endpoint() != null;
+        } else if (provider.equals("localstack")) {
+            ensureBucket = true;
         } else {
-            logger.warn("Unknown S3 provider via DIRIGIBLE_S3_PROVIDER: " + DIRIGIBLE_S3_PROVIDER);
+            logger.warn("Unknown S3 provider via DIRIGIBLE_S3_PROVIDER: {}", LogSanitizer.sanitize(provider));
+            return;
+        }
+
+        S3Client client = settings.client();
+        try {
+            if (ensureBucket) {
+                ensureBucket(client, getBucketName(), settings.location());
+            }
+        } catch (RuntimeException ex) {
+            client.close();
+            throw ex;
+        }
+        s3 = client;
+        lastInitFailure = null;
+    }
+
+    /**
+     * Initialisation is retried on every call while it fails, so the full ERROR is logged the first
+     * time a failure message occurs and a repeat of the same one at DEBUG.
+     */
+    private void logInitFailure(RuntimeException ex) {
+        if (Objects.equals(lastInitFailure, ex.getMessage())) {
+            logger.debug("S3 initialisation failed again: {}", LogSanitizer.sanitize(ex.getMessage()), ex);
+        } else {
+            lastInitFailure = ex.getMessage();
+            logger.error("S3 initialisation failed: {}", LogSanitizer.sanitize(ex.getMessage()), ex);
         }
     }
 
     /**
-     * Creates the bucket.
+     * Builds an S3 client. A blank endpoint, region or credential pair leaves that part to the SDK's
+     * default chain.
      *
-     * @param bucket the bucket
+     * @param endpoint the endpoint override of an S3-compatible store, or null
+     * @param region the region, or null
+     * @param pathStyleAccess whether buckets are addressed in the request path
+     * @param accessKeyId the access key id, or null
+     * @param secretAccessKey the secret access key, or null
+     * @return the client
      */
-    private void createBucket(String bucket) {
-        CreateBucketRequest createBucketRequest = CreateBucketRequest.builder()
-                                                                     .bucket(bucket)
-                                                                     .build();
+    static S3Client buildClient(String endpoint, String region, boolean pathStyleAccess, String accessKeyId, String secretAccessKey) {
+        return new ClientSettings(endpoint, region, pathStyleAccess, accessKeyId, secretAccessKey).client();
+    }
 
-        try {
-            s3.createBucket(createBucketRequest);
-        } catch (BucketAlreadyOwnedByYouException ex) {
-            logger.debug("Bucket: [" + bucket + "] already created", ex);
+    /**
+     * The settings every S3 client of the facade - the synchronous one and the asynchronous one the
+     * transfer manager needs - is built from, so they cannot drift.
+     *
+     * @param endpoint the endpoint override of an S3-compatible store, or null
+     * @param region the region, or null
+     * @param pathStyleAccess whether buckets are addressed in the request path
+     * @param accessKeyId the access key id, or null
+     * @param secretAccessKey the secret access key, or null
+     */
+    record ClientSettings(String endpoint, String region, boolean pathStyleAccess, String accessKeyId, String secretAccessKey) {
+
+        /**
+         * Reads the settings. {@code AWS_REGION} wins over {@code AWS_DEFAULT_REGION}, which is used only
+         * when it is unset.
+         *
+         * @return the settings
+         */
+        static ClientSettings fromConfiguration() {
+            String endpoint = Configuration.get("DIRIGIBLE_S3_ENDPOINT");
+            if (endpoint == null && "localstack".equals(Configuration.get("DIRIGIBLE_S3_PROVIDER", "aws"))) {
+                endpoint = DEFAULT_LOCALSTACK_URI;
+            }
+            String region = Configuration.get("AWS_REGION");
+            if (region == null || region.isBlank()) {
+                region = Configuration.get("AWS_DEFAULT_REGION");
+            }
+            return new ClientSettings(endpoint, region, Boolean.parseBoolean(Configuration.get("DIRIGIBLE_S3_PATH_STYLE_ACCESS", "false")),
+                    Configuration.get("AWS_ACCESS_KEY_ID"), Configuration.get("AWS_SECRET_ACCESS_KEY"));
         }
+
+        /** Where the store is, for a message an operator reads: the endpoint, else the AWS region. */
+        String location() {
+            if (endpoint != null && !endpoint.isBlank()) {
+                return endpoint.trim();
+            }
+            return "AWS, region " + (region == null || region.isBlank() ? "from the SDK default chain" : region.trim());
+        }
+
+        S3Client client() {
+            return configure(S3Client.builder()).build();
+        }
+
+        S3AsyncClient asyncClient() {
+            return configure(S3AsyncClient.builder()).build();
+        }
+
+        private <B extends S3BaseClientBuilder<B, C>, C> B configure(B builder) {
+            builder.forcePathStyle(pathStyleAccess);
+            if (endpoint != null && !endpoint.isBlank()) {
+                builder.endpointOverride(URI.create(endpoint.trim()));
+            }
+            if (region != null && !region.isBlank()) {
+                builder.region(Region.of(region.trim()));
+            }
+            if (accessKeyId != null && secretAccessKey != null) {
+                builder.credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create(accessKeyId, secretAccessKey)));
+            }
+            return builder;
+        }
+    }
+
+    /**
+     * Makes sure the bucket exists. A bucket that is already there is left alone, so keys that may not
+     * create buckets work; it is created only when missing, and a concurrent creator winning is fine. A
+     * refusal or an unreachable store fails with a message naming the bucket and the location.
+     *
+     * @param client the client
+     * @param bucket the bucket
+     * @param location the endpoint or AWS region, for the messages
+     * @throws IllegalStateException if the bucket cannot be checked or created
+     */
+    static void ensureBucket(S3Client client, String bucket, String location) {
+        try {
+            client.headBucket(HeadBucketRequest.builder()
+                                               .bucket(bucket)
+                                               .build());
+            return;
+        } catch (NoSuchBucketException ex) {
+            logger.debug("Bucket: [{}] is missing, creating it", LogSanitizer.sanitize(bucket), ex);
+        } catch (S3Exception ex) {
+            if (ex.statusCode() == 403) {
+                // a store answers 403, not 404, on HeadBucket when the key lacks ListBucket
+                throw new IllegalStateException("The configured credentials are not allowed to access S3 bucket [" + bucket + "] at ["
+                        + location + "]: it may not exist, or the credentials may lack the permission to list it", ex);
+            }
+            throw ex;
+        } catch (SdkClientException ex) {
+            throw unreachable(location, ex);
+        }
+        try {
+            client.createBucket(CreateBucketRequest.builder()
+                                                   .bucket(bucket)
+                                                   .build());
+        } catch (BucketAlreadyOwnedByYouException | BucketAlreadyExistsException ex) {
+            logger.debug("Bucket: [{}] already created", LogSanitizer.sanitize(bucket), ex);
+        } catch (S3Exception ex) {
+            if (ex.statusCode() == 403) {
+                throw new IllegalStateException("S3 bucket [" + bucket + "] does not exist at [" + location
+                        + "] and the configured credentials are not allowed to create it", ex);
+            }
+            throw ex;
+        } catch (SdkClientException ex) {
+            throw unreachable(location, ex);
+        }
+    }
+
+    private static IllegalStateException unreachable(String location, SdkClientException ex) {
+        return new IllegalStateException("The S3 store at [" + location + "] could not be reached", ex);
     }
 
     /**
@@ -340,6 +520,181 @@ public class S3Facade {
     }
 
     /**
+     * Renames a file or a folder. S3 has no rename, so every key is copied to its new key and the old
+     * keys are deleted only after all the copies succeeded: a failure part-way leaves the source
+     * untouched (the copies made so far, and only those, are removed again), never half-renamed. A
+     * folder is every key under its prefix, the zero-byte folder marker included. Both paths go through
+     * the tenant prefix like every other operation of this class.
+     * <p>
+     * Once every copy exists the rename has happened and the new location is the truth: should deleting
+     * the old keys then fail (it is tried twice), that is logged with the leftover keys and the call
+     * returns normally, so whoever carried access rules to the new location keeps them there.
+     * <p>
+     * S3's CopyObject has no "only if absent" condition, so a name taken between the checks and the
+     * copy of that key cannot be excluded entirely; each key is checked again right before it is
+     * copied, and a rollback removes only keys this call created, never a key that was there before it
+     * copied.
+     *
+     * @param path the file ({@code a/b.txt}) or folder ({@code a/b/}) to rename
+     * @param newPath the new path, of the same kind
+     * @throws Refusal (409) if the target name is taken: a file or folder (or, for a file, a folder of
+     *         that name) already exists there
+     * @throws IllegalArgumentException if the paths are of different kinds, or a folder would move into
+     *         itself, or the folder does not exist
+     * @throws IllegalStateException if a copy failed (nothing was renamed then)
+     */
+    public static void rename(String path, String newPath) {
+        String source = INSTANCE.tenantPathResolver.resolve(path);
+        String target = INSTANCE.tenantPathResolver.resolve(newPath);
+        boolean folder = isFolderPath(source);
+        if (folder != isFolderPath(target)) {
+            throw new IllegalArgumentException("Cannot rename [" + source + "] to [" + target + "]: a file cannot become a folder");
+        }
+        if (source.equals(target)) {
+            return;
+        }
+        if (folder && target.startsWith(source)) {
+            throw new IllegalArgumentException("Cannot rename folder [" + source + "] into itself [" + target + "]");
+        }
+        String bucket = getBucketName();
+        S3Client s3Client = S3Facade.get()
+                                    .getS3Client();
+        List<String> sourceKeys = folder ? keysUnder(s3Client, bucket, source) : List.of(source);
+        if (folder && sourceKeys.isEmpty()) {
+            throw new IllegalArgumentException("Cannot rename [" + source + "]: no such folder");
+        }
+        if (nameTaken(s3Client, bucket, target, folder)) {
+            throw targetTaken(source, target);
+        }
+
+        List<String> copied = new ArrayList<>();
+        try {
+            for (String key : sourceKeys) {
+                String newKey = target + key.substring(source.length());
+                if (objectExists(s3Client, bucket, newKey)) {
+                    throw targetTaken(source, newKey);
+                }
+                s3Client.copyObject(CopyObjectRequest.builder()
+                                                     .sourceBucket(bucket)
+                                                     .sourceKey(key)
+                                                     .destinationBucket(bucket)
+                                                     .destinationKey(newKey)
+                                                     .build());
+                copied.add(newKey);
+            }
+        } catch (Refusal ex) {
+            removeQuietly(s3Client, bucket, copied, target);
+            throw ex;
+        } catch (RuntimeException ex) {
+            removeQuietly(s3Client, bucket, copied, target);
+            throw new IllegalStateException("Could not rename [" + source + "] to [" + target + "] in bucket [" + bucket
+                    + "], nothing was renamed: " + ex.getMessage(), ex);
+        }
+
+        deleteOldKeys(s3Client, bucket, sourceKeys, source, target);
+    }
+
+    private static Refusal targetTaken(String source, String target) {
+        logger.warn("Cannot rename [{}]: [{}] already exists", LogSanitizer.sanitize(source), LogSanitizer.sanitize(target));
+        String trimmed = target.endsWith(FOLDER_SUFFIX) ? target.substring(0, target.length() - 1) : target;
+        return Refusal.conflict("application-core:refusals.cms.nameTaken", "An item named {name} already exists in this folder.", "name",
+                trimmed.substring(trimmed.lastIndexOf('/') + 1));
+    }
+
+    /**
+     * Whether the target name is taken: its key, a folder of that name for a file, a file of that name
+     * for a folder.
+     */
+    private static boolean nameTaken(S3Client s3Client, String bucket, String target, boolean folder) {
+        if (folder) {
+            return !keysUnder(s3Client, bucket, target, 1).isEmpty()
+                    || objectExists(s3Client, bucket, target.substring(0, target.length() - 1));
+        }
+        return objectExists(s3Client, bucket, target) || !keysUnder(s3Client, bucket, target + FOLDER_SUFFIX, 1).isEmpty();
+    }
+
+    /**
+     * Deletes the old keys once the copies exist; a failure (after one retry) is logged, never thrown.
+     */
+    private static void deleteOldKeys(S3Client s3Client, String bucket, List<String> sourceKeys, String source, String target) {
+        try {
+            deleteObjects(s3Client, bucket, toIdentifiers(sourceKeys), source);
+            return;
+        } catch (RuntimeException first) {
+            logger.warn("Deleting the old keys of [{}] failed, trying once more", LogSanitizer.sanitize(source), first);
+        }
+        try {
+            deleteObjects(s3Client, bucket, toIdentifiers(sourceKeys), source);
+        } catch (RuntimeException ex) {
+            logger.error(
+                    "Renamed [{}] to [{}] in bucket [{}], but the old keys could not all be deleted and are left behind ([{}] key(s), the first [{}])",
+                    LogSanitizer.sanitize(source), LogSanitizer.sanitize(target), LogSanitizer.sanitize(bucket), sourceKeys.size(),
+                    LogSanitizer.sanitize(sourceKeys.get(0)), ex);
+        }
+    }
+
+    private static boolean objectExists(S3Client s3Client, String bucket, String key) {
+        try {
+            s3Client.headObject(HeadObjectRequest.builder()
+                                                 .bucket(bucket)
+                                                 .key(key)
+                                                 .build());
+            return true;
+        } catch (NoSuchKeyException ex) {
+            logger.debug("[{}] is missing", LogSanitizer.sanitize(key), ex);
+            return false;
+        }
+    }
+
+    private static List<String> keysUnder(S3Client s3Client, String bucket, String prefix) {
+        return keysUnder(s3Client, bucket, prefix, Integer.MAX_VALUE);
+    }
+
+    /** Lists the keys under the prefix, page by page, up to {@code limit} of them. */
+    private static List<String> keysUnder(S3Client s3Client, String bucket, String prefix, int limit) {
+        List<String> keys = new ArrayList<>();
+        String continuationToken = null;
+        do {
+            ListObjectsV2Response page = s3Client.listObjectsV2(ListObjectsV2Request.builder()
+                                                                                    .bucket(bucket)
+                                                                                    .prefix(prefix)
+                                                                                    .continuationToken(continuationToken)
+                                                                                    .build());
+            for (S3Object object : page.contents()) {
+                keys.add(object.key());
+                if (keys.size() >= limit) {
+                    return keys;
+                }
+            }
+            continuationToken = Boolean.TRUE.equals(page.isTruncated()) ? page.nextContinuationToken() : null;
+        } while (continuationToken != null);
+        return keys;
+    }
+
+    private static List<ObjectIdentifier> toIdentifiers(List<String> keys) {
+        return keys.stream()
+                   .map(key -> ObjectIdentifier.builder()
+                                               .key(key)
+                                               .build())
+                   .collect(Collectors.toList());
+    }
+
+    /**
+     * Takes back the copies of a rename that failed; a failure here is logged, the source is intact.
+     */
+    private static void removeQuietly(S3Client s3Client, String bucket, List<String> copiedKeys, String target) {
+        if (copiedKeys.isEmpty()) {
+            return;
+        }
+        try {
+            deleteObjects(s3Client, bucket, toIdentifiers(copiedKeys), target);
+        } catch (RuntimeException ex) {
+            logger.warn("Could not remove the [{}] partial copy(ies) under [{}] after a failed rename", copiedKeys.size(),
+                    LogSanitizer.sanitize(target), ex);
+        }
+    }
+
+    /**
      * Exists.
      *
      * @param keyName the key name
@@ -404,12 +759,10 @@ public class S3Facade {
      * @param bucket the bucket
      */
     public static void setClientForTestContainer(URI localstackUri, String bucket) {
+        S3Client client = buildClient(localstackUri.toString(), null, false, null, null);
+        ensureBucket(client, bucket, localstackUri.toString());
         S3Facade.get()
-                .setS3Client(S3Client.builder()
-                                     .endpointOverride(localstackUri)
-                                     .build());
-        S3Facade.get()
-                .createBucket(bucket);
+                .setS3Client(client);
     }
 
     /**

@@ -17,6 +17,7 @@ import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.data.csvim.domain.CsvFile;
 import org.eclipse.dirigible.components.data.csvim.domain.Csvim;
 import org.eclipse.dirigible.components.data.csvim.processor.CsvimProcessor;
+import org.eclipse.dirigible.components.data.csvim.service.CsvimService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -33,6 +34,14 @@ import org.springframework.stereotype.Component;
  * content changes; otherwise it is imported, and later changes re-import create-if-absent as for
  * any csvim - from then on the rows are the tenant's own. The decision is recorded BEFORE the
  * import starts, so a retry of a failed import is not mistaken for a tenant that holds data.
+ *
+ * <p>
+ * A child demo whose own tables are empty but whose parent csvim was skipped lists the parent
+ * tables in {@code alsoEmpty} (#9480): a listed table that holds rows skips the child too. The one
+ * exception is a listed table another guarded csvim imports into and was itself admitted to for the
+ * tenant - its rows are the demo parents the child refers to. Without it the outcome would depend
+ * on the order the two csvim files are synchronized in: the parent first, and the child would find
+ * the parent demo's own rows in a tenant that was empty a moment ago.
  */
 @Component
 public class CsvimImportGuard {
@@ -47,6 +56,7 @@ public class CsvimImportGuard {
 
     private final CsvimImportGuardRepository decisions;
     private final CsvimProcessor csvimProcessor;
+    private final CsvimService csvimService;
     private final TenantContext tenantContext;
 
     /**
@@ -54,11 +64,14 @@ public class CsvimImportGuard {
      *
      * @param decisions the recorded decisions
      * @param csvimProcessor the processor that looks into the target tables
+     * @param csvimService the synchronized csvim files, for the ones that import into a listed table
      * @param tenantContext the tenant context
      */
-    public CsvimImportGuard(CsvimImportGuardRepository decisions, CsvimProcessor csvimProcessor, TenantContext tenantContext) {
+    public CsvimImportGuard(CsvimImportGuardRepository decisions, CsvimProcessor csvimProcessor, CsvimService csvimService,
+            TenantContext tenantContext) {
         this.decisions = decisions;
         this.csvimProcessor = csvimProcessor;
+        this.csvimService = csvimService;
         this.tenantContext = tenantContext;
     }
 
@@ -80,7 +93,7 @@ public class CsvimImportGuard {
                                                 .map(CsvimImportGuardRecord::getDecision)
                                                 .orElse(null);
         if (decision == null) {
-            decision = decide(csvim);
+            decision = decide(csvim, tenantId);
             decisions.save(new CsvimImportGuardRecord(tenantId, csvim.getKey(), decision, Instant.now()));
             if (decision == CsvimImportDecision.SKIPPED) {
                 LOGGER.info("SKIPPED csvim [{}] for tenant [{}]: its importInto is [{}] and a target table already holds rows.",
@@ -90,11 +103,43 @@ public class CsvimImportGuard {
         return decision == CsvimImportDecision.IMPORTED;
     }
 
-    private CsvimImportDecision decide(Csvim csvim) throws Exception {
+    private CsvimImportDecision decide(Csvim csvim, String tenantId) throws Exception {
         List<CsvFile> files = csvim.getFiles();
-        if (files != null && !csvimProcessor.allTablesEmpty(files, csvim.getDatasource())) {
+        if (files == null) {
+            return CsvimImportDecision.IMPORTED;
+        }
+        if (!csvimProcessor.allTablesEmpty(files, csvim.getDatasource())) {
             return CsvimImportDecision.SKIPPED;
         }
+        for (String table : csvimProcessor.listedTablesWithRows(files, csvim.getAlsoEmpty(), csvim.getDatasource())) {
+            if (!isFilledByAnAdmittedCsvim(table, csvim, tenantId)) {
+                return CsvimImportDecision.SKIPPED;
+            }
+        }
         return CsvimImportDecision.IMPORTED;
+    }
+
+    /**
+     * Whether the rows of a listed table are a demo's own: another guarded csvim imports into the
+     * table, in the same data source, and was admitted for the tenant.
+     */
+    private boolean isFilledByAnAdmittedCsvim(String table, Csvim csvim, String tenantId) {
+        for (Csvim other : csvimService.getAll()) {
+            if (EMPTY_TABLES.equals(other.getImportInto()) && !other.getKey()
+                                                                    .equals(csvim.getKey())
+                    && csvimProcessor.isSameDataSource(csvim.getDatasource(), other.getDatasource()) && importsInto(other, table)
+                    && decisions.findByTenantIdAndCsvimKey(tenantId, other.getKey())
+                                .map(CsvimImportGuardRecord::getDecision)
+                                .orElse(null) == CsvimImportDecision.IMPORTED) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean importsInto(Csvim csvim, String table) {
+        List<CsvFile> files = csvim.getFiles();
+        return files != null && files.stream()
+                                     .anyMatch(file -> table.equals(file.getTable()));
     }
 }

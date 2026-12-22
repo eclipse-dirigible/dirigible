@@ -188,6 +188,7 @@ public class CsvimProcessor {
             }
 
             String pkName = getPkName(tableMetadata, csvParser.getHeaderNames());
+            List<String> keyColumns = keyColumnsOf(csvFile, tableMetadata, csvParser.getHeaderNames());
 
             List<CSVRecord> recordsToInsert = new ArrayList<>();
             List<CSVRecord> recordsToUpdate = new ArrayList<>();
@@ -213,6 +214,12 @@ public class CsvimProcessor {
                 }
                 if (skipComparing) {
                     recordsToInsert.add(csvRecord);
+                } else if (!keyColumns.isEmpty()) {
+                    if (recordExists(targetSchema, tableMetadata, keyColumns, csvRecord, csvParser.getHeaderNames(), csvFile, connection)) {
+                        recordsToUpdate.add(csvRecord);
+                    } else {
+                        recordsToInsert.add(csvRecord);
+                    }
                 } else {
                     String pkValueForCSVRecord = getPkValueForCSVRecord(csvRecord, tableMetadata, csvParser.getHeaderNames());
 
@@ -229,7 +236,7 @@ public class CsvimProcessor {
                 if (countBatch >= batchSize) {
                     countBatch = 0;
                     imported = writeBatch(dataSource, connection, targetSchema, tableMetadata, recordsToInsert, recordsToUpdate,
-                            csvParser.getHeaderNames(), pkName, csvFile, imported);
+                            csvParser.getHeaderNames(), pkName, keyColumns, csvFile, imported);
                     recordsToInsert.clear();
                     recordsToUpdate.clear();
                     progress.accept(countAll);
@@ -237,7 +244,7 @@ public class CsvimProcessor {
             }
 
             writeBatch(dataSource, connection, targetSchema, tableMetadata, recordsToInsert, recordsToUpdate, csvParser.getHeaderNames(),
-                    pkName, csvFile, imported);
+                    pkName, keyColumns, csvFile, imported);
             progress.accept(countAll);
             updateSequence(csvFile, connection, countAll);
             if (countAll > 0) {
@@ -295,17 +302,23 @@ public class CsvimProcessor {
     /**
      * Walks JDBC metadata for the freshly-loaded table, finds every {@code IS_AUTOINCREMENT == YES}
      * column, and advances its internal counter to {@code MAX(col) + 1} - or to the identity's floor,
-     * its start value, when that is higher (#9275), so a create never lands in a seeded key range. Most
-     * engines (H2, PostgreSQL, MSSQL, MySQL) do not auto-advance an identity counter when the INSERT
-     * supplies an explicit value, which leaves the next "generate-me-one" INSERT colliding with the
-     * seeded rows on PK = 1.
+     * its start value, when that is higher (#9275), so a create never lands in a seeded key range - and
+     * never moves it below where it stands (#9598), so a deleted record's id is not handed out again.
+     * Most engines (H2, PostgreSQL, MSSQL, MySQL) do not auto-advance an identity counter when the
+     * INSERT supplies an explicit value, which leaves the next "generate-me-one" INSERT colliding with
+     * the seeded rows on PK = 1.
      *
      * <p>
      * Failures here are logged and swallowed — the CSV data is already persisted, and not every dialect
      * supports identity restart in a portable way. Production traffic will surface the same collision
      * the user already saw if the restart fails, but at least the seeded rows survive.
+     *
+     * @param dataSource the data source the table is in
+     * @param connection a connection to it
+     * @param schema the table's schema
+     * @param tableName the table that was loaded
      */
-    private void restartIdentityColumns(DirigibleDataSource dataSource, Connection connection, String schema, String tableName) {
+    public void restartIdentityColumns(DirigibleDataSource dataSource, Connection connection, String schema, String tableName) {
         try (ResultSet cols = connection.getMetaData()
                                         .getColumns(connection.getCatalog(), schema, tableName, "%")) {
             while (cols.next()) {
@@ -314,9 +327,14 @@ public class CsvimProcessor {
                 }
                 String column = cols.getString("COLUMN_NAME");
                 try {
-                    // never below the identity's floor (#9275): seeded keys stay in their own range
+                    // never below the identity's floor (#9275): seeded keys stay in their own range - and
+                    // never below where the counter stands (#9598): a counter moved back hands a deleted
+                    // record's id out again, and whatever still names that id - its history, its events,
+                    // its translations - names the new record
                     Long floor = IdentityFloors.liveStart(connection, schema, tableName, column);
-                    long next = Math.max(computeNextValue(connection, schema, tableName, column), floor != null ? floor : 1L);
+                    Long counter = IdentityFloors.liveNext(connection, schema, tableName, column);
+                    long next = Math.max(computeNextValue(connection, schema, tableName, column),
+                            Math.max(floor != null ? floor : 1L, counter != null ? counter : 1L));
                     executeIdentityRestart(dataSource, connection, schema, tableName, column, next);
                     logger.info("Advanced IDENTITY counter on [{}.{}.{}] to [{}]", sanitize(schema), sanitize(tableName), sanitize(column),
                             next);
@@ -550,17 +568,71 @@ public class CsvimProcessor {
      * @throws Exception when a table cannot be looked into
      */
     public boolean allTablesEmpty(List<CsvFile> csvFiles, String dataSourceName) throws Exception {
-        DirigibleDataSource dataSource = isDefaultDataSource(dataSourceName) ? datasourcesManager.getDefaultDataSource()
-                : datasourcesManager.getDataSource(dataSourceName);
+        DirigibleDataSource dataSource = dataSourceOf(dataSourceName);
         for (CsvFile csvFile : csvFiles) {
-            try (Connection connection = dataSource.getConnection()) {
-                String schema = selectTargetSchema(csvFile, dataSource, dataSourceName, connection);
-                if (!isEmptyTable(schema, csvFile.getTable(), connection)) {
-                    return false;
-                }
+            if (!isEmptyIn(csvFile, csvFile.getTable(), dataSource, dataSourceName)) {
+                return false;
             }
         }
         return true;
+    }
+
+    /**
+     * The tables a csvim lists in {@code alsoEmpty} that hold rows (#9480). A listed table is looked up
+     * in the schema of the first file; one that does not exist fails the check with its name, as a
+     * missing table of the files does, rather than passing as empty.
+     *
+     * @param csvFiles the csvim's files
+     * @param alsoEmpty the listed tables, or null for none
+     * @param dataSourceName the csvim's data source, or null for the default one
+     * @return the listed tables that hold at least one row, in the order they are listed
+     * @throws Exception when a table cannot be looked into
+     */
+    public List<String> listedTablesWithRows(List<CsvFile> csvFiles, String[] alsoEmpty, String dataSourceName) throws Exception {
+        List<String> withRows = new ArrayList<>();
+        if (alsoEmpty == null || csvFiles.isEmpty()) {
+            return withRows;
+        }
+        DirigibleDataSource dataSource = dataSourceOf(dataSourceName);
+        for (String table : alsoEmpty) {
+            try {
+                if (!isEmptyIn(csvFiles.get(0), table, dataSource, dataSourceName)) {
+                    withRows.add(table);
+                }
+            } catch (SQLException e) {
+                CsvimProcessingException failure = new CsvimProcessingException(
+                        "The table [" + table + "] listed in alsoEmpty cannot be looked into: " + e.getMessage());
+                failure.initCause(e);
+                throw failure;
+            }
+        }
+        return withRows;
+    }
+
+    /**
+     * Whether two csvim files name the same data source, the default one being named or left out.
+     *
+     * @param dataSourceName a csvim's data source, or null for the default one
+     * @param otherDataSourceName another csvim's data source, or null for the default one
+     * @return true when both import into the same data source
+     */
+    public boolean isSameDataSource(String dataSourceName, String otherDataSourceName) {
+        if (isDefaultDataSource(dataSourceName)) {
+            return isDefaultDataSource(otherDataSourceName);
+        }
+        return dataSourceName.equalsIgnoreCase(otherDataSourceName);
+    }
+
+    private DirigibleDataSource dataSourceOf(String dataSourceName) {
+        return isDefaultDataSource(dataSourceName) ? datasourcesManager.getDefaultDataSource()
+                : datasourcesManager.getDataSource(dataSourceName);
+    }
+
+    private boolean isEmptyIn(CsvFile schemaOf, String table, DirigibleDataSource dataSource, String dataSourceName) throws SQLException {
+        try (Connection connection = dataSource.getConnection()) {
+            String schema = selectTargetSchema(schemaOf, dataSource, dataSourceName, connection);
+            return isEmptyTable(schema, table, connection);
+        }
     }
 
     private boolean isDefaultDataSource(String dataSourceName) {
@@ -704,8 +776,8 @@ public class CsvimProcessor {
      *         stops there, with the batches before it written (#9098)
      */
     private int writeBatch(DirigibleDataSource dataSource, Connection connection, String schema, TableMetadata tableModel,
-            List<CSVRecord> recordsToInsert, List<CSVRecord> recordsToUpdate, List<String> headerNames, String pkName, CsvFile csvFile,
-            int imported) throws CsvRecordsRefusedException {
+            List<CSVRecord> recordsToInsert, List<CSVRecord> recordsToUpdate, List<String> headerNames, String pkName,
+            List<String> keyColumns, CsvFile csvFile, int imported) throws CsvRecordsRefusedException {
         int written = imported;
         try {
             if (!recordsToInsert.isEmpty()) {
@@ -713,7 +785,7 @@ public class CsvimProcessor {
                 written += recordsToInsert.size();
             }
             if (Boolean.TRUE.equals(csvFile.getUpsert()) && !recordsToUpdate.isEmpty()) {
-                updateCsvRecords(connection, schema, tableModel, recordsToUpdate, headerNames, pkName, csvFile);
+                updateCsvRecords(connection, schema, tableModel, recordsToUpdate, headerNames, pkName, keyColumns, csvFile);
                 written += recordsToUpdate.size();
             }
             return written;
@@ -772,12 +844,18 @@ public class CsvimProcessor {
      * @throws SQLException when the database refused a record of the batch
      */
     private void updateCsvRecords(Connection connection, String schema, TableMetadata tableModel, List<CSVRecord> recordsToProcess,
-            List<String> headerNames, String pkName, CsvFile csvFile) throws SQLException {
+            List<String> headerNames, String pkName, List<String> keyColumns, CsvFile csvFile) throws SQLException {
         List<CsvRecord> csvRecords = recordsToProcess.stream()
                                                      .map(e -> new CsvRecord(e, tableModel, headerNames,
                                                              csvFile.getDistinguishEmptyFromNull(), csvFile.getParsedLocale()))
                                                      .collect(Collectors.toList());
-        inTransaction(connection, () -> csvProcessor.update(connection, schema, tableModel, csvRecords, headerNames, pkName, csvFile));
+        inTransaction(connection, () -> {
+            if (keyColumns.isEmpty()) {
+                csvProcessor.update(connection, schema, tableModel, csvRecords, headerNames, pkName, csvFile);
+            } else {
+                csvProcessor.update(connection, schema, tableModel, csvRecords, headerNames, keyColumns, csvFile);
+            }
+        });
     }
 
     /** A batch write that may be refused. */
@@ -859,6 +937,69 @@ public class CsvimProcessor {
             }
         }
         return null;
+    }
+
+    /**
+     * The columns the file's rows are matched by (#9595), or an empty list when they are matched by the
+     * primary key. Each must be named by the header and be a column of the table: a key the rows do not
+     * carry would match every row, or none. The names returned are the table's own, never the file's
+     * text, since they are written into the statements' {@code WHERE}.
+     */
+    private static List<String> keyColumnsOf(CsvFile csvFile, TableMetadata tableMetadata, List<String> headerNames) {
+        String[] declared = csvFile.getKeyColumns();
+        if (declared == null || declared.length == 0) {
+            return List.of();
+        }
+        List<String> keyColumns = new ArrayList<>(declared.length);
+        for (String keyColumn : declared) {
+            if (!headerNames.contains(keyColumn)) {
+                throw new CsvimProcessingException("The key column [" + keyColumn + "] of CSV file [" + csvFile.getFile()
+                        + "] is not named by its header " + headerNames + " - keyColumns needs a header carrying every key column");
+            }
+            ColumnMetadata column = tableMetadata.getColumns()
+                                                 .stream()
+                                                 .filter(candidate -> candidate.getName()
+                                                                               .equals(keyColumn))
+                                                 .findFirst()
+                                                 .orElseThrow(() -> new CsvimProcessingException(
+                                                         "The key column [" + keyColumn + "] of CSV file [" + csvFile.getFile()
+                                                                 + "] is not a column of table [" + tableMetadata.getName() + "]"));
+            keyColumns.add(column.getName());
+        }
+        return List.copyOf(keyColumns);
+    }
+
+    /**
+     * Whether a row holding the record's values in every key column exists. Each value is bound as its
+     * column's type, so a numeric key and a text key compare as the database compares them.
+     */
+    private boolean recordExists(String schema, TableMetadata tableMetadata, List<String> keyColumns, CSVRecord csvRecord,
+            List<String> headerNames, CsvFile csvFile, Connection connection) throws SQLException {
+        SelectBuilder selectBuilder = new SelectBuilder(SqlFactory.deriveDialect(connection));
+        String sql = selectBuilder.column("1")
+                                  .from(tableMetadata.getName())
+                                  .schema(schema)
+                                  .where(keyColumns.stream()
+                                                   .map(keyColumn -> keyColumn + " = ?")
+                                                   .collect(Collectors.joining(" AND ")))
+                                  .build();
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            for (int i = 0; i < keyColumns.size(); i++) {
+                String keyColumn = keyColumns.get(i);
+                ColumnMetadata column = tableMetadata.getColumns()
+                                                     .stream()
+                                                     .filter(candidate -> candidate.getName()
+                                                                                   .equals(keyColumn))
+                                                     .findFirst()
+                                                     .orElseThrow();
+                int index = headerNames.indexOf(keyColumn);
+                csvProcessor.setValue(statement, i + 1, column.getType(), csvRecord.isSet(index) ? csvRecord.get(index) : null,
+                        csvFile.getParsedLocale());
+            }
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next();
+            }
+        }
     }
 
     /**

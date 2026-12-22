@@ -15,6 +15,7 @@ import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.lessThan;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
@@ -64,6 +65,7 @@ class MultilingualUpdateIT extends IntegrationTest {
     private static final String ADMIN_PASSWORD = "admin";
     private static final String CLERK = "grade-clerk";
     private static final String CLERK_PASSWORD = "grade-clerk-password";
+    private static final String TRANSLATING_CLERK = "translating-clerk";
 
     private static final String INTENT = """
             name: lingual
@@ -180,6 +182,96 @@ class MultilingualUpdateIT extends IntegrationTest {
         // ...and in the default language the merge still writes the base row.
         put(CLERK, GRADES + "/1", "en", "{\"Id\":1,\"Name\":\"Junior grade\",\"Rank\":4}");
         assertEquals("Junior grade | Entry level | 4", storedGrade(1));
+    }
+
+    /**
+     * #9597: the application does not store translations, so a save that changes a translated value is
+     * refused with the field named - it used to answer 200 and store nothing.
+     */
+    @Test
+    void a_save_that_changes_a_translated_value_is_refused() throws SQLException {
+        deployProject();
+        // A user of its own: every test unpublishes the project, which takes the role - and the
+        // assignment to it - with it, so a user created by another test holds no role here.
+        securityUtil.createUserInDefaultTenant(TRANSLATING_CLERK, CLERK_PASSWORD, "Clerk");
+
+        int price = read(ADMIN, UNITS + "/1", "en").getInt("Price");
+        JsonPath refusal = putRefused(ADMIN, UNITS + "/1", "bg", "{\"Id\":1,\"Name\":\"кг.\",\"Price\":" + (price + 1) + "}");
+        assertTranslatedRefusal(refusal);
+        assertUnit(1, "en", "Kilogram", price);
+        assertUnit(1, "bg", "Килограм", price);
+
+        // Through property security: the merge onto the translated record changes the name too.
+        String stored = storedGrade(1);
+        assertTranslatedRefusal(putRefused(TRANSLATING_CLERK, GRADES + "/1", "bg", "{\"Id\":1,\"Name\":\"Младши служител\",\"Rank\":7}"));
+        assertEquals(stored, storedGrade(1));
+    }
+
+    /** #9597: a deleted record takes its translations with it - nothing else references them. */
+    @Test
+    void a_deleted_record_takes_its_translations_with_it() throws SQLException {
+        deployProject();
+        AtomicReference<Integer> id = new AtomicReference<>();
+        restAssuredExecutor.execute(() -> id.set(request("en").body("{\"Name\":\"Gram\",\"Price\":1}")
+                                                              .when()
+                                                              .post(UNITS)
+                                                              .then()
+                                                              .statusCode(both(greaterThanOrEqualTo(200)).and(lessThan(300)))
+                                                              .extract()
+                                                              .jsonPath()
+                                                              .getInt("Id")),
+                ADMIN, ADMIN_PASSWORD, TIMEOUT_SECONDS);
+        try (Connection connection = dataSourcesManager.getDefaultDataSource()
+                                                       .getConnection();
+                PreparedStatement statement = connection.prepareStatement(
+                        "INSERT INTO \"LINGUAL_UNIT_LANG\" (\"Id\", \"Name\", \"Language\") VALUES (?, 'Грам', 'bg')")) {
+            statement.setInt(1, id.get());
+            statement.executeUpdate();
+        }
+        assertEquals(1, translationsOf(id.get()));
+
+        restAssuredExecutor.execute(() -> request("en").when()
+                                                       .delete(UNITS + "/" + id.get())
+                                                       .then()
+                                                       .statusCode(both(greaterThanOrEqualTo(200)).and(lessThan(300))),
+                ADMIN, ADMIN_PASSWORD, TIMEOUT_SECONDS);
+
+        assertEquals(0, translationsOf(id.get()));
+    }
+
+    private static void assertTranslatedRefusal(JsonPath refusal) {
+        assertEquals("Name", refusal.getString("field"));
+        assertTrue(refusal.getString("messageKey")
+                          .endsWith(".checks.fieldTranslated"),
+                refusal.prettify());
+        assertTrue(refusal.getString("message")
+                          .contains("е преведено и не може да се променя на този език"),
+                refusal.prettify());
+    }
+
+    private JsonPath putRefused(String user, String path, String language, String body) {
+        AtomicReference<JsonPath> refusal = new AtomicReference<>();
+        restAssuredExecutor.execute(() -> refusal.set(request(language).body(body)
+                                                                       .when()
+                                                                       .put(path)
+                                                                       .then()
+                                                                       .statusCode(409)
+                                                                       .extract()
+                                                                       .jsonPath()),
+                user, passwordOf(user), TIMEOUT_SECONDS);
+        return refusal.get();
+    }
+
+    private int translationsOf(int id) throws SQLException {
+        try (Connection connection = dataSourcesManager.getDefaultDataSource()
+                                                       .getConnection();
+                PreparedStatement statement = connection.prepareStatement("SELECT COUNT(*) FROM \"LINGUAL_UNIT_LANG\" WHERE \"Id\" = ?")) {
+            statement.setInt(1, id);
+            try (ResultSet result = statement.executeQuery()) {
+                result.next();
+                return result.getInt(1);
+            }
+        }
     }
 
     private void deployProject() {

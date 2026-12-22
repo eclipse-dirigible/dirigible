@@ -36,7 +36,7 @@
                tenant, Print Templates (#7755) for whoever may select the layout a document type prints with,
                Data export (#8566) for the owners of the current tenant, Data packs (#9275) for the owners
                of a tenant whose applications ship optional seed packs. -->
-          <li x-h-list-header x-show="($store.tenantUsers && $store.tenantUsers.visible) || ($store.printTemplates && $store.printTemplates.visible) || ($store.tenantExport && $store.tenantExport.visible) || ($store.seedPacks && $store.seedPacks.visible)" x-cloak
+          <li x-h-list-header x-show="($store.tenantUsers && $store.tenantUsers.visible) || ($store.printTemplates && $store.printTemplates.visible) || ($store.assistants && $store.assistants.visible) || ($store.tenantExport && $store.tenantExport.visible) || ($store.seedPacks && $store.seedPacks.visible)" x-cloak
               x-text="T('application-core:shell.settings.tenant', 'Tenant')"></li>
           <li x-h-list-item x-show="$store.tenantUsers && $store.tenantUsers.visible" x-cloak>
             <button x-h-list-item-button class="gap-3 px-4 py-3" :aria-current="selected === 'tenantUsers'"
@@ -50,6 +50,13 @@
                     @click="select('printTemplates', null, T('application-core:shell.settings.printTemplates', 'Print Templates'))">
               <svg role="presentation" x-h-lucide data-lucide="printer"></svg>
               <span class="flex-1 truncate text-left" x-text="T('application-core:shell.settings.printTemplates', 'Print Templates')"></span>
+            </button>
+          </li>
+          <li x-h-list-item x-show="$store.assistants && $store.assistants.visible" x-cloak>
+            <button x-h-list-item-button class="gap-3 px-4 py-3" :aria-current="selected === 'assistants'"
+                    @click="select('assistants', null, T('application-core:shell.settings.assistants', 'Assistants'))">
+              <svg role="presentation" x-h-lucide data-lucide="bot"></svg>
+              <span class="flex-1 truncate text-left" x-text="T('application-core:shell.settings.assistants', 'Assistants')"></span>
             </button>
           </li>
           <li x-h-list-item x-show="$store.tenantExport && $store.tenantExport.visible" x-cloak>
@@ -75,9 +82,9 @@
 #if($entity.type == "SETTING")
           <li x-h-list-item>
             <button x-h-list-item-button class="gap-3 px-4 py-3" :aria-current="selected === '${entity.name}'"
-                    @click="select('${entity.name}', './views/${entity.perspectiveName}/${entity.name}-manage-list.html', T('$projectName:${tprefix}.t.${entity.dataName}_plural', '#if($entity.menuLabel && $entity.menuLabel != '')${entity.menuLabel}#{else}${entity.name}#end'))">
+                    @click="select('${entity.name}', './views/${entity.perspectiveName}/${entity.name}-manage-list.html', T('$projectName:${tprefix}.t.${entity.dataName}_plural', '${entity.menuLabel}'))">
               <svg role="presentation" x-h-lucide data-lucide="#if($entity.iconName && $entity.iconName != '')${entity.iconName}#{else}settings#end"></svg>
-              <span class="flex-1 truncate text-left" x-text="T('$projectName:${tprefix}.t.${entity.dataName}_plural', '#if($entity.menuLabel && $entity.menuLabel != '')${entity.menuLabel}#{else}${entity.name}#end')"></span>
+              <span class="flex-1 truncate text-left" x-text="T('$projectName:${tprefix}.t.${entity.dataName}_plural', '${entity.menuLabel}')"></span>
             </button>
           </li>
 #end
@@ -187,6 +194,10 @@
         <!-- Print Templates: the shared fragment of the printTemplates store. -->
         <div class="size-full overflow-auto" x-show="selected === 'printTemplates'" x-cloak
              x-html="$store.printTemplates ? $store.printTemplates.markup : ''"></div>
+
+        <!-- Assistants: the shared fragment of the assistants store. -->
+        <div class="size-full overflow-auto" x-show="selected === 'assistants'" x-cloak
+             x-html="$store.assistants ? $store.assistants.markup : ''"></div>
 
         <!-- Data export: the shared fragment of the tenantExport store. -->
         <div class="size-full overflow-auto" x-show="selected === 'tenantExport'" x-cloak

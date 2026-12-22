@@ -72,6 +72,25 @@ function baseFormPage() {
         this.errors[field] = '';
         if (this.errors.__summary === refused.message) this.errors.__summary = '';
       }
+      this.dropStaleCheckErrors();
+    },
+
+    // The error of a field a check required goes once the check's condition no longer holds (#9626):
+    // the marker is gone by then, and the message would contradict it.
+    dropStaleCheckErrors() {
+      for (const [field, checks] of Object.entries(this.requiredChecks)) {
+        if (!this.errors[field] || this.requiredByCheck(checks, this.form)) continue;
+        if (!checks.some((check) => check.message && T(check.tkey, check.message) === this.errors[field])) continue;
+        this.errors[field] = '';
+        if (!Object.keys(this.errors).some((key) => key !== '__summary' && this.errors[key])) this.errors.__summary = '';
+      }
+    },
+
+    // The validationSchema() rules of a field a check requires, in the check's own words (#9626): none
+    // while its condition does not hold, and none for a field withheld from this caller.
+    requiredCheckRules(field) {
+      const check = this.canSee(field) ? this.requiredByCheck(this.requiredChecks[field], this.form) : null;
+      return check && check.message ? [{ rule: 'required', message: T(check.tkey, check.message) }] : [];
     },
 
     // Remember the field errors a refusal just set, with the values they are about.
@@ -96,7 +115,7 @@ function baseFormPage() {
       if (!typed) return;
       const field = el.id.slice(2);
       const rules = this.validationSchema()[field];
-      if (!rules) return;
+      if (!rules || !rules.length) return;
       const { errors } = FormValidation.validate({ [field]: this.form[field] }, { [field]: rules });
       this.errors[field] = errors[field] || '';
     },

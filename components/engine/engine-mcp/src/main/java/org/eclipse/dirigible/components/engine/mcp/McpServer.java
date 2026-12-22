@@ -12,6 +12,7 @@ package org.eclipse.dirigible.components.engine.mcp;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
+import java.util.Optional;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -26,8 +27,11 @@ import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Answers the Model Context Protocol messages of one application: discovery, the list of its tools
- * and a tool call. It keeps nothing between two messages - no session, no negotiated state - so any
+ * Answers the Model Context Protocol messages of one application, or of the group of every
+ * application: discovery, the list of the tools and a tool call. A tool that reads is called; a
+ * tool that writes is never called here - its call is kept as a proposal (see
+ * {@link ToolProposer}). Both are served by one path, which takes a set of tools and the name the
+ * server goes by. It keeps nothing between two messages - no session, no negotiated state - so any
  * instance answers any message, and a client of either era is served by what its message says.
  */
 @Component
@@ -52,13 +56,22 @@ class McpServer {
 
     private static final String BASE64_SUFFIX = "?=";
 
+    /** Why a call of a tool with an output schema failed although its operation answered. */
+    private static final String NO_STRUCTURED_VALUE = "The operation answered no value of the tool's output schema.";
+
     private final ToolCatalogue catalogue;
 
     private final ToolCaller caller;
 
-    McpServer(ToolCatalogue catalogue, ToolCaller caller) {
+    private final ToolProposer proposer;
+
+    private final ToolCallGuard guard;
+
+    McpServer(ToolCatalogue catalogue, ToolCaller caller, ToolProposer proposer, ToolCallGuard guard) {
         this.catalogue = catalogue;
         this.caller = caller;
+        this.proposer = proposer;
+        this.guard = guard;
     }
 
     /**
@@ -76,7 +89,25 @@ class McpServer {
         if (tools.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "The application offers no tools");
         }
+        return answer(project, tools, message, request, response);
+    }
 
+    /**
+     * Answers one message sent to the group: the tools of every application, each named after its
+     * application. The group exists while no application offers a tool, with an empty list, so a
+     * connection made before the first one is published sees it with no reconnection.
+     *
+     * @param message the body of the request
+     * @param request the request, which carries the caller and the host the group is served at
+     * @param response the response the message is answered on
+     * @return the answer
+     */
+    McpAnswer handleGroup(byte[] message, HttpServletRequest request, HttpServletResponse response) {
+        return answer(request.getServerName(), catalogue.ofGroup(), message, request, response);
+    }
+
+    private McpAnswer answer(String serverName, List<ToolDefinition> tools, byte[] message, HttpServletRequest request,
+            HttpServletResponse response) {
         JsonNode rpc;
         try {
             rpc = JSON.readTree(message == null ? new byte[0] : message);
@@ -99,7 +130,7 @@ class McpServer {
 
         JsonNode params = rpc.path("params");
         if (McpProtocol.METHOD_INITIALIZE.equals(method)) {
-            return result(id, initialized(project, params));
+            return result(id, initialized(serverName, params));
         }
         JsonNode meta = params.path("_meta");
         String metaVersion = text(meta.get(McpProtocol.META_PROTOCOL_VERSION));
@@ -116,7 +147,7 @@ class McpServer {
 
         switch (method) {
             case McpProtocol.METHOD_DISCOVER:
-                return modern ? result(id, discovered(project)) : methodNotFound(id);
+                return modern ? result(id, discovered(serverName)) : methodNotFound(id);
             case McpProtocol.METHOD_PING:
                 return modern ? methodNotFound(id) : result(id, NODES.objectNode());
             case McpProtocol.METHOD_TOOLS_LIST:
@@ -159,24 +190,24 @@ class McpServer {
         return null;
     }
 
-    private static ObjectNode discovered(String project) {
+    private static ObjectNode discovered(String serverName) {
         ObjectNode result = complete();
         ArrayNode versions = result.putArray("supportedVersions");
         McpProtocol.SUPPORTED.forEach(versions::add);
         result.set("capabilities", capabilities());
         result.putObject("_meta")
-              .set(McpProtocol.META_SERVER_INFO, serverInfo(project));
+              .set(McpProtocol.META_SERVER_INFO, serverInfo(serverName));
         cached(result, DISCOVERY_TTL_MILLIS);
         return result;
     }
 
     /** The answer to the handshake of the earlier revisions, which opens no session here. */
-    private static ObjectNode initialized(String project, JsonNode params) {
+    private static ObjectNode initialized(String serverName, JsonNode params) {
         String requested = text(params.get("protocolVersion"));
         ObjectNode result = NODES.objectNode();
         result.put("protocolVersion", McpProtocol.LEGACY.contains(requested) ? requested : McpProtocol.LEGACY.getFirst());
         result.set("capabilities", capabilities());
-        result.set("serverInfo", serverInfo(project));
+        result.set("serverInfo", serverInfo(serverName));
         return result;
     }
 
@@ -189,10 +220,18 @@ class McpServer {
             }
             ObjectNode described = listed.addObject();
             described.put("name", tool.name());
-            described.put("description", tool.description());
+            described.put("description", tool.proposes() ? ToolProposer.NOTICE + tool.description() : tool.description());
             described.set("inputSchema", ToolSchemas.inputOf(tool.route()));
-            described.putObject("annotations")
-                     .put("readOnlyHint", true);
+            ToolSchemas.outputOf(tool.route(), modern)
+                       .ifPresent(schema -> described.set("outputSchema", schema));
+            ObjectNode annotations = described.putObject("annotations");
+            annotations.put("readOnlyHint", !tool.proposes());
+            if (tool.proposes()) {
+                // a call stores a proposal in the platform and changes nothing in the application
+                annotations.put("destructiveHint", false);
+                annotations.put("idempotentHint", false);
+                annotations.put("openWorldHint", false);
+            }
         }
         if (modern) {
             cached(result, TOOLS_TTL_MILLIS);
@@ -221,16 +260,50 @@ class McpServer {
             }
         }
         if (tool == null) {
+            guard.unknown(name, request);
             return error(OK, id, McpProtocol.INVALID_PARAMS, "Unknown tool: " + name);
         }
-        ToolResult outcome = caller.call(tool, arguments, request, response);
+        ToolDefinition called = tool;
+        JsonNode given = arguments;
+        boolean typed = ToolSchemas.outputOf(tool.route(), modern)
+                                   .isPresent();
+        ToolResult outcome = guard.call(called, request, () -> {
+            // an operation that writes is never called from here: its call is kept for its person
+            ToolResult answered =
+                    called.proposes() ? proposer.propose(called, given, request, response) : caller.call(called, given, request, response);
+            // a tool that lists an output schema owes a value it describes, on every revision
+            return typed && !answered.error() && structured(answered.text(), modern).isEmpty() ? ToolResult.refused(NO_STRUCTURED_VALUE)
+                    : answered;
+        });
+        Optional<JsonNode> structured = typed && !outcome.error() ? structured(outcome.text(), modern) : Optional.empty();
         ObjectNode result = modern ? complete() : NODES.objectNode();
         ObjectNode content = result.putArray("content")
                                    .addObject();
         content.put("type", "text");
         content.put("text", outcome.text());
+        structured.ifPresent(value -> result.set("structuredContent", value));
         result.put("isError", outcome.error());
         return result(id, result);
+    }
+
+    /**
+     * The answer of a tool that declares its output schema, as the value that schema describes; the
+     * text block carries the same JSON for a client that reads text only. Empty when the operation
+     * answered no value (a {@code null} result is a 204), or text that is no JSON value of the schema's
+     * root.
+     */
+    private static Optional<JsonNode> structured(String text, boolean modern) {
+        if (text.isEmpty()) {
+            return Optional.empty();
+        }
+        try {
+            JsonNode value = JSON.readTree(text);
+            // the earlier revisions take an object only, as their output schema
+            return value.isNull() || !modern && !value.isObject() ? Optional.empty() : Optional.of(value);
+        } catch (JacksonException e) {
+            // the operation set a JSON content type and wrote something else
+            return Optional.empty();
+        }
     }
 
     private static ObjectNode complete() {
@@ -250,10 +323,10 @@ class McpServer {
         return capabilities;
     }
 
-    private static ObjectNode serverInfo(String project) {
+    private static ObjectNode serverInfo(String serverName) {
         String version = DirigibleConfig.PRODUCT_VERSION.getStringValue();
         return NODES.objectNode()
-                    .put("name", project)
+                    .put("name", serverName)
                     .put("version", version == null || version.isBlank() ? "unknown" : version);
     }
 

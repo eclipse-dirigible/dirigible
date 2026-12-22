@@ -238,11 +238,11 @@ class CsvimIntentGeneratorTest {
                 model.getSeeds()
                      .get(0));
         assertEquals("""
-                GUID,Id,Name,Iso,Language
-                1,1,Килограм,,bg
-                2,2,Литър,Л,bg
+                Id,Name,Iso,Language
+                1,Килограм,,bg
+                2,Литър,Л,bg
                 """, csv,
-                "a language seed should render GUID (auto-numbered) + Id + the referenced translatable columns + the Language code");
+                "a language seed should render Id + the referenced translatable columns + the Language code, and leave GUID to the database (#9595)");
     }
 
     @Test

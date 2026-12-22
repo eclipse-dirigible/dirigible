@@ -19,8 +19,6 @@ import org.eclipse.dirigible.engine.java.controller.RouteMatch;
 import org.eclipse.dirigible.engine.java.handler.JavaHandler;
 import org.eclipse.dirigible.engine.java.runtime.JavaClassRegistry;
 import org.eclipse.dirigible.engine.java.runtime.LoadedHandler;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -67,8 +65,6 @@ public class JavaEndpoint extends BaseEndpoint {
 
     /** Matches {@code /<project>/<one-or-more-path-segments>} — last segment is the class name. */
     private static final String PATH_MATCHER = "/{project}/{*classPath}";
-
-    private static final Logger LOGGER = LoggerFactory.getLogger(JavaEndpoint.class);
 
     private final JavaClassRegistry registry;
 
@@ -137,10 +133,10 @@ public class JavaEndpoint extends BaseEndpoint {
         } catch (ResponseStatusException e) {
             throw e;
         } catch (Exception e) {
-            LOGGER.error("Java handler [{}/{}] failed: {}", sanitizeForLog(project), sanitizeForLog(classFqn),
-                    sanitizeForLog(e.getMessage()), e);
-            // a fault: logged above with its stack trace, its text never reaches the body (#8856)
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, null, e);
+            // A refusal is answered as one, as from a controller method; anything else is a fault, logged
+            // with its stack trace, its text never in the body (#8856, #9545).
+            controllerInvoker.answerFailure("Java handler [" + sanitizeForLog(project) + "/" + sanitizeForLog(classFqn) + "]", e, request,
+                    response);
         } finally {
             Thread.currentThread()
                   .setContextClassLoader(previousTccl);

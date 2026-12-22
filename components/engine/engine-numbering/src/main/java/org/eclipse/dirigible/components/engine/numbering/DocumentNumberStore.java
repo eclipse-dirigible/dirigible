@@ -23,6 +23,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
+import org.eclipse.dirigible.components.database.TenantSchemaTable;
 import org.eclipse.dirigible.database.sql.DataType;
 import org.eclipse.dirigible.database.sql.SqlFactory;
 import org.slf4j.Logger;
@@ -59,7 +60,7 @@ import org.springframework.stereotype.Component;
  * document can carry a number in its shape.
  */
 @Component
-class DocumentNumberStore {
+class DocumentNumberStore implements TenantSchemaTable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(DocumentNumberStore.class);
 
@@ -566,6 +567,16 @@ class DocumentNumberStore {
                 return new Allocation(resultSet.getLong(1), resultSet.getString(2), resultSet.getInt(3));
             }
         }
+    }
+
+    @Override
+    public String tableName() {
+        return TABLE_NAME;
+    }
+
+    @Override
+    public void ensureTable(Connection connection) throws SQLException {
+        ensureTableExists(connection);
     }
 
     private void ensureTableExists(Connection connection) throws SQLException {

@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.ide.template.service.model;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -118,6 +119,60 @@ class ModelTemplateAdaptersTest {
     }
 
     /**
+     * A tool over a report (#9351) reaches the controller with its Java names and the report's read
+     * roles, and every column with the name and the type it has in the typed row a tool answers: an
+     * alias becomes a Java identifier, told apart from the ones before it, and a value is a whole
+     * number, a number, a truth value or text.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aReportToolReachesTheControllerWithATypedRow() {
+        String report = """
+                { "name": "Assets", "query": "SELECT 1", "parameters": [ { "name": "fromDate", "type": "DATE" } ],
+                  "security": { "generateDefaultRoles": "true", "roleRead": "shop.Report.AssetsReadOnly,Owner" },
+                  "tools": [ { "name": "assets_by_owner", "description": "The assets of each owner." } ],
+                  "columns": [ { "alias": "Owner Name", "type": "VARCHAR" }, { "alias": "Count", "type": "INTEGER" },
+                               { "alias": "Sum Residual", "type": "DECIMAL", "label": "Residual \\"value\\"" },
+                               { "alias": "Owner-Name", "type": "VARCHAR" }, { "alias": "class", "type": "BOOLEAN" },
+                               { "alias": "2024", "type": "DATE" } ] }
+                """;
+        Map<String, Object> model = ModelTemplateAdapters.prepare(REPORT_FILE_TEMPLATE, report, new java.util.HashMap<>())
+                                                         .model();
+
+        Map<String, Object> tool = ((List<Map<String, Object>>) model.get("tools")).get(0);
+        assertEquals("AssetsByOwner", tool.get("javaName"));
+        assertEquals("The assets of each owner.", tool.get("descriptionJava"));
+        assertEquals("\"shop.Report.AssetsReadOnly\", \"Owner\"", tool.get("rolesJava"));
+        List<Map<String, Object>> columns = (List<Map<String, Object>>) model.get("columns");
+        assertEquals(List.of("OwnerName", "Count", "SumResidual", "OwnerName2", "classValue", "Column2024"), columns.stream()
+                                                                                                                    .map(column -> column.get(
+                                                                                                                            "toolProperty"))
+                                                                                                                    .toList());
+        assertEquals(List.of("String", "Long", "java.math.BigDecimal", "String", "Boolean", "String"), columns.stream()
+                                                                                                              .map(column -> column.get(
+                                                                                                                      "toolJavaClass"))
+                                                                                                              .toList());
+        assertEquals("Residual \\\"value\\\"", columns.get(2)
+                                                      .get("labelJava"));
+    }
+
+    /**
+     * A report offered as no tool (#9351) is prepared as before: nothing of a tool reaches its columns.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aReportWithoutToolsCarriesNothingOfATool() {
+        String report = """
+                { "name": "Assets", "query": "SELECT 1", "parameters": [], "columns": [ { "alias": "Count", "type": "INTEGER" } ] }
+                """;
+        Map<String, Object> model = ModelTemplateAdapters.prepare(REPORT_FILE_TEMPLATE, report, new java.util.HashMap<>())
+                                                         .model();
+
+        assertFalse(((List<Map<String, Object>>) model.get("columns")).get(0)
+                                                                      .containsKey("toolProperty"));
+    }
+
+    /**
      * Every authored value of a report column's page entry reaches it as a JS literal (#8748): an
      * apostrophe or a backslash in an alias, aggregate, alignment or pattern - or in a drill link's
      * alias - no longer ends the single-quoted string.
@@ -154,5 +209,37 @@ class ModelTemplateAdaptersTest {
         Map<String, Object> drill = (Map<String, Object>) model.get("drill");
         assertEquals("Owner\\'s \\\\ amount", ((List<Map<String, Object>>) drill.get("columns")).get(0)
                                                                                                 .get("aliasJs"));
+    }
+
+    /**
+     * #9542: the generated report repository names a refused value's column and parameter by the label
+     * the page shows, under the report's catalog.
+     */
+    @Test
+    void aReportsColumnsAndParametersCarryTheLabelsARefusalNamesThemBy() {
+        String report = """
+                { "name": "Sales", "query": "SELECT 1",
+                  "columns": [ { "alias": "Total Qty", "type": "INTEGER", "label": "Quantity" },
+                               { "alias": "Amount", "type": "DECIMAL" } ],
+                  "parameters": [ { "name": "fromId", "type": "BIGINT" } ] }
+                """;
+        Map<String, Object> parameters = new java.util.HashMap<>();
+        parameters.put("projectName", "shop");
+        parameters.put("filePath", "Sales.report");
+        Map<String, Object> model = ModelTemplateAdapters.prepare(REPORT_FILE_TEMPLATE, report, parameters)
+                                                         .model();
+
+        assertEquals("shop:Sales-report", model.get("catalogJava"));
+        List<?> columns = (List<?>) model.get("columns");
+        Map<?, ?> quantity = (Map<?, ?>) columns.get(0);
+        assertEquals("Quantity", quantity.get("labelJava"));
+        assertEquals("TotalQty", quantity.get("tIdJava"));
+        assertEquals(Boolean.TRUE, quantity.get("whole"));
+        assertEquals(Boolean.FALSE, ((Map<?, ?>) columns.get(1)).get("whole"));
+        Map<?, ?> fromId = (Map<?, ?>) ((List<?>) model.get("parameters")).get(0);
+        assertEquals("From Id", fromId.get("labelJava"));
+        assertEquals(Boolean.TRUE, fromId.get("whole"));
+        assertEquals("Order total", ModelTemplateAdapters.readableName("order_total"),
+                "only the first letter is capitalised, as the page does");
     }
 }

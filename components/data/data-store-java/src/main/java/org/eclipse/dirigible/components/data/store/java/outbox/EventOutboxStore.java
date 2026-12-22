@@ -23,6 +23,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.database.DirigibleDataSource;
+import org.eclipse.dirigible.components.database.TenantSchemaTable;
 import org.eclipse.dirigible.database.sql.DataType;
 import org.eclipse.dirigible.database.sql.SqlFactory;
 import org.slf4j.Logger;
@@ -41,7 +42,7 @@ import org.springframework.stereotype.Component;
  * Every other operation opens its own connection.
  */
 @Component
-class EventOutboxStore {
+class EventOutboxStore implements TenantSchemaTable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(EventOutboxStore.class);
 
@@ -96,10 +97,20 @@ class EventOutboxStore {
             return;
         }
         try (Connection connection = connection()) {
-            createTableIfAbsent(connection);
-            addColumnsIfAbsent(connection);
+            ensureTable(connection);
         }
         preparedTenants.add(tenant);
+    }
+
+    @Override
+    public String tableName() {
+        return TABLE_NAME;
+    }
+
+    @Override
+    public void ensureTable(Connection connection) throws SQLException {
+        createTableIfAbsent(connection);
+        addColumnsIfAbsent(connection);
     }
 
     /**

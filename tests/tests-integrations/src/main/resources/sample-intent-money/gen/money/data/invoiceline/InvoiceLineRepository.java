@@ -64,7 +64,8 @@ public class InvoiceLineRepository extends JavaRepository<InvoiceLineEntity> {
         // carried-over system-owned columns are read under (#8109), with the lock a capacity guard
         // holds on its parent (#7827), and with the lock a gated duplicate check holds until the write
         // commits (#7750).
-        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> updateInUnit(entity));
+        // The unit owns the transaction, so it runs a deadlock victim again - see save() (#9618).
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> updateInUnit(entity));
     }
 
     private InvoiceLineEntity updateInUnit(InvoiceLineEntity entity) {

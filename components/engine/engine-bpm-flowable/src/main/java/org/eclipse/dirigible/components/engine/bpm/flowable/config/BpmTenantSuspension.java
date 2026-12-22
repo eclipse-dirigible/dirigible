@@ -9,7 +9,9 @@
  */
 package org.eclipse.dirigible.components.engine.bpm.flowable.config;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.base.tenant.TenantSuspensionParticipant;
@@ -40,14 +42,19 @@ class BpmTenantSuspension implements TenantSuspensionParticipant {
 
     /** The process engine. */
     private final ProcessEngine processEngine;
+    /** Who names instances that go on while their tenant is suspended. */
+    private final List<RunsWhileTenantSuspended> exemptions;
 
     /**
      * Instantiates a new BPM suspension.
      *
      * @param processEngine the process engine
+     * @param exemptions who names instances that go on while their tenant is suspended, none when no
+     *        module has any
      */
-    BpmTenantSuspension(ProcessEngine processEngine) {
+    BpmTenantSuspension(ProcessEngine processEngine, List<RunsWhileTenantSuspended> exemptions) {
         this.processEngine = processEngine;
+        this.exemptions = List.copyOf(exemptions);
     }
 
     @Override
@@ -62,10 +69,20 @@ class BpmTenantSuspension implements TenantSuspensionParticipant {
                                               .processInstanceTenantId(tenantId)
                                               .active()
                                               .list();
-        for (ProcessInstance instance : active) {
-            runtime.suspendProcessInstanceById(instance.getId());
+        Set<String> exempt = new HashSet<>();
+        for (RunsWhileTenantSuspended exemption : exemptions) {
+            exempt.addAll(exemption.processInstanceIds(tenantId));
         }
-        LOGGER.info("Suspended [{}] process instance(s) of tenant [{}].", active.size(), LogSanitizer.sanitize(tenantId));
+        int suspended = 0;
+        for (ProcessInstance instance : active) {
+            if (exempt.contains(instance.getId())) {
+                continue;
+            }
+            runtime.suspendProcessInstanceById(instance.getId());
+            suspended++;
+        }
+        LOGGER.info("Suspended [{}] process instance(s) of tenant [{}]; [{}] go on while it is suspended.", suspended,
+                LogSanitizer.sanitize(tenantId), active.size() - suspended);
     }
 
     @Override
