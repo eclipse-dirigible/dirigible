@@ -564,7 +564,8 @@
     },
     "picker": {
       "firstRows": "First {{count}} shown - type to search all",
-      "firstMatches": "First {{count}} matches shown - type more to narrow them"
+      "firstMatches": "First {{count}} matches shown - type more to narrow them",
+      "pickValue": "No filter was applied: nothing is called exactly \"{{text}}\". Pick a value from the list."
     },
     "list": {
       "resizeColumn": "Resize column",

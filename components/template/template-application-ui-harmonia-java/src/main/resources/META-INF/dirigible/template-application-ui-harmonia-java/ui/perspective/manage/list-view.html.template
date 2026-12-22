@@ -22,18 +22,28 @@
 ## closeFilterMenu(), while a chip owns its popover's open flag and has to drop it here too, or
 ## Enter would clear the editor and leave the chip's panel standing empty.
 #macro(filterValueEditor $dismiss)
-            <template x-if="editedFilterColumn &amp;&amp; editedFilterColumn.type === 'fk'">
+            <!-- The control the forms pick a relation with (#9621): the search is inside the open list, so
+                 the matches show as they are typed, and a target larger than the first page is searched on
+                 the server (#8358). Built per column (x-for with a key), or the search typed for one
+                 column would narrow the next. -->
+            <template x-for="column in editedRelationFilters" :key="column.name">
               <div class="vbox gap-1">
-              <!-- A target larger than the first page the options list is searched on the server (#8358). -->
-              <input x-h-input type="search" autocomplete="off" x-show="!filterOptionsComplete(editedFilterColumn.name)"
-                     :aria-label="T('$projectName:${tprefix}.defaults.search', 'Search')" :placeholder="T('$projectName:${tprefix}.defaults.search', 'Search')"
-                     @input.debounce.300ms="searchFilterOptions(editedFilterColumn.name, $event.target.value)" />
-              <select x-model="filterDraft" class="w-full text-sm rounded-md border border-border px-2 py-1">
-                <option value="" x-text="T('$projectName:${tprefix}.defaults.all', 'All')"></option>
-                <template x-for="opt in optionsForFilter(editedFilterColumn.name)" :key="opt.value">
-                  <option :value="opt.value" x-text="opt.text"></option>
-                </template>
-              </select>
+                <div x-h-select data-filter-relation>
+                  <input x-h-select-input x-model="filterDraft" :aria-label="filterLabel(column)" :aria-invalid="filterPickError ? 'true' : null"
+                         :placeholder="T('$projectName:${tprefix}.messages.inputSelectAny', 'Select...')" />
+                  <div x-h-select-content>
+                    <div x-h-select-search :aria-label="T('$projectName:${tprefix}.defaults.search', 'Search')" data-filter="contains"
+                         @input="typeFilterSearch($event.target.value)" @input.debounce.300ms="searchFilterOptions(column.name, $event.target.value)"></div>
+                    <div x-h-select-list>
+                      <div x-h-select-option="T('$projectName:${tprefix}.defaults.all', 'All')" data-value="" @click="pickFilterOption()" @keydown.enter="pickFilterOption()" @keydown.space="pickFilterOption()"></div>
+                      <template x-for="opt in optionsForFilter(column.name)" :key="opt.value">
+                        <div x-h-select-option="opt.text" :data-value="opt.value" @click="pickFilterOption()" @keydown.enter="pickFilterOption()" @keydown.space="pickFilterOption()"></div>
+                      </template>
+                    </div>
+                    <p data-picker-hint x-show="pickerHint('filter.' + column.name)" x-text="pickerHint('filter.' + column.name)" class="shrink-0 border-t px-3 py-1.5 text-xs text-muted-foreground"></p>
+                  </div>
+                </div>
+                <p data-filter-pick-error role="alert" x-show="filterPickError" x-text="filterPickError" class="text-xs text-negative" style="max-width: 18rem"></p>
               </div>
             </template>
             <!-- A boolean column is a Yes/No choice, not a text box: there is nothing sensible to type
@@ -297,7 +307,7 @@
             <div x-h-toolbar-spacer></div>
             <button x-h-button data-variant="outline" data-size="sm" @click="open = false; backToFilterMenu()"
                     x-text="T('$projectName:${tprefix}.defaults.cancel', 'Cancel')"></button>
-            <button x-h-button data-variant="primary" data-size="sm" @click="open = false; applyFilterDraft()"
+            <button x-h-button data-variant="primary" data-size="sm" @click="if (await applyFilterDraft()) open = false"
                     x-text="T('$projectName:${tprefix}.defaults.apply', 'Apply')"></button>
           </div>
         </div>
