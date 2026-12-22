@@ -40,7 +40,8 @@ import io.restassured.http.ContentType;
  * {@code SettlementClass: Parent.SettlementClass} on an account (the entity form), and
  * {@code Account: lookup(number, code)} on a receipt (the document header). Typing the number
  * selects the records before any save; a record the user picks stays; opening a stored record tells
- * the two apart by the value it holds.
+ * the two apart by the value it holds. A number that matches nothing clears a followed record
+ * (#9569), a lookup that failed or answered late does not.
  */
 class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
 
@@ -109,6 +110,19 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
             Alpine.$data(document.getElementById('f_%s')).form.%s = %s;
             """;
 
+    /**
+     * Holds back every later lookup of a parent (a search of accounts by several prefixes), for the
+     * test to answer or fail in the order it wants.
+     */
+    private static final String HOLD_LOOKUPS = """
+            window.heldLookups = [];
+            var post = App.services.api.post;
+            App.services.api.post = function (url, body) {
+              if (!url.endsWith('/AccountController/search') || !body.conditions) return post.apply(this, arguments);
+              return new Promise(function (resolve, reject) { window.heldLookups.push({ resolve: resolve, reject: reject }); });
+            };
+            """;
+
     @Autowired
     private IRepository repository;
 
@@ -169,6 +183,60 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
     }
 
     @Test
+    void opening_a_stored_record_keeps_a_relation_its_number_does_not_give() {
+        generateAndPublish();
+        int fifty = create("/account/AccountController", Map.of("Number", "50"));
+        int followed = create("/account/AccountController", Map.of("Number", "501"));
+        int own = create("/account/AccountController", Map.of("Number", "9000", "Parent", fifty));
+        ide.openHomePage();
+
+        browser.openPath(APP + "/Account/" + own + "/edit");
+        assertFollowed("Number", "Parent", "own||" + fifty, "nothing matches 9000, so the stored parent is the user's own");
+        set("Number", "Number", "'9001'");
+        awaitLookups();
+        assertFollowed("Number", "Parent", "own||" + fifty, "and it stays when the new number matches nothing either");
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Number')).markPristine();");
+
+        browser.openPath(APP + "/Account/" + followed + "/edit");
+        assertFollowed("Number", "Parent", "follows|" + fifty + "|" + fifty, "the stored parent is the computed one");
+        set("Number", "Number", "'9002'");
+        assertFollowed("Number", "Parent", "follows||", "a followed parent is cleared when the new number matches nothing");
+    }
+
+    @Test
+    void a_failed_or_late_lookup_does_not_clear_the_followed_record() {
+        generateAndPublish();
+        int fifty = create("/account/AccountController", Map.of("Number", "50"));
+        ide.openHomePage();
+        browser.openPath(APP + "/Account/create");
+        set("Number", "Number", "'501'");
+        assertFollowed("Number", "Parent", "follows|" + fifty + "|" + fifty, "50 is a prefix of 501");
+
+        Selenide.executeJavaScript(HOLD_LOOKUPS);
+        set("Number", "Number", "'9001'");
+        assertHeldLookups(1);
+        Selenide.executeJavaScript("window.heldLookups[0].reject(new Error('the server is not reachable'));");
+        awaitLookups();
+        assertFollowed("Number", "Parent", "follows|" + fifty + "|" + fifty, "a failed lookup is not a lookup without a match");
+
+        // 9002 matches nothing and 502 matches 50; the answers arrive in the opposite order.
+        set("Number", "Number", "'9002'");
+        assertHeldLookups(2);
+        set("Number", "Number", "'502'");
+        assertHeldLookups(3);
+        Selenide.executeJavaScript("window.heldLookups[2].resolve([{ Id: " + fifty + ", Number: '50' }]);");
+        awaitLookups();
+        Selenide.executeJavaScript("window.heldLookups[1].resolve([]);");
+        awaitLookups();
+        assertFollowed("Number", "Parent", "follows|" + fifty + "|" + fifty, "the late answer for 9002 does not clear the parent of 502");
+
+        set("Number", "Number", "'9003'");
+        assertHeldLookups(4);
+        Selenide.executeJavaScript("window.heldLookups[3].resolve([]);");
+        assertFollowed("Number", "Parent", "follows||", "an answer without a match clears it");
+    }
+
+    @Test
     void a_document_header_follows_a_lookup_by_a_field_that_is_not_the_key() {
         generateAndPublish();
         int account = create("/account/AccountController", Map.of("Number", "1200"));
@@ -178,7 +246,14 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
         set("Code", "Code", "'1200'");
         assertFollowed("Code", "Account", "follows|" + account + "|" + account, "the account is the one whose number is the code");
         set("Code", "Code", "'1201'");
-        assertFollowed("Code", "Account", "follows|" + account + "|" + account, "no account matches 1201, which leaves the field as it is");
+        assertFollowed("Code", "Account", "follows||", "no account matches 1201, so the account of 1200 is not kept");
+
+        // The user's own pick stays when the code matches nothing.
+        set("Code", "Account", "'" + account + "'");
+        assertFollowed("Code", "Account", "own||" + account, "a picked account is the user's own");
+        set("Code", "Code", "'1202'");
+        awaitLookups();
+        assertFollowed("Code", "Account", "own||" + account, "the user's account stays when nothing matches");
     }
 
     private void set(String anchor, String property, String jsValue) {
@@ -198,6 +273,26 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
             Selenide.sleep(POLL_INTERVAL_MILLIS);
         } while (System.currentTimeMillis() < deadline);
         assertEquals(expected, value, message);
+    }
+
+    private void assertHeldLookups(int expected) {
+        long deadline = System.currentTimeMillis() + POLL_TIMEOUT_MILLIS;
+        Long held;
+        do {
+            held = Selenide.executeJavaScript("return window.heldLookups.length;");
+            if (held == expected) {
+                break;
+            }
+            Selenide.sleep(POLL_INTERVAL_MILLIS);
+        } while (System.currentTimeMillis() < deadline);
+        assertEquals(expected, held, "lookups asked so far");
+    }
+
+    /**
+     * Leaves the page time to act on an answer that must change nothing, which no poll can wait for.
+     */
+    private static void awaitLookups() {
+        Selenide.sleep(2_000);
     }
 
     private int create(String controller, Map<String, Object> body) {
