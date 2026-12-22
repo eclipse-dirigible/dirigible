@@ -254,7 +254,8 @@ public final class CsvTableLoader {
                 if (POSTGRESQL_TIMESTAMP_WITH_ZONE.equalsIgnoreCase(column.typeName())) {
                     insert.setObject(index, OffsetDateTime.parse(value));
                 } else {
-                    // written as "yyyy-MM-dd HH:mm:ss.f": the local date-time the column holds
+                    // written as "uuuu-MM-dd HH:mm:ss.f": the local date-time the column holds, its year proleptic
+                    // (negative before 1, with a "+" after 9999), which ISO reads
                     insert.setObject(index, LocalDateTime.parse(value.replace(' ', 'T')));
                 }
             }
