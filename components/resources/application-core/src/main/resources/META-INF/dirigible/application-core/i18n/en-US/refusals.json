@@ -161,6 +161,9 @@
       "proposalAccessEnded": "Assistants are no longer allowed for you in this tenant, so this proposal cannot be confirmed.",
       "proposalToolGone": "The application no longer offers the tool this proposal was made with, so it cannot be confirmed.",
       "proposalToolChanged": "The tool this proposal was made with has changed since, so it cannot be confirmed. Ask the assistant to propose it again."
+    },
+    "tenants": {
+      "auditNeedsTenant": "The cross-tenant audit trail is read per tenant - select a tenant first; the default tenant has none"
     }
   }
 }
