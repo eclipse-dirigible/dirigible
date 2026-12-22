@@ -699,6 +699,7 @@ document.addEventListener('alpine:init', () => {
       }));
     },
     searchChildOptions(col, term) { return col.lookup ? this.searchPicker('child.' + col.name, term) : undefined; },
+    childPickerHint(col) { return this.pickerHint('child.' + col.name); },
     // A read-only column in the dialog prints its value, as the line dialog does.
     displayChildDraft(col) {
       const v = this.childDraft[col.name];

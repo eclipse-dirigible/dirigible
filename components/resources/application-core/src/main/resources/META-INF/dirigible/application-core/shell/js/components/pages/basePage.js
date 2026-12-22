@@ -736,7 +736,8 @@ function basePage() {
     // and a target holding more than that is searched on the server as the user types, so opening a
     // record never waits on, transfers or renders the whole referenced table (1,393 customers held a
     // sales invoice's page for 20 s). Per field: where its rows come from and whether that first page
-    // was all of them.
+    // was all of them. `partial` says whether the open list leaves matches out as it stands - the first
+    // page, or a search the server answered with a full page - which pickerHint tells the reader.
     pickers: {},
     pickerPageSize: 100,
 
@@ -747,11 +748,34 @@ function basePage() {
      */
     async pickerRows(field, url, { conditions = [], text, ordered, merge } = {}) {
       const limit = this.pickerPageSize;
-      const rows = await App.services.api.post(url + '/search', { conditions, $limit: limit + 1 }, { baseUrl: '' });
+      const body = { conditions, $limit: limit + 1 };
+      if (text) body.$labelOrder = this.labelOrder(text, ordered);
+      const rows = await App.services.api.post(url + '/search', body, { baseUrl: '' });
       const list = Array.isArray(rows) ? rows : [];
       const complete = list.length !== limit + 1;
-      this.pickers[field] = { url, conditions, text, ordered, merge, complete, sequence: 0 };
+      this.pickers[field] = { url, conditions, text, ordered, merge, complete, partial: !complete, sequence: 0 };
       return complete ? list : list.slice(0, limit);
+    },
+
+    /**
+     * The order a picker asks a page of its target in (#9622), as the search body's `$labelOrder`:
+     * by label - unless the picker is `ordered`, i.e. lists its target in the order the target
+     * declares. A controller generated before it existed ignores the key and answers as before.
+     */
+    labelOrder(text, ordered) {
+      return { propertyName: text, sort: !ordered };
+    },
+
+    /**
+     * What an open picker says under a list that is not all of its target (#9622); empty for a list
+     * that is, so a complete one shows nothing.
+     */
+    pickerHint(field) {
+      const picker = this.pickers[field];
+      if (!picker || !picker.partial) return '';
+      return picker.typed
+        ? T('application-core:shell.picker.firstMatches', 'First {{count}} matches shown - type more to narrow them', { count: this.pickerPageSize })
+        : T('application-core:shell.picker.firstRows', 'First {{count}} shown - type to search all', { count: this.pickerPageSize });
     },
 
     /** `options` and, after them, those of `added` it does not list yet - each value once (#9620). */
@@ -776,8 +800,14 @@ function basePage() {
     async searchPicker(field, term) {
       const picker = this.pickers[field];
       const typed = String(term || '').trim();
-      if (!picker || picker.complete || !picker.text || !typed) return;
+      if (!picker || picker.complete || !picker.text) return;
       const sequence = ++picker.sequence;
+      if (!typed) {
+        // The search box was emptied: the list is the first page again.
+        picker.typed = false;
+        picker.partial = true;
+        return;
+      }
       let rows;
       try {
         rows = await this.pickerMatches(picker, typed);
@@ -787,6 +817,8 @@ function basePage() {
       }
       // A newer keystroke, or a reload of the list, has superseded this answer.
       if (sequence !== picker.sequence || this.pickers[field] !== picker) return;
+      picker.typed = true;
+      picker.partial = Array.isArray(rows) && rows.length >= this.pickerPageSize;
       if (picker.merge) {
         picker.merge(rows);
         return;

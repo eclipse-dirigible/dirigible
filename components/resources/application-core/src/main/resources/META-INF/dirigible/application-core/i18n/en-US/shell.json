@@ -562,6 +562,10 @@
       "createdRef": "Created {{ref}}",
       "completedNamed": "{{name}} completed"
     },
+    "picker": {
+      "firstRows": "First {{count}} shown - type to search all",
+      "firstMatches": "First {{count}} matches shown - type more to narrow them"
+    },
     "list": {
       "resizeColumn": "Resize column",
       "dateFrom": "From",

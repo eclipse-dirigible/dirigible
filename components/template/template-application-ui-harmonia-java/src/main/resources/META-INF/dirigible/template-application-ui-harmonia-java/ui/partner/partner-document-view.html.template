@@ -195,6 +195,7 @@
                 <div x-h-select-option="opt.text" :data-value="String(opt.value)"#if($property.widgetPickable) :aria-disabled="opt.disabled ? 'true' : null" :data-description="opt.description || null"#end></div>
               </template>
             </div>
+            <p data-picker-hint x-show="pickerHint('${property.name}')" x-text="pickerHint('${property.name}')" class="shrink-0 border-t px-3 py-1.5 text-xs text-muted-foreground"></p>
           </div>
         </div>
         </template>
@@ -210,6 +211,7 @@
                 <div x-h-select-option="opt.text" :data-value="String(opt.value)"></div>
               </template>
             </div>
+            <p data-picker-hint x-show="pickerHint('${property.name}')" x-text="pickerHint('${property.name}')" class="shrink-0 border-t px-3 py-1.5 text-xs text-muted-foreground"></p>
           </div>
         </div>
 #elseif($property.widgetType == "NUMBER")
@@ -512,6 +514,7 @@
                         <div x-h-select-option="opt.text" :data-value="String(opt.value)" :aria-disabled="opt.disabled ? 'true' : null" :data-description="opt.description || null"></div>
                       </template>
                     </div>
+                    <p data-picker-hint x-show="itemPickerHint(col)" x-text="itemPickerHint(col)" class="shrink-0 border-t px-3 py-1.5 text-xs text-muted-foreground"></p>
                   </div>
                 </div>
               </template>
