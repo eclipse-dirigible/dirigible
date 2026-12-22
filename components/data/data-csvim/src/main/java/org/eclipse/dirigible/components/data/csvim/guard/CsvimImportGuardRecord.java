@@ -55,6 +55,14 @@ public class CsvimImportGuardRecord {
     private Instant decidedAt;
 
     /**
+     * The checksum of what the last completed import of the csvim brought the tenant (#9570). Null
+     * while no import has completed since the checksum is recorded: the first import still runs, failed
+     * or was interrupted, or the decision was made by a version that did not record it.
+     */
+    @Column(name = "CSVGUARD_IMPORTED_CHECKSUM", columnDefinition = "VARCHAR", length = 64)
+    private String importedChecksum;
+
+    /**
      * Instantiates a row for JPA.
      */
     CsvimImportGuardRecord() {}
@@ -92,5 +100,13 @@ public class CsvimImportGuardRecord {
 
     public Instant getDecidedAt() {
         return decidedAt;
+    }
+
+    public String getImportedChecksum() {
+        return importedChecksum;
+    }
+
+    void setImportedChecksum(String importedChecksum) {
+        this.importedChecksum = importedChecksum;
     }
 }
