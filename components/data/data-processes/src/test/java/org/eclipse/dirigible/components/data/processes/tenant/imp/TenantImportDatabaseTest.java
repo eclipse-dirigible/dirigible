@@ -28,6 +28,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.dirigible.components.data.processes.tenant.export.TenantExportCounters;
@@ -35,9 +36,11 @@ import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.database.DatabaseSystem;
 import org.eclipse.dirigible.components.database.DirigibleConnection;
 import org.eclipse.dirigible.components.database.DirigibleDataSource;
+import org.eclipse.dirigible.components.database.TenantSchemaTable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 /**
  * What an import does to a tenant's schema, on H2: a table is replaced or left as it was, the
@@ -75,7 +78,11 @@ class TenantImportDatabaseTest {
         when(dataSource.getConnection()).thenAnswer(invocation -> h2Connection());
         DataSourcesManager dataSourcesManager = mock(DataSourcesManager.class);
         when(dataSourcesManager.getDataSource(DATA_SOURCE)).thenReturn(dataSource);
-        database = new TenantImportDatabase(dataSourcesManager, new TenantExportCounters(dataSourcesManager));
+        // two of the platform's tables, each made by its owner as at a tenant's first use
+        StaticListableBeanFactory owners = new StaticListableBeanFactory(Map.of("configurations",
+                new MadeOnFirstUse("DIRIGIBLE_CONFIGURATIONS"), "numbers", new MadeOnFirstUse("DIRIGIBLE_DOCUMENT_NUMBERS")));
+        database = new TenantImportDatabase(dataSourcesManager, new TenantExportCounters(dataSourcesManager),
+                owners.getBeanProvider(TenantSchemaTable.class));
     }
 
     @AfterEach
@@ -184,6 +191,43 @@ class TenantImportDatabaseTest {
             }
         }
         assertEquals(List.of("target", "another"), tenants);
+    }
+
+    @Test
+    void thePlatformsTablesThatTheArchiveCarriesAreMadeWhereTheTenantHasNotNeededThem() throws SQLException {
+        assertEquals(Set.of("DIRIGIBLE_CONFIGURATIONS"),
+                database.ensurePlatformTables(TARGET, List.of("INVOICE", "DIRIGIBLE_CONFIGURATIONS")),
+                "only the platform's tables of the archive are asked for");
+        assertTrue(database.tables(TARGET)
+                           .contains("DIRIGIBLE_CONFIGURATIONS"),
+                "made in the tenant's schema");
+        assertTrue(!database.tables(TARGET)
+                            .contains("DIRIGIBLE_DOCUMENT_NUMBERS"),
+                "a table the archive does not carry is not made");
+
+        execute("INSERT INTO TENANT_TARGET.\"DIRIGIBLE_CONFIGURATIONS\" VALUES ('kept', 'yes')");
+        database.ensurePlatformTables(TARGET, List.of("DIRIGIBLE_CONFIGURATIONS"));
+        try (Statement statement = connection.createStatement();
+                ResultSet rows = statement.executeQuery("SELECT COUNT(*) FROM TENANT_TARGET.\"DIRIGIBLE_CONFIGURATIONS\"")) {
+            rows.next();
+            assertEquals(1, rows.getInt(1), "a table that is there is left as it is");
+        }
+        assertEquals(Set.of(), database.ensurePlatformTables(TARGET, List.of("INVOICE")), "an archive of the application's tables alone");
+    }
+
+    /**
+     * A table of the platform's own, made in the target's schema as its owner makes it at the first
+     * use.
+     */
+    private record MadeOnFirstUse(String tableName) implements TenantSchemaTable {
+
+        @Override
+        public void ensureTable(Connection connection) throws SQLException {
+            try (Statement statement = connection.createStatement()) {
+                statement.executeUpdate("CREATE TABLE IF NOT EXISTS TENANT_TARGET.\"" + tableName
+                        + "\" (\"KEY\" VARCHAR(50) PRIMARY KEY, \"VALUE\" VARCHAR(50))");
+            }
+        }
     }
 
     private static InputStream csv(String content) {
