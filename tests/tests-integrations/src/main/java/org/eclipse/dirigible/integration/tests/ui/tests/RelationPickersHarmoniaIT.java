@@ -15,6 +15,7 @@ import static com.codeborne.selenide.CollectionCondition.sizeGreaterThan;
 import static com.codeborne.selenide.Condition.exactText;
 import static com.codeborne.selenide.Condition.exist;
 import static com.codeborne.selenide.Condition.hidden;
+import static com.codeborne.selenide.Condition.or;
 import static com.codeborne.selenide.Condition.text;
 import static com.codeborne.selenide.Condition.visible;
 import static com.codeborne.selenide.Selenide.$;
@@ -66,6 +67,11 @@ class RelationPickersHarmoniaIT extends UserInterfaceIntegrationTest {
     /** The cities that contain "lahti" without being called so; Lahti itself comes after them. */
     private static final int BAYS = 220;
     private static final int LAHTI = BAYS + 1;
+
+    /** Two cities share this label. */
+    private static final String SHARED = "Salo";
+    private static final int SHARED_ONE = LAHTI + 1;
+    private static final int SHARED_OTHER = LAHTI + 2;
 
     private static final String FIRST_ROWS = "First 100 shown - type to search all";
     private static final String FIRST_MATCHES = "First 100 matches shown - type more to narrow them";
@@ -134,7 +140,8 @@ class RelationPickersHarmoniaIT extends UserInterfaceIntegrationTest {
         generateProject();
         publishProject();
         create("customer/CustomerController", Map.of("Name", "Anna", "City", LAHTI, "TaxRate", 1));
-        create("customer/CustomerController", Map.of("Name", "Boris", "City", 1, "TaxRate", 2));
+        create("customer/CustomerController", Map.of("Name", "Boris", "City", SHARED_ONE, "TaxRate", 2));
+        create("customer/CustomerController", Map.of("Name", "Clara", "City", SHARED_OTHER, "TaxRate", 2));
         create("invoice/InvoiceController", Map.of("Note", "two rates"));
         for (int rate : List.of(1, 3, 1)) {
             create("invoice/InvoiceItemController", Map.of("Text", "line", "Invoice", 1, "TaxRate", rate));
@@ -181,7 +188,7 @@ class RelationPickersHarmoniaIT extends UserInterfaceIntegrationTest {
     private void a_list_filter_is_picked_and_never_drops_the_typed_text() {
         browser.openPath(APP + "/Customer");
         Selenide.refresh();
-        assertRows("Anna", "Boris");
+        assertRows("Anna", "Boris", "Clara");
 
         // A small target: no hint. The search typed for it must not narrow the next column's list.
         openFilter("Tax Rate");
@@ -198,8 +205,31 @@ class RelationPickersHarmoniaIT extends UserInterfaceIntegrationTest {
         typeSearch("Haapa");
         apply();
         $("[data-filter-pick-error]").shouldBe(visible, WAIT)
-                                     .shouldHave(text("Haapa"));
-        assertRows("Anna", "Boris");
+                                     .shouldHave(exactText(pickValue("Haapa")));
+        assertRows("Anna", "Boris", "Clara");
+
+        // Two cities are called exactly so: which one is meant has to be picked, and then it is the filter.
+        combobox($(FILTER_MENU), "All").click();
+        typeSearch(SHARED);
+        $$(OPTIONS).shouldHave(exactTexts(SHARED, SHARED), WAIT);
+        apply();
+        $("[data-filter-pick-error]").shouldBe(visible, WAIT)
+                                     .shouldHave(exactText(pickValue(SHARED)));
+        assertRows("Anna", "Boris", "Clara");
+        combobox($(FILTER_MENU), "All").click();
+        typeSearch(SHARED);
+        $$(OPTIONS).shouldHave(exactTexts(SHARED, SHARED), WAIT);
+        $$(OPTIONS).first()
+                   .click();
+        apply();
+        $$("tbody tr").filterBy(visible)
+                      .shouldHave(size(1), WAIT)
+                      .first()
+                      .shouldHave(or("a customer of one of the two", text("Boris"), text("Clara")));
+        $$("button").findBy(exactText("Clear filters"))
+                    .click();
+        assertRows("Anna", "Boris", "Clara");
+        openFilter("City");
 
         // Picked from the search: the filter is that city, which the first page does not hold.
         combobox($(FILTER_MENU), "All").click();
@@ -212,7 +242,7 @@ class RelationPickersHarmoniaIT extends UserInterfaceIntegrationTest {
         // Typed out in full and applied at once, before the search has answered: that one city.
         $$("button").findBy(exactText("Clear filters"))
                     .click();
-        assertRows("Anna", "Boris");
+        assertRows("Anna", "Boris", "Clara");
         openFilter("City");
         combobox($(FILTER_MENU), "All").click();
         $$(OPTIONS).shouldHave(sizeGreaterThan(50), WAIT);
@@ -251,6 +281,10 @@ class RelationPickersHarmoniaIT extends UserInterfaceIntegrationTest {
               .shouldHave(exactText(FIRST_MATCHES));
         lahti.scrollIntoView(false)
              .click();
+    }
+
+    private static String pickValue(String typed) {
+        return "No filter was applied: pick a value for \"" + typed + "\" from the list.";
     }
 
     private static SelenideElement hint() {
@@ -326,6 +360,9 @@ class RelationPickersHarmoniaIT extends UserInterfaceIntegrationTest {
         cities.append("      - { id: ")
               .append(LAHTI)
               .append(", name: Lahti }\n");
+        for (int id : List.of(SHARED_ONE, SHARED_OTHER)) {
+            cities.append(String.format("      - { id: %d, name: %s }%n", id, SHARED));
+        }
         return INTENT + cities;
     }
 

@@ -741,7 +741,8 @@ document.addEventListener('alpine:init', () => {
     searchFilterOptions(name, term) { return this.searchPicker('filter.' + name, term); },
     // The option a typed text names on its own (#9621): the one whose label is that text, case aside.
     // Asked of the server when the list is not all of the target, so an Apply that overtakes the
-    // search finds it too. Null when no label, or more than one, is the text.
+    // search finds it too. Null when no label, or more than one, is the text,
+    // and when the lookup failed.
     async filterOptionNamed(name, typed) {
       const rel = this.relations[name];
       const wanted = typed.toLowerCase();
@@ -1145,7 +1146,7 @@ document.addEventListener('alpine:init', () => {
         // The editor was closed, or its search changed, while the server was asked.
         if (this.filterEditing !== name || this.filterTyped.trim() !== typed) return false;
         if (!option) {
-          this.filterPickError = T('application-core:shell.picker.pickValue', 'No filter was applied: nothing is called exactly "{{text}}". Pick a value from the list.', { text: typed });
+          this.filterPickError = T('application-core:shell.picker.pickValue', 'No filter was applied: pick a value for "{{text}}" from the list.', { text: typed });
           return false;
         }
         this.filterDraft = option.value;
