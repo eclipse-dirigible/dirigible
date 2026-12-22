@@ -484,6 +484,22 @@ public abstract class JavaRepository<T> {
     }
 
     /**
+     * {@link #findAll(Criteria, int, int)} over the stored base values, whatever the language of the
+     * work - what a write compares with, never a translation (dirigible #9596). A uniqueness or
+     * duplicate check compares the base value being written; read translated, it would compare it with
+     * the other rows' translations, and the writer's language would decide the answer. For an entity
+     * that is not {@code @Multilingual} this is {@link #findAll(Criteria, int, int)}.
+     *
+     * @param criteria the query criteria, compared with the base values
+     * @param limit max rows to return; non-positive means unlimited
+     * @param offset rows to skip; non-positive means none
+     * @return the requested page, in its base values
+     */
+    protected List<T> findAllBase(Criteria criteria, int limit, int offset) {
+        return store().findAll(entityClass, criteria, limit, offset, null);
+    }
+
+    /**
      * The record a login maps to through the entity's identity property - the person behind the
      * personal, partner and owner surfaces. The generated repository stores the identity value in its
      * {@link LoginIdentity} canonical form (trimmed, lower-cased) whatever case it was typed in, so the
@@ -1075,6 +1091,17 @@ public abstract class JavaRepository<T> {
      */
     public long count(Criteria criteria) {
         return store().count(entityClass, criteria, readLanguage());
+    }
+
+    /**
+     * {@link #count(Criteria)} over the stored base values, whatever the language of the work - the
+     * count a uniqueness check asks (dirigible #9596); see {@link #findAllBase(Criteria, int, int)}.
+     *
+     * @param criteria the query criteria, compared with the base values
+     * @return the number of matching entities
+     */
+    protected long countBase(Criteria criteria) {
+        return store().count(entityClass, criteria, null);
     }
 
     /**

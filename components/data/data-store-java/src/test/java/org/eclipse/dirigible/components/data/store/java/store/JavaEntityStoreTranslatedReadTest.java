@@ -181,6 +181,25 @@ class JavaEntityStoreTranslatedReadTest {
         assertEquals(List.of("Афганистан", "Албания", "България", "Йемен", "Zambia"), names(store.translate(Country.class, rows, "bg")));
     }
 
+    /**
+     * #9596: without a language a condition compares the base values - what a uniqueness check of a
+     * written base value asks - and the language row plays no part in it.
+     */
+    @Test
+    void withoutALanguageACountAndALookupCompareTheBaseValues() {
+        Criteria base = Criteria.create()
+                                .eqNormalized("Name", " BULGARIA ");
+        Criteria translation = Criteria.create()
+                                       .eqNormalized("Name", "българия");
+
+        assertEquals(1, store.count(Country.class, base, null));
+        assertEquals(0, store.count(Country.class, translation, null));
+        assertEquals(List.of("Bulgaria"), names(store.findAll(Country.class, base, 1, 0, null)));
+        // read in the language, the same conditions meet the translation instead
+        assertEquals(0, store.count(Country.class, base, "bg"));
+        assertEquals(1, store.count(Country.class, translation, "bg"));
+    }
+
     @Test
     void anUpdateKeepsTheBaseValuesOfWhatTheReadTranslated() {
         Country read = store.findById(Country.class, 3, "bg");
