@@ -12,10 +12,10 @@ package org.eclipse.dirigible.components.data.store.java.store;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.AdditionalAnswers.delegatesTo;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -47,6 +47,7 @@ import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.event.service.spi.EventListenerRegistry;
 import org.hibernate.event.spi.EventType;
 import org.hibernate.event.spi.FlushEntityEventListener;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -96,9 +97,7 @@ class JavaEntityStoreUnitOfWorkSessionTest {
                      .requireService(EventListenerRegistry.class)
                      .appendListeners(EventType.FLUSH_ENTITY, counter);
 
-        EventOutbox outbox = mock(EventOutbox.class);
-        when(outbox.record(any(), any())).thenReturn(mock(EventOutbox.Batch.class));
-        store = new JavaEntityStore(entityManager, outbox);
+        store = new JavaEntityStore(entityManager, mock(EventOutbox.class));
     }
 
     @AfterEach
@@ -218,6 +217,81 @@ class JavaEntityStoreUnitOfWorkSessionTest {
 
         assertEquals(1, store.count(Sheet.class));
         assertEquals(2, store.count(Line.class));
+    }
+
+    /**
+     * A row lock lasts until the unit ends, so the unit that writes many children of one parent asks
+     * the database for the parent's lock once (#9525); the weaker lock of the reference check is part
+     * of it, the stronger one is not part of the weaker.
+     */
+    @Test
+    void aRowTheUnitHoldsIsNotLockedAgain() {
+        Integer id = store.save(sheet("1")).Id;
+
+        store.inUnitOfWork(() -> {
+            assertEquals(1, statementsOf(() -> assertTrue(store.lockForShare(Sheet.class.getName(), id))));
+            assertEquals(0, statementsOf(() -> assertTrue(store.lockForShare(Sheet.class.getName(), id))));
+            assertEquals(1, statementsOf(() -> assertTrue(store.lockForUpdate(Sheet.class, id))));
+            assertEquals(0, statementsOf(() -> assertTrue(store.lockForUpdate(Sheet.class, Long.valueOf(id)))));
+            assertEquals(0, statementsOf(() -> assertTrue(store.lockForShare(Sheet.class.getName(), id))));
+            return null;
+        });
+
+        store.inUnitOfWork(() -> {
+            assertEquals(1, statementsOf(() -> assertTrue(store.lockForUpdate(Sheet.class, id))), "the lock ended with its unit");
+            return null;
+        });
+    }
+
+    /** The lock of a row the unit deletes vouches for nothing: a later reference to it is refused. */
+    @Test
+    void aRowTheUnitDeletedIsNotFoundByItsLock() {
+        Integer id = store.save(sheet("1")).Id;
+
+        store.inUnitOfWork(() -> {
+            assertTrue(store.lockForUpdate(Sheet.class, id));
+            assertThrows(IllegalStateException.class, () -> store.inNestedUnitOfWork(() -> {
+                store.deleteById(Sheet.class, id);
+                assertFalse(store.lockForShare(Sheet.class.getName(), id));
+                throw new IllegalStateException("refused");
+            }));
+            assertTrue(store.lockForShare(Sheet.class.getName(), id), "the refused block's delete was taken back");
+            store.deleteById(Sheet.class, id);
+            assertFalse(store.lockForShare(Sheet.class.getName(), id));
+            assertFalse(store.lockForUpdate(Sheet.class, id));
+            return null;
+        });
+    }
+
+    /**
+     * PostgreSQL gives back what was locked after a savepoint it rolls back to, so it is asked again.
+     */
+    @Test
+    void aLockTakenByAFailedNestedBlockIsTakenAgain() {
+        Integer before = store.save(sheet("1")).Id;
+        Integer inside = store.save(sheet("2")).Id;
+
+        store.inUnitOfWork(() -> {
+            store.lockForUpdate(Sheet.class, before);
+            assertThrows(IllegalStateException.class, () -> store.inNestedUnitOfWork(() -> {
+                store.lockForUpdate(Sheet.class, inside);
+                throw new IllegalStateException("refused");
+            }));
+
+            assertEquals(0, statementsOf(() -> store.lockForUpdate(Sheet.class, before)));
+            assertEquals(1, statementsOf(() -> store.lockForUpdate(Sheet.class, inside)));
+            return null;
+        });
+    }
+
+    /** How many statements the calls prepare. */
+    private long statementsOf(Runnable calls) {
+        Statistics statistics = entityManager.getSessionFactory()
+                                             .getStatistics();
+        statistics.setStatisticsEnabled(true);
+        long before = statistics.getPrepareStatementCount();
+        calls.run();
+        return statistics.getPrepareStatementCount() - before;
     }
 
     /**

@@ -13,7 +13,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.AdditionalAnswers.delegatesTo;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -89,10 +88,7 @@ class JavaEntityStoreTranslatedReadTest {
         entityManager = new JavaEntityManager(dataSourcesManager, new MultiTenantConnectionProviderImpl(dataSourcesManager, dataSource),
                 new CurrentTenantIdentifierResolverImpl(mock(TenantContext.class)));
         entityManager.register("test::" + Country.class.getName(), Country.class);
-        EventOutbox outbox = mock(EventOutbox.class);
-        // a write without a topic records no event: the outbox answers its empty batch
-        when(outbox.record(any(), any())).thenCallRealMethod();
-        store = new JavaEntityStore(entityManager, outbox);
+        store = new JavaEntityStore(entityManager, mock(EventOutbox.class));
     }
 
     @AfterEach

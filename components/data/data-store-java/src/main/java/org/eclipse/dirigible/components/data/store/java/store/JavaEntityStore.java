@@ -20,6 +20,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -166,13 +167,15 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
     private <R> R runUnit(Supplier<R> work, List<Runnable> after, Deque<EntitySnapshot> given) {
         UnitOfWork unit = new UnitOfWork(entityManager.getSessionFactory()
                                                       .openSession(),
-                after, given);
+                new EventOutbox.Collector(outbox), after, given);
         UNIT_OF_WORK.set(unit);
         try {
             R result;
+            EventOutbox.Batch batch;
             try {
                 result = work.get();
                 requireNoSwallowedFailure(unit.transaction);
+                batch = unit.events.record(unit.session);
                 unit.transaction.commit();
             } catch (Throwable ex) {
                 // Throwable, not RuntimeException: an Error — an assertion, a StackOverflow from a
@@ -184,7 +187,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
                 requireNoConcurrentWrite(ex);
                 throw ex;
             }
-            unit.dispatch();
+            batch.dispatch();
             return result;
         } finally {
             UNIT_OF_WORK.remove();
@@ -228,7 +231,8 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         Savepoint savepoint = unit.session.doReturningWork(connection -> connection.getMetaData()
                                                                                    .supportsSavepoints() ? connection.setSavepoint()
                                                                                            : null);
-        int recorded = unit.events.size();
+        int collected = unit.events.size();
+        int lockChanges = unit.lockChanges.size();
         boolean markedBefore = unit.transaction.getRollbackOnly();
         try {
             R result = work.get();
@@ -249,8 +253,9 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
                 throw rollbackFailure;
             }
             unit.session.clear();
-            unit.events.subList(recorded, unit.events.size())
-                       .clear();
+            unit.events.truncate(collected);
+            // PostgreSQL gives back the locks taken since the savepoint, so they no longer count as held.
+            unit.revertLocks(lockChanges);
             if (!markedBefore) {
                 clearRollbackOnly(unit.session);
             }
@@ -602,7 +607,19 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         return unit;
     }
 
+    /**
+     * Locks one row, asking the database only when the unit does not hold the row already (dirigible
+     * #9525): a row lock lasts until the transaction ends, so a unit that writes many children of one
+     * parent locks the parent once, and the reference check's share lock adds nothing to a parent
+     * locked for update. A row the unit holds exists - nobody else can delete it, and the unit's own
+     * delete forgets the lock.
+     */
     private static boolean lock(UnitOfWork unit, RegisteredEntity meta, Object id, LockModeType mode) {
+        LockedRow row = new LockedRow(meta.entityName(), String.valueOf(id));
+        LockModeType held = unit.locks.get(row);
+        if (held == LockModeType.PESSIMISTIC_WRITE || held == mode) {
+            return true;
+        }
         unit.session.flush();
         boolean found = !unit.session.createQuery("from " + meta.entityName() + " where " + meta.idField()
                                                                                                 .getName()
@@ -612,7 +629,18 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
                                      .getResultList()
                                      .isEmpty();
         release(unit.session);
+        if (found) {
+            unit.changeLock(row, mode);
+        }
         return found;
+    }
+
+    /** A row the open unit deletes is one it can no longer answer for by the lock it holds. */
+    private static void forgetLock(RegisteredEntity meta, Object id) {
+        UnitOfWork unit = UNIT_OF_WORK.get();
+        if (unit != null) {
+            unit.changeLock(new LockedRow(meta.entityName(), String.valueOf(id)), null);
+        }
     }
 
     /**
@@ -669,7 +697,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
                 // the row was actually inserted with.
                 writeId(entity, meta, generatedId);
             }
-            events.add(outbox.record(session, eventsOf(eventTopic, entity, additionalEvents)));
+            events.add(eventsOf(eventTopic, entity, additionalEvents));
             return entity;
         });
     }
@@ -722,7 +750,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
             // Hibernate 7: update(entityName, ...) is gone. merge() is the standardized
             // replacement — copies state from the detached map onto the managed instance.
             session.merge(meta.entityName(), data);
-            events.add(outbox.record(session, eventsOf(eventTopic, entity, additionalEvents)));
+            events.add(eventsOf(eventTopic, entity, additionalEvents));
             return entity;
         });
     }
@@ -852,8 +880,8 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
             }
             int updated = query.setParameter("id", id)
                                .executeUpdate();
-            events.add(outbox.record(session, updated == 0 ? List.of()
-                    : eventsOf(eventTopic, eventTopic == null ? null : readInTransaction(session, type, meta, id), additionalEvents)));
+            events.add(updated == 0 ? List.of()
+                    : eventsOf(eventTopic, eventTopic == null ? null : readInTransaction(session, type, meta, id), additionalEvents));
             return updated;
         });
     }
@@ -1131,10 +1159,11 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
             Object managed = session.find(meta.entityName(), id);
             Object deleted = eventTopic == null ? null : toBean(type, meta, managed);
             if (managed != null) {
+                forgetLock(meta, id);
                 session.remove(managed);
                 removeTranslations(session, meta, id);
             }
-            events.add(outbox.record(session, eventsOf(eventTopic, deleted, List.of())));
+            events.add(eventsOf(eventTopic, deleted, List.of()));
             return null;
         });
     }
@@ -1959,7 +1988,8 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
 
     /**
      * Runs a write on the thread's open unit of work when there is one — its transaction commits it,
-     * and its collector dispatches the events afterwards — otherwise in a transaction of its own.
+     * which records and dispatches the events of all its writes — otherwise in a transaction of its
+     * own.
      */
     private <R> R write(Write<R> work) {
         UnitOfWork joined = UNIT_OF_WORK.get();
@@ -1971,10 +2001,12 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         try (Session session = entityManager.getSessionFactory()
                                             .openSession()) {
             Transaction tx = session.beginTransaction();
-            List<EventOutbox.Batch> events = new ArrayList<>(1);
+            EventOutbox.Collector events = new EventOutbox.Collector(outbox);
+            EventOutbox.Batch batch;
             R result;
             try {
                 result = work.apply(session, events);
+                batch = events.record(session);
                 tx.commit();
             } catch (Throwable ex) {
                 // Throwable for the same reason as in inUnitOfWork: an Error must roll this write
@@ -1983,7 +2015,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
                 requireNoConcurrentWrite(ex);
                 throw ex;
             }
-            dispatch(events);
+            batch.dispatch();
             return result;
         }
     }
@@ -2027,27 +2059,39 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         session.clear();
     }
 
-    private static void dispatch(List<EventOutbox.Batch> events) {
-        for (EventOutbox.Batch batch : events) {
-            batch.dispatch();
-        }
-    }
-
-    /** A store write: the session to write on, and where to collect the events it recorded. */
+    /** A store write: the session to write on, and where to collect the events it raises. */
     @FunctionalInterface
     private interface Write<R> {
 
-        R apply(Session session, List<EventOutbox.Batch> events);
+        R apply(Session session, EventOutbox.Collector events);
     }
 
-    /** The session, transaction and pending event batches of an open {@link #inUnitOfWork} block. */
+    /** A row by its entity and the string form of its key: callers box one key differently. */
+    private record LockedRow(String entityName, String id) {
+    }
+
+    /** A change of what a unit holds, with the mode it replaced ({@code null} for none). */
+    private record LockChange(LockedRow row, LockModeType previous) {
+    }
+
+    /** The session, transaction, locks and pending events of an open {@link #inUnitOfWork} block. */
     private static final class UnitOfWork {
 
         private final Session session;
 
         private final Transaction transaction;
 
-        private final List<EventOutbox.Batch> events = new ArrayList<>();
+        /**
+         * The events of the unit's writes, recorded in the outbox together as the unit's last act: in the
+         * same transaction as the rows they are about, in batches instead of a statement each (#9525).
+         */
+        private final EventOutbox.Collector events;
+
+        /** The row locks this unit's transaction holds. */
+        private final Map<LockedRow, LockModeType> locks = new HashMap<>();
+
+        /** How {@link #locks} came about, for a nested unit's rollback to undo. */
+        private final List<LockChange> lockChanges = new ArrayList<>();
 
         /** What runs once the unit has ended - see {@link #runAfter(Runnable)}. */
         private final List<Runnable> after;
@@ -2055,15 +2099,30 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         /** The entities put back before the unit is run again; {@code null} when it never is. */
         private final Deque<EntitySnapshot> given;
 
-        private UnitOfWork(Session session, List<Runnable> after, Deque<EntitySnapshot> given) {
+        private UnitOfWork(Session session, EventOutbox.Collector events, List<Runnable> after, Deque<EntitySnapshot> given) {
             this.session = session;
+            this.events = events;
             this.after = after;
             this.given = given;
             this.transaction = session.beginTransaction();
         }
 
-        private void dispatch() {
-            JavaEntityStore.dispatch(events);
+        /** Notes what the unit now holds on a row, {@code null} for nothing. */
+        private void changeLock(LockedRow row, LockModeType mode) {
+            LockModeType previous = mode == null ? locks.remove(row) : locks.put(row, mode);
+            lockChanges.add(new LockChange(row, previous));
+        }
+
+        /** Undoes every change noted after the first {@code count}, the latest first. */
+        private void revertLocks(int count) {
+            for (int i = lockChanges.size() - 1; i >= count; i--) {
+                LockChange change = lockChanges.remove(i);
+                if (change.previous() == null) {
+                    locks.remove(change.row());
+                } else {
+                    locks.put(change.row(), change.previous());
+                }
+            }
         }
     }
 

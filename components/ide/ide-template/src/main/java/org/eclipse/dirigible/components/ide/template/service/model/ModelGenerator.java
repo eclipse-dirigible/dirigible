@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.eclipse.dirigible.components.ide.template.service.model.ModelValues.asMap;
 import static org.eclipse.dirigible.components.ide.template.service.model.ModelValues.asMaps;
@@ -712,23 +713,30 @@ class ModelGenerator {
     /**
      * Groups an entity's fit guards by the rows they sum - the same relation to the same parent, under
      * the same filter - so the generated repository asks the database once per group, for every field
-     * the group adds up, however many roll-ups share it (#9630).
+     * the group adds up, however many roll-ups share it (#9630). A capacity guard over the same rows
+     * asks first and leaves the sums to the fit guards (#9525): both sides then name the variable they
+     * share ({@code sharedTotals}). A gated capacity guard also runs where no fit guard does, so it
+     * keeps its own statement.
      *
      * @param rollupGuards the entity's guards, their filters already rendered
      * @return the groups in declaration order, each with its guards ({@code fits}) and the summed
      *         fields as Java literals ({@code sumFieldsJava})
      */
     static List<Map<String, Object>> rollupFitSets(List<Map<String, Object>> rollupGuards) {
-        Map<List<String>, List<Map<String, Object>>> byRows = new LinkedHashMap<>();
+        Map<List<String>, List<Map<String, Object>>> bySummedRows = new LinkedHashMap<>();
         for (Map<String, Object> rollupGuard : rollupGuards) {
-            if (truthy(rollupGuard, "fitField")) {
-                byRows.computeIfAbsent(Arrays.asList(str(rollupGuard, "fkProperty"), str(rollupGuard, "filterChain")),
-                        rows -> new ArrayList<>())
-                      .add(rollupGuard);
-            }
+            bySummedRows.computeIfAbsent(Arrays.asList(str(rollupGuard, "fkProperty"), str(rollupGuard, "filterChain")),
+                    rows -> new ArrayList<>())
+                        .add(rollupGuard);
         }
         List<Map<String, Object>> fitSets = new ArrayList<>();
-        for (List<Map<String, Object>> fits : byRows.values()) {
+        for (List<Map<String, Object>> guards : bySummedRows.values()) {
+            List<Map<String, Object>> fits = guards.stream()
+                                                   .filter(guard -> truthy(guard, "fitField"))
+                                                   .toList();
+            if (fits.isEmpty()) {
+                continue;
+            }
             Map<String, Object> fitSet = new LinkedHashMap<>();
             for (String key : List.of("fkProperty", "childIdField", "filterChain", "incomingMatch")) {
                 if (truthy(fits.get(0), key)) {
@@ -736,12 +744,25 @@ class ModelGenerator {
                                         .get(key));
                 }
             }
-            fitSet.put("sumFieldsJava", fits.stream()
-                                            .map(fit -> "\"" + str(fit, "ofField") + "\"")
-                                            .distinct()
-                                            .collect(Collectors.joining(", ")));
+            List<Map<String, Object>> capacities = guards.stream()
+                                                         .filter(guard -> truthy(guard, "capacityField")
+                                                                 && !truthy(guard, "guardStatusProperty"))
+                                                         .toList();
+            String sumFieldsJava = Stream.concat(fits.stream(), capacities.stream())
+                                         .map(guard -> "\"" + str(guard, "ofField") + "\"")
+                                         .distinct()
+                                         .collect(Collectors.joining(", "));
+            fitSet.put("sumFieldsJava", sumFieldsJava);
             fitSet.put("fits", fits);
             fitSets.add(fitSet);
+            if (!capacities.isEmpty()) {
+                String sharedTotals = "siblingTotals" + fitSets.size();
+                fitSet.put("sharedTotals", sharedTotals);
+                for (Map<String, Object> capacity : capacities) {
+                    capacity.put("sharedTotals", sharedTotals);
+                    capacity.put("sumFieldsJava", sumFieldsJava);
+                }
+            }
         }
         return fitSets;
     }

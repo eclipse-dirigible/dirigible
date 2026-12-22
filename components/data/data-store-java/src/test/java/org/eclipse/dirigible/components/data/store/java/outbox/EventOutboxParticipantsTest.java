@@ -16,8 +16,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -59,28 +59,61 @@ class EventOutboxParticipantsTest {
 
     @Test
     void theParticipantRecordsOnTheWritesConnectionWithTheOutboxIds() throws SQLException {
-        outbox.record(session, List.of(new DomainEvent("hr-Leave-Leave", "{\"Id\":1}"), new DomainEvent("hr-Leave-Leave-rekeyed", "{}")));
+        record(List.of(new DomainEvent("hr-Leave-Leave", "{\"Id\":1}"), new DomainEvent("hr-Leave-Leave-rekeyed", "{}")));
 
-        ArgumentCaptor<PendingEvent> recorded = ArgumentCaptor.forClass(PendingEvent.class);
-        verify(store, times(2)).insert(eq(connection), recorded.capture(), any());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<PendingEvent>> recorded = ArgumentCaptor.forClass(List.class);
+        verify(store).insert(eq(connection), recorded.capture(), any());
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<OutboxEntry>> entries = ArgumentCaptor.forClass(List.class);
         verify(participant).recorded(eq(connection), entries.capture());
-        assertThat(entries.getValue()).containsExactly(new OutboxEntry(recorded.getAllValues()
+        assertThat(entries.getValue()).containsExactly(new OutboxEntry(recorded.getValue()
                                                                                .get(0)
                                                                                .id(),
                 "hr-Leave-Leave", "{\"Id\":1}"),
-                new OutboxEntry(recorded.getAllValues()
+                new OutboxEntry(recorded.getValue()
                                         .get(1)
                                         .id(),
                         "hr-Leave-Leave-rekeyed", "{}"));
+    }
+
+    /**
+     * The events of a unit of work are recorded together (#9525), without those of the writes it took
+     * back.
+     */
+    @Test
+    void theEventsOfAUnitAreRecordedTogetherWithoutTheOnesTakenBack() throws SQLException {
+        EventOutbox.Collector collector = new EventOutbox.Collector(outbox);
+        collector.add(List.of(new DomainEvent("first", "1")));
+        int beforeTheRefusedBlock = collector.size();
+        collector.add(List.of(new DomainEvent("refused", "2")));
+        collector.truncate(beforeTheRefusedBlock);
+        collector.add(List.of());
+        collector.add(List.of(new DomainEvent("last", "3")));
+        verifyNoInteractions(store);
+
+        collector.record(session);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<PendingEvent>> recorded = ArgumentCaptor.forClass(List.class);
+        verify(store).insert(eq(connection), recorded.capture(), any());
+        assertThat(recorded.getValue()).extracting(PendingEvent::topic)
+                                       .containsExactly("first", "last");
+    }
+
+    @Test
+    void nothingToRecordTouchesNoTable() {
+        new EventOutbox.Collector(outbox).record(session)
+                                         .dispatch();
+
+        verifyNoInteractions(store, participant);
     }
 
     @Test
     void aFailingParticipantFailsTheWrite() throws SQLException {
         doThrow(new SQLException("no room")).when(participant)
                                             .recorded(any(), any());
-        Executable write = () -> outbox.record(session, List.of(new DomainEvent("hr-Leave-Leave", "{}")));
+        Executable write = () -> record(List.of(new DomainEvent("hr-Leave-Leave", "{}")));
         assertThrows(SQLException.class, write);
     }
 
@@ -88,5 +121,12 @@ class EventOutboxParticipantsTest {
     void prepareLetsTheParticipantPrepare() {
         outbox.prepare();
         verify(participant).prepare();
+    }
+
+    /** Records the events as a transaction that raised them does. */
+    private EventOutbox.Batch record(List<DomainEvent> events) {
+        EventOutbox.Collector collector = new EventOutbox.Collector(outbox);
+        collector.add(events);
+        return collector.record(session);
     }
 }

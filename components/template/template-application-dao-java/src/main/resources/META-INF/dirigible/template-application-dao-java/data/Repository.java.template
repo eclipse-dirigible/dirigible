@@ -235,7 +235,14 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 #end
             ${guardParentType}Entity guardParent = new ${guardParentType}Repository().findById(entity.${rollupGuard.fkProperty});
             if (guardParent != null && guardParent.${rollupGuard.capacityField} != null) {
+#if($rollupGuard.sharedTotals)
+                if (${rollupGuard.sharedTotals} == null) {
+                    ${rollupGuard.sharedTotals} = totals(#siblingCriteria($rollupGuard), java.util.List.of(${rollupGuard.sumFieldsJava}));
+                }
+                java.math.BigDecimal guardConsumed = ${rollupGuard.sharedTotals}.sum("${rollupGuard.ofField}");
+#else
                 java.math.BigDecimal guardConsumed = totals(#siblingCriteria($rollupGuard), java.util.List.of("${rollupGuard.ofField}")).sum("${rollupGuard.ofField}");
+#end
                 java.math.BigDecimal guardIncoming = entity.${rollupGuard.ofField} == null ? java.math.BigDecimal.ZERO : #rollupDecimal($rollupGuard.ofFieldType "entity.${rollupGuard.ofField}");
                 if (guardConsumed.add(guardIncoming).compareTo(#rollupDecimal($rollupGuard.capacityFieldType "guardParent.${rollupGuard.capacityField}")) > 0) {
 ## The refusal names what the write asked for (#8775): an authored message is a catalog entry whose
@@ -254,7 +261,14 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
             }
         }
 #end
+## The sums a capacity guard read are the ones the fit guards of the same rows need: nothing is written
+## between the two, so they are asked for once (#9525).
 #macro(rollupGuardCheck)
+#foreach($fitSet in $rollupFitSets)
+#if($fitSet.sharedTotals)
+        org.eclipse.dirigible.components.data.store.java.repository.Totals ${fitSet.sharedTotals} = null;
+#end
+#end
 #foreach($rollupGuard in $rollupGuards)
 #if($rollupGuard.capacityField && (!$rollupGuard.guardStatusProperty || $rollupGuard.guardStatusProperty == ""))
 #rollupGuardBody($rollupGuard true)
@@ -284,7 +298,7 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 #macro(rollupFitCheck)
 #foreach($fitSet in $rollupFitSets)
         if (entity.${fitSet.fkProperty} != null#if($fitSet.incomingMatch && $fitSet.incomingMatch != "") && ${fitSet.incomingMatch}#end) {
-            org.eclipse.dirigible.components.data.store.java.repository.Totals fitTotals = totals(#siblingCriteria($fitSet), java.util.List.of(${fitSet.sumFieldsJava}));
+            org.eclipse.dirigible.components.data.store.java.repository.Totals fitTotals = #if($fitSet.sharedTotals)${fitSet.sharedTotals} != null ? ${fitSet.sharedTotals} : #{end}totals(#siblingCriteria($fitSet), java.util.List.of(${fitSet.sumFieldsJava}));
 #foreach($fit in $fitSet.fits)
             ${fit.parentEntity}Repository.requireFits("${fit.fitField}", fitTotals.sum("${fit.ofField}")
                     .add(entity.${fit.ofField} == null ? java.math.BigDecimal.ZERO : #rollupDecimal($fit.ofFieldType "entity.${fit.ofField}")));
@@ -4057,21 +4071,12 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * after every line change.
      */
     private void recalculate(${name}Entity entity) {
+        // Summed by the database, in one statement: a document's lines are never loaded for its footer.
+        org.eclipse.dirigible.components.data.store.java.repository.Totals lines = entity.${documentMaster.masterPk} == null ? null
+                : new ${documentMaster.childEntity}Repository().totals(Criteria.create().eq("${documentMaster.fkProperty}", entity.${documentMaster.masterPk}),
+                        java.util.List.of(#foreach($f in $documentMaster.fields)"${f.field}"#if($foreach.hasNext), #end#end));
 #foreach($f in $documentMaster.fields)
-        BigDecimal sum${f.field} = BigDecimal.ZERO;
-#end
-        if (entity.${documentMaster.masterPk} != null) {
-            for (${documentMaster.childEntity}Entity row : new ${documentMaster.childEntity}Repository().findAll(
-                    Criteria.create().eq("${documentMaster.fkProperty}", entity.${documentMaster.masterPk}))) {
-#foreach($f in $documentMaster.fields)
-                if (row.${f.field} != null) {
-                    sum${f.field} = sum${f.field}.add(row.${f.field});
-                }
-#end
-            }
-        }
-#foreach($f in $documentMaster.fields)
-        entity.${f.field} = sum${f.field};
+        entity.${f.field} = lines == null ? BigDecimal.ZERO : lines.sum("${f.field}");
 #end
     }
 

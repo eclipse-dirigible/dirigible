@@ -223,7 +223,7 @@ class IntentRollupFitGuardStatementsIT extends IntegrationTest {
 
         Map<String, Integer> created =
                 counted(() -> send(post(GRANTS), "{\"Fund\":" + fund + ",\"Amount\":1500}").andExpect(status().isOk()), GRANT_TABLE);
-        assertEquals(2, aggregates(created), "one aggregate for the capacity guard and one for the fit guard: " + created);
+        assertEquals(1, aggregates(created), "one aggregate answers the capacity guard and the fit guard: " + created);
         assertEquals(0, rowReads(created), "and nothing loads the payments: " + created);
 
         send(post(GRANTS), "{\"Fund\":" + fund + ",\"Amount\":0.01}").andExpect(status().isBadRequest())

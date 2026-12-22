@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.ide.template.service.model;
 
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.LinkedHashMap;
@@ -66,6 +67,32 @@ class RollupFitSetsTest {
 
         assertTrue(ModelGenerator.rollupFitSets(List.of(capacity))
                                  .isEmpty());
+    }
+
+    /**
+     * A capacity guard over the rows a fit guard sums reads both guards' fields, once for the two of
+     * them (#9525) - unless a status gates it, or its filter is another one.
+     */
+    @Test
+    void aCapacityGuardSharesTheSumsOfTheSameRows() {
+        Map<String, Object> capacity = fit("Voucher", null, "Quantity", null);
+        capacity.put("capacityField", "MaxQuantity");
+        Map<String, Object> gated = fit("Voucher", null, "Weight", null);
+        gated.put("capacityField", "MaxWeight");
+        gated.put("guardStatusProperty", "Status");
+        Map<String, Object> filtered = fit("Voucher", null, "Debit", ".eq(\"Kind\", \"HELD\")");
+        filtered.put("capacityField", "MaxHeld");
+
+        List<Map<String, Object>> sets =
+                ModelGenerator.rollupFitSets(List.of(capacity, gated, filtered, fit("Voucher", "DebitTotal", "Debit", null)));
+
+        assertEquals(1, sets.size(), sets.toString());
+        assertEquals("siblingTotals1", sets.get(0)
+                                           .get("sharedTotals"));
+        assertEquals("siblingTotals1", capacity.get("sharedTotals"));
+        assertEquals("\"Debit\", \"Quantity\"", capacity.get("sumFieldsJava"));
+        assertNull(gated.get("sharedTotals"));
+        assertNull(filtered.get("sharedTotals"));
     }
 
     private static Map<String, Object> fit(String relation, String fitField, String ofField, String filterChain) {
