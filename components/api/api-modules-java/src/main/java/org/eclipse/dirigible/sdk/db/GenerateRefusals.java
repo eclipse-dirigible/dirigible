@@ -480,7 +480,7 @@ public final class GenerateRefusals {
             Label item, Object id) {
         Map<String, Object> params =
                 CheckMessages.params("message", refused.getMessage(), "item", label(language, catalogs, item), "id", id);
-        String message = CheckMessages.resolve(language, catalogs, checkKey(catalog, FROM_ITEM_KEY), FROM_ITEM_TEXT, params);
+        String message = CheckMessages.resolve(language, catalogs, CheckMessages.checkKey(catalog, FROM_ITEM_KEY), FROM_ITEM_TEXT, params);
         return refused instanceof DuplicateKeyException duplicate ? new DuplicateKeyException(message, duplicate)
                 : new ValidationException(message, refused);
     }
@@ -520,16 +520,11 @@ public final class GenerateRefusals {
 
     private static ValidationException refusal(String language, CheckMessages.CatalogReader catalogs, String catalog, String key,
             String text, Map<String, Object> params) {
-        String messageKey = checkKey(catalog, key);
+        String messageKey = CheckMessages.checkKey(catalog, key);
         return new ValidationException(CheckMessages.resolve(language, catalogs, messageKey, text, params), messageKey, params);
     }
 
     private static String label(String language, CheckMessages.CatalogReader catalogs, Label label) {
         return CheckMessages.resolve(language, catalogs, label.key(), label.text(), Map.of());
-    }
-
-    /** The fully qualified key of a catalog's {@code checks} entry; {@code null} without a catalog. */
-    private static String checkKey(String catalog, String key) {
-        return catalog == null || catalog.isBlank() ? null : catalog + ".checks." + key;
     }
 }

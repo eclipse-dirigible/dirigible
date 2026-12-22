@@ -185,6 +185,18 @@ public final class CheckMessages {
     }
 
     /**
+     * The fully qualified key of a check message: under the model's catalog, or - for a refusal built
+     * without one, by hand-written code - the platform's shared sentence of the same key (#9544).
+     *
+     * @param catalog the model catalog ({@code <project>:<catalog prefix>}), may be {@code null}
+     * @param key the key under the catalog's {@code checks}
+     * @return the fully qualified key
+     */
+    static String checkKey(String catalog, String key) {
+        return (catalog == null || catalog.isBlank() ? PLATFORM_CATALOG : catalog) + CHECKS_SEGMENT + key;
+    }
+
+    /**
      * Resolves a message whose default text has plural forms: the language's catalog - the key itself,
      * then the platform's shared sentence of a check message - else the default text, through the one
      * catalog mechanism of the platform ({@link CatalogMessages}).
@@ -201,7 +213,10 @@ public final class CheckMessages {
         List<String> keys = new ArrayList<>(2);
         if (catalogKey != null) {
             keys.add(catalogKey);
-            keys.add(platformKey(catalogKey));
+            String platformKey = platformKey(catalogKey);
+            if (!catalogKey.equals(platformKey)) {
+                keys.add(platformKey);
+            }
         }
         return CatalogMessages.resolve(language, catalogs, keys, texts, params);
     }
