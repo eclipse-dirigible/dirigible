@@ -138,6 +138,18 @@ function harmoniaCalcEval(expr, vars, scale) {
 document.addEventListener('alpine:init', () => {
   Alpine.data('${name}FormPage', () => ({
     ...baseFormPage(),
+#set($checkedProperties = [])
+#foreach($property in $properties)
+#if($property.requiredByChecksJs)#set($ignore = $checkedProperties.add($property))#end
+#end
+#if($checkedProperties.size() > 0)
+    // The fields a check requires (#9626): each check with its condition over the form and its message.
+    requiredChecks: {
+#foreach($property in $checkedProperties)
+      ${property.name}: ${property.requiredByChecksJs},
+#end
+    },
+#end
 
     // empty-form | loading | ready | saving | validation-error | save-failure | load-failure
     state: 'ready',
@@ -1092,6 +1104,8 @@ document.addEventListener('alpine:init', () => {
 #foreach($property in $properties)
 #if(!$property.dataAutoIncrement && !$property.isCalculatedProperty && $property.followsDerived != "true" && $property.isRequiredProperty == "true" && !$property.dataDefaultValue)
         ${property.name}: [{ rule: 'required', message: T('$projectName:${tprefix}.messages.error.required', 'This field is required.') }],
+#elseif($property.requiredByChecksJs)
+        ${property.name}: [...this.requiredCheckRules('${property.name}')#if($property.widgetType == "EMAIL"), { rule: 'email', message: T('$projectName:${tprefix}.messages.error.email', 'Enter a valid email address.') }#end],
 #elseif(!$property.dataAutoIncrement && !$property.isCalculatedProperty && $property.widgetType == "EMAIL")
         ${property.name}: [{ rule: 'email', message: T('$projectName:${tprefix}.messages.error.email', 'Enter a valid email address.') }],
 #end
@@ -1104,7 +1118,7 @@ document.addEventListener('alpine:init', () => {
     validationLabels() {
       return {
 #foreach($property in $properties)
-#if(!$property.dataAutoIncrement && !$property.isCalculatedProperty && $property.followsDerived != "true" && (($property.isRequiredProperty == "true" && !$property.dataDefaultValue) || $property.widgetType == "EMAIL"))
+#if(!$property.dataAutoIncrement && !$property.isCalculatedProperty && $property.followsDerived != "true" && (($property.isRequiredProperty == "true" && !$property.dataDefaultValue) || $property.widgetType == "EMAIL" || $property.requiredByChecksJs))
 #if($property.widgetLabel)#set($vlabel = $property.widgetLabelJs)#else#set($vlabel = $property.name)#end
         ${property.name}: T('$projectName:${tprefix}.t.${property.dataName}', '${vlabel}'),
 #end

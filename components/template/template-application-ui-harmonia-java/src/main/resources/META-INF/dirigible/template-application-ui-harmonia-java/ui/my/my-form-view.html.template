@@ -20,6 +20,9 @@
 ## to - the page asked the controller which fields it withholds (canSee). Emits nothing for an
 ## unrestricted property. Owning the record (or being the partner it belongs to) does not grant a
 ## role, so this surface hides exactly what its own controller strips from the wire.
+## The required marker: always for a required property, and while the condition holds for one a check
+## requires (#9626, requiredByCheck).
+#macro(requiredMarker $p)#if($p.isRequiredProperty == "true") <span class="text-negative">*</span>#elseif($p.requiredByChecksJs) <span x-show="requiredByCheck(requiredChecks.${p.name}, form)" class="text-negative">*</span>#end#end
 ## Status-gated field (intent `visibleWhen:`, #7502): absent until the condition holds against the
 ## record the page shows (visibleWhenJs, rendered by ModelParameterProcessor). An element holds one
 ## x-show, so a field carrying both gates gets them ANDed in it. UI-only - the value is still served.
@@ -208,7 +211,7 @@
 ## other control does.
 #if($property.widgetType != "CHECKBOX")
         <label x-h-label>
-          <span x-text="T('$projectName:${tprefix}.t.${property.dataName}', '#if($property.widgetLabel)${property.widgetLabelJs}#else${property.name}#end')"></span>#if($property.isRequiredProperty == "true") <span class="text-negative">*</span>#end
+          <span x-text="T('$projectName:${tprefix}.t.${property.dataName}', '#if($property.widgetLabel)${property.widgetLabelJs}#else${property.name}#end')"></span>#requiredMarker($property)
         </label>
 #end
 ## fixedAfterCreate on a FIELD (#8363): the same rule as the picker below - read-only on edit where the
@@ -332,6 +335,10 @@
         <input autocomplete="off" x-h-input type="text" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property) :aria-invalid="fieldError === '${property.name}'"${fixedRo}#if($property.widgetPattern) pattern="${property.widgetPattern}"#if($property.patternMessageTkey) :title="T('${property.patternMessageTkey}', '${property.widgetPatternMessageJs}')"#end#end#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end />
 #end
 #maxLengthHint($property)
+#if($property.descriptionJs)
+## The banner carries a refusal here, so the hint stays under a field marked invalid.
+        <p x-h-field-description x-text="T('$projectName:${tprefix}.t.${property.dataName}_description', '${property.descriptionJs}')"></p>
+#end
           </div>
         </template>
       </div>

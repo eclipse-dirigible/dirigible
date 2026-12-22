@@ -180,6 +180,7 @@ final class ModelParameterProcessor {
         resolveStatusLabel(entity);
         resolveDetailLayoutWithoutMaster(entity);
         resolveVisibleWhen(entity);
+        RequiredByChecks.resolve(entity);
         resolveListProperties(entity);
         resolveSubtitleProperties(entity);
     }

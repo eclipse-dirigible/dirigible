@@ -6008,7 +6008,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // say which one was refused AFTER it. The dialog had neither - no required marker (only the
         // header form carried one) and a generic banner that highlighted whatever field the browser
         // had marked, so a rejected line named the wrong field and never named the right one.
-        assertTrue(rosterDoc.contains("x-show=\"col.required"), "the line dialog must mark a required column, as the header form does");
+        assertTrue(rosterDoc.contains("x-show=\"(col.required || requiredByCheck(col.requiredBy, draft))"),
+                "the line dialog must mark a required column, as the header form does");
         assertTrue(contentOf("gen/emission/js/components/pages/Roster/RosterItem.detail.js").contains("required: true"),
                 "the item registration must carry the required flag the dialog marker binds to");
         assertTrue(rosterDoc.contains(":aria-invalid=\"draftFieldError === col.name\""),
