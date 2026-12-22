@@ -32,7 +32,9 @@ public interface JavaHandler {
      *
      * @param request the incoming HTTP request
      * @param response the response to write to
-     * @throws Exception any failure is mapped to a 500 by the dispatching endpoint
+     * @throws Exception a refusal (a platform {@code Refusal}, an SDK {@code ValidationException} and
+     *         its kin) is answered with its 400 / 409 and key, as from a controller method; any other
+     *         failure is answered 500
      */
     void handle(HttpServletRequest request, HttpServletResponse response) throws Exception;
 

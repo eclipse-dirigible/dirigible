@@ -1,3 +1,21 @@
+**Contents**
+
+- Tenant resolution strategy (`core-tenants` + `core-base`)
+- Tenant selection (`security-oauth2`, both OIDC profiles)
+- Tenant users (`core-tenants-users`, #7498)
+- Integration clients (`core-tenants-clients`)
+- Webhook subscriptions (`core-tenants-webhooks`, #8689)
+- Initializing a new tenant touches that tenant only (#7799)
+- The default tenant is not the provisioner's (`core-tenants-provisioning`)
+- Deprovisioning a tenant (`core-tenants-provisioning`, #7933)
+- Suspending a tenant (`core-tenants-provisioning`, #8477)
+- What runs for a tenant - the inventory (`core-tenants-provisioning`, #9510)
+- Tenant data export (`data-processes`, #8566)
+- Tenant import (`data-processes`, #9509)
+- Tenant properties (`core-tenants`, #8593)
+- The tenant's Owner manages its tenant-scoped settings (#7877)
+- Tenant-aware configuration (`commons-config` + `core-configurations`)
+
 ## Tenant resolution strategy (`core-tenants` + `core-base`)
 
 How the current tenant of a request is determined is configurable through `DIRIGIBLE_TENANT_RESOLUTION_STRATEGY` (`TenantResolutionStrategy` in `core-base`, read once per `TenantExtractor` instance, i.e. at context refresh):
@@ -266,4 +284,3 @@ Each tenant can override selected configuration values; overrides are resolved *
 Do **not** widen by reintroducing wildcards or a config-driven allow-list — the explicit in-code white-list is deliberate (a tenant must never be able to shadow infrastructure keys). The `DIRIGIBLE_PRINT_TEMPLATE_` prefix is the single, argued exception, not a precedent.
 
 **SqlFactory quoting gotchas (bit this feature twice):** the `create().table()` builder takes **pre-quoted** identifiers (the `TableCreateProcessor` pattern), while `select/insert/update/delete` and the `where(...)` condition **auto-quote** — pass **unquoted** names there. A VARCHAR length arg must include its own parens: `column(..., "(255)")`, not `"255"` (renders `VARCHAR (255)`).
-

@@ -4337,7 +4337,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // carries none, bound by the repository, and exposed as query parameters by the controller.
         assertTrue(claimsByUnitReport.contains("\"name\": \"minTotal\"") && claimsByUnitReport.contains("\"initial\": \"0\""),
                 "an authored report parameter must be declared on the .report with its initial value: " + claimsByUnitReport);
-        assertTrue(claimsByUnitRepository.contains("parameter(\"minTotal\", \"DECIMAL\", value(filter, \"minTotal\", \"DECIMAL\", \"0\"))"),
+        assertTrue(claimsByUnitRepository.contains(
+                "parameter(\"minTotal\", \"DECIMAL\", value(filter, \"minTotal\", \"DECIMAL\", label(\"Min Total\", null), \"0\"))"),
                 "the report repository must bind each authored parameter, typed from its target field");
         assertTrue(contentOf("gen/claimsbyunit/api/reports/ClaimsByUnitController.java").contains("@QueryParam(\"minTotal\")"),
                 "the report controller must expose each authored parameter as a query parameter");
@@ -4354,15 +4355,16 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // aging (#7888): the as-of date is the report's own DATE parameter, and its CURRENT_DATE initial
         // is resolved per request - never baked in as the day the module was generated.
         String entryAgingRepository = contentOf("gen/entryaging/data/reports/EntryAgingRepository.java");
-        assertTrue(
-                entryAgingRepository.contains(
-                        "parameter(\"asOf\", \"DATE\", value(filter, \"asOf\", \"DATE\", java.time.LocalDate.now().toString()))"),
+        assertTrue(entryAgingRepository.contains(
+                "parameter(\"asOf\", \"DATE\", value(filter, \"asOf\", \"DATE\", label(\"As Of\", null), java.time.LocalDate.now().toString()))"),
                 "the aging report must bind its as-of date to today when the request carries none: " + entryAgingRepository);
 
         // A relative-moment initial (#8506) is resolved by the repository per request - never a date
         // frozen at generation.
         String debitInWindowRepository = contentOf("gen/debitinwindow/data/reports/DebitInWindowRepository.java");
-        assertTrue(debitInWindowRepository.contains("value(filter, \"toDay\", \"DATE\", moment(\"START_OF_MONTH+P1M-P1D\"))"),
+        assertTrue(
+                debitInWindowRepository.contains(
+                        "value(filter, \"toDay\", \"DATE\", label(\"To Day\", null), moment(\"START_OF_MONTH+P1M-P1D\"))"),
                 "the to-bound must resolve its moment per request: " + debitInWindowRepository);
 
         // The period's page (#8506): a preset select beside the two dates, the presets with their
@@ -6465,7 +6467,9 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertTrue(contentOf("gen/events/emission/ShipmentFlowDispatch.java").contains("\"DISPATCHED \\\"in full\\\"\""),
                 "a setField value must reach the setter delegate escaped");
         String claimNotesRepository = contentOf("gen/claimnotes/data/reports/ClaimNotesRepository.java");
-        assertTrue(claimNotesRepository.contains("value(filter, \"search\", \"CHARACTER VARYING\", \"O'Neil \\\"the\\\" note\")"),
+        assertTrue(
+                claimNotesRepository.contains(
+                        "value(filter, \"search\", \"CHARACTER VARYING\", label(\"Search\", null), \"O'Neil \\\"the\\\" note\")"),
                 "an authored report parameter initial must be bound escaped: " + claimNotesRepository);
 
         // A workflow setter/writer targeted write keeps the stored display Name current: the label

@@ -1,5 +1,11 @@
 ## Model Context Protocol endpoint (`engine-mcp`)
 
+**Contents**
+
+- Tools that change data: proposals a person confirms (`proposal` package, #9353)
+- OAuth sign-in for assistants (`authorization` package, #9350)
+- Administration and audit of assistant access (`administration` package, #9354)
+
 An AI assistant reads an application's data on a person's behalf at `POST /services/mcp/<project>`
 (#9348, the first issue of epic #9347), or the data of every application of the tenant through one
 connection at `POST /services/mcp` (#9397). The tools are the applications' own controller

@@ -4700,7 +4700,14 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         return dot < 0 ? reference : reference.substring(dot + 1);
     }
 
-    private static String translationId(String raw) {
+    /**
+     * The translation id a report column is keyed by in the report's catalog - {@code t.<id>}, which
+     * the report page heads the column with.
+     *
+     * @param raw the column's alias
+     * @return the id
+     */
+    public static String translationId(String raw) {
         if (raw == null) {
             return "";
         }

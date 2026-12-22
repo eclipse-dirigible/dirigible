@@ -63,6 +63,9 @@ final class ModelTemplateAdapters {
     record PreparedModel(Map<String, Object> model, boolean entityShaped) {
     }
 
+    /** The SQL types of a whole number - a report value of one is never a fraction (#9542). */
+    private static final Set<String> WHOLE_NUMBER_TYPES = Set.of("TINYINT", "SMALLINT", "INT", "INTEGER", "BIGINT");
+
     /** The template rendering a standalone report. */
     private static final String REPORT_FILE_TEMPLATE = "template-application-ui-harmonia-java/template/template-report-file.js";
 
@@ -364,6 +367,14 @@ final class ModelTemplateAdapters {
             String alias = strOr(column, "alias", "");
             column.put("tIdJs", JsLiterals.escape(strOr(column, "tId", ModelTranslations.translationId(alias))));
             column.put("labelJs", JsLiterals.escape(strOr(column, "label", alias)));
+            // The same caption for the generated repository, which names the column in a refused filter
+            // value (#9542).
+            column.put("aliasJava", JavaLiterals.escape(alias));
+            column.put("tIdJava", JavaLiterals.escape(strOr(column, "tId", ModelTranslations.translationId(alias))));
+            column.put("labelJava", JavaLiterals.escape(strOr(column, "label", alias)));
+            // A whole-number column's range inputs step by one, so the browser refuses a fraction before
+            // it is sent (#9542).
+            column.put("whole", WHOLE_NUMBER_TYPES.contains(strOr(column, "type", "").toUpperCase(java.util.Locale.ROOT)));
             // The rest of the page's column entry is a single-quoted JS string too (#8748): an
             // apostrophe or a backslash in an authored alias, aggregate or pattern ended the literal and
             // the page did not parse.
@@ -398,6 +409,13 @@ final class ModelTemplateAdapters {
             // value is fine but a quote or a backslash would end that literal and fail the compile of
             // the whole generated module (#7295).
             parameter.put("initialJavaLiteral", JavaLiterals.escape(strOr(parameter, "initial", "")));
+            // What a refused value names the parameter by (#9542): the page's label - its catalog entry
+            // when the parameter has one, else its name made readable, as the page makes it.
+            parameter.put("labelJava", JavaLiterals.escape(strOr(parameter, "label", readableName(strOr(parameter, "name", "")))));
+            if (truthy(parameter, "tId")) {
+                parameter.put("tIdJava", JavaLiterals.escape(str(parameter, "tId")));
+            }
+            parameter.put("whole", WHOLE_NUMBER_TYPES.contains(strOr(parameter, "type", "").toUpperCase(java.util.Locale.ROOT)));
             // A relative moment as a date parameter's initial (#8506) - START_OF_MONTH, CURRENT_DATE-P30D -
             // is resolved by the generated repository on every request. A bare CURRENT_DATE keeps its own
             // branch in the template.
@@ -449,8 +467,28 @@ final class ModelTemplateAdapters {
         parameters.put("javaGenFolderName", NamingHelper.sanitizeJavaIdentifier(str(parameters, "genFolderName")));
         parameters.put("javaPerspectiveName", NamingHelper.sanitizeJavaIdentifier(str(parameters, "perspectiveName")));
         parameters.put("roles", reportRoles(model));
+        String catalog = ModelTranslations.catalog(parameters);
+        if (catalog != null) {
+            model.put("catalogJava", JavaLiterals.escape(catalog));
+        }
         resolveReportTools(model);
         return new PreparedModel(model, false);
+    }
+
+    /**
+     * A parameter's name made readable as the report page makes it ({@code paramLabel}): separators to
+     * spaces, a space before each capital that follows a lower-case letter or a digit, the first letter
+     * capitalised - {@code fromDate} reads {@code From Date}.
+     *
+     * @param name the parameter's name
+     * @return the readable name
+     */
+    static String readableName(String name) {
+        String spaced = name.replaceAll("[_-]+", " ")
+                            .replaceAll("([a-z0-9])([A-Z])", "$1 $2")
+                            .replaceAll("\\s+", " ")
+                            .trim();
+        return spaced.isEmpty() ? spaced : Character.toUpperCase(spaced.charAt(0)) + spaced.substring(1);
     }
 
     /**
@@ -480,8 +518,6 @@ final class ModelTemplateAdapters {
             column.put("toolProperty", ToolLiterals.property(alias, taken));
             column.put("toolJavaClass", ToolLiterals.rowClass(ModelDataTypes.parse(str(column, "type"))
                                                                             .javaClass()));
-            column.put("aliasJava", JavaLiterals.escape(alias));
-            column.put("labelJava", JavaLiterals.escape(strOr(column, "label", alias)));
         }
         for (Map<String, Object> parameter : asMaps(model.get("parameters"))) {
             parameter.put("nameJava", JavaLiterals.escape(str(parameter, "name")));

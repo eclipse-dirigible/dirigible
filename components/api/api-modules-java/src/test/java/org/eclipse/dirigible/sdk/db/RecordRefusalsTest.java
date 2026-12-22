@@ -95,13 +95,24 @@ class RecordRefusalsTest {
         assertEquals("StartDate", refusal.getField());
     }
 
+    /**
+     * dirigible #9544: a refusal built without a catalog - by hand-written code - reads the platform's
+     * shared sentence and carries its key.
+     */
     @Test
-    void withoutACatalogTheRefusalKeepsTheDefaultTextAndCarriesNoKey() {
+    void withoutACatalogTheRefusalReadsTheSharedSentenceAndCarriesItsKey() {
+        CheckMessages.CatalogReader shared =
+                (language, key) -> "bg".equals(language) && "application-core:generated.checks.shareSwitchedOff".equals(key)
+                        ? "Споделянето на документи чрез връзка е изключено"
+                        : null;
         ValidationException refusal =
-                RecordRefusals.refusal("bg", CATALOGS, null, RecordRefusals.SHARING_OFF_KEY, RecordRefusals.SHARING_OFF_TEXT, null);
+                RecordRefusals.refusal("bg", shared, null, RecordRefusals.SHARING_OFF_KEY, RecordRefusals.SHARING_OFF_TEXT, null);
 
-        assertEquals("Sharing documents through a link is switched off", refusal.getMessage());
-        assertNull(refusal.getMessageKey());
+        assertEquals("Споделянето на документи чрез връзка е изключено", refusal.getMessage());
+        assertEquals("application-core:generated.checks.shareSwitchedOff", refusal.getMessageKey());
+        assertEquals("Sharing documents through a link is switched off",
+                RecordRefusals.refusal(null, shared, null, RecordRefusals.SHARING_OFF_KEY, RecordRefusals.SHARING_OFF_TEXT, null)
+                              .getMessage());
     }
 
     /**

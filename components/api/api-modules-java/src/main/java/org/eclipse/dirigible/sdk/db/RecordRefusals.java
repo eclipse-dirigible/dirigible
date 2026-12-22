@@ -643,7 +643,7 @@ public final class RecordRefusals {
             }
         }
         Map<String, Object> values = CheckMessages.params(named);
-        String messageKey = catalog == null || catalog.isBlank() ? null : catalog + ".checks." + key;
+        String messageKey = CheckMessages.checkKey(catalog, key);
         return new ValidationException(CheckMessages.resolve(language, catalogs, messageKey, text, values), messageKey, values, field);
     }
 }

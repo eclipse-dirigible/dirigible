@@ -58,7 +58,8 @@ import com.codeborne.selenide.WebDriverRunner;
  * #8676: on a phone (390 px) the first column is not pinned, since pinned at its own width it took
  * most of a list and the whole of a panel, register or report table; the cells left pinned leave at
  * least half of each table to the scrolling columns, and every one of those can be scrolled into
- * view.
+ * view. The pinned cells say so themselves with Harmonia's {@code data-sticky-from}, which unpins
+ * them while their table's container is narrower than the size it names.
  */
 class StickyColumnsHarmoniaIT extends UserInterfaceIntegrationTest {
 

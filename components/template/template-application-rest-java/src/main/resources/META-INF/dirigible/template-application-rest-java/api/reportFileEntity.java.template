@@ -191,9 +191,11 @@ public class ${name}Controller {
 
 #end
     /**
-     * A GET read whose parameter does not read as its type answers 400, not 500 (#7828). A helper rather
-     * than a try/catch in the GET methods: a catch variable would share their scope with the report's
-     * declared parameters, whose names are the author's.
+     * A read the repository refuses as malformed - an unknown column or operator, a pattern on a number
+     * column, which only a hand-made request sends - answers 400, not 500 (#7828). A value that does not
+     * read as its type is the repository's translated refusal, answered 400 with its key by the runtime
+     * (#9542). A helper rather than a try/catch in the GET methods: a catch variable would share their
+     * scope with the report's declared parameters, whose names are the author's.
      */
     private static <T> T badRequestOnInvalid(Supplier<T> read) {
         try {

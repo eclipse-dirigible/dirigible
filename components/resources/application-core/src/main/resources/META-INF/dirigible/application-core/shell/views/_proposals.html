@@ -124,7 +124,7 @@
           <div x-show="($store.proposals.selected?.fields || []).length === 0" x-h-text.muted class="text-sm" id="proposals-no-fields"
                x-text="$store.proposals.t('shell.proposals.noFields', 'This proposal carries no values of its own.')"></div>
 
-          <div x-show="($store.proposals.selected?.fields || []).length" x-h-table-container data-border>
+          <div x-show="($store.proposals.selected?.fields || []).length" x-h-table-container data-border="true">
             <table x-h-table data-borders="rows" id="proposals-fields">
               <thead x-h-table-header>
                 <tr x-h-table-row>
