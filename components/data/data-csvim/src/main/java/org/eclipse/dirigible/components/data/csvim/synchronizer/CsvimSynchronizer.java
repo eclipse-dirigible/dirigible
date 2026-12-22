@@ -32,6 +32,7 @@ import org.eclipse.dirigible.components.base.synchronizer.SynchronizerCallback;
 import org.eclipse.dirigible.components.base.synchronizer.SynchronizersOrder;
 import org.eclipse.dirigible.components.data.csvim.domain.CsvFile;
 import org.eclipse.dirigible.components.data.csvim.domain.Csvim;
+import org.eclipse.dirigible.components.data.csvim.guard.CsvimChecksum;
 import org.eclipse.dirigible.components.data.csvim.guard.CsvimImportGuard;
 import org.eclipse.dirigible.components.data.csvim.pack.SeedPackImportService;
 import org.eclipse.dirigible.components.data.csvim.processor.CsvRecordsRefusedException;
@@ -313,6 +314,14 @@ public class CsvimSynchronizer extends MultitenantBaseSynchronizer<Csvim, Long> 
                             callback.registerState(this, wrapper, ArtefactLifecycle.CREATED);
                             return true;
                         }
+                        case UPDATED: {
+                            if (importGuard.guards(csvim)) {
+                                // the row is shared by the tenants and reads UPDATED once the first of them is
+                                // done: a tenant an interrupted update did not reach is completed here (#9570)
+                                importCsvim(csvim);
+                            }
+                            return true;
+                        }
                     }
                     break;
                 case UPDATE:
@@ -365,6 +374,28 @@ public class CsvimSynchronizer extends MultitenantBaseSynchronizer<Csvim, Long> 
             // a demo seed reaches only a tenant with empty tables (#9323); the decision is logged once
             return;
         }
+        if (!importGuard.guards(csvim)) {
+            importFiles(csvim, csvFiles);
+            return;
+        }
+        // taken before the files are read: a change that lands meanwhile differs from it and is imported
+        String checksum = CsvimChecksum.of(csvim, csvimProcessor);
+        if (importGuard.hasImported(csvim, checksum)) {
+            logger.debug("Skipping [{}]: the tenant has imported this content already", csvim.getKey());
+            return;
+        }
+        importFiles(csvim, csvFiles);
+        importGuard.recordImported(csvim, checksum);
+    }
+
+    /**
+     * Imports the files of a csvim that reach the current tenant.
+     *
+     * @param csvim the csvim
+     * @param csvFiles its files
+     * @throws Exception when a file is not imported in full
+     */
+    private void importFiles(Csvim csvim, List<CsvFile> csvFiles) throws Exception {
         List<Exception> errors = new ArrayList<>();
         for (CsvFile csvFile : csvFiles) {
             if (csvFile.isOptional() && !seedPacks.isChosenByCurrentTenant(csvFile.getPack())) {
@@ -374,11 +405,10 @@ public class CsvimSynchronizer extends MultitenantBaseSynchronizer<Csvim, Long> 
                 continue;
             }
             try {
-                IResource resource = CsvimProcessor.getCsvResource(csvFile);
-                if (!resource.exists()) {
+                byte[] content = csvimProcessor.contentOf(csvFile);
+                if (content == null) {
                     throw new Exception("CSV does not exist: " + csvFile.getFile());
                 }
-                byte[] content = csvimProcessor.getCsvContent(resource);
 
                 csvimProcessor.process(csvFile, content, csvim.getDatasource());
 

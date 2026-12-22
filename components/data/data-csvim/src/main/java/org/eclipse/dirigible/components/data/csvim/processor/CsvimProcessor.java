@@ -1114,4 +1114,16 @@ public class CsvimProcessor {
         return resource.getContent();
     }
 
+    /**
+     * The bytes of the CSV a file definition refers to.
+     *
+     * @param csvFile the csv file
+     * @return the content, or null when the registry holds no such CSV
+     * @throws IOException when the CSV cannot be read
+     */
+    public byte[] contentOf(CsvFile csvFile) throws IOException {
+        IResource resource = getCsvResource(csvFile);
+        return resource.exists() ? getCsvContent(resource) : null;
+    }
+
 }

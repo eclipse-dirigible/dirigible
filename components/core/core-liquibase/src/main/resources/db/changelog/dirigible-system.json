@@ -15371,6 +15371,43 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "add-DIRIGIBLE_CSVIM_IMPORT_GUARDS_CSVGUARD_IMPORTED_CHECKSUM",
+        "author": "dirigible",
+        "comment": "What the last completed import of a guarded csvim brought the tenant; null until one completed (#9570).",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "columnExists": {
+                  "tableName": "DIRIGIBLE_CSVIM_IMPORT_GUARDS",
+                  "columnName": "CSVGUARD_IMPORTED_CHECKSUM"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "addColumn": {
+              "tableName": "DIRIGIBLE_CSVIM_IMPORT_GUARDS",
+              "columns": [
+                {
+                  "column": {
+                    "name": "CSVGUARD_IMPORTED_CHECKSUM",
+                    "type": "VARCHAR(64)"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
     }
   ]
 }
