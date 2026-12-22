@@ -103,7 +103,7 @@ class HomeLanguageHarmoniaIT extends UserInterfaceIntegrationTest {
         String switcher = poll(SWITCHER, value -> value.contains("Приложения"));
         List<String> parts = List.of(switcher.split(" \\| "));
         // every listed shell by its Bulgarian name, none by its English label
-        assertEquals("Workbench, Администрация, База данни, Конструктор, Лично, Партньор, Приложения", parts.get(0), switcher);
+        assertEquals("Администрация, База данни, Конструктор, Лично, Партньор, Приложения, Разработка", parts.get(0), switcher);
         assertEquals("rendered 7", parts.get(1), "the switcher renders the names the store gives: " + switcher);
         // a shell registered without a catalog key keeps its own label
         assertEquals("Third party", parts.get(2), switcher);
