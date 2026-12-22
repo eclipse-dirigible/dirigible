@@ -206,7 +206,7 @@
 #if($el.label)
           <span x-h-text.muted class="text-xs"#tlabel($el)>$!el.label</span>
 #end
-          <div x-h-table-container>
+          <div x-h-table-container data-border="true">
           <table x-h-table data-borders="rows" class="w-full">
             <thead x-h-table-header>
               <tr x-h-table-row>
@@ -223,9 +223,11 @@
 #end
                 </tr>
               </template>
-              <tr x-h-table-row x-show="!(model.$el.model || []).length">
-                <td x-h-table-cell colspan="$el.headers.size()" class="text-center">—</td>
-              </tr>
+              <template x-if="!(model.$el.model || []).length">
+                <tr x-h-table-row>
+                  <td x-h-table-cell colspan="$el.headers.size()" class="text-center">—</td>
+                </tr>
+              </template>
             </tbody>
           </table>
           </div>

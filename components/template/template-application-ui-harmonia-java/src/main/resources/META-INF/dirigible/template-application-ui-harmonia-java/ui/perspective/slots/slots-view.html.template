@@ -5,11 +5,11 @@
   chosen datetime, a taken one to its booking. (@slot-click / @range-change reference bare handlers so
   Alpine passes the event.)
 -->
-<div x-data="${name}SlotsPage" class="vbox size-full gap-4 p-4">
+<div x-data="${name}SlotsPage" class="vbox size-full gap-4">
 
   <!-- One action row, the manage list's: the page carries no title (the shell's breadcrumb names it),
        the view switch and New stay visible, and the contributed actions collapse into the overflow. -->
-  <div class="hbox flex-wrap items-center gap-2">
+  <div class="hbox flex-wrap items-center gap-2 px-4 pt-4">
     <!-- The bookings of the days in view are being read; the picker stays on screen meanwhile. -->
     <span x-show="state === 'loading'" x-h-spinner aria-hidden="true"></span>
     <div class="flex-1"></div>
@@ -51,7 +51,7 @@
   </div>
 
   <!-- Error -->
-  <div x-show="state === 'error'" x-h-info-page>
+  <div x-show="state === 'error'" x-h-info-page class="px-4">
     <div x-h-info-page-header>
       <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-error" role="presentation" aria-hidden="true"></svg></div>
       <div x-h-info-page-title x-text="T('$projectName:${tprefix}.messages.error.loading', 'Could not load')"></div>
@@ -69,9 +69,13 @@
     descendants of x-h-slot-picker). The `responsive` modifier stacks the day columns into one on a
     narrow screen. No x-model is bound on purpose: a slot is an action (create a booking, or open the
     one that took it), never a selection the picker should hold.
+    Like the calendar, the picker has no border of its own, so it reaches the edges of the page (the
+    padding is on the action row above) and fills the height left: it scrolls its own days, its column
+    lines run to the bottom and its toolbar stays in view. The toolbar's px-4 lines its buttons up with
+    the action row's.
   -->
-  <div x-show="state !== 'error'" class="flex-1 min-h-0 overflow-auto">
-    <div x-h-slot-picker.responsive="slotCfg" @slot-click="onSlotClick" @range-change="onRange"
+  <div x-show="state !== 'error'" class="flex-1 min-h-0">
+    <div x-h-slot-picker.responsive="slotCfg" class="h-full" @slot-click="onSlotClick" @range-change="onRange"
          :aria-label="T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}')"
          :data-unavailable-label="T('$projectName:${tprefix}.defaults.notAvailable', 'Not available')"
          :data-time-range-label="T('$projectName:${tprefix}.defaults.timeRange', '{start} to {end}')"
@@ -82,7 +86,7 @@
          :data-aria-next-year="T('$projectName:${tprefix}.defaults.nextYear', 'next year')"
          :data-aria-choose-month="T('$projectName:${tprefix}.defaults.chooseMonthHint', 'choose month')"
          :data-aria-choose-year="T('$projectName:${tprefix}.defaults.chooseYearHint', 'choose year')">
-      <div x-h-toolbar data-variant="transparent">
+      <div x-h-toolbar data-variant="transparent" class="px-4">
         <div x-h-button-group>
           <button x-h-button data-variant="outline" data-size="icon" x-h-slot-picker-previous
                   :aria-label="T('$projectName:${tprefix}.defaults.previousPeriod', 'Previous period')">

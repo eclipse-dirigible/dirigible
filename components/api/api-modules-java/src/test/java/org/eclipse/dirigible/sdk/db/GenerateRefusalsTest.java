@@ -153,14 +153,69 @@ class GenerateRefusalsTest {
         assertEquals(CATALOG + ".checks.generateReportValueRounding", rounding.getMessageKey());
     }
 
-    /** A create-from generated without a catalog refuses in the default text, with no key. */
+    /**
+     * dirigible #9544: a refusal built without a catalog - by hand-written code - reads the platform's
+     * shared sentence and carries its key.
+     */
     @Test
-    void withoutACatalogTheRefusalCarriesNoKey() {
+    void withoutACatalogTheRefusalReadsTheSharedSentenceAndCarriesItsKey() {
+        CheckMessages.CatalogReader shared =
+                (language, key) -> "bg".equals(language) && "application-core:generated.checks.generateNoItemQualifies".equals(key)
+                        ? "нито един ред „{item}“ на „{entity}“ не отговаря за „{action}“, така че „{target}“ би останал без редове"
+                        : CATALOGS.read(language, key);
         ValidationException refusal =
-                GenerateRefusals.noItemQualifies("bg", CATALOGS, null, new GenerateRefusals.Label("Stay Night", null), STAY, ACTION, BILL);
+                GenerateRefusals.noItemQualifies("bg", shared, null, new GenerateRefusals.Label("Stay Night", null), STAY, ACTION, BILL);
 
-        assertEquals("no Stay Night row of the Престой qualifies for Таксувай престоя, so the Сметка would have no lines",
+        assertEquals("нито един ред „Stay Night“ на „Престой“ не отговаря за „Таксувай престоя“, така че „Сметка“ би останал без редове",
                 refusal.getMessage());
-        assertNull(refusal.getMessageKey());
+        assertEquals("application-core:generated.checks.generateNoItemQualifies", refusal.getMessageKey());
+    }
+
+    /**
+     * dirigible #9588: a report value its target cannot hold names the column by the label the report
+     * heads it with, translated under the report's catalog.
+     */
+    @Test
+    void aReportValueNamesItsColumnByTheReportsTranslatedLabel() {
+        String report = "ledger:YearBalance-report";
+        CheckMessages.CatalogReader catalogs = (language, key) -> !"bg".equals(language) ? null : switch (key) {
+            case "application-core:generated.checks.generateReportValueNotWhole" -> "колоната [{column}] на справката съдържа [{value}], което не е цяло число";
+            case "ledger:YearBalance-report.t.ClosingDebit" -> "Крайно салдо дебит";
+            default -> null;
+        };
+        GenerateRefusals.Label column = new GenerateRefusals.Label("Closing Debit", report + ".t.ClosingDebit");
+
+        ValidationException refusal = GenerateRefusals.reportValueNotWhole("bg", catalogs, CATALOG, column, "150.25");
+
+        assertEquals("колоната [Крайно салдо дебит] на справката съдържа [150.25], което не е цяло число", refusal.getMessage());
+        assertEquals(CATALOG + ".checks.generateReportValueNotWhole", refusal.getMessageKey());
+        assertEquals(Map.of("column", "Крайно салдо дебит", "value", "150.25"), refusal.getMessageParams());
+        assertEquals("report column [Closing Debit] holds [150.25], which is not a whole number",
+                GenerateRefusals.reportValueNotWhole(null, catalogs, CATALOG, column, "150.25")
+                                .getMessage());
+    }
+
+    /**
+     * dirigible #9542: a report value that does not read as its type names the column by its translated
+     * label, in the reader's language, carrying the report's key.
+     */
+    @Test
+    void aReportValueOfTheWrongTypeNamesTheColumnByItsTranslatedLabel() {
+        String report = "shop:Sales-report";
+        CheckMessages.CatalogReader catalogs = (language, key) -> !"bg".equals(language) ? null : switch (key) {
+            case "application-core:generated.checks.reportValueInvalid" -> "„{value}“ не е валидна стойност за „{column}“";
+            case "shop:Sales-report.t.Quantity" -> "Количество";
+            default -> null;
+        };
+        GenerateRefusals.Label quantity = new GenerateRefusals.Label("Quantity", report + ".t.Quantity");
+
+        ValidationException refusal = GenerateRefusals.reportValueInvalid("bg", catalogs, report, "1.5", quantity);
+
+        assertEquals("„1.5“ не е валидна стойност за „Количество“", refusal.getMessage());
+        assertEquals(report + ".checks.reportValueInvalid", refusal.getMessageKey());
+        assertEquals(Map.of("value", "1.5", "column", "Количество"), refusal.getMessageParams());
+        assertEquals("\"1.5\" is not a valid value for Quantity",
+                GenerateRefusals.reportValueInvalid(null, catalogs, report, "1.5", quantity)
+                                .getMessage());
     }
 }

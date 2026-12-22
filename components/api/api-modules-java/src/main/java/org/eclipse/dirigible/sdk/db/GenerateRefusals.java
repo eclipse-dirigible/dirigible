@@ -99,6 +99,18 @@ public final class GenerateRefusals {
     public static final String REPORT_VALUE_TOO_LARGE_TEXT = "report column [{column}] holds [{value}], too large to be read exactly";
 
     /**
+     * The key, under a catalog's {@code checks}, of the sentence refusing a report filter or parameter
+     * value that does not read as its column's or parameter's type (#9542).
+     */
+    public static final String REPORT_VALUE_INVALID_KEY = "reportValueInvalid";
+
+    /**
+     * The default-language sentence refusing a report value that does not read as its type:
+     * {@code {value}} is the value as sent, {@code {column}} the label of the column or parameter.
+     */
+    public static final String REPORT_VALUE_INVALID_TEXT = "\"{value}\" is not a valid value for {column}";
+
+    /**
      * The key, under a catalog's {@code checks}, of the sentence refusing a report value the target
      * field cannot hold without rounding.
      */
@@ -202,7 +214,7 @@ public final class GenerateRefusals {
      *
      * @param catalog the intent's model catalog ({@code <project>:<catalog prefix>}), or {@code null}
      * @param entity the source entity
-     * @param id the source's key
+     * @param id the source's label - its number, its name - else its key (#9548)
      * @param property the source property the parameter reads
      * @param report the report
      * @param parameter the report parameter
@@ -274,11 +286,31 @@ public final class GenerateRefusals {
      * @param catalog the intent's model catalog, or {@code null}
      * @param refused the target line's refusal
      * @param item the source's item entity
-     * @param id the source row's key
+     * @param id the source row's label, else its key (#9548)
      * @return the exception to throw - mapped to HTTP 400, or to 409 for a business-key collision
      */
     public static ValidationException fromItem(String catalog, ValidationException refused, Label item, Object id) {
         return fromItem(CheckMessages.language(), CheckMessages::readCatalog, catalog, refused, item, id);
+    }
+
+    /**
+     * The refusal of a report filter or parameter value that does not read as its type - a fraction for
+     * a whole-number column, a number beyond its type, a date that is none (#9542) - naming the column
+     * or parameter by its label in the reader's language.
+     *
+     * @param catalog the report's catalog, or {@code null}
+     * @param value the value as sent
+     * @param column the column's or parameter's label
+     * @return the exception to throw - mapped to HTTP 400 carrying the key and the parameters
+     */
+    public static ValidationException reportValueInvalid(String catalog, Object value, Label column) {
+        return reportValueInvalid(CheckMessages.language(), CheckMessages::readCatalog, catalog, value, column);
+    }
+
+    static ValidationException reportValueInvalid(String language, CheckMessages.CatalogReader catalogs, String catalog, Object value,
+            Label column) {
+        return refusal(language, catalogs, catalog, REPORT_VALUE_INVALID_KEY, REPORT_VALUE_INVALID_TEXT,
+                CheckMessages.params("value", value, "column", label(language, catalogs, column)));
     }
 
     /**
@@ -290,6 +322,19 @@ public final class GenerateRefusals {
      * @return the exception to throw - mapped to HTTP 400 carrying the key and the parameters
      */
     public static ValidationException reportValueTooLarge(String catalog, String column, Object value) {
+        return reportValueTooLarge(CheckMessages.language(), CheckMessages::readCatalog, catalog, column, value);
+    }
+
+    /**
+     * The refusal of a report value too large to be read exactly, naming the column by its label in the
+     * reader's language (#9588).
+     *
+     * @param catalog the intent's model catalog, or {@code null}
+     * @param column the report column's label
+     * @param value the value it holds
+     * @return the exception to throw - mapped to HTTP 400 carrying the key and the parameters
+     */
+    public static ValidationException reportValueTooLarge(String catalog, Label column, Object value) {
         return reportValueTooLarge(CheckMessages.language(), CheckMessages::readCatalog, catalog, column, value);
     }
 
@@ -306,6 +351,19 @@ public final class GenerateRefusals {
     }
 
     /**
+     * The refusal of a report value a whole-number field cannot hold, naming the column by its label in
+     * the reader's language (#9588).
+     *
+     * @param catalog the intent's model catalog, or {@code null}
+     * @param column the report column's label
+     * @param value the value it holds
+     * @return the exception to throw - mapped to HTTP 400 carrying the key and the parameters
+     */
+    public static ValidationException reportValueNotWhole(String catalog, Label column, Object value) {
+        return reportValueNotWhole(CheckMessages.language(), CheckMessages::readCatalog, catalog, column, value);
+    }
+
+    /**
      * The refusal of a report value the target field cannot hold without rounding.
      *
      * @param catalog the intent's model catalog, or {@code null}
@@ -315,6 +373,20 @@ public final class GenerateRefusals {
      * @return the exception to throw - mapped to HTTP 400 carrying the key and the parameters
      */
     public static ValidationException reportValueRounding(String catalog, String column, Object value, int scale) {
+        return reportValueRounding(CheckMessages.language(), CheckMessages::readCatalog, catalog, column, value, scale);
+    }
+
+    /**
+     * The refusal of a report value the target field cannot hold without rounding, naming the column by
+     * its label in the reader's language (#9588).
+     *
+     * @param catalog the intent's model catalog, or {@code null}
+     * @param column the report column's label
+     * @param value the value it holds
+     * @param scale the target field's decimal places
+     * @return the exception to throw - mapped to HTTP 400 carrying the key and the parameters
+     */
+    public static ValidationException reportValueRounding(String catalog, Label column, Object value, int scale) {
         return reportValueRounding(CheckMessages.language(), CheckMessages::readCatalog, catalog, column, value, scale);
     }
 
@@ -342,7 +414,7 @@ public final class GenerateRefusals {
      * @param catalog the intent's model catalog, or {@code null}
      * @param action the create-from
      * @param target the generated entity
-     * @param id the standing document's key
+     * @param id the standing document's label - its number - else its key (#9548)
      * @param entity the source entity
      * @return the refusal, carrying the key and the parameters
      */
@@ -378,8 +450,8 @@ public final class GenerateRefusals {
      *
      * @param catalog the intent's model catalog, or {@code null}
      * @param target the generated entity
-     * @param id the document's key
-     * @param reversal the reversal's key
+     * @param id the document's label - its number - else its key (#9548)
+     * @param reversal the reversal's label, else its key (#9548)
      * @return the refusal, carrying the key and the parameters
      */
     public static ValidationException alreadyReversed(String catalog, Label target, Object id, Object reversal) {
@@ -393,7 +465,7 @@ public final class GenerateRefusals {
      *
      * @param catalog the intent's model catalog, or {@code null}
      * @param target the generated entity
-     * @param id the document's key
+     * @param id the document's label - its number - else its key (#9548)
      * @param allowed the labels of the statuses the reversal accepts
      * @param status the label of the document's status
      * @return the refusal, carrying the key and the parameters
@@ -440,41 +512,51 @@ public final class GenerateRefusals {
             Label item, Object id) {
         Map<String, Object> params =
                 CheckMessages.params("message", refused.getMessage(), "item", label(language, catalogs, item), "id", id);
-        String message = CheckMessages.resolve(language, catalogs, checkKey(catalog, FROM_ITEM_KEY), FROM_ITEM_TEXT, params);
+        String message = CheckMessages.resolve(language, catalogs, CheckMessages.checkKey(catalog, FROM_ITEM_KEY), FROM_ITEM_TEXT, params);
         return refused instanceof DuplicateKeyException duplicate ? new DuplicateKeyException(message, duplicate)
                 : new ValidationException(message, refused);
     }
 
     static ValidationException reportValueNotWhole(String language, CheckMessages.CatalogReader catalogs, String catalog, String column,
             Object value) {
+        return reportValueNotWhole(language, catalogs, catalog, new Label(column, null), value);
+    }
+
+    static ValidationException reportValueNotWhole(String language, CheckMessages.CatalogReader catalogs, String catalog, Label column,
+            Object value) {
         return refusal(language, catalogs, catalog, REPORT_VALUE_NOT_WHOLE_KEY, REPORT_VALUE_NOT_WHOLE_TEXT,
-                CheckMessages.params("column", column, "value", value));
+                CheckMessages.params("column", label(language, catalogs, column), "value", value));
     }
 
     static ValidationException reportValueTooLarge(String language, CheckMessages.CatalogReader catalogs, String catalog, String column,
             Object value) {
+        return reportValueTooLarge(language, catalogs, catalog, new Label(column, null), value);
+    }
+
+    static ValidationException reportValueTooLarge(String language, CheckMessages.CatalogReader catalogs, String catalog, Label column,
+            Object value) {
         return refusal(language, catalogs, catalog, REPORT_VALUE_TOO_LARGE_KEY, REPORT_VALUE_TOO_LARGE_TEXT,
-                CheckMessages.params("column", column, "value", value));
+                CheckMessages.params("column", label(language, catalogs, column), "value", value));
     }
 
     static ValidationException reportValueRounding(String language, CheckMessages.CatalogReader catalogs, String catalog, String column,
             Object value, int scale) {
+        return reportValueRounding(language, catalogs, catalog, new Label(column, null), value, scale);
+    }
+
+    static ValidationException reportValueRounding(String language, CheckMessages.CatalogReader catalogs, String catalog, Label column,
+            Object value, int scale) {
         return refusal(language, catalogs, catalog, REPORT_VALUE_ROUNDING_KEY, REPORT_VALUE_ROUNDING_TEXT,
-                CheckMessages.params("column", column, "value", value, "scale", scale));
+                CheckMessages.params("column", label(language, catalogs, column), "value", value, "scale", scale));
     }
 
     private static ValidationException refusal(String language, CheckMessages.CatalogReader catalogs, String catalog, String key,
             String text, Map<String, Object> params) {
-        String messageKey = checkKey(catalog, key);
+        String messageKey = CheckMessages.checkKey(catalog, key);
         return new ValidationException(CheckMessages.resolve(language, catalogs, messageKey, text, params), messageKey, params);
     }
 
     private static String label(String language, CheckMessages.CatalogReader catalogs, Label label) {
         return CheckMessages.resolve(language, catalogs, label.key(), label.text(), Map.of());
-    }
-
-    /** The fully qualified key of a catalog's {@code checks} entry; {@code null} without a catalog. */
-    private static String checkKey(String catalog, String key) {
-        return catalog == null || catalog.isBlank() ? null : catalog + ".checks." + key;
     }
 }

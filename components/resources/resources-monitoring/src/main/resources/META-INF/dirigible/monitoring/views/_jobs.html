@@ -135,9 +135,6 @@
     <div x-h-dialog style="max-width: 520px;">
       <div x-h-dialog-header>
         <h2 x-h-dialog-title x-text="T('monitoring:jobs.triggerTitle', 'Run {{job}} now', { job: state.triggerJobName })"></h2>
-        <button x-h-dialog-close @click="state.closeTrigger()" :aria-label="T('application-core:generated.defaults.close', 'Close')">
-          <svg role="presentation" x-h-lucide data-lucide="x"></svg>
-        </button>
       </div>
       <div x-h-dialog-content class="vbox gap-3">
         <p x-show="!state.triggerParameters.length" x-h-text.muted class="text-sm"

@@ -558,7 +558,7 @@ public final class FieldRefusals {
         all[1] = CheckMessages.resolve(language, catalogs, labelKey, label, Map.of());
         System.arraycopy(params, 0, all, 2, params.length);
         Map<String, Object> values = CheckMessages.params(all);
-        String messageKey = catalog == null || catalog.isBlank() ? null : catalog + ".checks." + key;
+        String messageKey = CheckMessages.checkKey(catalog, key);
         return new ValidationException(CheckMessages.resolve(language, catalogs, messageKey, text, values), messageKey, values, field);
     }
 }

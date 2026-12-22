@@ -201,7 +201,8 @@ class AccessibilityHarmoniaIT extends UserInterfaceIntegrationTest {
     /**
      * A dialog takes the focus when it opens and gives it back to what opened it when it closes -
      * Harmonia's own contract, guarded here because a page that re-renders its opener breaks it. Closed
-     * with its Close button: the page wires no Esc dismissal for this dialog.
+     * with its Cancel button, the dialog's one way to dismiss it: the page wires no Esc dismissal for
+     * this dialog.
      */
     private void assertTheLineDialogReturnsFocus(int invoice) {
         browser.openPath(APP + "/Invoice/" + invoice + "/edit");
@@ -209,7 +210,7 @@ class AccessibilityHarmoniaIT extends UserInterfaceIntegrationTest {
                                       .shouldBe(Condition.visible, RENDER_TIMEOUT);
         add.click();
         awaitTrue("const d = document.activeElement; return !!(d && d.closest('[x-h-dialog]'));");
-        Selenide.$("[x-h-dialog-overlay][data-open] [x-h-dialog-close]")
+        Selenide.$("[x-h-dialog-overlay][data-open] [x-h-dialog-footer] button[\\@click=\"closeRowDialog()\"]")
                 .shouldBe(Condition.visible, RENDER_TIMEOUT)
                 .click();
         awaitTrue("return document.activeElement === document.querySelector('button[\\\\@click=\"openRowDialog(null)\"]');");

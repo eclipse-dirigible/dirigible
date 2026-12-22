@@ -189,15 +189,25 @@ class FieldRefusalsTest {
         assertEquals("Sap", refusal.getField());
     }
 
-    /** A controller generated without a catalog refuses in the default text, still naming the field. */
+    /**
+     * dirigible #9544: a refusal built without a catalog - by hand-written code - reads the platform's
+     * shared sentence and carries its key; the label it was given without a key stays as given.
+     */
     @Test
-    void withoutACatalogTheRefusalCarriesNoKeyButItsField() {
-        ValidationException refusal = FieldRefusals.refusal("bg", CATALOGS, null, FieldRefusals.REQUIRED_KEY, FieldRefusals.REQUIRED_TEXT,
-                "Sap", "SAP Code", null);
+    void withoutACatalogTheRefusalReadsTheSharedSentenceAndCarriesItsKey() {
+        CheckMessages.CatalogReader shared =
+                (language, key) -> "bg".equals(language) && "application-core:generated.checks.fieldRequired".equals(key)
+                        ? "Полето „{label}“ е задължително"
+                        : null;
+        ValidationException refusal =
+                FieldRefusals.refusal("bg", shared, null, FieldRefusals.REQUIRED_KEY, FieldRefusals.REQUIRED_TEXT, "Sap", "SAP Code", null);
 
-        assertEquals("The 'SAP Code' property is required", refusal.getMessage());
-        assertNull(refusal.getMessageKey());
+        assertEquals("Полето „SAP Code“ е задължително", refusal.getMessage());
+        assertEquals("application-core:generated.checks.fieldRequired", refusal.getMessageKey());
         assertEquals("Sap", refusal.getField());
+        assertEquals("The 'SAP Code' property is required",
+                FieldRefusals.refusal(null, shared, null, FieldRefusals.REQUIRED_KEY, FieldRefusals.REQUIRED_TEXT, "Sap", "SAP Code", null)
+                             .getMessage());
     }
 
     /**

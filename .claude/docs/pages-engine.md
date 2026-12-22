@@ -1,5 +1,14 @@
 ## Server-rendered pages (`engine-pages`)
 
+**Contents**
+
+- What an application writes
+- The page language
+- One request
+- Traps
+- Tests
+- Not there yet
+
 A page of an application that a search engine can index: the server fills the page's data into its HTML, and in the browser Alpine and Harmonia only **enhance** that markup. No data is fetched by the client for the first render. It is the opposite of every other Harmonia surface of the platform, which is a signed-in SPA hidden under `x-cloak` until its script has fetched its data - a crawler reads nothing there. The first use is an online store.
 
 The idea comes from a standalone Node server (`custom-meonamed/server`); the engine is its port to the platform, in Java, because no JavaScript engine can be assumed (the Java edition has none, and server-side JavaScript is removed in 16.0).
@@ -86,7 +95,7 @@ A page file is HTML named **`*.ssr.html`**, with the data-filled regions written
 | `redirect` / `permanentRedirect` | 302 / 301 | `Location` written by `SiteAddress` |
 | an exception, a `null` result, a page file that fails | 500 | `pages/500.ssr.html`, else a plain page; `no-store` |
 
-- **The language of a page is part of its address, never of the visitor.** It is the default application language, unless the route has a `{language}` variable, which then names one of `DIRIGIBLE_APPLICATION_LANGUAGES` by its tag or its code, case included (`/bg/products`, not `/BG/products`). `Accept-Language` is deliberately not read: a search engine indexes an address, and one that answers in the asker's language is indexed in the crawler's language only. This exact match is the documented exception to `AppLanguage.pick` being the one rule by which a language finds a locale (`conventions.md`, #9376): with `pick`, `/BG/products` and `/bg-bg/products` would answer beside `/bg/products`. Binding the language around the handler is what makes a generated repository's multilingual overlay return the rows of that language.
+- **The language of a page is part of its address, never of the visitor.** It is the default application language, unless the route has a `{language}` variable, which then names one of `DIRIGIBLE_APPLICATION_LANGUAGES` by its tag or its code, case included (`/bg/products`, not `/BG/products`). `Accept-Language` is deliberately not read: a search engine indexes an address, and one that answers in the asker's language is indexed in the crawler's language only. This exact match is the documented exception to `AppLanguage.pick` being the one rule by which a language finds a locale (`refusals-and-translations.md`, #9376): with `pick`, `/BG/products` and `/bg-bg/products` would answer beside `/bg/products`. Binding the language around the handler is what makes a generated repository's multilingual overlay return the rows of that language.
 - **Headers**: `Content-Language`, a weak `ETag` of the body (Spring answers a matching `If-None-Match` with 304), `Cache-Control: no-cache` unless the handler sets another (`public` is the handler's call: a handler can personalize), `X-Robots-Tag: noindex` for `noIndex()`, for every status page and for a site without an address. No cookie.
 - **The address of a site** is `DIRIGIBLE_PAGES_SITES`, a tenant-overridable list of `<project>=<public address>` (`shop=https://shop.example.com`), read per request by `SiteAddresses`. With one, links are written relative to that address's path (`/product/x` for a site at the root of its domain) and canonical addresses and the sitemap use it. **Without one the site is served under `/public/pages/<project>` and kept out of search engines** (`noindex`, a `robots.txt` that disallows everything), so a development or staging address never reaches a search result. `SiteAddress` is the one place a link is built; the forwarding headers of a proxy are never read here.
 - **Root mounting is the proxy's job for now**: it passes `/webjars/` and `/public/` through and maps `/` to `/public/pages/<project>/`. A site's routes are site-relative and every link goes through `SiteAddress`, so serving a site at the root natively later touches the endpoint and that class only.
