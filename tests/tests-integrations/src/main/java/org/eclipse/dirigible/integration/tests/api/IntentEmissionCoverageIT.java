@@ -4156,11 +4156,11 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // refusal runs in that same unit, ahead of the children: the record is locked before its
         // references are counted (#8252).
         assertTrue(Pattern.compile(
-                "UnitOfWork\\.run\\(\\(\\) -> \\{[^{}]*requireDeletable\\(entity\\.Id\\);\\s*deleteWithOwnedChildren\\(entity\\);\\s*\\}\\);")
+                "UnitOfWork\\.callRetryingDeadlock\\(\\(\\) -> \\{[^{}]*requireDeletable\\(entity\\.Id\\);\\s*deleteWithOwnedChildren\\(entity\\);\\s*return null;\\s*\\}\\);")
                           .matcher(entryRepository)
                           .find()
                 && Pattern.compile(
-                        "UnitOfWork\\.run\\(\\(\\) -> \\{[^{}]*requireDeletable\\(id\\);\\s*deleteByIdWithOwnedChildren\\(id\\);\\s*\\}\\);")
+                        "UnitOfWork\\.callRetryingDeadlock\\(\\(\\) -> \\{[^{}]*requireDeletable\\(id\\);\\s*deleteByIdWithOwnedChildren\\(id\\);\\s*return null;\\s*\\}\\);")
                           .matcher(entryRepository)
                           .find(),
                 "the cascade must run as one unit of work with the record's own delete, its refusal first, got: " + entryRepository);
@@ -4593,7 +4593,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 "a line moved between documents must resum both: " + billLineRepository);
         // The event-suppressed system write is the third targeted-ish path: it suppresses the event,
         // not the arithmetic. The write and its resum are one unit (#8096), so the body is the in-unit one.
-        assertTrue(billLineRepository.contains("UnitOfWork.call(() -> updateWithoutEventInUnit(entity))"),
+        assertTrue(billLineRepository.contains("UnitOfWork.callRetryingDeadlock(entity, () -> updateWithoutEventInUnit(entity))"),
                 "updateWithoutEvent must resum the master in the line's own unit: " + billLineRepository);
         String updateWithoutEvent =
                 billLineRepository.substring(billLineRepository.indexOf("private BillLineEntity updateWithoutEventInUnit"));
