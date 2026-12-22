@@ -55,7 +55,7 @@
     </div>
   </div>
 
-  <div x-show="$store.tenantUsers.items.length > 0 || $store.tenantUsers.sendingInvites.length > 0" x-h-table-container.scroll>
+  <div x-show="$store.tenantUsers.items.length > 0 || $store.tenantUsers.sendingInvites.length > 0" x-h-table-container.scroll data-border="true">
     <table id="tenant-users-table" x-h-table data-borders="rows">
       <thead x-h-table-header>
         <tr x-h-table-row>

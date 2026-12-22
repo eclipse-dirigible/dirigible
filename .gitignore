@@ -42,5 +42,6 @@ package-lock.json
 .claude/*
 !.claude/commands/
 !.claude/docs/
+!.claude/rules/
 !.claude/scripts/
 !.claude/settings.json

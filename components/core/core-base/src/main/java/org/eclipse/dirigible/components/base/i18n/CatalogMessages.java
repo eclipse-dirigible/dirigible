@@ -12,10 +12,12 @@ package org.eclipse.dirigible.components.base.i18n;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -23,6 +25,7 @@ import java.util.regex.Pattern;
 import org.eclipse.dirigible.commons.config.AppLanguage;
 import org.eclipse.dirigible.commons.config.ApplicationLanguages;
 import org.eclipse.dirigible.repository.api.ICollection;
+import org.eclipse.dirigible.repository.api.IEntityInformation;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.repository.api.IResource;
 import org.slf4j.Logger;
@@ -30,6 +33,7 @@ import org.slf4j.LoggerFactory;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 
 /**
@@ -74,6 +78,24 @@ public final class CatalogMessages {
      * The language of the default texts: the platform and the generated code author them in English.
      */
     public static final String DEFAULT_LANGUAGE = "en";
+
+    /** How many unreadable catalogs are remembered as reported. */
+    private static final int REPORTED_UNREADABLE_MAX = 256;
+
+    /**
+     * The unreadable catalogs already reported, by path and modification time (#9541): one refusal
+     * looks up several keys and nothing is cached, so a broken file is logged once, and again only once
+     * it has changed.
+     */
+    private static final Set<String> REPORTED_UNREADABLE = Collections.synchronizedSet(Collections.newSetFromMap(new LinkedHashMap<>() {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+            return size() > REPORTED_UNREADABLE_MAX;
+        }
+    }));
 
     /** Reads one language's catalog entry for a key. */
     @FunctionalInterface
@@ -275,7 +297,8 @@ public final class CatalogMessages {
      * locales service serves them to the UI: every JSON file of {@code /<project>/i18n/<locale>/},
      * merged in {@link #mergeOrder(List)} - the generated catalogs first, then the author's files, so
      * the author's text wins. The locale folder is the one named exactly like the language, else the
-     * first whose primary subtag matches ({@code bg} reads {@code bg-BG}).
+     * first whose primary subtag matches ({@code bg} reads {@code bg-BG}). A file that is not valid
+     * JSON is skipped and logged at ERROR, and the other files still answer (#9541).
      *
      * @param registry the registry's collection at a repository path
      *        ({@code IRepository::getCollection})
@@ -304,12 +327,36 @@ public final class CatalogMessages {
             if (content == null) {
                 continue;
             }
-            String value = lookup(JsonParser.parseString(new String(content, StandardCharsets.UTF_8)), path);
+            JsonElement catalog = parse(resource, content);
+            String value = catalog == null ? null : lookup(catalog, path);
             if (value != null) {
                 found = value;
             }
         }
         return found;
+    }
+
+    /**
+     * Parses one catalog file of the registry.
+     *
+     * @return the parsed catalog, or {@code null} when the file is not valid JSON
+     */
+    private static JsonElement parse(IResource resource, byte[] content) {
+        try {
+            return JsonParser.parseString(new String(content, StandardCharsets.UTF_8));
+        } catch (JsonParseException e) {
+            if (REPORTED_UNREADABLE.add(resource.getPath() + "@" + modifiedAt(resource))) {
+                LOGGER.error("Translation catalog [{}] cannot be read - the server's messages read its texts in their defaults",
+                        resource.getPath(), e);
+            }
+            return null;
+        }
+    }
+
+    private static long modifiedAt(IResource resource) {
+        IEntityInformation information = resource.getInformation();
+        Date modified = information == null ? null : information.getModifiedAt();
+        return modified == null ? 0 : modified.getTime();
     }
 
     /**

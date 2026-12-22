@@ -83,7 +83,9 @@ class RefusalSourcesTest {
             Map.entry("DependenciesEndpoint.java", "the IDE's Dependencies view (view-dependencies)"),
             Map.entry("DataSourceEndpoint.java", "the IDE's Databases view (view-databases)"),
             Map.entry("RequiredFields.java", "the IDE endpoints' required-field check - the four above are its only callers"),
-            Map.entry("ExtensionModuleScriptEndpoint.java", "a module script request a page's loader makes - developer-facing"));
+            Map.entry("ExtensionModuleScriptEndpoint.java", "a module script request a page's loader makes - developer-facing"),
+            Map.entry("RepositoryEndpoint.java", "the IDE editors' repository API (/services/core/repository, ADMINISTRATOR / OPERATOR):"
+                    + " its writes are made by editor-monaco and service-repository only, English by decision (#8793, #9540)"));
 
     /**
      * An IDE endpoint, English by decision wherever its module lives: mapped under
@@ -113,22 +115,34 @@ class RefusalSourcesTest {
             new OutOfScopeForm("EntityController.java.template", "CONTAINS needs a text field", DEVELOPER_FACING),
             new OutOfScopeForm("EntityController.java.template", "Unknown filter field", DEVELOPER_FACING),
             new OutOfScopeForm("reportFileEntity.java.template", "e.getMessage()",
-                    "developer-facing: a report parameter's syntax (conventions.md)"),
-            new OutOfScopeForm("Export.java.template", "ex.getMessage()",
-                    "developer-facing: a report source's parameter, refused by the report's own repository (conventions.md)"));
+                    "developer-facing: an unknown report column or operator, or a pattern on a number column - what only a hand-made"
+                            + " request sends; a value that does not read as its type is a keyed refusal (#9542)"));
 
     /**
      * Files still answering a refusal in English, each with the issue that moves it to the catalog. An
      * entry whose file answers none any more fails the test, so the set can only shrink (#9157).
      */
-    private static final Map<String, String> PENDING = Map.of();
+    private static final Map<String, String> PENDING =
+            Map.of("JavaEntityStore.java", "a collided write's ConcurrentWriteException, keyed by #9539 (PR #9574)");
 
     private static final String CATALOG =
             "components/resources/application-core/src/main/resources/META-INF/dirigible/application-core/i18n/";
 
-    /** {@code Refusal.badRequest(KEY, "text"} or {@code Refusal.conflict("key", "text"}. */
-    private static final Pattern REFUSAL = Pattern.compile(
-            "Refusal\\s*\\.\\s*(?:badRequest|conflict)\\(\\s*(\"[^\"]+\"|[A-Z][A-Z0-9_]*)\\s*,\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+    /**
+     * A key and the English text after it, as arguments of any call - {@code Refusal.badRequest(KEY,
+     * "text"}, {@code Refusal.conflict("key", "text"}, or a helper that passes them on, such as
+     * {@code conflict(reason, "key", "text")} (#9540). Only a key of the platform's refusals counts.
+     */
+    private static final Pattern REFUSAL =
+            Pattern.compile("[(,]\\s*(\"[^\"]+\"|[A-Z][A-Z0-9_]*)\\s*,\\s*\"([^\"\\\\]*(?:\\\\.[^\"\\\\]*)*)\"");
+
+    /**
+     * One character of a statement's arguments. A {@code ;} inside a string literal does not end the
+     * statement: {@link #maskLiteralSemicolons} replaces it before the patterns run (#9540) - a linear
+     * scan, where a pattern skipping literals recurses once per character and overflows the stack on a
+     * long literal.
+     */
+    private static final String ARGUMENTS = "[^;]";
 
     /** {@code static final String NAME = "value";} - a key held in a constant. */
     private static final Pattern CONSTANT = Pattern.compile("static\\s+final\\s+String\\s+([A-Z][A-Z0-9_]*)\\s*=\\s*\"([^\"]*)\"\\s*;");
@@ -139,22 +153,26 @@ class RefusalSourcesTest {
      * 500 with a fixed sentence for a developer is not a refusal, and no person reads it.
      */
     private static final Pattern LITERAL_REASON =
-            Pattern.compile("new\\s+(?:[\\w.]+\\.)?ResponseStatusException\\(([^;]*?)\\)\\s*;", Pattern.DOTALL);
+            Pattern.compile("new\\s+(?:[\\w.]+\\.)?ResponseStatusException\\((" + ARGUMENTS + "*?)\\)\\s*;", Pattern.DOTALL);
 
     /**
      * A refusal answered as a body of its own: {@code ResponseEntity.badRequest()} or a
      * {@code status(...)} of 400 / 409, then {@code .body(...)} - group 1 is the body.
      */
     private static final Pattern REFUSAL_BODY =
-            Pattern.compile("ResponseEntity\\s*\\.\\s*(?:badRequest\\(\\s*\\)|status\\(\\s*(?:HttpStatus\\.)?"
-                    + "(?:BAD_REQUEST|CONFLICT|400|409)\\s*\\))[^;]*?\\.body\\(([^;]*)\\)\\s*;", Pattern.DOTALL);
+            Pattern.compile(
+                    "ResponseEntity\\s*\\.\\s*(?:badRequest\\(\\s*\\)|status\\(\\s*(?:HttpStatus\\.)?"
+                            + "(?:BAD_REQUEST|CONFLICT|400|409)\\s*\\))" + ARGUMENTS + "*?\\.body\\((" + ARGUMENTS + "*)\\)\\s*;",
+                    Pattern.DOTALL);
 
     /** Any body built from an exception's {@code getMessage()} - group 1 is the body. */
-    private static final Pattern MESSAGE_BODY = Pattern.compile("\\.body\\(([^;]*?getMessage\\(\\)[^;]*)\\)\\s*;", Pattern.DOTALL);
+    private static final Pattern MESSAGE_BODY =
+            Pattern.compile("\\.body\\((" + ARGUMENTS + "*?getMessage\\(\\)" + ARGUMENTS + "*)\\)\\s*;", Pattern.DOTALL);
 
     /** A refusal exception of the SDK built from text - group 1 is its arguments. */
     private static final Pattern REFUSAL_EXCEPTION =
-            Pattern.compile("new\\s+(?:[\\w.]+\\.)?(?:Validation|Conflict)Exception\\(([^;]*)\\)\\s*;", Pattern.DOTALL);
+            Pattern.compile("new\\s+(?:[\\w.]+\\.)?" + "(?:Validation|Conflict|DuplicateKey|DeleteRestriction|ConcurrentWrite)Exception\\(("
+                    + ARGUMENTS + "*)\\)\\s*;", Pattern.DOTALL);
 
     /**
      * A string literal that is a sentence for a person - capitalised, or words with a space between -
@@ -172,14 +190,14 @@ class RefusalSourcesTest {
     @Test
     void everyRefusalSentenceIsInTheCatalogInEveryLanguage() {
         Path root = repositoryRoot();
-        Map<String, String> used = refusalsInSources(root);
+        List<String> problems = new ArrayList<>();
+        Map<String, String> used = refusalsInSources(root, problems);
         assertFalse(used.isEmpty(), "no refusal sentence found - the source pattern stopped matching");
         // Every shipped language, whichever locale folders there are (#9590); English is the one whose
         // text must equal the code's.
         List<String> locales = locales(root);
         assertTrue(locales.contains(DEFAULT_LOCALE) && locales.size() > 1,
                 "the platform catalog's locale folders stopped being found: " + locales);
-        List<String> problems = new ArrayList<>();
         for (String locale : locales) {
             Map<String, String> catalog = catalog(root, locale);
             used.forEach((key, text) -> {
@@ -280,6 +298,36 @@ class RefusalSourcesTest {
                 "punctuation glued to a catalog sentence is no sentence");
     }
 
+    /** #9540: the holes the guard had - each is caught now. */
+    @Test
+    void aSemicolonAVariableReasonAndEverySdkRefusalExceptionAreCaught() {
+        assertCaught(
+                "throw new ResponseStatusException(HttpStatus.CONFLICT, \"Read per tenant - select one first; the default has none\");");
+        assertCaught("String message = format(\"Resource at {0} already exists\", path);\n"
+                + "throw new ResponseStatusException(HttpStatus.BAD_REQUEST, message);");
+        assertCaught("throw new DuplicateKeyException(\"A record with this code already exists\", cause);");
+        assertCaught("throw new ConcurrentWriteException(\"The record was changed by another write\", failure);");
+        assertCaught("throw new org.eclipse.dirigible.sdk.db.DeleteRestrictionException(\"Referenced by \" + count);");
+        assertEquals(List.of(), violations("throw new ResponseStatusException(HttpStatus.BAD_REQUEST);", false),
+                "no reason, nothing to read");
+        assertEquals(List.of(), violations("throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, null, e);", false),
+                "a fault without its text");
+    }
+
+    /** #9540: a key a helper passes on is held to the catalog, and one key has one English text. */
+    @Test
+    void aKeyPassedThroughAHelperIsCollectedAndOneKeyHasOneText() {
+        List<String> problems = new ArrayList<>();
+        Map<String, String> used = refusals(
+                List.of("throw conflict(\"LAST_OWNER\", \"application-core:refusals.tenantUsers.lastOwner\", \"Keep one owner.\");",
+                        "throw Refusal.conflict(\"application-core:refusals.cms.nameTaken\", \"The name is taken.\");",
+                        "throw Refusal.conflict(\"application-core:refusals.cms.nameTaken\", \"That name is taken.\");"),
+                problems);
+        assertEquals("Keep one owner.", used.get("application-core:refusals.tenantUsers.lastOwner"));
+        assertEquals(List.of("application-core:refusals.cms.nameTaken is passed as [The name is taken.] and as [That name is taken.]"),
+                problems);
+    }
+
     private static void assertCaught(String code) {
         assertEquals(1, violations(code, false).size(), "not caught: " + code);
     }
@@ -310,7 +358,8 @@ class RefusalSourcesTest {
      * @param staff whether the source serves a staff shell, whose 500s carry the failure's text
      * @return the violations, one per line
      */
-    static List<Violation> violations(String content, boolean staff) {
+    static List<Violation> violations(String source, boolean staff) {
+        String content = maskLiteralSemicolons(source);
         Map<Integer, String> found = new TreeMap<>();
         Matcher status = LITERAL_REASON.matcher(content);
         while (status.find()) {
@@ -318,9 +367,11 @@ class RefusalSourcesTest {
             String[] parts = arguments.split(",", 2);
             String reason = parts.length > 1 ? parts[1].trim() : "";
             boolean refusalStatus = parts[0].contains("BAD_REQUEST") || parts[0].contains("CONFLICT");
-            boolean literal = reason.startsWith("\"") || reason.contains("+ \"");
+            // Any reason at all - a literal, a variable, a helper's text: a 400 / 409 a person reads is a
+            // Refusal with a catalog key (#9540).
+            boolean reasoned = !reason.isEmpty() && !reason.startsWith("null");
             boolean staffFailure = staff && parts[0].contains("INTERNAL_SERVER_ERROR");
-            if (refusalStatus && literal || arguments.contains("getMessage()") && !staffFailure) {
+            if (refusalStatus && reasoned || arguments.contains("getMessage()") && !staffFailure) {
                 found.putIfAbsent(line(content, status.start()), compact(arguments));
             }
         }
@@ -356,6 +407,59 @@ class RefusalSourcesTest {
         return violations;
     }
 
+    /**
+     * What a masked semicolon reads as - a full-width one, so the text a violation quotes still reads.
+     */
+    private static final char MASKED_SEMICOLON = '\uFF1B';
+
+    /**
+     * The source with every {@code ;} inside a string literal or text block replaced by a full-width
+     * one, so a statement ends at its own {@code ;} only. Comments and char literals are skipped, and
+     * the length - so every line number - is kept.
+     */
+    static String maskLiteralSemicolons(String source) {
+        StringBuilder out = new StringBuilder(source);
+        int length = source.length();
+        int i = 0;
+        while (i < length) {
+            char c = source.charAt(i);
+            if (source.startsWith("//", i)) {
+                i = indexOrEnd(source, "\n", i);
+            } else if (source.startsWith("/*", i)) {
+                i = indexOrEnd(source, "*/", i + 2) + 2;
+            } else if (source.startsWith("\"\"\"", i)) {
+                int end = indexOrEnd(source, "\"\"\"", i + 3);
+                mask(out, i + 3, end);
+                i = end + 3;
+            } else if (c == '"' || c == '\'') {
+                int j = i + 1;
+                while (j < length && source.charAt(j) != c && source.charAt(j) != '\n') {
+                    j += source.charAt(j) == '\\' ? 2 : 1;
+                }
+                if (c == '"') {
+                    mask(out, i + 1, Math.min(j, length));
+                }
+                i = j + 1;
+            } else {
+                i++;
+            }
+        }
+        return out.toString();
+    }
+
+    private static void mask(StringBuilder out, int from, int to) {
+        for (int k = from; k < to; k++) {
+            if (out.charAt(k) == ';') {
+                out.setCharAt(k, MASKED_SEMICOLON);
+            }
+        }
+    }
+
+    private static int indexOrEnd(String source, String token, int from) {
+        int index = source.indexOf(token, from);
+        return index < 0 ? source.length() : index;
+    }
+
     private static boolean outOfScope(String relative, String file) {
         return OUT_OF_SCOPE.keySet()
                            .stream()
@@ -373,23 +477,40 @@ class RefusalSourcesTest {
                    .trim();
     }
 
-    /** Every refusal key the sources name, with the English text the code passes. */
-    private static Map<String, String> refusalsInSources(Path root) {
-        Map<String, String> used = new TreeMap<>();
+    /**
+     * Every refusal key the sources name, with the English text the code passes; a key passed with two
+     * different texts is a problem, since the catalog holds one (#9540).
+     */
+    private static Map<String, String> refusalsInSources(Path root, List<String> problems) {
+        List<String> contents = new ArrayList<>();
         for (String tree : List.of("components", "modules")) {
             for (Path source : mainSources(root.resolve(tree))) {
-                String content = read(source);
-                Map<String, String> constants = new HashMap<>();
-                Matcher constant = CONSTANT.matcher(content);
-                while (constant.find()) {
-                    constants.put(constant.group(1), constant.group(2));
-                }
-                Matcher refusal = REFUSAL.matcher(content);
-                while (refusal.find()) {
-                    String token = refusal.group(1);
-                    String key = token.startsWith("\"") ? token.substring(1, token.length() - 1) : constants.get(token);
-                    if (key != null && key.startsWith(PREFIX)) {
-                        used.put(key, refusal.group(2));
+                contents.add(read(source));
+            }
+        }
+        return refusals(contents, problems);
+    }
+
+    /** The refusal keys the given sources name, with their English text. */
+    static Map<String, String> refusals(List<String> contents, List<String> problems) {
+        Map<String, String> used = new TreeMap<>();
+        for (String content : contents) {
+            Map<String, String> constants = new HashMap<>();
+            Matcher constant = CONSTANT.matcher(content);
+            while (constant.find()) {
+                constants.put(constant.group(1), constant.group(2));
+            }
+            Matcher refusal = REFUSAL.matcher(content);
+            // Resumed after the first argument, not after the match: in conflict(reason, "key", "text")
+            // the pair is the second and third argument (#9540).
+            for (int from = 0; refusal.find(from); from = refusal.end(1)) {
+                String token = refusal.group(1);
+                String key = token.startsWith("\"") ? token.substring(1, token.length() - 1) : constants.get(token);
+                if (key != null && key.startsWith(PREFIX)) {
+                    String text = refusal.group(2);
+                    String earlier = used.putIfAbsent(key, text);
+                    if (earlier != null && !earlier.equals(text)) {
+                        problems.add(key + " is passed as [" + earlier + "] and as [" + text + "]");
                     }
                 }
             }
@@ -397,7 +518,6 @@ class RefusalSourcesTest {
         return used;
     }
 
-    /** The {@code refusals} section of a language's platform catalog, flattened. */
     /** The platform catalog's locale folders that carry a {@code refusals.json}, by name. */
     private static List<String> locales(Path root) {
         try (Stream<Path> folders = Files.list(root.resolve(CATALOG))) {
@@ -411,6 +531,7 @@ class RefusalSourcesTest {
         }
     }
 
+    /** The {@code refusals} section of a language's platform catalog, flattened. */
     private static Map<String, String> catalog(Path root, String locale) {
         JsonObject refusals = JsonParser.parseString(read(root.resolve(CATALOG + locale + "/refusals.json")))
                                         .getAsJsonObject()

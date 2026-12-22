@@ -73,6 +73,51 @@ class HarmoniaListColumnsIT {
         }
     }
 
+    private static final String OWN_TOOLTIP = "x-h-tooltip-trigger.truncated.auto";
+
+    private static final Pattern HEADER_CELL = Pattern.compile("<th\\b(?:[^>\"]|\"[^\"]*\")*>.*?</th>", Pattern.DOTALL);
+
+    /**
+     * A cut value is read through Harmonia's tooltip, which the pointer and the keyboard both reach:
+     * every value cell of the list is a truncated trigger that shows its own text, and so is every
+     * header, on its sort button or on the cell itself. The row-actions column and the "no data"
+     * message hold no value to cut. A list left out falls back to the shared runtime's native title,
+     * which the keyboard does not reach.
+     */
+    @Test
+    void everyListValueShowsItsCutTextInATooltip() throws Exception {
+        for (String view : LIST_VIEWS) {
+            String content = read(UI_BASE + view);
+            Matcher table = FIRST_TABLE.matcher(content);
+            assertTrue(table.find(), view + " renders no table");
+            String list = content.substring(table.end(), content.indexOf("</table>", table.end()));
+            int values = 0;
+            Matcher cell = CELL_TAG.matcher(list);
+            while (cell.find()) {
+                String element = cell.group();
+                if (!element.startsWith("<td") || element.contains("data-row-actions") || element.contains("data-col-free")) {
+                    continue;
+                }
+                values++;
+                assertTrue(element.contains(OWN_TOOLTIP), view + ": a value cell is not an " + OWN_TOOLTIP + " trigger: " + element);
+            }
+            assertTrue(values > 0, view + " has no value cell");
+            int headers = 0;
+            Matcher header = HEADER_CELL.matcher(list);
+            while (header.find()) {
+                if (header.group()
+                          .contains("data-col-actions")) {
+                    continue;
+                }
+                headers++;
+                assertTrue(header.group()
+                                 .contains(OWN_TOOLTIP),
+                        view + ": a header is not an " + OWN_TOOLTIP + " trigger, on its sort button or on itself: " + header.group());
+            }
+            assertTrue(headers > 0, view + " has no value header");
+        }
+    }
+
     /** A list with a row-actions column marks its header, so it stays narrow instead of stretching. */
     @Test
     void theRowActionsHeaderIsMarked() throws Exception {
@@ -133,7 +178,8 @@ class HarmoniaListColumnsIT {
         assertTrue(app.contains("App.listColumns"), "the shared runtime declares no list-column policy");
         assertTrue(app.contains("Alpine.directive('list-columns'"), "x-list-columns is not registered as an Alpine directive");
         assertTrue(app.contains("data-col-grip") && app.contains("pointerdown"), "the columns cannot be dragged wider");
-        assertTrue(app.contains("'title'"), "a truncated value shows no tooltip");
+        assertTrue(app.contains("'title'"), "a list page generated before Harmonia 3.10 shows no tooltip for a truncated value");
+        assertTrue(app.contains("_h_tooltip"), "a cell with Harmonia's own tooltip would get a native title as well");
         assertTrue(!app.contains("localStorage"), "column widths are not persisted in v1 (#7467)");
         assertTrue(!app.contains("'data-fixed'"),
                 "the policy must not switch on Harmonia's data-fixed - it is declared incompatible with scroll mode");

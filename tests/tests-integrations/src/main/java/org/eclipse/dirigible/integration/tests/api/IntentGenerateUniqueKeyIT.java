@@ -230,7 +230,7 @@ class IntentGenerateUniqueKeyIT extends IntegrationTest {
     void a_generated_line_colliding_with_a_unique_field_refuses_the_run_with_its_message() {
         generateAndPublish();
         int asset = create("/asset/AssetController", "{\"Name\":\"Lathe\",\"Period\":\"2026-11\"}");
-        int part = create("/asset/AssetPartController", "{\"Asset\":" + asset + ",\"Code\":\"P-1\"}");
+        create("/asset/AssetPartController", "{\"Asset\":" + asset + ",\"Code\":\"P-1\"}");
 
         run(LABEL, asset, 200);
         restAssuredExecutor.execute(() -> given().contentType("application/json")
@@ -240,7 +240,7 @@ class IntentGenerateUniqueKeyIT extends IntegrationTest {
                                                  .then()
                                                  .statusCode(409)
                                                  .body("message", containsString("'Code' already exists"))
-                                                 .body("message", containsString("(from Asset Part [" + part + "])"))
+                                                 .body("message", containsString("(from Asset Part [P-1])"))
                                                  .body("field", equalTo("Code")),
                 TIMEOUT_SECONDS);
         assertCount("/label/LabelController?Asset=" + asset, 1);
@@ -259,7 +259,7 @@ class IntentGenerateUniqueKeyIT extends IntegrationTest {
         int seed = create("/badge/BadgeController", "{\"Name\":\"seed\"}");
         create("/badge/BadgeLineController", "{\"Badge\":" + seed + ",\"Code\":\"b-1\"}");
         int asset = create("/asset/AssetController", "{\"Name\":\"Mill\",\"Period\":\"2026-11\"}");
-        int part = create("/asset/AssetPartController", "{\"Asset\":" + asset + ",\"Code\":\"B-1\"}");
+        create("/asset/AssetPartController", "{\"Asset\":" + asset + ",\"Code\":\"B-1\"}");
 
         restAssuredExecutor.execute(() -> given().contentType("application/json")
                                                  .body("{\"id\":" + asset + "}")
@@ -268,7 +268,7 @@ class IntentGenerateUniqueKeyIT extends IntegrationTest {
                                                  .then()
                                                  .statusCode(409)
                                                  .body("message", containsString("'Code' already exists"))
-                                                 .body("message", containsString("(from Asset Part [" + part + "])"))
+                                                 .body("message", containsString("(from Asset Part [B-1])"))
                                                  .body("field", equalTo("Code")),
                 TIMEOUT_SECONDS);
         restAssuredExecutor.execute(() -> given().when()

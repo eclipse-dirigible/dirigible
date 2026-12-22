@@ -283,6 +283,7 @@
       "generateNoReportRowQualifies": "no row of report {report} qualifies for {action}, so the {target} would have no lines",
       "generateFromItem": "{message} (from {item} [{id}])",
       "generateReportValueTooLarge": "report column [{column}] holds [{value}], too large to be read exactly",
+      "reportValueInvalid": "\"{value}\" is not a valid value for {column}",
       "generateReportValueNotWhole": "report column [{column}] holds [{value}], which is not a whole number",
       "generateReportValueRounding": "report column [{column}] holds [{value}], which a field of {scale} decimal places cannot hold without rounding",
       "generateAlreadyGeneratedRows": "{action} already generated {count} {target} rows from this {entity} - undo them before running it again",

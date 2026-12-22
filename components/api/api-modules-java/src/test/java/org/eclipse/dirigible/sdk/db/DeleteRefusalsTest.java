@@ -63,16 +63,23 @@ class DeleteRefusalsTest {
     }
 
     /**
-     * A repository generated without a catalog - or a hand-written one - refuses in the default text.
+     * dirigible #9544: a refusal built without a catalog - by hand-written code - reads the platform's
+     * shared sentences and carries the shared key; a label given without a key stays as given.
      */
     @Test
-    void withoutACatalogTheRefusalCarriesNoKey() {
-        DeleteRestrictionException refusal = DeleteRefusals.referenced("bg", CATALOGS, null, "Product", null,
+    void withoutACatalogTheRefusalReadsTheSharedSentenceAndCarriesItsKey() {
+        Map<String, String> sharedBg = Map.of( //
+                "application-core:generated.checks.deleteReferenced",
+                "Записът „{entity}“ се използва от следните записи и не може да бъде изтрит:\n{references}\n"
+                        + "Премахнете или променете връзките в тези записи и опитайте да изтриете отново.", //
+                "application-core:generated.checks.deleteReference_one", "{label}: {count} запис");
+        CheckMessages.CatalogReader shared = (language, key) -> "bg".equals(language) ? sharedBg.get(key) : null;
+        DeleteRestrictionException refusal = DeleteRefusals.referenced("bg", shared, null, "Product", null,
                 List.of(new DeleteRefusals.Reference("Product Cost", null, 1)));
 
-        assertEquals("This Product is referenced by these records and cannot be deleted:\n1 Product Cost record\n"
-                + "Remove or change the links in these records, then try deleting again.", refusal.getMessage());
-        assertNull(refusal.getMessageKey());
+        assertEquals("Записът „Product“ се използва от следните записи и не може да бъде изтрит:\nProduct Cost: 1 запис\n"
+                + "Премахнете или променете връзките в тези записи и опитайте да изтриете отново.", refusal.getMessage());
+        assertEquals("application-core:generated.checks.deleteReferenced", refusal.getMessageKey());
     }
 
     @Test
