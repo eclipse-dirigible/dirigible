@@ -83,6 +83,19 @@ class HarmoniaSearchedPickerIT {
         }
     }
 
+    /** A row a line holds that is on the first page too is one option, not two (#9620). */
+    @Test
+    void aLineDialogListsAHeldValueOnce() {
+        try (Context context = load(3)) {
+            context.eval("js",
+                    "var stored; page.lineOptions({ field: 'item.Customer', col: { name: 'Customer', lookup: { url: '/customers', key: 'Id', text: 'Name' } },"
+                            + " lines: [{ Customer: 2 }, { Customer: 3 }, { Customer: 2 }],"
+                            + " toOptions: rows => rows.map(e => ({ value: e.Id, text: e.Name })), get: () => stored, set: o => { stored = o; } })"
+                            + ".then(() => { __result = stored.map(o => o.text).join(','); });");
+            assertEquals("C1,C2,C3", result(context));
+        }
+    }
+
     @Test
     void anAnswerSupersededByANewerSearchIsDropped() {
         try (Context context = load(10)) {

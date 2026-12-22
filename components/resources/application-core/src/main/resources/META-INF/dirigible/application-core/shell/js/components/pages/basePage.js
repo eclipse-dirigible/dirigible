@@ -754,6 +754,17 @@ function basePage() {
       return complete ? list : list.slice(0, limit);
     },
 
+    /** `options` and, after them, those of `added` it does not list yet - each value once (#9620). */
+    withOptions(options, added) {
+      const listed = new Set(options.map(o => String(o.value)));
+      return options.concat(added.filter((o) => {
+        const value = String(o.value);
+        if (listed.has(value)) return false;
+        listed.add(value);
+        return true;
+      }));
+    },
+
     /**
      * Bound to the picker's search box: a picker whose first page was not all of its target asks the
      * server for the rows whose label contains the typed text, and adds them to the options, where the
@@ -781,9 +792,8 @@ function basePage() {
         return;
       }
       const options = this['options' + field] || [];
-      const listed = new Set(options.map(o => String(o.value)));
-      const found = this['optionsFrom' + field](rows).filter(o => !listed.has(String(o.value)));
-      if (found.length) this['options' + field] = this.sortOptions(options.concat(found), picker.ordered);
+      const all = this.withOptions(options, this['optionsFrom' + field](rows));
+      if (all.length > options.length) this['options' + field] = this.sortOptions(all, picker.ordered);
     },
 
     // CONTAINS is case-insensitive; a controller generated before it existed refuses it with a 400,
@@ -834,9 +844,9 @@ function basePage() {
       const lookup = col.lookup;
       const merge = (rows) => {
         const current = get() || [];
-        const seen = new Set(current.map(o => String(o.value)));
-        const added = toOptions(rows || []).filter(o => !seen.has(String(o.value)));
-        if (added.length || !get()) set(this.sortOptions(current.concat(added), col.ordered));
+        // A row a line holds is often on the first page too, so the batch may name it twice (#9620).
+        const all = this.withOptions(current, toOptions(rows || []));
+        if (all.length > current.length || !get()) set(this.sortOptions(all, col.ordered));
       };
       const held = new Set((get() || []).map(o => String(o.value)));
       const missing = this.keysOf(lines, col.name, col.widget === 'MULTISELECT').filter(k => !held.has(String(k)));
