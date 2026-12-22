@@ -21,9 +21,6 @@
       <h2 x-h-dialog-title x-text="$store.about.t('shell.about.title', 'About')"></h2>
       <p x-h-dialog-description
          x-text="$store.about.t('shell.about.description', 'The versions you are running. Quote them when you report an issue.')"></p>
-      <button x-h-dialog-close :aria-label="$store.about.t('shell.about.close', 'Close')" @click="$store.about.close()">
-        <svg x-h-icon data-icon="close" role="presentation"></svg>
-      </button>
     </div>
     <div x-h-dialog-content class="vbox gap-4">
       <div x-show="$store.about.failed" x-cloak x-h-alert data-variant="warning" role="alert">

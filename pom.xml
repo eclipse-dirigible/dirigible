@@ -258,9 +258,9 @@
         <bpmn-visualization.version>0.47.0</bpmn-visualization.version>
         <i18next.version>26.3.6</i18next.version>
         <alpinejs.version>3.17.6</alpinejs.version>
-        <harmonia.version>3.8.3</harmonia.version>
+        <harmonia.version>3.10.0</harmonia.version>
         <opensans.version>5.3.0</opensans.version>
-        <lucide.version>1.66.0</lucide.version>
+        <lucide.version>1.94.0</lucide.version>
         <pinecone-router.version>7.6.0</pinecone-router.version>
         <!-- Tests -->
         <testcontainers.version>2.0.5</testcontainers.version>
@@ -1223,28 +1223,28 @@
             <dependency>
                 <groupId>org.webjars.npm</groupId>
                 <artifactId>vue__reactivity</artifactId>
-                <version>3.5.47</version>
+                <version>3.5.48</version>
             </dependency>
             <dependency>
                 <groupId>org.webjars.npm</groupId>
                 <artifactId>vue__shared</artifactId>
-                <version>3.5.47</version>
+                <version>3.5.48</version>
             </dependency>
-            <!-- via codbex__harmonia (${harmonia.version}): [1.8.0,2.0.0-0) -->
+            <!-- via codbex__harmonia (${harmonia.version}): [1.8.1,2.0.0-0) -->
             <dependency>
                 <groupId>org.webjars.npm</groupId>
                 <artifactId>floating-ui__dom</artifactId>
-                <version>1.8.0</version>
+                <version>1.8.1</version>
             </dependency>
             <dependency>
                 <groupId>org.webjars.npm</groupId>
                 <artifactId>floating-ui__core</artifactId>
-                <version>1.8.0</version>
+                <version>1.8.1</version>
             </dependency>
             <dependency>
                 <groupId>org.webjars.npm</groupId>
                 <artifactId>floating-ui__utils</artifactId>
-                <version>0.2.12</version>
+                <version>0.2.13</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

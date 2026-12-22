@@ -158,8 +158,8 @@
 
             <!-- Variables (read-only - editing them is Workbench territory) -->
             <div id="monitoring-process-panel-variables" x-h-tabs-content aria-labelledby="monitoring-process-tab-variables"
-                 :hidden="tab !== 'variables'" tabindex="-1" class="flex-1 min-h-0 overflow-auto p-3">
-              <div x-show="!state.variables.length" x-h-text.muted class="text-sm"
+                 :hidden="tab !== 'variables'" tabindex="-1" class="flex-1 min-h-0 overflow-auto">
+              <div x-show="!state.variables.length" x-h-text.muted class="p-3 text-sm"
                    x-text="T('monitoring:processes.noVariables', 'This instance carries no variables.')"></div>
               <div x-h-table-container x-show="state.variables.length">
                 <table x-h-table>
@@ -185,8 +185,8 @@
 
             <!-- Open user tasks -->
             <div id="monitoring-process-panel-tasks" x-h-tabs-content aria-labelledby="monitoring-process-tab-tasks"
-                 :hidden="tab !== 'tasks'" tabindex="-1" class="flex-1 min-h-0 overflow-auto p-3">
-              <div x-show="!state.tasks.length" x-h-text.muted class="text-sm"
+                 :hidden="tab !== 'tasks'" tabindex="-1" class="flex-1 min-h-0 overflow-auto">
+              <div x-show="!state.tasks.length" x-h-text.muted class="p-3 text-sm"
                    x-text="T('monitoring:processes.noTasks', 'No open user tasks.')"></div>
               <div x-h-table-container x-show="state.tasks.length">
                 <table x-h-table>
