@@ -351,13 +351,16 @@ class RequiredByCheckHarmoniaIT extends UserInterfaceIntegrationTest {
         assertEquals("1", poll("return String(window.__writes)", "1"), where + " must send a save the checks allow");
     }
 
-    /** Opens a page of the application afresh and waits for its form to settle. */
+    /**
+     * Opens a page of the application afresh and waits for its form and its translations: a refused
+     * save keeps the message it resolved, so one refused before the catalogs are there stays English.
+     */
     private void openPage(String route) {
         browser.openPath(APP + route);
         Selenide.refresh();
         assertEquals("true", poll("""
                 var root = document.querySelector('[x-data$="FormPage"], [x-data$="DocumentPage"]');
-                return String(!!root && !!window.Alpine && Alpine.$data(root).state !== 'loading');
+                return String(!!root && !!window.Alpine && Alpine.store('i18n').ready && Alpine.$data(root).state !== 'loading');
                 """, "true"), route + " must render");
         Selenide.executeJavaScript(PREPARE);
     }
