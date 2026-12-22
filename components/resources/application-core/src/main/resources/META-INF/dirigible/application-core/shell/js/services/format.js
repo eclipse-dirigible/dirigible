@@ -25,7 +25,9 @@
  * date pickers, which would otherwise display and parse in the document's (or the browser's) locale —
  * the one surface where guessing is not merely inconsistent but silently wrong, 06.09.2026 typed into
  * an m/d/yyyy field being a valid 9 June. A value typed in any other shape than the pattern or ISO
- * the picker refuses itself, and HarmoniaFormat.timePickerConfig() does for the time pickers' clock
+ * the picker refuses itself, so HarmoniaFormat.readTypedDate() respells the two shapes that name their
+ * own order - a dotted date (day first) and a year-first one - before the picker reads them (#9565).
+ * HarmoniaFormat.timePickerConfig() does for the time pickers' clock
  * what pickerConfig() does for the date (pickerConfig('dateTime') sets a date-time picker's clock the
  * same way). The MODEL behind those inputs stays ISO regardless, which is
  * what HarmoniaFormat.toDateInput produces: an <input> model dictates its own value shape
@@ -216,6 +218,44 @@
     return { order: fields.map((f) => ORDER_CODES[f]).join(''), delimiter: delimiter, options: options };
   };
 
+  // A typed date of three digit runs around one repeated separator: 06.09.2026, 6/9/26, 2026-9-6, and
+  // the 2026.09.06. that some locales close with a dot.
+  const TYPED_DATE = /^(\d{1,4})\s*([./-])\s*(\d{1,2})\s*\2\s*(\d{1,4})\s*\.?$/;
+
+  // Whether three digit runs fit the configured order the way the picker's own parser reads them: a
+  // year of 2-4 digits, a month and a day of 1-2.
+  const fitsOrder = (order, runs) => [...order].every((code, i) => (code === 'Y' ? runs[i].length >= 2 : runs[i].length <= 2));
+
+  // Whether { y, mo, da } names a real day: new Date(y, mo - 1, da) rolls 31.02 over into March.
+  const realDay = (c) => {
+    const d = new Date(c.y, c.mo - 1, c.da);
+    return d.getFullYear() === c.y && d.getMonth() === c.mo - 1 && d.getDate() === c.da;
+  };
+
+  // The text a date picker has to be handed for a typed date it would refuse although the text names its
+  // own order: a dotted one is day first, one opening with a four-digit year is year first. null leaves
+  // the text to the picker, which reads its configured shape and ISO, and refuses the rest: a numeric
+  // date naming no order (6/9/2026 under a year-first pattern) and a day that does not exist
+  // (31.02.2026). `pattern` is the one the picker is configured from; without one (null, or a pattern no
+  // picker can take) the day is spelled ISO, which every picker reads.
+  const readTypedDateFrom = (pattern, text) => {
+    const m = TYPED_DATE.exec(String(text === null || text === undefined ? '' : text).trim());
+    if (!m) return null;
+    const runs = [m[1], m[3], m[4]];
+    const separator = m[2];
+    const config = pattern ? pickerConfigFrom(pattern) : null;
+    if (config && separator === config.delimiter && fitsOrder(config.order, runs)) return null;
+    let c;
+    if (runs[0].length === 4 && runs[2].length <= 2) {
+      c = { y: +runs[0], mo: +runs[1], da: +runs[2] };
+    } else if (separator === '.' && runs[0].length <= 2 && (runs[2].length === 2 || runs[2].length === 4)) {
+      c = { y: runs[2].length === 2 ? 2000 + +runs[2] : +runs[2], mo: +runs[1], da: +runs[0] };
+    } else {
+      return null;
+    }
+    return realDay(c) ? applyDatePattern(config ? pattern : DEFAULTS.date, { ...c, h: 0, mi: 0, s: 0 }) : null;
+  };
+
   // A 12-hour clock when the pattern writes its hour as h or K, a 24-hour one otherwise. Text in quotes
   // is a literal, not a field: the h of "HH:mm 'Uhr'" names no hour.
   const isTwelveHour = (pattern) => /[hK]/.test(String(pattern).replace(/'[^']*'/g, ''));
@@ -366,6 +406,16 @@
     },
 
     /**
+     * The spelling of a typed date the picker reads as the day it names, or null when the text is left
+     * to the picker as typed: 06.09.2026 is 6 September whatever the instance Date pattern. A picker not
+     * configured from that pattern (`configured` false) gets ISO. Applied to every date picker by the
+     * change listener below.
+     */
+    readTypedDate(text, configured = true) {
+      return readTypedDateFrom(configured ? patterns().date : null, text);
+    },
+
+    /**
      * The { is12Hour } configuration a Harmonia time picker takes, from the instance Timestamp pattern.
      * Without it the picker shows the clock of the page's language, whatever the instance prints times in.
      */
@@ -438,6 +488,24 @@
   };
 
   window.HarmoniaFormat = HarmoniaFormat;
+
+  // The picker reads typed text on its input's `change`. This CAPTURE listener on the document runs
+  // before that, on every date picker of the page, the table-cell variant included; a date-time picker
+  // takes no typed text. A page generated before #7083 has a popup without a configuration, which reads
+  // the page language's order, not the pattern's; a popup configured by its own page keeps its reading.
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('change', (event) => {
+      const input = event.target;
+      if (!event.isTrusted || !input || input.tagName !== 'INPUT') return;
+      const picker = input.closest('[x-h-date-picker], [x-h-date-picker\\.table]');
+      const popup = picker && picker.querySelector('[x-h-date-picker-popup]');
+      if (!popup) return;
+      const config = popup.getAttribute('x-h-date-picker-popup');
+      if (config && !config.includes('HarmoniaFormat.pickerConfig(')) return;
+      const respelled = HarmoniaFormat.readTypedDate(input.value, !!config);
+      if (respelled !== null) input.value = respelled;
+    }, true);
+  }
 
   // The Region & Language editing surface. Values mirror localStorage; a change persists and reloads
   // (like the language flag) so every already-rendered cell re-formats. Absent Alpine (standalone
