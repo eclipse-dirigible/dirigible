@@ -46,7 +46,7 @@ class TranslatedReadTest {
     void ordersTheTranslationByTheLanguagesCollation() {
         TranslatedRead read = new TranslatedRead(COUNTRY, "bg", "\"bg-x-icu\"");
 
-        assertEquals("sql('? collate \"bg-x-icu\"', coalesce(translation.Name, e.Name)) desc, e.Code asc",
+        assertEquals("cast(sql('? collate \"bg-x-icu\"', coalesce(translation.Name, e.Name)) as String) desc, e.Code asc",
                 read.orderBy("e.Name desc, e.Code asc"));
         assertEquals("coalesce(translation.Name, e.Name)", new TranslatedRead(COUNTRY, "bg", null).orderExpression("Name"));
     }

@@ -1456,6 +1456,8 @@ document.addEventListener('alpine:init', () => {
       if (!col.lookup || col.hier) return;
       return this.searchPicker('item.' + col.name, term);
     },
+    // Whether the dialog's list leaves rows out (#9622); a list narrowed by a Depends-On is read whole.
+    itemPickerHint(col) { return this.draftOptions[col.name] ? '' : this.pickerHint('item.' + col.name); },
     // Forget a column's options, so the next loadItemOptions reads them again (Refresh, Add new).
     resetItemOptions(col) {
       delete this.itemOptions[col.name];

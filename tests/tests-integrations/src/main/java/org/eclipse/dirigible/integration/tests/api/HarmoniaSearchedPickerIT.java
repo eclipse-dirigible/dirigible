@@ -40,8 +40,8 @@ class HarmoniaSearchedPickerIT {
                     + ".then(rows => { page.optionsCustomer = page.optionsFromCustomer(rows); return page.searchPicker('Customer', 'zz'); })"
                     + ".then(() => { __result = page.pickers.Customer.complete + '|' + page.optionsCustomer.length; });");
             assertEquals("true|3", result(context));
-            assertEquals("/customers/search {\"conditions\":[],\"$limit\":5}", requests(context),
-                    "the first page asks for one row more than it lists, and a complete list is never searched");
+            assertEquals("/customers/search {\"conditions\":[],\"$limit\":5,\"$labelOrder\":{\"propertyName\":\"Name\",\"sort\":true}}",
+                    requests(context), "the first page asks for one row more than it lists, and a complete list is never searched");
         }
     }
 
@@ -54,9 +54,11 @@ class HarmoniaSearchedPickerIT {
                             + ".then(() => { __result = page.pickers.Customer.complete + '|' + page.optionsCustomer.map(o => o.text).join(','); });");
             assertEquals("false|C1,C2,C3,C4,C9", result(context), "the page lists four rows, the match is added beside them");
             assertEquals(
-                    "/customers/search {\"conditions\":[{\"propertyName\":\"Active\",\"operator\":\"EQ\",\"value\":true}],\"$limit\":5}\n"
+                    "/customers/search {\"conditions\":[{\"propertyName\":\"Active\",\"operator\":\"EQ\",\"value\":true}],\"$limit\":5"
+                            + ",\"$labelOrder\":{\"propertyName\":\"Name\",\"sort\":true}}\n"
                             + "/customers/search {\"conditions\":[{\"propertyName\":\"Active\",\"operator\":\"EQ\",\"value\":true},"
-                            + "{\"propertyName\":\"Name\",\"operator\":\"CONTAINS\",\"value\":\"c9\"}],\"$limit\":4}",
+                            + "{\"propertyName\":\"Name\",\"operator\":\"CONTAINS\",\"value\":\"c9\"}],\"$limit\":4"
+                            + ",\"$labelOrder\":{\"propertyName\":\"Name\",\"sort\":true,\"match\":\"c9\"}}",
                     requests(context), "a search keeps the picker's own conditions and adds the typed text");
         }
     }
@@ -80,6 +82,47 @@ class HarmoniaSearchedPickerIT {
             assertEquals("{\"propertyName\":\"Name\",\"operator\":\"LIKE\",\"value\":\"%C1%\"}",
                     context.eval("js", "JSON.stringify(__bodies.pop().conditions.pop())")
                            .asString());
+        }
+    }
+
+    @Test
+    void aPickerInItsTargetsOwnOrderAsksForNoLabelSort() {
+        try (Context context = load(10)) {
+            context.eval("js", "page.pickerRows('Customer', '/customers', { text: 'Name', ordered: 'true' })"
+                    + ".then(() => { __result = JSON.stringify(__bodies[0].$labelOrder); });");
+            assertEquals("{\"propertyName\":\"Name\",\"sort\":false}", result(context));
+        }
+    }
+
+    @Test
+    void anIncompleteListSaysSoUntilASearchFindsEveryMatch() {
+        try (Context context = load(10)) {
+            context.eval("js", "var hints = []; var hint = () => hints.push(page.pickerHint('Customer'));"
+                    + " page.pickerRows('Customer', '/customers', { text: 'Name' })"
+                    + ".then(rows => { page.optionsCustomer = page.optionsFromCustomer(rows); hint(); return page.searchPicker('Customer', 'C9'); })"
+                    + ".then(() => { hint(); return page.searchPicker('Customer', 'C'); })"
+                    + ".then(() => { hint(); return page.searchPicker('Customer', ''); })"
+                    + ".then(() => { hint(); __result = hints.join('|'); });");
+            assertEquals("First {{count}} shown - type to search all||First {{count}} matches shown - type more to narrow them"
+                    + "|First {{count}} shown - type to search all", result(context));
+        }
+        try (Context context = load(3)) {
+            context.eval("js", "page.pickerRows('Customer', '/customers', { text: 'Name' })"
+                    + ".then(() => { __result = '[' + page.pickerHint('Customer') + ']'; });");
+            assertEquals("[]", result(context), "a list that is all of its target shows nothing extra");
+        }
+    }
+
+    /** A row a line holds that is on the first page too is one option, not two (#9620). */
+    @Test
+    void aLineDialogListsAHeldValueOnce() {
+        try (Context context = load(3)) {
+            context.eval("js",
+                    "var stored; page.lineOptions({ field: 'item.Customer', col: { name: 'Customer', lookup: { url: '/customers', key: 'Id', text: 'Name' } },"
+                            + " lines: [{ Customer: 2 }, { Customer: 3 }, { Customer: 2 }],"
+                            + " toOptions: rows => rows.map(e => ({ value: e.Id, text: e.Name })), get: () => stored, set: o => { stored = o; } })"
+                            + ".then(() => { __result = stored.map(o => o.text).join(','); });");
+            assertEquals("C1,C2,C3", result(context));
         }
     }
 
@@ -119,7 +162,8 @@ class HarmoniaSearchedPickerIT {
                                  .build();
         context.eval("js", "var window = this; var __result = null; var __urls = []; var __bodies = [];"
                 + " var __ignoresLimit = false; var __refusesContains = false; var __count = " + count + ";"
-                + " var localStorage = { getItem: () => null }; window.localStorage = localStorage;" + " var console = { error: () => {} };"
+                + " var T = (key, text) => text; var localStorage = { getItem: () => null }; window.localStorage = localStorage;"
+                + " var console = { error: () => {} };"
                 + " var App = { services: { api: { post: (url, body) => { __urls.push(url); __bodies.push(body);"
                 + "   const rows = Array.from({ length: __count }, (_, i) => ({ Id: i + 1, Name: 'C' + (i + 1) }));"
                 + "   const contains = (body.conditions || []).find(c => c.operator === 'CONTAINS' || c.operator === 'LIKE');"

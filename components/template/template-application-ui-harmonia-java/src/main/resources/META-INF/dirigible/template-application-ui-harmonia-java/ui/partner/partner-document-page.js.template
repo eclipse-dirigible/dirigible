@@ -647,6 +647,7 @@ document.addEventListener('alpine:init', () => {
       }));
     },
     searchItemOptions(col, term) { return col.lookup ? this.searchPicker('item.' + col.name, term) : undefined; },
+    itemPickerHint(col) { return this.pickerHint('item.' + col.name); },
 
     async saveItem() {
       const d = this.def();

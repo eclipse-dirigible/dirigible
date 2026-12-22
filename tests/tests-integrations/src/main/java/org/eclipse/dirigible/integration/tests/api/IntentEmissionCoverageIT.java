@@ -4924,8 +4924,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // relation filter's option search finds its target's rows beyond the first page (#8358); those
         // are the only debounced queries the list sends.
         assertFalse(unitManageView.replace("@input.debounce.300ms=\"onSearchChange()\"", "")
-                                  .replace("@input.debounce.300ms=\"searchFilterOptions(editedFilterColumn.name, $event.target.value)\"",
-                                          "")
+                                  .replace("@input.debounce.300ms=\"searchFilterOptions(column.name, $event.target.value)\"", "")
                                   .contains("@input.debounce"),
                 "no filter control may debounce a query per keystroke from inside the table any more");
         // ...and it must never blank the table or show the empty state while a POST /search is in
