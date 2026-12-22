@@ -375,11 +375,11 @@ App.services.confirmWarnings = function (warnings) {
   return new Promise(resolve => {
     const host = document.createElement('div');
     // Alpine initialises the Harmonia directives of the subtree; the dialog itself needs no state.
-    // It is mounted CLOSED and opened on the next frame: the overlay directive starts hidden and
-    // opens only on a CHANGE of data-open, which it can observe only once Alpine has attached it.
+    // It is mounted open: Harmonia opens a dialog whose data-open is already true once Alpine has
+    // initialised it, and focuses its first control - Cancel, the answer that writes nothing.
     host.setAttribute('x-data', '{}');
     host.innerHTML = `
-      <div x-h-dialog-overlay data-open="false">
+      <div x-h-dialog-overlay data-open="true">
         <div x-h-dialog role="alertdialog">
           <div x-h-dialog-header>
             <h2 x-h-dialog-title></h2>
@@ -423,9 +423,5 @@ App.services.confirmWarnings = function (warnings) {
     yes.addEventListener('click', () => answer(true));
     document.addEventListener('keydown', onKey, true);
     document.body.appendChild(host);
-    // A task, not a frame: Alpine attaches the directive in the microtask after the append, and a
-    // frame never comes in a background tab. Opening focuses the first button - Cancel, the answer
-    // that writes nothing.
-    setTimeout(() => host.querySelector('[x-h-dialog-overlay]').setAttribute('data-open', 'true'), 0);
   });
 };

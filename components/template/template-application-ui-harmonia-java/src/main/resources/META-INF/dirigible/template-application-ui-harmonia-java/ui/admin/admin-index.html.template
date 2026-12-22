@@ -260,7 +260,6 @@
         <div x-h-dialog data-discard-dialog>
             <div x-h-dialog-header>
                 <h2 x-h-dialog-title x-text="T('application-core:generated.messages.unsavedChanges', 'Unsaved changes')"></h2>
-                <button type="button" x-h-dialog-close @click="discardOpen = false" :aria-label="T('application-core:generated.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
             </div>
             <div x-h-dialog-content>
                 <p x-text="T('application-core:generated.messages.unsavedChangesConfirm', 'This form has changes that have not been saved yet.')"></p>
@@ -277,7 +276,6 @@
         <div x-h-dialog role="alertdialog" data-delete-dialog>
             <div x-h-dialog-header>
                 <h2 x-h-dialog-title x-text="deleteTarget ? T('application-core:generated.defaults.deleteTitle', 'Delete {{name}}?', { name: deleteName() }) : ''"></h2>
-                <button type="button" x-h-dialog-close @click="deleteOpen = false" :disabled="deleteBusy" :aria-label="T('application-core:generated.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
             </div>
             <div x-h-dialog-content><p x-h-text.muted x-text="deleteTarget ? T('application-core:generated.messages.deleteConfirm', 'Are you sure you want to delete {{name}}? This action cannot be undone.', { name: deleteName() }) : ''"></p></div>
             <div x-h-dialog-footer>

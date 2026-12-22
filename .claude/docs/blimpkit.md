@@ -1,5 +1,22 @@
 ## Browser UI — BlimpKit gotchas
 
+**Contents** (each line is the opening of one entry; search for its first words)
+
+- The IDE is not translated - it stays English (decision of 20.11.2026, #8793)
+- `<bk-checkbox>` is invisible without `<bk-checkbox-label>`
+- `<bk-dialog>` has an isolate scope
+- `<bk-select>` doesn't support `ng-options`
+- `<bk-option>`'s `text` and `value` bind differently
+- Perspective SVG icons inherit `fill` from CSS — don't hard-code `fill` on the path
+- `<bk-input>` / `<bk-textarea>` / `<bk-button>` use `replace:true`
+- Don't put `ng-class` on a `replace:true` directive element that already has its own `ng-class`
+- The `blimpKit` module's `.config()` block disables three `$compileProvider` flags
+- SAP-icons + the "72" body font live in platform-core's `fonts.css`
+- `<meta name="platform-links" category="…">` auto-injects scripts + stylesheets
+- `<bk-dialog>` toggles visibility via the `visible` binding, not a `.modal('show')` plugin
+- Test selectors after a BlimpKit migration
+- A `<split>` splitter needs the `platformSplit` module in the app's dependency list — loading the script is not enough
+
 The IDE shell and most editor perspectives render through **BlimpKit**, a thin AngularJS-on-Fundamental-Styles component library that lives in `components/ui/platform-core/src/main/resources/META-INF/dirigible/platform-core/ui/blimpkit/` (Angular module name **`blimpKit`** — camelCase, declared in `blimpkit.js`). The runnable artifact is the bundled `/webjars/blimpkit__blimpkit/dist/blimpkit.min.js` (~158 KB, currently webjar 2.1.6). Findings below are the ones that have already burned someone — read once, save hours later.
 
 - **The IDE is not translated - it stays English (decision of 20.11.2026, #8793).** Translation is for the generated applications and the Harmonia shells (`components/resources/*`), not for the AngularJS/BlimpKit IDE under `components/ui/*`. PR #8802 removed its five `i18n/bg-BG` catalogs, the `settings-locale` language picker and `LocaleService`; the IDE always starts on `en-US`. Keep each module's `en-US` catalog and its keys as they are, but add no other language under `components/ui/*` and no language picker - English text in the IDE is not a translation gap.
@@ -20,4 +37,3 @@ The IDE shell and most editor perspectives render through **BlimpKit**, a thin A
 - **`<bk-dialog>` toggles visibility via the `visible` binding, not a `.modal('show')` plugin.** `<bk-dialog visible="modal.visible">` watches the expression and adds `fd-dialog--active` when true. No backdrop element is added (the dialog's own `.fd-dialog--active` overlay handles z-index + dimming). To dismiss programmatically: flip the bound flag (`scope.modal.visible = false`) inside an `$apply`; let the directive's digest cycle remove the `--active` class; then `$timeout` ~300ms later before tearing down the scope so the close animation completes.
 - **Test selectors after a BlimpKit migration.** Native `<input class="form-control">` → `<input class="fd-input fd-input--compact">`. `<div class="modal in">` (Bootstrap-3 visible) → `<section class="fd-dialog fd-dialog--active">`. `body.modal-open` and `.modal-backdrop` are NOT set by `<bk-dialog>` — drop assertions on those, the active overlay handles its own dimming. When fixing Selenide tests that look at `.modal-header .close`, switch to `.fd-dialog__header .fd-button` (or scope to the dialog with `section.fd-dialog--active button.fd-button`).
 - **A `<split>` splitter needs the `platformSplit` module in the app's dependency list — loading the script is not enough.** The `<split>`/`<split-pane>` resizable-pane directives are defined in Angular module `platformSplit` (`platform-core/ui/platform/split.js`). The script + `split.css` are already bundled by the `ng-perspective` (and `ng-split`) `platform-links` categories, so a perspective that declares `ng-perspective` does NOT also need `ng-split`. But every app must still list `'platformSplit'` in its `angular.module('app', [...])` deps, or the directives never register: `<split>`/`<split-pane>` stay inert unknown elements and the layout collapses (one pane fills everything, the others vanish — with no console error). Working examples: `editor-csvim`, `perspective-settings`, `resources-inbox`. Layout: `.bk-split` is `height:100%`, so under a persistent `<bk-toolbar>` in a `bk-vbox` body wrap the split in `<div class="bk-stretch">` (see `resources-documents`); wrap each pane's content in `<div class="bk-vbox bk-fill-parent">`; `split-pane size` values should sum to 100; the gutter replaces any manual `bk-border--*`.
-

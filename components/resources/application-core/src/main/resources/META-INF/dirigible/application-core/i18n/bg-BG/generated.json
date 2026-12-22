@@ -283,6 +283,7 @@
       "generateNoReportRowQualifies": "нито един ред на справка {report} не отговаря за „{action}“, така че „{target}“ би останал без редове",
       "generateFromItem": "{message} (от „{item}“ [{id}])",
       "generateReportValueTooLarge": "колоната [{column}] на справката съдържа [{value}] - твърде голяма стойност, за да бъде прочетена точно",
+      "reportValueInvalid": "„{value}“ не е валидна стойност за „{column}“",
       "generateReportValueNotWhole": "колоната [{column}] на справката съдържа [{value}], което не е цяло число",
       "generateReportValueRounding": "колоната [{column}] на справката съдържа [{value}], което поле с {scale} знака след десетичната запетая не може да съхрани без закръгляне",
       "generateAlreadyGeneratedRows": "„{action}“ вече е създало {count} реда „{target}“ от този запис „{entity}“ - отменете ги, преди да го изпълните отново",
