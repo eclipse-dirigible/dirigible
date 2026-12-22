@@ -934,41 +934,33 @@ public class CsvimProcessor {
     }
 
     /**
-     * Record exists.
-     *
-     * @param schema the schema name
-     * @param tableName the table name
-     * @param pkNameForCSVRecord the pk name for CSV record
-     * @param pkValueForCSVRecord the pk value for CSV record
-     * @param connection the connection
-     * @return true, if successful
-     * @throws SQLException the SQL exception
-     */
-    /**
      * The columns the file's rows are matched by (#9595), or an empty list when they are matched by the
      * primary key. Each must be named by the header and be a column of the table: a key the rows do not
-     * carry would match every row, or none.
+     * carry would match every row, or none. The names returned are the table's own, never the file's
+     * text, since they are written into the statements' {@code WHERE}.
      */
     private static List<String> keyColumnsOf(CsvFile csvFile, TableMetadata tableMetadata, List<String> headerNames) {
         String[] declared = csvFile.getKeyColumns();
         if (declared == null || declared.length == 0) {
             return List.of();
         }
-        List<String> keyColumns = List.of(declared);
-        for (String keyColumn : keyColumns) {
+        List<String> keyColumns = new ArrayList<>(declared.length);
+        for (String keyColumn : declared) {
             if (!headerNames.contains(keyColumn)) {
                 throw new CsvimProcessingException("The key column [" + keyColumn + "] of CSV file [" + csvFile.getFile()
                         + "] is not named by its header " + headerNames + " - keyColumns needs a header carrying every key column");
             }
-            if (tableMetadata.getColumns()
-                             .stream()
-                             .noneMatch(column -> column.getName()
-                                                        .equals(keyColumn))) {
-                throw new CsvimProcessingException("The key column [" + keyColumn + "] of CSV file [" + csvFile.getFile()
-                        + "] is not a column of table [" + tableMetadata.getName() + "]");
-            }
+            ColumnMetadata column = tableMetadata.getColumns()
+                                                 .stream()
+                                                 .filter(candidate -> candidate.getName()
+                                                                               .equals(keyColumn))
+                                                 .findFirst()
+                                                 .orElseThrow(() -> new CsvimProcessingException(
+                                                         "The key column [" + keyColumn + "] of CSV file [" + csvFile.getFile()
+                                                                 + "] is not a column of table [" + tableMetadata.getName() + "]"));
+            keyColumns.add(column.getName());
         }
-        return keyColumns;
+        return List.copyOf(keyColumns);
     }
 
     /**
@@ -1004,6 +996,17 @@ public class CsvimProcessor {
         }
     }
 
+    /**
+     * Record exists.
+     *
+     * @param schema the schema name
+     * @param tableName the table name
+     * @param pkNameForCSVRecord the pk name for CSV record
+     * @param pkValueForCSVRecord the pk value for CSV record
+     * @param connection the connection
+     * @return true, if successful
+     * @throws SQLException the SQL exception
+     */
     private boolean recordExists(String schema, String tableName, String pkNameForCSVRecord, String pkValueForCSVRecord,
             Connection connection) throws SQLException {
         boolean exists = false;
