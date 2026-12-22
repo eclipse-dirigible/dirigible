@@ -464,6 +464,10 @@ public class ControllerInvoker {
             // A translated delete refusal (#8569), carried the same way.
             messageKey = restriction.getMessageKey();
             messageParams = restriction.getMessageParams();
+        } else if (e.getCause() instanceof ConcurrentWriteException collision) {
+            // A write another write collided with (#9539), carried the same way.
+            messageKey = collision.getMessageKey();
+            messageParams = collision.getMessageParams();
         }
         writeBody(response, e.getStatusCode()
                              .value(),

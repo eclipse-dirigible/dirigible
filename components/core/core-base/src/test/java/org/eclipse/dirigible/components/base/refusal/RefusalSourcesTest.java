@@ -99,9 +99,9 @@ class RefusalSourcesTest {
             "developer-facing: the generated controller's filter syntax and multipart (conventions.md)";
 
     /** Out of the rule by decision, one form of one file each, with the reason. */
-    private static final List<OutOfScopeForm> OUT_OF_SCOPE_FORMS = List.of(
-            new OutOfScopeForm("ControllerInvoker.java", "cause.getMessage()",
-                    "the SDK's refusals of a generated application: their message IS the catalog sentence the SDK resolved (#7611, #8775)"),
+    private static final List<OutOfScopeForm> OUT_OF_SCOPE_FORMS = List.of(new OutOfScopeForm("ControllerInvoker.java",
+            "cause.getMessage()",
+            "the SDK's refusals of a generated application: their message IS the catalog sentence the SDK resolved (#7611, #8775, #9539)"),
             new OutOfScopeForm("TenantUsersExceptionHandler.java", "ex.getMessage(), ex.reason()",
                     "the tenant users endpoints' statuses that are no refusal (403, 404, 5xx): the Owner's page shows a sentence of its"
                             + " own and reads only the reason (#9093)"),
@@ -122,8 +122,7 @@ class RefusalSourcesTest {
      * Files still answering a refusal in English, each with the issue that moves it to the catalog. An
      * entry whose file answers none any more fails the test, so the set can only shrink (#9157).
      */
-    private static final Map<String, String> PENDING =
-            Map.of("JavaEntityStore.java", "a collided write's ConcurrentWriteException, keyed by #9539 (PR #9574)");
+    private static final Map<String, String> PENDING = Map.of();
 
     private static final String CATALOG =
             "components/resources/application-core/src/main/resources/META-INF/dirigible/application-core/i18n/";
@@ -351,7 +350,9 @@ class RefusalSourcesTest {
      * any whose reason reads {@code getMessage()} - but a staff shell's 500;</li>
      * <li>a 400 / 409 {@code ResponseEntity} body carrying a sentence or an exception's text;</li>
      * <li>any body built from {@code getMessage()} - but a keyed refusal's or a staff shell's 500;</li>
-     * <li>an SDK {@code ValidationException} / {@code ConflictException} built from a sentence.</li>
+     * <li>an SDK {@code ValidationException} / {@code ConflictException} /
+     * {@code DuplicateKeyException} / {@code DeleteRestrictionException} /
+     * {@code ConcurrentWriteException} built from a sentence.</li>
      * </ul>
      *
      * @param content the source

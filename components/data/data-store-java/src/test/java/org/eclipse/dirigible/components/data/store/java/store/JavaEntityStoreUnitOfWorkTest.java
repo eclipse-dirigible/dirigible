@@ -201,6 +201,9 @@ class JavaEntityStoreUnitOfWorkTest {
         ConcurrentWriteException thrown = assertThrows(ConcurrentWriteException.class, () -> store.inUnitOfWork(() -> "work"));
 
         assertSame(stale, thrown.getCause());
+        // The platform's shared sentence, whose key the 409 body carries (#9539).
+        assertEquals("application-core:generated.checks.recordChangedConcurrently", thrown.getMessageKey());
+        assertEquals(ConcurrentWriteException.COLLIDED_TEXT, thrown.getMessage());
         verify(transaction).rollback();
         verify(session).close();
     }
