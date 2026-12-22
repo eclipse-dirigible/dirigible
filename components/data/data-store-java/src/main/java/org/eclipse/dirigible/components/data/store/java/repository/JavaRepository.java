@@ -28,6 +28,7 @@ import org.eclipse.dirigible.components.base.i18n.EffectiveLanguage;
 import org.eclipse.dirigible.components.base.spring.BeanProvider;
 import org.eclipse.dirigible.components.data.store.java.store.JavaEntityStore;
 import org.eclipse.dirigible.sdk.db.ConcurrentWriteException;
+import org.eclipse.dirigible.sdk.db.ConflictException;
 import org.eclipse.dirigible.sdk.db.DeleteRefusals;
 import org.eclipse.dirigible.sdk.db.DeleteRestrictionException;
 import org.eclipse.dirigible.sdk.db.DuplicateKeyException;
@@ -1153,13 +1154,32 @@ public abstract class JavaRepository<T> {
      * (dirigible #8735). A record read translated and saved whole carries the translations; without
      * this they would overwrite the base values. Exactly the properties the record has a translation of
      * are kept; in a language the record has no translation in, or without a language, the entity is
-     * left as it is. Reads only the language row of this record and, when it has one, the stored row.
+     * left as it is. Reads only the language row of this record and, when it has one, the stored row. A
+     * property sent with another value than its translation is an edit the application cannot store
+     * (translations come only from the seeds), so the update is refused with a 409 naming it rather
+     * than answered 200 with the edit dropped (dirigible #9597).
      *
      * @param entity the entity about to be updated
      * @return the same entity
+     * @throws ConflictException naming the first property whose translated value the write changes
      */
     protected T keepBaseValues(T entity) {
-        return store().keepBaseValues(entityClass, entity, readLanguage());
+        List<String> edited = store().keepBaseValues(entityClass, entity, readLanguage());
+        if (!edited.isEmpty()) {
+            throw new ConflictException(translatedRefusal(edited.get(0)));
+        }
+        return entity;
+    }
+
+    /**
+     * The refusal of an edit of a property's translated value. A generated repository names the
+     * property by its catalog label; this default names it by the property.
+     *
+     * @param property the translated property the write changes
+     * @return the refusal
+     */
+    protected ValidationException translatedRefusal(String property) {
+        return FieldRefusals.translated(null, property, property, null);
     }
 
     /**

@@ -1719,8 +1719,10 @@ The top-level `languages:` only declares which languages THIS module provides tr
 application shell warns about modules missing a platform language, and untranslated content falls
 back to the default language. Author translations as seeds with a `language:` code (see seeds). A
 language code - a seed's `language:` and every `languages:` entry - is two lower-case letters (`bg`,
-ISO 639-1); anything else (`fil`, `BG`, `bg-BG`) is refused.
-Typical for nomenclatures:
+ISO 639-1); anything else (`fil`, `BG`, `bg-BG`) is refused. The application never edits a
+translation: a save that changes a translated value in that language is refused (409), so translated
+reference data a user must not change is best declared `systemWritten: true`; deleting a record removes
+its translations. Typical for nomenclatures:
 
 ```yaml
 languages: [en, bg]        # top level: the languages this module PROVIDES translations for

@@ -3998,7 +3998,26 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
     // a page or a condition on it applies to that value. Work with no language (a job, a route, a
     // timer step) reads the base values. An update keeps the stored base value of every property the
     // read translated (JavaRepository.keepBaseValues, #8735), so a record read translated and saved
-    // whole never writes a translation into the base row.
+    // whole never writes a translation into the base row - and refuses one that changes a translated
+    // value (#9597): the application does not store translations, so the edit would be lost.
+
+    /**
+     * The refusal of an edit of a translated ${name} property, naming it by its label (#9597).
+     */
+    @Override
+    protected org.eclipse.dirigible.sdk.db.ValidationException translatedRefusal(String property) {
+        return switch (property) {
+#foreach($property in $properties)
+## The @Translatable properties of the entity template - keep the two conditions in step.
+#if(($property.dataType == "VARCHAR" || $property.dataType == "CHAR" || $property.dataType == "CLOB") && !$property.dataPrimaryKey && !$property.relationshipEntityName && $property.widgetType != "MULTISELECT" && $property.isCalculatedProperty != "true" && $property.translatable != "false" && (!$property.auditType || $property.auditType == "NONE"))
+#set($refusalField = '"' + $property.name + '", "' + $property.name + '", null')
+#if($property.refusalFieldArgsJava)#set($refusalField = $property.refusalFieldArgsJava)#end
+            case "${property.name}" -> org.eclipse.dirigible.sdk.db.FieldRefusals.translated(${catalogJava}, ${refusalField});
+#end
+#end
+            default -> super.translatedRefusal(property);
+        };
+    }
 
     /**
      * How many ${name} rows have no translation in each language of the application other than the

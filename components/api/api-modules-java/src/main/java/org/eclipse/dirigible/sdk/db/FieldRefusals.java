@@ -143,6 +143,18 @@ public final class FieldRefusals {
     public static final String WORKFLOW_OWNED_TEXT = "'{label}' changes through the workflow, not a direct edit";
 
     /**
+     * The key, under a catalog's {@code checks}, of the sentence refusing an edit of a translated
+     * value.
+     */
+    public static final String TRANSLATED_KEY = "fieldTranslated";
+
+    /**
+     * The default-language sentence refusing an edit of a translated value in the language it is
+     * translated into: the application stores translations only through its seeds (dirigible #9597).
+     */
+    public static final String TRANSLATED_TEXT = "'{label}' is translated and cannot be changed in this language";
+
+    /**
      * The key, under a catalog's {@code checks}, of the sentence refusing a reference to a record that
      * does not exist.
      */
@@ -548,6 +560,23 @@ public final class FieldRefusals {
      */
     public static ValidationException workflowOwned(String catalog, String field, String label, String labelKey) {
         return refusal(CheckMessages.language(), CheckMessages::readCatalog, catalog, WORKFLOW_OWNED_KEY, WORKFLOW_OWNED_TEXT, field, label,
+                labelKey);
+    }
+
+    /**
+     * The refusal of an edit of a translated value of a multilingual record, made in the language the
+     * value is translated into (dirigible #9597): the write would store the base value and lose the
+     * edit.
+     *
+     * @param catalog the entity's model catalog, or {@code null}
+     * @param field the translated property
+     * @param label the property's default-language label
+     * @param labelKey the fully qualified catalog key of that label, or {@code null}
+     * @return the refusal, carrying the key, the parameters and the field; a repository wraps it in a
+     *         {@link ConflictException}
+     */
+    public static ValidationException translated(String catalog, String field, String label, String labelKey) {
+        return refusal(CheckMessages.language(), CheckMessages::readCatalog, catalog, TRANSLATED_KEY, TRANSLATED_TEXT, field, label,
                 labelKey);
     }
 
