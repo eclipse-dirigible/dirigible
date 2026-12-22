@@ -69,8 +69,12 @@ public class ResultSetCsvWriter extends AbstractResultSetWriter<String> {
 
     /**
      * The date and the time of day of a local date-time; its fraction follows, as short as it is exact.
+     * The year is the proleptic one ({@code uuuu}), as {@link java.time.LocalDate#toString()} writes a
+     * date: a year before 1 is negative ({@code -0043} for 44 BC) and one after 9999 carries its
+     * {@code +}. The year of the era ({@code yyyy}) wrote 44 BC as {@code 0044}, which an import read
+     * as 44 AD.
      */
-    private static final DateTimeFormatter LOCAL_DATE_TIME_SECONDS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final DateTimeFormatter LOCAL_DATE_TIME_SECONDS = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss");
 
     /** The limited. */
     private boolean limited = true;
