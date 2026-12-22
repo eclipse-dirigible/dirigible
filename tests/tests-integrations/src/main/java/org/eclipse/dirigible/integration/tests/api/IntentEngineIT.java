@@ -6595,9 +6595,10 @@ class IntentEngineIT extends IntegrationTest {
         String langCsvim = contentOf("countries-bg.csvim");
         assertTrue(langCsvim.contains("\"table\": \"ORDERS_COUNTRY_LANG\""), "a language seed should target the <TABLE>_LANG table");
         String langCsv = contentOf("countries-bg.csv");
-        assertTrue(langCsv.startsWith("GUID,Id,Name,Language"),
-                "the language csv should carry GUID + Id + the referenced PascalCase translatable columns + Language");
-        assertTrue(langCsv.contains("1,1,Афганистан,bg"), "the language csv should carry the translation rows with auto-numbered GUIDs");
+        assertTrue(langCsv.startsWith("Id,Name,Language"),
+                "the language csv should carry Id + the referenced PascalCase translatable columns + Language, and leave GUID to the database");
+        assertTrue(langCsv.contains("1,Афганистан,bg"), "the language csv should carry the translation rows");
+        assertTrue(langCsvim.contains("\"keyColumns\""), "a language seed's rows are matched by Id and Language (#9595)");
 
         // A file seed (large authored data set) generates ONLY the .csvim, pointing at the
         // developer-owned CSV in its subfolder; no CSV body is generated (and none is scrubbed).

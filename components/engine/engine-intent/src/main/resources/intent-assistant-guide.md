@@ -4742,7 +4742,10 @@ seeds:
 **Translations (`language:` on a seed).** For a `multilingual: true` entity, a seed with a short
 language code carries per-language values - it lands in the entity's `<TABLE>_LANG` table. Rows carry
 the base row's `id` plus translatable (string/text) fields only - a field marked `translatable: false`
-has no column there and is refused:
+has no column there and is refused. Each language gets its own seed (`uoms-bg`, `uoms-de`, ...); a
+record is translated at most once per language, across all of them, and only a record the entity's
+inline base seeds declare (both refused otherwise). A re-import updates a language's existing
+translations and adds its new ones, and never touches another language's rows:
 
 ```yaml
 seeds:

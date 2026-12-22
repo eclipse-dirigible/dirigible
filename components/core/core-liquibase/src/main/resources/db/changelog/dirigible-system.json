@@ -15334,6 +15334,43 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "add-DIRIGIBLE_CSV_FILE_CSV_FILE_KEY_COLUMNS",
+        "author": "dirigible",
+        "comment": "The columns a CSV file's rows are matched by, in place of the primary key (#9595).",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "columnExists": {
+                  "tableName": "DIRIGIBLE_CSV_FILE",
+                  "columnName": "CSV_FILE_KEY_COLUMNS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "addColumn": {
+              "tableName": "DIRIGIBLE_CSV_FILE",
+              "columns": [
+                {
+                  "column": {
+                    "name": "CSV_FILE_KEY_COLUMNS",
+                    "type": "VARCHAR(2000)"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
     }
   ]
 }

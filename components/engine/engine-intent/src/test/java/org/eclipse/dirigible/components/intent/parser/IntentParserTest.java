@@ -2590,6 +2590,69 @@ class IntentParserTest {
                 "expected a non-translatable row-key issue, got: " + ex.getIssues());
     }
 
+    /**
+     * #9595: a record has one translation per language - a second row would replace the first on
+     * import.
+     */
+    @Test
+    void aRecordTranslatedTwiceIntoOneLanguageIsRejected() {
+        String yaml = MULTILINGUAL_HEAD.replace("      - { id: 1, name: \"Килограм\" }\n",
+                "      - { id: 1, name: \"Килограм\" }\n      - { id: 1, name: \"Кг\" }\n");
+        IntentValidationException ex = assertThrows(IntentValidationException.class, () -> IntentParser.parse(yaml));
+        assertTrue(ex.getIssues()
+                     .contains("seed [uoms-bg] translates UoM [1] into [bg] again - a record has one translation per language"),
+                "expected a duplicate-translation issue, got: " + ex.getIssues());
+    }
+
+    @Test
+    void aRecordTranslatedIntoOneLanguageByTwoSeedsIsRejected() {
+        String yaml = MULTILINGUAL_HEAD + """
+                  - name: uoms-bg-more
+                    entity: UoM
+                    language: bg
+                    rows:
+                      - { id: 1, name: "Кг" }
+                """;
+        IntentValidationException ex = assertThrows(IntentValidationException.class, () -> IntentParser.parse(yaml));
+        assertTrue(ex.getIssues()
+                     .contains("seed [uoms-bg-more] translates UoM [1] into [bg] again - seed [uoms-bg] already does"
+                             + " - a record has one translation per language"),
+                "expected a duplicate-translation issue across seeds, got: " + ex.getIssues());
+    }
+
+    @Test
+    void aRecordTranslatedIntoTwoLanguagesParses() {
+        IntentModel model = IntentParser.parse(MULTILINGUAL_HEAD.replace("languages: [en, bg]", "languages: [en, bg, de]") + """
+                  - name: uoms-de
+                    entity: UoM
+                    language: de
+                    rows:
+                      - { id: 1, name: "Kilogramm" }
+                """);
+        assertEquals(2, model.getSeeds()
+                             .size());
+    }
+
+    /** #9595: a translation of a record no base seed creates translates nothing. */
+    @Test
+    void aTranslationOfARecordTheBaseSeedDoesNotDeclareIsRejected() {
+        String yaml = MULTILINGUAL_HEAD.replace("""
+                seeds:
+                """, """
+                seeds:
+                  - name: uoms
+                    entity: UoM
+                    rows:
+                      - { id: 2, name: Kilogram }
+                """);
+        IntentValidationException ex = assertThrows(IntentValidationException.class, () -> IntentParser.parse(yaml));
+        assertTrue(ex.getIssues()
+                     .contains("seed [uoms-bg] translates UoM [1], which no base seed of UoM declares"
+                             + " - add the row to the base seed or remove the translation"),
+                "expected an unknown-record issue, got: " + ex.getIssues());
+        IntentParser.parse(yaml.replace("{ id: 2, name: Kilogram }", "{ id: 1, name: Kilogram }"));
+    }
+
     @Test
     void malformedLanguageCodesAreRejected() {
         String yaml = MULTILINGUAL_HEAD.replace("languages: [en, bg]", "languages: [en, Bulgarian]")

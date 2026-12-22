@@ -9,6 +9,7 @@
  */
 package org.eclipse.dirigible.components.intent.generator;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.eclipse.dirigible.components.intent.generator.csvim.CsvimIntentGenerator;
@@ -78,6 +79,27 @@ class CsvimUpsertEmissionTest {
                                                .get(0));
         assertTrue(csvim.contains("\"upsert\": true"),
                 "a language seed's .csvim must pin upsert ON - translations are release-maintained: " + csvim);
+    }
+
+    /**
+     * #9595: a translation is matched by its record and language, never by a GUID every seed numbers
+     * from 1.
+     */
+    @Test
+    void languageSeedIsMatchedByItsRecordAndLanguage() {
+        IntentModel model = IntentParser.parse(MULTILINGUAL_YAML);
+        String csvim = renderCsvim(model, model.getSeeds()
+                                               .get(0));
+        assertTrue(csvim.contains("\"keyColumns\": [\n        \"Id\",\n        \"Language\"\n      ]"),
+                "a language seed's .csvim must match its rows by Id and Language: " + csvim);
+    }
+
+    @Test
+    void entitySeedIsMatchedByThePrimaryKey() {
+        IntentModel model = IntentParser.parse(YAML);
+        String csvim = renderCsvim(model, model.getSeeds()
+                                               .get(0));
+        assertFalse(csvim.contains("keyColumns"), "a base seed's rows carry their primary key and are matched by it: " + csvim);
     }
 
     @Test
