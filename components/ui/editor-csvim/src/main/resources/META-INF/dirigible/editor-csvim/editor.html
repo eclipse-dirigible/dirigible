@@ -143,8 +143,6 @@
                                             text="{{ matchColumns.hint }}"></span>
                                         <span class="fd-margin-bottom--tiny" ng-if="matchColumns.available && matchColumns.options.length === 0" bk-object-status status="informative"
                                             glyph="sap-icon--hint" text="The CSV header names no columns."></span>
-                                        <span class="fd-margin-bottom--tiny" ng-if="matchColumns.available && matchColumns.options.length > 0 && !csvimData.files[activeItemId].keyColumns"
-                                            bk-object-status status="informative" glyph="sap-icon--hint" text="No column selected: rows are matched by the table's primary key."></span>
                                         <div ng-repeat="column in matchColumns.options track by column">
                                             <bk-checkbox id="idMatch{{$index}}" compact="false" ng-model="matchColumns.selected[column]" ng-change="matchColumnChanged()"
                                                 ng-disabled="!editEnabled || (!matchColumns.available && !matchColumns.selected[column])"></bk-checkbox>
@@ -152,6 +150,8 @@
                                             <span ng-if="matchColumns.available && !isMatchColumnInHeader(column)" bk-object-status status="negative" glyph="sap-icon--error"
                                                 text="Not in the CSV header - the import refuses the file"></span>
                                         </div>
+                                        <span class="fd-margin-top--tiny" ng-if="matchColumns.available && matchColumns.options.length > 0 && !csvimData.files[activeItemId].keyColumns"
+                                            bk-object-status status="informative" glyph="sap-icon--hint" text="No column selected: rows are matched by the table's primary key."></span>
                                     </bk-form-item>
                                     <!-- 
                                     <bk-form-item>
