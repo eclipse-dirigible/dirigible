@@ -10,6 +10,9 @@
 ## the value to - the page asked the controller which fields it withholds (canSee). Emits nothing for
 ## an unrestricted property. The server ignoring the field on writes stays the authoritative half;
 ## this only keeps an input that could never be saved off the form.
+## The required marker: always for a required property, and while the condition holds for one a check
+## requires (#9626, requiredByCheck).
+#macro(requiredMarker $p)#if($p.isRequiredProperty == "true") <span class="text-negative">*</span>#elseif($p.requiredByChecksJs) <span x-show="requiredByCheck(requiredChecks.${p.name}, form)" class="text-negative">*</span>#end#end
 ## Status-gated field (intent `visibleWhen:`, #7502): absent until the condition holds against the
 ## record the page shows (visibleWhenJs, rendered by ModelParameterProcessor). An element holds one
 ## x-show, so a field carrying both gates gets them ANDed in it. UI-only - the value is still served.
@@ -398,7 +401,7 @@
           <label x-h-label for="f_${property.name}"><span x-text="T('$projectName:${tprefix}.t.${property.dataName}', '${label}')"></span></label>
         </div>
 #else
-        <label x-h-label for="f_${property.name}"><span x-text="T('$projectName:${tprefix}.t.${property.dataName}', '${label}')"></span>#if($property.isRequiredProperty == "true") <span class="text-negative">*</span>#end</label>
+        <label x-h-label for="f_${property.name}"><span x-text="T('$projectName:${tprefix}.t.${property.dataName}', '${label}')"></span>#requiredMarker($property)</label>
 #if($property.widgetType == "DROPDOWN")
         <!-- Context-locked: the URL that opened this form already names ${property.name} (a master's
              detail panel presets its FK, a create-from flow presets its source), so the value is

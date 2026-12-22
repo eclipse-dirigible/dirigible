@@ -551,6 +551,44 @@ function basePage() {
     },
 
     /**
+     * The fields of this page's `form` a check requires (dirigible #9626), as `{ <Property>: [{ when,
+     * tkey, message }] }`; a page whose entity has such a check overrides it.
+     */
+    requiredChecks: {},
+
+    /**
+     * The first of a field's checks whose condition holds for the record, or null: what decides the
+     * required marker of a header field (`requiredChecks.<Property>`) and of a line column
+     * (`col.requiredBy`).
+     */
+    requiredByCheck(checks, record) {
+      return (record && (checks || []).find((check) => check.when(record))) || null;
+    },
+
+    /**
+     * The first of the columns (`{ name, requiredBy }`) a check requires and the record leaves empty,
+     * as `{ field, message }`, or null. A check without a message is the server's to judge: it may
+     * fill the value itself.
+     */
+    missingByCheck(columns, record) {
+      for (const col of columns) {
+        const check = col.readonly ? null : this.requiredByCheck(col.requiredBy, record);
+        const value = record[col.name];
+        if (check && check.message && (value == null || String(value).trim() === '')) {
+          return { field: col.name, message: T(check.tkey, check.message) };
+        }
+      }
+      return null;
+    },
+
+    /** The same for the page's own form: a field withheld from this caller is not theirs to fill. */
+    missingRequiredCheck() {
+      return this.missingByCheck(Object.entries(this.requiredChecks)
+        .filter(([name]) => this.canSee(name))
+        .map(([name, requiredBy]) => ({ name, requiredBy })), this.form);
+    },
+
+    /**
      * The row a record-page banner speaks about (intent `banners:`, dirigible #8371), or null when it
      * does not hold. Its own `when` terms read the record; a `related` banner then reads the rows of
      * the register it names - `rowsByRegister[banner.related.register]`, as the page searched them -
