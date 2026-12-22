@@ -127,7 +127,9 @@ class RollupGuardCrossModelTemplateIT {
         guard.put("incomingMatch", "!(entity.Status != null && entity.Status.longValue() == 3L)");
         String rendered = render(context(guard));
 
-        assertTrue(rendered.contains("findAll(Criteria.create().eq(\"CustomerPayment\", entity.CustomerPayment).ne(\"Status\", 3))"),
+        assertTrue(
+                rendered.contains(
+                        "totals(Criteria.create().eq(\"CustomerPayment\", entity.CustomerPayment).ne(\"Status\", 3).ne(\"Id\", entity.Id)"),
                 "the re-sum must count only the rows the roll-up counts: " + rendered);
         assertTrue(
                 rendered.contains("if (entity.CustomerPayment != null && !(entity.Status != null && entity.Status.longValue() == 3L)) {"),

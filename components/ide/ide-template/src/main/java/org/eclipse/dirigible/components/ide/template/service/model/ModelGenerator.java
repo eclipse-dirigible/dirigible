@@ -15,12 +15,14 @@ import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 import static org.eclipse.dirigible.components.ide.template.service.model.ModelValues.asMap;
 import static org.eclipse.dirigible.components.ide.template.service.model.ModelValues.asMaps;
@@ -703,7 +705,45 @@ class ModelGenerator {
                     rollupGuard.remove("fitField");
                 }
             }
+            entity.put("rollupFitSets", rollupFitSets(rollupGuards));
         }
+    }
+
+    /**
+     * Groups an entity's fit guards by the rows they sum - the same relation to the same parent, under
+     * the same filter - so the generated repository asks the database once per group, for every field
+     * the group adds up, however many roll-ups share it (#9630).
+     *
+     * @param rollupGuards the entity's guards, their filters already rendered
+     * @return the groups in declaration order, each with its guards ({@code fits}) and the summed
+     *         fields as Java literals ({@code sumFieldsJava})
+     */
+    static List<Map<String, Object>> rollupFitSets(List<Map<String, Object>> rollupGuards) {
+        Map<List<String>, List<Map<String, Object>>> byRows = new LinkedHashMap<>();
+        for (Map<String, Object> rollupGuard : rollupGuards) {
+            if (truthy(rollupGuard, "fitField")) {
+                byRows.computeIfAbsent(Arrays.asList(str(rollupGuard, "fkProperty"), str(rollupGuard, "filterChain")),
+                        rows -> new ArrayList<>())
+                      .add(rollupGuard);
+            }
+        }
+        List<Map<String, Object>> fitSets = new ArrayList<>();
+        for (List<Map<String, Object>> fits : byRows.values()) {
+            Map<String, Object> fitSet = new LinkedHashMap<>();
+            for (String key : List.of("fkProperty", "childIdField", "filterChain", "incomingMatch")) {
+                if (truthy(fits.get(0), key)) {
+                    fitSet.put(key, fits.get(0)
+                                        .get(key));
+                }
+            }
+            fitSet.put("sumFieldsJava", fits.stream()
+                                            .map(fit -> "\"" + str(fit, "ofField") + "\"")
+                                            .distinct()
+                                            .collect(Collectors.joining(", ")));
+            fitSet.put("fits", fits);
+            fitSets.add(fitSet);
+        }
+        return fitSets;
     }
 
     /**

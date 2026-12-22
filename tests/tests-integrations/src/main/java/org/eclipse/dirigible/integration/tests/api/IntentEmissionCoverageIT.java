@@ -4641,10 +4641,11 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // written is tested the same way - a row the filter excludes changes no sum, so cancelling an
         // allocation is never refused by the ceiling the cancellation frees. The fit guard (#8096) projects
         // the fund's total over the same rows, so the filter appears once more per path for it.
-        assertEquals(3,
-                countOf(pledgePaymentRepository, "guardRow : findAll(Criteria.create().eq(\"Fund\", entity.Fund).ne(\"Status\", 2))"),
+        assertEquals(3, countOf(pledgePaymentRepository,
+                "totals(Criteria.create().eq(\"Fund\", entity.Fund).ne(\"Status\", 2).ne(\"Id\", entity.Id), java.util.List.of(\"Amount\")).sum(\"Amount\")"),
                 "the fund re-sum must count only the rows the roll-up counts: " + pledgePaymentRepository);
-        assertEquals(2, countOf(pledgePaymentRepository, "fitRow : findAll(Criteria.create().eq(\"Fund\", entity.Fund).ne(\"Status\", 2))"),
+        assertEquals(2,
+                countOf(pledgePaymentRepository, "fitTotals = totals(Criteria.create().eq(\"Fund\", entity.Fund).ne(\"Status\", 2)"),
                 "the fund total's fit must be projected over the rows the roll-up counts (#8096): " + pledgePaymentRepository);
         assertEquals(5, countOf(pledgePaymentRepository, "!(entity.Status != null && entity.Status.longValue() == 2L)"),
                 "a cancelled allocation must not be guarded at all - capacity and fit alike: " + pledgePaymentRepository);
