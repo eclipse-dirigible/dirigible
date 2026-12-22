@@ -68,7 +68,7 @@ public final class JavaEntityToHbmMapper {
     private static final String LANGUAGE_KEY = "GUID";
 
     /** A language table's column referencing the base row's key. */
-    private static final String LANGUAGE_ROW_ID = "Id";
+    public static final String LANGUAGE_ROW_ID = "Id";
 
     /** A language table's column holding the lower-case language code. */
     private static final String LANGUAGE_CODE = "Language";

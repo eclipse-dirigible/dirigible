@@ -13,11 +13,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
@@ -87,7 +89,10 @@ class JavaEntityStoreTranslatedReadTest {
         entityManager = new JavaEntityManager(dataSourcesManager, new MultiTenantConnectionProviderImpl(dataSourcesManager, dataSource),
                 new CurrentTenantIdentifierResolverImpl(mock(TenantContext.class)));
         entityManager.register("test::" + Country.class.getName(), Country.class);
-        store = new JavaEntityStore(entityManager, mock(EventOutbox.class));
+        EventOutbox outbox = mock(EventOutbox.class);
+        // a write without a topic records no event: the outbox answers its empty batch
+        when(outbox.record(any(), any())).thenCallRealMethod();
+        store = new JavaEntityStore(entityManager, outbox);
     }
 
     @AfterEach
@@ -205,14 +210,50 @@ class JavaEntityStoreTranslatedReadTest {
         Country read = store.findById(Country.class, 3, "bg");
         read.Code = "BGR";
 
-        store.keepBaseValues(Country.class, read, "bg");
+        assertEquals(List.of(), store.keepBaseValues(Country.class, read, "bg"));
 
         assertEquals("Bulgaria", read.Name);
         assertEquals("BGR", read.Code);
         // a record without a translation in the language is written as sent
         Country untranslated = store.findById(Country.class, 5, "bg");
         untranslated.Name = "Zambia (edited)";
-        assertEquals("Zambia (edited)", store.keepBaseValues(Country.class, untranslated, "bg").Name);
+        assertEquals(List.of(), store.keepBaseValues(Country.class, untranslated, "bg"));
+        assertEquals("Zambia (edited)", untranslated.Name);
+    }
+
+    /**
+     * #9597: an edit of a translated value is named, and left as sent, for the repository to refuse.
+     */
+    @Test
+    void anUpdateThatChangesATranslatedValueNamesIt() {
+        Country read = store.findById(Country.class, 3, "bg");
+        read.Name = "Република България";
+
+        assertEquals(List.of("Name"), store.keepBaseValues(Country.class, read, "bg"));
+        assertEquals("Република България", read.Name);
+        // in a language the record has no translation in, the same value is a base edit
+        Country english = store.findById(Country.class, 3, null);
+        english.Name = "Republic of Bulgaria";
+        assertEquals(List.of(), store.keepBaseValues(Country.class, english, null));
+    }
+
+    /** #9597: a deleted record takes its translations with it. */
+    @Test
+    void aDeleteRemovesTheRecordsTranslations() throws SQLException {
+        store.deleteById(Country.class, 3);
+
+        assertNull(store.findById(Country.class, 3, null));
+        assertEquals(0, countRows("select count(*) from \"TR_COUNTRY_LANG\" where \"Id\" = 3"));
+        assertEquals(3, countRows("select count(*) from \"TR_COUNTRY_LANG\""));
+    }
+
+    private long countRows(String sql) throws SQLException {
+        try (Connection connection = h2.getConnection();
+                Statement statement = connection.createStatement();
+                ResultSet result = statement.executeQuery(sql)) {
+            result.next();
+            return result.getLong(1);
+        }
     }
 
     @Test

@@ -246,6 +246,7 @@
       "fieldSelection": "The '{label}' selection must be the chosen ids, comma-separated",
       "fieldLeafOnly": "The '{label}' must reference a leaf {target} - the selected one has children",
       "fieldWorkflowOwned": "'{label}' changes through the workflow, not a direct edit",
+      "fieldTranslated": "'{label}' is translated and cannot be changed in this language",
       "fieldReferenceMissing": "{label} {id} does not exist",
       "fieldOverflow": "'{label}' would become {value}, more than the {max} it can hold",
       "fieldFollowsNoMatch": "No {target} corresponds to the '{label}' {value}",
