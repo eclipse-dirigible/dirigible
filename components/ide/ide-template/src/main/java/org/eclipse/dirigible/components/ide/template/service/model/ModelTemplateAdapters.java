@@ -212,6 +212,10 @@ final class ModelTemplateAdapters {
         List<Object> languages = ModelValues.asList(model.get("languages"));
         parameters.put("appLanguages",
                 JavaScriptJson.compact(languages.isEmpty() ? List.of(DEFAULT_APP_LANGUAGE) : new ArrayList<>(languages)));
+        // The language the base rows hold - the first the module declares (#9599): what the generated
+        // translation coverage does not count as missing. A model without languages: leaves it to the
+        // platform's first language, as before.
+        parameters.put("baseLanguageJava", languages.isEmpty() ? "null" : JavaScriptJson.compact(String.valueOf(languages.get(0))));
         // Whether the application has data to translate at all - a multilingual entity. The shell's
         // translation check holds the declared data languages against the platform's only then, so a
         // fully translated application without such data is not reported as untranslated (#8137).

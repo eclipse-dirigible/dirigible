@@ -161,7 +161,8 @@ document.addEventListener('alpine:init', () => {
                    const judged = platform.filter(code => !screens.includes(code));
                    if (entities) {
                      entities.forEach(entity => judged.forEach(code => {
-                       const count = entity.untranslated[code];
+                       // the server counts by the primary subtag: a configured bg-BG is bg there (#9599)
+                       const count = entity.untranslated[Alpine.store('locale').primarySubtag(code)];
                        if (!(count > 0)) return;
                        lines.push(T('application-core:shell.settings.untranslatedRecords',
                          count === 1 ? '{{entity}}: {{count}} of {{total}} records has no {{language}} translation.'

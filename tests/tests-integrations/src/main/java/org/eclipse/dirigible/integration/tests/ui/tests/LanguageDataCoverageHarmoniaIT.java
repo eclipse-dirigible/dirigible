@@ -12,6 +12,7 @@ package org.eclipse.dirigible.integration.tests.ui.tests;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -134,19 +135,7 @@ class LanguageDataCoverageHarmoniaIT extends UserInterfaceIntegrationTest {
     @Test
     void settings_counts_the_records_without_a_translation_whatever_the_app_declares() {
         Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "en,bg");
-        generate();
-        write(PROJECT_PATH + "/i18n/bg-BG/lingocov.model.json", BG_OVERLAY);
-        // The platform registers en-US only; a deployment that speaks Bulgarian registers the locale.
-        write(PROJECT_PATH + "/configs/bg-BG.json",
-                "{ \"id\": \"bg-BG\", \"label\": \"Български\", \"common\": \"/" + PROJECT + "/i18n/bg-BG/common.json\" }");
-        write(PROJECT_PATH + "/i18n/bg-BG/common.json", "{}");
-        write(PROJECT_PATH + "/extensions/bg-BG.extension",
-                "{ \"extensionPoint\": \"application-locales\", \"module\": \"" + PROJECT + "/configs/bg-BG.json\" }");
-        publish();
-
-        String config = new String(repository.getResource(PROJECT_PATH + "/gen/lingocov/js/config.js")
-                                             .getContent(),
-                StandardCharsets.UTF_8);
+        String config = deploy();
         String countries = coverageUrl(config, "Country");
         String units = coverageUrl(config, "Unit");
         assertCoverage(countries, 3, 0);
@@ -166,6 +155,51 @@ class LanguageDataCoverageHarmoniaIT extends UserInterfaceIntegrationTest {
         assertCoverage(countries, 4, 1);
         assertEquals("Държави: 1 от 4 записа няма превод на български.\nМерни единици: 2 от 2 записа нямат превод на български.",
                 settingsWarning(), "a country added without a Bulgarian row is counted");
+    }
+
+    /**
+     * #9599: an entity's base language is its module's - the first of its {@code languages: [en, bg]} -
+     * whatever the platform's configuration puts first, so a Bulgarian-first deployment reports the
+     * missing Bulgarian units and no missing English; and a language configured with a region is the
+     * language the server counts by its primary subtag.
+     */
+    @Test
+    void settings_judges_an_entity_by_its_modules_base_language_whatever_the_configuration() {
+        Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "bg,en");
+        String config = deploy();
+        String units = coverageUrl(config, "Unit");
+        assertCoverage(units, 2, 2);
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(units)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("untranslated.en", nullValue()));
+
+        ide.openHomePage();
+        Selenide.executeJavaScript("localStorage.setItem('codbex.harmonia.language', 'bg');");
+        assertEquals("Мерни единици: 2 от 2 записа нямат превод на български.", settingsWarning(),
+                "the module's records are English: only the missing Bulgarian is reported");
+
+        Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "en-US,bg-BG");
+        // the language is named as configured, with its region
+        assertEquals("Мерни единици: 2 от 2 записа нямат превод на български (България).", settingsWarning(),
+                "bg-BG is the bg the server counts");
+    }
+
+    /** Generates and publishes the application with its Bulgarian labels; answers its config.js. */
+    private String deploy() {
+        generate();
+        write(PROJECT_PATH + "/i18n/bg-BG/lingocov.model.json", BG_OVERLAY);
+        // The platform registers en-US only; a deployment that speaks Bulgarian registers the locale.
+        write(PROJECT_PATH + "/configs/bg-BG.json",
+                "{ \"id\": \"bg-BG\", \"label\": \"Български\", \"common\": \"/" + PROJECT + "/i18n/bg-BG/common.json\" }");
+        write(PROJECT_PATH + "/i18n/bg-BG/common.json", "{}");
+        write(PROJECT_PATH + "/extensions/bg-BG.extension",
+                "{ \"extensionPoint\": \"application-locales\", \"module\": \"" + PROJECT + "/configs/bg-BG.json\" }");
+        publish();
+        return new String(repository.getResource(PROJECT_PATH + "/gen/lingocov/js/config.js")
+                                    .getContent(),
+                StandardCharsets.UTF_8);
     }
 
     private static String coverageUrl(String config, String entity) {

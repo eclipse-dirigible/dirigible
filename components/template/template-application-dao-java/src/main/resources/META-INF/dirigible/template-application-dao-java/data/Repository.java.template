@@ -4005,7 +4005,12 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * default one - what the shells' Settings report as incomplete data translations (#8789).
      */
     public TranslationCoverage translationCoverage() {
-        return Translator.coverage("${tablePrefix}${dataName}", "#foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataName}#end#end");
+## The base language is the module's (#9599), and a record is translated only when its row fills every
+## translatable column - the @Translatable properties of the entity template, kept in step.
+#set($baseLanguage = "null")
+#if($baseLanguageJava)#set($baseLanguage = $baseLanguageJava)#end
+        return Translator.coverage("${tablePrefix}${dataName}", "#foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataName}#end#end", ${baseLanguage},
+                java.util.List.of(#set($first = true)#foreach($property in $properties)#if(($property.dataType == "VARCHAR" || $property.dataType == "CHAR" || $property.dataType == "CLOB") && !$property.dataPrimaryKey && !$property.relationshipEntityName && $property.widgetType != "MULTISELECT" && $property.isCalculatedProperty != "true" && $property.translatable != "false" && (!$property.auditType || $property.auditType == "NONE"))#if(!$first), #end"${property.name}"#set($first = false)#end#end));
     }
 #end
 #foreach($property in $properties)
