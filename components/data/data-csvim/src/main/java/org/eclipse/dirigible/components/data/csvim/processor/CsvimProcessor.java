@@ -188,6 +188,7 @@ public class CsvimProcessor {
             }
 
             String pkName = getPkName(tableMetadata, csvParser.getHeaderNames());
+            List<String> keyColumns = keyColumnsOf(csvFile, tableMetadata, csvParser.getHeaderNames());
 
             List<CSVRecord> recordsToInsert = new ArrayList<>();
             List<CSVRecord> recordsToUpdate = new ArrayList<>();
@@ -213,6 +214,12 @@ public class CsvimProcessor {
                 }
                 if (skipComparing) {
                     recordsToInsert.add(csvRecord);
+                } else if (!keyColumns.isEmpty()) {
+                    if (recordExists(targetSchema, tableMetadata, keyColumns, csvRecord, csvParser.getHeaderNames(), csvFile, connection)) {
+                        recordsToUpdate.add(csvRecord);
+                    } else {
+                        recordsToInsert.add(csvRecord);
+                    }
                 } else {
                     String pkValueForCSVRecord = getPkValueForCSVRecord(csvRecord, tableMetadata, csvParser.getHeaderNames());
 
@@ -229,7 +236,7 @@ public class CsvimProcessor {
                 if (countBatch >= batchSize) {
                     countBatch = 0;
                     imported = writeBatch(dataSource, connection, targetSchema, tableMetadata, recordsToInsert, recordsToUpdate,
-                            csvParser.getHeaderNames(), pkName, csvFile, imported);
+                            csvParser.getHeaderNames(), pkName, keyColumns, csvFile, imported);
                     recordsToInsert.clear();
                     recordsToUpdate.clear();
                     progress.accept(countAll);
@@ -237,7 +244,7 @@ public class CsvimProcessor {
             }
 
             writeBatch(dataSource, connection, targetSchema, tableMetadata, recordsToInsert, recordsToUpdate, csvParser.getHeaderNames(),
-                    pkName, csvFile, imported);
+                    pkName, keyColumns, csvFile, imported);
             progress.accept(countAll);
             updateSequence(csvFile, connection, countAll);
             if (countAll > 0) {
@@ -763,8 +770,8 @@ public class CsvimProcessor {
      *         stops there, with the batches before it written (#9098)
      */
     private int writeBatch(DirigibleDataSource dataSource, Connection connection, String schema, TableMetadata tableModel,
-            List<CSVRecord> recordsToInsert, List<CSVRecord> recordsToUpdate, List<String> headerNames, String pkName, CsvFile csvFile,
-            int imported) throws CsvRecordsRefusedException {
+            List<CSVRecord> recordsToInsert, List<CSVRecord> recordsToUpdate, List<String> headerNames, String pkName,
+            List<String> keyColumns, CsvFile csvFile, int imported) throws CsvRecordsRefusedException {
         int written = imported;
         try {
             if (!recordsToInsert.isEmpty()) {
@@ -772,7 +779,7 @@ public class CsvimProcessor {
                 written += recordsToInsert.size();
             }
             if (Boolean.TRUE.equals(csvFile.getUpsert()) && !recordsToUpdate.isEmpty()) {
-                updateCsvRecords(connection, schema, tableModel, recordsToUpdate, headerNames, pkName, csvFile);
+                updateCsvRecords(connection, schema, tableModel, recordsToUpdate, headerNames, pkName, keyColumns, csvFile);
                 written += recordsToUpdate.size();
             }
             return written;
@@ -831,12 +838,18 @@ public class CsvimProcessor {
      * @throws SQLException when the database refused a record of the batch
      */
     private void updateCsvRecords(Connection connection, String schema, TableMetadata tableModel, List<CSVRecord> recordsToProcess,
-            List<String> headerNames, String pkName, CsvFile csvFile) throws SQLException {
+            List<String> headerNames, String pkName, List<String> keyColumns, CsvFile csvFile) throws SQLException {
         List<CsvRecord> csvRecords = recordsToProcess.stream()
                                                      .map(e -> new CsvRecord(e, tableModel, headerNames,
                                                              csvFile.getDistinguishEmptyFromNull(), csvFile.getParsedLocale()))
                                                      .collect(Collectors.toList());
-        inTransaction(connection, () -> csvProcessor.update(connection, schema, tableModel, csvRecords, headerNames, pkName, csvFile));
+        inTransaction(connection, () -> {
+            if (keyColumns.isEmpty()) {
+                csvProcessor.update(connection, schema, tableModel, csvRecords, headerNames, pkName, csvFile);
+            } else {
+                csvProcessor.update(connection, schema, tableModel, csvRecords, headerNames, keyColumns, csvFile);
+            }
+        });
     }
 
     /** A batch write that may be refused. */
@@ -931,6 +944,66 @@ public class CsvimProcessor {
      * @return true, if successful
      * @throws SQLException the SQL exception
      */
+    /**
+     * The columns the file's rows are matched by (#9595), or an empty list when they are matched by the
+     * primary key. Each must be named by the header and be a column of the table: a key the rows do not
+     * carry would match every row, or none.
+     */
+    private static List<String> keyColumnsOf(CsvFile csvFile, TableMetadata tableMetadata, List<String> headerNames) {
+        String[] declared = csvFile.getKeyColumns();
+        if (declared == null || declared.length == 0) {
+            return List.of();
+        }
+        List<String> keyColumns = List.of(declared);
+        for (String keyColumn : keyColumns) {
+            if (!headerNames.contains(keyColumn)) {
+                throw new CsvimProcessingException("The key column [" + keyColumn + "] of CSV file [" + csvFile.getFile()
+                        + "] is not named by its header " + headerNames + " - keyColumns needs a header carrying every key column");
+            }
+            if (tableMetadata.getColumns()
+                             .stream()
+                             .noneMatch(column -> column.getName()
+                                                        .equals(keyColumn))) {
+                throw new CsvimProcessingException("The key column [" + keyColumn + "] of CSV file [" + csvFile.getFile()
+                        + "] is not a column of table [" + tableMetadata.getName() + "]");
+            }
+        }
+        return keyColumns;
+    }
+
+    /**
+     * Whether a row holding the record's values in every key column exists. Each value is bound as its
+     * column's type, so a numeric key and a text key compare as the database compares them.
+     */
+    private boolean recordExists(String schema, TableMetadata tableMetadata, List<String> keyColumns, CSVRecord csvRecord,
+            List<String> headerNames, CsvFile csvFile, Connection connection) throws SQLException {
+        SelectBuilder selectBuilder = new SelectBuilder(SqlFactory.deriveDialect(connection));
+        String sql = selectBuilder.column("1")
+                                  .from(tableMetadata.getName())
+                                  .schema(schema)
+                                  .where(keyColumns.stream()
+                                                   .map(keyColumn -> keyColumn + " = ?")
+                                                   .collect(Collectors.joining(" AND ")))
+                                  .build();
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            for (int i = 0; i < keyColumns.size(); i++) {
+                String keyColumn = keyColumns.get(i);
+                ColumnMetadata column = tableMetadata.getColumns()
+                                                     .stream()
+                                                     .filter(candidate -> candidate.getName()
+                                                                                   .equals(keyColumn))
+                                                     .findFirst()
+                                                     .orElseThrow();
+                int index = headerNames.indexOf(keyColumn);
+                csvProcessor.setValue(statement, i + 1, column.getType(), csvRecord.isSet(index) ? csvRecord.get(index) : null,
+                        csvFile.getParsedLocale());
+            }
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next();
+            }
+        }
+    }
+
     private boolean recordExists(String schema, String tableName, String pkNameForCSVRecord, String pkValueForCSVRecord,
             Connection connection) throws SQLException {
         boolean exists = false;
