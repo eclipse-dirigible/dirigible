@@ -295,10 +295,11 @@ public class CsvimProcessor {
     /**
      * Walks JDBC metadata for the freshly-loaded table, finds every {@code IS_AUTOINCREMENT == YES}
      * column, and advances its internal counter to {@code MAX(col) + 1} - or to the identity's floor,
-     * its start value, when that is higher (#9275), so a create never lands in a seeded key range. Most
-     * engines (H2, PostgreSQL, MSSQL, MySQL) do not auto-advance an identity counter when the INSERT
-     * supplies an explicit value, which leaves the next "generate-me-one" INSERT colliding with the
-     * seeded rows on PK = 1.
+     * its start value, when that is higher (#9275), so a create never lands in a seeded key range - and
+     * never moves it below where it stands (#9598), so a deleted record's id is not handed out again.
+     * Most engines (H2, PostgreSQL, MSSQL, MySQL) do not auto-advance an identity counter when the
+     * INSERT supplies an explicit value, which leaves the next "generate-me-one" INSERT colliding with
+     * the seeded rows on PK = 1.
      *
      * <p>
      * Failures here are logged and swallowed — the CSV data is already persisted, and not every dialect
@@ -319,9 +320,14 @@ public class CsvimProcessor {
                 }
                 String column = cols.getString("COLUMN_NAME");
                 try {
-                    // never below the identity's floor (#9275): seeded keys stay in their own range
+                    // never below the identity's floor (#9275): seeded keys stay in their own range - and
+                    // never below where the counter stands (#9598): a counter moved back hands a deleted
+                    // record's id out again, and whatever still names that id - its history, its events,
+                    // its translations - names the new record
                     Long floor = IdentityFloors.liveStart(connection, schema, tableName, column);
-                    long next = Math.max(computeNextValue(connection, schema, tableName, column), floor != null ? floor : 1L);
+                    Long counter = IdentityFloors.liveNext(connection, schema, tableName, column);
+                    long next = Math.max(computeNextValue(connection, schema, tableName, column),
+                            Math.max(floor != null ? floor : 1L, counter != null ? counter : 1L));
                     executeIdentityRestart(dataSource, connection, schema, tableName, column, next);
                     logger.info("Advanced IDENTITY counter on [{}.{}.{}] to [{}]", sanitize(schema), sanitize(tableName), sanitize(column),
                             next);
