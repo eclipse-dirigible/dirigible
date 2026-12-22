@@ -342,6 +342,9 @@ function basePage() {
       });
     },
 
+    // The page was navigated away from: what it still waited for has nobody to act for.
+    pageLeft: false,
+
     // When a list last read its rows from the server, for the "Updated <time>" stamp beside its
     // Refresh button (issue #8130) - the Inbox's stamp, so it reads the same on every page.
     lastUpdated: null,
@@ -355,6 +358,7 @@ function basePage() {
      * must call basePage's (or drop its own window listeners itself).
      */
     destroy() {
+      this.pageLeft = true;
       (this._windowListeners || []).forEach((entry) => window.removeEventListener(entry.type, entry.listener));
       this._windowListeners = [];
       // A page navigated away from stops polling (#8375).
@@ -405,6 +409,10 @@ function basePage() {
     // registers with the shared guard from here, so the guard is armed exactly while a form is open.
     markPristine() {
       this.pristine = this.dirtySnapshot();
+      if (!this.pickerChanges) {
+        this.pickerChanges = 1;
+        this.listenOnWindow('change', () => { this.pickerChanges++; });
+      }
       if (App.leaveGuard) App.leaveGuard.register(this);
     },
 
@@ -420,10 +428,40 @@ function basePage() {
       // A read-only surface cannot be edited, so it can never be dirty: preview, and a document the
       // immutability pre-check reported closed (its inputs are disabled).
       if (this.isPreview === true || this.mutable === false) return false;
+      // A text a picker refused is typed but not in the payload (#9645): Save has to stay pressable to
+      // say so, and an exit has to ask. Reading the counter re-evaluates a bound `isDirty()` as one is.
+      if (this.pickerChanges && this.refusedPickers('form').length) return true;
       const snapshot = this.dirtySnapshot();
       // A snapshot that could not be taken says nothing about the buffer - reporting it as an edit
       // would put the dialog in front of every exit for the rest of the session.
       return snapshot !== null && snapshot !== this.pristine;
+    },
+
+    // Counts the `change` events since the form was loaded: whether a picker refused its text is the
+    // input's own state, which nothing reactive tells.
+    pickerChanges: 0,
+
+    /**
+     * The pickers of `buffer` holding a text they refused - see HarmoniaFormat.refusedPickers (#9645).
+     * The browser caches the two files independently, so a previous format.js may answer none.
+     */
+    refusedPickers(buffer) {
+      const format = window.HarmoniaFormat;
+      return format && format.refusedPickers ? format.refusedPickers(buffer) : [];
+    },
+
+    /**
+     * Shows in every picker of `buffer` that refused a text the value the buffer holds, once that is
+     * what the user asked for - the edits discarded, a line dialog opened again: a picker writes its
+     * text again only when its model changes, and a refused text never reached the model.
+     */
+    dropRefusedText(buffer) {
+      for (const { field, picker, input } of this.refusedPickers(buffer)) {
+        const held = this[buffer][field] || '';
+        input.value = picker.hasAttribute('x-h-date-picker') ? window.HarmoniaFormat.date(held) : held;
+        input.setCustomValidity('');
+      }
+      this.pickerChanges++;
     },
 
     /**
@@ -464,6 +502,7 @@ function basePage() {
         this.leaveBusy = true;
         try {
           await this.reloadForm();
+          this.dropRefusedText('form');
         } catch (e) {
           console.error('[leaveGuard] could not restore the form', e);
         } finally {

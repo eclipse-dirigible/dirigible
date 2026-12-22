@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.integration.tests.ui.tests;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -28,7 +29,9 @@ import org.junit.jupiter.api.Test;
 import org.openqa.selenium.Keys;
 import org.springframework.beans.factory.annotation.Autowired;
 
+import com.codeborne.selenide.Condition;
 import com.codeborne.selenide.Selenide;
+import com.codeborne.selenide.SelenideElement;
 
 import io.restassured.http.ContentType;
 
@@ -40,7 +43,9 @@ import io.restassured.http.ContentType;
  * form the due date moves when the issue date or the customer changes, before any save; once the
  * user has typed a due date of their own it stays where it is. Opening a stored invoice tells the
  * two apart by the date it holds: one equal to the computed date keeps following, any other is the
- * user's. The entity form does the same with the days read off the record itself.
+ * user's. The entity form does the same with the days read off the record itself. An input that is
+ * emptied clears a followed date (#9636), and a save waits for the date still being looked up
+ * (#9635).
  */
 class DateFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
 
@@ -101,6 +106,16 @@ class DateFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
     /** Puts a value into the form of the input {@code f_<anchor>}, as the field's own control does. */
     private static final String SET = """
             Alpine.$data(document.getElementById('f_%s')).form.%s = %s;
+            """;
+
+    /** Every read the page starts from now on answers two seconds late. */
+    private static final String SLOW_LOOKUPS = """
+            var send = window.fetch;
+            window.fetch = async function (url, options) {
+              var writes = options && ['POST', 'PUT'].includes(options.method) && !String(url).includes('/search');
+              if (!writes) await new Promise(resolve => setTimeout(resolve, 2000));
+              return send.apply(this, arguments);
+            };
             """;
 
     @Autowired
@@ -175,6 +190,71 @@ class DateFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
         assertFollowed("NextOn", "follows|2028-03-03|2028-03-03", "the next date is the sent date plus the grace days");
         set("NextOn", "GraceDays", "8");
         assertFollowed("NextOn", "follows|2028-03-04|2028-03-04", "other grace days move the next date");
+    }
+
+    @Test
+    void an_emptied_input_clears_the_followed_date_and_never_the_users_own() {
+        generateAndPublish();
+        int net30 = create("/customer/CustomerController", Map.of("Name", "Net thirty", "DueDays", 30));
+        int own = create("/invoice/InvoiceController", Map.of("IssuedOn", "2026-03-10", "Due", "2026-03-15"));
+        ide.openHomePage();
+        browser.openPath(APP + "/Invoice/create");
+        type("IssuedOn", "2026-03-10");
+        set("Due", "Customer", "'" + net30 + "'");
+        assertFollowed("Due", "follows|2026-04-09|2026-04-09", "the due date is the issue date plus the customer's days");
+        type("IssuedOn", Keys.DELETE.toString());
+        assertFollowed("Due", "follows||", "without an issue date there is no due date to show (#9636)");
+        type("IssuedOn", "2026-03-11");
+        assertFollowed("Due", "follows|2026-04-10|2026-04-10", "a new issue date computes one again");
+        set("Due", "Customer", "''");
+        assertFollowed("Due", "follows||", "without a customer there are no days to add");
+        set("Due", "Customer", "'" + net30 + "'");
+        assertFollowed("Due", "follows|2026-04-10|2026-04-10", "the customer brings the due date back");
+
+        type("Due", "2026-05-05");
+        type("IssuedOn", Keys.DELETE.toString());
+        assertFollowed("Due", "own||2026-05-05", "the user's due date stays without an issue date");
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Due')).markPristine();");
+
+        browser.openPath(APP + "/Invoice/" + own + "/edit");
+        assertFollowed("Due", "own||2026-03-15", "opening a stored due date without a customer clears nothing");
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Due')).markPristine();");
+
+        browser.openPath(APP + "/Reminder/create");
+        type("SentOn", "2028-02-25");
+        set("NextOn", "GraceDays", "7");
+        assertFollowed("NextOn", "follows|2028-03-03|2028-03-03", "the next date is the sent date plus the grace days");
+        type("SentOn", Keys.DELETE.toString());
+        assertFollowed("NextOn", "follows||", "without a sent date there is no next date");
+    }
+
+    @Test
+    void a_save_waits_for_the_due_date_of_what_was_just_entered() {
+        generateAndPublish();
+        int net30 = create("/customer/CustomerController", Map.of("Name", "Net thirty", "DueDays", 30));
+        int net10 = create("/customer/CustomerController", Map.of("Name", "Net ten", "DueDays", 10));
+        ide.openHomePage();
+        browser.openPath(APP + "/Invoice/create");
+        type("IssuedOn", "2026-03-10");
+        set("Due", "Customer", "'" + net30 + "'");
+        assertFollowed("Due", "follows|2026-04-09|2026-04-09", "the due date is the issue date plus the customer's days");
+        // The customer's days take a while to arrive; the save is pressed before they do.
+        Selenide.executeJavaScript(SLOW_LOOKUPS + SET.formatted("Due", "Customer", "'" + net10 + "'")
+                + "Alpine.$data(document.getElementById('f_Due')).save();");
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(API + "/invoice/InvoiceController/1")
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("Due", equalTo("2026-03-20")),
+                POLL_TIMEOUT_MILLIS / 1000);
+    }
+
+    /** Replaces the text of the picker {@code f_<property>} and leaves the field, as a user does. */
+    private static void type(String property, String text) {
+        SelenideElement input = Selenide.$("#f_" + property);
+        input.shouldBe(Condition.visible)
+             .sendKeys(Keys.END);
+        input.sendKeys(Keys.chord(Keys.SHIFT, Keys.HOME), text, Keys.TAB);
     }
 
     private void set(String anchor, String property, String jsValue) {

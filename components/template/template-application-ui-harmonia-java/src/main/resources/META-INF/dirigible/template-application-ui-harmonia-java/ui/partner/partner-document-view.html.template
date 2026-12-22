@@ -228,7 +228,7 @@
           <label x-h-label for="f_${property.name}"><span x-text="T('$projectName:${tprefix}.t.${property.dataName}', '#if($property.widgetLabel)${property.widgetLabelJs}#else${property.name}#end')"></span></label>
         </div>
 #elseif($property.widgetType == "DATE")
-        <div x-h-date-picker>
+        <div x-h-date-picker data-picker="form.${property.name}" :data-picker-label="T('$projectName:${tprefix}.t.${property.dataName}', '#if($property.widgetLabel)${property.widgetLabelJs}#else${property.name}#end')">
           <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-invalid="fieldError === '${property.name}'"${fixedDis} />
           <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
           <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="form.${property.name}" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
@@ -270,7 +270,7 @@
         </div>
 #elseif($property.widgetType == "MONTH")
         <!-- Harmonia month picker: model is a YYYY-MM string, so form.${property.name} round-trips unchanged. -->
-        <div x-h-month-picker>
+        <div x-h-month-picker data-picker="form.${property.name}" :data-picker-label="T('$projectName:${tprefix}.t.${property.dataName}', '#if($property.widgetLabel)${property.widgetLabelJs}#else${property.name}#end')">
           <input autocomplete="off" type="text" :aria-invalid="fieldError === '${property.name}'"${fixedDis} />
           <button x-h-month-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseMonth', 'Choose month')"></button>
           <div x-h-month-picker-popup x-model="form.${property.name}" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidMonth', 'Enter a valid month.')"
@@ -279,7 +279,7 @@
         </div>
 #elseif($property.widgetType == "WEEK")
         <!-- Harmonia week picker: model is a YYYY-Www ISO-week string, so form.${property.name} round-trips unchanged. -->
-        <div x-h-week-picker>
+        <div x-h-week-picker data-picker="form.${property.name}" :data-picker-label="T('$projectName:${tprefix}.t.${property.dataName}', '#if($property.widgetLabel)${property.widgetLabelJs}#else${property.name}#end')">
           <input autocomplete="off" type="text" :aria-invalid="fieldError === '${property.name}'"${fixedDis} />
           <button x-h-week-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseWeek', 'Choose week')"></button>
           <div x-h-week-picker-popup x-model="form.${property.name}" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidWeek', 'Enter a valid week.')"
@@ -532,7 +532,7 @@
                 <div class="hbox items-center"><span x-h-checkbox><input type="checkbox" x-model="draft[col.name]" :aria-invalid="itemFieldError === col.name" /></span></div>
               </template>
               <template x-if="!col.readonly && !col.lookup && col.date">
-                <div x-h-date-picker><input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-invalid="itemFieldError === col.name" /><button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button><div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="draft[col.name]" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
+                <div x-h-date-picker :data-picker="'draft.' + col.name" :data-picker-label="T(col.tkey, col.label)"><input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-invalid="itemFieldError === col.name" /><button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button><div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="draft[col.name]" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
                     :data-aria-prev-year="T('$projectName:${tprefix}.defaults.previousYear', 'previous year')"
                     :data-aria-prev-month="T('$projectName:${tprefix}.defaults.previousMonth', 'previous month')"
                     :data-aria-next-month="T('$projectName:${tprefix}.defaults.nextMonth', 'next month')"

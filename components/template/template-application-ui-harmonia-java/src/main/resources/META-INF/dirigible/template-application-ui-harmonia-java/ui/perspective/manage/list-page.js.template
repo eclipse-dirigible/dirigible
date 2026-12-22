@@ -887,6 +887,7 @@ document.addEventListener('alpine:init', () => {
         thisYear:  [new Date(y, 0, 1), new Date(y, 11, 31)],
       }[key];
       this.filterDraft = { from: this.toDay(range[0]), to: this.toDay(range[1]) };
+      this.filterPickError = '';
     },
 
 #if(!$hierarchyProperty)
@@ -1140,6 +1141,12 @@ document.addEventListener('alpine:init', () => {
     async applyFilterDraft() {
       const name = this.filterEditing;
       if (!name) return false;
+      // A date text its picker refused is not in the draft, which still holds the date before it (#9645).
+      const [refused] = this.refusedPickers('filter');
+      if (refused) {
+        this.filterPickError = refused.message;
+        return false;
+      }
       const typed = this.filterTyped.trim();
       if (typed) {
         const option = await this.filterOptionNamed(name, typed);

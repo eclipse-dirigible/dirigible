@@ -430,7 +430,7 @@
         <textarea autocomplete="off" x-h-textarea id="f_${property.name}" rows="3" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property) :aria-invalid="!!errors.${property.name}"#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end#if($readonly) readonly#{else}${fixedRo}#end></textarea>
 #elseif($property.widgetType == "DATE")
         <!-- Harmonia date picker: model is YYYY-MM-DD (same as the native date input it replaces). -->
-        <div x-h-date-picker>
+        <div x-h-date-picker data-picker="form.${property.name}">
           <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" id="f_${property.name}" :aria-invalid="!!errors.${property.name}"#if($readonly) disabled#{else}${fixedDis}#end />
           <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
           <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="form.${property.name}" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
@@ -472,7 +472,7 @@
         </div>
 #elseif($property.widgetType == "MONTH")
         <!-- Harmonia month picker: model is a YYYY-MM string, so form.${property.name} round-trips unchanged. -->
-        <div x-h-month-picker>
+        <div x-h-month-picker data-picker="form.${property.name}">
           <input autocomplete="off" type="text" id="f_${property.name}" :aria-invalid="!!errors.${property.name}"#if($readonly) disabled#{else}${fixedDis}#end />
           <button x-h-month-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseMonth', 'Choose month')"></button>
           <div x-h-month-picker-popup x-model="form.${property.name}" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidMonth', 'Enter a valid month.')"
@@ -481,7 +481,7 @@
         </div>
 #elseif($property.widgetType == "WEEK")
         <!-- Harmonia week picker: model is a YYYY-Www ISO-week string, so form.${property.name} round-trips unchanged. -->
-        <div x-h-week-picker>
+        <div x-h-week-picker data-picker="form.${property.name}">
           <input autocomplete="off" type="text" id="f_${property.name}" :aria-invalid="!!errors.${property.name}"#if($readonly) disabled#{else}${fixedDis}#end />
           <button x-h-week-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseWeek', 'Choose week')"></button>
           <div x-h-week-picker-popup x-model="form.${property.name}" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidWeek', 'Enter a valid week.')"
@@ -1165,7 +1165,7 @@
                 <div class="hbox items-center"><span x-h-checkbox><input type="checkbox" x-model="draft[col.name]" :disabled="col.readonly" :aria-invalid="draftFieldError === col.name" /></span></div>
               </template>
               <template x-if="!col.readonly && col.widget === 'DATE' && !(draftMode === 'fill' && col.name === fillDateName())">
-                <div x-h-date-picker.table>
+                <div x-h-date-picker.table :data-picker="'draft.' + col.name" :data-picker-label="T(col.tkey, col.label)">
                   <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" :disabled="col.readonly" :aria-invalid="draftFieldError === col.name" />
                   <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
                   <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="draft[col.name]" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
@@ -1179,7 +1179,7 @@
               </template>
               <!-- Fill Month: the fill-target date column picks the MONTH - every working day gets a line. -->
               <template x-if="!col.readonly && col.widget === 'DATE' && draftMode === 'fill' && col.name === fillDateName()">
-                <div x-h-month-picker>
+                <div x-h-month-picker :data-picker="'draft.' + col.name" :data-picker-label="T(col.tkey, col.label)">
                   <input autocomplete="off" type="text" :aria-invalid="draftFieldError === col.name" />
                   <button x-h-month-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseMonth', 'Choose month')"></button>
                   <div x-h-month-picker-popup x-model="draft[col.name]" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidMonth', 'Enter a valid month.')"

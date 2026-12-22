@@ -736,7 +736,8 @@
       "rejectedFlagsTitle": "Прочетеното изисква вашето внимание"
     },
     "format": {
-      "dateHint": "Въведете датата във формат {{pattern}}."
+      "dateHint": "Въведете датата във формат {{pattern}}.",
+      "refused": "{{field}}: {{hint}}"
     },
     "print": {
       "failed": "Печатът е неуспешен",

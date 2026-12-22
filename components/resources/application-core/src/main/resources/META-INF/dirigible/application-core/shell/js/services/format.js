@@ -435,6 +435,44 @@
       const d = new Date(typeof value === 'string' ? isoT(value) : value);
       return isNaN(d.getTime()) ? value : d.toISOString();
     },
+
+    /**
+     * The date, month and week pickers of the page that show a text they refused (#9645). Such a
+     * picker marks its input and leaves the model on the value it held BEFORE, so whatever sends the
+     * model on - a save, a filter, a task's completion - asks here first and stops: the user sees the
+     * refused text, not that value. A picker takes part by naming the model it writes to,
+     * `data-picker="<buffer>.<field>"`, and its label, `data-picker-label`; `buffer` picks the ones of
+     * one form or dialog. A disabled input is the user's no longer, and is left out.
+     * Answers [{ field, picker, input, hint, message }]: `hint` is the picker's own refusal ("Enter the
+     * date as dd.mm.yyyy."), `message` the same naming the field, for a place that is not beside it.
+     */
+    refusedPickers(buffer) {
+      const prefix = buffer + '.';
+      const refused = [];
+      for (const picker of document.querySelectorAll('[data-picker]')) {
+        const name = picker.getAttribute('data-picker');
+        const input = picker.querySelector('input');
+        if (!name.startsWith(prefix) || !input || !input.willValidate) continue;
+        if (!input.validity.customError || input.value.trim() === '') continue;
+        const field = name.slice(prefix.length);
+        const hint = input.validationMessage;
+        refused.push({ field, picker, input, hint,
+          message: window.T('application-core:shell.format.refused', '{{field}}: {{hint}}',
+            { field: picker.getAttribute('data-picker-label') || field, hint }) });
+      }
+      return refused;
+    },
+
+    /**
+     * Hands a picker the text being typed into it. It reads the text on `change`, which the browser
+     * fires as the field is left, so a keyboard shortcut would act on the value from before the typing.
+     */
+    takeTypedText() {
+      const input = document.activeElement;
+      if (!input || !input.closest('[data-picker]')) return;
+      input.blur();
+      input.focus();
+    },
   };
 
   window.HarmoniaFormat = HarmoniaFormat;

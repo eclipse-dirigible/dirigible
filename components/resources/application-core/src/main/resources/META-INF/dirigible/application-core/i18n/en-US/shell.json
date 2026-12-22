@@ -736,7 +736,8 @@
       "rejectedFlagsTitle": "What was read needs your attention"
     },
     "format": {
-      "dateHint": "Enter the date as {{pattern}}."
+      "dateHint": "Enter the date as {{pattern}}.",
+      "refused": "{{field}}: {{hint}}"
     },
     "print": {
       "failed": "Print failed",
