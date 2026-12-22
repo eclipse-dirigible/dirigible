@@ -40,11 +40,6 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## The business keys (#8661): a composite `unique:` or a `unique: true` field - a write colliding with one
 ## is refused with its message by this repository, see duplicateKeys().
 #set($hasDuplicateKeys = false)
-## A period register's writes retry a deadlock victim (#7829): its overlap check locks every row.
-#set($periodUnit = "call")
-#if($periodStatusProperty)
-#set($periodUnit = "callRetryingDeadlock")
-#end
 #if($uniqueConstraints && !$uniqueConstraints.isEmpty())
 #set($hasDuplicateKeys = true)
 #end
@@ -812,20 +807,16 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
 #if($hasCapacityGuards)
         // A capacity guard and the write it admits commit in ONE unit, the guarded parent locked from
-        // the guard's read to the commit (#7827) - see rollupGuardBody. A unit the database rolled back
-        // to break a deadlock is run again, as the reference check's is (#8341, #8507).
+        // the guard's read to the commit (#7827) - see rollupGuardBody.
 #end
 #if($periodStatusProperty)
         // A period row commits in ONE unit of work with the overlap check that admits it, the register
-        // locked from the check's read to the commit (#7829) - see requireNoOverlappingPeriod. A unit the
-        // database rolled back to break a deadlock is run again, as the reference check's is (#8341).
+        // locked from the check's read to the commit (#7829) - see requireNoOverlappingPeriod.
 #end
-#if($hasCapacityGuards || $periodStatusProperty)
-#set($writeUnit = "callRetryingDeadlock")
-#else
-#set($writeUnit = "call")
-#end
-        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.${writeUnit}(() -> {
+        // This unit owns the transaction, so it is the one that runs a deadlock victim again (#9618):
+        // the reference check's unit below only joins it, and a joined unit never repeats. Every run
+        // starts from the entity as the caller handed it over.
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
 #if($documentItem)
             // The header is locked FIRST: the line's reference check share-locks it too, and two lines
             // added at once would each hold that share lock while waiting to write the total. Taken
@@ -921,7 +912,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // break a deadlock is run again (#8341, #8507): on H2 the share lock is exclusive, so a write and
         // a derived write naming the same rows in another order deadlock although neither changed
         // anything the other read.
-        ${name}Entity saved = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+        ${name}Entity saved = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
 #if($hasTreeEdges)
             requireAcyclic(entity);
 #end
@@ -933,7 +924,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #elseif($numbersOnCreate)
         // The number is drawn inside the insert's transaction (#8113): a create the database refuses - a
         // duplicate key, a value its column cannot hold - takes its number back with the row.
-        ${name}Entity saved = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> insert(entity));
+        ${name}Entity saved = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> insert(entity));
 #else
         ${name}Entity saved = insert(entity);
 #end
@@ -1025,20 +1016,16 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($periodStatusProperty)
         // A period row's overlap check holds the register locked until this write commits (#7829).
 #end
-#if($hasCapacityGuards || $periodStatusProperty)
-#set($updateUnit = "callRetryingDeadlock")
-#else
-#set($updateUnit = "call")
-#end
+        // The unit owns the transaction, so it runs a deadlock victim again - see save() (#9618).
 #if($hasDuplicateKeys)
         try {
-            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.${updateUnit}(() -> updateInUnit(entity));
+            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> updateInUnit(entity));
         } catch (RuntimeException e) {
             // A merge reaches the database when the unit commits, past the write that maps a collision.
             throw duplicateKeyOr(e);
         }
 #else
-        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.${updateUnit}(() -> updateInUnit(entity));
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> updateInUnit(entity));
 #end
     }
 
@@ -1217,7 +1204,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($hasReferenceChecks || $hasTreeEdges)
         // The reference check and the update are ONE transaction, the rows it names share-locked until
         // it commits - see save() (#8252).
-        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
 #if($hasTreeEdges)
             requireAcyclic(entity);
 #end
@@ -1235,7 +1222,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($hasReferenceChecks || $hasTreeEdges)
         // The reference check and the update are ONE transaction, the rows it names share-locked until
         // it commits - see save() (#8252).
-        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
 #if($hasTreeEdges)
             requireAcyclic(entity);
 #end
@@ -1372,13 +1359,13 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // row's overlap check holds (#7829).
 #if($hasDuplicateKeys)
         try {
-            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.${periodUnit}(() -> updateWithoutEventInUnit(entity));
+            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> updateWithoutEventInUnit(entity));
         } catch (RuntimeException e) {
             // A merge reaches the database when the unit commits, past the write that maps a collision.
             throw duplicateKeyOr(e);
         }
 #else
-        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.${periodUnit}(() -> updateWithoutEventInUnit(entity));
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> updateWithoutEventInUnit(entity));
 #end
     }
 
@@ -1453,7 +1440,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         ${name}Entity historyBefore = entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName});
 #if($hasReferenceChecks || $hasTreeEdges)
         // The reference check and the write are ONE transaction - see save() (#8252).
-        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
 #if($hasTreeEdges)
             requireAcyclic(entity);
 #end
@@ -1471,7 +1458,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #else
 #if($hasReferenceChecks || $hasTreeEdges)
         // The reference check and the write are ONE transaction - see save() (#8252).
-        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
 #if($hasTreeEdges)
             requireAcyclic(entity);
 #end
@@ -1542,8 +1529,8 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // One unit with the header total(s) it moves - see save() (#8096) - with the row lock a
         // notExists check counts under (#8002), and with the lock a gated duplicate check holds until
         // the write commits (#7750): a transition button and a workflow setter move the status through
-        // here.
-        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> updatePropertiesInUnit(id, values, eventTopic));
+        // here. It runs a deadlock victim again, as save() does (#9618).
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> updatePropertiesInUnit(id, values, eventTopic));
     }
 
     private int updatePropertiesInUnit(Object id, java.util.Map<String, Object> values, String eventTopic) {
@@ -3397,14 +3384,16 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($compositionChildren && $compositionChildren.size() > 0)
         // The record and the children it owns leave together or not at all: a repository call is
         // otherwise its own transaction, so a failure half-way through the cascade would commit some of
-        // the children and keep the record - the orphan state this cascade exists to prevent.
-        UnitOfWork.run(() -> {
+        // the children and keep the record - the orphan state this cascade exists to prevent. The unit
+        // owns the transaction, so it runs a deadlock victim again (#9618).
+        UnitOfWork.callRetryingDeadlock(() -> {
             // Refused by a referencing record's whenTargetDeleted: restrict BEFORE the children are
             // touched - the history trail is not part of the transaction, so a later refusal would leave
             // it recording child deletes that were rolled back. Inside the unit, so the record is locked
             // before its references are counted and a write naming it cannot slip in between (#8252).
             requireDeletable(entity.${pkPropertyName});
             deleteWithOwnedChildren(entity);
+            return null;
         });
     }
 
@@ -3457,9 +3446,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($compositionChildren && $compositionChildren.size() > 0)
         // One transaction for the record and the children it owns, the record locked and its references
         // counted before the children are touched - see delete(entity).
-        UnitOfWork.run(() -> {
+        UnitOfWork.callRetryingDeadlock(() -> {
             requireDeletable(id);
             deleteByIdWithOwnedChildren(id);
+            return null;
         });
     }
 

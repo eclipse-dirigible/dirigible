@@ -16,8 +16,10 @@ import java.sql.Savepoint;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -127,7 +129,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      * number back and the gap-free series keeps no hole for it. What is deliberately NOT in the unit:
      * the change history ({@code History}) and the outbox table's own DDL run on their own connection,
      * so a rolled-back unit can leave a history row - an append-only record of an attempt, not business
-     * state.
+     * state. The history is written once the unit has ended - see {@link #runAfter(Runnable)}.
      *
      * <p>
      * A task completion runs the steps after the task in one such unit (#8962), so a step that refuses
@@ -139,12 +141,28 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      */
     @Override
     public <R> R inUnitOfWork(Supplier<R> work) {
-        UnitOfWork joined = UNIT_OF_WORK.get();
-        if (joined != null) {
+        if (isInUnitOfWork()) {
             return work.get();
         }
+        List<Runnable> after = new ArrayList<>();
+        try {
+            return runUnit(work, after, null);
+        } finally {
+            after.forEach(Runnable::run);
+        }
+    }
+
+    /**
+     * Runs the block as a unit of its own.
+     *
+     * @param after collects the work to run once the unit has ended - see {@link #runAfter(Runnable)}
+     * @param given collects the entities to put back before the unit is run again - see
+     *        {@link #restoreOnRepeat(Object)}; {@code null} for a unit nobody repeats
+     */
+    private <R> R runUnit(Supplier<R> work, List<Runnable> after, Deque<EntitySnapshot> given) {
         UnitOfWork unit = new UnitOfWork(entityManager.getSessionFactory()
-                                                      .openSession());
+                                                      .openSession(),
+                after, given);
         UNIT_OF_WORK.set(unit);
         try {
             R result;
@@ -317,11 +335,13 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      *
      * <p>
      * The block must be safe to run again: whatever it writes it builds from its own arguments and what
-     * it reads inside the block, and the writes it makes outside the transaction (a history row) are
-     * records of an attempt; a document number drawn inside it came back with the rollback (#8113) and
-     * is drawn again. Joining a unit that is already open runs the block once, as
-     * {@link #inUnitOfWork(Supplier)} does - the outermost unit owns the transaction, and only its
-     * owner can repeat it.
+     * it reads inside the block. An entity handed to the block and changed by it is put back first -
+     * see {@link #restoreOnRepeat(Object)}. A document number drawn inside it came back with the
+     * rollback (#8113) and is drawn again, the events of the attempt went with its transaction, and its
+     * change history is dropped (#9618), so a repeated write leaves the one row, number, event and
+     * history entry a write that ran once does. Joining a unit that is already open runs the block
+     * once, as {@link #inUnitOfWork(Supplier)} does - the outermost unit owns the transaction, and only
+     * its owner can repeat it.
      *
      * @param <R> the block's result type
      * @param work the block to run
@@ -331,10 +351,20 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         if (isInUnitOfWork()) {
             return work.get();
         }
+        List<Runnable> after = new ArrayList<>();
+        try {
+            return repeatDeadlockVictim(work, after);
+        } finally {
+            after.forEach(Runnable::run);
+        }
+    }
+
+    private <R> R repeatDeadlockVictim(Supplier<R> work, List<Runnable> after) {
+        Deque<EntitySnapshot> given = new ArrayDeque<>();
         long deadline = clock.getAsLong() + DEADLOCK_RETRY_MILLIS;
         for (int attempt = 1;; attempt++) {
             try {
-                return inUnitOfWork(work);
+                return runUnit(work, after, given);
             } catch (ConcurrentWriteException conflict) {
                 if (!isDeadlockVictim(conflict)) {
                     throw conflict;
@@ -353,8 +383,62 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
                     conflict.addSuppressed(interrupted);
                     throw conflict;
                 }
+                after.clear();
+                // Last handed over first: an entity handed over twice ends as it was the first time.
+                while (!given.isEmpty()) {
+                    given.pop()
+                         .restore();
+                }
             }
         }
+    }
+
+    /**
+     * {@link #inUnitOfWorkRetryingDeadlock(Supplier)} for a block that writes an entity its caller
+     * built, and changes it on the way: every run starts from the entity as it was handed over.
+     *
+     * @param <R> the block's result type
+     * @param entity the entity the block writes
+     * @param work the block to run
+     * @return whatever the block returned
+     */
+    public <R> R inUnitOfWorkRetryingDeadlock(Object entity, Supplier<R> work) {
+        return inUnitOfWorkRetryingDeadlock(() -> {
+            restoreOnRepeat(entity);
+            return work.get();
+        });
+    }
+
+    /**
+     * Has the given entity put back to its present state should the open unit be run again as a
+     * deadlock victim (#9618). A write completes the entity it is handed - it trims, rounds, fills what
+     * was left out from a default or from the stored row, draws a number, takes over the generated key.
+     * On a second run those values would read as the caller's own: a value kept from the stored row
+     * would overwrite what another write put there since, and a key would make the insert an update of
+     * a row that was rolled back. Does nothing in a unit that is not repeated, or outside one.
+     */
+    private static void restoreOnRepeat(Object entity) {
+        UnitOfWork unit = UNIT_OF_WORK.get();
+        if (unit != null && unit.given != null && entity != null) {
+            unit.given.push(new EntitySnapshot(entity));
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>
+     * The unit on this thread is the write transaction. A block that fails for good still runs the
+     * work: the history it left is the record of an attempt.
+     */
+    @Override
+    public boolean runAfter(Runnable work) {
+        UnitOfWork unit = UNIT_OF_WORK.get();
+        if (unit == null) {
+            return false;
+        }
+        unit.after.add(work);
+        return true;
     }
 
     /**
@@ -565,6 +649,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      */
     public <T> T save(T entity, String eventTopic, List<DomainEvent> additionalEvents) {
         RegisteredEntity meta = resolve(entity.getClass());
+        restoreOnRepeat(entity);
         applyCreateAudit(entity, meta);
         Map<String, Object> data = EntityBeanMapper.toMap(entity, meta);
         prepareOutbox(eventTopic != null || !additionalEvents.isEmpty());
@@ -624,6 +709,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      */
     public <T> T update(T entity, String eventTopic, List<DomainEvent> additionalEvents) {
         RegisteredEntity meta = resolve(entity.getClass());
+        restoreOnRepeat(entity);
         applyUpdateAudit(entity, meta);
         prepareOutbox(eventTopic != null || !additionalEvents.isEmpty());
         return write((session, events) -> {
@@ -1917,8 +2003,16 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
 
         private final List<EventOutbox.Batch> events = new ArrayList<>();
 
-        private UnitOfWork(Session session) {
+        /** What runs once the unit has ended - see {@link #runAfter(Runnable)}. */
+        private final List<Runnable> after;
+
+        /** The entities put back before the unit is run again; {@code null} when it never is. */
+        private final Deque<EntitySnapshot> given;
+
+        private UnitOfWork(Session session, List<Runnable> after, Deque<EntitySnapshot> given) {
             this.session = session;
+            this.after = after;
+            this.given = given;
             this.transaction = session.beginTransaction();
         }
 

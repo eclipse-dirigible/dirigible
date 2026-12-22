@@ -426,6 +426,47 @@ class JavaEntityStoreUnitOfWorkTest {
     }
 
     /**
+     * What a write hands over to run after its transaction - the change history - runs once the unit
+     * has ended, and only for the attempt that decided it (#9618): the history of an attempt that was
+     * run again would tell of a write that never was.
+     */
+    @Test
+    void theWorkHandedOverByAnAttemptThatIsRunAgainIsDropped() {
+        AtomicInteger attempts = new AtomicInteger();
+        List<String> ran = new ArrayList<>();
+
+        store.inUnitOfWorkRetryingDeadlock(() -> {
+            String attempt = "attempt " + attempts.incrementAndGet();
+            assertTrue(store.runAfter(() -> ran.add(attempt)));
+            assertEquals(List.of(), ran, "nothing runs while the transaction is open");
+            if (attempts.get() == 1) {
+                throw deadlock("40001");
+            }
+            return null;
+        });
+
+        assertEquals(List.of("attempt 2"), ran);
+    }
+
+    /** A unit that fails for good keeps the record of its attempt, as it always did. */
+    @Test
+    void theWorkHandedOverRunsWhenTheUnitFailsForGood() {
+        List<String> ran = new ArrayList<>();
+
+        assertThrows(IllegalStateException.class, () -> store.inUnitOfWork(() -> {
+            store.runAfter(() -> ran.add("unit"));
+            throw new IllegalStateException("refused");
+        }));
+        assertThrows(IllegalStateException.class, () -> store.inUnitOfWorkRetryingDeadlock(() -> {
+            store.runAfter(() -> ran.add("repeating unit"));
+            throw new IllegalStateException("refused");
+        }));
+
+        assertEquals(List.of("unit", "repeating unit"), ran);
+        assertFalse(store.runAfter(() -> ran.add("no unit")), "outside a unit the caller runs it itself");
+    }
+
+    /**
      * A lock wait that timed out is not repeated: it may have waited for a long-running writer, and
      * repeating it would double the caller's wait.
      */

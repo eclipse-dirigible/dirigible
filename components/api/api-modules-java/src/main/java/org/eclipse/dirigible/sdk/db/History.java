@@ -23,6 +23,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.eclipse.dirigible.components.base.context.AssistantOrigin;
+import org.eclipse.dirigible.components.base.spring.BeanProvider;
+import org.eclipse.dirigible.components.engine.numbering.WriteTransaction;
 import org.eclipse.dirigible.sdk.security.User;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,11 +49,11 @@ import org.slf4j.LoggerFactory;
  * storage (a history row is read, never joined) and truncated at the column width.
  *
  * <p>
- * The append happens after the entity write has committed, on its own connection: the platform's
- * store commits each operation in its own transaction, so there is no enclosing transaction to
- * join. A failure to append is therefore logged at ERROR and does not fail the business write,
- * which has already happened - reporting failure for a change that was persisted would be the worse
- * lie.
+ * The append happens after the entity write has committed, on its own connection: a write made
+ * inside a unit of work is appended once that unit has ended - also when it was rolled back, as the
+ * record of an attempt, but not for an attempt that lost a deadlock and was run again. A failure to
+ * append is therefore logged at ERROR and does not fail the business write, which has already
+ * happened - reporting failure for a change that was persisted would be the worse lie.
  */
 public final class History {
 
@@ -189,6 +191,23 @@ public final class History {
         Timestamp changedAt = Timestamp.from(Instant.now());
         String changedBy = currentUser();
         String recorded = AssistantOrigin.isBound() ? ASSISTANT : source;
+        runAfterWrite(() -> append(historyTable, script, id, operation, rows, changedAt, changedBy, recorded));
+    }
+
+    /**
+     * Runs the append once the write transaction open on this thread has ended; at once without one.
+     */
+    private static void runAfterWrite(Runnable append) {
+        boolean taken = BeanProvider.isInitialzed() && BeanProvider.getOptionalBean(WriteTransaction.class)
+                                                                   .map(transaction -> transaction.runAfter(append))
+                                                                   .orElse(false);
+        if (!taken) {
+            append.run();
+        }
+    }
+
+    private static void append(String historyTable, String script, Object id, String operation, List<Object[]> rows, Timestamp changedAt,
+            String changedBy, String recorded) {
         try (Connection connection = Database.getConnection(); PreparedStatement statement = connection.prepareStatement(script)) {
             for (Object[] row : rows) {
                 statement.setObject(1, id);
@@ -203,7 +222,7 @@ public final class History {
             }
             statement.executeBatch();
         } catch (Throwable e) {
-            LOGGER.error("Cannot record the {} of [{}] row [{}] in [{}]", operation, table, id, historyTable, e);
+            LOGGER.error("Cannot record the {} of row [{}] in [{}]", operation, id, historyTable, e);
         }
     }
 

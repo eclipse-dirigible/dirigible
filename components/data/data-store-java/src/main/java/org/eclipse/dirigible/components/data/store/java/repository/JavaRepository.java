@@ -735,14 +735,16 @@ public abstract class JavaRepository<T> {
 
     /**
      * One attempt at the delete, in ONE transaction: the record locked and the restrictions checked,
-     * then the references released and the record deleted.
+     * then the references released and the record deleted. A deadlock victim is run again within it
+     * (dirigible #9618).
      */
     private void releaseAndDelete(Object id, List<TargetDeleteRule> rules, Runnable delete) {
         String target = entityClass.getName();
-        UnitOfWork.run(() -> {
+        UnitOfWork.callRetryingDeadlock(() -> {
             requireDeletable(id, rules);
             rules.forEach(rule -> rule.release(target, id));
             delete.run();
+            return null;
         });
     }
 

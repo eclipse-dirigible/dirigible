@@ -56,7 +56,7 @@ class JavaRepositoryDeleteRefusalTest {
     @BeforeEach
     void setUp() {
         store = mock(JavaEntityStore.class);
-        when(store.inUnitOfWork(any())).thenAnswer(invocation -> ((Supplier<?>) invocation.getArgument(0)).get());
+        when(store.inUnitOfWorkRetryingDeadlock(any())).thenAnswer(invocation -> ((Supplier<?>) invocation.getArgument(0)).get());
         costs = rule("Product Cost", "products:products-model.t.PRODUCT_COST", 1);
         unrelated = rule("Supplier", null, 0);
         movements = rule("Stock Movement", "inventory:inventory-model.t.STOCK_MOVEMENT", 2);

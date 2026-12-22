@@ -328,7 +328,7 @@ public class ${name}PartnerController {
         // only joins it, and a joined unit never repeats.
 #if($hasDuplicateKeys)
         try {
-            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
                 repository.lockForUpdate(id);
                 return updateLocked(id, entity);
             });
@@ -337,7 +337,7 @@ public class ${name}PartnerController {
             throw repository.duplicateKeyOr(e);
         }
 #else
-        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
             repository.lockForUpdate(id);
             return updateLocked(id, entity);
         });
