@@ -292,6 +292,9 @@ class IntentCheckMessageI18nIT extends IntegrationTest {
                                                                                                 .body("messageKey",
                                                                                                         equalTo(CATALOG + "fieldIban"))
                                                                                                 .body("field", equalTo("Iban"));
+        // Check digits no IBAN has, 00, congruent to the valid 97 of the same account (#9568).
+        refused(CUSTOMERS, "{\"Name\":\"Iban\",\"Iban\":\"BG00BNBG96611020345081\"}", "bg", 400).body("messageKey",
+                equalTo(CATALOG + "fieldIban"));
         create(CUSTOMERS, "{\"Name\":\"Iban\",\"Iban\":\"BG80BNBG96611020345678\"}", null, "en");
 
         create(UOMS, "{\"Sap\":\"KG\",\"Numerator\":1}", null, "en");
