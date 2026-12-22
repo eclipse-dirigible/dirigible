@@ -79,6 +79,9 @@ editorView.controller('CsvimController', ($scope, $window, WorkspaceService, Vie
         }
     ];
     $scope.quoteCharList = ['\'', '"', '#'];
+    // The columns a row can be matched by (keyColumns, #9605): the active file's CSV header, plus any key
+    // column the file names that the header no longer has - shown, marked, never dropped in silence.
+    $scope.matchColumns = { options: [], header: [], selected: {}, available: false, hint: '' };
 
     angular.element($window).bind('focus', () => { statusBarHub.showLabel('') });
 
@@ -179,6 +182,96 @@ editorView.controller('CsvimController', ($scope, $window, WorkspaceService, Vie
         }
     };
 
+    /**
+     * The upsert checkbox: ticked writes upsert: true; unticked writes false only for a file that
+     * declared upsert when it was loaded, else the key stays out and the import's default applies.
+     */
+    $scope.upsertChanged = () => {
+        const file = $scope.csvimData.files[$scope.activeItemId];
+        if (!file.upsert && !file.upsertDeclared) {
+            delete file.upsert;
+        }
+        $scope.fileChanged();
+    };
+
+    /** Rebuilds keyColumns from the ticked columns, keeping the order the file had; none drops the key. */
+    $scope.matchColumnChanged = () => {
+        const file = $scope.csvimData.files[$scope.activeItemId];
+        const selected = $scope.matchColumns.options.filter((column) => $scope.matchColumns.selected[column]);
+        const kept = (file.keyColumns || []).filter((column) => selected.includes(column));
+        const keyColumns = kept.concat(selected.filter((column) => !kept.includes(column)));
+        if (keyColumns.length > 0) {
+            file.keyColumns = keyColumns;
+        } else {
+            delete file.keyColumns;
+        }
+        $scope.fileChanged();
+    };
+
+    $scope.isMatchColumnInHeader = (column) => $scope.matchColumns.header.includes(column);
+
+    /** The fields of a CSV line, split by the delimiter outside the quote character. */
+    function splitCsvLine(line, delimiter, quote) {
+        const fields = [];
+        let field = '';
+        let quoted = false;
+        for (let i = 0; i < line.length; i++) {
+            const char = line[i];
+            if (quote && char === quote) {
+                if (quoted && line[i + 1] === quote) {
+                    field += quote;
+                    i++;
+                } else {
+                    quoted = !quoted;
+                }
+            } else if (char === delimiter && !quoted) {
+                fields.push(field.trim());
+                field = '';
+            } else {
+                field += char;
+            }
+        }
+        fields.push(field.trim());
+        return fields.filter((column) => column !== '');
+    }
+
+    /** Reads the active file's CSV header into the match-column options. */
+    function loadMatchColumns() {
+        const file = $scope.csvimData.files[$scope.activeItemId];
+        const declared = file && Array.isArray(file.keyColumns) ? file.keyColumns : [];
+        const show = (header, available, hint) => {
+            $scope.$evalAsync(() => {
+                const options = header.concat(declared.filter((column) => !header.includes(column)));
+                const selected = {};
+                options.forEach((column) => {
+                    selected[column] = declared.includes(column);
+                });
+                $scope.matchColumns = { options: options, header: header, selected: selected, available: available, hint: hint };
+            });
+        };
+        if (!file) {
+            show([], false, '');
+        } else if (!file.header) {
+            show([], false, 'Rows are matched by column name, so the file needs a header.');
+        } else if (!file.file) {
+            show([], false, 'Choose the CSV file first.');
+        } else {
+            WorkspaceService.loadContent(`${workspace}${file.file}`).then((response) => {
+                const text = typeof response.data === 'string' ? response.data : '';
+                const firstLine = text.replace(/^\uFEFF/, '').split(/\r?\n/)[0] || '';
+                show(splitCsvLine(firstLine, file.delimField || ',', file.delimEnclosing), true, '');
+            }, () => show([], false, 'The CSV file does not exist yet.'));
+        }
+    }
+
+    $scope.$watchGroup([
+        'activeItemId',
+        'csvimData.files[activeItemId].file',
+        'csvimData.files[activeItemId].header',
+        'csvimData.files[activeItemId].delimField',
+        'csvimData.files[activeItemId].delimEnclosing',
+    ], loadMatchColumns);
+
     $scope.isDelimiterSupported = (delimiter) => $scope.delimiterList.some((element) => element.value === delimiter);
 
     $scope.isQuoteCharSupported = (quoteChar) => $scope.quoteCharList.includes(quoteChar);
@@ -263,7 +356,7 @@ editorView.controller('CsvimController', ($scope, $window, WorkspaceService, Vie
      * Used for removing some keys from the object before turning it into a string.
      */
     function cleanForOutput(key, value) {
-        if (key === 'name' || key === 'visible') {
+        if (key === 'name' || key === 'visible' || key === 'upsertDeclared') {
             return undefined;
         }
         if (key === 'schema' && value === '') {
@@ -302,6 +395,7 @@ editorView.controller('CsvimController', ($scope, $window, WorkspaceService, Vie
                         for (let i = 0; i < $scope.csvimData.files.length; i++) {
                             $scope.csvimData.files[i]['name'] = $scope.getFileName($scope.csvimData.files[i].file, false);
                             $scope.csvimData.files[i]['visible'] = true;
+                            $scope.csvimData.files[i]['upsertDeclared'] = $scope.csvimData.files[i].hasOwnProperty('upsert');
                         }
                     } else {
                         $scope.dataEmpty = true;
