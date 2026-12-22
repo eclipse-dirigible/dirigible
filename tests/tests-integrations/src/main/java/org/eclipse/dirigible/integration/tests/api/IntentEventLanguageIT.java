@@ -144,7 +144,7 @@ class IntentEventLanguageIT extends IntegrationTest {
             {
               "eventlang-model": {
                 "checks": {
-                  "Remark_compare_0": "Сумата на бележката не може да е отрицателна"
+                  "Remark_compare_amount_ge": "Сумата на бележката не може да е отрицателна"
                 }
               }
             }
@@ -207,7 +207,7 @@ class IntentEventLanguageIT extends IntegrationTest {
 
                 private static void refuseNegative(BigDecimal amount) {
                     if (amount.signum() < 0) {
-                        throw CheckMessages.refusal("eventlang:eventlang-model.checks.Remark_compare_0",
+                        throw CheckMessages.refusal("eventlang:eventlang-model.checks.Remark_compare_amount_ge",
                                 "A remark amount is never negative");
                     }
                 }

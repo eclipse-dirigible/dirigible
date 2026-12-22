@@ -53,6 +53,7 @@ import org.eclipse.dirigible.components.intent.generator.NotifySupport;
 import org.eclipse.dirigible.components.intent.generator.FollowsSupport;
 import org.eclipse.dirigible.components.intent.generator.ResolvePathSupport;
 import org.eclipse.dirigible.components.intent.generator.ScheduleSupport;
+import org.eclipse.dirigible.components.intent.model.CheckKeys;
 import org.eclipse.dirigible.components.intent.model.GeneratesIntent;
 import org.eclipse.dirigible.components.intent.model.GeneratesItemsIntent;
 import org.eclipse.dirigible.components.intent.model.TransitionIntent;
@@ -3518,25 +3519,18 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
-     * The code a caller confirms a warning by (#9126): {@code <Entity>_<id>} for a check that declares
-     * an {@code id:} - the last segment of its catalog key, so adding, removing or reordering the
-     * entity's checks leaves it alone - and the positional {@code <Entity>.<kind>.<index>} for one that
-     * does not. An id spelling the positional key ({@code <kind>_<n>}) is the one an optional-uses
-     * strip pins on a check without an id, to keep its catalog key when a check before it is dropped:
-     * it answers {@code <Entity>.<kind>.<n>}, the code the check has where nothing is dropped.
+     * The code a caller confirms a warning by (#9126), from the check's key ({@link CheckKeys}):
+     * {@code <Entity>_<key>} for an authored {@code id:} or a key naming what the check is about
+     * (#9492) - so adding, removing or reordering the entity's checks leaves it alone - and
+     * {@code <Entity>.<kind>.<index>} for a positional key {@code <kind>_<index>}, whether derived or
+     * pinned by an optional-uses strip.
      */
-    private static String warningCode(EntityIntent entity, org.eclipse.dirigible.components.intent.model.CheckIntent check, int index) {
-        String id = check.getId() == null ? ""
-                : check.getId()
-                       .trim();
-        if (id.isEmpty()) {
-            return entity.getName() + "." + check.getKind() + "." + index;
-        }
-        String positionalPrefix = check.getKind() + "_";
+    private static String warningCode(EntityIntent entity, String kind, String id) {
+        String positionalPrefix = kind + "_";
         if (id.startsWith(positionalPrefix) && id.length() > positionalPrefix.length() && id.substring(positionalPrefix.length())
                                                                                             .chars()
                                                                                             .allMatch(Character::isDigit)) {
-            return entity.getName() + "." + check.getKind() + "." + id.substring(positionalPrefix.length());
+            return entity.getName() + "." + kind + "." + id.substring(positionalPrefix.length());
         }
         return entity.getName() + "_" + id;
     }
@@ -3554,19 +3548,21 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         if (entity.getChecks() == null) {
             return checkMaps;
         }
+        // The messages' translation keys (#7611): the catalog entry the generated en-US catalog writes
+        // each under and the language catalogs translate it under - the authored `id:`, else what the
+        // check is about, else its kind and position in the entity's list (#9492).
+        List<CheckKeys.Shape> shapes = new ArrayList<>();
+        for (org.eclipse.dirigible.components.intent.model.CheckIntent check : entity.getChecks()) {
+            shapes.add(new CheckKeys.Shape(check.getId(), check.getKind(), CheckKeys.subject(check)));
+        }
+        List<String> messageKeys = CheckKeys.keys(shapes);
         int index = -1;
         for (org.eclipse.dirigible.components.intent.model.CheckIntent check : entity.getChecks()) {
             index++;
             Map<String, Object> checkMap = new LinkedHashMap<>();
             checkMap.put("kind", check.getKind());
             checkMap.put("message", check.getMessage() == null ? "Validation failed" : check.getMessage());
-            // The message's translation key (#7611): the catalog entry the generated en-US catalog writes
-            // it under and the language catalogs translate it under - the authored `id:`, or the check's
-            // kind and position in its entity's list.
-            checkMap.put("messageKey", entity.getName() + "_" + (check.getId() != null && !check.getId()
-                                                                                                .isBlank() ? check.getId()
-                                                                                                                  .trim()
-                                                                                                        : check.getKind() + "_" + index));
+            checkMap.put("messageKey", entity.getName() + "_" + messageKeys.get(index));
             // The record's values the message names (#8665), filled in after translation like {count}.
             List<Map<String, Object>> messageParams =
                     CheckMessageParams.params(entity, byName, compositionParents, crossModel, check.getMessage());
@@ -3577,7 +3573,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 // The soft tier (#7466): the check is asked of the person writing instead of refusing
                 // the write. The code is what a caller echoes back to confirm it.
                 checkMap.put("severity", "warn");
-                checkMap.put("code", warningCode(entity, check, index));
+                checkMap.put("code", warningCode(entity, check.getKind(), messageKeys.get(index)));
             }
             if ("duplicate".equals(check.getKind())) {
                 // Another record already carrying the same values (#7466) - a warning, never a

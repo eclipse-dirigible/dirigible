@@ -52,7 +52,9 @@ import com.google.gson.JsonParseException;
  * ({@link FormCatalogMigration}).</li>
  * <li>Any other model (#9358): a check message the model now writes only in plural forms is
  * replaced by the platform's plural forms where the catalog still carries the platform's old text
- * ({@link ModelCatalogMigration}); one the project translated itself is reported.</li>
+ * ({@link ModelCatalogMigration}); one the project translated itself is reported. A translation
+ * under the positional key a check had before it was keyed by what it is about follows the check to
+ * its new key ({@link CheckKeyMigration}, #9492); one that cannot is reported.</li>
  * <li>A catalog whose model file the project no longer has - a renamed model's (#9490).</li>
  * </ul>
  * A catalog that cannot be read - a translator's trailing comma - is left as it is and reported
@@ -148,7 +150,9 @@ class CatalogReconciler {
                                    .next();
         String catalogName = catalogPath.substring(catalogPath.lastIndexOf('/') + 1);
         List<String> warnings = new ArrayList<>();
-        Map<String, String> previous = previousTexts(projectObject, catalogPath, prefix, warnings);
+        Map<String, Object> previousRoot = previousCatalog(projectObject, catalogPath, warnings);
+        Map<String, String> previous = previousRoot == null ? Map.of() : CatalogComparison.texts(previousRoot.get(prefix));
+        Map<String, Object> previousChecks = previousRoot == null ? null : section(previousRoot, prefix, CHECKS_SECTION);
         Map<String, String> englishTexts = CatalogComparison.texts(englishRoot.get(prefix));
         List<Field> fields = form ? formFields(projectObject, path) : List.of();
 
@@ -170,7 +174,7 @@ class CatalogReconciler {
                 continue;
             }
             boolean changed = form ? migrateForm(fields, root, englishRoot, prefix)
-                    : migrateModel(root, englishRoot, prefix, locale.getName(), localePath, warnings);
+                    : migrateModel(root, englishRoot, previousChecks, prefix, locale.getName(), localePath, warnings);
             if (changed) {
                 migrated.add(new GeneratedFile(null, localePath, JavaScriptJson.pretty(root)));
             }
@@ -183,14 +187,13 @@ class CatalogReconciler {
     }
 
     /**
-     * The English texts of the last Generate - the catalog still in the project.
+     * The English catalog of the last Generate - the one still in the project.
      *
-     * @return the texts; empty at the first Generate, or when the catalog cannot be read
+     * @return the catalog; {@code null} at the first Generate, or when the catalog cannot be read
      */
-    private static Map<String, String> previousTexts(Project projectObject, String catalogPath, String prefix, List<String> warnings) {
+    private static Map<String, Object> previousCatalog(Project projectObject, String catalogPath, List<String> warnings) {
         File previous = projectObject.getFile(catalogPath);
-        Map<String, Object> previousRoot = previous != null && previous.exists() ? readCatalog(previous, catalogPath, warnings) : null;
-        return previousRoot == null ? Map.of() : CatalogComparison.texts(previousRoot.get(prefix));
+        return previous != null && previous.exists() ? readCatalog(previous, catalogPath, warnings) : null;
     }
 
     /** The texts of the form's input controls, for the move to their id keys. */
@@ -214,16 +217,25 @@ class CatalogReconciler {
     }
 
     /**
-     * Brings a model's check messages to the plural forms the model now writes (#9358).
+     * Moves a model's check messages from the positional keys of its checks to the keys naming what
+     * each check is about (#9492), then brings them to the plural forms the model now writes (#9358).
      *
      * @return whether the catalog changed
      */
-    private boolean migrateModel(Map<String, Object> root, Map<String, Object> englishRoot, String prefix, String language,
-            String localePath, List<String> warnings) {
+    private boolean migrateModel(Map<String, Object> root, Map<String, Object> englishRoot, Map<String, Object> previousChecks,
+            String prefix, String language, String localePath, List<String> warnings) {
         Map<String, Object> written = section(englishRoot, prefix, CHECKS_SECTION);
         Map<String, Object> checks = section(root, prefix, CHECKS_SECTION);
         if (written == null || checks == null) {
             return false;
+        }
+        // First the keys a check had by its position, so the plural migration sees each translation
+        // under the key the model writes now.
+        CheckKeyMigration.Result moved = CheckKeyMigration.migrate(checks, previousChecks, written);
+        for (String key : moved.kept()) {
+            warnings.add("The " + language + " catalog of the model keeps [checks." + key
+                    + "], which no check of the model uses any more: the check's message is now under a key naming what the check is"
+                    + " about. Translate that key, then remove this one.");
         }
         ModelCatalogMigration.Result result = ModelCatalogMigration.migrate(checks, written, language, platform);
         result.unread()
@@ -237,7 +249,7 @@ class CatalogReconciler {
             warnings.add("The " + language + " catalog of the model keeps [checks." + key + "], which the model now writes as " + forms
                     + ". Translate those, then remove the key: while it is there, its text is read for every count.");
         }
-        return result.changed();
+        return moved.changed() || result.changed();
     }
 
     /**
