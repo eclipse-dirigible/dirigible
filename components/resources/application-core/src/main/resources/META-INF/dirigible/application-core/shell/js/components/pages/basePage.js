@@ -758,12 +758,15 @@ function basePage() {
     },
 
     /**
-     * The order a picker asks a page of its target in (#9622), as the search body's `$labelOrder`:
-     * by label - unless the picker is `ordered`, i.e. lists its target in the order the target
-     * declares. A controller generated before it existed ignores the key and answers as before.
+     * The order a picker asks a page of its target in (#9622, #9629), as the search body's `$labelOrder`:
+     * the rows whose label equals the typed `match`, then those starting with it, then the rest, and
+     * within that by label - unless the picker is `ordered`, i.e. lists its target in the order the
+     * target declares. A controller generated before it existed ignores the key and answers as before.
      */
-    labelOrder(text, ordered) {
-      return { propertyName: text, sort: !ordered };
+    labelOrder(text, ordered, match) {
+      const order = { propertyName: text, sort: !ordered };
+      if (match) order.match = match;
+      return order;
     },
 
     /**
@@ -831,17 +834,21 @@ function basePage() {
     // CONTAINS is case-insensitive; a controller generated before it existed refuses it with a 400,
     // and is asked again with a plain LIKE.
     pickerMatches(picker, typed) {
-      return this.labelMatches(picker.url, picker.text, typed, picker.conditions);
+      return this.labelMatches(picker.url, picker.text, typed, picker.conditions, picker.ordered);
     },
 
     /**
      * The first page of a target's rows whose label (`text`) contains `typed`, under `conditions`:
-     * what a picker's search and a list's search over a relation column ask for. CONTAINS is
+     * what a picker's search and a list's search over a relation column ask for. The label that is the
+     * typed text comes first, then those starting with it, so a page of a common word never leaves the
+     * row called exactly that word out (#9629). CONTAINS is
      * case-insensitive; a controller generated before it existed refuses it with a 400, and is asked
      * again with a plain LIKE.
      */
-    async labelMatches(url, text, typed, conditions = []) {
-      const body = (condition) => ({ conditions: conditions.concat([condition]), $limit: this.pickerPageSize });
+    async labelMatches(url, text, typed, conditions = [], ordered) {
+      const body = (condition) => ({
+        conditions: conditions.concat([condition]), $limit: this.pickerPageSize, $labelOrder: this.labelOrder(text, ordered, typed),
+      });
       try {
         return await App.services.api.post(url + '/search', body({ propertyName: text, operator: 'CONTAINS', value: typed }), { baseUrl: '' });
       } catch (e) {

@@ -58,7 +58,7 @@ class HarmoniaSearchedPickerIT {
                             + ",\"$labelOrder\":{\"propertyName\":\"Name\",\"sort\":true}}\n"
                             + "/customers/search {\"conditions\":[{\"propertyName\":\"Active\",\"operator\":\"EQ\",\"value\":true},"
                             + "{\"propertyName\":\"Name\",\"operator\":\"CONTAINS\",\"value\":\"c9\"}],\"$limit\":4"
-                            + "}",
+                            + ",\"$labelOrder\":{\"propertyName\":\"Name\",\"sort\":true,\"match\":\"c9\"}}",
                     requests(context), "a search keeps the picker's own conditions and adds the typed text");
         }
     }

@@ -1483,7 +1483,7 @@ public class ${name}Controller {
             orderBy = "e.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end";
 #end
             if (filter != null && filter.get("$labelOrder") instanceof Map<?, ?> label) {
-                orderBy = labelOrder(label, orderBy);
+                orderBy = labelOrder(label, params, orderBy);
             }
         }
         // The page the caller asked for, in the body next to the conditions (dirigible #7982): the
@@ -1641,11 +1641,13 @@ public class ${name}Controller {
     }
 
     /**
-     * The order a relation picker reads a page of its options in (dirigible #9622): by label, ignoring
-     * case, unless the picker lists the rows in {@code declared}, the entity's own order. On a
-     * multilingual entity the label is the translated one.
+     * The order a relation picker reads a page of its options in (dirigible #9622, #9629): of the rows
+     * matching the text typed into it, the one whose label is that text first, then those whose label
+     * starts with it, then the rest; within that by label, ignoring case, unless the picker lists the
+     * rows in {@code declared}, the entity's own order. On a multilingual entity the label is the
+     * translated one. The typed text is bound into {@code params}, its wildcards taken literally.
      */
-    private static String labelOrder(Map<?, ?> label, String declared) {
+    private static String labelOrder(Map<?, ?> label, Map<String, Object> params, String declared) {
         String field = String.valueOf(label.get("propertyName"));
 #if($hasWithheldReads)
         // Rows in the order of a value withheld from the caller would answer that value; the picker
@@ -1656,7 +1658,21 @@ public class ${name}Controller {
 #end
         boolean text = isTextField(requireKnownField(field));
         String expression = text ? "lower(e." + field + ")" : "e." + field;
-        return Boolean.TRUE.equals(label.get("sort")) ? expression + ", " + declared : declared;
+        StringBuilder order = new StringBuilder();
+        String match = label.get("match") == null ? "" : String.valueOf(label.get("match"))
+                                                               .trim()
+                                                               .toLowerCase(Locale.ROOT);
+        if (text && !match.isEmpty()) {
+            order.append("case when ").append(expression).append(" = :labelText then 0 when ")
+                 .append(expression).append(" like :labelPrefix escape '!' then 1 else 2 end, ");
+            params.put("labelText", match);
+            params.put("labelPrefix", escapeLike(match) + "%");
+        }
+        if (Boolean.TRUE.equals(label.get("sort"))) {
+            order.append(expression).append(", ");
+        }
+        return order.append(declared)
+                    .toString();
     }
 
     /** Whether a filter field holds text. */
