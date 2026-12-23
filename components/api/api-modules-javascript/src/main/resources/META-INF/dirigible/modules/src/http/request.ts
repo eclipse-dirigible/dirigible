@@ -294,7 +294,13 @@ export class Request {
         HttpRequestFacade.removeAttribute(name);
     }
 
-    /** Returns the client locale preferences. */
+    /**
+     * Returns the servlet's raw locale of the request - the first Accept-Language entry, else the
+     * server's default. It is not the language the platform works in: it ignores the offered
+     * languages and a language bound to the thread.
+     *
+     * @deprecated use `User.getLanguage()` from the security module - the language the platform works in.
+     */
     public static getLocale(): any {
         return JSON.parse(HttpRequestFacade.getLocale());
     }
