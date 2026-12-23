@@ -939,9 +939,11 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   schema and a colliding write is answered 409 with the message. A cross-model to-one qualifies like a
   same-model one - the consumer stores the target's id in its own FK column, the projection is only
   the read-side copy - which is how (project-month, employee), (payroll run, employee) and
-  (customer, period) are declared when the master data is owned by another module. Refused: a
-  to-many or `subset` member (no column here), a single-name key (use `unique: true` on the field), a
-  repeated name, the same key twice.
+  (customer, period) are declared when the master data is owned by another module. A key over ONE
+  to-one relation is "at most one row per target" - one shop per company:
+  `unique: [{ fields: [Company], message: "This company already has a shop" }]` (a relation itself
+  takes no `unique:` key). Refused: a to-many or `subset` member (no column here), a single-name key
+  over a field (use `unique: true` on the field), a repeated name, the same key twice.
 - `checks:` (entity-level) - **declarative cross-field / cross-line validations**:
   - `{ kind: exactlyOne, fields: [debit, credit], message: "..." }` (row-level): exactly one of the
     listed own fields is non-null - enforced on every user write (400).

@@ -91,6 +91,21 @@ class EdmEntityUniqueTest {
         assertTrue(xml.contains("<properties>Tenant,Application</properties>"), "the key reaches the .edm section: " + xml);
     }
 
+    /**
+     * #9306: one shop per company - a key over one to-one relation constrains its foreign-key column
+     * alone, through the same constraint the schema template and the repository's 409 already consume.
+     */
+    @Test
+    void aKeyOverASingleToOneRelationConstrainsItsForeignKeyColumn() {
+        Map<String, Object> constraint = onlyConstraint(PROVISIONING.replace(
+                "{ fields: [tenant, application], message: \"This application is already provisioned for the tenant\" }",
+                "{ fields: [tenant] }"));
+
+        assertEquals("TenantApplication_Tenant", constraint.get("name"));
+        assertEquals(List.of("TENANT_APPLICATION_TENANT"), columnNames(constraint));
+        assertEquals("A tenant application with the same tenant already exists", constraint.get("message"));
+    }
+
     @Test
     void anUnauthoredMessageStillReadsAsSomethingAUserCanActOn() {
         Map<String, Object> constraint =
