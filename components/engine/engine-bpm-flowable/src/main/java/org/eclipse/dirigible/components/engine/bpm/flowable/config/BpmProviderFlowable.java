@@ -520,7 +520,7 @@ public class BpmProviderFlowable implements BpmProvider {
     public TaskService getTaskService() {
         FlowableArtefactsValidator validator = new FlowableArtefactsValidator(processEngine, tenantContext);
 
-        return new TaskServiceImpl(processEngine.getTaskService(), tenantContext, validator);
+        return new TaskServiceImpl(processEngine.getTaskService(), processEngine.getRuntimeService(), tenantContext, validator);
     }
 
     /**
