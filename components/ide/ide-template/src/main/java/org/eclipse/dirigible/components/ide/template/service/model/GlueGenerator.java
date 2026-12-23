@@ -1674,10 +1674,11 @@ class GlueGenerator {
      * @param parameters the generation parameters
      */
     private static void bindTransition(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
-        copy(context, item, "name", "className", "entity", "perspective", "attachKeyProperty", "statusProperty", "setStatus", "allowedExpr",
-                "fromStatuses", "guardText", "notify", "forEach", "forEachFkProperty", "forEachKeyProperty", "notifyToExpression",
-                "notifyCcExpression", "notifyBccExpression", "notifySubjectExpression", "notifyBodyExpression", "notifyHtmlExpression",
-                "notifyRecordScoped", "attach", "attachEntity", "attachLanguageFkProperty", "attachLanguageTargetEntity", "attachReport");
+        copy(context, item, "name", "className", "entity", "perspective", "recordKeyProperty", "attachKeyProperty", "statusProperty",
+                "setStatus", "allowedExpr", "fromStatuses", "guardText", "notify", "forEach", "forEachFkProperty", "forEachKeyProperty",
+                "notifyToExpression", "notifyCcExpression", "notifyBccExpression", "notifySubjectExpression", "notifyBodyExpression",
+                "notifyHtmlExpression", "notifyRecordScoped", "attach", "attachEntity", "attachLanguageFkProperty",
+                "attachLanguageTargetEntity", "attachReport");
         // The `when` guard over the loaded source, spelled with the SDK evaluator fully qualified: the
         // transition controller, unlike the posting and create-from handlers, imports no Calc.
         bindExpression(context, item, "guardReading", "guardExpr", true);
@@ -1783,8 +1784,8 @@ class GlueGenerator {
      * @param parameters the generation parameters
      */
     private static void bindSend(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
-        copy(context, item, "process", "step", "className", "entity", "perspective", "keyProperty", "keyAccessor", "forEach",
-                "forEachFkProperty", "forEachKeyProperty", "notifyToExpression", "notifyCcExpression", "notifyBccExpression",
+        copy(context, item, "process", "step", "className", "entity", "perspective", "keyProperty", "keyAccessor", "recordKeyProperty",
+                "forEach", "forEachFkProperty", "forEachKeyProperty", "notifyToExpression", "notifyCcExpression", "notifyBccExpression",
                 "notifyReadsVariables", "notifySubjectExpression", "notifyBodyExpression", "notifyHtmlExpression", "notifyRecordScoped",
                 "attachKeyProperty", "attach", "attachEntity", "attachLanguageFkProperty", "attachLanguageTargetEntity", "attachReport");
         context.put("javaPerspective", sanitize(item, "perspective"));

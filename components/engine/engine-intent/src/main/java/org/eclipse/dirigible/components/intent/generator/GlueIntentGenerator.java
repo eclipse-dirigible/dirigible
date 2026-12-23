@@ -2626,6 +2626,9 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             e.put("className", IntentNaming.pascalIdentifier(t.getName()));
             e.put("entity", t.getForEntity());
             e.put("perspective", IntentEntities.resolvePerspective(t.getForEntity(), compositionParents, model));
+            // The record's own PK: its notify reads the record again, in the language the mail is
+            // delivered in (#9663), and a fan-out selects its rows by it.
+            e.put("recordKeyProperty", IntentEntities.keyFieldName(entity));
             e.put("statusProperty", statusProperty);
             e.put("setStatus", String.valueOf(t.getSetStatus()));
             // The role gate of the click (issue #7913): the flip writes the record, so its caller must hold
@@ -2991,6 +2994,9 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             e.put("perspective", IntentEntities.resolvePerspective(sender.entity(), compositionParents, model));
             e.put("keyProperty", sender.keyProperty());
             e.put("keyAccessor", sender.keyAccessor());
+            // The record's own PK: a fan-out's message reads the record again, in the language the row's
+            // mail is delivered in (#9663) - keyProperty names the process variable, not the property.
+            e.put("recordKeyProperty", IntentEntities.keyFieldName(entity));
             e.putAll(fields);
             out.add(e);
         }
