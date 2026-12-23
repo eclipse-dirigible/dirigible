@@ -493,17 +493,21 @@ public final class IntentParser {
         return model;
     }
 
-    /** A to-one relation's {@code init: { flag: <field> }} (#8683), by its position in the raw tree. */
-    private record RelationInitFlag(int entity, int relation, String flag) {
+    /**
+     * A to-one relation's {@code init: { flag: <field> }} (#8683), or its {@code init: { from:
+     * <to-one>, valueFrom: <its to-one> }} (#9305), by its position in the raw tree.
+     */
+    private record RelationInitFlag(int entity, int relation, String flag, String from, String valueFrom) {
     }
 
     /**
      * A to-one relation's {@code init:} is a seed id or name, or - its object form (#8683) - the
-     * target's {@code single:} flag it defaults from: {@code init: { flag: Base }}. The typed
+     * target's {@code single:} flag it defaults from: {@code init: { flag: Base }} - or (#9305) the
+     * value a related record holds: {@code init: { from: Kind, valueFrom: StartStatus }}. The typed
      * {@code init} is a string, so the mapping is lifted off the raw tree before the typed mapping (and
      * before {@code StatusSymbolResolver}, which reads a scalar there) and restored onto the typed
      * relation afterwards by {@link #restoreRelationInitFlags}. The unknown-key walk has already held
-     * the mapping to its one key.
+     * the mapping to those keys.
      *
      * @param tree the SnakeYAML-loaded raw tree
      * @param issues the collecting issue list
@@ -524,11 +528,21 @@ public final class IntentParser {
                     continue;
                 }
                 ((Map<Object, Object>) relation).remove("init");
-                if (init.get("flag") instanceof String flag && !flag.isBlank()) {
-                    flags.add(new RelationInitFlag(e, r, flag.trim()));
+                Object from = init.get("from");
+                Object valueFrom = init.get("valueFrom");
+                if (from == null && valueFrom == null) {
+                    if (init.get("flag") instanceof String flag && !flag.isBlank()) {
+                        flags.add(new RelationInitFlag(e, r, flag.trim(), null, null));
+                    } else {
+                        issues.add("entity [" + entity.get("name") + "] relation [" + relation.get("name")
+                                + "] init must name the target's single: boolean - write init: { flag: <field> }");
+                    }
+                } else if (init.get("flag") == null && from instanceof String fromName && !fromName.isBlank()
+                        && valueFrom instanceof String valueName && !valueName.isBlank()) {
+                    flags.add(new RelationInitFlag(e, r, null, fromName.trim(), valueName.trim()));
                 } else {
                     issues.add("entity [" + entity.get("name") + "] relation [" + relation.get("name")
-                            + "] init must name the target's single: boolean - write init: { flag: <field> }");
+                            + "] init from a related record names both, and no flag - write init: { from: <to-one>, valueFrom: <its to-one> }");
                 }
             }
         }
@@ -670,7 +684,10 @@ public final class IntentParser {
         }
     }
 
-    /** Puts each lifted {@code init: { flag }} onto the typed relation it was written on. */
+    /**
+     * Puts each lifted {@code init: { flag }} or {@code init: { from, valueFrom }} onto its typed
+     * relation.
+     */
     private static void restoreRelationInitFlags(List<RelationInitFlag> flags, IntentModel model) {
         for (RelationInitFlag flag : flags) {
             if (flag.entity() < model.getEntities()
@@ -679,8 +696,10 @@ public final class IntentParser {
                                                       .get(flag.entity())
                                                       .getRelations();
                 if (flag.relation() < relations.size()) {
-                    relations.get(flag.relation())
-                             .setInitFlag(flag.flag());
+                    RelationIntent relation = relations.get(flag.relation());
+                    relation.setInitFlag(flag.flag());
+                    relation.setInitFrom(flag.from());
+                    relation.setInitValueFrom(flag.valueFrom());
                 }
             }
         }
@@ -796,6 +815,7 @@ public final class IntentParser {
         validateStatusStamps(model, issues);
         validateSingleFlags(model, issues);
         validateRelationInitFlags(model, issues);
+        validateRelationInitFrom(model, issues);
         validatePostings(model, usesAliases, issues);
         validateReports(model, entityNames, issues);
         validateWidgets(model, issues);
@@ -1222,7 +1242,7 @@ public final class IntentParser {
      * server's own "field is required".
      */
     private static void validateDuplicableReset(String subject, String name, RelationIntent relation, List<String> issues) {
-        if (relation.isRequired() && !hasText(relation.getInit()) && relation.getInitFlag() == null) {
+        if (relation.isRequired() && !hasText(relation.getInit()) && relation.getInitFlag() == null && relation.getInitFrom() == null) {
             issues.add(subject + " names required relation [" + name + "], which declares no init: - resetting it would make every"
                     + " duplicate fail; give it a defaults: value or an init:");
         }
@@ -6026,7 +6046,8 @@ public final class IntentParser {
         if (relation.isFixedAfterCreate() || relation.isFixedWhenReferenced()) {
             return "a fixed relation is never changed by an update, so it would not follow";
         }
-        if (!isBlank(relation.getInit()) || relation.getInitFlag() != null || !isBlank(relation.getFunction())) {
+        if (!isBlank(relation.getInit()) || relation.getInitFlag() != null || relation.getInitFrom() != null
+                || !isBlank(relation.getFunction())) {
             return "its init / function fills it first";
         }
         return null;
@@ -6693,7 +6714,7 @@ public final class IntentParser {
         if (relation.isComposition()) {
             unsupported.add("composition");
         }
-        if (!isBlank(relation.getInit()) || relation.getInitFlag() != null) {
+        if (!isBlank(relation.getInit()) || relation.getInitFlag() != null || relation.getInitFrom() != null) {
             unsupported.add("init");
         }
         if (!isBlank(relation.getFunction())) {
@@ -15264,6 +15285,80 @@ public final class IntentParser {
                 EntityIntent target = relation.getTo() == null ? null : entityByName(model, relation.getTo());
                 if (target != null) {
                     validateInitFlagField(target, flag, subject, issues);
+                }
+            }
+        }
+    }
+
+    /**
+     * A to-one relation's {@code init: { from: <to-one>, valueFrom: <its to-one> }} (#9305): a new row
+     * takes the value the record {@code from} points at holds in {@code valueFrom}. Both are to-ones of
+     * this model, and the second points at this relation's own target, so the value is always a row of
+     * it - for a status relation, a status of the same nomenclature. Which row a related record names
+     * is data, so only the seeded rows can be held to the target's seeds here; a row written at run
+     * time is held to the target by its foreign key.
+     */
+    private static void validateRelationInitFrom(IntentModel model, List<String> issues) {
+        for (EntityIntent entity : model.getEntities()) {
+            for (RelationIntent relation : entity.getRelations()) {
+                if (relation.getInitFrom() == null) {
+                    continue;
+                }
+                String subject = "entity [" + entity.getName() + "] relation [" + relation.getName() + "] init from ["
+                        + relation.getInitFrom() + "]";
+                if (!"manyToOne".equals(relation.getKind()) && !"oneToOne".equals(relation.getKind())) {
+                    issues.add(subject + " needs a manyToOne or oneToOne relation - its value is one record");
+                    continue;
+                }
+                RelationIntent from = toOneRelationNamed(entity, relation.getInitFrom());
+                if (from == null) {
+                    issues.add(subject + " is not a manyToOne or oneToOne relation of [" + entity.getName()
+                            + "] - name the relation whose record holds the value");
+                    continue;
+                }
+                if (from.isCrossModel()) {
+                    issues.add(subject + " points into model [" + from.getModel()
+                            + "] - the related record is read in this model; a cross-model one is not supported yet");
+                    continue;
+                }
+                EntityIntent source = from.getTo() == null ? null : entityByName(model, from.getTo());
+                if (source == null) {
+                    continue; // the unknown target is reported on the relation itself
+                }
+                RelationIntent value = toOneRelationNamed(source, relation.getInitValueFrom());
+                if (value == null) {
+                    issues.add(subject + " valueFrom [" + relation.getInitValueFrom() + "] is not a manyToOne or oneToOne relation of ["
+                            + source.getName() + "]");
+                } else if (!java.util.Objects.equals(value.getTo(), relation.getTo())
+                        || !java.util.Objects.equals(value.isCrossModel() ? value.getModel() : null,
+                                relation.isCrossModel() ? relation.getModel() : null)) {
+                    issues.add(subject + " valueFrom [" + relation.getInitValueFrom() + "] points to [" + value.getTo() + "], not to ["
+                            + relation.getTo() + "] - the value must be a row of this relation's own target");
+                } else {
+                    validateInitFromSeeds(model, source, value, subject, issues);
+                }
+            }
+        }
+    }
+
+    /** Every seeded row of the related record names a row the target's seeds hold, or none. */
+    private static void validateInitFromSeeds(IntentModel model, EntityIntent source, RelationIntent value, String subject,
+            List<String> issues) {
+        Map<Integer, String> seeded = value.isCrossModel() ? Map.of() : LifecycleStages.seededStatuses(model, value.getTo());
+        if (seeded.isEmpty()) {
+            return; // seeded in another model, or not at all: nothing to hold the rows to here
+        }
+        for (SeedIntent seed : model.getSeeds()) {
+            if (!source.getName()
+                       .equals(seed.getEntity())
+                    || seed.isLanguageSeed()) {
+                continue;
+            }
+            for (Map<String, Object> row : seed.getRows()) {
+                Object cell = row.get(value.getName());
+                if (cell != null && !seeded.containsKey(parseSeedId(String.valueOf(cell)))) {
+                    issues.add(subject + " reads [" + source.getName() + "." + value.getName() + "], which seed [" + seed.getName()
+                            + "] sets to [" + cell + "], not a seeded row of [" + value.getTo() + "] - known: " + statusNames(seeded));
                 }
             }
         }

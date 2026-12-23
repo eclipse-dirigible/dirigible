@@ -80,8 +80,12 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
         #set($ignore = $actionDerivedOnUpdate.add($property))
     #end
 ## The defaults a create applies (applyDefaults) - the checks' candidate row carries them too (#8910).
-    #if($property.dataDefaultValueJavaLiteral || ($property.relationshipInitFlag && $property.targetRepositoryClass))
+    #if($property.dataDefaultValueJavaLiteral || ($property.relationshipInitFlag && $property.targetRepositoryClass) || $property.relationshipInitFrom)
         #set($haveCreateDefaults = "true")
+    #end
+## A lifecycle whose start is read off a related row (init: { from, valueFrom }, #9305).
+    #if($property.relationshipInitFrom && $property.name == $lifecycleStatusProperty)
+        #set($lifecycleStartFrom = "true")
     #end
 ## A date that follows another date plus a number of days until a caller sets it (intent follows:, #9210).
     #if($property.followsKind)
@@ -143,7 +147,7 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## A following date (intent follows:, #9210) is kept the same way: an update that leaves it out keeps the
 ## date the row holds - a user's own above all - and the formula fills only a row that holds none.
 ## A derived one (readOnly beside follows:, #9475) is not kept: an update computes it again.
-    #if(!$property.dataPrimaryKey && ($property.dataDefaultValue || $property.relationshipInitFlag || ($property.followsKind && $property.followsDerived != "true")) && !$preservedOnUpdate.contains($property))
+    #if(!$property.dataPrimaryKey && ($property.dataDefaultValue || $property.relationshipInitFlag || $property.relationshipInitFrom || ($property.followsKind && $property.followsDerived != "true")) && !$preservedOnUpdate.contains($property))
         #set($ignore = $keptWhenOmitted.add($property))
     #end
 #end
@@ -385,6 +389,15 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
                     .map(holder -> holder.${property.widgetDropDownKey})
                     .findFirst()
                     .orElse(null);
+        }
+#end
+#end
+## A relation's `init: { from: K, valueFrom: V }` (#9305) is the V of the record K points at, read once
+## every other default is in place - K may be one of them.
+#foreach($property in $properties)
+#if($property.relationshipInitFrom)
+        if (entity.${property.name} == null) {
+            entity.${property.name} = initFrom${property.name}(entity);
         }
 #end
 #end
@@ -851,6 +864,9 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #applyFollows()
 #if($lifecycleInitialStatus)
         enforceLifecycleStart(entity.${lifecycleStatusProperty});
+#end
+#if($lifecycleStartFrom)
+        enforceLifecycleStart(entity.${lifecycleStatusProperty}, initFrom${lifecycleStatusProperty}(entity));
 #end
 #if($periodLock)
         requirePeriodOpen(entity.${periodLock.dateProperty});
@@ -1997,6 +2013,20 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         if (status != null && !"${lifecycleInitialStatus}".equals(String.valueOf(status))) {
             throw org.eclipse.dirigible.sdk.db.RecordRefusals.lifecycleStart(${catalogJava}, ${entityRefusalLabelJava},
                     "${lifecycleStatusProperty}", lifecycleLabel("${lifecycleInitialStatus}"), lifecycleLabel(status));
+        }
+    }
+#end
+#if($lifecycleStartFrom)
+
+    /**
+     * The start of this record's lifecycle is read off a related row (intent init from, #9305): created
+     * in any other status, the record would skip the graph rather than travel it. A related row that
+     * names no start declares none, and then any start stands, as without an init.
+     */
+    private void enforceLifecycleStart(Object status, Object initial) {
+        if (status != null && initial != null && !String.valueOf(initial).equals(String.valueOf(status))) {
+            throw org.eclipse.dirigible.sdk.db.RecordRefusals.lifecycleStart(${catalogJava}, ${entityRefusalLabelJava},
+                    "${lifecycleStatusProperty}", lifecycleLabel(initial), lifecycleLabel(status));
         }
     }
 #end
@@ -3173,6 +3203,26 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         }
 #end
     }
+#end
+#foreach($property in $properties)
+#if($property.relationshipInitFrom)
+#foreach($initSource in $properties)
+#if($initSource.name == $property.relationshipInitFrom)
+
+    /**
+     * The ${property.name} a new record takes: the ${property.relationshipInitValueFrom} of its ${initSource.name} (intent init
+     * from, #9305), read when it is created - none while it names no record, or one that holds none.
+     */
+    private static ${property.dataTypeJavaClass} initFrom${property.name}(${name}Entity entity) {
+        if (entity.${initSource.name} == null) {
+            return null;
+        }
+        var source = new ${initSource.targetRepositoryClass}().findById(entity.${initSource.name});
+        return source == null ? null : source.${property.relationshipInitValueFrom};
+    }
+#end
+#end
+#end
 #end
 ## The body of a warnings method: every check of the given list, in declaration order. A gated check
 ## (#9050) reads the `status` local of the method it is rendered into.

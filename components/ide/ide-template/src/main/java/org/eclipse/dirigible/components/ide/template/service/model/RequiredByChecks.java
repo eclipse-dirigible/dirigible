@@ -127,6 +127,6 @@ final class RequiredByChecks {
     /** A value the server computes or fills on the write, before the checks read it. */
     private static boolean isSuppliedByServer(Map<String, Object> property) {
         return isTrue(property, "isCalculatedProperty") || truthy(property, "followsKind") || truthy(property, "resolveCopied")
-                || truthy(property, "relationshipInitFlag") || truthy(property, "numberSeries");
+                || truthy(property, "relationshipInitFlag") || truthy(property, "relationshipInitFrom") || truthy(property, "numberSeries");
     }
 }
