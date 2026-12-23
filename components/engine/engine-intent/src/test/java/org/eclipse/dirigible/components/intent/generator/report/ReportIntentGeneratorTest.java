@@ -476,24 +476,6 @@ class ReportIntentGeneratorTest {
      * show the account's name, so the view exposes each one's key and the thin query groups by it
      * without selecting it - two accounts sharing a name stay two rows on both axes.
      */
-    /**
-     * #9560: the correspondence view bakes the parameter's left side, so it lowercases it there and the
-     * thin query lowercases the bound marker too - a like search ignores case on this path as well.
-     */
-    @Test
-    void aLikeParameterOnACorrespondenceReportIgnoresCase() {
-        IntentModel model = IntentParser.parse(GENERAL_LEDGER_INTENT.replace("correspondence: account.code",
-                "correspondence: account.code\n    parameters:\n      - { name: accountCode, target: account.code, op: like }"));
-        Map<String, Object> document = ReportIntentGenerator.buildForTest(TestContexts.context(model), model.getReports()
-                                                                                                            .get(0));
-        String view = ReportIntentGenerator.buildViewsForTest(TestContexts.context(model), model.getReports()
-                                                                                                .get(0))
-                                           .get("LEDGER_TRIAL_BALANCE_CORRESPONDENCE");
-        assertTrue(view.contains("LOWER(COALESCE(Account_.\"ACCOUNT_CODE\", '')) as \"PARAM_ACCOUNT_CODE\""), view);
-        String query = (String) document.get("query");
-        assertTrue(query.contains("LIKE '%' || LOWER(:accountCode) || '%'"), query);
-    }
-
     @Test
     void correspondenceGroupsBareRelationAxesByTheirKey() {
         IntentModel model = IntentParser.parse(GENERAL_LEDGER_INTENT.replace("""
@@ -516,6 +498,24 @@ class ReportIntentGeneratorTest {
         assertFalse(query.substring(0, query.indexOf("\nFROM "))
                          .contains("_KEY"),
                 query);
+    }
+
+    /**
+     * #9560: the correspondence view bakes the parameter's left side, so it lowercases it there and the
+     * thin query lowercases the bound marker too - a like search ignores case on this path as well.
+     */
+    @Test
+    void aLikeParameterOnACorrespondenceReportIgnoresCase() {
+        IntentModel model = IntentParser.parse(GENERAL_LEDGER_INTENT.replace("correspondence: account.code",
+                "correspondence: account.code\n    parameters:\n      - { name: accountCode, target: account.code, op: like }"));
+        Map<String, Object> document = ReportIntentGenerator.buildForTest(TestContexts.context(model), model.getReports()
+                                                                                                            .get(0));
+        String view = ReportIntentGenerator.buildViewsForTest(TestContexts.context(model), model.getReports()
+                                                                                                .get(0))
+                                           .get("LEDGER_TRIAL_BALANCE_CORRESPONDENCE");
+        assertTrue(view.contains("LOWER(COALESCE(Account_.\"ACCOUNT_CODE\", '')) as \"PARAM_ACCOUNT_CODE\""), view);
+        String query = (String) document.get("query");
+        assertTrue(query.contains("LIKE '%' || LOWER(:accountCode) || '%'"), query);
     }
 
     /** #8102 for a cross-model target: its key comes from the owner model, like its table and label. */
