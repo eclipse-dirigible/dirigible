@@ -218,6 +218,11 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## A roll-up column read as the BigDecimal the guards compute in (#7944): an integral one (its Java class
 ## named by the guard's type key) is converted, a decimal one is read as it is.
 #macro(rollupDecimal $type $expr)#if($type && $type != "")java.math.BigDecimal.valueOf(${expr})#{else}${expr}#end#end
+## The rows a guard sums besides the one in hand: the children of its parent its filter selects, summed
+## by the database in one statement (#9630) - loading them made creating N children of one parent read
+## about N * N rows. The id is null on a create, and `ne` reads null as "has an id": every stored row.
+## The read joins the open unit of work, so it counts the rows this unit has written and not committed.
+#macro(siblingCriteria $guard)Criteria.create().eq("${guard.fkProperty}", entity.${guard.fkProperty})#if($guard.filterChain)${guard.filterChain}#end.ne("${guard.childIdField}", entity.${guard.childIdField})#end
 #macro(rollupGuardBody $rollupGuard $lockParent)
 #if($rollupGuard.parentGenFolder && $rollupGuard.parentGenFolder != "")
 #set($guardParentType = "gen.${rollupGuard.parentGenFolder}.data.${rollupGuard.parentPerspective}.${rollupGuard.parentEntity}")
@@ -230,15 +235,14 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 #end
             ${guardParentType}Entity guardParent = new ${guardParentType}Repository().findById(entity.${rollupGuard.fkProperty});
             if (guardParent != null && guardParent.${rollupGuard.capacityField} != null) {
-                java.math.BigDecimal guardConsumed = java.math.BigDecimal.ZERO;
-                for (${name}Entity guardRow : findAll(Criteria.create().eq("${rollupGuard.fkProperty}", entity.${rollupGuard.fkProperty})#if($rollupGuard.filterChain)${rollupGuard.filterChain}#end)) {
-                    if (entity.${rollupGuard.childIdField} != null && entity.${rollupGuard.childIdField}.equals(guardRow.${rollupGuard.childIdField})) {
-                        continue;
-                    }
-                    if (guardRow.${rollupGuard.ofField} != null) {
-                        guardConsumed = guardConsumed.add(#rollupDecimal($rollupGuard.ofFieldType "guardRow.${rollupGuard.ofField}"));
-                    }
+#if($rollupGuard.sharedTotals)
+                if (${rollupGuard.sharedTotals} == null) {
+                    ${rollupGuard.sharedTotals} = totals(#siblingCriteria($rollupGuard), java.util.List.of(${rollupGuard.sumFieldsJava}));
                 }
+                java.math.BigDecimal guardConsumed = ${rollupGuard.sharedTotals}.sum("${rollupGuard.ofField}");
+#else
+                java.math.BigDecimal guardConsumed = totals(#siblingCriteria($rollupGuard), java.util.List.of("${rollupGuard.ofField}")).sum("${rollupGuard.ofField}");
+#end
                 java.math.BigDecimal guardIncoming = entity.${rollupGuard.ofField} == null ? java.math.BigDecimal.ZERO : #rollupDecimal($rollupGuard.ofFieldType "entity.${rollupGuard.ofField}");
                 if (guardConsumed.add(guardIncoming).compareTo(#rollupDecimal($rollupGuard.capacityFieldType "guardParent.${rollupGuard.capacityField}")) > 0) {
 ## The refusal names what the write asked for (#8775): an authored message is a catalog entry whose
@@ -257,7 +261,14 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
             }
         }
 #end
+## The sums a capacity guard read are the ones the fit guards of the same rows need: nothing is written
+## between the two, so they are asked for once (#9525).
 #macro(rollupGuardCheck)
+#foreach($fitSet in $rollupFitSets)
+#if($fitSet.sharedTotals)
+        org.eclipse.dirigible.components.data.store.java.repository.Totals ${fitSet.sharedTotals} = null;
+#end
+#end
 #foreach($rollupGuard in $rollupGuards)
 #if($rollupGuard.capacityField && (!$rollupGuard.guardStatusProperty || $rollupGuard.guardStatusProperty == ""))
 #rollupGuardBody($rollupGuard true)
@@ -282,19 +293,17 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## projected here from the store, as the capacity guard does - the rows the roll-up counts, this one
 ## as written - and the parent's own requireFits refuses it before anything is stored. Run after the
 ## calculated fields, since the summed field may be one of them.
+## The fit guards summing the same rows - one relation, one filter - are one set (rollupFitSets, #9630):
+## one aggregate statement answers all of them.
 #macro(rollupFitCheck)
-#foreach($rollupGuard in $rollupGuards)
-#if($rollupGuard.fitField && $rollupGuard.fitField != "")
-        if (entity.${rollupGuard.fkProperty} != null#if($rollupGuard.incomingMatch && $rollupGuard.incomingMatch != "") && ${rollupGuard.incomingMatch}#end) {
-            java.math.BigDecimal fitSum = entity.${rollupGuard.ofField} == null ? java.math.BigDecimal.ZERO : #rollupDecimal($rollupGuard.ofFieldType "entity.${rollupGuard.ofField}");
-            for (${name}Entity fitRow : findAll(Criteria.create().eq("${rollupGuard.fkProperty}", entity.${rollupGuard.fkProperty})#if($rollupGuard.filterChain)${rollupGuard.filterChain}#end)) {
-                if (fitRow.${rollupGuard.ofField} != null && !fitRow.${rollupGuard.childIdField}.equals(entity.${rollupGuard.childIdField})) {
-                    fitSum = fitSum.add(#rollupDecimal($rollupGuard.ofFieldType "fitRow.${rollupGuard.ofField}"));
-                }
-            }
-            ${rollupGuard.parentEntity}Repository.requireFits("${rollupGuard.fitField}", fitSum);
-        }
+#foreach($fitSet in $rollupFitSets)
+        if (entity.${fitSet.fkProperty} != null#if($fitSet.incomingMatch && $fitSet.incomingMatch != "") && ${fitSet.incomingMatch}#end) {
+            org.eclipse.dirigible.components.data.store.java.repository.Totals fitTotals = #if($fitSet.sharedTotals)${fitSet.sharedTotals} != null ? ${fitSet.sharedTotals} : #{end}totals(#siblingCriteria($fitSet), java.util.List.of(${fitSet.sumFieldsJava}));
+#foreach($fit in $fitSet.fits)
+            ${fit.parentEntity}Repository.requireFits("${fit.fitField}", fitTotals.sum("${fit.ofField}")
+                    .add(entity.${fit.ofField} == null ? java.math.BigDecimal.ZERO : #rollupDecimal($fit.ofFieldType "entity.${fit.ofField}")));
 #end
+        }
 #end
 #end
 ## The gated half. Run wherever the row is persisted carrying the gate status - including the TARGETED
@@ -1283,12 +1292,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
                 new ${guardParentType}Repository().lockForUpdate(entity.${rollupGuard.fkProperty});
                 ${guardParentType}Entity guardParent = new ${guardParentType}Repository().findById(entity.${rollupGuard.fkProperty});
                 if (guardParent != null && guardParent.${rollupGuard.capacityField} != null) {
-                    java.math.BigDecimal guardKept = java.math.BigDecimal.ZERO;
-                    for (${name}Entity guardRow : findAll(Criteria.create().eq("${rollupGuard.fkProperty}", entity.${rollupGuard.fkProperty})#if($rollupGuard.filterChain)${rollupGuard.filterChain}#end)) {
-                        if (guardRow.${rollupGuard.ofField} != null && !entity.${rollupGuard.childIdField}.equals(guardRow.${rollupGuard.childIdField})) {
-                            guardKept = guardKept.add(#rollupDecimal($rollupGuard.ofFieldType "guardRow.${rollupGuard.ofField}"));
-                        }
-                    }
+                    java.math.BigDecimal guardKept = totals(#siblingCriteria($rollupGuard), java.util.List.of("${rollupGuard.ofField}")).sum("${rollupGuard.ofField}");
                     if (guardKept.compareTo(#rollupDecimal($rollupGuard.capacityFieldType "guardParent.${rollupGuard.capacityField}")) > 0) {
                         // Refused as the update lowering the amount by as much is: the sum with the row, and what taking it out adds.
                         java.math.BigDecimal guardConsumed = guardKept.add(guardLeaving);
@@ -4067,21 +4071,12 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * after every line change.
      */
     private void recalculate(${name}Entity entity) {
+        // Summed by the database, in one statement: a document's lines are never loaded for its footer.
+        org.eclipse.dirigible.components.data.store.java.repository.Totals lines = entity.${documentMaster.masterPk} == null ? null
+                : new ${documentMaster.childEntity}Repository().totals(Criteria.create().eq("${documentMaster.fkProperty}", entity.${documentMaster.masterPk}),
+                        java.util.List.of(#foreach($f in $documentMaster.fields)"${f.field}"#if($foreach.hasNext), #end#end));
 #foreach($f in $documentMaster.fields)
-        BigDecimal sum${f.field} = BigDecimal.ZERO;
-#end
-        if (entity.${documentMaster.masterPk} != null) {
-            for (${documentMaster.childEntity}Entity row : new ${documentMaster.childEntity}Repository().findAll(
-                    Criteria.create().eq("${documentMaster.fkProperty}", entity.${documentMaster.masterPk}))) {
-#foreach($f in $documentMaster.fields)
-                if (row.${f.field} != null) {
-                    sum${f.field} = sum${f.field}.add(row.${f.field});
-                }
-#end
-            }
-        }
-#foreach($f in $documentMaster.fields)
-        entity.${f.field} = sum${f.field};
+        entity.${f.field} = lines == null ? BigDecimal.ZERO : lines.sum("${f.field}");
 #end
     }
 
