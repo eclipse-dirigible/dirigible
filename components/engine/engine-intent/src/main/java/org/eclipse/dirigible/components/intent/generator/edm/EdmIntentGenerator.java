@@ -2372,6 +2372,9 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         if (field.normalizeEmptyToNull()) {
             p.put("normalizeEmptyToNull", "true");
         }
+        if (field.normalizePhone() != null) {
+            p.put("normalizePhone", field.normalizePhone());
+        }
         return p;
     }
 
