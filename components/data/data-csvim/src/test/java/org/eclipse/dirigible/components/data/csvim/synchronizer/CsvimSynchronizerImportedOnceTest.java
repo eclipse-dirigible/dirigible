@@ -59,8 +59,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 /**
  * A csvim limited to empty tables is imported for a tenant until one import completed, and then
- * only when its content changes (#9570). The decisions live in a map in place of their table; every
- * {@link #pass} is what the first synchronization of a new process does with the artefact.
+ * only when its content changes (#9570); so is a csvim without the limit (#9631). The decisions
+ * live in a map in place of their table; every {@link #pass} is what the first synchronization of a
+ * new process does with the artefact.
  */
 class CsvimSynchronizerImportedOnceTest {
 
@@ -215,17 +216,25 @@ class CsvimSynchronizerImportedOnceTest {
     }
 
     @Test
-    void aCsvimWithoutTheGuardIsImportedAsBefore() throws Exception {
+    void aCsvimWithoutTheGuardIsAlsoImportedOnceUntilItChanges() throws Exception {
         Csvim seed = demo();
         seed.setImportInto(null);
         pass("t1", seed, ArtefactLifecycle.NEW);
         assertImports(1);
+        assertEquals(CsvimImportDecision.IMPORTED, rows.get("t1")
+                                                       .getDecision());
 
         pass("t1", seed, ArtefactLifecycle.CREATED);
-        assertImports(1);
+        assertImports(0);
         pass("t1", seed, ArtefactLifecycle.UPDATED);
         assertImports(0);
-        assertTrue(rows.isEmpty());
+
+        csv("1,one\n2,two");
+        pass("t1", seed, ArtefactLifecycle.CREATED);
+        assertImports(1);
+        pass("t2", seed, ArtefactLifecycle.CREATED);
+        assertImports(1);
+        verify(processor, never()).allTablesEmpty(anyList(), any());
     }
 
     /** Completes the artefact for one tenant in the phases of a pass that change data. */
