@@ -332,7 +332,7 @@
                :data-week-column-label="T('$projectName:${tprefix}.defaults.weekNumber', 'Week number')"></div>
         </div>
 #else
-        <input autocomplete="off" x-h-input type="text" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property) :aria-invalid="fieldError === '${property.name}'"${fixedRo}#if($property.widgetPattern) pattern="${property.widgetPattern}"#if($property.patternMessageTkey) :title="T('${property.patternMessageTkey}', '${property.widgetPatternMessageJs}')"#end#end#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end />
+        <input autocomplete="off" role="presentation" x-h-input type="text" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property) :aria-invalid="fieldError === '${property.name}'"${fixedRo}#if($property.widgetPattern) pattern="${property.widgetPattern}"#if($property.patternMessageTkey) :title="T('${property.patternMessageTkey}', '${property.widgetPatternMessageJs}')"#end#end#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end />
 #end
 #maxLengthHint($property)
 #if($property.descriptionJs)

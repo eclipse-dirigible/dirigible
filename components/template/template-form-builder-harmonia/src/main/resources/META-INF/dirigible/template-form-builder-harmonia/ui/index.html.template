@@ -78,7 +78,7 @@
 #elseif($el.controlId == "input-textarea")
         <div x-h-field class="sm:col-span-2">
           <label x-h-label for="$el.id"#tlabel($el)>$!el.label</label>
-          <textarea autocomplete="off" x-h-textarea id="$el.id" rows="4" x-model="model.$el.model"#if($el.readonly) readonly#end></textarea>
+          <textarea autocomplete="off" role="presentation" x-h-textarea id="$el.id" rows="4" x-model="model.$el.model"#if($el.readonly) readonly#end></textarea>
         </div>
 #elseif($el.controlId == "input-number")
         <div x-h-field>
@@ -240,7 +240,7 @@
         <!-- TODO (forms v2): widget '$!el.controlId' not yet rendered in Harmonia -->
         <div x-h-field>
           <label x-h-label for="$!el.id"#tlabel($el)>$!el.label</label>
-          <input autocomplete="off" x-h-input type="text" id="$!el.id" x-model="model.$!el.model"#if($el.readonly) readonly#end />
+          <input autocomplete="off" role="presentation" x-h-input type="text" id="$!el.id" x-model="model.$!el.model"#if($el.readonly) readonly#end />
         </div>
 #end
 #end

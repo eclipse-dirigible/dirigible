@@ -298,7 +298,7 @@
                :data-week-column-label="T('$projectName:${tprefix}.defaults.weekNumber', 'Week number')"></div>
         </div>
 #else
-        <input autocomplete="off" x-h-input type="text" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property) :aria-invalid="fieldError === '${property.name}'"${fixedRo}#if($property.widgetPattern) pattern="${property.widgetPattern}"#if($property.patternMessageTkey) :title="T('${property.patternMessageTkey}', '${property.widgetPatternMessageJs}')"#end#end#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end />
+        <input autocomplete="off" role="presentation" x-h-input type="text" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property) :aria-invalid="fieldError === '${property.name}'"${fixedRo}#if($property.widgetPattern) pattern="${property.widgetPattern}"#if($property.patternMessageTkey) :title="T('${property.patternMessageTkey}', '${property.widgetPatternMessageJs}')"#end#end#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end />
 #end
 #maxLengthHint($property)
 #if($property.descriptionJs)
@@ -483,7 +483,7 @@
                     :data-aria-choose-year="T('$projectName:${tprefix}.defaults.chooseYearHint', 'choose year')"></div></div>
               </template>
               <template x-if="!col.readonly && !col.lookup && !col.date && !col.number && col.widget !== 'CHECKBOX'">
-                <input autocomplete="off" x-h-input type="text" x-model="childDraft[col.name]" :maxlength="col.maxLength" :pattern="col.pattern || null" :title="col.patternTkey ? T(col.patternTkey, col.patternMessage) : null" @blur="if (col.normalize) childDraft[col.name] = col.normalize(childDraft[col.name])" :aria-invalid="childFieldError === col.name" />
+                <input autocomplete="off" role="presentation" x-h-input type="text" x-model="childDraft[col.name]" :maxlength="col.maxLength" :pattern="col.pattern || null" :title="col.patternTkey ? T(col.patternTkey, col.patternMessage) : null" @blur="if (col.normalize) childDraft[col.name] = col.normalize(childDraft[col.name])" :aria-invalid="childFieldError === col.name" />
               </template>
               <p x-h-field-description x-show="col.maxLength && String(childDraft[col.name] ?? '').length >= col.maxLength" x-text="T('$projectName:${tprefix}.messages.maxLengthReached', col.maxLength === 1 ? 'Maximum {{count}} character' : 'Maximum {{count}} characters', { count: col.maxLength })"></p>
               <p x-h-field-description x-show="col.description" x-text="col.description ? T(col.descriptionTkey, col.description) : ''"></p>
