@@ -242,6 +242,45 @@ public final class CheckSupport {
     }
 
     /**
+     * One term of a {@code notExists} check's {@code having:} (dirigible #9106): an aggregate call over
+     * a target property or {@code *}, an operator and a number - matched against the trimmed term.
+     */
+    private static final Pattern HAVING_TERM =
+            Pattern.compile("(\\w+)\\s*\\(\\s*(\\*|\\w+)\\s*\\)\\s*(==|!=|>=|<=|>|<)\\s*(-?\\d+(?:\\.\\d+)?)");
+
+    /**
+     * One parsed {@code having:} term of a {@code notExists} check.
+     *
+     * @param aggregate the aggregate function, lower-cased - {@code count} and {@code sum} are computed
+     * @param property the TARGET's property it aggregates, as authored, or {@code null} for {@code *}
+     * @param op the operator, {@code == != >= <= > <}
+     * @param value the number it is compared with
+     */
+    public record HavingTerm(String aggregate, String property, String op, String value) {
+
+        /** @return whether the term is {@code count(*)} or {@code sum(<property>)} - the two computed */
+        public boolean computed() {
+            return "count".equals(aggregate) ? property == null : "sum".equals(aggregate) && property != null;
+        }
+    }
+
+    /**
+     * Parses one {@code having:} term of a {@code notExists} check.
+     *
+     * @param term the authored term
+     * @return the parsed term, or {@code null} when it does not have the shape
+     */
+    public static HavingTerm havingTerm(String term) {
+        if (term == null) {
+            return null;
+        }
+        Matcher matcher = HAVING_TERM.matcher(term.trim());
+        return matcher.matches() ? new HavingTerm(matcher.group(1)
+                                                         .toLowerCase(Locale.ROOT),
+                "*".equals(matcher.group(2)) ? null : matcher.group(2), matcher.group(3), matcher.group(4)) : null;
+    }
+
+    /**
      * Whether a {@code where:} operand is a value - a number, a quoted string, a boolean or
      * {@code null} - rather than a path on the record.
      *

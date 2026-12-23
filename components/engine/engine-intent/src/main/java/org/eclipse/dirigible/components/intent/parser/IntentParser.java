@@ -8503,6 +8503,9 @@ public final class IntentParser {
         String subject = "entity [" + entity.getName() + "] check [" + (check.getKind() == null ? "?" : check.getKind()) + "]";
         String kind = check.getKind();
         validateVerbs(check, subject, issues);
+        if (check.getHaving() != null && !"notExists".equals(kind)) {
+            issues.add(subject + " carries `having` - only a notExists check aggregates the rows it counts");
+        }
         // A message may name the record's values (#8665): each {field} / {Relation.field} must resolve.
         for (String placeholder : CheckMessageParams.placeholders(check.getMessage())) {
             String failure = CheckMessageParams.failure(entity, byName, placeholder);
@@ -9121,6 +9124,15 @@ public final class IntentParser {
                 validateNotExistsWhereTerm(target, walker, term, subject, issues);
             }
         }
+        List<String> havingTerms = CheckSupport.terms(check.getHaving());
+        if (check.getHaving() != null && havingTerms.isEmpty()) {
+            issues.add(subject + " having must not be an empty list");
+        }
+        if (inverse) {
+            for (String term : havingTerms) {
+                validateNotExistsHavingTerm(target, term, subject, issues);
+            }
+        }
         List<String> terms = CheckSupport.terms(check.getWhen());
         if (check.getWhen() != null && terms.isEmpty()) {
             issues.add(subject + " when must not be an empty list");
@@ -9195,6 +9207,37 @@ public final class IntentParser {
                 issues.add(subject + " where [" + term + "] compares a [" + CheckSupport.guardType(field.getType()) + "] with [" + operand
                         + "], a [" + valueType + "] - both sides must be the same kind of value, or no row ever matches");
             }
+        }
+    }
+
+    /**
+     * One {@code having:} term of a {@code notExists} check (dirigible #9106): {@code count(*)} or
+     * {@code sum(<number field of the target>)} compared with a number. A local target's field is
+     * checked here; a cross-model target's is its owner's, checked at generation when that model is
+     * read.
+     */
+    private static void validateNotExistsHavingTerm(EntityIntent target, String term, String subject, List<String> issues) {
+        CheckSupport.HavingTerm parsed = CheckSupport.havingTerm(term);
+        if (parsed == null) {
+            issues.add(subject + " having [" + term + "] is not `<aggregate>(<property of the target> or *) <op> <number>` (op one of"
+                    + " == != >= <= > <)");
+            return;
+        }
+        if (!parsed.computed()) {
+            issues.add(subject + " having [" + term + "] aggregates with [" + parsed.aggregate() + "] - a check computes count(*) and"
+                    + " sum(<number field>)");
+            return;
+        }
+        if (target == null || parsed.property() == null) {
+            return;
+        }
+        FieldIntent field = CheckSupport.field(target, parsed.property());
+        if (field == null) {
+            issues.add(subject + " having [" + term + "] sums [" + parsed.property() + "], which is not a field of [" + target.getName()
+                    + "]");
+        } else if (!"number".equals(CheckSupport.compareFamily(CheckSupport.guardType(field.getType())))) {
+            issues.add(subject + " having [" + term + "] sums [" + parsed.property() + "], a [" + CheckSupport.guardType(field.getType())
+                    + "] - only a number field is summed");
         }
     }
 

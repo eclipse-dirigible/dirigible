@@ -21,7 +21,7 @@ The engine itself (architecture, generators, the assistants, glue) is described 
 | [`intent-dsl/numbering.md`](intent-dsl/numbering.md) | `number:`, `per:`, the `.numbers` artefact, `transitions[].stamp: number` |
 | [`intent-dsl/lifecycle.md`](intent-dsl/lifecycle.md) | `lifecycle:`, `transitions:`, `prompt:`, `personal:`, `stampOn:`, the status column a flow writes |
 | [`intent-dsl/periods.md`](intent-dsl/periods.md) | `period:`, `immutableInPeriod:`, `immutableWhen:` / `immutable:` |
-| [`intent-dsl/checks.md`](intent-dsl/checks.md) | `checks:` of kind `compare`, `exists`, `notExists`, `agree`, `guard`; check messages with `{field}` |
+| [`intent-dsl/checks.md`](intent-dsl/checks.md) | `checks:` of kind `compare`, `exists`, `notExists` (and its `having:`), `agree`, `guard`; check messages with `{field}` |
 | [`intent-dsl/checks-conditional.md`](intent-dsl/checks-conditional.md) | `requiredWhen`, `whenAnyItem:`, `forbidWhen`, `verbs:`, `visibleWhen:` |
 | [`intent-dsl/warnings.md`](intent-dsl/warnings.md) | `severity: warn`, `duplicate`, `itemsCompare`, `except:`, `among:`, warning codes and `id:` |
 | [`intent-dsl/rollups.md`](intent-dsl/rollups.md) | `rollups:`, `where:`, `guardAt`, `enforce:`, `capacity:` / `balance:`, targeted derived writes, re-parenting |

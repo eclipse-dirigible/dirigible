@@ -2480,7 +2480,20 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
 #end
                                                                                            ;
+#if($check.having)
+                // ...and only while an aggregate of those rows holds (#9106) - a store still holding stock
+                // is one whose movements do not sum to zero. One statement counts and sums them.
+                java.util.List<String> havingSums = java.util.List.of(#foreach($sum in $check.havingSums)"${sum}"#if($foreach.hasNext), #end#end);
 #if($check.targetGenFolder)
+                org.eclipse.dirigible.components.data.store.java.repository.Totals havingTotals =
+                        totalsOf("${check.targetGenFolder}", "${check.targetEntity}", refusing, havingSums);
+#else
+                org.eclipse.dirigible.components.data.store.java.repository.Totals havingTotals =
+                        new ${check.targetRepositoryClass}().totals(refusing, havingSums);
+#end
+                long refusingRows = havingTotals.count() > 0#foreach($term in $check.having)
+                        && #if($term.property)havingTotals.sum("${term.property}")#{else}java.math.BigDecimal.valueOf(havingTotals.count())#{end}.compareTo(new java.math.BigDecimal("${term.value}")) ${term.op} 0#{end} ? havingTotals.count() : 0L;
+#elseif($check.targetGenFolder)
                 long refusingRows = countRowsOf("${check.targetGenFolder}", "${check.targetEntity}", refusing);
 #else
                 long refusingRows = new ${check.targetRepositoryClass}().count(refusing);

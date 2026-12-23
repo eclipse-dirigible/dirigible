@@ -1223,6 +1223,23 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
     }
 
     /**
+     * {@link #totals(Class, Criteria, List, String)} of a GENERATED entity named as in
+     * {@link #countGenerated(String, String, Criteria)}, over the base values - a {@code notExists}
+     * check with {@code having:} on a model it cannot compile against (dirigible #9106).
+     *
+     * @param genFolder the owner model's generated folder name
+     * @param entity the entity's name
+     * @param criteria the query criteria
+     * @param sumProperties the numeric properties to sum; may be empty
+     * @return the count and the sums, or empty when no such entity is registered - its model is not
+     *         deployed
+     */
+    public Optional<Totals> totalsGenerated(String genFolder, String entity, Criteria criteria, List<String> sumProperties) {
+        return entityManager.findGenerated(genFolder, entity)
+                            .map(meta -> totals(meta.entityClass(), criteria, sumProperties, null));
+    }
+
+    /**
      * Execute an HQL/JPQL query against the entity. Parameters are bound by name. The query must select
      * map projections (default for dynamic-map entities — {@code from <entityName>} works out of the
      * box).
