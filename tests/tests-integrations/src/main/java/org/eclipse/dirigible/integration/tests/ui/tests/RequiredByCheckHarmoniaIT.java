@@ -185,25 +185,25 @@ class RequiredByCheckHarmoniaIT extends UserInterfaceIntegrationTest {
             {
               "checkmarks-model": {
                 "checks": {
-                  "Product_requiredWhen_0": "Стоките имат мярка",
+                  "Product_requiredWhen_unit": "Стоките имат мярка",
                   "Product_forbidWhen_1": "Посочете причина",
-                  "Receipt_requiredWhen_0": "Стоките имат мярка",
+                  "Receipt_requiredWhen_unit": "Стоките имат мярка",
                   "Receipt_forbidWhen_1": "Посочете причина",
-                  "ReceiptItem_requiredWhen_0": "Стоките имат мярка",
+                  "ReceiptItem_requiredWhen_unit": "Стоките имат мярка",
                   "ReceiptItem_forbidWhen_1": "Посочете причина",
-                  "Timesheet_requiredWhen_0": "Стоките имат мярка",
+                  "Timesheet_requiredWhen_unit": "Стоките имат мярка",
                   "Timesheet_forbidWhen_1": "Посочете причина",
-                  "Claim_requiredWhen_0": "Стоките имат мярка",
+                  "Claim_requiredWhen_unit": "Стоките имат мярка",
                   "Claim_forbidWhen_1": "Посочете причина",
-                  "ClaimItem_requiredWhen_0": "Стоките имат мярка",
+                  "ClaimItem_requiredWhen_unit": "Стоките имат мярка",
                   "ClaimItem_forbidWhen_1": "Посочете причина",
-                  "Expense_requiredWhen_0": "Стоките имат мярка",
+                  "Expense_requiredWhen_unit": "Стоките имат мярка",
                   "Expense_forbidWhen_1": "Посочете причина",
-                  "ExpenseNote_requiredWhen_0": "Стоките имат мярка",
+                  "ExpenseNote_requiredWhen_unit": "Стоките имат мярка",
                   "ExpenseNote_forbidWhen_1": "Посочете причина",
-                  "Bill_requiredWhen_0": "Стоките имат мярка",
+                  "Bill_requiredWhen_unit": "Стоките имат мярка",
                   "Bill_forbidWhen_1": "Посочете причина",
-                  "BillItem_requiredWhen_0": "Стоките имат мярка",
+                  "BillItem_requiredWhen_unit": "Стоките имат мярка",
                   "BillItem_forbidWhen_1": "Посочете причина"
                 }
               }
@@ -214,13 +214,19 @@ class RequiredByCheckHarmoniaIT extends UserInterfaceIntegrationTest {
 
     private static final String REASON_MISSING = "Посочете причина";
 
-    /** Defines {@code page()}, the generated page's data, and counts the writes the page sends. */
+    /**
+     * Defines {@code page()}, the generated page's data, and counts the writes the page sends. A POST
+     * to a controller's {@code /search} or {@code /count} is a read: the list a saved form returns to
+     * sends one of each.
+     */
     private static final String PREPARE = """
             window.page = () => Alpine.$data(document.querySelector('[x-data$="FormPage"], [x-data$="DocumentPage"]'));
             window.__writes = 0;
             var send = window.fetch;
             window.fetch = function (url, options) {
-              if (options && ['POST', 'PUT'].includes(options.method) && String(url).includes('Controller')) window.__writes++;
+              var path = String(url).split('?')[0];
+              if (options && ['POST', 'PUT'].includes(options.method) && path.includes('Controller')
+                  && !/\\/(search|count)$/.test(path)) window.__writes++;
               return send.apply(this, arguments);
             };
             """;
@@ -307,6 +313,7 @@ class RequiredByCheckHarmoniaIT extends UserInterfaceIntegrationTest {
     /** A created record's page has another address: the next page is opened once it has moved there. */
     private static void awaitCreated(String route) {
         assertEquals("true", poll("return String(!location.hash.includes('/create'))", "true"), route + " must create the record");
+        assertEquals("1", writes(), route + " must send the record once");
     }
 
     private static void clickCreate() {
@@ -344,13 +351,16 @@ class RequiredByCheckHarmoniaIT extends UserInterfaceIntegrationTest {
         assertEquals("1", poll("return String(window.__writes)", "1"), where + " must send a save the checks allow");
     }
 
-    /** Opens a page of the application afresh and waits for its form to settle. */
+    /**
+     * Opens a page of the application afresh and waits for its form and its translations: a refused
+     * save keeps the message it resolved, so one refused before the catalogs are there stays English.
+     */
     private void openPage(String route) {
         browser.openPath(APP + route);
         Selenide.refresh();
         assertEquals("true", poll("""
                 var root = document.querySelector('[x-data$="FormPage"], [x-data$="DocumentPage"]');
-                return String(!!root && !!window.Alpine && Alpine.$data(root).state !== 'loading');
+                return String(!!root && !!window.Alpine && Alpine.store('i18n').ready && Alpine.$data(root).state !== 'loading');
                 """, "true"), route + " must render");
         Selenide.executeJavaScript(PREPARE);
     }

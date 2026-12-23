@@ -123,6 +123,7 @@ class RelatedRegisterSheetHarmoniaIT extends UserInterfaceIntegrationTest {
         assertEquals("Invoices|2|INV-A1,INV-A2", poll(SHEET_REGISTER, "Invoices|2|INV-A1,INV-A2"::equals),
                 "the sheet must show the clicked customer's invoices, with their heading and count");
 
+        awaitSheetAtRest();
         Selenide.$$("[x-h-sheet] button")
                 .findBy(text("Back to list"))
                 .click();
@@ -136,6 +137,7 @@ class RelatedRegisterSheetHarmoniaIT extends UserInterfaceIntegrationTest {
         assertEquals("Invoices|2|INV-A1,INV-A2", poll(SHEET_REGISTER, "Invoices|2|INV-A1,INV-A2"::equals),
                 "the register must follow the selection while the sheet is open");
 
+        awaitSheetAtRest();
         Selenide.$$("[x-h-sheet] [x-data^='relatedPanel'] tbody tr")
                 .findBy(text("INV-A1"))
                 .$("button[aria-label='Open']")
@@ -144,6 +146,16 @@ class RelatedRegisterSheetHarmoniaIT extends UserInterfaceIntegrationTest {
                 poll("var s = Alpine.store('related'); return s.open ? String(s.src) : 'closed';", value -> !"closed".equals(value));
         assertTrue(dialog.contains("#/Invoice/" + acmeFirst + "/preview"),
                 "a register row's Open must open the invoice's own page: " + dialog);
+    }
+
+    /**
+     * Waits until the sheet has slid in. Its content is there before that, and a click sent while the
+     * sheet moves lands where the button was a frame earlier: beside it.
+     */
+    private void awaitSheetAtRest() {
+        assertEquals("0",
+                poll("return String(document.querySelector('[x-h-sheet][data-align=right]').getAnimations().length);", "0"::equals),
+                "the sheet must stop moving");
     }
 
     /** Clicks the list's row of a customer, as a user does, once the sheet is closed. */

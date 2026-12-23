@@ -2,7 +2,7 @@
 
 **Contents**
 
-- Where the red came from (2026-10-20 to 2026-12-18, 22 "master green again" fixes)
+- Where the red came from (2026-10-20 to 2026-12-22, 23 "master green again" fixes)
 - Before you push: run what the gate will not
 - Running one IT on PostgreSQL locally
 - Writing an IT that stays green
@@ -15,16 +15,19 @@ build and the nightly run the **whole** suite - the `ui`, `slow` and `samples` s
 PostgreSQL** (`ci-overview.md`). Everything below is about the gap between the two: a PR can be green and still turn
 master red, and every PR pushed after that inherits the red until someone fixes it.
 
-### Where the red came from (2026-10-20 to 2026-12-18, 22 "master green again" fixes)
+### Where the red came from (2026-10-20 to 2026-12-22, 23 "master green again" fixes)
 
 | Cause | Fixes | Examples | The check that would have caught it before merge |
 | ----- | ----- | -------- | ------------------------------------------------ |
 | PostgreSQL-only SQL, identifier or type | 6 | VARBINARY (#8292), quoted system table (#9433), unquoted model table (#8394), bare `CHAR` (#7975), H2 schema names in a guard (#9523) | run the new IT on PostgreSQL |
 | A product change broke an IT in a shard the gate skips | 5 | changed sentence (#9308), aria-label (#9065), template class (#8681), async `trigger()` (#9512 -> IntentCallActionSampleIT) | grep the tests for the old value, run the hits by name |
-| Two PRs that passed alone, failed together | 2 | #8913 + #8914, #8891 + #8898 | `gh pr update-branch` and rerun after the sibling merged |
+| Two PRs that passed alone, failed together | 3 | #8913 + #8914, #8891 + #8898, #9641 + #9513 (check keys) | `gh pr update-branch` and rerun after the sibling merged |
 | Async UI read, stale or ambiguous element | 4 | read before `x-show` revealed (#8396), two terminal elements (#9470), `.form` vs `.form.gen` (#8530) | poll for the final value; unique selector |
 | Timing | 5 | scheduler minute tick (#9456), file-watcher sampling (#9470), dropped STOMP frame (#8272) | drive the job yourself; wait, never sample once |
 | Random data in an assertion | 1 | `doesNotContain("12")` on a body with a random `requestId` UUID (McpOAuthIT) | assert on a key, never on a short literal |
+| Click on an element that is still moving | 1 | a button in the record sheet, clicked during its 200 ms slide: the click landed on the cell beside it and nothing threw (RelatedRegisterSheetHarmoniaIT) | wait until `getAnimations()` of the moving element is empty |
+| Text resolved before the catalogs loaded | 1 | a save refused too early kept its English message (RequiredByCheckHarmoniaIT) | in a test in another language, wait for `Alpine.store('i18n').ready` |
+| Request counter that counts reads | 1 | `POST /search` and `POST /count` taken for writes (RequiredByCheckHarmoniaIT) | count by the exact path |
 | Stub server stalls on a large request | 1 | the fake AI server answered a ~480 KB request unread (BuilderShellLanguageIT) | the stub reads the body |
 
 ### Before you push: run what the gate will not
