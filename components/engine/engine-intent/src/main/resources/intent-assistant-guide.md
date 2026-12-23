@@ -4033,9 +4033,12 @@ It expands to `{ name: fromDate, target, op: ge }` + `{ name: toDate, target, op
 default preset's moments (`from:` / `to:` rename them). The report page shows a Period select beside the two
 dates - choosing a preset fills both, editing a date switches it to Custom - and the page title and the
 dashboard tile name the window ("Sales By Product (Last 30 days)"). Presets: `last7Days`, `last30Days`,
-`currentMonth`, `previousMonth`, `currentQuarter`, `lastQuarter` (the previous full quarter), `yearToDate`,
-`currentYear`, `previousYear`; Custom is always offered. `default: custom` opens on all time. Both `default`
-and `presets` are optional (last 30 days, and the five above). Not on a `kind: balance|statement|ledger`
+`next30Days`, `next90Days` (today and the 29 / 89 days ahead), `currentMonth`, `previousMonth`,
+`currentQuarter`, `lastQuarter` (the previous full quarter), `yearToDate`, `currentYear`, `previousYear`;
+Custom is always offered. A report over rows dated ahead (booked leave, planned deliveries, due dates)
+takes a forward default - `default: next90Days` - so its tile stays bounded without hiding them.
+`default: custom` opens on all time. Both `default` and `presets` are optional (last 30 days, and the five
+above). Not on a `kind: balance|statement|ledger`
 report, which declares its own window. Prefer `period:` over a moment-filter whenever the reader may want
 another window.
 
