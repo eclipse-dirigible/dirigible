@@ -157,6 +157,7 @@ public class CsvimSynchronizer extends MultitenantBaseSynchronizer<Csvim, Long> 
 
         try {
             Csvim maybe = getService().findByKey(csvim.getKey());
+            List<CsvFile> dropped = List.of();
             if (maybe != null) {
                 csvim.setId(maybe.getId());
                 csvim.getFiles()
@@ -167,13 +168,43 @@ public class CsvimSynchronizer extends MultitenantBaseSynchronizer<Csvim, Long> 
                                                .getId());
                          }
                      });
+                dropped = droppedFiles(maybe, csvim);
             }
             Csvim result = getService().save(csvim);
+            if (!dropped.isEmpty()) {
+                // the stored definition is what a tenant created later is initialized from: a file the
+                // definition no longer names must not stay in it, or that tenant's import asks for a CSV
+                // that is gone and fails
+                csvFileService.deleteByIds(dropped.stream()
+                                                  .map(CsvFile::getId)
+                                                  .toList());
+                logger.info("CSVIM [{}] no longer names [{}]: removed from its stored definition", csvim.getLocation(), dropped.stream()
+                                                                                                                               .map(CsvFile::getFile)
+                                                                                                                               .toList());
+            }
             return List.of(result);
         } catch (Exception e) {
             logger.error("Failed to save CSVIM [{}], content: [{}]", csvim, new String(content), e);
             throw new ParseException(e.getMessage(), 0);
         }
+    }
+
+    /**
+     * The files a stored definition holds that the definition as it now reads no longer names.
+     *
+     * @param stored the definition as stored
+     * @param parsed the definition as it now reads
+     * @return the stored files to remove
+     */
+    static List<CsvFile> droppedFiles(Csvim stored, Csvim parsed) {
+        if (stored.getFiles() == null) {
+            return List.of();
+        }
+        return stored.getFiles()
+                     .stream()
+                     .filter(file -> file.getId() != null && parsed.getFileByKey(file.getKey())
+                                                                   .isEmpty())
+                     .toList();
     }
 
     /**
