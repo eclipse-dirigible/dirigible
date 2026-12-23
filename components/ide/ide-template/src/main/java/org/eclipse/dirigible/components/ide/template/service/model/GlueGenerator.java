@@ -2201,6 +2201,8 @@ class GlueGenerator {
         // only names them in its javadoc.
         context.put("hasCopies", strOr(item, "hasCopies", "false"));
         context.put("copySummary", strOr(item, "copySummary", ""));
+        // The as-of mode (#7916): the register start column's type, or "" for a lookup by period.
+        context.put("asOf", strOr(item, "asOf", ""));
     }
 
     /**

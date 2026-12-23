@@ -10,12 +10,14 @@
 package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
+import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -55,6 +57,8 @@ class IntentResolveCopyOnWriteIT extends IntegrationTest {
     private static final String PRICE_LIST_ITEMS = API + "pricelistitem/PriceListItemController";
     private static final String INVOICES = API + "salesinvoice/SalesInvoiceController";
     private static final String LINES = API + "salesinvoice/SalesInvoiceItemController";
+    private static final String CURRENCIES = API + "currency/CurrencyController";
+    private static final String RATES = API + "currencyrate/CurrencyRateController";
 
     private static final String INTENT_YAML = """
             name: resolvecopy
@@ -85,13 +89,29 @@ class IntentResolveCopyOnWriteIT extends IntegrationTest {
                 relations:
                   - { name: PriceList, kind: manyToOne, to: PriceList }
                   - { name: Product,   kind: manyToOne, to: Product }
+              - name: Currency
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: code, type: string, length: 3 }
+              # a dated series: one rate per currency per publication day, in force until the next (#7916)
+              - name: CurrencyRate
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: date, type: date }
+                  - { name: rate, type: decimal, precision: 18, scale: 6 }
+                relations:
+                  - { name: Currency, kind: manyToOne, to: Currency }
               - name: SalesInvoice
                 fields:
                   - { name: id,       type: integer, primaryKey: true, generated: true }
                   - { name: issuedOn, type: date }
                   - { name: net,      type: decimal, precision: 18, scale: 2, aggregate: true }
+                  - { name: rate,     type: decimal, precision: 18, scale: 6 }
+                  - { name: rateResolution, type: string, length: 20, readOnly: true }
                 relations:
                   - { name: Customer, kind: manyToOne, to: Customer }
+                  - { name: Currency, kind: manyToOne, to: Currency }
+                  - { name: CurrencyRate, kind: manyToOne, to: CurrencyRate }
               - name: SalesInvoiceItem
                 fields:
                   - { name: id,       type: integer, primaryKey: true, generated: true }
@@ -114,6 +134,14 @@ class IntentResolveCopyOnWriteIT extends IntegrationTest {
                 match: { Product: Product, PriceList: SalesInvoice.Customer.PriceList }
                 between: { start: validFrom, end: validTo, value: SalesInvoice.issuedOn }
                 copy: { price: price }
+              - name: invoiceRate
+                event: { onCreate: SalesInvoice }
+                set: CurrencyRate
+                from: CurrencyRate
+                match: { Currency: Currency }
+                between: { start: date, value: issuedOn, asOf: true }
+                copy: { rate: rate }
+                outcome: rateResolution
             """;
 
     @Autowired
@@ -169,6 +197,55 @@ class IntentResolveCopyOnWriteIT extends IntegrationTest {
                                                  .post(LINES)
                                                  .then()
                                                  .statusCode(400));
+    }
+
+    /**
+     * As of the date (#7916): with rates published on the 1st and the 15th - stored newest first, so
+     * the answer cannot come from insertion order - an invoice dated the 10th takes the 1st's rate, one
+     * dated the 15th the 15th's, and one dated before the 1st none at all (notFound). Two rates
+     * published on the same day are a tie, left to a person (ambiguous). The rate is copied on the
+     * create itself; the handler then links the row in force and records the outcome.
+     */
+    @Test
+    void an_invoice_takes_the_newest_rate_on_or_before_its_date() {
+        generateProject();
+        publishProject();
+        synchronizationProcessor.forceProcessSynchronizers();
+
+        int eur = id(post(CURRENCIES, "{\"Code\":\"EUR\"}"));
+        int usd = id(post(CURRENCIES, "{\"Code\":\"USD\"}"));
+        post(RATES, "{\"Currency\":" + eur + ",\"Date\":\"2026-03-15\",\"Rate\":1.96}");
+        int first = id(post(RATES, "{\"Currency\":" + eur + ",\"Date\":\"2026-03-01\",\"Rate\":1.95}"));
+        post(RATES, "{\"Currency\":" + usd + ",\"Date\":\"2026-03-01\",\"Rate\":1.80}");
+        post(RATES, "{\"Currency\":" + usd + ",\"Date\":\"2026-03-01\",\"Rate\":1.81}");
+
+        JsonPath tenth = post(INVOICES, "{\"Currency\":" + eur + ",\"IssuedOn\":\"2026-03-10\"}");
+        assertDecimal("1.95", tenth.get("Rate"), "an invoice dated the 10th must take the 1st's rate");
+        assertDecimal("1.96", post(INVOICES, "{\"Currency\":" + eur + ",\"IssuedOn\":\"2026-03-15\"}").get("Rate"),
+                "an invoice dated the 15th must take the 15th's rate");
+        JsonPath before = post(INVOICES, "{\"Currency\":" + eur + ",\"IssuedOn\":\"2026-02-28\"}");
+        assertNull(before.get("Rate"), "an invoice dated before the first rate must take none");
+        JsonPath tie = post(INVOICES, "{\"Currency\":" + usd + ",\"IssuedOn\":\"2026-03-10\"}");
+        assertNull(tie.get("Rate"), "two rates on the newest day must not be picked from");
+
+        assertEquals(first, ((Number) awaitOutcome(id(tenth), "found").get("CurrencyRate")).intValue(),
+                "the handler must link the rate in force on the 10th");
+        assertNull(awaitOutcome(id(before), "notFound").get("CurrencyRate"), "no rate on or before the date links nothing");
+        assertNull(awaitOutcome(id(tie), "ambiguous").get("CurrencyRate"), "a tie links nothing");
+    }
+
+    /** The invoice once the handler has stamped the expected outcome on it. */
+    private JsonPath awaitOutcome(int invoice, String outcome) {
+        AtomicReference<JsonPath> found = new AtomicReference<>();
+        await().atMost(Duration.ofSeconds(30))
+               .pollInSameThread()
+               .pollInterval(Duration.ofMillis(250))
+               .until(() -> {
+                   found.set(get(INVOICES + "/" + invoice));
+                   return outcome.equals(found.get()
+                                              .get("RateResolution"));
+               });
+        return found.get();
     }
 
     private static int id(JsonPath body) {

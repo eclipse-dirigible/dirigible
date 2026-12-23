@@ -6815,6 +6815,12 @@ the record carries - the lookup never replaces it.
 - `between.start` / `between.end` are register date fields, `between.value` the record's date. Either
   bound may be omitted (open-ended = still valid); the end is **inclusive**, and a date-only bound
   covers its whole day.
+- **A dated series - exchange rates, price changes, tax rates - is `between: { start: date, value:
+  issuedOn, asOf: true }`.** Each row has only the date it takes effect and stands until a newer one
+  replaces it; the lookup takes the NEWEST row whose `start` is on or before `value`. Two rows on that
+  same date are `ambiguous`; none on or before it is `notFound`. `asOf` needs `start` and takes no
+  `end`. Do not model a series with `start` alone (every older row is open-ended, so every lookup is
+  ambiguous) or with a hand-kept `end` (a weekend or holiday with no row is notFound).
 - Only the resolved relation, the copied scalars, the outcome and the status are written - nothing
   else of the record - and the RESULT (relation + copies + outcome) is written FIRST, separately from
   the routing status. A

@@ -3443,6 +3443,13 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                                                    .get("start")));
             e.put("endProperty", property(resolve.getBetween()
                                                  .get("end")));
+            // As of the date (#7916): the newest row on or before it, queried with the date as the start
+            // column's own type. Put only when set, so a period lookup's glue stays byte-identical.
+            if ("true".equals(resolve.getBetween()
+                                     .get("asOf"))) {
+                e.put("asOf", fieldNamed(register, resolve.getBetween()
+                                                          .get("start")).getType());
+            }
             e.put("valueProperty", period.label());
             e.put("valueExpression", period.expression());
             // The hops EVERY path of this lookup needs, accumulated once - registered while the longer
@@ -3614,6 +3621,9 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             for (String key : List.of("name", "className", "guardTerms", "registerEntity", "registerPerspective", "matches", "filters",
                     "startProperty", "endProperty", "valueProperty", "valueExpression", "pathLoads", "copies")) {
                 lookup.put(key, resolve.get(key));
+            }
+            if (resolve.containsKey("asOf")) {
+                lookup.put("asOf", resolve.get("asOf"));
             }
             // The event the lookup is bound to: a create-bound one fills the create, an update-bound one the
             // update.
