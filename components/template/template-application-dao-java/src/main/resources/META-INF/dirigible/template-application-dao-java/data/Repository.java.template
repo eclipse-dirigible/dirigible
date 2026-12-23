@@ -709,6 +709,24 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         }
         return issued;
     }
+#if($share.servesLatest == "true")
+
+    /**
+     * The file a share link of a ${name} serves (intent {@code share: serves: latest}, #9566): the
+     * record's newest stored ${share.copyEntity}, read on every open - so a ${name} revised and
+     * re-published under the same number reaches every link already handed out. Asked only after
+     * isShareable said yes, and only for the link's own record; a revision not yet re-published has no
+     * stored copy, so the link keeps serving the last published one.
+     */
+    @Override
+    public java.util.Optional<org.eclipse.dirigible.components.engine.share.ShareSubject.SharedFile> servedFile(String recordId,
+            org.eclipse.dirigible.components.engine.share.ShareSubject.SharedFile createdWith) {
+        var issued = issuedCopy(#foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end.valueOf(recordId));
+        return issued == null ? java.util.Optional.empty()
+                : java.util.Optional.of(new org.eclipse.dirigible.components.engine.share.ShareSubject.SharedFile(issued.StoragePath,
+                        issued.FileName, issued.ContentType));
+    }
+#end
 
     /**
      * The life in days of a share link created now on a ${name} - the single reading of it, used by the

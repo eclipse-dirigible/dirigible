@@ -42,7 +42,7 @@ The engine itself (architecture, generators, the assistants, glue) is described 
 | [`intent-dsl/imports-exports.md`](intent-dsl/imports-exports.md) | `imports:`, `exports:`, `captures:` |
 | [`intent-dsl/print.md`](intent-dsl/print.md) | `fileName:`, print templates, the one-hop reach of a print, the stored Snapshot, `audit: true` on a print |
 | [`intent-dsl/actions.md`](intent-dsl/actions.md) | `call:`, `description:`, `submit:`, `multiselect`, `default:`, `destructive: true`, dialog inputs |
-| [`intent-dsl/sharing.md`](intent-dsl/sharing.md) | `share:`, `{shareUrl}`, `expiry:` |
+| [`intent-dsl/sharing.md`](intent-dsl/sharing.md) | `share:`, `{shareUrl}`, `expiry:`, `serves:` |
 | [`intent-dsl/tools.md`](intent-dsl/tools.md) | `tools:`, `aggregate:`, `create:` / `update:` proposals |
 | [`intent-dsl/translations.md`](intent-dsl/translations.md) | `multilingual: true`, `languages:`, `language:` on a seed, catalog messages, refusals from the catalog |
 | [`intent-dsl/storage.md`](intent-dsl/storage.md) | `renamedFrom:` / `dropped:`, relation indexes, defaults on update, system-owned columns, `history: true` |

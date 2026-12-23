@@ -114,9 +114,11 @@ public class ShareLinkService {
      * A resolved link and the bytes it serves.
      *
      * @param link the link
-     * @param content the stored file
+     * @param file the stored file it serves - the one it was created with, or its record's newest copy
+     *        when the entity declared {@code serves: latest} (#9566)
+     * @param content the stored file's bytes
      */
-    record Opened(ShareLink link, byte[] content) {
+    record Opened(ShareLink link, ShareSubject.SharedFile file, byte[] content) {
     }
 
     /**
@@ -265,22 +267,29 @@ public class ShareLinkService {
         }
         try {
             Instant now = clock.instant();
-            Optional<ShareLink> link = store.findByTokenHash(ShareTokens.hash(token))
-                                            .filter(found -> found.isLive(now));
-            if (link.isEmpty() || !stillShareable(link.get(), now)) {
+            Optional<ShareLink> found = store.findByTokenHash(ShareTokens.hash(token))
+                                             .filter(live -> live.isLive(now));
+            if (found.isEmpty()) {
                 return Optional.empty();
             }
-            byte[] content = read(link.get());
+            ShareLink link = found.get();
+            Optional<ShareSubject> subject = subject(link.entity());
+            if (subject.isEmpty()) {
+                LOGGER.debug("Share link [{}] names [{}], which no published application shares", link.id(), link.entity());
+                return Optional.empty();
+            }
+            if (!stillShareable(link, subject.get(), now)) {
+                return Optional.empty();
+            }
+            Optional<ShareSubject.SharedFile> file = servedFile(link, subject.get());
+            byte[] content = file.map(served -> read(link, served))
+                                 .orElse(null);
             if (content == null) {
                 return Optional.empty();
             }
-            store.recordOpen(link.get()
-                                 .id(),
-                    now, address, userAgent);
-            LOGGER.info("Share link [{}] opened from [{}]", link.get()
-                                                                .id(),
-                    LogSanitizer.sanitize(address));
-            return Optional.of(new Opened(link.get(), content));
+            store.recordOpen(link.id(), now, address, userAgent);
+            LOGGER.info("Share link [{}] opened from [{}]", link.id(), LogSanitizer.sanitize(address));
+            return Optional.of(new Opened(link, file.get(), content));
         } catch (SQLException e) {
             throw new IllegalStateException("Failed to resolve a share link", e);
         }
@@ -294,16 +303,10 @@ public class ShareLinkService {
      * answer - not published, or its entity no longer declares {@code share:} - gets none of its links
      * served, and none revoked: a regeneration in progress must not destroy them.
      */
-    private boolean stillShareable(ShareLink link, Instant now) throws SQLException {
-        Optional<ShareSubject> subject = subject(link.entity());
-        if (subject.isEmpty()) {
-            LOGGER.debug("Share link [{}] names [{}], which no published application shares", link.id(), link.entity());
-            return false;
-        }
+    private boolean stillShareable(ShareLink link, ShareSubject subject, Instant now) throws SQLException {
         boolean shareable;
         try {
-            shareable = subject.get()
-                               .isShareable(link.recordId());
+            shareable = subject.isShareable(link.recordId());
         } catch (RuntimeException e) {
             LOGGER.warn("Share link [{}] was not served: [{}] could not say whether record [{}] is shareable", link.id(), link.entity(),
                     link.recordId(), e);
@@ -328,12 +331,34 @@ public class ShareLinkService {
                        .findFirst();
     }
 
-    /** The stored file of a link, or {@code null} when it is gone (its record was deleted). */
-    private byte[] read(ShareLink link) {
+    /**
+     * The stored file the link serves now (#9566): the one it was created with, unless its entity
+     * declared that its links follow the record's newest stored copy. Asked of the subject the link was
+     * created under, for the link's own record, after the record was found shareable - so the answer
+     * can be another revision of the same document and never another document. A record with no stored
+     * copy left answers nothing; the link is not revoked for that, as a copy may be minted again.
+     */
+    private Optional<ShareSubject.SharedFile> servedFile(ShareLink link, ShareSubject subject) {
+        ShareSubject.SharedFile createdWith = new ShareSubject.SharedFile(link.storagePath(), link.fileName(), link.contentType());
+        Optional<ShareSubject.SharedFile> served;
         try {
-            return storedFiles.read(link.storagePath());
+            served = subject.servedFile(link.recordId(), createdWith);
+        } catch (RuntimeException e) {
+            LOGGER.warn("Share link [{}] was not served: [{}] could not say which stored file of record [{}] it serves", link.id(),
+                    link.entity(), link.recordId(), e);
+            return Optional.empty();
+        }
+        return served == null ? Optional.empty()
+                : served.filter(file -> file.storagePath() != null && !file.storagePath()
+                                                                           .isBlank());
+    }
+
+    /** The stored file of a link, or {@code null} when it is gone (its record was deleted). */
+    private byte[] read(ShareLink link, ShareSubject.SharedFile file) {
+        try {
+            return storedFiles.read(file.storagePath());
         } catch (IOException e) {
-            LOGGER.warn("Share link [{}] names a stored file that cannot be read [{}]", link.id(), link.storagePath(), e);
+            LOGGER.warn("Share link [{}] names a stored file that cannot be read [{}]", link.id(), file.storagePath(), e);
             return null;
         }
     }

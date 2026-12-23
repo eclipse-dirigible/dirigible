@@ -7012,6 +7012,9 @@ public final class IntentParser {
      * <li>{@code roles:} - who may create and revoke links, each declared under {@code permissions}.
      * The key is required and an empty list is legal: it admits nobody, exactly like an empty print
      * feeder gate. Left out, the gate would have to be guessed.</li>
+     * <li>{@code serves:}, when declared, is {@code created} (the default - the copy the link was
+     * created with) or {@code latest} (the record's newest stored copy, read on every open, #9566).
+     * Anything else would leave the reader's document to a guess.</li>
      * <li>no personal scope - a link is a bearer credential, so a record that belongs to the signed-in
      * person (its own {@code personal: true} relation, or one on a composition ancestor) stays behind
      * sign-in.</li>
@@ -7026,6 +7029,11 @@ public final class IntentParser {
             validateVisibleWhenTerms(entity, byName, share.getWhen(), subject + " when", issues);
         }
         validateShareCopy(model, entity, share, byName, subject, issues);
+        if (share.getServes() != null && !ShareIntent.SERVES_CREATED.equals(share.getServes()) && !share.servesLatest()) {
+            issues.add(subject + " serves [" + share.getServes() + "] must be `" + ShareIntent.SERVES_CREATED
+                    + "` (the default - a link serves the copy it was created with) or `" + ShareIntent.SERVES_LATEST
+                    + "` (a link serves the record's newest stored copy, so a re-published revision reaches it)");
+        }
         if (share.getRoles() == null) {
             issues.add(subject + " needs roles - who may create and revoke links, e.g. `roles: [" + entity.getName()
                     + "Share]`; an empty list admits nobody");

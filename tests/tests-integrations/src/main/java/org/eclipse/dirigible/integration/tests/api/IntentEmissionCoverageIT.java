@@ -1358,10 +1358,10 @@ class IntentEmissionCoverageIT extends IntegrationTest {
     // notifications and task write-backs, which never reach save().
     private static final String INTENT_YAML_FILES = """
               # share: (#8613) - the issued copy may be handed out through a link while the condition
-              # holds, by the one role the fixture declares.
+              # holds, by the one role the fixture declares; a link serves the newest copy (#9566).
               - name: Archive
                 function: Document
-                share: { when: "title != Draft", copy: ArchiveCopy, roles: [Payroll] }
+                share: { when: "title != Draft", copy: ArchiveCopy, serves: latest, roles: [Payroll] }
                 fields:
                   - { name: id,    type: integer, primaryKey: true, generated: true }
                   - { name: title, type: string, length: 60, required: true, function: DocumentTitle }
@@ -2892,6 +2892,11 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                         && repositoryCode.contains("ArchiveCopyRepository().findAll("),
                 "the repository must contribute the share subject with the declared condition, and read the issued copy: "
                         + repositoryCode);
+        // serves: latest (#9566): an Archive's link serves the record's newest stored copy.
+        assertTrue(
+                repositoryCode.contains("servedFile(String recordId,")
+                        && repositoryCode.contains("var issued = issuedCopy(Integer.valueOf(recordId));"),
+                "a serves: latest entity must answer its newest stored copy for a link: " + repositoryCode);
         String controller = contentOf("gen/emission/api/archive/ArchiveController.java");
         assertTrue(controller.contains("@Get(\"/{id}/share-links\")") && controller.contains("@Post(\"/{id}/share-links\")")
                 && controller.contains("@Delete(\"/{id}/share-links/{linkId}\")") && controller.contains("if (!isInAnyRole(\"Payroll\")) {")
