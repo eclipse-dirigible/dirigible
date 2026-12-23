@@ -811,6 +811,50 @@ class EdmIntentGeneratorTest {
         assertNull(countryFk.get("widgetDependsOnProperty"));
     }
 
+    /**
+     * A City picker narrowed by the Country and by the Region when one is picked (#9619): the first
+     * trigger keeps the scalar attributes a one-trigger picker has, and the rest are listed in
+     * {@code widgetDependsOnMore} with their defaults resolved the same way.
+     */
+    @Test
+    void severalDependsOnTriggersListTheOnesAfterTheFirst() {
+        String yaml =
+                """
+                        name: places
+                        entities:
+                          - name: Country
+                            fields:
+                              - { name: id, type: integer, primaryKey: true, generated: true }
+                          - name: Region
+                            fields:
+                              - { name: id, type: integer, primaryKey: true, generated: true }
+                            relations:
+                              - { name: Country, kind: manyToOne, to: Country }
+                          - name: City
+                            fields:
+                              - { name: id, type: integer, primaryKey: true, generated: true }
+                            relations:
+                              - { name: Country, kind: manyToOne, to: Country }
+                              - { name: Region, kind: manyToOne, to: Region }
+                          - name: Address
+                            fields:
+                              - { name: id, type: integer, primaryKey: true, generated: true }
+                            relations:
+                              - { name: Country, kind: manyToOne, to: Country }
+                              - { name: Region, kind: manyToOne, to: Region, dependsOn: { relation: Country, filterBy: Country } }
+                              - { name: City, kind: manyToOne, to: City, dependsOn: [{ relation: Country, filterBy: Country }, { relation: Region, filterBy: Region }] }
+                        """;
+        Map<String, Object> address =
+                entityByName(entities(EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml), "places")), "Address");
+
+        Map<String, Object> city = propertyByName(address, "City");
+        assertEquals("Country", city.get("widgetDependsOnProperty"));
+        assertEquals("Id", city.get("widgetDependsOnValueFrom"));
+        assertEquals("Country", city.get("widgetDependsOnFilterBy"));
+        assertEquals(List.of(Map.of("property", "Region", "valueFrom", "Id", "filterBy", "Region")), city.get("widgetDependsOnMore"));
+        assertNull(propertyByName(address, "Region").get("widgetDependsOnMore"), "one trigger is emitted as it always was");
+    }
+
     @Test
     void relationMajorFalseEmitsWidgetIsMajorFalseAndDefaultsTrue() {
         String yaml = """

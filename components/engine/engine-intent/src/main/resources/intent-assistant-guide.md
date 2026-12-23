@@ -555,6 +555,17 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   The canonical shapes:
   - cascade - City narrowed to the chosen Country:
     `- { name: City, kind: manyToOne, to: City, dependsOn: { relation: Country, filterBy: Country } }`
+  - **several triggers** (relation only) - a list of the mappings above; every trigger that holds a
+    value narrows the picker, an empty one does not. City narrowed to the Region when one is picked,
+    and to the Country otherwise (Region optional):
+    ```yaml
+    - name: City
+      kind: manyToOne
+      to: City
+      dependsOn:
+        - { relation: Country, filterBy: Country }
+        - { relation: Region, filterBy: Region }
+    ```
   - narrow-to-referenced - UoM auto-selected from the product's unit:
     `- { name: UoM, kind: manyToOne, to: UoM, dependsOn: { relation: Product, valueFrom: UoM } }`
   - auto-populate - price copied from the chosen product:

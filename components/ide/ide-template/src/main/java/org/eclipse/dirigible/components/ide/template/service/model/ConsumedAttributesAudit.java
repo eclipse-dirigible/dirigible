@@ -99,9 +99,10 @@ public class ConsumedAttributesAudit {
             "extensionReferencedEntity", "extensionReferencedModel", "relationshipCardinality", "relationshipIdentityLabel",
             "relationshipIdentityProperty", "relationshipMasterDeleteRefused", "relationshipOwner", "relationshipPartnerIdentityLabel",
             "relationshipPartnerIdentityProperty", "relationshipPartner", "relationshipPersonal", "relationshipPersonalReadOnly",
-            "widgetDependsOnHeaderEntity", "widgetDependsOnValueBy", "widgetDependsOnValueByHeaderEntity", "widgetLength",
-            "widgetOptionsEntityPerspectiveName", "widgetOptionsFilterBy", "widgetOptionsFilterValue", "widgetOptionsFilterValueJs",
-            "visibleWhen", "fixedWhenReferencedMessage", "treeEdge", "treeEdgeMessage", "generateLineReleases",
+            "widgetDependsOnHeaderEntity", "widgetDependsOnMore", "widgetDependsOnValueBy", "widgetDependsOnValueByHeaderEntity",
+            "widgetLength", "widgetOptionsEntityPerspectiveName", "widgetOptionsFilterBy", "widgetOptionsFilterValue",
+            "widgetOptionsFilterValueJs", "visibleWhen", "fixedWhenReferencedMessage", "treeEdge", "treeEdgeMessage",
+            "generateLineReleases",
             // Read by the intent generator of ANOTHER model, off this one's .model (#8243).
             "statusStages",
             // Carried into the generated code under a name a stage derives: the authored pattern message

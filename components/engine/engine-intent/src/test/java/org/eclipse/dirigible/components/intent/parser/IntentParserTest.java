@@ -20,6 +20,7 @@ import java.util.Map;
 
 import org.eclipse.dirigible.components.intent.model.CheckIntent;
 import org.eclipse.dirigible.components.intent.model.CustomWidgetIntent;
+import org.eclipse.dirigible.components.intent.model.DependsOnIntent;
 import org.eclipse.dirigible.components.intent.model.FieldIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
 import org.eclipse.dirigible.components.intent.model.NumberIntent;
@@ -598,6 +599,90 @@ class IntentParserTest {
                              .getDependsOn();
         assertEquals("Country", dependsOn.getRelation());
         assertEquals("Country", dependsOn.getFilterBy());
+    }
+
+    /** Country -> Region -> City, where only some countries have regions (#9619). */
+    private static final String SEVERAL_TRIGGERS = """
+            name: places
+            entities:
+              - name: Country
+                fields:
+                  - { name: id, type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string }
+              - name: Region
+                fields:
+                  - { name: id, type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string }
+                relations:
+                  - { name: Country, kind: manyToOne, to: Country }
+              - name: City
+                fields:
+                  - { name: id, type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string }
+                relations:
+                  - { name: Country, kind: manyToOne, to: Country }
+                  - { name: Region, kind: manyToOne, to: Region }
+              - name: Address
+                fields:
+                  - { name: id, type: integer, primaryKey: true, generated: true }
+                relations:
+                  - { name: Country, kind: manyToOne, to: Country }
+                  - { name: Region, kind: manyToOne, to: Region, dependsOn: { relation: Country, filterBy: Country } }
+                  - name: City
+                    kind: manyToOne
+                    to: City
+                    dependsOn:
+                      - { relation: Country, filterBy: Country }
+                      - { relation: Region, filterBy: Region }
+            """;
+
+    @Test
+    void aRelationMayDependOnSeveralTriggers() {
+        List<RelationIntent> relations = IntentParser.parse(SEVERAL_TRIGGERS)
+                                                     .getEntities()
+                                                     .get(3)
+                                                     .getRelations();
+        List<DependsOnIntent> city = relations.get(2)
+                                              .getDependsOnTriggers();
+        assertEquals(List.of("Country", "Region"), city.stream()
+                                                       .map(DependsOnIntent::getRelation)
+                                                       .toList());
+        assertEquals("Region", city.get(1)
+                                   .getFilterBy());
+        assertEquals("Country", relations.get(2)
+                                         .getDependsOn()
+                                         .getRelation(),
+                "the first trigger is the one the single-trigger readers see");
+        assertEquals(1, relations.get(1)
+                                 .getDependsOnTriggers()
+                                 .size(),
+                "the one-trigger form is a list of one");
+    }
+
+    @Test
+    void eachTriggerOfADependsOnListIsChecked() {
+        assertIssue(SEVERAL_TRIGGERS.replace("{ relation: Region, filterBy: Region }", "{ relation: Country, filterBy: Country }"),
+                "dependsOn lists the trigger [Country] twice");
+        assertIssue(SEVERAL_TRIGGERS.replace("{ relation: Region, filterBy: Region }", "{ relation: Region, filterBy: district }"),
+                "filterBy [district] is not a field or to-one relation of [City]");
+        assertIssue(SEVERAL_TRIGGERS.replace("{ relation: Region, filterBy: Region }", "{ relation: Region, filterBy: Region, when: x }"),
+                "unknown key [when]");
+        assertIssue(SEVERAL_TRIGGERS.replace(
+                "{ name: Region, kind: manyToOne, to: Region, dependsOn: { relation: Country, filterBy: Country } }",
+                "{ name: Region, kind: manyToOne, to: Region, dependsOn: [] }"), "dependsOn lists no trigger");
+        String address = "  - name: Address\n    fields:\n";
+        assertIssue(
+                SEVERAL_TRIGGERS.replace(address,
+                        address + "      - { name: note, type: string, dependsOn: [{ relation: Country, valueFrom: name }] }\n"),
+                "field [note] dependsOn takes one trigger");
+    }
+
+    private static void assertIssue(String yaml, String expected) {
+        IntentValidationException ex = assertThrows(IntentValidationException.class, () -> IntentParser.parse(yaml));
+        assertTrue(ex.getIssues()
+                     .stream()
+                     .anyMatch(i -> i.contains(expected)),
+                "expected [" + expected + "], got: " + ex.getIssues());
     }
 
     @Test

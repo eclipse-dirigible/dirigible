@@ -858,6 +858,22 @@ function basePage() {
         : T('application-core:shell.picker.firstRows', 'First {{count}} shown - type to search all', { count: this.pickerPageSize });
     },
 
+    /**
+     * The conditions a picker narrowed by several Depends-On triggers is read under (#9619): for each
+     * trigger that holds a value in `source`, its record's `valueFrom` compared with the picker
+     * target's `filterBy`. A trigger that is empty, or whose record leaves the value empty, adds none.
+     */
+    async dependsOnConditions(source, triggers) {
+      const conditions = await Promise.all(triggers.map(async (t) => {
+        const value = source[t.property];
+        if (value == null || value === '') return null;
+        const rec = await App.services.api.get(t.url + '/' + encodeURIComponent(value), { baseUrl: '' });
+        const from = rec == null ? null : rec[t.valueFrom];
+        return from == null || from === '' ? null : { propertyName: t.filterBy, operator: 'EQ', value: from };
+      }));
+      return conditions.filter(Boolean);
+    },
+
     /** `options` and, after them, those of `added` it does not list yet - each value once (#9620). */
     withOptions(options, added) {
       const listed = new Set(options.map(o => String(o.value)));

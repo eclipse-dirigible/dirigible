@@ -66,7 +66,7 @@ final class EdmModelTransformation {
             "duplicateDefaults", "singleFlags", "collectionColumns", "roundToLoads", "followsLoads", "resolveCopies", "share", "tools");
 
     /** The structured property attributes. */
-    private static final List<String> PROPERTY_STRUCTURED = List.of("lookupColumns");
+    private static final List<String> PROPERTY_STRUCTURED = List.of("lookupColumns", "widgetDependsOnMore");
 
     /**
      * The structured document attributes: what the {@code .model} carries above its entities (#6882).

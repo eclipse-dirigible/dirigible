@@ -17,7 +17,7 @@ The engine itself (architecture, generators, the assistants, glue) is described 
 | [`intent-dsl/fields.md`](intent-dsl/fields.md) | `label:`, `countryLabels:`, boolean `labels:`, `format:` (`email`, `iban`, `url`), `pattern:`, `patternMessage:`, `normalize:`, `month` / `week`, `roundTo:`, `emptyText:`, `defaultValue:`, `fixedAfterCreate:` on a field |
 | [`intent-dsl/relations.md`](intent-dsl/relations.md) | `composition:`, `manyToMany`, `subset`, `where:`, `pickable:`, `show:`, `init:`, `tree:`, `hierarchy:` / `leafOnly:`, `related:`, `readOnly:` and `fixedAfterCreate:` on a relation, `fixedWhenReferenced:` |
 | [`intent-dsl/deletes.md`](intent-dsl/deletes.md) | `whenMasterDeleted:`, `whenTargetDeleted:`, the refusal of a write that names a missing record |
-| [`intent-dsl/derived-values.md`](intent-dsl/derived-values.md) | `resolves:`, `follows:`, `dependsOn:`, calculated-field actions and entity `imports:` |
+| [`intent-dsl/derived-values.md`](intent-dsl/derived-values.md) | `resolves:`, `follows:`, `dependsOn:` (one trigger, or a list on a relation, #9619), calculated-field actions and entity `imports:` |
 | [`intent-dsl/numbering.md`](intent-dsl/numbering.md) | `number:`, `per:`, the `.numbers` artefact, `transitions[].stamp: number` |
 | [`intent-dsl/lifecycle.md`](intent-dsl/lifecycle.md) | `lifecycle:`, `transitions:`, `prompt:`, `personal:`, `stampOn:`, the status column a flow writes |
 | [`intent-dsl/periods.md`](intent-dsl/periods.md) | `period:`, `immutableInPeriod:`, `immutableWhen:` / `immutable:` |
