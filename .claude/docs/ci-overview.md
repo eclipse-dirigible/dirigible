@@ -14,11 +14,11 @@ What CI runs, and what the PR gate leaves out. The rest is in [`ci.md`](ci.md): 
 Each database leg is sharded into four parallel matrix jobs, selected by tag expression. The wall clock of a run is therefore its slowest shard, not the whole ~2h30 suite:
 
 - `api`: `!ui & !slow & !upgrade & !perf`, itself run as two hash partitions, `api-1` / `api-2`
-- `ui`: `ui & !slow & !sample & !camel`
+- `ui`: `ui & !slow & !sample & !camel`, likewise run as `ui-1` / `ui-2`
 - `samples`: `ui & !slow & (sample | camel)`
 - `slow`: `slow`
 
-The shards partition the suite: keep them disjoint and complete when adding a tag. Measured on nightly run 34428729298 (h2 / postgresql): `api` 57 / 62 min, `slow` 42, `ui` 36 / 36, `samples` 13 / 13, against a `timeout-minutes: 90` per job.
+The shards partition the suite: keep them disjoint and complete when adding a tag. Measured on nightly run 34428729298 (h2 / postgresql): `api` 57 / 62 min, `slow` 42, `ui` 36 / 36 (58-83 by December 2026, cancelled once at the cap, hence its split), `samples` 13 / 13, against a `timeout-minutes: 90` per job.
 
 ### PR gate vs full suite (smoke / nightly split)
 

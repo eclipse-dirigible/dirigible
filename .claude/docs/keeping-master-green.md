@@ -2,7 +2,7 @@
 
 **Contents**
 
-- Where the red came from (2026-10-20 to 2026-12-22, 23 "master green again" fixes)
+- Where the red came from (2026-10-20 to 2026-12-23, 25 "master green again" fixes)
 - Before you push: run what the gate will not
 - Running one IT on PostgreSQL locally
 - Writing an IT that stays green
@@ -15,7 +15,7 @@ build and the nightly run the **whole** suite - the `ui`, `slow` and `samples` s
 PostgreSQL** (`ci-overview.md`). Everything below is about the gap between the two: a PR can be green and still turn
 master red, and every PR pushed after that inherits the red until someone fixes it.
 
-### Where the red came from (2026-10-20 to 2026-12-22, 23 "master green again" fixes)
+### Where the red came from (2026-10-20 to 2026-12-23, 25 "master green again" fixes)
 
 | Cause | Fixes | Examples | The check that would have caught it before merge |
 | ----- | ----- | -------- | ------------------------------------------------ |
@@ -28,6 +28,8 @@ master red, and every PR pushed after that inherits the red until someone fixes 
 | Click on an element that is still moving | 1 | a button in the record sheet, clicked during its 200 ms slide: the click landed on the cell beside it and nothing threw (RelatedRegisterSheetHarmoniaIT) | wait until `getAnimations()` of the moving element is empty |
 | Text resolved before the catalogs loaded | 1 | a save refused too early kept its English message (RequiredByCheckHarmoniaIT) | in a test in another language, wait for `Alpine.store('i18n').ready` |
 | Request counter that counts reads | 1 | `POST /search` and `POST /count` taken for writes (RequiredByCheckHarmoniaIT) | count by the exact path |
+| Test passed because of the bug a PR fixed | 1 | the leave-request ITs typed `02/02/2002`, which the date picker refuses, and passed because the form then sent today and the e-mail check took any date (ApproveLeaveRequestBpmIT, #9659) | assert the value that was typed, not its shape; for a change to a form template, run the ITs that generate a form (`git grep -l generateForms -- tests/`) |
+| Shard outgrew the 90-minute cap | 1 | the PostgreSQL `ui` job was cancelled four classes short of its end; now `ui-1` / `ui-2` | watch the shard times; split with `-Dit.partition` before one nears the cap |
 | Stub server stalls on a large request | 1 | the fake AI server answered a ~480 KB request unread (BuilderShellLanguageIT) | the stub reads the body |
 
 ### Before you push: run what the gate will not
