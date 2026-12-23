@@ -77,6 +77,20 @@
   // ISO 'T', so both new Date() (WebKit rejects the space form) and 'T'-splitting consumers accept it.
   const isoT = (s) => (s.length > 10 && s[10] === ' ' ? s.slice(0, 10) + 'T' + s.slice(11) : s);
 
+  // The text each picker input refused as the user entered it. A picker marks its input the same way when
+  // the page's code hands it a value it cannot read (a .form setting a Date object), leaving the text
+  // before it on screen: nothing the user typed, and nothing they could correct. Read once the picker's
+  // own listener on the input has judged the text.
+  const refusedTexts = new WeakMap();
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('change', (event) => {
+      const input = event.target;
+      if (!event.isTrusted || !input.closest || !input.closest('[data-picker]')) return;
+      if (input.validity && input.validity.customError) refusedTexts.set(input, input.value);
+      else refusedTexts.delete(input);
+    });
+  }
+
   const firstOf = (p, chars) => {
     for (const c of chars) {
       if (p.indexOf(c) >= 0) return c;
@@ -492,7 +506,8 @@
      * model on - a save, a filter, a task's completion - asks here first and stops: the user sees the
      * refused text, not that value. A picker takes part by naming the model it writes to,
      * `data-picker="<buffer>.<field>"`, and its label, `data-picker-label`; `buffer` picks the ones of
-     * one form or dialog. A disabled input is the user's no longer, and is left out.
+     * one form or dialog. A disabled input is the user's no longer, and is left out; so is one marked for
+     * a value the page's code set, see refusedTexts.
      * Answers [{ field, picker, input, hint, message }]: `hint` is the picker's own refusal ("Enter the
      * date as dd.mm.yyyy."), `message` the same naming the field, for a place that is not beside it.
      */
@@ -503,7 +518,7 @@
         const name = picker.getAttribute('data-picker');
         const input = picker.querySelector('input');
         if (!name.startsWith(prefix) || !input || !input.willValidate) continue;
-        if (!input.validity.customError || input.value.trim() === '') continue;
+        if (!input.validity.customError || input.value.trim() === '' || refusedTexts.get(input) !== input.value) continue;
         const field = name.slice(prefix.length);
         const hint = input.validationMessage;
         refused.push({ field, picker, input, hint,
