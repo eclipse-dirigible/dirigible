@@ -59,6 +59,12 @@ public class ExportIntent {
     /** {@code delimited}: {@code minimal} (the default - only what must be quoted) or {@code all}. */
     private String quoting;
 
+    /**
+     * {@code fixedWidth} / {@code delimited}: text written once after the last record's terminator -
+     * unquoted, with no terminator of its own - e.g. CTRL+Z for an authority's text file (#7912).
+     */
+    private String endOfFile;
+
     /** {@code xml}: the document element, the export name when omitted. */
     private String root;
 
@@ -155,6 +161,14 @@ public class ExportIntent {
 
     public void setQuoting(String quoting) {
         this.quoting = quoting;
+    }
+
+    public String getEndOfFile() {
+        return endOfFile;
+    }
+
+    public void setEndOfFile(String endOfFile) {
+        this.endOfFile = endOfFile;
     }
 
     public String getRoot() {
