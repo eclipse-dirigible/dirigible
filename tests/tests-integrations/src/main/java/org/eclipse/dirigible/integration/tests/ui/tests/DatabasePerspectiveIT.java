@@ -70,9 +70,7 @@ public class DatabasePerspectiveIT extends UserInterfaceIntegrationTest {
         SleepUtil.sleepSeconds(10);
         databasePerspective.refreshTables();
 
-        databasePerspective.expandSubmenu(schema);
-
-        databasePerspective.expandTablesUntilVisible(TEST_TABLE_NAME);
+        databasePerspective.expandTablesUntilVisible(schema, TEST_TABLE_NAME);
     }
 
     private void assertAvailabilityOfSubitems(DatabasePerspective databasePerspective) {
