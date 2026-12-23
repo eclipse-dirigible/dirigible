@@ -568,12 +568,14 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             // A NOT EXISTS is no comparison the editor's condition rows can hold, so a report carrying one
             // keeps its predicate in the query alone and opens free-style.
             conditions = absent != null ? null : conditions(filter, scope);
+            String readWindow = statementQuery == null ? null : statementQuery.readWindow();
             String where;
             if (conditions == null) {
-                where = rawWhere(filter, scope, and(parameterConditions.isEmpty() ? null : predicate(parameterConditions), absent));
+                String bound = and(parameterConditions.isEmpty() ? null : predicate(parameterConditions), absent);
+                where = rawWhere(filter, scope, and(bound, readWindow));
             } else {
                 conditions.addAll(parameterConditions);
-                where = predicate(conditions);
+                where = and(predicate(conditions), readWindow);
             }
             joinRows = joinRows(joins);
             query = statementQuery == null ? buildQuery(baseTable, baseAlias, joinRows, columns, where)
@@ -1990,8 +1992,13 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         String counterCredit = "COALESCE(" + correspondent + "." + quote(credit.physicalColumn) + ", 0)";
         // A debit line corresponds with the CREDIT side of its document, so its share of a bucket is
         // that bucket's credit over the document's total credit - and vice versa.
-        String allocatedDebit = allocated(debitAmount, counterCredit, documentTotal(source, baseAlias, baseTable, report, credit));
-        String allocatedCredit = allocated(creditAmount, counterDebit, documentTotal(source, baseAlias, baseTable, report, debit));
+        boolean totalsOnce = isExact(source, report.getDebit()) && isExact(source, report.getCredit());
+        String totalDebit = totalsOnce ? DOCUMENT_TOTALS + "." + quote(DOCUMENT_TOTALS_DEBIT) + " - " + debitAmount
+                : documentTotal(source, baseAlias, baseTable, report, debit);
+        String totalCredit = totalsOnce ? DOCUMENT_TOTALS + "." + quote(DOCUMENT_TOTALS_CREDIT) + " - " + creditAmount
+                : documentTotal(source, baseAlias, baseTable, report, credit);
+        String allocatedDebit = allocated(debitAmount, counterCredit, totalCredit);
+        String allocatedCredit = allocated(creditAmount, counterDebit, totalDebit);
 
         List<String> viewSelects = new ArrayList<>();
         List<Map<String, Object>> columns = new ArrayList<>();
@@ -2128,6 +2135,9 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 .append(" ON ")
                 .append(join.on);
         }
+        if (totalsOnce) {
+            view.append(documentTotalsJoin(source, baseAlias, baseTable, report, debit, credit));
+        }
         if (viewWhere != null && !viewWhere.isBlank()) {
             view.append("\nWHERE ")
                 .append(viewWhere);
@@ -2182,6 +2192,42 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         return "(SELECT SUM(COALESCE(" + alias + "." + quote(amount.physicalColumn) + ", 0)) FROM " + quote(baseTable) + " as " + alias
                 + " WHERE " + alias + "." + quote(documentColumn) + " = " + baseAlias + "." + quote(documentColumn) + " AND " + alias + "."
                 + quote(keyColumn) + " <> " + baseAlias + "." + quote(keyColumn) + ")";
+    }
+
+    /** The alias of the per-document totals a correspondence view joins, and its columns. */
+    private static final String DOCUMENT_TOTALS = "DocumentTotals";
+    private static final String DOCUMENT_TOTALS_DOCUMENT = "DOCUMENT";
+    private static final String DOCUMENT_TOTALS_DEBIT = "TOTAL_DEBIT";
+    private static final String DOCUMENT_TOTALS_CREDIT = "TOTAL_CREDIT";
+
+    /**
+     * Both totals of every document, computed once (dirigible #9243) and joined to its lines - what
+     * {@link #documentTotal} sums again for every line, and twice: over a million lines that was most
+     * of the general ledger's time. The document's total less the line's own amount is the same
+     * denominator; with nothing else on the counter side it is 0 where the subquery found no row, and
+     * {@link #allocated} reads both as "no counter side".
+     *
+     * <p>
+     * A LEFT join, as a line without a document keeps its full amount.
+     */
+    private static String documentTotalsJoin(EntityIntent source, String baseAlias, String baseTable, ReportIntent report, ColumnRef debit,
+            ColumnRef credit) {
+        String alias = source.getName() + DOCUMENT_TOTAL_SUFFIX;
+        String documentColumn = quote(documentColumn(source, report));
+        return "\nLEFT JOIN (SELECT " + alias + "." + documentColumn + " as " + quote(DOCUMENT_TOTALS_DOCUMENT) + ", SUM(COALESCE(" + alias
+                + "." + quote(debit.physicalColumn) + ", 0)) as " + quote(DOCUMENT_TOTALS_DEBIT) + ", SUM(COALESCE(" + alias + "."
+                + quote(credit.physicalColumn) + ", 0)) as " + quote(DOCUMENT_TOTALS_CREDIT) + " FROM " + quote(baseTable) + " as " + alias
+                + " GROUP BY " + alias + "." + documentColumn + ") as " + DOCUMENT_TOTALS + " ON " + DOCUMENT_TOTALS + "."
+                + quote(DOCUMENT_TOTALS_DOCUMENT) + " = " + baseAlias + "." + documentColumn;
+    }
+
+    /**
+     * Whether an amount field is stored exactly, so a total less one of its terms is the total of the
+     * others. A {@code double} is not: the rest could read as a tiny amount instead of none.
+     */
+    private static boolean isExact(EntityIntent source, String field) {
+        FieldIntent amount = fieldByName(source, field.trim());
+        return amount != null && !"double".equalsIgnoreCase(amount.getType());
     }
 
     /**
@@ -2905,7 +2951,13 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             debitAmount = cashBasis.cashPaid();
             creditAmount = cashBasis.cashReceived();
         }
-        return new StatementQuery(account.qualified(),
+        // A line dated after the window feeds none of the three windows, so it is not read (dirigible
+        // #9243). A statement's rows are its declared lines, so an account seen only later costs it no
+        // row - a balance report would lose that account's row of zeros, and so reads every line. The
+        // second bound keeps a window given backwards answering as it did: its opening reaches past
+        // :toDate.
+        String readWindow = "(" + date.qualified() + " <= :toDate OR " + date.qualified() + " <= :fromDate)";
+        return new StatementQuery(account.qualified(), readWindow,
                 balanceSums(date, openingFlag(context, model, source, baseAlias, report, joins), debitAmount, creditAmount),
                 statementLines(report), viewName, accounts, cashBasis);
     }
@@ -3160,14 +3212,15 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * why the boundary is exactly here.
      *
      * @param accountColumn the qualified account-code column of the source
+     * @param readWindow the condition keeping the ledger rows some window can count
      * @param balanceSums the six windowed per-account sums, as select terms
      * @param lines the statement's lines, already flattened
      * @param viewName the database name of the generated lines view
      * @param accounts where the lines view enumerates account codes from
      * @param cashBasis the cash-basis additions, or null for a statement on the accrual basis
      */
-    private record StatementQuery(String accountColumn, List<String> balanceSums, List<StatementLine> lines, String viewName,
-            AccountSource accounts, CashBasis cashBasis) {
+    private record StatementQuery(String accountColumn, String readWindow, List<String> balanceSums, List<StatementLine> lines,
+            String viewName, AccountSource accounts, CashBasis cashBasis) {
 
         /**
          * The thin statement SQL: one subquery reducing the ledger to a balance per account, joined to the

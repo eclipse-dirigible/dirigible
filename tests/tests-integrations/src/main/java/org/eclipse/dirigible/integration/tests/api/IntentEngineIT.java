@@ -6532,7 +6532,7 @@ class IntentEngineIT extends IntegrationTest {
                 "the correspondence bucket should be exposed as a plain view column");
         assertTrue(
                 correspondenceView.contains("CAST(COALESCE(OrderItem.\\\"ORDER_ITEM_QUANTITY\\\", 0) AS DECIMAL(34,12))")
-                        && correspondenceView.contains("NULLIF((SELECT SUM(COALESCE(OrderItemDocumentTotal."),
+                        && correspondenceView.contains("NULLIF(DocumentTotals.\\\"TOTAL_CREDIT\\\" - "),
                 "each amount should be allocated over the counter-side buckets of its own document, inside the view");
         String correspondence = contentOf("OrderItemCorrespondence.report");
         assertTrue(correspondence.contains("\"table\": \"ORDERS_ORDER_ITEM_CORRESPONDENCE_CORRESPONDENCE\""),
