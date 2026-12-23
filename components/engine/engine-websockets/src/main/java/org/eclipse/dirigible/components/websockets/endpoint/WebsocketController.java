@@ -9,12 +9,14 @@
  */
 package org.eclipse.dirigible.components.websockets.endpoint;
 
+import java.security.Principal;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
 
 import org.eclipse.dirigible.components.api.websockets.WebsocketsFacade;
+import org.eclipse.dirigible.components.base.context.OriginatingUser;
 import org.eclipse.dirigible.components.websockets.message.InputMessage;
 import org.eclipse.dirigible.components.websockets.message.OutputMessage;
 import org.eclipse.dirigible.components.websockets.service.WebsocketProcessor;
@@ -24,6 +26,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
 import org.springframework.messaging.handler.annotation.MessageExceptionHandler;
 import org.springframework.messaging.handler.annotation.MessageMapping;
+import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.annotation.SendToUser;
 import org.springframework.stereotype.Controller;
 
@@ -35,6 +38,11 @@ public class WebsocketController {
 
     /** The Constant logger. */
     private static final Logger logger = LoggerFactory.getLogger(WebsocketController.class);
+
+    /**
+     * The session attribute holding the language a session was opened in, absent when it named none.
+     */
+    public static final String SESSION_LANGUAGE_ATTRIBUTE = WebsocketController.class.getName() + ".LANGUAGE";
 
     /** The processor. */
     private final WebsocketProcessor processor;
@@ -59,16 +67,21 @@ public class WebsocketController {
     }
 
     /**
-     * On message.
+     * On message. The handler works for the session's user, in the language the session was opened in
+     * (#9692) - the same binding an event's handler gets - and the frame's pooled thread is left as it
+     * was found.
      *
      * @param endpoint the endpoint
      * @param message the message
+     * @param user the session's user, if any
+     * @param headers the frame's headers, carrying the session's attributes
      * @return the output message
      * @throws Exception the exception
      */
     @MessageMapping("/stomp/{endpoint}")
     @SendToUser("/queue/reply/{endpoint}")
-    public OutputMessage onMessage(@DestinationVariable String endpoint, final InputMessage message) throws Exception {
+    public OutputMessage onMessage(@DestinationVariable String endpoint, final InputMessage message, Principal user,
+            SimpMessageHeaderAccessor headers) throws Exception {
         final String time = new SimpleDateFormat("HH:mm").format(new Date());
         if (logger.isTraceEnabled()) {
             logger.trace(String.format("[websocket] Endpoint '%s' received message:%s ", endpoint, message));
@@ -77,7 +90,7 @@ public class WebsocketController {
         context.put("message", message.getText());
         context.put("from", message.getFrom());
         context.put("method", "onmessage");
-        try {
+        try (OriginatingUser.Binding session = bindSession(user, headers)) {
             Object result = getProcessor().processEvent(endpoint, context);
             return new OutputMessage(message.getFrom(), result != null ? result.toString() : "", time);
         } catch (Exception e) {
@@ -96,11 +109,14 @@ public class WebsocketController {
      *
      * @param endpoint the endpoint
      * @param throwable the throwable
+     * @param user the session's user, if any
+     * @param headers the frame's headers, carrying the session's attributes
      * @return the message the client is told
      */
     @MessageExceptionHandler
     @SendToUser("/queue/errors/{endpoint}")
-    public String handleException(@DestinationVariable String endpoint, Throwable throwable) {
+    public String handleException(@DestinationVariable String endpoint, Throwable throwable, Principal user,
+            SimpMessageHeaderAccessor headers) {
         if (logger.isErrorEnabled()) {
             logger.error(String.format("[ws:console] Endpoint '%s' error %s", endpoint, throwable.getMessage()));
         }
@@ -110,7 +126,7 @@ public class WebsocketController {
         Map<Object, Object> context = new HashMap<>();
         context.put("error", throwable.getMessage());
         context.put("method", "onerror");
-        try {
+        try (OriginatingUser.Binding session = bindSession(user, headers)) {
             getProcessor().processEvent(endpoint, context);
         } catch (Exception e) {
             if (logger.isErrorEnabled()) {
@@ -120,4 +136,14 @@ public class WebsocketController {
         return PROCESSING_FAILED;
     }
 
+    /**
+     * Binds the session's user and the language it was opened in until the returned binding is closed,
+     * which restores what the thread had. A session that named no language binds none: the handler
+     * reads the default, never a language an earlier frame left on the thread.
+     */
+    private static OriginatingUser.Binding bindSession(Principal user, SimpMessageHeaderAccessor headers) {
+        Map<String, Object> attributes = headers == null ? null : headers.getSessionAttributes();
+        Object language = attributes == null ? null : attributes.get(SESSION_LANGUAGE_ATTRIBUTE);
+        return OriginatingUser.bind(user == null ? null : user.getName(), language instanceof String code ? code : null);
+    }
 }
