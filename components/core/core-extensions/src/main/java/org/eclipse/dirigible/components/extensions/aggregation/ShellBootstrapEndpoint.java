@@ -175,7 +175,7 @@ class ShellBootstrapEndpoint {
     ResponseEntity<Object> locales(HttpServletRequest request) {
         try {
             return json(locales.aggregate(values(request, EXTENSION_POINTS, LocalesAggregator.DEFAULT_EXTENSION_POINT),
-                    values(request, "langs"), values(request, "namespaces")));
+                    values(request, "langs"), values(request, "namespaces"), request.getParameter("missingIn")));
         } catch (UnknownLocaleException e) {
             // The caller asked for a language no locale stands for: its error, not the platform's (#8159).
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, e.getMessage(), e);
