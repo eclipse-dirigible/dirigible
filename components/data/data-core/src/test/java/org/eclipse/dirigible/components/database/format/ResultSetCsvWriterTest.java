@@ -114,6 +114,25 @@ class ResultSetCsvWriterTest {
     }
 
     /**
+     * A year before 1 keeps its era: 44 BC is the proleptic year -43, as a date writes it. Written as
+     * the year of the era it was 0044, and came back as 44 AD.
+     */
+    @Test
+    void aTimestampBeforeTheYearOneKeepsItsEra() throws Exception {
+        ResultSet bc = oneValue(Types.TIMESTAMP, "timestamp");
+        when(bc.getObject(1, LocalDateTime.class)).thenReturn(LocalDateTime.of(-43, 3, 15, 12, 0, 0));
+        assertEquals("\"-0043-03-15 12:00:00.0\"", lastLine(export(bc)));
+
+        ResultSet yearZero = oneValue(Types.TIMESTAMP, "timestamp");
+        when(yearZero.getObject(1, LocalDateTime.class)).thenReturn(LocalDateTime.of(0, 12, 31, 23, 59, 59, 500_000_000));
+        assertEquals("\"0000-12-31 23:59:59.5\"", lastLine(export(yearZero)), "1 BC");
+
+        ResultSet far = oneValue(Types.TIMESTAMP, "timestamp");
+        when(far.getObject(1, LocalDateTime.class)).thenReturn(LocalDateTime.of(10000, 1, 1, 0, 0, 0));
+        assertEquals("\"+10000-01-01 00:00:00.0\"", lastLine(export(far)));
+    }
+
+    /**
      * PostgreSQL's driver reports timestamptz as a plain time stamp; its type name tells them apart.
      */
     @Test

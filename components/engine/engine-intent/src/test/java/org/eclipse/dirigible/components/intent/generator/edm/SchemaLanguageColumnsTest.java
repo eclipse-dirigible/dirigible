@@ -47,13 +47,23 @@ class SchemaLanguageColumnsTest {
               - name: Schedule
                 multilingual: true
                 audit: true
+                label: "{title}"
                 fields:
                   - { name: id, type: integer, primaryKey: true, generated: true }
                   - { name: title, type: string }
                   - { name: code, type: string, translatable: false }
                   - { name: amount, type: decimal }
+                  # issued by the platform, never translated (#9614)
+                  - { name: reference, type: uuid }
+                  - { name: number, type: string, number: { series: Schedule } }
                 relations:
                   - { name: payerTypes, kind: subset, to: PayerType }
+            # a process started on create gives the entity ProcessId and ProcessIds (#9614)
+            processes:
+              - name: ScheduleReview
+                trigger: { onCreate: Schedule }
+                steps:
+                  - { name: end, kind: end }
             """;
 
     @Test
@@ -68,6 +78,8 @@ class SchemaLanguageColumnsTest {
      * that exclusion keeps out of the language table - the subset, the {@code translatable: false} key
      * and the audit columns as the generator emits them, plus a string key, a string foreign key and a
      * calculated string added to the generated model. An exclusion either side gains alone fails it.
+     * The platform-owned values - a uuid, a document number, the {@code label:} Name and the process
+     * back-references - have no language column either (#9614).
      */
     @Test
     void theOverlayListIsTheLanguageTableTheSchemaTemplateEmits() throws IOException {

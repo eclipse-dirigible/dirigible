@@ -104,7 +104,8 @@ class HarmoniaCheckboxRequiredMarkerIT extends IntegrationTest {
         String document = contentOf(ORDER_DOCUMENT);
         assertFalse(label(document, "Rush").contains(MARKER), "a required checkbox must carry no required marker on the document header");
         assertTrue(label(document, "Note").contains(MARKER), "a required text field keeps its required marker on the document header");
-        assertTrue(document.contains("x-show=\"col.required &amp;&amp; !col.readonly &amp;&amp; col.widget !== 'CHECKBOX'\""),
+        assertTrue(document.contains(
+                "x-show=\"(col.required || requiredByCheck(col.requiredBy, draft)) &amp;&amp; !col.readonly &amp;&amp; col.widget !== 'CHECKBOX'\""),
                 "the document line dialog must leave the required marker off a checkbox column");
 
         publishProject();

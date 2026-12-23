@@ -224,6 +224,10 @@ class TenantImportRunner {
         if (!database.hasCounters(target)) {
             throw new Refused("The counters of this tenant's database system cannot be set, so its data cannot be replaced by a copy");
         }
+        database.ensurePlatformTables(target, manifest.tables()
+                                                      .stream()
+                                                      .map(TenantImportManifest.Table::name)
+                                                      .toList());
         Set<String> tenantTables = database.tables(target);
         Set<String> unpacked = Set.copyOf(files.tables(importId));
         for (TenantImportManifest.Table table : manifest.tables()) {

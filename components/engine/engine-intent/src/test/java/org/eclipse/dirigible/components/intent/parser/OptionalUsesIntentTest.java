@@ -95,17 +95,18 @@ class OptionalUsesIntentTest {
                                          .isEmpty());
         assertEquals(List.of("Id", "Claim", "billable", "amount"), item.getOrder());
         // The checks naming the relation are gone; a message merely mentioning the word is not a path.
-        // The survivors keep the catalog key of their place.
-        assertEquals(List.of("compare_0", "forbidWhen_3", "compare_4"), item.getChecks()
-                                                                            .stream()
-                                                                            .map(CheckIntent::getId)
-                                                                            .toList());
+        // The survivors keep the catalog key they have with nothing dropped: what they are about, or -
+        // for a kind that names nothing - their place (#9492).
+        assertEquals(List.of("compare_amount_gt", "forbidWhen_3", "compare_amount_le"), item.getChecks()
+                                                                                            .stream()
+                                                                                            .map(CheckIntent::getId)
+                                                                                            .toList());
         assertEquals(List.of("ByBillable"), model.getReports()
                                                  .stream()
                                                  .map(ReportIntent::getName)
                                                  .toList());
         assertEquals(
-                List.of("relation [Claim.Project]", "relation [ClaimItem.Project]", "check [ClaimItem_requiredWhen_1]",
+                List.of("relation [Claim.Project]", "relation [ClaimItem.Project]", "check [ClaimItem_requiredWhen_Project]",
                         "check [ClaimItem_forbidWhen_2]", "report [ByProject]", "report [ByClaimProject]", "rollups [projectSpend]"),
                 dropped);
         assertTrue(model.getRollups()

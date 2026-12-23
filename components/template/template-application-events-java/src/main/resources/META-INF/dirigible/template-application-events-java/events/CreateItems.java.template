@@ -44,7 +44,8 @@ public final class ${className} {
         if (header.${viaProperty} == null) {
             return save.apply(header);
         }
-        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> {
+        // The unit owns the transaction, so it runs a deadlock victim again (#9618).
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(header, () -> {
             // Read once, and before the header is saved: nothing the copy reads can refuse the create
             // after it spent a document number.
             java.util.List<gen.${fromGenFolder}.data.${fromItemJavaPerspective}.${fromItemEntity}Entity> lines =

@@ -201,10 +201,14 @@ document.addEventListener('alpine:init', () => {
       }
     },
 
-    /** The words for a refusal: the server's own text only for a 400/409, short and without markup. */
+    /**
+     * The words for a refusal: the server's own text only for a 400/409, short and without markup
+     * unless the body carries the catalog key it was built from (#9546).
+     */
     messageFor(status, refusal) {
       const reason = refusal && typeof refusal.message === 'string' ? refusal.message : '';
-      if ((status === 400 || status === 409) && reason && reason.length <= 500 && reason.indexOf('<') < 0) {
+      const quotable = reason && (refusal.messageKey || (reason.length <= 500 && reason.indexOf('<') < 0));
+      if ((status === 400 || status === 409) && quotable) {
         return this.t('shell.proposals.refused', 'The application refused the change: {{reason}}', { reason: reason });
       }
       if (status === 403) return this.t('shell.proposals.forbidden', 'You may no longer make this change, so it was not made.');

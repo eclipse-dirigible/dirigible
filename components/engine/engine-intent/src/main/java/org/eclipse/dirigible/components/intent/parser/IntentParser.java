@@ -18091,6 +18091,84 @@ public final class IntentParser {
                 validateSeedRowKeys(seed, byName.get(seed.getEntity()), issues);
             }
         }
+        validateLanguageSeedIds(model.getSeeds(), byName, issues);
+    }
+
+    /**
+     * The inline rows of an entity's language seeds name each record once per language, and only a
+     * record the entity's inline base seeds declare (#9595). A translation is matched by its record and
+     * language on import, so a second row for the same pair silently replaces the first, and a row for
+     * a record no base seed creates translates nothing. An entity whose base rows are not all known - a
+     * {@code file:} seed, or a row without its id - is left out of the second rule.
+     */
+    private static void validateLanguageSeedIds(List<SeedIntent> seeds, java.util.Map<String, EntityIntent> byName, List<String> issues) {
+        java.util.Map<String, Set<String>> baseIds = new java.util.HashMap<>();
+        Set<String> unknownBase = new HashSet<>();
+        for (SeedIntent seed : seeds) {
+            EntityIntent entity = byName.get(seed.getEntity());
+            if (entity == null || seed.isLanguageSeed()) {
+                continue;
+            }
+            String idField = primaryKeyName(entity);
+            Set<String> ids = baseIds.computeIfAbsent(entity.getName(), name -> new HashSet<>());
+            if (seed.isFileSeed()) {
+                unknownBase.add(entity.getName());
+            }
+            for (Map<String, Object> row : seed.getRows()) {
+                Object id = row.get(idField);
+                if (id == null) {
+                    unknownBase.add(entity.getName());
+                } else {
+                    ids.add(seedId(id));
+                }
+            }
+        }
+        java.util.Map<String, String> firstSeedOf = new java.util.HashMap<>();
+        for (SeedIntent seed : seeds) {
+            EntityIntent entity = byName.get(seed.getEntity());
+            if (entity == null || !seed.isLanguageSeed() || seed.isFileSeed()) {
+                continue;
+            }
+            String idField = primaryKeyName(entity);
+            Set<String> known = baseIds.get(entity.getName());
+            for (Map<String, Object> row : seed.getRows()) {
+                Object id = row.get(idField);
+                if (id == null) {
+                    continue;
+                }
+                String key = entity.getName() + "\u0000" + seed.getLanguage() + "\u0000" + seedId(id);
+                String first = firstSeedOf.putIfAbsent(key, seed.getName());
+                if (first != null) {
+                    issues.add("seed [" + seed.getName() + "] translates " + entity.getName() + " [" + seedId(id) + "] into ["
+                            + seed.getLanguage() + "] again" + (first.equals(seed.getName()) ? "" : " - seed [" + first + "] already does")
+                            + " - a record has one translation per language");
+                }
+                if (known != null && !unknownBase.contains(entity.getName()) && !known.contains(seedId(id))) {
+                    issues.add(
+                            "seed [" + seed.getName() + "] translates " + entity.getName() + " [" + seedId(id) + "], which no base seed of "
+                                    + entity.getName() + " declares - add the row to the base seed or remove the translation");
+                }
+            }
+        }
+    }
+
+    /**
+     * The entity's primary-key field name, {@code id} by convention - what a seed row names its record
+     * by.
+     */
+    private static String primaryKeyName(EntityIntent entity) {
+        for (FieldIntent field : entity.getFields()) {
+            if (field.isPrimaryKey() && field.getName() != null) {
+                return field.getName();
+            }
+        }
+        return "id";
+    }
+
+    /** A seed row's id as text, so {@code 1} and {@code "1"} name one record. */
+    private static String seedId(Object id) {
+        return String.valueOf(id)
+                     .trim();
     }
 
     /**

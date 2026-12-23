@@ -4156,11 +4156,11 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // refusal runs in that same unit, ahead of the children: the record is locked before its
         // references are counted (#8252).
         assertTrue(Pattern.compile(
-                "UnitOfWork\\.run\\(\\(\\) -> \\{[^{}]*requireDeletable\\(entity\\.Id\\);\\s*deleteWithOwnedChildren\\(entity\\);\\s*\\}\\);")
+                "UnitOfWork\\.callRetryingDeadlock\\(\\(\\) -> \\{[^{}]*requireDeletable\\(entity\\.Id\\);\\s*deleteWithOwnedChildren\\(entity\\);\\s*return null;\\s*\\}\\);")
                           .matcher(entryRepository)
                           .find()
                 && Pattern.compile(
-                        "UnitOfWork\\.run\\(\\(\\) -> \\{[^{}]*requireDeletable\\(id\\);\\s*deleteByIdWithOwnedChildren\\(id\\);\\s*\\}\\);")
+                        "UnitOfWork\\.callRetryingDeadlock\\(\\(\\) -> \\{[^{}]*requireDeletable\\(id\\);\\s*deleteByIdWithOwnedChildren\\(id\\);\\s*return null;\\s*\\}\\);")
                           .matcher(entryRepository)
                           .find(),
                 "the cascade must run as one unit of work with the record's own delete, its refusal first, got: " + entryRepository);
@@ -4338,7 +4338,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertTrue(claimsByUnitReport.contains("\"name\": \"minTotal\"") && claimsByUnitReport.contains("\"initial\": \"0\""),
                 "an authored report parameter must be declared on the .report with its initial value: " + claimsByUnitReport);
         assertTrue(claimsByUnitRepository.contains(
-                "parameter(\"minTotal\", \"DECIMAL\", value(filter, \"minTotal\", \"DECIMAL\", label(\"Min Total\", null), \"0\"))"),
+                "parameter(\"minTotal\", \"DECIMAL\", value(filter, \"minTotal\", \"DECIMAL\", label(\"Min Total\", \"paramMinTotal\"), \"0\"))"),
                 "the report repository must bind each authored parameter, typed from its target field");
         assertTrue(contentOf("gen/claimsbyunit/api/reports/ClaimsByUnitController.java").contains("@QueryParam(\"minTotal\")"),
                 "the report controller must expose each authored parameter as a query parameter");
@@ -4356,7 +4356,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // is resolved per request - never baked in as the day the module was generated.
         String entryAgingRepository = contentOf("gen/entryaging/data/reports/EntryAgingRepository.java");
         assertTrue(entryAgingRepository.contains(
-                "parameter(\"asOf\", \"DATE\", value(filter, \"asOf\", \"DATE\", label(\"As Of\", null), java.time.LocalDate.now().toString()))"),
+                "parameter(\"asOf\", \"DATE\", value(filter, \"asOf\", \"DATE\", label(\"As Of\", \"paramAsOf\"), java.time.LocalDate.now().toString()))"),
                 "the aging report must bind its as-of date to today when the request carries none: " + entryAgingRepository);
 
         // A relative-moment initial (#8506) is resolved by the repository per request - never a date
@@ -4364,7 +4364,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         String debitInWindowRepository = contentOf("gen/debitinwindow/data/reports/DebitInWindowRepository.java");
         assertTrue(
                 debitInWindowRepository.contains(
-                        "value(filter, \"toDay\", \"DATE\", label(\"To Day\", null), moment(\"START_OF_MONTH+P1M-P1D\"))"),
+                        "value(filter, \"toDay\", \"DATE\", label(\"To Day\", \"paramToDay\"), moment(\"START_OF_MONTH+P1M-P1D\"))"),
                 "the to-bound must resolve its moment per request: " + debitInWindowRepository);
 
         // The period's page (#8506): a preset select beside the two dates, the presets with their
@@ -4593,7 +4593,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 "a line moved between documents must resum both: " + billLineRepository);
         // The event-suppressed system write is the third targeted-ish path: it suppresses the event,
         // not the arithmetic. The write and its resum are one unit (#8096), so the body is the in-unit one.
-        assertTrue(billLineRepository.contains("UnitOfWork.call(() -> updateWithoutEventInUnit(entity))"),
+        assertTrue(billLineRepository.contains("UnitOfWork.callRetryingDeadlock(entity, () -> updateWithoutEventInUnit(entity))"),
                 "updateWithoutEvent must resum the master in the line's own unit: " + billLineRepository);
         String updateWithoutEvent =
                 billLineRepository.substring(billLineRepository.indexOf("private BillLineEntity updateWithoutEventInUnit"));
@@ -4924,8 +4924,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // relation filter's option search finds its target's rows beyond the first page (#8358); those
         // are the only debounced queries the list sends.
         assertFalse(unitManageView.replace("@input.debounce.300ms=\"onSearchChange()\"", "")
-                                  .replace("@input.debounce.300ms=\"searchFilterOptions(editedFilterColumn.name, $event.target.value)\"",
-                                          "")
+                                  .replace("@input.debounce.300ms=\"searchFilterOptions(column.name, $event.target.value)\"", "")
                                   .contains("@input.debounce"),
                 "no filter control may debounce a query per keystroke from inside the table any more");
         // ...and it must never blank the table or show the empty state while a POST /search is in
@@ -6009,7 +6008,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // say which one was refused AFTER it. The dialog had neither - no required marker (only the
         // header form carried one) and a generic banner that highlighted whatever field the browser
         // had marked, so a rejected line named the wrong field and never named the right one.
-        assertTrue(rosterDoc.contains("x-show=\"col.required"), "the line dialog must mark a required column, as the header form does");
+        assertTrue(rosterDoc.contains("x-show=\"(col.required || requiredByCheck(col.requiredBy, draft))"),
+                "the line dialog must mark a required column, as the header form does");
         assertTrue(contentOf("gen/emission/js/components/pages/Roster/RosterItem.detail.js").contains("required: true"),
                 "the item registration must carry the required flag the dialog marker binds to");
         assertTrue(rosterDoc.contains(":aria-invalid=\"draftFieldError === col.name\""),
@@ -6467,9 +6467,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertTrue(contentOf("gen/events/emission/ShipmentFlowDispatch.java").contains("\"DISPATCHED \\\"in full\\\"\""),
                 "a setField value must reach the setter delegate escaped");
         String claimNotesRepository = contentOf("gen/claimnotes/data/reports/ClaimNotesRepository.java");
-        assertTrue(
-                claimNotesRepository.contains(
-                        "value(filter, \"search\", \"CHARACTER VARYING\", label(\"Search\", null), \"O'Neil \\\"the\\\" note\")"),
+        assertTrue(claimNotesRepository.contains(
+                "value(filter, \"search\", \"CHARACTER VARYING\", label(\"Search\", \"paramSearch\"), \"O'Neil \\\"the\\\" note\")"),
                 "an authored report parameter initial must be bound escaped: " + claimNotesRepository);
 
         // A workflow setter/writer targeted write keeps the stored display Name current: the label

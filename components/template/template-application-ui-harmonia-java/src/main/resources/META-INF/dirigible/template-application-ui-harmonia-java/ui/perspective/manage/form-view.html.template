@@ -10,6 +10,9 @@
 ## the value to - the page asked the controller which fields it withholds (canSee). Emits nothing for
 ## an unrestricted property. The server ignoring the field on writes stays the authoritative half;
 ## this only keeps an input that could never be saved off the form.
+## The required marker: always for a required property, and while the condition holds for one a check
+## requires (#9626, requiredByCheck).
+#macro(requiredMarker $p)#if($p.isRequiredProperty == "true") <span class="text-negative">*</span>#elseif($p.requiredByChecksJs) <span x-show="requiredByCheck(requiredChecks.${p.name}, form)" class="text-negative">*</span>#end#end
 ## Status-gated field (intent `visibleWhen:`, #7502): absent until the condition holds against the
 ## record the page shows (visibleWhenJs, rendered by ModelParameterProcessor). An element holds one
 ## x-show, so a field carrying both gates gets them ANDed in it. UI-only - the value is still served.
@@ -398,7 +401,7 @@
           <label x-h-label for="f_${property.name}"><span x-text="T('$projectName:${tprefix}.t.${property.dataName}', '${label}')"></span></label>
         </div>
 #else
-        <label x-h-label for="f_${property.name}"><span x-text="T('$projectName:${tprefix}.t.${property.dataName}', '${label}')"></span>#if($property.isRequiredProperty == "true") <span class="text-negative">*</span>#end</label>
+        <label x-h-label for="f_${property.name}"><span x-text="T('$projectName:${tprefix}.t.${property.dataName}', '${label}')"></span>#requiredMarker($property)</label>
 #if($property.widgetType == "DROPDOWN")
         <!-- Context-locked: the URL that opened this form already names ${property.name} (a master's
              detail panel presets its FK, a create-from flow presets its source), so the value is
@@ -440,6 +443,7 @@
                   <div x-h-select-option="opt.text" :data-value="String(opt.value)"#if($property.widgetPickable) :aria-disabled="opt.disabled ? 'true' : null" :data-description="opt.description || null"#end></div>
                 </template>
               </div>
+              <p data-picker-hint x-show="pickerHint('${property.name}')" x-text="pickerHint('${property.name}')" class="shrink-0 border-t px-3 py-1.5 text-xs text-muted-foreground"></p>
             </div>
           </div>
           <button type="button" x-h-button data-variant="outline" class="shrink-0" x-show="!isPreview#if($fixed) &amp;&amp; !isEdit#end" @click="addRelated('${property.name}', '${property.widgetDropdownAppUrl}', '${property.relationshipEntityName}', T('${property.relationshipEntityLabelKeyJs}', '${property.relationshipEntityLabelJs}'))" :aria-label="T('$projectName:${tprefix}.defaults.newTitle', 'New {{name}}', { name: T('${property.relationshipEntityLabelKeyJs}', '${property.relationshipEntityLabelJs}') })"><svg role="presentation" x-h-lucide data-lucide="plus" class="size-4"></svg> <span x-text="T('$projectName:${tprefix}.defaults.new', 'New')"></span></button>
@@ -457,6 +461,7 @@
                 <div x-h-select-option="opt.text" :data-value="String(opt.value)"#if($property.widgetPickable) :aria-disabled="opt.disabled ? 'true' : null" :data-description="opt.description || null"#end></div>
               </template>
             </div>
+            <p data-picker-hint x-show="pickerHint('${property.name}')" x-text="pickerHint('${property.name}')" class="shrink-0 border-t px-3 py-1.5 text-xs text-muted-foreground"></p>
           </div>
         </div>
 #end
@@ -478,6 +483,7 @@
                   <div x-h-select-option="opt.text" :data-value="String(opt.value)"></div>
                 </template>
               </div>
+              <p data-picker-hint x-show="pickerHint('${property.name}')" x-text="pickerHint('${property.name}')" class="shrink-0 border-t px-3 py-1.5 text-xs text-muted-foreground"></p>
             </div>
           </div>
           <button type="button" x-h-button data-variant="transparent" class="shrink-0" data-size="icon" x-show="!isPreview" :aria-label="T('$projectName:${tprefix}.defaults.refresh', 'Refresh')" @click="loadOptions()"><svg x-h-lucide data-lucide="refresh-cw"></svg></button>

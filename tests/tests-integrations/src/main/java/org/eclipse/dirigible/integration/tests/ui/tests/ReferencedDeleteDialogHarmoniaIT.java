@@ -11,14 +11,18 @@ package org.eclipse.dirigible.integration.tests.ui.tests;
 
 import static com.codeborne.selenide.Condition.exactText;
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 
 import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
 import org.eclipse.dirigible.repository.api.IRepository;
@@ -37,7 +41,7 @@ import io.restassured.http.ContentType;
  * #9318: a removal the server refuses because other records reference the record keeps its dialog
  * open with the reason - the references one per line and the next step - and the confirming button
  * stays disabled, on the list and on the record's own page. Both are client-side state, so this
- * needs a real browser.
+ * needs a real browser. #9546: a refusal longer than 300 characters is shown whole too.
  */
 class ReferencedDeleteDialogHarmoniaIT extends UserInterfaceIntegrationTest {
 
@@ -53,6 +57,13 @@ class ReferencedDeleteDialogHarmoniaIT extends UserInterfaceIntegrationTest {
     private static final String APP = "/services/web/" + PROJECT + "/gen/refdelete/index.html#";
     private static final String API = "/services/java/" + PROJECT + "/gen/refdelete/api/";
 
+    /**
+     * The kinds of records, beside the invoice, that reference a customer - long names, so a refusal
+     * listing them is long.
+     */
+    private static final List<String> REFERENCING = List.of("SalesOrderConfirmation", "CustomerDeliveryAddress",
+            "PurchaseContractAmendment", "OutgoingPaymentInstruction", "ServiceLevelAgreementReview");
+
     private static final String INTENT_YAML = """
             name: refdelete
             entities:
@@ -66,7 +77,9 @@ class ReferencedDeleteDialogHarmoniaIT extends UserInterfaceIntegrationTest {
                   - { name: name, type: string }
                 relations:
                   - { name: customer, kind: manyToOne, to: Customer }
-            """;
+            """ + REFERENCING.stream()
+                             .map(ReferencedDeleteDialogHarmoniaIT::referencing)
+                             .collect(Collectors.joining());
 
     private static final String REFUSAL = "This Customer is referenced by these records and cannot be deleted:\n1 Invoice record\n"
             + "Remove or change the links in these records, then try deleting again.";
@@ -83,6 +96,13 @@ class ReferencedDeleteDialogHarmoniaIT extends UserInterfaceIntegrationTest {
     private static final String FORM_READY = """
             var root = document.querySelector('[x-data="CustomerFormPage"]');
             return root && window.Alpine && Alpine.$data(root).form.Name ? 'ready' : 'wait';
+            """;
+
+    /** The open dialog's refusal, or {@code no-refusal}. */
+    private static final String DIALOG_REFUSAL = """
+            var dialog = document.querySelector('[x-h-dialog-overlay][data-open]');
+            var alert = dialog && dialog.querySelector('[x-h-alert-description]');
+            return alert && alert.textContent.trim() ? alert.textContent.trim() : 'no-refusal';
             """;
 
     /** The open dialog as {@code <refusal text>|button=<disabled|enabled>}, or {@code no-refusal}. */
@@ -122,6 +142,59 @@ class ReferencedDeleteDialogHarmoniaIT extends UserInterfaceIntegrationTest {
         Selenide.executeJavaScript(FORM + ".askDelete();");
         confirm();
         assertEquals(expected, poll(DIALOG_STATE, expected), "the record page's dialog must give the same reason and next step");
+    }
+
+    /**
+     * #9546: a refusal over 300 characters - a record referenced by six kinds of records, read in
+     * Bulgarian - is shown whole, with its list, rather than the generic "Could not delete the record."
+     */
+    @Test
+    void a_long_refusal_in_bulgarian_is_shown_whole() {
+        generateAndPublish();
+        int customer = create("customer/CustomerController", Map.of("Name", "ACME"));
+        create("invoice/InvoiceController", Map.of("Name", "INV-1", "Customer", customer));
+        for (String entity : REFERENCING) {
+            create(entity.toLowerCase(Locale.ROOT) + "/" + entity + "Controller", Map.of("Name", entity, "Customer", customer));
+        }
+        AtomicReference<String> refusal = new AtomicReference<>();
+        restAssuredExecutor.execute(() -> refusal.set(given().header("Accept-Language", "bg")
+                                                             .when()
+                                                             .delete(API + "customer/CustomerController/" + customer)
+                                                             .then()
+                                                             .statusCode(409)
+                                                             .body("messageKey", endsWith(".checks.deleteReferenced"))
+                                                             .extract()
+                                                             .path("message")),
+                60);
+        String expected = refusal.get()
+                                 .trim();
+        assertTrue(expected.startsWith("Записът „Customer“ се използва от следните записи"), expected);
+        assertEquals(REFERENCING.size() + 1, expected.split("\n").length - 2, "one line per kind of record: " + expected);
+        assertTrue(expected.length() > 300, "the refusal must be longer than a keyless body may be: " + expected.length());
+
+        ide.openHomePage();
+        Selenide.executeJavaScript("localStorage.setItem('codbex.harmonia.language', 'bg');");
+        try {
+            browser.openPath(APP + "/Customer");
+            assertEquals("ready", poll(LIST_READY, "ready"), "the list must load the customer");
+            Selenide.executeJavaScript(LIST + ".askDelete(" + LIST + ".items[0]);");
+            Selenide.$("[x-h-dialog-overlay][data-open] [x-h-dialog-footer] button[data-variant=\"negative\"]")
+                    .click();
+            assertEquals(expected, poll(DIALOG_REFUSAL, expected), "the dialog must show the whole refusal, not the generic line");
+        } finally {
+            Selenide.executeJavaScript("localStorage.removeItem('codbex.harmonia.language');");
+        }
+    }
+
+    private static String referencing(String entity) {
+        return """
+                  - name: %s
+                    fields:
+                      - { name: id,   type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string }
+                    relations:
+                      - { name: customer, kind: manyToOne, to: Customer }
+                """.formatted(entity);
     }
 
     private static void confirm() {

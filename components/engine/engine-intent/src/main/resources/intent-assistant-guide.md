@@ -1093,10 +1093,11 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   confirm dialog with all of them, and the save goes through when the user confirms (a REST client
   repeats the request with the listed codes in the `X-Confirm-Warnings` header). Process steps and
   jobs are never stopped by a warning. **A warning's code is `<Entity>_<id>` when its check declares
-  an `id:`** (`Customer_highDiscount`), else its position in the entity's `checks:` list
-  (`<Entity>.<kind>.<index>`, `Customer.compare.1`), which moves when a check is added, removed or
-  reordered - so give a warning an `id:` whenever an API client, a test or an integration confirms
-  it by code. Three shapes:
+  an `id:`** (`Customer_highDiscount`), else what the check is about (`Customer_compare_discount_le`
+  for a `compare` of `discount` by `le`; see the key rule below), else its position in the entity's
+  `checks:` list (`<Entity>.<kind>.<index>`, `Customer.compare.1`), which moves when a check is
+  added, removed or reordered - so give a warning an `id:` whenever an API client, a test or an
+  integration confirms it by code and two checks are about the same thing. Three shapes:
   - `severity: warn` on an UNGATED row-level check - `compare`, `requiredWhen`, `forbidWhen`,
     `exactlyOne`, `agree`: `{ kind: compare, field: discount, op: le, value: 50, severity: warn,
     message: "A discount above 50%" }`. Refused with a `status:` gate (a transition has nobody to
@@ -1162,9 +1163,14 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   under the same key. **A `message:` is never a per-language map** (`{ en: ..., bg: ... }` is
   refused): the model declares structure, the catalogs carry the languages - otherwise every check
   becomes an N-language block of UI copy, a translator's edit needs a regen, and one key has two
-  sources of truth. The key is `<Entity>_<kind>_<position>` (`Invoice_itemsCompare_0`), or
-  `<Entity>_<id>` when the check declares an `id:` - **give a check an `id:` once its message is
-  translated**, so reordering the entity's checks does not orphan the translation: `- { id:
+  sources of truth. The key is `<Entity>_<id>` when the check declares an `id:`, else what the check
+  is about - `compare_<field>_<op>`, `itemsCompare_<field>_<op>`, `requiredWhen_<field>`,
+  `exactlyOne_<fields>` / `duplicate_<fields>`, `agree_<relations>_<onProperty>`,
+  `exists_<entity>` / `notExists_<entity>` (with the `model` in front for another model's),
+  `itemsSumEqual_<over>` (`Invoice_itemsCompare_price_gt`) - else, for a kind that names nothing
+  (`forbidWhen`, `itemsMin`, ...) or a subject two checks share, its position
+  `<Entity>_<kind>_<position>` (`Invoice_forbidWhen_2`). **Give such a check an `id:` once its
+  message is translated**, so reordering the entity's checks does not orphan the translation: `- { id:
   zeroLines, kind: itemsCompare, ... }` (the same `id:` is the code its warning is confirmed by). A picker rule's message is `<Entity>_<relation>_pickable`,
   a `unique:` key's `<Entity>_unique_<constraint>`. The generated code resolves the request
   language's catalog, else the default text; placeholders (`{count}`, `{match}`) are filled in AFTER
@@ -1719,8 +1725,10 @@ The top-level `languages:` only declares which languages THIS module provides tr
 application shell warns about modules missing a platform language, and untranslated content falls
 back to the default language. Author translations as seeds with a `language:` code (see seeds). A
 language code - a seed's `language:` and every `languages:` entry - is two lower-case letters (`bg`,
-ISO 639-1); anything else (`fil`, `BG`, `bg-BG`) is refused.
-Typical for nomenclatures:
+ISO 639-1); anything else (`fil`, `BG`, `bg-BG`) is refused. The application never edits a
+translation: a save that changes a translated value in that language is refused (409), so translated
+reference data a user must not change is best declared `systemWritten: true`; deleting a record removes
+its translations. Typical for nomenclatures:
 
 ```yaml
 languages: [en, bg]        # top level: the languages this module PROVIDES translations for
@@ -4740,7 +4748,10 @@ seeds:
 **Translations (`language:` on a seed).** For a `multilingual: true` entity, a seed with a short
 language code carries per-language values - it lands in the entity's `<TABLE>_LANG` table. Rows carry
 the base row's `id` plus translatable (string/text) fields only - a field marked `translatable: false`
-has no column there and is refused:
+has no column there and is refused. Each language gets its own seed (`uoms-bg`, `uoms-de`, ...); a
+record is translated at most once per language, across all of them, and only a record the entity's
+inline base seeds declare (both refused otherwise). A re-import updates a language's existing
+translations and adds its new ones, and never touches another language's rows:
 
 ```yaml
 seeds:

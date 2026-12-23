@@ -22,6 +22,7 @@ import static org.mockito.Mockito.when;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
@@ -49,6 +50,8 @@ import org.hibernate.event.spi.FlushEntityEventListener;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+
+import jakarta.persistence.PessimisticLockException;
 
 /**
  * A unit of work on a real H2 database: its session holds no row between two store calls (dirigible
@@ -215,6 +218,55 @@ class JavaEntityStoreUnitOfWorkSessionTest {
 
         assertEquals(1, store.count(Sheet.class));
         assertEquals(2, store.count(Line.class));
+    }
+
+    /**
+     * A deadlock victim that is run again starts from the entities its caller handed over (#9618): the
+     * rolled-back insert had already given the sheet its key and the block had filled its hours in, and
+     * a second insert of a sheet that carries a key is refused as a detached one.
+     */
+    @Test
+    void aRepeatedBlockStartsFromTheEntitiesAsTheyWereHandedOver() {
+        Sheet sheet = new Sheet();
+        Line line = line(null, "8");
+        List<String> handedOver = new ArrayList<>();
+
+        store.inUnitOfWorkRetryingDeadlock(sheet, () -> {
+            handedOver.add(sheet.Id + " " + sheet.Hours + " " + line.Id);
+            sheet.Hours = new BigDecimal(handedOver.size());
+            line.Sheet = store.save(sheet).Id;
+            store.save(line);
+            if (handedOver.size() == 1) {
+                throw new PessimisticLockException("deadlock", new SQLException("Deadlock detected", "40001"));
+            }
+            return null;
+        });
+
+        assertEquals(List.of("null null null", "null null null"), handedOver);
+        assertEquals(1, store.count(Sheet.class));
+        assertEquals(1, store.count(Line.class));
+        assertEquals(0, new BigDecimal(2).compareTo(store.findById(Sheet.class, sheet.Id).Hours));
+        assertEquals(sheet.Id, store.findById(Line.class, line.Id).Sheet);
+    }
+
+    /** The same when the repeating unit is the caller's and the entity's own only joins it. */
+    @Test
+    void anEntityHandedToAJoiningBlockIsPutBackToo() {
+        Sheet sheet = new Sheet();
+        List<String> handedOver = new ArrayList<>();
+
+        store.inUnitOfWorkRetryingDeadlock(() -> store.inUnitOfWorkRetryingDeadlock(sheet, () -> {
+            handedOver.add(sheet.Id + " " + sheet.Hours);
+            sheet.Hours = new BigDecimal(handedOver.size());
+            store.save(sheet);
+            if (handedOver.size() == 1) {
+                throw new PessimisticLockException("deadlock", new SQLException("Deadlock detected", "40001"));
+            }
+            return null;
+        }));
+
+        assertEquals(List.of("null null", "null null"), handedOver);
+        assertEquals(1, store.count(Sheet.class));
     }
 
     private static Sheet sheet(String hours) {

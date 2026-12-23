@@ -338,12 +338,12 @@ public class ${name}Repository {
 #foreach($parameter in $parameters)
 #if($parameter.type == "DATE" && $parameter.initial == "CURRENT_DATE")
         // initial: CURRENT_DATE - the day the report is run, resolved per request.
-        parameters.add(parameter("${parameter.name}", "${parameter.type}", value(filter, "${parameter.name}", "${parameter.type}", label("${parameter.labelJava}", #if($parameter.tIdJava)"${parameter.tIdJava}"#{else}null#end), java.time.LocalDate.now().toString())));
+        parameters.add(parameter("${parameter.name}", "${parameter.type}", value(filter, "${parameter.name}", "${parameter.type}", label("${parameter.labelJava}", "${parameter.tIdJava}"), java.time.LocalDate.now().toString())));
 #elseif($parameter.initialMoment)
         // initial: ${parameter.initialMoment} - a relative moment, resolved per request (#8506).
-        parameters.add(parameter("${parameter.name}", "${parameter.type}", value(filter, "${parameter.name}", "${parameter.type}", label("${parameter.labelJava}", #if($parameter.tIdJava)"${parameter.tIdJava}"#{else}null#end), moment("${parameter.initialMoment}"))));
+        parameters.add(parameter("${parameter.name}", "${parameter.type}", value(filter, "${parameter.name}", "${parameter.type}", label("${parameter.labelJava}", "${parameter.tIdJava}"), moment("${parameter.initialMoment}"))));
 #else
-        parameters.add(parameter("${parameter.name}", "${parameter.type}", value(filter, "${parameter.name}", "${parameter.type}", label("${parameter.labelJava}", #if($parameter.tIdJava)"${parameter.tIdJava}"#{else}null#end), "${parameter.initialJavaLiteral}")));
+        parameters.add(parameter("${parameter.name}", "${parameter.type}", value(filter, "${parameter.name}", "${parameter.type}", label("${parameter.labelJava}", "${parameter.tIdJava}"), "${parameter.initialJavaLiteral}")));
 #end
 #end
         return parameters;

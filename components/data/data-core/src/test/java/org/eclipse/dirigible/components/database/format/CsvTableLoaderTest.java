@@ -80,6 +80,34 @@ class CsvTableLoaderTest {
         assertArrayEquals(written, write("DST"), "the loaded table is written again as the same bytes");
     }
 
+    /** A date and a time stamp before the year 1, and after 9999, come back in their own era. */
+    @Test
+    void aDateAndATimestampOutsideTheCommonEraComeBackAsTheyWere() throws Exception {
+        insert(1L, "44 BC", null, null, null, null, null, LocalDate.of(-43, 3, 15), LocalDateTime.of(-43, 3, 15, 12, 0, 0, 1_000), null,
+                null, null);
+        insert(2L, "1 BC", null, null, null, null, null, LocalDate.of(0, 12, 31), LocalDateTime.of(0, 12, 31, 23, 59, 59, 999_999_000),
+                null, null, null);
+        insert(3L, "10000", null, null, null, null, null, LocalDate.of(10000, 1, 1), LocalDateTime.of(10000, 1, 1, 0, 0), null, null, null);
+
+        byte[] written = write("SRC");
+        CsvTableLoader.load(connection, "DST", "ITEMS", new ByteArrayInputStream(written));
+
+        try (Statement statement = connection.createStatement();
+                ResultSet rows = statement.executeQuery("SELECT S.ID FROM SRC.ITEMS S JOIN DST.ITEMS D ON S.ID = D.ID"
+                        + " WHERE S.BORN = D.BORN AND S.CREATED_AT = D.CREATED_AT ORDER BY S.ID")) {
+            for (long id = 1; id <= 3; id++) {
+                assertTrue(rows.next(), "row " + id + " the same in both");
+                assertEquals(id, rows.getLong(1));
+            }
+        }
+        try (Statement statement = connection.createStatement();
+                ResultSet row = statement.executeQuery("SELECT CREATED_AT FROM DST.ITEMS WHERE ID = 1")) {
+            assertTrue(row.next());
+            assertEquals(LocalDateTime.of(-43, 3, 15, 12, 0, 0, 1_000), row.getObject(1, LocalDateTime.class), "44 BC, not 44 AD");
+        }
+        assertArrayEquals(written, write("DST"));
+    }
+
     @Test
     void aNullStaysNullInEveryType() throws Exception {
         insert(1L, null, null, null, null, null, null, null, null, null, null, null);

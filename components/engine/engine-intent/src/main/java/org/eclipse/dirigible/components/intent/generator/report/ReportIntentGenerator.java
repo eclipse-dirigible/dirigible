@@ -2263,6 +2263,12 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * target column would drop out of the report the moment a parameter is declared, before the user
      * sets anything, which is the opposite of what the neutral default promises.
      *
+     * <p>
+     * A target the report shows translated is compared with the same {@code COALESCE} the column
+     * selects (dirigible #9610): the reader types what they read, so the search matches the translation
+     * in their language. The author's {@code filter:} and {@code scope:} stay on the base column, where
+     * translating a value cannot change what they match.
+     *
      * @param context the generation context
      * @param model the intent model
      * @param source the report's source entity
@@ -2288,7 +2294,11 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             registerJoin(joins, ref);
             boolean timestamp = "TIMESTAMP".equals(ref.reportType);
             String type = timestamp ? DATE_TYPE : ref.reportType;
-            String left = timestamp ? "CAST(" + ref.qualified() + " AS DATE)" : ref.qualified();
+            // A translated target is compared as the column shows it (#9610): the reader types what
+            // they read. filter: and scope: - written by the author, in the base language - stay on
+            // the base column.
+            String compared = ref.translationExpression() != null ? ref.translationExpression() : ref.qualified();
+            String left = timestamp ? "CAST(" + compared + " AS DATE)" : compared;
             if (ref.nullable) {
                 left = "COALESCE(" + left + ", " + emptyLiteral(type, operation) + ")";
             }

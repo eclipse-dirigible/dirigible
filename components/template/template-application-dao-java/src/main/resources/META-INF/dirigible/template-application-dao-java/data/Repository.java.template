@@ -40,11 +40,6 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## The business keys (#8661): a composite `unique:` or a `unique: true` field - a write colliding with one
 ## is refused with its message by this repository, see duplicateKeys().
 #set($hasDuplicateKeys = false)
-## A period register's writes retry a deadlock victim (#7829): its overlap check locks every row.
-#set($periodUnit = "call")
-#if($periodStatusProperty)
-#set($periodUnit = "callRetryingDeadlock")
-#end
 #if($uniqueConstraints && !$uniqueConstraints.isEmpty())
 #set($hasDuplicateKeys = true)
 #end
@@ -812,20 +807,16 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
 #if($hasCapacityGuards)
         // A capacity guard and the write it admits commit in ONE unit, the guarded parent locked from
-        // the guard's read to the commit (#7827) - see rollupGuardBody. A unit the database rolled back
-        // to break a deadlock is run again, as the reference check's is (#8341, #8507).
+        // the guard's read to the commit (#7827) - see rollupGuardBody.
 #end
 #if($periodStatusProperty)
         // A period row commits in ONE unit of work with the overlap check that admits it, the register
-        // locked from the check's read to the commit (#7829) - see requireNoOverlappingPeriod. A unit the
-        // database rolled back to break a deadlock is run again, as the reference check's is (#8341).
+        // locked from the check's read to the commit (#7829) - see requireNoOverlappingPeriod.
 #end
-#if($hasCapacityGuards || $periodStatusProperty)
-#set($writeUnit = "callRetryingDeadlock")
-#else
-#set($writeUnit = "call")
-#end
-        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.${writeUnit}(() -> {
+        // This unit owns the transaction, so it is the one that runs a deadlock victim again (#9618):
+        // the reference check's unit below only joins it, and a joined unit never repeats. Every run
+        // starts from the entity as the caller handed it over.
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
 #if($documentItem)
             // The header is locked FIRST: the line's reference check share-locks it too, and two lines
             // added at once would each hold that share lock while waiting to write the total. Taken
@@ -921,7 +912,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // break a deadlock is run again (#8341, #8507): on H2 the share lock is exclusive, so a write and
         // a derived write naming the same rows in another order deadlock although neither changed
         // anything the other read.
-        ${name}Entity saved = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+        ${name}Entity saved = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
 #if($hasTreeEdges)
             requireAcyclic(entity);
 #end
@@ -933,7 +924,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #elseif($numbersOnCreate)
         // The number is drawn inside the insert's transaction (#8113): a create the database refuses - a
         // duplicate key, a value its column cannot hold - takes its number back with the row.
-        ${name}Entity saved = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> insert(entity));
+        ${name}Entity saved = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> insert(entity));
 #else
         ${name}Entity saved = insert(entity);
 #end
@@ -1025,20 +1016,16 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($periodStatusProperty)
         // A period row's overlap check holds the register locked until this write commits (#7829).
 #end
-#if($hasCapacityGuards || $periodStatusProperty)
-#set($updateUnit = "callRetryingDeadlock")
-#else
-#set($updateUnit = "call")
-#end
+        // The unit owns the transaction, so it runs a deadlock victim again - see save() (#9618).
 #if($hasDuplicateKeys)
         try {
-            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.${updateUnit}(() -> updateInUnit(entity));
+            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> updateInUnit(entity));
         } catch (RuntimeException e) {
             // A merge reaches the database when the unit commits, past the write that maps a collision.
             throw duplicateKeyOr(e);
         }
 #else
-        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.${updateUnit}(() -> updateInUnit(entity));
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> updateInUnit(entity));
 #end
     }
 
@@ -1217,7 +1204,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($hasReferenceChecks || $hasTreeEdges)
         // The reference check and the update are ONE transaction, the rows it names share-locked until
         // it commits - see save() (#8252).
-        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
 #if($hasTreeEdges)
             requireAcyclic(entity);
 #end
@@ -1235,7 +1222,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($hasReferenceChecks || $hasTreeEdges)
         // The reference check and the update are ONE transaction, the rows it names share-locked until
         // it commits - see save() (#8252).
-        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
 #if($hasTreeEdges)
             requireAcyclic(entity);
 #end
@@ -1372,13 +1359,13 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // row's overlap check holds (#7829).
 #if($hasDuplicateKeys)
         try {
-            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.${periodUnit}(() -> updateWithoutEventInUnit(entity));
+            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> updateWithoutEventInUnit(entity));
         } catch (RuntimeException e) {
             // A merge reaches the database when the unit commits, past the write that maps a collision.
             throw duplicateKeyOr(e);
         }
 #else
-        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.${periodUnit}(() -> updateWithoutEventInUnit(entity));
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> updateWithoutEventInUnit(entity));
 #end
     }
 
@@ -1453,7 +1440,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         ${name}Entity historyBefore = entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName});
 #if($hasReferenceChecks || $hasTreeEdges)
         // The reference check and the write are ONE transaction - see save() (#8252).
-        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
 #if($hasTreeEdges)
             requireAcyclic(entity);
 #end
@@ -1471,7 +1458,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #else
 #if($hasReferenceChecks || $hasTreeEdges)
         // The reference check and the write are ONE transaction - see save() (#8252).
-        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
 #if($hasTreeEdges)
             requireAcyclic(entity);
 #end
@@ -1542,8 +1529,8 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // One unit with the header total(s) it moves - see save() (#8096) - with the row lock a
         // notExists check counts under (#8002), and with the lock a gated duplicate check holds until
         // the write commits (#7750): a transition button and a workflow setter move the status through
-        // here.
-        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> updatePropertiesInUnit(id, values, eventTopic));
+        // here. It runs a deadlock victim again, as save() does (#9618).
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> updatePropertiesInUnit(id, values, eventTopic));
     }
 
     private int updatePropertiesInUnit(Object id, java.util.Map<String, Object> values, String eventTopic) {
@@ -2171,9 +2158,11 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($property.dataUniqueIgnoreCase)
 #set($refusalField = '"' + $property.name + '", "' + $property.name + '", null')
 #if($property.refusalFieldArgsJava)#set($refusalField = $property.refusalFieldArgsJava)#end
-        if (entity.${property.name} != null && count(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()
-                                                                                                          .eqNormalized("${property.name}", entity.${property.name})
-                                                                                                          .ne("${pkPropertyName}", entity.${pkPropertyName})) > 0) {
+        // Compared with the other rows' BASE values (#9596): a translated count would hold the value
+        // written against their translations, and the writer's language would decide the refusal.
+        if (entity.${property.name} != null && countBase(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()
+                                                                                                              .eqNormalized("${property.name}", entity.${property.name})
+                                                                                                              .ne("${pkPropertyName}", entity.${pkPropertyName})) > 0) {
             ${name}Entity stored = entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName});
             if (stored == null || !entity.${property.name}.equals(stored.${property.name})) {
                 // The refusal the column's own UNIQUE gets (#8669), so every writer - controller, generate
@@ -2391,7 +2380,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
                     // until the write commits, so the second writer waits and then counts the first one's
                     // row. One lock per move, the same one for every writer, so the turns cannot deadlock.
                     // (checkFor() asks outside a unit and takes no lock; the write it precedes does.)
-                    java.util.List<${name}Entity> lockScope = findAll(#duplicateCriteria($check).orderByAsc("${pkPropertyName}"), 1, 0);
+                    java.util.List<${name}Entity> lockScope = findAllBase(#duplicateCriteria($check).orderByAsc("${pkPropertyName}"), 1, 0);
                     if (!lockScope.isEmpty()) {
                         lockForUpdate(lockScope.get(0).${pkPropertyName});
                     }
@@ -2401,7 +2390,8 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
                 if (entity.${pkPropertyName} != null) {
                     duplicateOf.ne("${pkPropertyName}", entity.${pkPropertyName});
                 }
-                java.util.List<${name}Entity> duplicates = findAll(duplicateOf, 1, 0);
+                // the other rows' base values, as the value written is one (#9596)
+                java.util.List<${name}Entity> duplicates = findAllBase(duplicateOf, 1, 0);
                 if (!duplicates.isEmpty()) {
 #if($check.matchProperty)
                     throw org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${check.messageArgsJava}, "match", duplicates.get(0).${check.matchProperty});
@@ -3220,10 +3210,11 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($check.normalizedFields && $check.normalizedFields.contains($field))
                 || duplicateStored.${field} == null || !entity.${field}.trim().equalsIgnoreCase(duplicateStored.${field}.trim())#else
                 || !java.util.Objects.equals(entity.${field}, duplicateStored.${field})#end#end)) {
-            for (${name}Entity other : findAll(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()#foreach($field in $check.fields)
+            // the other rows' base values, as the value written is one (#9596)
+            for (${name}Entity other : findAllBase(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()#foreach($field in $check.fields)
 #if($check.normalizedFields && $check.normalizedFields.contains($field))
                                                                                                                          .eqNormalized("${field}", entity.${field})#else
-                                                                                                                         .eq("${field}", entity.${field})#end#end)) {
+                                                                                                                         .eq("${field}", entity.${field})#end#end, -1, -1)) {
                 if (!java.util.Objects.equals(other.${pkPropertyName}, entity.${pkPropertyName})) {
 #if($check.matchProperty)
                     warnings.add(org.eclipse.dirigible.sdk.db.CheckMessages.warning("${check.codeJavaLiteral}", ${check.messageArgsJava}, "match",
@@ -3397,14 +3388,16 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($compositionChildren && $compositionChildren.size() > 0)
         // The record and the children it owns leave together or not at all: a repository call is
         // otherwise its own transaction, so a failure half-way through the cascade would commit some of
-        // the children and keep the record - the orphan state this cascade exists to prevent.
-        UnitOfWork.run(() -> {
+        // the children and keep the record - the orphan state this cascade exists to prevent. The unit
+        // owns the transaction, so it runs a deadlock victim again (#9618).
+        UnitOfWork.callRetryingDeadlock(() -> {
             // Refused by a referencing record's whenTargetDeleted: restrict BEFORE the children are
             // touched - the history trail is not part of the transaction, so a later refusal would leave
             // it recording child deletes that were rolled back. Inside the unit, so the record is locked
             // before its references are counted and a write naming it cannot slip in between (#8252).
             requireDeletable(entity.${pkPropertyName});
             deleteWithOwnedChildren(entity);
+            return null;
         });
     }
 
@@ -3457,9 +3450,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($compositionChildren && $compositionChildren.size() > 0)
         // One transaction for the record and the children it owns, the record locked and its references
         // counted before the children are touched - see delete(entity).
-        UnitOfWork.run(() -> {
+        UnitOfWork.callRetryingDeadlock(() -> {
             requireDeletable(id);
             deleteByIdWithOwnedChildren(id);
+            return null;
         });
     }
 
@@ -3998,14 +3992,38 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
     // a page or a condition on it applies to that value. Work with no language (a job, a route, a
     // timer step) reads the base values. An update keeps the stored base value of every property the
     // read translated (JavaRepository.keepBaseValues, #8735), so a record read translated and saved
-    // whole never writes a translation into the base row.
+    // whole never writes a translation into the base row - and refuses one that changes a translated
+    // value (#9597): the application does not store translations, so the edit would be lost.
+
+    /**
+     * The refusal of an edit of a translated ${name} property, naming it by its label (#9597).
+     */
+    @Override
+    protected org.eclipse.dirigible.sdk.db.ValidationException translatedRefusal(String property) {
+        return switch (property) {
+#foreach($property in $properties)
+## The @Translatable properties of the entity template - keep the two conditions in step.
+#if(($property.dataType == "VARCHAR" || $property.dataType == "CHAR" || $property.dataType == "CLOB") && !$property.dataPrimaryKey && !$property.relationshipEntityName && $property.widgetType != "MULTISELECT" && $property.isCalculatedProperty != "true" && $property.translatable != "false" && (!$property.auditType || $property.auditType == "NONE"))
+#set($refusalField = '"' + $property.name + '", "' + $property.name + '", null')
+#if($property.refusalFieldArgsJava)#set($refusalField = $property.refusalFieldArgsJava)#end
+            case "${property.name}" -> org.eclipse.dirigible.sdk.db.FieldRefusals.translated(${catalogJava}, ${refusalField});
+#end
+#end
+            default -> super.translatedRefusal(property);
+        };
+    }
 
     /**
      * How many ${name} rows have no translation in each language of the application other than the
      * default one - what the shells' Settings report as incomplete data translations (#8789).
      */
     public TranslationCoverage translationCoverage() {
-        return Translator.coverage("${tablePrefix}${dataName}", "#foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataName}#end#end");
+## The base language is the module's (#9599), and a record is translated only when its row fills every
+## translatable column - the @Translatable properties of the entity template, kept in step.
+#set($baseLanguage = "null")
+#if($baseLanguageJava)#set($baseLanguage = $baseLanguageJava)#end
+        return Translator.coverage("${tablePrefix}${dataName}", "#foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataName}#end#end", ${baseLanguage},
+                java.util.List.of(#set($first = true)#foreach($property in $properties)#if(($property.dataType == "VARCHAR" || $property.dataType == "CHAR" || $property.dataType == "CLOB") && !$property.dataPrimaryKey && !$property.relationshipEntityName && $property.widgetType != "MULTISELECT" && $property.isCalculatedProperty != "true" && $property.translatable != "false" && (!$property.auditType || $property.auditType == "NONE"))#if(!$first), #end"${property.name}"#set($first = false)#end#end));
     }
 #end
 #foreach($property in $properties)

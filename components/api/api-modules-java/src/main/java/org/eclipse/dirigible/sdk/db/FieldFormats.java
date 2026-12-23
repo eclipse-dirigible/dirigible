@@ -35,12 +35,18 @@ public final class FieldFormats {
 
     private static final Pattern IBAN = Pattern.compile(IBAN_PATTERN);
 
+    private static final int MIN_IBAN_CHECK_DIGITS = 2;
+
+    private static final int MAX_IBAN_CHECK_DIGITS = 98;
+
     private FieldFormats() {}
 
     /**
      * Whether a value is an IBAN: of its shape, and with check digits that hold under ISO 7064 MOD
      * 97-10 - the first four characters moved to the end and every letter read as 10 to 35, the number
-     * leaves a remainder of 1 when divided by 97.
+     * leaves a remainder of 1 when divided by 97. They are computed as 98 less a remainder, so they lie
+     * between 02 and 98: 00, 01 and 99 leave the remainder of 97, 98 and 02 and are refused on their
+     * own (dirigible #9568).
      *
      * @param value the stored value, may be null
      * @return true for an IBAN whose check digits are valid
@@ -48,6 +54,10 @@ public final class FieldFormats {
     public static boolean isIban(String value) {
         if (value == null || !IBAN.matcher(value)
                                   .matches()) {
+            return false;
+        }
+        int checkDigits = Integer.parseInt(value.substring(2, 4));
+        if (checkDigits < MIN_IBAN_CHECK_DIGITS || checkDigits > MAX_IBAN_CHECK_DIGITS) {
             return false;
         }
         String rearranged = value.substring(4) + value.substring(0, 4);

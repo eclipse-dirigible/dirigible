@@ -157,7 +157,8 @@ public class ${className}Import {
 #end
         List<${entity}Entity> saved;
         try {
-            saved = UnitOfWork.call(() -> {
+            // The unit owns the transaction, so it runs a deadlock victim again (#9618).
+            saved = UnitOfWork.callRetryingDeadlock(() -> {
                 ${entity}Repository repository = new ${entity}Repository();
                 List<${entity}Entity> written = new ArrayList<>(rows.size());
                 for (${entity}Entity row : rows) {

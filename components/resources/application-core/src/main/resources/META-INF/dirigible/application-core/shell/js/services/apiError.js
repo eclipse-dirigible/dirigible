@@ -124,13 +124,18 @@
      *
      * A refusal is one such sentence. A markup blob or an essay is a proxy/container error page that
      * happens to carry the same status - those keep the catalog line rather than pasting an HTML
-     * document into a toast.
+     * document into a toast. A body carrying a `messageKey` is neither: our server built its sentence
+     * from a catalog, so it is quoted whatever its length or characters (dirigible #9546) - a delete
+     * refusal lists every kind of record in the way, one per line, and a pattern refusal may quote a
+     * `(?<name>...)`. Every refusal is rendered as text, never as markup.
      */
     refusalText(err) {
       const status = err && err.httpStatus;
       if (status !== 400 && status !== 409) return '';
       const message = typeof (err && err.errorMessage) === 'string' ? err.errorMessage.trim() : '';
-      return (message && message.length <= 300 && message.indexOf('<') === -1) ? message : '';
+      if (!message) return '';
+      if (err.messageKey) return message;
+      return (message.length <= 300 && message.indexOf('<') === -1) ? message : '';
     },
 
     /** Per-field message for a single 422 errorCauses[] entry. */

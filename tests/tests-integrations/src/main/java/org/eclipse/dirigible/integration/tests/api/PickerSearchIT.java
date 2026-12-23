@@ -179,6 +179,8 @@ class PickerSearchIT extends IntegrationTest {
         assertTrue(page.contains("await this.ensureHeldOptions();"), "a held customer beyond the first page must still show its label");
         assertTrue(view.contains("@input.debounce.300ms=\"searchPicker('Customer', $event.target.value)\""),
                 "the Customer picker's search box must ask the server");
+        assertTrue(view.contains("x-text=\"pickerHint('Customer')\""),
+                "the Customer picker must say when its list is not all of its target");
     }
 
     private void assertFound(String body, int size) {

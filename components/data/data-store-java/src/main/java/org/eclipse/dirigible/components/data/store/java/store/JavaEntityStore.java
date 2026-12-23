@@ -16,11 +16,14 @@ import java.sql.Savepoint;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
@@ -33,6 +36,7 @@ import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 
 import org.eclipse.dirigible.components.api.security.UserFacade;
+import org.eclipse.dirigible.components.data.store.java.hbm.JavaEntityToHbmMapper;
 import org.eclipse.dirigible.components.data.store.java.manager.JavaEntityManager;
 import org.eclipse.dirigible.components.data.store.java.manager.RegisteredEntity;
 import org.eclipse.dirigible.components.data.store.java.outbox.EventOutbox;
@@ -49,6 +53,8 @@ import org.eclipse.dirigible.sdk.utils.Json;
 import org.hibernate.Session;
 import org.hibernate.StaleStateException;
 import org.hibernate.Transaction;
+import org.hibernate.dialect.Dialect;
+import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.engine.spi.SharedSessionContractImplementor;
 import org.hibernate.query.MutationQuery;
 import org.hibernate.query.Query;
@@ -127,7 +133,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      * number back and the gap-free series keeps no hole for it. What is deliberately NOT in the unit:
      * the change history ({@code History}) and the outbox table's own DDL run on their own connection,
      * so a rolled-back unit can leave a history row - an append-only record of an attempt, not business
-     * state.
+     * state. The history is written once the unit has ended - see {@link #runAfter(Runnable)}.
      *
      * <p>
      * A task completion runs the steps after the task in one such unit (#8962), so a step that refuses
@@ -139,12 +145,28 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      */
     @Override
     public <R> R inUnitOfWork(Supplier<R> work) {
-        UnitOfWork joined = UNIT_OF_WORK.get();
-        if (joined != null) {
+        if (isInUnitOfWork()) {
             return work.get();
         }
+        List<Runnable> after = new ArrayList<>();
+        try {
+            return runUnit(work, after, null);
+        } finally {
+            after.forEach(Runnable::run);
+        }
+    }
+
+    /**
+     * Runs the block as a unit of its own.
+     *
+     * @param after collects the work to run once the unit has ended - see {@link #runAfter(Runnable)}
+     * @param given collects the entities to put back before the unit is run again - see
+     *        {@link #restoreOnRepeat(Object)}; {@code null} for a unit nobody repeats
+     */
+    private <R> R runUnit(Supplier<R> work, List<Runnable> after, Deque<EntitySnapshot> given) {
         UnitOfWork unit = new UnitOfWork(entityManager.getSessionFactory()
-                                                      .openSession());
+                                                      .openSession(),
+                after, given);
         UNIT_OF_WORK.set(unit);
         try {
             R result;
@@ -317,11 +339,13 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      *
      * <p>
      * The block must be safe to run again: whatever it writes it builds from its own arguments and what
-     * it reads inside the block, and the writes it makes outside the transaction (a history row) are
-     * records of an attempt; a document number drawn inside it came back with the rollback (#8113) and
-     * is drawn again. Joining a unit that is already open runs the block once, as
-     * {@link #inUnitOfWork(Supplier)} does - the outermost unit owns the transaction, and only its
-     * owner can repeat it.
+     * it reads inside the block. An entity handed to the block and changed by it is put back first -
+     * see {@link #restoreOnRepeat(Object)}. A document number drawn inside it came back with the
+     * rollback (#8113) and is drawn again, the events of the attempt went with its transaction, and its
+     * change history is dropped (#9618), so a repeated write leaves the one row, number, event and
+     * history entry a write that ran once does. Joining a unit that is already open runs the block
+     * once, as {@link #inUnitOfWork(Supplier)} does - the outermost unit owns the transaction, and only
+     * its owner can repeat it.
      *
      * @param <R> the block's result type
      * @param work the block to run
@@ -331,10 +355,20 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         if (isInUnitOfWork()) {
             return work.get();
         }
+        List<Runnable> after = new ArrayList<>();
+        try {
+            return repeatDeadlockVictim(work, after);
+        } finally {
+            after.forEach(Runnable::run);
+        }
+    }
+
+    private <R> R repeatDeadlockVictim(Supplier<R> work, List<Runnable> after) {
+        Deque<EntitySnapshot> given = new ArrayDeque<>();
         long deadline = clock.getAsLong() + DEADLOCK_RETRY_MILLIS;
         for (int attempt = 1;; attempt++) {
             try {
-                return inUnitOfWork(work);
+                return runUnit(work, after, given);
             } catch (ConcurrentWriteException conflict) {
                 if (!isDeadlockVictim(conflict)) {
                     throw conflict;
@@ -353,8 +387,62 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
                     conflict.addSuppressed(interrupted);
                     throw conflict;
                 }
+                after.clear();
+                // Last handed over first: an entity handed over twice ends as it was the first time.
+                while (!given.isEmpty()) {
+                    given.pop()
+                         .restore();
+                }
             }
         }
+    }
+
+    /**
+     * {@link #inUnitOfWorkRetryingDeadlock(Supplier)} for a block that writes an entity its caller
+     * built, and changes it on the way: every run starts from the entity as it was handed over.
+     *
+     * @param <R> the block's result type
+     * @param entity the entity the block writes
+     * @param work the block to run
+     * @return whatever the block returned
+     */
+    public <R> R inUnitOfWorkRetryingDeadlock(Object entity, Supplier<R> work) {
+        return inUnitOfWorkRetryingDeadlock(() -> {
+            restoreOnRepeat(entity);
+            return work.get();
+        });
+    }
+
+    /**
+     * Has the given entity put back to its present state should the open unit be run again as a
+     * deadlock victim (#9618). A write completes the entity it is handed - it trims, rounds, fills what
+     * was left out from a default or from the stored row, draws a number, takes over the generated key.
+     * On a second run those values would read as the caller's own: a value kept from the stored row
+     * would overwrite what another write put there since, and a key would make the insert an update of
+     * a row that was rolled back. Does nothing in a unit that is not repeated, or outside one.
+     */
+    private static void restoreOnRepeat(Object entity) {
+        UnitOfWork unit = UNIT_OF_WORK.get();
+        if (unit != null && unit.given != null && entity != null) {
+            unit.given.push(new EntitySnapshot(entity));
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>
+     * The unit on this thread is the write transaction. A block that fails for good still runs the
+     * work: the history it left is the record of an attempt.
+     */
+    @Override
+    public boolean runAfter(Runnable work) {
+        UnitOfWork unit = UNIT_OF_WORK.get();
+        if (unit == null) {
+            return false;
+        }
+        unit.after.add(work);
+        return true;
     }
 
     /**
@@ -565,6 +653,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      */
     public <T> T save(T entity, String eventTopic, List<DomainEvent> additionalEvents) {
         RegisteredEntity meta = resolve(entity.getClass());
+        restoreOnRepeat(entity);
         applyCreateAudit(entity, meta);
         Map<String, Object> data = EntityBeanMapper.toMap(entity, meta);
         prepareOutbox(eventTopic != null || !additionalEvents.isEmpty());
@@ -624,6 +713,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      */
     public <T> T update(T entity, String eventTopic, List<DomainEvent> additionalEvents) {
         RegisteredEntity meta = resolve(entity.getClass());
+        restoreOnRepeat(entity);
         applyUpdateAudit(entity, meta);
         prepareOutbox(eventTopic != null || !additionalEvents.isEmpty());
         return write((session, events) -> {
@@ -1042,6 +1132,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
             Object deleted = eventTopic == null ? null : toBean(type, meta, managed);
             if (managed != null) {
                 session.remove(managed);
+                removeTranslations(session, meta, id);
             }
             events.add(outbox.record(session, eventsOf(eventTopic, deleted, List.of())));
             return null;
@@ -1633,22 +1724,25 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
 
     /**
      * Put back, onto an entity about to be updated, the stored base value of every translatable
-     * property the record has a translation of in the language - so a record read translated and
-     * written whole keeps its base values (dirigible #8735). Without a language, for an entity that is
-     * not multilingual, or for a record without a translation in the language, the entity is returned
-     * as it is and the stored row is not read.
+     * property the record has a translation of in the language and the entity still carries unchanged -
+     * so a record read translated and written whole keeps its base values (dirigible #8735). A property
+     * whose value differs from its translation is an edit of the translation, which the application
+     * does not store (the language table is read only): it is left as sent and named in the answer, for
+     * the caller to refuse rather than drop (dirigible #9597). Without a language, for an entity that
+     * is not multilingual, or for a record without a translation in the language, the entity is left as
+     * it is and the stored row is not read.
      *
      * @param <T> the entity type
      * @param type the entity class
      * @param entity the entity about to be updated, changed in place
      * @param language the language code the write is made in, or {@code null}
-     * @return the same entity
+     * @return the fields whose value differs from their translation in the language, empty when none
      */
-    public <T> T keepBaseValues(Class<T> type, T entity, String language) {
+    public <T> List<String> keepBaseValues(Class<T> type, T entity, String language) {
         RegisteredEntity meta = resolve(type);
         Object id = entity == null ? null : idOf(entity);
         if (id == null || !translates(meta, language)) {
-            return entity;
+            return List.of();
         }
         List<RegisteredEntity.PropertyInfo> properties = meta.translations()
                                                              .properties();
@@ -1660,30 +1754,35 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
                                        .entityName())
                            .append(" l where l.Language = :language and l.Id = :id")
                            .toString();
-        read(session -> {
+        return read(session -> {
             List<Object[]> rows = session.createQuery(hql, Object[].class)
                                          .setParameter("language", language)
                                          .setParameter("id", id)
                                          .getResultList();
             if (rows.isEmpty()) {
-                return null;
+                return List.of();
             }
             Map<String, Object> stored = mapById(session, meta, id);
             if (stored == null) {
-                return null;
+                return List.of();
             }
             Object[] translation = rows.get(0);
+            List<String> edited = new ArrayList<>();
             for (int i = 0; i < properties.size(); i++) {
-                if (translation[i + 1] != null) {
-                    writeField(entity, properties.get(i)
-                                                 .field(),
-                            stored.get(properties.get(i)
-                                                 .propertyName()));
+                if (translation[i + 1] == null) {
+                    continue;
+                }
+                Field field = properties.get(i)
+                                        .field();
+                if (Objects.equals(translation[i + 1], readField(entity, field))) {
+                    writeField(entity, field, stored.get(properties.get(i)
+                                                                   .propertyName()));
+                } else {
+                    edited.add(field.getName());
                 }
             }
-            return null;
+            return edited;
         });
-        return entity;
     }
 
     /** How many ids one overlay query binds - below every supported database's parameter limit. */
@@ -1750,6 +1849,17 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
                                              .field(),
                         row[i + 1]);
             }
+        }
+    }
+
+    private static Object readField(Object entity, Field field) {
+        try {
+            field.setAccessible(true);
+            return field.get(entity);
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException("Cannot read [" + field.getName() + "] of " + entity.getClass()
+                                                                                                .getName(),
+                    e);
         }
     }
 
@@ -1823,6 +1933,28 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         if (UNIT_OF_WORK.get() != null) {
             session.flush();
         }
+    }
+
+    /**
+     * Removes a deleted record's rows from its language table, in the deleting transaction (dirigible
+     * #9597): nothing else references them by a foreign key, so they would outlive the record. The
+     * language table is mapped read only, hence a native statement, quoted the way the dialect quotes.
+     */
+    private static void removeTranslations(Session session, RegisteredEntity meta, Object id) {
+        if (meta.translations() == null) {
+            return;
+        }
+        Dialect dialect = session.getSessionFactory()
+                                 .unwrap(SessionFactoryImplementor.class)
+                                 .getJdbcServices()
+                                 .getDialect();
+        String table = dialect.openQuote() + meta.translations()
+                                                 .tableName()
+                + dialect.closeQuote();
+        String idColumn = dialect.openQuote() + JavaEntityToHbmMapper.LANGUAGE_ROW_ID + dialect.closeQuote();
+        session.createNativeMutationQuery("delete from " + table + " where " + idColumn + " = :id")
+               .setParameter("id", id)
+               .executeUpdate();
     }
 
     /**
@@ -1917,8 +2049,16 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
 
         private final List<EventOutbox.Batch> events = new ArrayList<>();
 
-        private UnitOfWork(Session session) {
+        /** What runs once the unit has ended - see {@link #runAfter(Runnable)}. */
+        private final List<Runnable> after;
+
+        /** The entities put back before the unit is run again; {@code null} when it never is. */
+        private final Deque<EntitySnapshot> given;
+
+        private UnitOfWork(Session session, List<Runnable> after, Deque<EntitySnapshot> given) {
             this.session = session;
+            this.after = after;
+            this.given = given;
             this.transaction = session.beginTransaction();
         }
 
@@ -1944,8 +2084,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      */
     private static void requireNoConcurrentWrite(Throwable failure) {
         if (!(failure instanceof ConcurrentWriteException) && isConcurrentWrite(failure)) {
-            throw new ConcurrentWriteException("The record was changed by another write while this one was in progress - nothing was"
-                    + " saved; reload it and try again", failure);
+            throw ConcurrentWriteException.collided(failure);
         }
     }
 

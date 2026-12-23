@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import org.eclipse.dirigible.components.base.refusal.RefusalMessages;
+import org.eclipse.dirigible.sdk.db.ConcurrentWriteException;
 import org.eclipse.dirigible.sdk.http.Body;
 import org.eclipse.dirigible.sdk.http.Controller;
 import org.eclipse.dirigible.sdk.http.Get;
@@ -480,7 +481,7 @@ class ControllerInvokerBindingTest {
     }
 
     @Test
-    void concurrent_write_exception_yields_409() {
+    void concurrent_write_exception_yields_409() throws Exception {
         ControllerEntry entry = consumer.build(loaded(Demo.class));
         Route route = entry.routes()
                            .stream()
@@ -493,11 +494,12 @@ class ControllerInvokerBindingTest {
         FakeResponse response = new FakeResponse();
         invoker.invoke(new RouteMatch(entry, route, Map.of()), mockRequest(null), response);
         // Another writer changed the same rows mid-write and the write was rolled back whole (#7716):
-        // a conflict the caller can repeat, not a server fault.
+        // a conflict the caller can repeat, not a server fault - refused with the platform's shared
+        // sentence, whose key the body carries (#9539).
         assertEquals(HttpStatus.CONFLICT.value(), response.getStatus());
-        assertTrue(response.body()
-                           .contains("try again"),
-                response.body());
+        Map<?, ?> body = new ObjectMapper().readValue(response.body(), Map.class);
+        assertEquals(ConcurrentWriteException.COLLIDED_TEXT, body.get("message"), response.body());
+        assertEquals("application-core:generated.checks.recordChangedConcurrently", body.get("messageKey"), response.body());
     }
 
     // --- fixtures --------------------------------------------------------------------------------
@@ -597,8 +599,7 @@ class ControllerInvokerBindingTest {
 
         @Get("/collide")
         public String collide() {
-            throw new org.eclipse.dirigible.sdk.db.ConcurrentWriteException("changed by another write - reload it and try again",
-                    new IllegalStateException("Unexpected row count (expected row count 1 but was 0)"));
+            throw ConcurrentWriteException.collided(new IllegalStateException("Unexpected row count (expected row count 1 but was 0)"));
         }
     }
 

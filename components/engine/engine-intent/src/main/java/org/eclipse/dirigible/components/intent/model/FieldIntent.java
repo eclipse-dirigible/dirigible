@@ -682,7 +682,8 @@ public class FieldIntent {
      * the language column, the report generator that overlays it, the CSVIM generator that seeds it,
      * and the parser that refuses a translation seeding what has no column. A character-typed field
      * that is neither the primary key (the language row's own reference to the base row) nor calculated
-     * (assigned by the repository on every write) nor marked {@code translatable: false}.
+     * (assigned by the repository on every write) nor issued by the platform
+     * ({@link #isPlatformIssued}, #9614) nor marked {@code translatable: false}.
      *
      * <p>
      * Says nothing about the owning entity: a field of a non-multilingual entity has no language table
@@ -691,11 +692,21 @@ public class FieldIntent {
      * @return true when the field's value can carry a per-language translation
      */
     public boolean hasLanguageColumn() {
-        if (primaryKey || isCalculated() || !isTranslatable()) {
+        if (primaryKey || isCalculated() || isPlatformIssued() || !isTranslatable()) {
             return false;
         }
         String logical = type == null ? "string" : type.toLowerCase(java.util.Locale.ROOT);
         return "string".equals(logical) || "text".equals(logical);
+    }
+
+    /**
+     * Whether the platform issues the field's value - a {@code uuid}, or a document number
+     * ({@code number:}, its placeholder included) - rather than a person writing a label (#9614).
+     *
+     * @return true for a uuid or a numbered field
+     */
+    public boolean isPlatformIssued() {
+        return "uuid".equalsIgnoreCase(type) || number != null;
     }
 
     public String getDefaultValue() {

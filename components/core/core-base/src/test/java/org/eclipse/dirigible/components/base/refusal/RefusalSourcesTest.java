@@ -99,9 +99,9 @@ class RefusalSourcesTest {
             "developer-facing: the generated controller's filter syntax and multipart (conventions.md)";
 
     /** Out of the rule by decision, one form of one file each, with the reason. */
-    private static final List<OutOfScopeForm> OUT_OF_SCOPE_FORMS = List.of(
-            new OutOfScopeForm("ControllerInvoker.java", "cause.getMessage()",
-                    "the SDK's refusals of a generated application: their message IS the catalog sentence the SDK resolved (#7611, #8775)"),
+    private static final List<OutOfScopeForm> OUT_OF_SCOPE_FORMS = List.of(new OutOfScopeForm("ControllerInvoker.java",
+            "cause.getMessage()",
+            "the SDK's refusals of a generated application: their message IS the catalog sentence the SDK resolved (#7611, #8775, #9539)"),
             new OutOfScopeForm("TenantUsersExceptionHandler.java", "ex.getMessage(), ex.reason()",
                     "the tenant users endpoints' statuses that are no refusal (403, 404, 5xx): the Owner's page shows a sentence of its"
                             + " own and reads only the reason (#9093)"),
@@ -122,8 +122,7 @@ class RefusalSourcesTest {
      * Files still answering a refusal in English, each with the issue that moves it to the catalog. An
      * entry whose file answers none any more fails the test, so the set can only shrink (#9157).
      */
-    private static final Map<String, String> PENDING =
-            Map.of("JavaEntityStore.java", "a collided write's ConcurrentWriteException, keyed by #9539 (PR #9574)");
+    private static final Map<String, String> PENDING = Map.of();
 
     private static final String CATALOG =
             "components/resources/application-core/src/main/resources/META-INF/dirigible/application-core/i18n/";
@@ -184,29 +183,35 @@ class RefusalSourcesTest {
 
     private static final String PREFIX = "application-core:refusals.";
 
+    /** The language the code's default texts are written in. */
+    private static final String DEFAULT_LOCALE = "en-US";
+
     @Test
     void everyRefusalSentenceIsInTheCatalogInEveryLanguage() {
         Path root = repositoryRoot();
         List<String> problems = new ArrayList<>();
         Map<String, String> used = refusalsInSources(root, problems);
         assertFalse(used.isEmpty(), "no refusal sentence found - the source pattern stopped matching");
-        Map<String, String> english = catalog(root, "en-US");
-        Map<String, String> bulgarian = catalog(root, "bg-BG");
-        used.forEach((key, text) -> {
-            String path = key.substring(PREFIX.length());
-            String en = english.get(path);
-            if (en == null && english.get(path + "_other") == null) {
-                problems.add("en-US: " + key + " missing");
-            } else if (en != null && !en.equals(unescape(text))) {
-                problems.add("en-US: " + key + " reads [" + en + "], the code's [" + unescape(text) + "]");
-            }
-            String bg = bulgarian.getOrDefault(path, bulgarian.get(path + "_other"));
-            if (bg == null) {
-                problems.add("bg-BG: " + key + " missing");
-            } else if (!placeholders(bg).equals(placeholders(unescape(text)))) {
-                problems.add("bg-BG: " + key + " placeholders " + placeholders(bg) + " != " + placeholders(unescape(text)));
-            }
-        });
+        // Every shipped language, whichever locale folders there are (#9590); English is the one whose
+        // text must equal the code's.
+        List<String> locales = locales(root);
+        assertTrue(locales.contains(DEFAULT_LOCALE) && locales.size() > 1,
+                "the platform catalog's locale folders stopped being found: " + locales);
+        for (String locale : locales) {
+            Map<String, String> catalog = catalog(root, locale);
+            used.forEach((key, text) -> {
+                String path = key.substring(PREFIX.length());
+                String translated = catalog.getOrDefault(path, catalog.get(path + "_other"));
+                if (translated == null) {
+                    problems.add(locale + ": " + key + " missing");
+                } else if (DEFAULT_LOCALE.equals(locale) && catalog.get(path) != null && !catalog.get(path)
+                                                                                                 .equals(unescape(text))) {
+                    problems.add(locale + ": " + key + " reads [" + catalog.get(path) + "], the code's [" + unescape(text) + "]");
+                } else if (!placeholders(translated).equals(placeholders(unescape(text)))) {
+                    problems.add(locale + ": " + key + " placeholders " + placeholders(translated) + " != " + placeholders(unescape(text)));
+                }
+            });
+        }
         assertEquals(List.of(), problems, "refusal sentences out of step with the platform catalog");
     }
 
@@ -345,7 +350,9 @@ class RefusalSourcesTest {
      * any whose reason reads {@code getMessage()} - but a staff shell's 500;</li>
      * <li>a 400 / 409 {@code ResponseEntity} body carrying a sentence or an exception's text;</li>
      * <li>any body built from {@code getMessage()} - but a keyed refusal's or a staff shell's 500;</li>
-     * <li>an SDK {@code ValidationException} / {@code ConflictException} built from a sentence.</li>
+     * <li>an SDK {@code ValidationException} / {@code ConflictException} /
+     * {@code DuplicateKeyException} / {@code DeleteRestrictionException} /
+     * {@code ConcurrentWriteException} built from a sentence.</li>
      * </ul>
      *
      * @param content the source
@@ -510,6 +517,19 @@ class RefusalSourcesTest {
             }
         }
         return used;
+    }
+
+    /** The platform catalog's locale folders that carry a {@code refusals.json}, by name. */
+    private static List<String> locales(Path root) {
+        try (Stream<Path> folders = Files.list(root.resolve(CATALOG))) {
+            return folders.filter(folder -> Files.isRegularFile(folder.resolve("refusals.json")))
+                          .map(folder -> folder.getFileName()
+                                               .toString())
+                          .sorted()
+                          .toList();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     /** The {@code refusals} section of a language's platform catalog, flattened. */

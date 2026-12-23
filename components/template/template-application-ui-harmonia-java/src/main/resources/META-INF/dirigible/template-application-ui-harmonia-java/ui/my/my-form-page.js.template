@@ -37,6 +37,19 @@
 document.addEventListener('alpine:init', () => {
   Alpine.data('${name}MyFormPage', () => ({
     ...basePage(),
+#set($checkedProperties = [])
+## Of this page's own inputs only: the owner, the parent and a withheld value are the server's here.
+#foreach($property in $properties)
+#if($property.requiredByChecksJs && !$property.sensitiveProperty && $property.name != "Name" && $property.name != $skipOwnerFk && $property.name != $skipParentFk)#set($ignore = $checkedProperties.add($property))#end
+#end
+#if($checkedProperties.size() > 0)
+    // The fields a check requires (#9626): each check with its condition over the form and its message.
+    requiredChecks: {
+#foreach($property in $checkedProperties)
+      ${property.name}: ${property.requiredByChecksJs},
+#end
+    },
+#end
     state: 'loading',
     // 'preview' | 'edit' | 'create', from the route: /my/${name}/:id/preview, /:id/edit, /create.
     mode: 'create',
@@ -479,9 +492,17 @@ document.addEventListener('alpine:init', () => {
     },
 
     async save() {
-      this.saving = true;
       this.error = null;
       this.fieldError = null;
+#if($checkedProperties.size() > 0)
+      const missing = this.missingRequiredCheck();
+      if (missing) {
+        this.fieldError = missing.field;
+        this.error = missing.message;
+        return;
+      }
+#end
+      this.saving = true;
       try {
         let created = null;
         if (this.mode === 'edit') {
