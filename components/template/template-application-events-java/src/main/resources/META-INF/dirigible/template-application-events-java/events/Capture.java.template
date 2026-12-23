@@ -175,11 +175,11 @@ public class ${className}Capture {
         } catch (IOException e) {
             LOG.error("Capture {}: cannot read the uploaded file [{}]", NAME, fileName, e);
             Response.setStatus(400);
-            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(org.eclipse.dirigible.sdk.db.EventMessages.captureFileUnreadable()));
+            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(400, org.eclipse.dirigible.sdk.db.EventMessages.captureFileUnreadable()));
         }
         if (file == null) {
             Response.setStatus(400);
-            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(org.eclipse.dirigible.sdk.db.EventMessages.captureNoFile()));
+            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(400, org.eclipse.dirigible.sdk.db.EventMessages.captureNoFile()));
         }
         Outcome outcome = run(#if($hasMaster)master, #{end}file.getName(), file.getContent());
         Response.setStatus(outcome.status());

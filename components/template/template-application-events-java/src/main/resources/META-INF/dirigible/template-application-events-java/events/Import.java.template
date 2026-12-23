@@ -102,11 +102,11 @@ public class ${className}Import {
         } catch (IOException e) {
             LOG.error("Import {}: cannot read the uploaded file [{}]", NAME, fileName, e);
             Response.setStatus(400);
-            return Json.stringify(RecordRefusals.body(EventMessages.captureFileUnreadable()));
+            return Json.stringify(RecordRefusals.body(400, EventMessages.captureFileUnreadable()));
         }
         if (file == null) {
             Response.setStatus(400);
-            return Json.stringify(RecordRefusals.body(EventMessages.captureNoFile()));
+            return Json.stringify(RecordRefusals.body(400, EventMessages.captureNoFile()));
         }
         ImportResult result = importFile(file.getName(), file.getContent());
         Response.setStatus(switch (result.getStatus()) {

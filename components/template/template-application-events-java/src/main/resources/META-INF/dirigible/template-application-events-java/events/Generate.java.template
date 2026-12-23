@@ -343,15 +343,15 @@ public class ${className}Generate {
             Response.setStatus(409);
             // Answered in the reader's language, with the body every generated refusal carries (#8775).
 #if($guardStatusImplied)
-            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(org.eclipse.dirigible.sdk.db.RecordRefusals.alreadyGenerated(
+            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(409, org.eclipse.dirigible.sdk.db.RecordRefusals.alreadyGenerated(
                     REFUSAL_CATALOG, ${actionLabelJava}, ${fromEntityLabelJava})));
 #elseif($sourceStatusLabels)
-            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(org.eclipse.dirigible.sdk.db.RecordRefusals.statusNotAllowed(
+            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(409, org.eclipse.dirigible.sdk.db.RecordRefusals.statusNotAllowed(
                     REFUSAL_CATALOG, ${actionLabelJava}, ${fromEntityLabelJava},
                     gen.${fromGenFolder}.data.${fromJavaPerspective}.${fromEntity}Repository.statusLabels(${guardStatuses}),
                     gen.${fromGenFolder}.data.${fromJavaPerspective}.${fromEntity}Repository.statusLabel(refused.currentStatus))));
 #else
-            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(org.eclipse.dirigible.sdk.db.RecordRefusals.statusNotAllowed(
+            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(409, org.eclipse.dirigible.sdk.db.RecordRefusals.statusNotAllowed(
                     REFUSAL_CATALOG, ${actionLabelJava}, ${fromEntityLabelJava}, "${guardStatuses}", String.valueOf(refused.currentStatus))));
 #end
 #end
@@ -362,7 +362,7 @@ public class ${className}Generate {
         } catch (Refused refused) {
             // Thrown inside the unit, so nothing it wrote survives; the message is the authored one.
             Response.setStatus(409);
-            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(refused.refusal()));
+            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(409, refused.refusal()));
 #end
         }
 #else
@@ -404,7 +404,7 @@ public class ${className}Generate {
             reversals = undo(req.id);
         } catch (Refused refused) {
             Response.setStatus(409);
-            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(refused.refusal()));
+            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(409, refused.refusal()));
         }
         if (reversals == null) {
             return sourceNotFound(req.id);

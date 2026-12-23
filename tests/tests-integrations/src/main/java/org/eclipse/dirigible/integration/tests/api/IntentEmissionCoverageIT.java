@@ -8321,7 +8321,10 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .statusCode(409)
                                                  .body("messageKey", endsWith(".checks.actionStatusNotAllowed"))
                                                  .body("message", containsString(" is allowed only from "))
-                                                 .body("error", containsString(" is allowed only from ")));
+                                                 // The platform's one refusal body (#9547).
+                                                 .body("status", equalTo(409))
+                                                 .body("error", equalTo("Conflict"))
+                                                 .body("requestId", notNullValue()));
         // ...and the when guard rejects a DRAFT entry with something paid, leaving it DRAFT.
         AtomicInteger guarded = new AtomicInteger();
         restAssuredExecutor.execute(() -> guarded.set(given().contentType("application/json")

@@ -13,6 +13,7 @@ import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -258,6 +259,10 @@ class IntentStatementImportIT extends IntegrationTest {
                                                  .post(MT940_UPLOAD)
                                                  .then()
                                                  .statusCode(400)
+                                                 // The platform's one refusal body (#9547).
+                                                 .body("status", equalTo(400))
+                                                 .body("error", equalTo("Bad Request"))
+                                                 .body("requestId", notNullValue())
                                                  .body("messageKey", equalTo("application-core:generated.checks.captureNoFile"))
                                                  .body("message", equalTo("Заявката не съдържа файл.")));
 

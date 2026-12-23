@@ -12,7 +12,9 @@ package org.eclipse.dirigible.sdk.db;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import org.eclipse.dirigible.components.base.refusal.RefusalBody;
 import org.eclipse.dirigible.sdk.db.GenerateRefusals.Label;
+import org.springframework.http.HttpStatusCode;
 
 /**
  * Builds the refusals a generated application answers about a record as a whole (dirigible #8775) -
@@ -584,14 +586,32 @@ public final class RecordRefusals {
     }
 
     /**
-     * The body a hand-written generated endpoint answers a refusal with - the one a generated
-     * controller's refusal carries ({@code message}, {@code messageKey}, {@code messageParams},
-     * {@code field}), plus {@code error} holding the same text for the clients that read the older
-     * {@code {"error": reason}} shape.
+     * The body a hand-written generated endpoint answers a refusal with - the platform's one refusal
+     * body (dirigible #9547): {@code status}, {@code error} = the HTTP phrase, {@code message},
+     * {@code messageKey} + {@code messageParams}, {@code field}, and the {@code requestId} of the
+     * request when one is bound.
      *
+     * @param status the HTTP status the endpoint answers with, 400 or 409
      * @param refusal the refusal
      * @return the body, to be serialized as JSON
      */
+    public static Map<String, Object> body(int status, ValidationException refusal) {
+        return RefusalBody.of(HttpStatusCode.valueOf(status), refusal.getMessage(), refusal.getMessageKey(), refusal.getMessageParams(),
+                refusal.getField());
+    }
+
+    /**
+     * The body an endpoint generated before dirigible #9547 answers a refusal with - {@code message},
+     * {@code messageKey}, {@code messageParams}, {@code field}, plus {@code error} holding the same
+     * text for the clients that read the older {@code {"error": reason}} shape. Kept so those
+     * applications compile against this SDK; a regeneration calls
+     * {@link #body(int, ValidationException)}.
+     *
+     * @param refusal the refusal
+     * @return the body, to be serialized as JSON
+     * @deprecated use {@link #body(int, ValidationException)}, the platform's one refusal body
+     */
+    @Deprecated
     public static Map<String, Object> body(ValidationException refusal) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("error", refusal.getMessage());
