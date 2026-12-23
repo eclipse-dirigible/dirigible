@@ -17,7 +17,7 @@
  *
  * Provides: errors, saveFailureMessage, loadFailureMessage, unmatchedCauses, serverErrors,
  *           fieldMap, clearError, resetSaveOutcome, dropStaleServerErrors, rememberServerErrors,
- *           validateOnBlur, scrollToSummary, navigateBack, refreshIcons,
+ *           refusedErrors, following, followsSettled, validateOnBlur, scrollToSummary, navigateBack, refreshIcons,
  *           applyApiError, mapCauses, applyLoadError, inlineCreated,
  *           adoptCreatedOption, rememberInlineCreated, savedAlongside
  *           (the relation pickers - pickerRows, searchPicker - are basePage's).
@@ -73,6 +73,52 @@ function baseFormPage() {
         if (this.errors.__summary === refused.message) this.errors.__summary = '';
       }
       this.dropStaleCheckErrors();
+      this.dropStaleRefusals();
+    },
+
+    // The errors of the fields whose picker shows a text it refused (#9645), as { <Property>: hint }:
+    // validate() adds them to the schema's, the model behind such a field being the value it held before.
+    refusedErrors() {
+      this.refusedFields = Object.fromEntries(this.refusedPickers('form').map(({ field, hint }) => [field, hint]));
+      return { ...this.refusedFields };
+    },
+    refusedFields: {},
+
+    // Such an error goes once the picker took a text, or was emptied.
+    dropStaleRefusals() {
+      if (!this.pickerChanges) return;
+      const refused = new Set(this.refusedPickers('form').map(({ field }) => field));
+      for (const [field, hint] of Object.entries(this.refusedFields)) {
+        if (refused.has(field)) continue;
+        delete this.refusedFields[field];
+        if (this.errors[field] !== hint) continue;
+        this.errors[field] = '';
+        if (!Object.keys(this.errors).some((key) => key !== '__summary' && this.errors[key])) this.errors.__summary = '';
+      }
+    },
+
+    // The lookups that fill a field from another one (follows, Depends-On) and have not answered yet.
+    followsRunning: [],
+
+    // Remembers a lookup until it has settled; the page passes every one it starts through here.
+    following(lookup) {
+      const settled = lookup.finally(() => {
+        this.followsRunning = this.followsRunning.filter((running) => running !== settled);
+      });
+      this.followsRunning.push(settled);
+      return settled;
+    },
+
+    // Waits until no such lookup is running, including the ones an answer started in turn (#9635): a
+    // save right after typing would otherwise send what was filled for the previous text. The tick
+    // lets the watchers of the last change start theirs. Answers whether the page is still shown.
+    async followsSettled() {
+      await this.$nextTick();
+      while (this.followsRunning.length) {
+        await Promise.allSettled(this.followsRunning);
+        await this.$nextTick();
+      }
+      return !this.pageLeft;
     },
 
     // The error of a field a check required goes once the check's condition no longer holds (#9626):

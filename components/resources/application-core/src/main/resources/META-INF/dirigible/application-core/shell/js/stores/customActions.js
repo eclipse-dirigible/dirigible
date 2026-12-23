@@ -715,6 +715,15 @@ document.addEventListener('alpine:init', () => {
     // the failure is announced, as before.
     async promptRun() {
       if (!this.promptAction || this.promptBusy) return;
+      this.promptRefusal = '';
+      // A date text its picker refused is not among the values, which still hold the date before it (#9645).
+      const format = window.HarmoniaFormat;
+      const [refused] = format && format.refusedPickers ? format.refusedPickers('prompt') : [];
+      if (refused) {
+        this.promptError = '';
+        this.promptRefusal = refused.message;
+        return;
+      }
       const missing = this.promptCols.filter((c) => c.required && !c.sourceDefault && this.isEmptyInput(this.promptValues[c.name]));
       if (missing.length) {
         this.promptError = missing.map((c) => (c.tkey ? T(c.tkey, c.label) : c.label) || c.name).join(', ');
@@ -725,7 +734,6 @@ document.addEventListener('alpine:init', () => {
       if (this.promptHasInvalid) return;
       const action = this.promptAction;
       this.promptError = '';
-      this.promptRefusal = '';
       this.promptBusy = true;
       let outcome;
       try {

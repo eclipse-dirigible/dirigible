@@ -410,7 +410,7 @@
                     </fieldset>
                   </template>
                   <template x-if="col.widget === 'DATE'">
-                    <div x-h-date-picker>
+                    <div x-h-date-picker :data-picker="'prompt.' + col.name" :data-picker-label="col.tkey ? T(col.tkey, col.label) : col.label">
                       <input type="text" :placeholder="HarmoniaFormat.dateHint()" />
                       <button x-h-date-picker-trigger :aria-label="T('application-core:generated.defaults.chooseDate', 'Choose date')"></button>
                       <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="s.promptValues[col.name]" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"

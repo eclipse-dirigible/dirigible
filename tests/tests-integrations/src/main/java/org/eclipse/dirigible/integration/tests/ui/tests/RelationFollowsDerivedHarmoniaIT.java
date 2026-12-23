@@ -29,6 +29,7 @@ import org.eclipse.dirigible.tests.framework.restassured.RestAssuredExecutor;
 import org.hamcrest.Matcher;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.openqa.selenium.Keys;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import com.codeborne.selenide.Condition;
@@ -51,6 +52,9 @@ import io.restassured.http.ContentType;
  * <p>
  * #9569: a previewed parent is cleared when the typed number stops matching, and the class that
  * follows it falls back, so neither is saved from the previous number; a picked parent stays.
+ *
+ * <p>
+ * #9635: a save pressed while a lookup is running waits for it and for the ones it starts.
  */
 class RelationFollowsDerivedHarmoniaIT extends UserInterfaceIntegrationTest {
 
@@ -161,6 +165,16 @@ class RelationFollowsDerivedHarmoniaIT extends UserInterfaceIntegrationTest {
             return Alpine.$data(input).errors.Number || '';
             """;
 
+    /** Every read the page starts from now on answers two seconds late. */
+    private static final String SLOW_LOOKUPS = """
+            var send = window.fetch;
+            window.fetch = async function (url, options) {
+              var writes = options && ['POST', 'PUT'].includes(options.method) && !String(url).includes('/search');
+              if (!writes) await new Promise(resolve => setTimeout(resolve, 2000));
+              return send.apply(this, arguments);
+            };
+            """;
+
     @Autowired
     private IRepository repository;
 
@@ -199,8 +213,6 @@ class RelationFollowsDerivedHarmoniaIT extends UserInterfaceIntegrationTest {
 
         set("Number", "Number", "'52'");
         assertFollowed("Number", "Category", "follows|" + EXPENSES + "|" + EXPENSES, "the corrected number has a category again");
-        // 9 cleared the parent too, so the class is the parent's again only once its lookup has answered.
-        assertFollowed("Number", "SettlementClass", "follows|" + CUSTOMERS + "|" + CUSTOMERS, "and its parent's class");
         Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Number')).save();");
         restAssuredExecutor.execute(() -> given().contentType(ContentType.JSON)
                                                  .body(Map.of("equals", Map.of("Number", "52")))
@@ -232,6 +244,34 @@ class RelationFollowsDerivedHarmoniaIT extends UserInterfaceIntegrationTest {
 
         save();
         assertStored("1Q", nullValue(), NONE);
+    }
+
+    @Test
+    void a_save_right_after_typing_sends_what_follows_the_typed_text() {
+        generateAndPublish();
+        int five = create(ACCOUNTS, Map.of("Number", "5", "SettlementClass", CUSTOMERS));
+        ide.openHomePage();
+        browser.openPath(APP + "/Account/create");
+        assertFollowed("Number", "SettlementClass", "follows|" + NONE + "|" + NONE, "a new account has no parent, so the fallback");
+        // The parent and the category take a while to be found, and the parent's class is looked up only
+        // then.
+        Selenide.executeJavaScript(SLOW_LOOKUPS);
+        Selenide.$("#f_Number")
+                .sendKeys("52", Keys.chord(Keys.CONTROL, "s"));
+        assertStored("52", equalTo(five), CUSTOMERS);
+
+        browser.openPath(APP + "/Receipt/create");
+        assertFollowed("Code", "SettlementClass", "follows|" + NONE + "|" + NONE, "no account, so the fallback");
+        Selenide.executeJavaScript(SLOW_LOOKUPS);
+        Selenide.$("#f_Code")
+                .sendKeys("5", Keys.chord(Keys.CONTROL, "s"));
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(API + "/receipt/ReceiptController/1")
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("Account", equalTo(five))
+                                                 .body("SettlementClass", equalTo(CUSTOMERS)),
+                POLL_TIMEOUT_MILLIS / 1000);
     }
 
     @Test

@@ -63,7 +63,7 @@
                  It takes a range (#8131): From and To, either left empty for an open end, and the
                  quick periods, each of which fills both. -->
             <template x-if="editedFilterColumn &amp;&amp; editedFilterColumn.type === 'date'">
-              <div class="vbox gap-3">
+              <div class="vbox gap-3" @change="filterPickError = ''">
                 <div class="hbox flex-wrap gap-1">
                   <template x-for="preset in datePresets" :key="preset.key">
                     <button x-h-button data-variant="outline" data-size="sm" @click="applyDatePreset(preset.key)"
@@ -72,7 +72,7 @@
                 </div>
                 <div class="vbox gap-1">
                   <span class="text-xs text-muted-foreground" x-text="T('application-core:shell.list.dateFrom', 'From')"></span>
-                  <div x-h-date-picker>
+                  <div x-h-date-picker data-picker="filter.from" :data-picker-label="T('application-core:shell.list.dateFrom', 'From')">
                     <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-label="T('application-core:shell.list.dateFrom', 'From')" />
                     <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
                     <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="filterDraft.from" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
@@ -86,7 +86,7 @@
                 </div>
                 <div class="vbox gap-1">
                   <span class="text-xs text-muted-foreground" x-text="T('application-core:shell.list.dateTo', 'To')"></span>
-                  <div x-h-date-picker>
+                  <div x-h-date-picker data-picker="filter.to" :data-picker-label="T('application-core:shell.list.dateTo', 'To')">
                     <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-label="T('application-core:shell.list.dateTo', 'To')" />
                     <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
                     <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="filterDraft.to" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
@@ -98,6 +98,7 @@
                          :data-aria-choose-year="T('$projectName:${tprefix}.defaults.chooseYearHint', 'choose year')"></div>
                   </div>
                 </div>
+                <p data-filter-pick-error role="alert" x-show="filterPickError" x-text="filterPickError" class="text-xs text-negative" style="max-width: 18rem"></p>
               </div>
             </template>
             <template x-if="editedFilterColumn &amp;&amp; editedFilterColumn.type !== 'fk' &amp;&amp; editedFilterColumn.type !== 'date' &amp;&amp; editedFilterColumn.type !== 'boolean'">

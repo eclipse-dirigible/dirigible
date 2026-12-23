@@ -511,7 +511,7 @@
 #elseif($property.widgetType == "DATE")
         <!-- Harmonia date picker: model is YYYY-MM-DD (same as the native date input it replaces), so
              form.${property.name} round-trips unchanged. Readonly (preview) -> the input is disabled. -->
-        <div x-h-date-picker>
+        <div x-h-date-picker data-picker="form.${property.name}">
           <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" id="f_${property.name}" :aria-invalid="!!errors.${property.name}"#if($readonly) disabled#{else}${fixedDis}#end />
           <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
           <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="form.${property.name}" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
@@ -553,7 +553,7 @@
         </div>
 #elseif($property.widgetType == "MONTH")
         <!-- Harmonia month picker: model is a YYYY-MM string, so form.${property.name} round-trips unchanged. -->
-        <div x-h-month-picker>
+        <div x-h-month-picker data-picker="form.${property.name}">
           <input autocomplete="off" type="text" id="f_${property.name}" :aria-invalid="!!errors.${property.name}"#if($readonly) disabled#{else}${fixedDis}#end />
           <button x-h-month-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseMonth', 'Choose month')"></button>
           <div x-h-month-picker-popup x-model="form.${property.name}" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidMonth', 'Enter a valid month.')"
@@ -562,7 +562,7 @@
         </div>
 #elseif($property.widgetType == "WEEK")
         <!-- Harmonia week picker: model is a YYYY-Www ISO-week string, so form.${property.name} round-trips unchanged. -->
-        <div x-h-week-picker>
+        <div x-h-week-picker data-picker="form.${property.name}">
           <input autocomplete="off" type="text" id="f_${property.name}" :aria-invalid="!!errors.${property.name}"#if($readonly) disabled#{else}${fixedDis}#end />
           <button x-h-week-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseWeek', 'Choose week')"></button>
           <div x-h-week-picker-popup x-model="form.${property.name}" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidWeek', 'Enter a valid week.')"

@@ -295,6 +295,7 @@ document.addEventListener('alpine:init', () => {
     // Ctrl/Cmd+S saves from anywhere on the form, under the same guard the Save button carries.
     saveShortcut() {
       if (this.isPreview || !this.writable || this.saving || this.state !== 'default') return;
+      window.HarmoniaFormat.takeTypedText();
       if (this.mode === 'edit' && !this.isDirty()) return;
       this.save();
     },
@@ -494,6 +495,13 @@ document.addEventListener('alpine:init', () => {
     async save() {
       this.error = null;
       this.fieldError = null;
+      // A date, month or week text its picker refused is not in the form (#9645).
+      const [refused] = this.refusedPickers('form');
+      if (refused) {
+        this.fieldError = refused.field;
+        this.error = refused.message;
+        return;
+      }
 #if($checkedProperties.size() > 0)
       const missing = this.missingRequiredCheck();
       if (missing) {
