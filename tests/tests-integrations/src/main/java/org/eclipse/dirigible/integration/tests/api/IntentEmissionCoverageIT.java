@@ -6539,8 +6539,13 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 "a computed item line must import Calc for its numeric expressions");
         assertTrue(generate.contains("Calc.eval(\"Total * 2\", source, 2)"),
                 "a numeric item-line cell must emit a Calc expression over the source, rounded to the target scale");
-        assertTrue(generate.contains("\"Slip \" + String.valueOf(source.Label)"),
-                "a {field} string item-line cell must emit source interpolation");
+        // #9697: a {field} string cell is a catalog message of its line, written in the application's
+        // language with the source value as its named parameter.
+        assertTrue(
+                generate.contains(
+                        "org.eclipse.dirigible.sdk.db.CheckMessages.messageIn(org.eclipse.dirigible.sdk.print.Print.defaultLanguage(), ")
+                        && generate.contains(".lines.1.note\", \"Slip {label}\", \"label\", source.Label)"),
+                "a {field} string item-line cell must emit a catalog message over the source: " + generate);
         assertTrue(generate.contains("Calc.eval(\"Total\", source, 6).compareTo(new java.math.BigDecimal(\"0\")) != 0"),
                 "an item-line when cell must emit a null-safe Calc row guard");
         assertTrue(generate.contains("VoucherLineEntity item") && generate.contains("item.Voucher = saved.Id;"),

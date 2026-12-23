@@ -3176,6 +3176,26 @@ class ModelParameterProcessorTest {
     }
 
     /**
+     * The texts the postings and create-froms write into records land in the catalog's {@code postings}
+     * and {@code generates} sections as they are nested (#9697), so a language catalog translates a
+     * written text under the key its generated code resolves.
+     */
+    @Test
+    void theWrittenTextsSeedTheCatalogsPostingsAndGeneratesSections() {
+        Map<String, Object> postings = Map.of("salesInvoicePosting", Map.of("note", "Sales invoice {number}"));
+        Map<String, Object> generates =
+                Map.of("invoiceFromTimesheet", Map.of("lines", Map.of("1", Map.of("name", "Services for {period}"))));
+        Map<String, Object> model = model(entity("Invoice", "Invoices", property("Id", "INTEGER")));
+        model.put("writtenTexts", Map.of("postings", postings, "generates", generates));
+        Map<String, Object> catalog = new LinkedHashMap<>();
+
+        ModelTranslations.fillEntityCatalog(model, catalog);
+
+        assertEquals(postings, catalog.get("postings"));
+        assertEquals(generates, catalog.get("generates"));
+    }
+
+    /**
      * A {@code related:} register column over a field declaring {@code emptyText} carries the text, raw
      * and JS-escaped, so the register's cell prints it instead of the em dash (dirigible #8605).
      */

@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.intent.generator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Map;
@@ -138,8 +139,15 @@ class GlueExpressionReadingsTest {
 
         List<Map<String, Object>> header = maps(posting.get("headerAssignments"));
         assertEquals(Map.of("kind", "read", "owner", "source", "property", "Date"), reading(header, "EntryDate"));
-        assertEquals(List.of(Map.of("kind", "string", "text", "Sales invoice "),
-                Map.of("kind", "read", "owner", "source", "property", "Number")), reading(header, "Reason").get("parts"));
+        // A text the posting writes is a catalog message, its token a named parameter (#9697).
+        Map<String, Object> reason = reading(header, "Reason");
+        assertEquals("message", reason.get("kind"));
+        assertTrue(String.valueOf(reason.get("key"))
+                         .endsWith(".postings.salesInvoicePosting.reason"),
+                "keyed by the posting and the field: " + reason);
+        assertEquals("Sales invoice {number}", reason.get("text"));
+        assertEquals(List.of(Map.of("name", "number", "value", Map.of("kind", "read", "owner", "source", "property", "Number"))),
+                reason.get("params"));
 
         List<Map<String, Object>> rows = maps(posting.get("itemRows"));
         List<Map<String, Object>> first = maps(rows.get(0)

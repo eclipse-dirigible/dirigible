@@ -1763,7 +1763,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 java.util.Set<String> knownSourceProperties = crossModelSource
                         ? (sourceInfo != null && sourceInfo.propertyNames() != null ? sourceInfo.propertyNames() : java.util.Set.of())
                         : sourceProperties(source);
-                e.put("itemLines", computedItemLines("generates [" + g.getName() + "]", lineRows, itemMetas, knownSourceProperties));
+                e.put("itemLines", computedItemLines("generates [" + g.getName() + "]", lineRows, itemMetas, knownSourceProperties,
+                        (line, field) -> catalogKey(model, context, WrittenTexts.linePath(g.getName(), line, field))));
             } else {
                 e.put("fromItemEntity", "");
                 e.put("toItemEntity", "");
@@ -1864,9 +1865,16 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * subject, body and marked-up alternative under, in the language the mail is delivered in.
      */
     private static String mailTextsKey(IntentModel model, IntentGenerationContext context, String site, String... names) {
+        return catalogKey(model, context, NotifySupport.mailTextsPath(site, names));
+    }
+
+    /**
+     * The fully qualified key of a path in the model catalog - {@code <project>:<model>-model.<path>}.
+     */
+    private static String catalogKey(IntentModel model, IntentGenerationContext context, String path) {
         String contextProject = context == null ? null : context.getProjectName();
         String projectName = contextProject != null && !contextProject.isBlank() ? contextProject : model.getName();
-        return refusalCatalog(model, context, projectName) + "." + NotifySupport.mailTextsPath(site, names);
+        return refusalCatalog(model, context, projectName) + "." + path;
     }
 
     /**
@@ -3904,7 +3912,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             if (effective.getMap() != null) {
                 for (Map.Entry<String, String> entry : effective.getMap()
                                                                 .entrySet()) {
-                    Map<String, Object> assignment = postingAssignment(entry.getKey(), entry.getValue());
+                    Map<String, Object> assignment = postingAssignment(entry.getKey(), entry.getValue(),
+                            catalogKey(model, context, WrittenTexts.postingPath(effective.getName(), entry.getKey())));
                     // The local the handler evaluates the expression INTO, so the amend comparison and
                     // the assignment further down see one value rather than two evaluations of the same
                     // expression (#7131). Numbered, so no authored name can collide with it.
@@ -4727,32 +4736,35 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         return reopen;
     }
 
-    private static Map<String, Object> postingAssignment(String targetProperty, String value) {
+    /**
+     * One header assignment of a posting: a copy of a source property, a text, or a literal. A text
+     * (#9697) is a catalog message under {@code textKey}, written in the application's language.
+     */
+    private static Map<String, Object> postingAssignment(String targetProperty, String value, String textKey) {
         Map<String, Object> a = new LinkedHashMap<>();
         a.put("targetProp", IntentNaming.pascalCase(targetProperty));
         String v = value == null ? "" : value.trim();
         if (v.matches("\\w+") && !v.matches("\\d+")) {
             a.put("reading", Readings.read("source", IntentNaming.pascalCase(v)));
-        } else if (v.contains("{")) {
-            List<Map<String, Object>> parts = new ArrayList<>();
-            java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\{(\\w+)\\}")
-                                                               .matcher(v);
-            int last = 0;
-            while (m.find()) {
-                if (m.start() > last) {
-                    parts.add(Readings.string(v.substring(last, m.start())));
-                }
-                parts.add(Readings.read("source", IntentNaming.pascalCase(m.group(1))));
-                last = m.end();
-            }
-            if (last < v.length()) {
-                parts.add(Readings.string(v.substring(last)));
-            }
-            a.put("reading", Readings.concat(parts, false));
+        } else if (WrittenTexts.isText(v)) {
+            a.put("reading", writtenText(textKey, v, token -> Readings.read("source", IntentNaming.pascalCase(token))));
         } else {
             a.put("reading", literalReading(v));
         }
         return a;
+    }
+
+    /**
+     * A text written into a record (#9697): the catalog message under {@code key}, each token's value
+     * read by {@code value} as its named parameter.
+     */
+    private static Map<String, Object> writtenText(String key, String text,
+            java.util.function.Function<String, Map<String, Object>> value) {
+        List<Map<String, Object>> params = new ArrayList<>();
+        for (String token : WrittenTexts.tokens(text)) {
+            params.add(Readings.param(token, value.apply(token)));
+        }
+        return Readings.message(key, text, params);
     }
 
     /**
@@ -5104,7 +5116,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * A {@code when} cell becomes the row guard.
      */
     private static List<Map<String, Object>> computedItemLines(String subject, List<Map<String, String>> rows, Map<String, CellMeta> metas,
-            java.util.Set<String> sourceProps) {
+            java.util.Set<String> sourceProps, java.util.function.BiFunction<Integer, String, String> textKeys) {
         List<Map<String, Object>> out = new ArrayList<>();
         if (rows == null) {
             return out;
@@ -5124,7 +5136,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                     continue;
                 }
                 CellMeta meta = metas.get(IntentNaming.pascalCase(cell.getKey()));
-                assigns.add(assignment(cell.getKey(), computedCellReading(value, meta, sourceProps)));
+                assigns.add(assignment(cell.getKey(),
+                        computedCellReading(value, meta, sourceProps, textKeys.apply(lineNumber, cell.getKey()))));
             }
             rendered.put("guardReading", guard);
             rendered.put("assigns", assigns);
@@ -5141,7 +5154,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * source-property copy, or a quoted literal; a {@code month}/{@code week}/date/boolean field takes
      * {@code now} / a literal.
      */
-    private static Map<String, Object> computedCellReading(String value, CellMeta meta, java.util.Set<String> sourceProps) {
+    private static Map<String, Object> computedCellReading(String value, CellMeta meta, java.util.Set<String> sourceProps, String textKey) {
         String v = value == null ? "" : value.trim();
         if (meta != null && meta.relation()) {
             return Readings.read("source", IntentNaming.pascalCase(v));
@@ -5169,38 +5182,24 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 return copy != null ? copy : literalReading(v, kind);
             }
             case "string":
-                return stringCellReading(v, sourceProps);
+                return stringCellReading(v, sourceProps, textKey);
             default:
                 // unknown: only when a cross-model item child is unresolved (null-context unit tests);
                 // best effort - an arithmetic-looking value is numeric, otherwise a string.
                 return v.matches("[\\w.]*[-+*/()][\\w.+\\-*/() ]*") ? Readings.calc(v, "source", scale, null)
-                        : stringCellReading(v, sourceProps);
+                        : stringCellReading(v, sourceProps, textKey);
         }
     }
 
     /**
-     * A string cell: {@code {field}} placeholders become a concatenation of literals and source values
-     * rendered as text; a bare identifier that IS a source property copies it ({@code source.<Prop>});
-     * anything else is a literal (so a plain caption like {@code "Consulting services"} is NOT read as
-     * a field).
+     * A string cell: a text with {@code {field}} placeholders is a catalog message under
+     * {@code textKey} (#9697), the source values its parameters; a bare identifier that IS a source
+     * property copies it ({@code source.<Prop>}); anything else is a literal (so a plain caption like
+     * {@code "Consulting services"} is NOT read as a field).
      */
-    private static Map<String, Object> stringCellReading(String v, java.util.Set<String> sourceProps) {
-        if (v.contains("{")) {
-            List<Map<String, Object>> parts = new ArrayList<>();
-            java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\{(\\w+)\\}")
-                                                               .matcher(v);
-            int last = 0;
-            while (m.find()) {
-                if (m.start() > last) {
-                    parts.add(Readings.string(v.substring(last, m.start())));
-                }
-                parts.add(Readings.text(Readings.read("source", IntentNaming.pascalCase(m.group(1)))));
-                last = m.end();
-            }
-            if (last < v.length()) {
-                parts.add(Readings.string(v.substring(last)));
-            }
-            return Readings.concat(parts, false);
+    private static Map<String, Object> stringCellReading(String v, java.util.Set<String> sourceProps, String textKey) {
+        if (WrittenTexts.isText(v)) {
+            return writtenText(textKey, v, token -> Readings.read("source", IntentNaming.pascalCase(token)));
         }
         Map<String, Object> copy = bareSourceCopy(v, sourceProps);
         return copy != null ? copy : Readings.string(v);

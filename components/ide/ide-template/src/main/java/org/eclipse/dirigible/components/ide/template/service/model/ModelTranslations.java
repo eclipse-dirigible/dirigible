@@ -664,6 +664,13 @@ final class ModelTranslations {
         if (mailTexts != null) {
             catalog.put(MAIL_CATALOG, new LinkedHashMap<>(mailTexts));
         }
+        // The texts the postings and create-froms write into records (#9697), under the sections the
+        // generated code resolves them by (postings, generates), so a record's text is written in the
+        // application's language.
+        Map<String, Object> writtenTexts = asMap(model.get("writtenTexts"));
+        if (writtenTexts != null) {
+            writtenTexts.forEach(catalog::put);
+        }
     }
 
     /**
