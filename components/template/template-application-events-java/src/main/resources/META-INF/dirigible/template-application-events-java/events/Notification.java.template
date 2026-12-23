@@ -87,12 +87,14 @@ public class ${className}Notification implements MessageHandler {
             // it, so the record is read again by its id, then its relations - none of it in the writer's
             // language. Bound for the block only: the language bound before it (the event's) comes back after.
             try (org.eclipse.dirigible.sdk.security.User.LanguageBinding binding = org.eclipse.dirigible.sdk.security.User.bindLanguage(language)) {
+#if($attachKeyProperty && $attachKeyProperty != "")
                 ${entity}Entity current = entity.${attachKeyProperty} == null ? null
                         : new gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository().findById(entity.${attachKeyProperty});
                 if (current != null) {
                     // A record deleted between its event and this mail still gets its mail, from the payload.
                     entity = current;
                 }
+#end
 #foreach($load in $relationLoads)
 #if($load.source)
                 ${load.targetEntity}Entity ${load.local} = ${load.source} == null || ${load.source}.${load.fkProperty} == null ? null : new ${load.targetEntity}Repository().findById(${load.source}.${load.fkProperty});

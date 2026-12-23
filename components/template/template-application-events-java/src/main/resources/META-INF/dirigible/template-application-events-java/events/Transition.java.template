@@ -419,6 +419,11 @@ public class ${controllerClass} {
             // declare it, else the application's. A language code is not translated, so it is read first.
             String language = #if($attachLanguageExpression != "")${attachLanguageExpression}#{else}null#end;
 #end
+#if($forEach == "")
+            // What the person who moved the record is told when there is nobody to mail: in their own
+            // language, so resolved before the mail's is bound.
+            String noRecipient = org.eclipse.dirigible.sdk.db.EventMessages.notifyNoRecipient();
+#end
             // Everything the message says is read in that language (#9663) - its subject and body, the values
             // in them and the attachment - not in the language of whoever moved the record: the record is
             // read again, then its relations. Bound for the block only: the request's language comes back after.
@@ -484,7 +489,7 @@ public class ${controllerClass} {
                     return SKIPPED;
 #else
                     LOG.info("Transition ${name}: no recipient on the record - nothing sent");
-                    return outcome(SKIPPED, org.eclipse.dirigible.sdk.db.EventMessages.notifyNoRecipient());
+                    return outcome(SKIPPED, noRecipient);
 #end
                 }
                 java.util.Map part = new java.util.HashMap();
