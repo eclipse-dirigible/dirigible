@@ -58,9 +58,9 @@ class TaskAddressedToCallerEngineTest {
 
     private static final String USER = "ann";
 
-    private static final AtomicInteger STATEMENTS = new AtomicInteger();
+    static final AtomicInteger STATEMENTS = new AtomicInteger();
 
-    private static final AtomicInteger ROWS = new AtomicInteger();
+    static final AtomicInteger ROWS = new AtomicInteger();
 
     private static ProcessEngine engine;
 
@@ -82,7 +82,8 @@ class TaskAddressedToCallerEngineTest {
         when(tenant.getId()).thenReturn(TENANT);
         TenantContext tenantContext = mock(TenantContext.class);
         when(tenantContext.getCurrentTenant()).thenReturn(tenant);
-        tasks = new TaskServiceImpl(engine.getTaskService(), tenantContext, mock(FlowableArtefactsValidator.class));
+        tasks = new TaskServiceImpl(engine.getTaskService(), engine.getRuntimeService(), tenantContext,
+                mock(FlowableArtefactsValidator.class));
     }
 
     @AfterAll
@@ -209,7 +210,7 @@ class TaskAddressedToCallerEngineTest {
      * A data source whose connections count every statement they prepare and every row their result
      * sets hand out.
      */
-    private static DataSource counting(DataSource target) {
+    static DataSource counting(DataSource target) {
         return wrap(target, DataSource.class);
     }
 
