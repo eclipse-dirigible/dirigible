@@ -114,11 +114,13 @@ class BpmTenantSuspensionConcurrencyTest {
     @Test
     void aSuspensionTheDatabaseRolledBackToBreakADeadlockIsRepeated() throws Exception {
         ProcessInstance instance = start();
-        try (Connection job = connect(); Statement lock = job.createStatement()) {
+        try (Connection job = connect();
+                PreparedStatement lock =
+                        job.prepareStatement("SELECT ID_ FROM ACT_RU_TIMER_JOB WHERE PROCESS_INSTANCE_ID_ = ? FOR UPDATE")) {
             job.setAutoCommit(false);
-            assertTrue(
-                    lock.executeQuery("SELECT ID_ FROM ACT_RU_TIMER_JOB WHERE PROCESS_INSTANCE_ID_ = '" + instance.getId() + "' FOR UPDATE")
-                        .next());
+            lock.setString(1, instance.getId());
+            assertTrue(lock.executeQuery()
+                           .next());
             AtomicReference<CompletableFuture<Void>> rival = new AtomicReference<>();
             ExecutionUpdated.ACTION.set(() -> {
                 rival.set(CompletableFuture.runAsync(() -> renameAndCommit(job, instance)));
