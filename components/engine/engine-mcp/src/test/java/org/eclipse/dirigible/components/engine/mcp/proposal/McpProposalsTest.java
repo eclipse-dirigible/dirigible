@@ -16,7 +16,6 @@ import static org.mockito.AdditionalAnswers.returnsFirstArg;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -25,11 +24,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Optional;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpCall;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpCallRecord;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpCaller;
-import org.eclipse.dirigible.components.engine.mcp.proposal.McpProposals.Decision;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -83,33 +80,36 @@ class McpProposalsTest {
     }
 
     @Test
-    void aDecisionReadsTheProposalLockedAndRemovesItOnlyWhenItSaysSo() {
-        McpProposal waiting = proposal(7, NOW.plusSeconds(60));
-        when(repository.findForUpdate(7, "tenant-1", "clerk")).thenReturn(Optional.of(waiting));
+    void aProposalWhoseConfirmationWasStartedIsKeptForAWholeLifetimeFromThen() {
+        // started a minute before it would have expired: its person still has to learn of it
+        McpProposal started = started(proposal(5, NOW.plusSeconds(60)), NOW);
 
-        assertEquals("refused", proposals.decide(7, "tenant-1", "clerk", found -> Decision.keep("refused")));
-        verify(repository, never()).delete(any(McpProposal.class));
-
-        assertEquals("written", proposals.decide(7, "tenant-1", "clerk", found -> Decision.remove("written")));
-        verify(repository).delete(waiting);
+        assertFalse(started.isExpired(NOW.plus(McpProposals.lifetime())
+                                         .minusSeconds(1)));
+        assertTrue(started.isExpired(NOW.plus(McpProposals.lifetime())));
     }
 
     @Test
-    void aDecisionOnAProposalOfSomebodyElseFindsNone() {
-        when(repository.findForUpdate(7, "tenant-1", "somebody-else")).thenReturn(Optional.empty());
+    void aStartedConfirmationThatNeverEndedIsRemovedAsInterruptedAndNotAsExpired() {
+        McpProposal started = started(proposal(6, NOW.minus(Duration.ofDays(4))), NOW.minus(McpProposals.lifetime()));
+        when(repository.findExpired(NOW, NOW.minus(McpProposals.lifetime()))).thenReturn(List.of(started));
+        when(repository.deleteOne(6)).thenReturn(1);
 
-        assertEquals(Boolean.TRUE, proposals.decide(7, "tenant-1", "somebody-else", found -> Decision.remove(found.isEmpty())));
+        proposals.expire();
 
-        verify(repository, never()).delete(any(McpProposal.class));
+        ArgumentCaptor<McpCallRecord.Call> recorded = ArgumentCaptor.forClass(McpCallRecord.Call.class);
+        verify(record, times(1)).record(eq(CLERK), recorded.capture(), eq(NOW));
+        assertEquals(McpCall.Outcome.INTERRUPTED, recorded.getValue()
+                                                          .outcome());
     }
 
     @Test
     void aProposalNobodyConfirmedInTimeIsRemovedAndRecordedByTheInstanceThatRemovedIt() {
         McpProposal mine = proposal(3, NOW.minus(Duration.ofMinutes(5)));
         McpProposal anotherInstances = proposal(4, NOW.minus(Duration.ofMinutes(5)));
-        when(repository.findExpired(NOW)).thenReturn(List.of(mine, anotherInstances));
-        when(repository.deleteOne(3)).thenReturn(1);
-        when(repository.deleteOne(4)).thenReturn(0);
+        when(repository.findExpired(NOW, NOW.minus(McpProposals.lifetime()))).thenReturn(List.of(mine, anotherInstances));
+        when(repository.deleteUnstarted(3)).thenReturn(1);
+        when(repository.deleteUnstarted(4)).thenReturn(0);
 
         proposals.expire();
 
@@ -121,6 +121,11 @@ class McpProposalsTest {
                                  .proposalId());
         assertEquals("open_order", recorded.getValue()
                                            .tool());
+    }
+
+    private static McpProposal started(McpProposal proposal, Instant startedAt) {
+        ReflectionTestUtils.setField(proposal, "confirmationStartedAt", startedAt);
+        return proposal;
     }
 
     private static McpProposal proposal(long id, Instant expiresAt) {
