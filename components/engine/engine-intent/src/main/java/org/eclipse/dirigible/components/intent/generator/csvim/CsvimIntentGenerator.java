@@ -25,6 +25,7 @@ import org.eclipse.dirigible.components.intent.LoggedValue;
 import org.eclipse.dirigible.components.intent.generator.IntentGenerationContext;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
 import org.eclipse.dirigible.components.intent.generator.IntentTargetGenerator;
+import org.eclipse.dirigible.components.intent.generator.SeedDates;
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.FieldIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
@@ -203,9 +204,12 @@ public class CsvimIntentGenerator implements IntentTargetGenerator {
                 if (i > 0) {
                     sb.append(FIELD_DELIM);
                 }
-                Object value = row.get(fields.get(i)
-                                             .getName());
-                sb.append(formatCell(value));
+                FieldIntent field = fields.get(i);
+                Object value = row.get(field.getName());
+                // the parser refused a value that is no date
+                sb.append(formatCell(value != null && SeedDates.isDated(field) ? SeedDates.csvText(field, value)
+                                                                                          .orElseThrow()
+                        : value));
             }
             for (String relation : relationColumns) {
                 Object value = row.get(relation);
