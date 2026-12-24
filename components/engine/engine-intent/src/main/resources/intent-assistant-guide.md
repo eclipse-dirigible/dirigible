@@ -4222,7 +4222,8 @@ Debit/Credit** (strictly before `fromDate`), **Debit/Credit** (the period, inclu
 Debit/Credit** (up to and including `toDate`) — so opening + period = closing on every row. The
 window is a pair of runtime date parameters the generated report page renders as From/To pickers
 (declared as `.report` `parameters`; when left empty the report shows the all-time balance), and the
-page adds a totals footer when the whole result fits on one page. **Rules:** `date` must resolve to
+page adds a totals footer when the whole result fits on one page. Only lines dated up to `toDate` are
+read: an account whose only entries are after the window is not listed. **Rules:** `date` must resolve to
 a `date`-typed field (a `timestamp` is rejected — the window bounds are dates); `debit`/`credit`
 must be numeric fields of the source; at least one dimension; `measures` must be empty. Restrict to
 posted entries with a `filter` on the source's (or its master's) status FK — the report itself does

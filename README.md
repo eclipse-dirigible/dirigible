@@ -463,6 +463,7 @@ type the command in a Claude Code session opened in this repo.
 | `/dirigible-test`  | Runs the tests — all by default, or just the unit or just the integration tests.               |
 | `/dirigible-pr`    | Gets your branch ready for a pull request (formats the code and checks the docs build).        |
 | `/dirigible-take`  | Takes a GitHub issue end to end: worktree off `origin/master`, implement, verify, commit, push, open the PR. Saying `take this: <issue url>` in plain words does the same. |
+| `/dirigible-review` | The regular look back over merged PRs: red master runs, issues left open after their fix, unfiled "not verified" lines, the week's repairs. `area <name>` audits one area instead. |
 
 `/dirigible-start` accepts two optional keywords you can add in any combination:
 

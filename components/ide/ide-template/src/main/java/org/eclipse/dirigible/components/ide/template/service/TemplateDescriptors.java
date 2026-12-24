@@ -25,6 +25,7 @@ import org.eclipse.dirigible.commons.api.helpers.GsonHelper;
 import org.eclipse.dirigible.components.extensions.modules.ExtensionModuleEvaluator;
 import org.eclipse.dirigible.components.extensions.modules.ExtensionModuleExport;
 import org.eclipse.dirigible.components.ide.template.domain.GenerationTemplateMetadata;
+import org.eclipse.dirigible.components.workspace.domain.WorkspacePaths;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.repository.api.IResource;
@@ -261,7 +262,8 @@ public class TemplateDescriptors {
      * Reads a descriptor from the registry, where the template modules publish their content, else from
      * the classpath, as the generation pipelines read the template sources themselves.
      */
-    private byte[] readContent(String path) {
+    private byte[] readContent(String descriptorPath) {
+        String path = WorkspacePaths.relative(descriptorPath);
         IResource resource = repository.getResource(IRepositoryStructure.PATH_REGISTRY_PUBLIC + "/" + path);
         if (resource.exists()) {
             return resource.getContent();

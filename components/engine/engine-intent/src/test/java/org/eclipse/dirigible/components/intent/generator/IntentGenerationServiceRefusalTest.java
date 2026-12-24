@@ -193,4 +193,38 @@ class IntentGenerationServiceRefusalTest {
         }
         return files;
     }
+
+    @Test
+    void aNameThatLeadsOutsideTheProjectIsRefusedAndNothingIsWritten(@TempDir Path root) {
+        String outside = "../../../other/workspace/project/Planted";
+        for (String yaml : List.of(YAML.replace("name: sales-invoices", "name: " + outside), YAML.replace("SendSalesInvoice", outside),
+                YAML.replace("name: Send\n", "name: " + outside + "\n"),
+                YAML.replace("{ model: customers }", "{ model: customers, project: ../../other/workspace/customers }"))) {
+            LocalRepository repository = seed(root, yaml);
+            IntentGenerationService service = service(repository);
+            Map<String, byte[]> before = snapshot(root);
+
+            IntentValidationException refused = assertThrows(IntentValidationException.class,
+                    () -> service.generate(yaml, PROJECT_ROOT, "sales-invoices", "workspace", "sales-invoices"), yaml);
+
+            assertTrue(refused.getIssues()
+                              .stream()
+                              .anyMatch(issue -> issue.contains("outside the")),
+                    "the refusal must say why, got: " + refused.getIssues());
+            assertEquals(before.keySet(), snapshot(root).keySet());
+        }
+    }
+
+    @Test
+    void aDryRunReportsANameThatLeadsOutsideTheProject(@TempDir Path root) {
+        String yaml = YAML.replace("SendSalesInvoice", "../../../other/workspace/project/Planted");
+        IntentGenerationService service = service(seed(root, yaml));
+
+        List<String> issues = service.dryRun(yaml, PROJECT_ROOT, "sales-invoices", "workspace", "sales-invoices");
+
+        assertTrue(issues.stream()
+                         .anyMatch(issue -> issue.contains("would be written outside the project")),
+                "got: " + issues);
+    }
+
 }

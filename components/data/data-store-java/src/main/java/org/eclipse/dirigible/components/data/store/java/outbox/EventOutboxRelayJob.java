@@ -24,8 +24,8 @@ import static org.quartz.SimpleScheduleBuilder.simpleSchedule;
 /**
  * Drains every tenant's event outbox of entries the in-process dispatch could not hand to the
  * broker — the recovery half of the transactional outbox. Each tick runs inside a tenant execution
- * scope, both because the outbox table lives in the tenant's schema and because the destination
- * name and the tenant stamped on the message are derived from the current tenant.
+ * scope, because that is what names the tenants to serve; the sending itself is
+ * {@code BacklogSender}'s, so a tick is short however much is waiting.
  *
  * <p>
  * Instantiated by Quartz; collaborators wired by {@code AutoWiringSpringBeanJobFactory} — the same

@@ -24,6 +24,7 @@ import org.eclipse.dirigible.components.workspace.domain.Project;
 import org.eclipse.dirigible.components.workspace.domain.Workspace;
 import org.eclipse.dirigible.components.ide.workspace.service.PublisherService;
 import org.eclipse.dirigible.components.ide.workspace.service.WorkspaceService;
+import org.eclipse.dirigible.components.workspace.domain.WorkspacePaths;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.repository.api.IResource;
 import org.eclipse.dirigible.repository.api.RepositoryPath;
@@ -138,8 +139,9 @@ public class GenerationService {
         GenerationTemplateMetadata metadata = templateDescriptors.readMetadata(parameters.getTemplate(), parameters.getParameters());
 
         for (GenerationTemplateMetadataSource source : metadata.getSources()) {
+            String location = WorkspacePaths.relative(source.getLocation());
             String sourcePath = new RepositoryPath().append(IRepositoryStructure.PATH_REGISTRY_PUBLIC)
-                                                    .append(source.getLocation())
+                                                    .append(location)
                                                     .build();
             IResource sourceResource = projectObject.getRepository()
                                                     .getResource(sourcePath);
@@ -150,7 +152,7 @@ public class GenerationService {
                 }
                 generateWithTemplateIterable(parameters, projectObject, generatedFiles, source, input);
             } else {
-                InputStream in = GenerationService.class.getResourceAsStream("/META-INF/dirigible" + source.getLocation());
+                InputStream in = GenerationService.class.getResourceAsStream("/META-INF/dirigible/" + location);
                 try {
                     if (in != null) {
                         byte[] input = IOUtils.toByteArray(in);

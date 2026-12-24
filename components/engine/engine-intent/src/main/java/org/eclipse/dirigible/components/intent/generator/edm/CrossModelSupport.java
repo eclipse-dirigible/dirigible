@@ -22,6 +22,7 @@ import org.eclipse.dirigible.components.intent.parser.IntentValidationException;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.repository.api.IResource;
+import org.eclipse.dirigible.repository.api.RepositoryPath;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -771,7 +772,7 @@ public final class CrossModelSupport {
      * @return the registry-absolute path of the owner's {@code .model}
      */
     private static String registryModelPath(UsesIntent uses) {
-        return IRepositoryStructure.PATH_REGISTRY_PUBLIC + "/" + uses.resolveProject() + "/" + uses.getModel() + ".model";
+        return modelPath(IRepositoryStructure.PATH_REGISTRY_PUBLIC, uses.resolveProject(), uses.getModel());
     }
 
     /**
@@ -861,7 +862,20 @@ public final class CrossModelSupport {
             return null;
         }
         String workspaceRoot = projectRoot.substring(0, lastSlash);
-        return workspaceRoot + "/" + project + "/" + alias + ".model";
+        return modelPath(workspaceRoot, project, alias);
+    }
+
+    /**
+     * The path of a model, refused when its project or alias leads outside the folder of the projects.
+     */
+    private static String modelPath(String projectsRoot, String project, String alias) {
+        String relative = project + "/" + alias + ".model";
+        if (RepositoryPath.normalizeRelative(relative)
+                          .isEmpty()) {
+            throw new IntentValidationException(
+                    List.of("Model alias [" + alias + "] of project [" + project + "] leads outside the workspace"));
+        }
+        return projectsRoot + "/" + relative;
     }
 
     private static String str(Object value, String fallback) {

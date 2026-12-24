@@ -568,6 +568,10 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 parameters.add(reportParameter(aging.asOfName(), DATE_TYPE, CURRENT_DATE_INITIAL));
                 parameterConditions.addAll(aging.conditions());
             }
+            if (balance) {
+                parameterConditions.add(balanceReadCondition(resolve(context, model, source, baseAlias, report.getDate()
+                                                                                                              .trim()).qualified()));
+            }
             parameterConditions.addAll(parameterConditions(context, model, source, baseAlias, report, joins, parameters));
             // A NOT EXISTS is no comparison the editor's condition rows can hold, so a report carrying one
             // keeps its predicate in the query alone and opens free-style.
@@ -1804,6 +1808,26 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
+     * The condition keeping the lines a balance can count (dirigible #9243): a line dated after the
+     * window feeds none of its six totals, so it is neither read nor does it list its account. A line
+     * without a date feeds none either.
+     *
+     * <p>
+     * The bound is the later end of the window: {@code :toDate}, except for a window given backwards,
+     * whose opening total reaches up to {@code :fromDate}. One plain comparison, so the report editor's
+     * builder owns it as a condition row. A {@code CASE}, as not every shipped dialect has
+     * {@code GREATEST}; the casts type the parameters where no column does. Neither is ever null: the
+     * repository binds the all-time default for a bound the request leaves out.
+     *
+     * @param date the qualified date column
+     * @return the condition row
+     */
+    private static Map<String, Object> balanceReadCondition(String date) {
+        return condition(date, "<=", "CASE WHEN CAST(:toDate AS DATE) < CAST(:fromDate AS DATE) THEN CAST(:fromDate AS DATE)"
+                + " ELSE CAST(:toDate AS DATE) END");
+    }
+
+    /**
      * The qualified opening-register flag of a union report, registering its join, or null for any
      * other report.
      */
@@ -2091,6 +2115,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
 
         List<Map<String, Object>> parameters = balanceParameters();
         List<Map<String, Object>> conditions = new ArrayList<>();
+        conditions.add(balanceReadCondition(dateColumn));
         for (ReportParameterIntent parameter : report.getParameters()) {
             String name = parameter.getName();
             String target = parameter.getNormalizedTarget();
@@ -2113,9 +2138,11 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             // The whole left side is static, so it is baked into the view; the .report compares the
             // exposed column against the named marker - a plain condition row the builder owns.
             String viewColumn = uniqueName(usedNames, PARAMETER_COLUMN_PREFIX + IntentNaming.upperSnake(name.trim()));
-            viewSelects.add(left + " as " + quote(viewColumn));
+            boolean like = LIKE_OPERATION.equals(operation);
+            // A like search ignores case, as the list search and the report page's filter do (#8431, #9560).
+            viewSelects.add((like ? "LOWER(" + left + ")" : left) + " as " + quote(viewColumn));
             String marker = ":" + name.trim();
-            String right = LIKE_OPERATION.equals(operation) ? "'%' || " + marker + " || '%'" : marker;
+            String right = like ? "'%' || LOWER(" + marker + ") || '%'" : marker;
             conditions.add(condition(baseAlias + "." + quote(viewColumn), operation, right));
             parameters.add(reportParameter(name.trim(), type, initialValue(parameter, type, operation)));
         }
@@ -2157,8 +2184,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
 
         String viewName = IntentNaming.tableName(context, report.getName()) + "_CORRESPONDENCE";
         List<Map<String, Object>> joinRows = joinRows(repoJoins);
-        String where = conditions.isEmpty() ? null : predicate(conditions);
-        String query = buildQuery(viewName, baseAlias, joinRows, columns, where);
+        String query = buildQuery(viewName, baseAlias, joinRows, columns, predicate(conditions));
         ViewArtifact artifact = new ViewArtifact(report.getName() + "Correspondence.view", viewName, view.toString());
         return new CorrespondencePrepared(columns, joinRows, parameters, conditions, query, artifact, dimensionColumns);
     }
@@ -2315,11 +2341,12 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * <p>
      * A {@code timestamp} target is compared as a DATE ({@code CAST(col AS DATE)}): the input is a date
      * picker, and comparing the raw instant against midnight of the chosen day would silently drop that
-     * day's rows from a {@code le} bound. A {@code like} parameter matches anywhere in the value
-     * ({@code '%' || :p || '%'}), which is also what makes the empty default match every row. A
-     * NULLABLE target is read through {@link #emptyLiteral} - without it a row holding no value in the
-     * target column would drop out of the report the moment a parameter is declared, before the user
-     * sets anything, which is the opposite of what the neutral default promises.
+     * day's rows from a {@code le} bound. A {@code like} parameter matches anywhere in the value,
+     * ignoring case ({@code LOWER(col) LIKE '%' || LOWER(:p) || '%'}), which is also what makes the
+     * empty default match every row. A NULLABLE target is read through {@link #emptyLiteral} - without
+     * it a row holding no value in the target column would drop out of the report the moment a
+     * parameter is declared, before the user sets anything, which is the opposite of what the neutral
+     * default promises.
      *
      * <p>
      * A target the report shows translated is compared with the same {@code COALESCE} the column
@@ -2361,8 +2388,10 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 left = "COALESCE(" + left + ", " + emptyLiteral(type, operation) + ")";
             }
             String marker = ":" + name.trim();
-            String right = LIKE_OPERATION.equals(operation) ? "'%' || " + marker + " || '%'" : marker;
-            conditions.add(condition(left, operation, right));
+            boolean like = LIKE_OPERATION.equals(operation);
+            // A like search ignores case, as the list search and the report page's filter do (#8431, #9560).
+            String right = like ? "'%' || LOWER(" + marker + ") || '%'" : marker;
+            conditions.add(condition(like ? "LOWER(" + left + ")" : left, operation, right));
             parameters.add(reportParameter(name.trim(), type, initialValue(parameter, type, operation)));
         }
         return conditions;
@@ -3034,9 +3063,8 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         }
         // A line dated after the window feeds none of the three windows, so it is not read (dirigible
         // #9243). A statement's rows are its declared lines, so an account seen only later costs it no
-        // row - a balance report would lose that account's row of zeros, and so reads every line. The
-        // second bound keeps a window given backwards answering as it did: its opening reaches past
-        // :toDate.
+        // row. The second bound keeps a window given backwards answering as it did: its opening reaches
+        // past :toDate.
         String readWindow = "(" + date.qualified() + " <= :toDate OR " + date.qualified() + " <= :fromDate)";
         return new StatementQuery(account.qualified(), readWindow,
                 balanceSums(date, openingFlag(context, model, source, baseAlias, report, joins), debitAmount, creditAmount),

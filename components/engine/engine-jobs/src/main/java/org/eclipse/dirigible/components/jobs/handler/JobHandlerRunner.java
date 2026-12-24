@@ -26,6 +26,10 @@ import org.springframework.stereotype.Component;
  * started. The two dispatches used to be written out separately and drifted: trigger-now stayed
  * JavaScript-only, so triggering a client-Java job from the Jobs perspective tried to run its class
  * name as a JavaScript file and failed (dirigible #6305).
+ *
+ * <p>
+ * The handler runs inside a {@link JobThread} scope, which is how code further down knows that a
+ * job is what it runs for.
  */
 @Component
 public class JobHandlerRunner {
@@ -50,6 +54,12 @@ public class JobHandlerRunner {
      * @throws Exception when the job body throws, so the caller can log the run as failed
      */
     public void run(String handler, String engine, Map<String, String> parameters) throws Exception {
+        try (JobThread.Scope running = JobThread.enter()) {
+            dispatch(handler, engine, parameters);
+        }
+    }
+
+    private void dispatch(String handler, String engine, Map<String, String> parameters) throws Exception {
         if (JavaJobExecutor.ENGINE_JAVA.equals(engine)) {
             JavaJobExecutor executor = javaJobExecutor.getIfAvailable();
             if (executor == null) {

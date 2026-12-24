@@ -11,6 +11,8 @@ package org.eclipse.dirigible.components.data.processes.tenant.imp;
 
 import java.time.Instant;
 
+import org.hibernate.annotations.DynamicUpdate;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -28,8 +30,14 @@ import jakarta.persistence.Table;
  * The link an archive is fetched through is kept here only until it is fetched, and is in no answer
  * and no log line: it is the way to another tenant's whole data. What stays is its hash, by which a
  * repeated request is recognised.
+ * <p>
+ * Several threads write one row at the same time: the request puts the process's id on it while the
+ * process already runs its first step. An update therefore writes the columns its writer changed
+ * and no other ({@link DynamicUpdate}) - one that wrote the whole row as it had read it would put
+ * back what another writer had just changed.
  */
 @Entity
+@DynamicUpdate
 @Table(name = "DIRIGIBLE_TENANT_IMPORTS",
         indexes = {@Index(name = "IX_DIRIGIBLE_TENANT_IMPORTS_TENIMPORT_TENANT_ID", columnList = "TENIMPORT_TENANT_ID")})
 public class TenantImport {

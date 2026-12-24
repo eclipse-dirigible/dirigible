@@ -1,0 +1,41 @@
+name: PR hygiene
+
+# The mechanical part of a pull request's description (#9741): a non-empty body, no placeholder left
+# unfilled, the issue of the title closed or referred to by the body, and a "Depends-on: #N" that is
+# merged. It runs again when the description is edited, which the build workflow must not.
+on:
+  pull_request:
+    types: [ opened, edited, reopened, synchronize, ready_for_review ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  description:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install NodeJS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+
+      - name: The check's own tests
+        run: node --test .github/scripts/pr-hygiene.test.mjs
+
+      # The title and the body reach the script through the environment, never through the command
+      # line: they are text a contributor wrote.
+      - name: Check the pull request description
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/scripts/pr-hygiene.mjs
