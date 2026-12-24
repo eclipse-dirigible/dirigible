@@ -34,6 +34,8 @@ The full Selenide UI suite takes ~1.5h per database, so it does not run on every
 - A `smoke-tests` job that fails unless all four passed is the gate's single check.
 - When a partition nears its cap, go to `/5` rather than shrinking the smoke set. Keep the smoke-tagged UI set small all the same.
 
+**`pr-hygiene.yml`** (every PR, and again when its description is edited) checks the description mechanically with `.github/scripts/pr-hygiene.mjs`: a non-empty body, no placeholder left unfilled, the issue of the title closed or referred to by the body, a `Depends-on: #N` that is merged (#9741).
+
 **`nightly.yml`** (cron `0 2 * * *` + `workflow_dispatch`) and **push to master** (`build.yml`) run the full suite on H2 and PostgreSQL.
 
 **A green PR gate says nothing about the `ui` / `slow` / `samples` shards or about PostgreSQL.** Before pushing, run by name the ITs your change can reach there. What to run, the local PostgreSQL recipe and the rules for writing an IT that stays green are in [`keeping-master-green.md`](keeping-master-green.md).

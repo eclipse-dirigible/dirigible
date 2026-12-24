@@ -8,6 +8,7 @@
 - Writing an IT that stays green
 - Test conventions
 - Fixing a red master
+- Merging and releasing
 
 A PR's gate is not master's build. The gate (`pull-request.yml`) runs on **H2 only**, and of the
 integration tests only the untagged HTTP ITs plus the few `@Tag("smoke")` browser journeys. Master's push
@@ -131,3 +132,31 @@ order without `ORDER BY`; lock and deadlock-victim choice differ from H2.
 3. Fix the test (or the product) on a branch, run the failing ITs by name on the failing database, and open
    one PR titled `tests: master CI green again - ...`, naming the PR that introduced each break.
 4. Add the lesson to the table above when it is a new kind of cause.
+
+### Merging and releasing
+
+For whoever presses merge. From 2026-12-01 to 2026-12-24, 134 of 279 finished master builds were red, 108
+of 265 PRs were merged while the latest finished build was red, and 181 were merged in bursts of five or
+more (up to 22 in 9 minutes) against a build that takes 74 minutes (#9741). A PR's green gate is a median
+of four merges old by the time it is merged.
+
+1. **Master is red: merge its repair and nothing else.** A second break merged onto a red master is
+   invisible until the first is fixed (#9342's failing test hid behind #9331's for three days; #9659's
+   regression went in under a red `ui` shard). The repair goes first, not last (#9470 waited 17 hours
+   behind 12 other merges).
+2. **A burst is tested together.** Three times two PRs that were each green broke master as a pair
+   (#9179 + #9093, #9532 + #9533, #9641 + #9513) - the first two did not compile. Until `master` has a
+   merge queue or required up-to-date checks: merge at most five, wait for one finished `Build`, go on;
+   and `gh pr update-branch` any PR whose gate ran before a merge in its area.
+3. **A PR is merged on a finished gate of its current head.** Nine were merged before their gate ended,
+   one 20 seconds after a 912-line push (#9287). A failed CodeQL check is answered on the PR before the
+   merge, not after (#9064, #9416).
+4. **`Depends-on: #N` is honoured, and a stacked PR is retargeted to `master` before the one below it is
+   merged** - "Commit, push, PR" in `take-this-workflow.md`.
+5. **A release is cut from a finished, green `Build` of its commit.** 17 of 20 releases were tagged before
+   that build had finished, and it ended red for four (15.38.0, 15.40.0, 15.42.0, 15.50.0); 15.43.0's
+   release run failed on a master that did not compile.
+6. **A test that fails master twice has an issue and an owner that week.** Six tests were in 43 of 76
+   sampled red runs; `DatabasePerspectiveIT` failed for three weeks and was hiding a product defect
+   (#9654). "Unrelated failure" in a PR body carries that issue's number.
+

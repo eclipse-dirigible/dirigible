@@ -44,6 +44,11 @@ front and the log tail runs as a background task.
   repository when other builds may run, implement, the verification bar, plain `git commit`,
   push, `gh pr create` with `Fixes #NNNN`. It is the one command that DOES commit and push; it
   never merges. `/dirigible-pr` is its verification step when run standalone.
+- **`/dirigible-review [week | since <date> | area <name>]`** → the regular look back over merged
+  PRs (#9741): red master runs and the tests behind them, issues left open after their fix, "not
+  verified" lines without an issue, the week's repairs, risk-class merges nobody else read. Read-only
+  on the repository; it files issues for what it finds. `.github/scripts/pr-hygiene.mjs` is the
+  description check it reuses, and the `pr-hygiene` workflow runs the same script on every PR.
 
 ## `dirigible.mjs` subcommands
 
