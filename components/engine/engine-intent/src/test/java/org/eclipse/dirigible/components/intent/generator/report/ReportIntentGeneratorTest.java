@@ -500,6 +500,24 @@ class ReportIntentGeneratorTest {
                 query);
     }
 
+    /**
+     * #9560: the correspondence view bakes the parameter's left side, so it lowercases it there and the
+     * thin query lowercases the bound marker too - a like search ignores case on this path as well.
+     */
+    @Test
+    void aLikeParameterOnACorrespondenceReportIgnoresCase() {
+        IntentModel model = IntentParser.parse(GENERAL_LEDGER_INTENT.replace("correspondence: account.code",
+                "correspondence: account.code\n    parameters:\n      - { name: accountCode, target: account.code, op: like }"));
+        Map<String, Object> document = ReportIntentGenerator.buildForTest(TestContexts.context(model), model.getReports()
+                                                                                                            .get(0));
+        String view = ReportIntentGenerator.buildViewsForTest(TestContexts.context(model), model.getReports()
+                                                                                                .get(0))
+                                           .get("LEDGER_TRIAL_BALANCE_CORRESPONDENCE");
+        assertTrue(view.contains("LOWER(COALESCE(Account_.\"ACCOUNT_CODE\", '')) as \"PARAM_ACCOUNT_CODE\""), view);
+        String query = (String) document.get("query");
+        assertTrue(query.contains("LIKE '%' || LOWER(:accountCode) || '%'"), query);
+    }
+
     /** #8102 for a cross-model target: its key comes from the owner model, like its table and label. */
     @Test
     void aCrossModelRelationDimensionGroupsByTheOwnersKey() {
@@ -1157,8 +1175,10 @@ class ReportIntentGeneratorTest {
                                                                                                      .get(0))
                                                      .get("query");
 
-        assertTrue(query.contains("COALESCE(COALESCE(Unit_LANG.\"Name\", Unit.\"UNIT_NAME\"), '') LIKE '%' || :unitName || '%'"), query);
-        assertTrue(query.contains("COALESCE(Line.\"LINE_NOTE\", '') LIKE '%' || :lineNote || '%'"), query);
+        assertTrue(
+                query.contains("LOWER(COALESCE(COALESCE(Unit_LANG.\"Name\", Unit.\"UNIT_NAME\"), '')) LIKE '%' || LOWER(:unitName) || '%'"),
+                query);
+        assertTrue(query.contains("LOWER(COALESCE(Line.\"LINE_NOTE\", '')) LIKE '%' || LOWER(:lineNote) || '%'"), query);
         assertTrue(query.contains("Unit.\"UNIT_CODE\" != 'X'"), query);
         assertEquals(1, query.split("LEFT JOIN \"SHOP_UNIT_LANG\"", -1).length - 1,
                 "the parameter shares the column's language join: " + query);
@@ -1320,7 +1340,7 @@ class ReportIntentGeneratorTest {
                 query.contains(
                         "LEFT JOIN \"PURCHASING_STORE\" as Store ON PurchaseOrderLine.\"PURCHASE_ORDER_LINE_STORE\" = Store.\"STORE_ID\""),
                 query);
-        assertTrue(query.contains("COALESCE(Store.\"STORE_NAME\", '') LIKE '%' || :store || '%'"), query);
+        assertTrue(query.contains("LOWER(COALESCE(Store.\"STORE_NAME\", '')) LIKE '%' || LOWER(:store) || '%'"), query);
     }
 
     /**
