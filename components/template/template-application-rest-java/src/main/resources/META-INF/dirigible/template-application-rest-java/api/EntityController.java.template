@@ -446,7 +446,7 @@ public class ${name}Controller {
             @Documentation("#if($dimension.grouping == "period")The period of#{else}The value of#end: ${dimension.documentationJava} - absent unless the groups are by it") String ${dimension.name},
 #end
             @Documentation("The number of records in the group") long ${tool.countName}#foreach($measure in $tool.measures),
-            @Documentation("#if($measure.average)The average of#{else}The sum of#end: ${measure.documentationJava}") java.math.BigDecimal ${measure.name}#end) {
+            @Documentation("#if($measure.average)The average of#{else}The sum of#end: ${measure.documentationJava} - absent when too few records of the group have a value") java.math.BigDecimal ${measure.name}#end) {
     }
 
     /** What the tool {@code ${tool.name}} answers: the groups of ${name}. */

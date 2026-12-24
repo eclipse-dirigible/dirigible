@@ -1561,7 +1561,9 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      * The rows of an entity counted, summed and averaged by group, in a language (dirigible #9352): a
      * key or a condition on a translatable property of a multilingual entity reads its translation, as
      * in {@link #totals(Class, Criteria, List, String)}. A group of fewer rows than the query's minimum
-     * is not answered; that one was left out is told, never which or how many.
+     * is not answered; that one was left out is told, never which or how many. A measure of an answered
+     * group that fewer rows than the minimum have a value for is not answered either: it is
+     * {@code null}, as where no row has one.
      *
      * @param <T> the entity type
      * @param type the entity class
@@ -1584,9 +1586,12 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
             }
             List<String> measures = new ArrayList<>();
             for (GroupedQuery.Measure measure : query.measures()) {
-                measures.add(measure.function()
-                                    .hql()
-                        + "(" + expression.apply(measure.property()) + ")");
+                // a sum or an average skips the rows without a value, so the minimum is held to the values
+                // it is computed from: of fewer, it would be one record's value in a group of many rows
+                String value = expression.apply(measure.property());
+                measures.add("case when count(" + value + ") >= :" + GROUP_MINIMUM_PARAMETER + " then " + measure.function()
+                                                                                                                 .hql()
+                        + "(" + value + ") end");
             }
             StringBuilder source = new StringBuilder(translated ? read.from() : "from " + meta.entityName() + " " + TranslatedRead.ALIAS);
             String where = translated ? read.where(query.where()) : query.where();
@@ -1613,6 +1618,9 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
                         Object[].class);
                 query.parameters()
                      .forEach(total::setParameter);
+                if (!measures.isEmpty()) {
+                    total.setParameter(GROUP_MINIMUM_PARAMETER, query.minimumGroupSize());
+                }
                 if (translated) {
                     total.setParameter(TranslatedRead.LANGUAGE_PARAMETER, language);
                 }

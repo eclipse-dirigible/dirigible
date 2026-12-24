@@ -67,6 +67,12 @@ public final class CrossModelSupport {
      * @param keyField the target's primary-key property name (PascalCase)
      * @param keyColumn the target's primary-key column name
      * @param labelField the target's label property name (PascalCase) for the dropdown value
+     * @param printLabelField the property a printout and a prompt lookup label the target by: the
+     *        {@code labelField} chain, except that a property the owner restricts ({@code sensitive} or
+     *        {@code visibleTo}) is never its first-string-field fallback - those surfaces are read by
+     *        people the property is withheld from, as for a target of the same model
+     *        ({@code IntentEntities.labelFieldOf}); {@code ""} when nothing else names the target,
+     *        {@code Name} when the model was not resolved
      * @param fkType the JDBC type of the foreign-key column (the target PK's type)
      * @param propertyNames the target's property names (PascalCase), for validating references to its
      *        properties (a {@code dependsOn} {@code valueFrom}/{@code filterBy}); {@code null} when the
@@ -118,17 +124,13 @@ public final class CrossModelSupport {
      *        flag property with its scoping relation's property, {@code ""} when fleet-wide. A relation
      *        defaulting from one ({@code init: { flag: }}, issue #8683) is checked against it; empty
      *        when the owner declares none, {@code null} when the model was not resolved
-     * @param withholdsReads whether the owner withholds a property of the target from callers outside
-     *        its roles (a {@code roleRead} - the owner's {@code visibleTo:}), so a surface answering
-     *        the target's records to a caller must strip them; {@code true} when the model was not
-     *        resolved, since nothing then says it withholds nothing
      */
     public record TargetInfo(boolean resolved, String perspectiveName, String tableDataName, String keyField, String keyColumn,
-            String labelField, String fkType, java.util.Set<String> propertyNames, String hierarchyProperty, String identityProperty,
-            java.util.Map<String, String> propertyWidgets, String statusProperty, java.util.Map<String, String> propertyRelations,
-            java.util.Set<String> translatedProperties, java.util.Map<String, String> propertyTypes,
-            java.util.Set<String> draftNumberProperties, String hierarchyColumn, String writeRoles,
-            java.util.Map<String, List<Integer>> statusStages, java.util.Map<String, String> singleFlags, boolean withholdsReads) {
+            String labelField, String printLabelField, String fkType, java.util.Set<String> propertyNames, String hierarchyProperty,
+            String identityProperty, java.util.Map<String, String> propertyWidgets, String statusProperty,
+            java.util.Map<String, String> propertyRelations, java.util.Set<String> translatedProperties,
+            java.util.Map<String, String> propertyTypes, java.util.Set<String> draftNumberProperties, String hierarchyColumn,
+            String writeRoles, java.util.Map<String, List<Integer>> statusStages, java.util.Map<String, String> singleFlags) {
     }
 
     @SuppressWarnings("unchecked")
@@ -554,6 +556,7 @@ public final class CrossModelSupport {
                 String keyColumn = fallback.keyColumn();
                 String fkType = "INTEGER";
                 String labelField = "Name";
+                String printLabelField = "Name";
                 java.util.Set<String> propertyNames = null;
                 java.util.Map<String, String> propertyWidgets = null;
                 java.util.Map<String, String> propertyRelations = null;
@@ -601,15 +604,15 @@ public final class CrossModelSupport {
                         }
                     }
                     labelField = labelField(properties, keyField);
+                    printLabelField = printLabelField(properties);
                 }
                 String hierarchyProperty = str(entity.get("hierarchyProperty"), null);
                 String identityProperty = str(entity.get("identityProperty"), null);
-                return new TargetInfo(true, perspective, tableDataName, keyField, keyColumn, labelField, fkType, propertyNames,
-                        hierarchyProperty, identityProperty, propertyWidgets, statusProperty, propertyRelations,
+                return new TargetInfo(true, perspective, tableDataName, keyField, keyColumn, labelField, printLabelField, fkType,
+                        propertyNames, hierarchyProperty, identityProperty, propertyWidgets, statusProperty, propertyRelations,
                         translatedProperties("true".equals(String.valueOf(entity.get("multilingual"))), properties), propertyTypes,
                         draftNumberProperties(properties), hierarchyProperty == null ? null : propertyColumns.get(hierarchyProperty),
-                        str(entity.get("roleWrite"), null), statusStages, singleFlags(entity.get("singleFlags")),
-                        withholdsReads(properties));
+                        str(entity.get("roleWrite"), null), statusStages, singleFlags(entity.get("singleFlags")));
             }
         } catch (RuntimeException e) {
             LOGGER.warn("Failed to read owner model [{}] for cross-model target [{}]", LoggedValue.of(modelPath),
@@ -702,18 +705,43 @@ public final class CrossModelSupport {
     private static TargetInfo convention(String alias, String targetEntity) {
         String table = IntentNaming.upperSnake(alias) + "_" + IntentNaming.upperSnake(targetEntity);
         String keyColumn = IntentNaming.upperSnake(targetEntity) + "_ID";
-        return new TargetInfo(false, targetEntity, table, "Id", keyColumn, "Name", "INTEGER", null, null, null, null, null, null,
-                java.util.Set.of(), null, java.util.Set.of(), null, null, java.util.Map.of(), null, true);
+        return new TargetInfo(false, targetEntity, table, "Id", keyColumn, "Name", "Name", "INTEGER", null, null, null, null, null, null,
+                java.util.Set.of(), null, java.util.Set.of(), null, null, java.util.Map.of(), null);
     }
 
-    /** Whether a property of the owner's entity carries a read role ({@code roleRead}). */
-    private static boolean withholdsReads(List<Map<String, Object>> properties) {
-        return properties != null && properties.stream()
-                                               .anyMatch(property -> {
-                                                   Object roleRead = property.get("roleRead");
-                                                   return roleRead != null && !String.valueOf(roleRead)
-                                                                                     .isBlank();
-                                               });
+    /**
+     * The property a printout or a prompt labels the target by: its {@code Name}, else its
+     * {@code documentTitle} field, else its first non-PK string property the owner does not restrict
+     * ({@link #isRestricted}), else {@code ""} - never the key, which no printout may copy.
+     */
+    static String printLabelField(List<Map<String, Object>> properties) {
+        for (Map<String, Object> p : properties) {
+            if ("Name".equalsIgnoreCase(String.valueOf(p.get("name")))) {
+                return str(p.get("name"), "Name");
+            }
+        }
+        for (Map<String, Object> p : properties) {
+            if ("DOCUMENT_NUMBER".equals(String.valueOf(p.get("widgetType"))) && p.get("name") != null) {
+                return str(p.get("name"), "");
+            }
+        }
+        for (Map<String, Object> p : properties) {
+            boolean pk = "true".equals(String.valueOf(p.get("dataPrimaryKey")));
+            if (!pk && "VARCHAR".equals(String.valueOf(p.get("dataType"))) && !isRestricted(p)) {
+                return str(p.get("name"), "");
+            }
+        }
+        return "";
+    }
+
+    /**
+     * Whether the owner withholds the property from some readers: {@code sensitive}
+     * ({@code sensitiveProperty}) or limited by {@code visibleTo} (a {@code roleRead}).
+     */
+    private static boolean isRestricted(Map<String, Object> property) {
+        Object roleRead = property.get("roleRead");
+        return "true".equals(String.valueOf(property.get("sensitiveProperty"))) || roleRead != null && !String.valueOf(roleRead)
+                                                                                                              .isBlank();
     }
 
     /**

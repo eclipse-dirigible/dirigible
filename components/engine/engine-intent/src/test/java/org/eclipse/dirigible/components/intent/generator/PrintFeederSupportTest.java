@@ -13,13 +13,21 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
+import org.eclipse.dirigible.components.intent.generator.edm.CrossModelSupport;
+import org.eclipse.dirigible.components.intent.generator.print.PrintIntentGenerator;
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
 import org.eclipse.dirigible.components.intent.parser.IntentParser;
+import org.eclipse.dirigible.repository.api.IRepository;
+import org.eclipse.dirigible.repository.api.IResource;
 import org.junit.jupiter.api.Test;
 
 class PrintFeederSupportTest {
@@ -473,5 +481,144 @@ class PrintFeederSupportTest {
                 IntentEntities.compositionParents(local), null, TestContexts.context(local));
         return Boolean.TRUE.equals(feeders.get(0)
                                           .get("withholdsReads"));
+    }
+
+    private static final String CROSS_MODEL_PRINT = """
+            name: sales
+            uses:
+              - { model: customers, project: customers }
+            entities:
+              - name: SalesInvoice
+                fields:
+                  - { name: id, type: integer, primaryKey: true, generated: true }
+                  - { name: number, type: string, documentTitle: true }
+                relations:
+                  - { name: Customer, kind: manyToOne, to: Customer, model: customers }
+              - name: SalesInvoiceItem
+                fields:
+                  - { name: id, type: integer, primaryKey: true, generated: true }
+                  - { name: quantity, type: decimal, required: true }
+                relations:
+                  - { name: SalesInvoice, kind: manyToOne, to: SalesInvoice, composition: true, required: true }
+                  - { name: Supplier, kind: manyToOne, to: Customer, model: customers }
+            """;
+
+    /** The owner model's Customer: a key, then the given string properties in their order. */
+    private static IntentGenerationContext contextWithOwner(IntentModel model, String... properties) {
+        String owner = """
+                { "model": { "entities": [ { "name": "Customer", "dataName": "CUSTOMERS_CUSTOMER", "perspectiveName": "Customer",
+                  "properties": [ { "name": "Id", "dataName": "CUSTOMER_ID", "dataType": "INTEGER", "dataPrimaryKey": "true" }%s ] } ] } }
+                """.formatted(properties.length == 0 ? "" : ", " + String.join(", ", properties));
+        IRepository repository = mock(IRepository.class);
+        IResource missing = mock(IResource.class);
+        when(missing.exists()).thenReturn(false);
+        IResource resource = mock(IResource.class);
+        when(resource.exists()).thenReturn(true);
+        when(resource.getContent()).thenReturn(owner.getBytes(StandardCharsets.UTF_8));
+        when(repository.getResource(anyString())).thenReturn(missing);
+        when(repository.getResource("/users/admin/workspace/customers/customers.model")).thenReturn(resource);
+        return TestContexts.context(model, repository, "/users/admin/workspace/sales", "app");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> crossModelFeeder(IntentGenerationContext context) {
+        IntentModel sales = context.getModel();
+        return PrintFeederSupport.buildPrintFeeders(sales, IntentEntities.byName(sales), IntentEntities.compositionParents(sales), null,
+                context)
+                                 .get(0);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Object labelOf(Map<String, Object> feeder, String nodes) {
+        return ((List<Map<String, Object>>) feeder.get(nodes)).get(0)
+                                                              .get("labelField");
+    }
+
+    private static final String IBAN = "{ \"name\": \"Iban\", \"dataType\": \"VARCHAR\", \"sensitiveProperty\": \"true\" }";
+
+    private static final String TAX_NUMBER =
+            "{ \"name\": \"TaxNumber\", \"dataType\": \"VARCHAR\", \"roleRead\": \"customers.Customer.Payroll\" }";
+
+    private static final String CITY = "{ \"name\": \"City\", \"dataType\": \"VARCHAR\" }";
+
+    /**
+     * A record of another model is labelled on the same rule as one of this model: a field its owner
+     * marks {@code sensitive} or limits by {@code visibleTo} is never the first-string-field fallback,
+     * on the header and on a line alike.
+     */
+    @Test
+    void aCrossModelRelationIsNotLabelledByAFieldItsOwnerRestricts() {
+        Map<String, Object> feeder = crossModelFeeder(contextWithOwner(IntentParser.parse(CROSS_MODEL_PRINT), IBAN, TAX_NUMBER, CITY));
+
+        assertEquals("City", labelOf(feeder, "nodes"), "the first string field the owner does not restrict");
+        assertEquals("City", labelOf(feeder, "itemNodes"));
+    }
+
+    /**
+     * A target whose every string is restricted has no label: the feeder puts none, the scaffold omits
+     * the relation and Generate says so - as for a target of this model.
+     */
+    @Test
+    void aCrossModelTargetWithOnlyRestrictedTextHasNoLabel() {
+        IntentModel sales = IntentParser.parse(CROSS_MODEL_PRINT);
+        IntentGenerationContext context = contextWithOwner(sales, IBAN, TAX_NUMBER);
+        Map<String, Object> feeder = crossModelFeeder(context);
+
+        assertEquals("", labelOf(feeder, "nodes"));
+        assertEquals("", labelOf(feeder, "itemNodes"));
+
+        // the scaffold carries no placeholder the feeder would leave empty: neither the header's relation
+        // nor the line's column
+        Map<String, EntityIntent> byName = IntentEntities.byName(sales);
+        String labelled = PrintIntentGenerator.buildTemplate(byName.get("SalesInvoice"), byName.get("SalesInvoiceItem"), byName);
+        String unlabelled = PrintIntentGenerator.buildTemplate(
+                byName.get("SalesInvoice"), byName.get("SalesInvoiceItem"), byName, relation -> !CrossModelSupport
+                                                                                                                  .resolve(context,
+                                                                                                                          sales.getUses()
+                                                                                                                               .get(0),
+                                                                                                                          relation.getTo())
+                                                                                                                  .printLabelField()
+                                                                                                                  .isEmpty());
+        assertTrue(labelled.contains("Customer") && labelled.contains("Supplier"), labelled);
+        assertFalse(unlabelled.contains("Customer") || unlabelled.contains("Supplier"), unlabelled);
+
+        new PrintIntentGenerator().generate(context);
+        assertEquals(2, context.getIssues()
+                               .stream()
+                               .filter(issue -> issue.contains("Customer has no label to print it by"))
+                               .count(),
+                "the header relation and the line's are both reported: " + context.getIssues());
+    }
+
+    /**
+     * An authored name stays the label whatever its marks: that is what the author named the record by.
+     */
+    @Test
+    void aCrossModelNameFieldStaysTheLabel() {
+        Map<String, Object> feeder = crossModelFeeder(contextWithOwner(IntentParser.parse(CROSS_MODEL_PRINT), IBAN,
+                "{ \"name\": \"Name\", \"dataType\": \"VARCHAR\", \"sensitiveProperty\": \"true\" }"));
+
+        assertEquals("Name", labelOf(feeder, "nodes"));
+    }
+
+    /** A document of another model is labelled by its number before any other text, as in the views. */
+    @Test
+    void aCrossModelDocumentIsLabelledByItsNumber() {
+        Map<String, Object> feeder = crossModelFeeder(contextWithOwner(IntentParser.parse(CROSS_MODEL_PRINT), CITY,
+                "{ \"name\": \"Number\", \"dataType\": \"VARCHAR\", \"widgetType\": \"DOCUMENT_NUMBER\" }"));
+
+        assertEquals("Number", labelOf(feeder, "nodes"));
+    }
+
+    /**
+     * A feeder that reaches another model always strips its payload for the caller: what the owner
+     * withholds - of the record itself, or of the records its own references lead to at runtime - is
+     * not known when this model is generated, and may change after.
+     */
+    @Test
+    void aFeederReachingAnotherModelAlwaysStripsItsPayload() {
+        Map<String, Object> feeder = crossModelFeeder(contextWithOwner(IntentParser.parse(CROSS_MODEL_PRINT), CITY));
+
+        assertEquals(Boolean.TRUE, feeder.get("withholdsReads"), "the owner restricts nothing today - its references may");
     }
 }

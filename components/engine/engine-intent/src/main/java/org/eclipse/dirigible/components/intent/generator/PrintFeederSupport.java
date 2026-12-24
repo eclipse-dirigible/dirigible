@@ -156,8 +156,8 @@ final class PrintFeederSupport {
         feeder.put("hasCrossModel", hasCrossModel(feeder));
         // The payload is answered to its caller stripped, record by record, of what each entity withholds
         // from them. Recorded only when a record it loads may withhold something, so a feeder over entities
-        // without a visibleTo: field generates what it always did.
-        if (withholdsReads(master, items, model, byName, context)) {
+        // of this model without a visibleTo: field generates what it always did.
+        if (withholdsReads(master, items, byName)) {
             feeder.put("withholdsReads", true);
         }
         return feeder;
@@ -199,7 +199,7 @@ final class PrintFeederSupport {
                 CrossModelSupport.TargetInfo target = uses == null ? null : CrossModelSupport.resolve(context, uses, relation.getTo());
                 node.put("model", relation.getModel());
                 node.put("perspective", target != null ? target.perspectiveName() : relation.getTo());
-                node.put("labelField", target != null ? target.labelField() : "Name");
+                node.put("labelField", target != null ? target.printLabelField() : "Name");
                 // No `scalars`: the template copies the owner's fields reflectively (see the class note).
                 node.put("scalars", List.of());
                 node.put("expandReferences", true);
@@ -218,13 +218,13 @@ final class PrintFeederSupport {
 
     /**
      * Whether a record the feeder loads may withhold a field from its caller: the document, its lines,
-     * a record of this model they relate to, or one of another model whose owner restricts a field of
-     * it (or cannot be read, since nothing then says it does not). A record reached through another
-     * model's own references is the owner's to know about, and is stripped at runtime whenever this
-     * says so.
+     * a record of this model they relate to, or any record of another model. What another model
+     * withholds is its owner's to say when the print is answered, never this generation's: the owner is
+     * generated on its own cycle and may restrict a field later, and the records its own references
+     * lead to (followed at runtime, one hop) may be of a third entity this model never names. So a
+     * feeder that reaches another model always strips, and the entity's own rule decides at runtime.
      */
-    private static boolean withholdsReads(EntityIntent master, EntityIntent items, IntentModel model, Map<String, EntityIntent> byName,
-            IntentGenerationContext context) {
+    private static boolean withholdsReads(EntityIntent master, EntityIntent items, Map<String, EntityIntent> byName) {
         if (IntentEntities.withholdsReads(master) || IntentEntities.withholdsReads(items)) {
             return true;
         }
@@ -240,11 +240,7 @@ final class PrintFeederSupport {
             }
             if (relation.getModel() != null && !relation.getModel()
                                                         .isBlank()) {
-                UsesIntent uses = findUses(model, relation.getModel());
-                if (uses == null || CrossModelSupport.resolve(context, uses, relation.getTo())
-                                                     .withholdsReads()) {
-                    return true;
-                }
+                return true;
             } else if (visited.add(relation.getTo())) {
                 EntityIntent target = byName.get(relation.getTo());
                 if (IntentEntities.withholdsReads(target)) {
@@ -297,7 +293,7 @@ final class PrintFeederSupport {
             CrossModelSupport.TargetInfo target = uses == null ? null : CrossModelSupport.resolve(context, uses, relation.getTo());
             node.put("model", relation.getModel());
             node.put("perspective", target != null ? target.perspectiveName() : relation.getTo());
-            node.put("labelField", target != null ? target.labelField() : "Name");
+            node.put("labelField", target != null ? target.printLabelField() : "Name");
             // No `scalars`: the template copies the owner's fields reflectively (see the class note) -
             // the label is looked up on the copied map, so even a retired label field is a null, not a
             // compile error.
