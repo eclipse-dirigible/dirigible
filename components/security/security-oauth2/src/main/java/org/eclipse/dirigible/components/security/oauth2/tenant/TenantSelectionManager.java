@@ -194,7 +194,7 @@ public class TenantSelectionManager {
         Set<String> roles = rolesOf(assignments, tenantId);
         reauthenticate(oauth2Authentication, roles, request, response);
 
-        LOGGER.info("User [{}] selected tenant [{}] and has roles [{}].", authentication.getName(), tenantId, roles);
+        LOGGER.debug("User [{}] selected tenant [{}] and has roles [{}].", authentication.getName(), tenantId, roles);
         // The one place both the picker and the auto-selection of a user's only tenant go through, so it
         // is where a sign-in into a tenant is announced. A listener's failure must not undo the selection,
         // which is why listeners catch their own.
@@ -352,7 +352,7 @@ public class TenantSelectionManager {
         UserTenantAssignments assignments = assignmentsOf(authentication);
         if (assignments.rolesFor(selectedTenantId)
                        .isEmpty()) {
-            LOGGER.info("User [{}] is no longer assigned to the selected tenant [{}]. Dropping the selection.", authentication.getName(),
+            LOGGER.debug("User [{}] is no longer assigned to the selected tenant [{}]. Dropping the selection.", authentication.getName(),
                     selectedTenantId);
             request.getSession()
                    .removeAttribute(TenantSelectionConstants.SELECTED_TENANT_ID_SESSION_ATTRIBUTE);
@@ -363,7 +363,7 @@ public class TenantSelectionManager {
         if (isSuspendedSelection(selectedTenantId)) {
             // The scope of this request was not opened in the tenant (a suspended tenant is never
             // resolved), and no later one may be: the selection goes, whatever the session's age.
-            LOGGER.info("The selected tenant [{}] of user [{}] is suspended. Dropping the selection.", selectedTenantId,
+            LOGGER.debug("The selected tenant [{}] of user [{}] is suspended. Dropping the selection.", selectedTenantId,
                     authentication.getName());
             request.getSession()
                    .removeAttribute(TenantSelectionConstants.SELECTED_TENANT_ID_SESSION_ATTRIBUTE);

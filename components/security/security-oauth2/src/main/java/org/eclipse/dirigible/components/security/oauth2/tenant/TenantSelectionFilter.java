@@ -391,7 +391,8 @@ public class TenantSelectionFilter extends OncePerRequestFilter {
             if (TenantSelectionException.Reason.UNKNOWN_HERE == ex.getReason()) {
                 LOGGER.warn("The only tenant [{}] of user [{}] cannot be entered: {}", tenantId, authentication.getName(), ex.getMessage());
             } else {
-                LOGGER.info("The only tenant [{}] of user [{}] cannot be entered: {}", tenantId, authentication.getName(), ex.getMessage());
+                LOGGER.debug("The only tenant [{}] of user [{}] cannot be entered: {}", tenantId, authentication.getName(),
+                        ex.getMessage());
             }
             return ex;
         }

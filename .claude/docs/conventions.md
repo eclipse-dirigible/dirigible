@@ -30,7 +30,7 @@ These are the rules most changes need. A bullet that ends in a link gives only t
 
 ### Logging
 
-- **Never print to stdout or stderr - log.** No `System.out.println`, no `System.err.println` and no bare `e.printStackTrace()` anywhere in platform code.
+- **Never print to stdout or stderr - log.** No `System.out.println`, no `System.err.println` and no bare `e.printStackTrace()` anywhere in platform code. A line on a per-request or per-sign-in path that names a user (`Authentication.getName()`, a username) is DEBUG, never INFO; a WARN or ERROR about that user keeps the name, and so does a line written once at startup.
   - Why: a print is invisible to the Logs view and to log aggregation. It carries no level, timestamp, logger name or thread, cannot be turned down in production, and pollutes the console stream the IDE terminal shows.
   - Platform code uses the module's SLF4J logger, `private static final Logger LOGGER = LoggerFactory.getLogger(X.class)`, at the level the event deserves: `debug` for tool output such as a bundler's own lines, `warn` for a recoverable data problem, `error` with the throwable for a failure.
   - Generated and scaffolded client code uses the client SDK logger: `Logging.getLogger("gen.events.<module>.<Class>")` from `org.eclipse.dirigible.sdk.log`. This covers the `template-application-*` templates and the `custom/` stubs the intent engine scaffolds. The logger nests under the platform's `app.` root and shares its configuration. A generated class that prints teaches every application developer to do the same.
