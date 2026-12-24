@@ -12,7 +12,6 @@ package org.eclipse.dirigible.integration.tests.api;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.equalTo;
-import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -30,7 +29,6 @@ import org.eclipse.dirigible.repository.api.IResource;
 import org.eclipse.dirigible.tests.base.IntegrationTest;
 import org.eclipse.dirigible.tests.framework.logging.LogsAsserter;
 import org.eclipse.dirigible.tests.framework.restassured.RestAssuredExecutor;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -277,6 +275,8 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
             }
             """;
 
+    private static boolean deployed;
+
     @Autowired
     private IRepository repository;
 
@@ -286,9 +286,21 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
     @Autowired
     private SynchronizationProcessor synchronizationProcessor;
 
+    /**
+     * Once for the class: the tests use rows of their own, and a publish takes most of a test's time.
+     */
     @BeforeEach
     void deploy() {
-        deployProject();
+        if (!deployed) {
+            deployProject();
+            // The controllers answer a moment after the publish; from then on the first answer counts.
+            restAssuredExecutor.execute(() -> given().when()
+                                                     .get(TAGS + "/1")
+                                                     .then()
+                                                     .statusCode(200),
+                    TIMEOUT_SECONDS);
+            deployed = true;
+        }
     }
 
     @Test
@@ -416,8 +428,7 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
                                                  .then()
                                                  .statusCode(400)
                                                  .body("field", equalTo("Account"))
-                                                 .body("messageKey", endsWith(".checks.fieldRequired")),
-                TIMEOUT_SECONDS);
+                                                 .body("messageKey", endsWith(".checks.fieldRequired")));
         assertEquals("V10", readString(VOUCHERS + "/" + voucher, "Code"));
         assertEquals(account, readInt(VOUCHERS + "/" + voucher, "Account"));
     }
@@ -459,8 +470,7 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
                                                      .when()
                                                      .put(ACCOUNTS + "/tools/change_account/" + account)
                                                      .then()
-                                                     .statusCode(200),
-                    TIMEOUT_SECONDS);
+                                                     .statusCode(200));
         }
         assertEquals(other, readInt(ACCOUNTS + "/" + followed, "Parent"), "followed the number the tool changed");
         assertEquals(other, readInt(ACCOUNTS + "/" + picked, "Parent"), "the pick stays");
@@ -490,8 +500,7 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
                                                  .when()
                                                  .put(SITES + "/1")
                                                  .then()
-                                                 .statusCode(200),
-                TIMEOUT_SECONDS);
+                                                 .statusCode(200));
         assertEquals(NORTH, readInt(SITES + "/1", "Team"));
         assertEquals("North", readString(SITES + "/1", "Name"));
     }
@@ -565,8 +574,7 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
                                                            .then()
                                                            .statusCode(200)
                                                            .extract()
-                                                           .<T>path(property)),
-                TIMEOUT_SECONDS);
+                                                           .<T>path(property)));
         return value.get();
     }
 
@@ -579,8 +587,7 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
                                                         .then()
                                                         .statusCode(200)
                                                         .extract()
-                                                        .path("Id")),
-                TIMEOUT_SECONDS);
+                                                        .path("Id")));
         return id.get();
     }
 
@@ -590,8 +597,7 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
                                                  .when()
                                                  .put(controller + "/" + id)
                                                  .then()
-                                                 .statusCode(200),
-                TIMEOUT_SECONDS);
+                                                 .statusCode(200));
     }
 
     private void deployProject() {
@@ -627,17 +633,5 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
         } else {
             repository.createResource(path, content.getBytes(StandardCharsets.UTF_8));
         }
-    }
-
-    @AfterEach
-    void cleanup() {
-        restAssuredExecutor.execute(() -> given().when()
-                                                 .delete("/services/ide/publisher/" + WORKSPACE + "/" + PROJECT)
-                                                 .then()
-                                                 .statusCode(greaterThanOrEqualTo(200)));
-        if (repository.hasCollection(PROJECT_PATH)) {
-            repository.removeCollection(PROJECT_PATH);
-        }
-        synchronizationProcessor.forceProcessSynchronizers();
     }
 }
