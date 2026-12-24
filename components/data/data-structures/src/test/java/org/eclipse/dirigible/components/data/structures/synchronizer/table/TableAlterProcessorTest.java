@@ -19,6 +19,7 @@ import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import org.eclipse.dirigible.components.data.structures.domain.TableConstraintCheck;
 import org.eclipse.dirigible.components.data.structures.domain.TableConstraints;
+import org.eclipse.dirigible.components.data.structures.domain.TableIndex;
 import org.eclipse.dirigible.components.data.structures.domain.TableConstraintUnique;
 import java.util.Map;
 import java.util.List;
@@ -686,6 +687,90 @@ class TableAlterProcessorTest {
     }
 
     /**
+     * #9761: an entry of {@code indexes} with {@code unique: true} added to the definition of an
+     * existing table is its key like one of {@code constraints.uniqueIndexes} - added once, and not
+     * dropped by the next alter.
+     */
+    @Test
+    void aUniqueEntryOfIndexesIsAddedAndASecondAlterChangesNothing() throws SQLException {
+        try (Connection connection = connect("alter_unique_entry")) {
+            createTable(connection, "\"COMPANY\" INTEGER, \"NUMBER\" VARCHAR(100)");
+            Table tableModel = modelWithIndexes();
+            new TableIndex("NOTES_KEY", "", true, null, new String[] {"COMPANY", "NUMBER"}, tableModel);
+            new TableIndex("NOTES_NUMBER", "", false, null, new String[] {"NUMBER"}, tableModel);
+
+            TableAlterProcessor.execute(connection, tableModel);
+
+            assertEquals(Map.of("NOTES_KEY", List.of("COMPANY", "NUMBER")), uniqueConstraints(connection));
+            Map<String, Boolean> indexes = indexes(connection);
+            assertEquals(Boolean.FALSE, indexes.get("NOTES_NUMBER"), "the plain index of the same table: " + indexes);
+            insert(connection, "INSERT INTO \"T_NOTES\" VALUES (1, 1, 'N1')");
+            assertThrows(SQLException.class, () -> insert(connection, "INSERT INTO \"T_NOTES\" VALUES (2, 1, 'N1')"));
+
+            TableAlterProcessor.execute(connection, tableModel);
+
+            assertEquals(Map.of("NOTES_KEY", List.of("COMPANY", "NUMBER")), uniqueConstraints(connection));
+            assertEquals(indexes, indexes(connection), "a second alter issues nothing");
+        }
+    }
+
+    /**
+     * #9761: a table born with the key, or given it by hand, holds it as a UNIQUE INDEX. The alter
+     * keeps it while an entry of {@code indexes} declares it, and drops it once none does.
+     */
+    @Test
+    void aUniqueIndexStaysWhileAnEntryOfIndexesDeclaresIt() throws SQLException {
+        try (Connection connection = connect("alter_unique_entry_index")) {
+            createTable(connection, "\"COMPANY\" INTEGER, \"NUMBER\" VARCHAR(100)");
+            insert(connection, "CREATE UNIQUE INDEX \"BY_HAND\" ON \"T_NOTES\" (\"NUMBER\")");
+            Table tableModel = modelWithIndexes();
+            new TableIndex("NOTES_NUMBER", "", true, null, new String[] {"NUMBER"}, tableModel);
+
+            TableAlterProcessor.execute(connection, tableModel);
+
+            assertEquals(Map.of("BY_HAND", true), indexes(connection), "the index already enforces the declared key");
+
+            TableAlterProcessor.execute(connection, modelWithIndexes());
+
+            assertEquals(Map.of(), indexes(connection), "the model no longer declares it");
+        }
+    }
+
+    @Test
+    void aUniqueEntryRemovedFromIndexesIsDropped() throws SQLException {
+        try (Connection connection = connect("alter_unique_entry_removed")) {
+            createTable(connection, "\"COMPANY\" INTEGER, \"NUMBER\" VARCHAR(100)");
+            Table tableModel = modelWithIndexes();
+            new TableIndex("NOTES_NUMBER", "", true, null, new String[] {"NUMBER"}, tableModel);
+            TableAlterProcessor.execute(connection, tableModel);
+            assertEquals(Map.of("NOTES_NUMBER", List.of("NUMBER")), uniqueConstraints(connection));
+
+            TableAlterProcessor.execute(connection, modelWithIndexes());
+
+            assertEquals(Map.of(), uniqueConstraints(connection));
+            assertEquals(Map.of(), indexes(connection));
+        }
+    }
+
+    @Test
+    void aUniqueEntryOfIndexesRefusedByDuplicatesIsAddedByALaterRetry() throws SQLException {
+        try (Connection connection = connect("alter_unique_entry_retry")) {
+            createTable(connection, "\"COMPANY\" INTEGER, \"NUMBER\" VARCHAR(100)");
+            insert(connection, "INSERT INTO \"T_NOTES\" VALUES (1, 1, 'N1'), (2, 1, 'N1')");
+            Table tableModel = modelWithIndexes();
+            new TableIndex("NOTES_NUMBER", "", true, null, new String[] {"NUMBER"}, tableModel);
+
+            assertDoesNotThrow(() -> TableAlterProcessor.execute(connection, tableModel), "the refused key is logged, not thrown");
+            assertEquals(Map.of(), uniqueConstraints(connection), "the duplicates refuse the key");
+
+            insert(connection, "DELETE FROM \"T_NOTES\" WHERE \"ID\" = 2");
+            TableAlterProcessor.retryConstraints(connection, tableModel);
+
+            assertEquals(Map.of("NOTES_NUMBER", List.of("NUMBER")), uniqueConstraints(connection));
+        }
+    }
+
+    /**
      * #8498: PostgreSQL's "relation already exists" is a name clash, not a refusal of the key - it is
      * logged as such, apart from the duplicate-rows refusals the retry of #8317 waits on.
      */
@@ -819,6 +904,26 @@ class TableAlterProcessorTest {
                    .add(new TableConstraintUnique("Notes_Company_Number", null, new String[] {"COMPANY", "NUMBER"}, constraints, null,
                            null));
         return tableModel;
+    }
+
+    private static Table modelWithIndexes() {
+        Table tableModel = new Table("T_NOTES");
+        new TableColumn("ID", "INTEGER", null, tableModel);
+        new TableColumn("COMPANY", "INTEGER", null, tableModel);
+        new TableColumn("NUMBER", "VARCHAR", "100", tableModel);
+        return tableModel;
+    }
+
+    /** The table's indexes by name, and whether each is unique. */
+    private static Map<String, Boolean> indexes(Connection connection) throws SQLException {
+        Map<String, Boolean> indexes = new LinkedHashMap<>();
+        try (ResultSet rs = connection.getMetaData()
+                                      .getIndexInfo(null, null, "T_NOTES", false, false)) {
+            while (rs.next()) {
+                indexes.put(rs.getString("INDEX_NAME"), !rs.getBoolean("NON_UNIQUE"));
+            }
+        }
+        return indexes;
     }
 
     private static Map<String, List<String>> uniqueConstraints(Connection connection) throws SQLException {

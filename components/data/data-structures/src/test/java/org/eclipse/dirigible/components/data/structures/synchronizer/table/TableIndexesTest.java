@@ -96,6 +96,15 @@ class TableIndexesTest {
                                .isEmpty(),
                 "a composite unique key that leads with the column");
 
+        Table uniqueEntry = lines();
+        index(uniqueEntry, "LINES_KEY", "PARENT", "DAY");
+        uniqueEntry.getIndexes()
+                   .get(1)
+                   .setUnique(true);
+        assertTrue(TableIndexes.missing(uniqueEntry, List.of())
+                               .isEmpty(),
+                "the same key declared as a unique entry of the indexes");
+
         Table trailing = lines();
         unique(trailing, "DAY", "PARENT");
         assertEquals(List.of(RELATION_INDEX), names(TableIndexes.missing(trailing, List.of())),

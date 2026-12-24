@@ -529,8 +529,8 @@ public class TableAlterProcessor {
 
     /**
      * Brings the table's UNIQUE constraints in line with the model - the half of schema evolution the
-     * column pass above never covered (#7019). A key the model declares (a {@code unique} column or a
-     * composite {@code uniqueIndexes} entry) that the database lacks is ADDED; a UNIQUE the database
+     * column pass above never covered (#7019). A key the model declares (a {@code unique} column or one
+     * of the {@link DeclaredUniqueKeys}) that the database lacks is ADDED; a UNIQUE the database
      * enforces that the model no longer declares is DROPPED - a constraint holds no data, so unlike an
      * undeclared column (#7635) it costs nothing to remove. Keys are compared as column SETS, so a
      * differently named but equal key is left alone and a second run issues nothing. PRIMARY KEY and
@@ -627,29 +627,25 @@ public class TableAlterProcessor {
                         new DesiredUnique(tableName + "_" + canonicalName + "_UNIQUE", List.of(columnName)));
             }
         }
-        if (tableModel.getConstraints() != null && tableModel.getConstraints()
-                                                             .getUniqueIndexes() != null) {
-            for (TableConstraintUnique unique : tableModel.getConstraints()
-                                                          .getUniqueIndexes()) {
-                if (unique.getColumns() == null || unique.getColumns().length == 0) {
-                    continue;
-                }
-                // compared upper-cased, as the catalog reports them, but added as declared: a column
-                // created under a quoted mixed-case name ("Language") is not found by its upper-cased one
-                List<String> columns = new ArrayList<>(unique.getColumns().length);
-                Set<String> canonicalColumns = new HashSet<>();
-                for (String column : unique.getColumns()) {
-                    String columnName = DatabaseNameNormalizer.normalizeColumnName(column);
-                    columns.add(columnName);
-                    canonicalColumns.add(columnName.toUpperCase());
-                }
-                String name = unique.getName() != null && !unique.getName()
-                                                                 .isBlank() ? unique.getName()
-                                                                         : tableName + "_" + String.join("_", columns)
-                                                                                                   .toUpperCase()
-                                                                                 + "_UNIQUE";
-                desired.putIfAbsent(canonicalColumns, new DesiredUnique(name, columns));
+        for (TableConstraintUnique unique : DeclaredUniqueKeys.of(tableModel)) {
+            if (unique.getColumns() == null || unique.getColumns().length == 0) {
+                continue;
             }
+            // compared upper-cased, as the catalog reports them, but added as declared: a column
+            // created under a quoted mixed-case name ("Language") is not found by its upper-cased one
+            List<String> columns = new ArrayList<>(unique.getColumns().length);
+            Set<String> canonicalColumns = new HashSet<>();
+            for (String column : unique.getColumns()) {
+                String columnName = DatabaseNameNormalizer.normalizeColumnName(column);
+                columns.add(columnName);
+                canonicalColumns.add(columnName.toUpperCase());
+            }
+            String name = unique.getName() != null && !unique.getName()
+                                                             .isBlank() ? unique.getName()
+                                                                     : tableName + "_" + String.join("_", columns)
+                                                                                               .toUpperCase()
+                                                                             + "_UNIQUE";
+            desired.putIfAbsent(canonicalColumns, new DesiredUnique(name, columns));
         }
         Set<Set<String>> present = new HashSet<>();
         for (Map.Entry<String, List<String>> constraint : existing.entrySet()) {
