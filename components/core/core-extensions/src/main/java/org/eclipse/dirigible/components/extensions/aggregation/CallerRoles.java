@@ -34,11 +34,33 @@ final class CallerRoles {
      * @return whether it is offered
      */
     static boolean offered(Map<String, Object> contribution) {
-        if (!(contribution.get("roles") instanceof List<?> roles) || roles.isEmpty()) {
+        Object roles = contribution.get("roles");
+        return !(roles instanceof List<?> list) || list.isEmpty() || holdsOneOf(roles);
+    }
+
+    /**
+     * Whether the value is a list of roles naming one the caller holds; anything else names none.
+     *
+     * @param roles the declared roles, may be null
+     * @return whether the caller holds one of them
+     */
+    static boolean holdsOneOf(Object roles) {
+        return roles instanceof List<?> list && list.stream()
+                                                    .anyMatch(role -> role != null && isUserInRole(role.toString()));
+    }
+
+    /**
+     * Whether the caller holds every role: in an anonymous mode everybody does, and so does a developer
+     * or an administrator.
+     *
+     * @return whether the caller holds every role
+     */
+    static boolean holdsEveryRole() {
+        if (Configuration.isAnonymousModeEnabled() || Configuration.isAnonymousUserEnabled()) {
             return true;
         }
-        return roles.stream()
-                    .anyMatch(role -> role != null && isUserInRole(role.toString()));
+        return UserRequestVerifier.isValid() && (UserRequestVerifier.isUserInRole(Roles.DEVELOPER.getRoleName())
+                || UserRequestVerifier.isUserInRole(Roles.ADMINISTRATOR.getRoleName()));
     }
 
     /**
@@ -63,13 +85,6 @@ final class CallerRoles {
      * request nobody does.
      */
     private static boolean isUserInRole(String role) {
-        if (Configuration.isAnonymousModeEnabled() || Configuration.isAnonymousUserEnabled()) {
-            return true;
-        }
-        if (!UserRequestVerifier.isValid()) {
-            return false;
-        }
-        return UserRequestVerifier.isUserInRole(Roles.DEVELOPER.getRoleName())
-                || UserRequestVerifier.isUserInRole(Roles.ADMINISTRATOR.getRoleName()) || UserRequestVerifier.isUserInRole(role);
+        return holdsEveryRole() || (UserRequestVerifier.isValid() && UserRequestVerifier.isUserInRole(role));
     }
 }
