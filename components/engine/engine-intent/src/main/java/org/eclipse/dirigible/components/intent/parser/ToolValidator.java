@@ -45,6 +45,8 @@ final class ToolValidator {
 
     private static final String TRANSITION = "a transition";
 
+    private static final String EMPTY_ROLES = " declares an empty `roles` - list the roles that may call the tool, or remove the key";
+
     private ToolValidator() {}
 
     /**
@@ -425,6 +427,25 @@ final class ToolValidator {
     }
 
     /**
+     * A {@code roles:} key written without a value is refused on the raw tree: the typed mapping cannot
+     * tell it from an absent key, so a tool its author meant to restrict would be generated open, and
+     * the key would be accepted on a tool of any kind.
+     *
+     * @param tree the raw YAML tree
+     * @param issues the issues collected so far, appended to
+     */
+    static void rejectValuelessRoles(Object tree, List<String> issues) {
+        if (!(tree instanceof Map<?, ?> root) || !(root.get("tools") instanceof List<?> tools)) {
+            return;
+        }
+        for (Object node : tools) {
+            if (node instanceof Map<?, ?> tool && tool.containsKey("roles") && tool.get("roles") == null) {
+                issues.add("tool [" + tool.get("name") + "]" + EMPTY_ROLES);
+            }
+        }
+    }
+
+    /**
      * {@code roles: [Role, ...]} of an endpoint tool (dirigible #9805): the roles one of which a caller
      * holds. Each is declared in {@code permissions}, as every other role list of an intent is - a role
      * no permission declares is a typo or one the application never issues, and the tool would then
@@ -437,7 +458,7 @@ final class ToolValidator {
         }
         if (tool.getRoles()
                 .isEmpty()) {
-            issues.add(subject + " declares an empty `roles` - list the roles that may call the tool, or remove the key");
+            issues.add(subject + EMPTY_ROLES);
             return;
         }
         for (String role : distinct(tool.getRoles(), "roles", subject, issues)) {

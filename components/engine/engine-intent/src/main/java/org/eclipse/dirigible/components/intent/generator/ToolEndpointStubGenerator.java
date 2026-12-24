@@ -112,10 +112,12 @@ public class ToolEndpointStubGenerator implements IntentTargetGenerator {
         if (declared.isEmpty()) {
             // the name may be written as a constant, which is not read: only its absence from the source is
             // told
-            return source.contains("\"" + tool + "\"") ? List.of()
-                    : List.of("tool [" + tool + "] names the endpoint [" + endpoint + "], but that class declares no tool of"
-                            + " this name - the class is hand-written and never regenerated, so its own @Tool annotation is what the"
-                            + " application offers");
+            if (source.contains("\"" + tool + "\"")) {
+                return unnamedRolesDifference(tool, roles, endpoint, source);
+            }
+            return List.of("tool [" + tool + "] names the endpoint [" + endpoint + "], but that class declares no tool of"
+                    + " this name - the class is hand-written and never regenerated, so its own @Tool annotation is what the"
+                    + " application offers");
         }
         List<String> differences = new ArrayList<>();
         String offered = declared.get()
@@ -130,6 +132,22 @@ public class ToolEndpointStubGenerator implements IntentTargetGenerator {
         rolesDifference(tool, roles, endpoint, declared.get()
                                                        .roles()).ifPresent(differences::add);
         return differences;
+    }
+
+    /**
+     * The roles difference of a class that keeps the tool's name in a constant: its one tool whose name
+     * is not a literal is the intent's, so its roles are compared; with several such tools, which one
+     * is meant is unknown and nothing is reported.
+     */
+    private static List<String> unnamedRolesDifference(String tool, List<String> roles, String endpoint, String source) {
+        List<DeclaredTools.Declared> unnamed = DeclaredTools.read(source)
+                                                            .stream()
+                                                            .filter(candidate -> candidate.name() == null)
+                                                            .toList();
+        return unnamed.size() != 1 ? List.of()
+                : rolesDifference(tool, roles, endpoint, unnamed.get(0)
+                                                                .roles()).map(List::of)
+                                                                         .orElse(List.of());
     }
 
     /**
@@ -152,14 +170,16 @@ public class ToolEndpointStubGenerator implements IntentTargetGenerator {
             return Optional.empty();
         }
         return Optional.of("tool [" + tool + "] declares the roles " + declared + " in the intent, but its endpoint [" + endpoint + "] "
-                + (admitted.isEmpty() ? "carries no @Roles, so no role restricts it" : "admits " + new LinkedHashSet<>(admitted))
+                + (admitted.isEmpty() ? "carries no @Roles that names a role, so no role restricts it"
+                        : "admits " + new LinkedHashSet<>(admitted))
                 + " - the class is hand-written and never regenerated, and the @Roles of the tool's operation is what decides who is"
                 + " offered the tool and may call it, so change it there");
     }
 
     /** The advisory of a tool no role restricts: none in the intent, none on the class. */
     private static String unrestricted(String tool, String endpoint) {
-        return "tool [" + tool + "] declares no roles and its endpoint [" + endpoint + "] carries no @Roles - no role restricts it, so"
+        return "tool [" + tool + "] declares no roles and its endpoint [" + endpoint
+                + "] carries no @Roles that names a role - no role restricts it, so"
                 + " every user the project's access constraints let through is offered the tool and may call it; declare `roles:` on"
                 + " the tool and put the same @Roles on the operation";
     }

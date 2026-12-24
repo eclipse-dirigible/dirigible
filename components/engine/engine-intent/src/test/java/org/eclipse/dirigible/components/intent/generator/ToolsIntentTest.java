@@ -410,6 +410,7 @@ class ToolsIntentTest {
                 public class OpenOrders {
                     private static final String NAME = "open_orders";
                     @Get
+                    @Roles("Sales")
                     @Tool(name = NAME, value = "Something else.")
                     public Result run() { return null; }
                 }
@@ -494,6 +495,78 @@ class ToolsIntentTest {
                 "custom.tools.OpenOrders", classLevel)).contains("carries no @Roles"));
         assertTrue(only(ToolEndpointStubGenerator.differences("my_orders", "The caller's orders.", null, "custom.tools.OpenOrders",
                 classLevel)).contains("declares no roles"));
+    }
+
+    @Test
+    void theRolesOfAClassAreTheOnesOfTheTypeThatDeclaresTheTool() {
+        // a sibling type's roles are not the controller's
+        assertTrue(only(ToolEndpointStubGenerator.differences("open_orders", "d", List.of("Finance"), "custom.tools.OpenOrders", """
+                package custom.tools;
+
+                @Roles("Finance")
+                class Helper {
+                    void help() { if (true) { } }
+                }
+
+                @Controller
+                public class OpenOrders {
+                    @Get
+                    @Tool(name = "open_orders", value = "d")
+                    public Result run() { return null; }
+                }
+                """)).contains("carries no @Roles"));
+        // nor are an enclosing type's
+        assertTrue(only(ToolEndpointStubGenerator.differences("open_orders", "d", null, "custom.tools.OpenOrders", """
+                @Controller
+                @Roles("Finance")
+                public class Outer {
+                    @Controller
+                    public static class OpenOrders {
+                        @Get
+                        @Tool(name = "open_orders", value = "d")
+                        public Result run() { return null; }
+                    }
+                }
+                """)).contains("declares no roles"));
+        // another annotation that ends in Roles is not this one, and a unicode escape is not compared
+        assertTrue(only(ToolEndpointStubGenerator.differences("open_orders", "d", List.of("Finance"), "custom.tools.OpenOrders", """
+                public class OpenOrders {
+                    @Get
+                    @my.Roles.List({"Finance"})
+                    @Tool(name = "open_orders", value = "d")
+                    public Result run() { return null; }
+                }
+                """)).contains("carries no @Roles"));
+        assertEquals(List.of(), ToolEndpointStubGenerator.differences("open_orders", "d", List.of("Café"), "custom.tools.OpenOrders", """
+                public class OpenOrders {
+                    @Get
+                    @Roles("Caf\\u00e9")
+                    @Tool(name = "open_orders", value = "d")
+                    public Result run() { return null; }
+                }
+                """));
+    }
+
+    @Test
+    void theRolesOfAToolNamedByAConstantAreComparedWhenItIsTheClasssOnlyOne() {
+        String source = """
+                public class OpenOrders {
+                    private static final String NAME = "open_orders";
+                    @Get
+                    @Tool(name = NAME, value = "Something else.")
+                    public Result run() { return null; }
+                }
+                """;
+
+        assertTrue(only(ToolEndpointStubGenerator.differences("open_orders", "The orders still open.", null, "custom.tools.OpenOrders",
+                source)).contains("declares no roles"));
+        assertTrue(only(ToolEndpointStubGenerator.differences("open_orders", "The orders still open.", List.of("Sales"),
+                "custom.tools.OpenOrders", source)).contains("declares the roles [Sales]"));
+        // with two such tools, which one the intent means is not known
+        assertEquals(List.of(),
+                ToolEndpointStubGenerator.differences("open_orders", "The orders still open.", null, "custom.tools.OpenOrders",
+                        source.replace("    @Get", "    @Get(\"/late\")\n    @Tool(name = LATE, value = \"Late.\")\n"
+                                + "    public Result late() { return null; }\n\n    @Get")));
     }
 
     @Test
@@ -684,6 +757,10 @@ class ToolsIntentTest {
                 "tool [a] declares roles, but only an endpoint names its own");
         assertRolesRefused("  - { name: a, description: d, report: RevenueByCity, roles: [Sales] }\n",
                 "tool [a] declares roles, but only an endpoint names its own");
+        // a key without a value is not an absent key: on an endpoint it would leave the tool open
+        assertRolesRefused("  - { name: a, description: d, endpoint: custom.tools.OpenOrders, roles: }\n",
+                "tool [a] declares an empty `roles`");
+        assertRolesRefused("  - { name: a, description: d, read: Customer, roles: ~ }\n", "tool [a] declares an empty `roles`");
         // an intent that declares no role at all
         assertRefused("  - { name: a, description: d, endpoint: custom.tools.OpenOrders, roles: [Sales] }\n",
                 "tool [a] roles names role [Sales]", "(the intent declares no roles at all)");

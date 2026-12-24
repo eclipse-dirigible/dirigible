@@ -33,7 +33,7 @@ final class DeclaredTools {
     private static final Pattern TOOL_ANNOTATION = Pattern.compile("@(?:[\\w.]+\\.)?Tool\\s*\\(");
 
     /** {@code @Roles}, with or without arguments; the look-ahead keeps {@code @RolesAllowed} out. */
-    private static final Pattern ROLES_ANNOTATION = Pattern.compile("@(?:[\\w.]+\\.)?Roles(?![\\w$])\\s*(\\()?");
+    private static final Pattern ROLES_ANNOTATION = Pattern.compile("@(?:[\\w.]+\\.)?Roles(?![\\w$.])\\s*(\\()?");
 
     private static final String TEXT_BLOCK = "\"\"\"";
 
@@ -97,8 +97,41 @@ final class DeclaredTools {
         if (own.present()) {
             return own.names();
         }
-        int typeBody = declarationEnd(code, 0);
-        return roles(code, declarationStart(code, typeBody), typeBody).names();
+        int typeBody = enclosingBody(code, tool);
+        return typeBody < 0 ? List.of() : roles(code, declarationStart(code, typeBody), typeBody).names();
+    }
+
+    /**
+     * Where the body of the type that declares the operation at {@code position} opens: the innermost
+     * brace still open there, outside every literal and every annotation's arguments; -1 without one.
+     * The dispatcher reads the roles of that type only - never an enclosing type's, never a sibling's.
+     */
+    private static int enclosingBody(String code, int position) {
+        java.util.Deque<Integer> open = new java.util.ArrayDeque<>();
+        int depth = 0;
+        int index = 0;
+        while (index < position) {
+            char character = code.charAt(index);
+            if (character == '"') {
+                index = afterLiteral(code, index);
+                continue;
+            }
+            if (character == '\'') {
+                index = afterCharacter(code, index);
+                continue;
+            }
+            if (character == '(') {
+                depth++;
+            } else if (character == ')') {
+                depth--;
+            } else if (depth == 0 && character == '{') {
+                open.push(index);
+            } else if (depth == 0 && character == '}' && !open.isEmpty()) {
+                open.pop();
+            }
+            index++;
+        }
+        return open.isEmpty() ? -1 : open.peek();
     }
 
     /**
@@ -152,7 +185,8 @@ final class DeclaredTools {
                 // the trailing comma an array initializer may end with
                 continue;
             }
-            String name = text(element);
+            // a unicode escape is the compiler's to translate, before any literal is read: not compared
+            String name = element.contains("\\u") ? null : text(element);
             if (name == null) {
                 return null;
             }
@@ -229,10 +263,7 @@ final class DeclaredTools {
             } else if (character == ')') {
                 depth--;
             } else if (depth == 0 && (character == '{' || character == ';')) {
-                // `package x;` and the imports end in `;` too: the first type's header ends at a `{`
-                if (character == '{' || from > 0) {
-                    return index;
-                }
+                return index;
             }
             index++;
         }
