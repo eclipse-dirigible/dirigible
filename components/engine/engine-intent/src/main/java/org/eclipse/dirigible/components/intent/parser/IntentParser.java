@@ -137,6 +137,7 @@ import org.eclipse.dirigible.components.intent.model.TransitionIntent;
 import org.eclipse.dirigible.components.intent.model.UniqueIntent;
 import org.eclipse.dirigible.components.intent.model.UniqueKeyIntent;
 import org.eclipse.dirigible.components.intent.model.WidgetIntent;
+import org.eclipse.dirigible.repository.api.RepositoryPath;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
@@ -790,6 +791,7 @@ public final class IntentParser {
         // A report's period: shorthand becomes its from/to parameter pair before any report check
         // runs (#8506), so every validator and generator sees two ordinary parameters.
         expandReportPeriods(model, issues);
+        validateName(model, issues);
         Set<String> usesAliases = validateUses(model, issues);
         OptionalUses.validate(model, issues);
         Set<String> entityNames = validateEntities(model, usesAliases, issues);
@@ -6210,9 +6212,22 @@ public final class IntentParser {
         return entity != null && entity.isDocument() && compositionChildren == 1;
     }
 
+    /** The document's name is the base name of the files generated from it, all inside its project. */
+    private static void validateName(IntentModel model, List<String> issues) {
+        if (model.getName() != null && leadsOutside(model.getName())) {
+            issues.add("name [" + model.getName() + "] leads outside the project");
+        }
+    }
+
+    private static boolean leadsOutside(String path) {
+        return RepositoryPath.normalizeRelative(path)
+                             .isEmpty();
+    }
+
     /**
-     * Each {@code uses[]} entry must name a non-blank, unique model alias. Returns the set of declared
-     * aliases so {@link #validateEntities} can resolve cross-model relation targets against it.
+     * Each {@code uses[]} entry must name a non-blank, unique model alias, inside the workspace.
+     * Returns the set of declared aliases so {@link #validateEntities} can resolve cross-model relation
+     * targets against it.
      */
     private static Set<String> validateUses(IntentModel model, List<String> issues) {
         Set<String> aliases = new HashSet<>();
@@ -6224,6 +6239,9 @@ public final class IntentParser {
             }
             if (!aliases.add(alias)) {
                 issues.add("duplicate uses model [" + alias + "]");
+            }
+            if (leadsOutside(uses.resolveProject() + "/" + alias)) {
+                issues.add("uses model [" + alias + "] of project [" + uses.resolveProject() + "] leads outside the workspace");
             }
         }
         return aliases;

@@ -14,13 +14,16 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.dirigible.components.intent.LoggedValue;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
+import org.eclipse.dirigible.components.intent.parser.IntentValidationException;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IResource;
+import org.eclipse.dirigible.repository.api.RepositoryPath;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -156,10 +159,10 @@ public final class IntentGenerationContext {
         if (dryRun) {
             // The name is still recorded - a dry run must report the same output set a real pass
             // would produce - but the repository is never touched.
-            writtenFileNames.add(fileName);
+            writtenFileNames.add(confined(fileName));
             return;
         }
-        String path = projectRoot + "/" + fileName;
+        String path = projectRoot + "/" + confined(fileName);
         byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
         IResource existing = repository.getResource(path);
         if (existing.exists()) {
@@ -188,16 +191,30 @@ public final class IntentGenerationContext {
      */
     public void writeModelFileIfAbsent(String fileName, String content) {
         if (dryRun) {
-            writtenFileNames.add(fileName);
+            writtenFileNames.add(confined(fileName));
             return;
         }
-        String path = projectRoot + "/" + fileName;
+        String path = projectRoot + "/" + confined(fileName);
         IResource existing = repository.getResource(path);
         if (!existing.exists()) {
             journal(fileName, null);
             repository.createResource(path, content.getBytes(StandardCharsets.UTF_8));
         }
         writtenFileNames.add(fileName);
+    }
+
+    /**
+     * A file name as it was derived from the document, refused when it leads outside the project. The
+     * names of forms, reports, processes and the like become file names, and a pass writes only into
+     * the project it generates.
+     */
+    private static String confined(String fileName) {
+        if (RepositoryPath.normalizeRelative(fileName)
+                          .isEmpty()) {
+            throw new IntentValidationException(List.of(
+                    "The generated file [" + fileName + "] would be written outside the project - correct the name it is derived from"));
+        }
+        return fileName;
     }
 
     /**
@@ -257,7 +274,7 @@ public final class IntentGenerationContext {
         // No repository or no project to look into (a dry run over a proposal that belongs to no
         // project yet): nothing can exist, so the generator should produce - which a dry run then
         // discards, having exercised the build path.
-        if (repository == null || projectRoot == null || !repository.getResource(projectRoot + "/" + fileName)
+        if (repository == null || projectRoot == null || !repository.getResource(projectRoot + "/" + confined(fileName))
                                                                     .exists()) {
             return false;
         }
