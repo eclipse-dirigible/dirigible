@@ -24,6 +24,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -202,7 +203,9 @@ class EventOutboxBacklogTest {
     void whatAnInstanceThatDiedHadClaimedIsDueOnceItsClaimRunsOutAndNotBefore() throws Exception {
         EventOutbox outbox = instance();
         recordAsJob(outbox, payloads(MANY));
-        Instant now = Instant.now();
+        // The precision of the column: a finer moment is rounded there, possibly to just after itself.
+        Instant now = Instant.now()
+                             .truncatedTo(ChronoUnit.MICROS);
         Instant claimedUntil = now.plusSeconds(60);
         assertThat(store.claimDue(now, claimedUntil, EventOutbox.PAGE_SIZE)).hasSize(EventOutbox.PAGE_SIZE);
 
