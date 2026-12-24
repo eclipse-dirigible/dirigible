@@ -6231,15 +6231,19 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 "every generated page must route a failure through apiErrors, never print e.message: " + rawMessagePages);
         // #9182: the browser's own autofill list (the names and VAT numbers typed into earlier
         // records) has no place under a business field, so every input a person types into is
-        // emitted with autocomplete="off" - on every generated page, not only the forms.
+        // emitted with autocomplete="off" - on every generated page, not only the forms. Chrome's
+        // address autofill ignores that, so a Harmonia text control also keeps out of its field-type
+        // heuristics with role="presentation" (#9624).
         List<String> autofillInputs = emittedPages.stream()
                                                   .filter(page -> page.endsWith(".html"))
                                                   .flatMap(page -> HarmoniaAutofillIT.inputsOpenToAutofill(page, contentOf(page))
                                                                                      .stream())
                                                   .toList();
         assertTrue(autofillInputs.isEmpty(), "every generated text input must carry autocomplete=\"off\" (#9182): " + autofillInputs);
-        assertTrue(contentOf("gen/emission/views/Claim/Claim-form.html").contains("<input autocomplete=\"off\" x-h-input type=\"text\""),
-                "the power form's text inputs must be emitted with the browser's autofill off (#9182)");
+        assertTrue(
+                contentOf("gen/emission/views/Claim/Claim-form.html").contains(
+                        "<input autocomplete=\"off\" role=\"presentation\" x-h-input type=\"text\""),
+                "the power form's text inputs must be emitted with the browser's autofill off (#9182, #9624)");
         assertTrue(myList.contains(".messages.error.loadList', 'Could not load the list.')"),
                 "a failed personal list load must show the refusal text or the neutral fallback, never e.message (#7263)");
         assertTrue(partnerList.contains(".messages.error.loadList', 'Could not load the list.')"),

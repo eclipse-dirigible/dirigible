@@ -77,7 +77,7 @@
               </select>
             </template>
             <template x-if="editedFilterColumn && editedFilterColumn.kind === 'text'">
-              <input autocomplete="off" x-h-input type="text" class="w-full" x-model="filterDraft.contains" @keydown.enter="${dismiss}applyFilterDraft()"
+              <input autocomplete="off" role="presentation" x-h-input type="text" class="w-full" x-model="filterDraft.contains" @keydown.enter="${dismiss}applyFilterDraft()"
                      :aria-label="columnLabel(editedFilterColumn.key)" :placeholder="T('application-core:shell.report.contains', 'contains...')" />
             </template>
 #end
@@ -251,7 +251,7 @@
               <div x-h-input-number :data-decrease-label="T('$projectName:${tprefix}.defaults.decrease', 'Decrease')" :data-increase-label="T('$projectName:${tprefix}.defaults.increase', 'Increase')" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidDecimalSeparator', 'The decimal separator you typed was not recognized.')"><input type="number" :step="p.whole ? '1' : 'any'" :id="'report-param-' + pi" x-model.number="params[p.name]" @keydown.enter="applyParameters()" /></div>
             </template>
             <template x-if="p.kind === 'text'">
-              <input autocomplete="off" x-h-input type="text" :id="'report-param-' + pi" x-model="params[p.name]" @keydown.enter="applyParameters()" />
+              <input autocomplete="off" role="presentation" x-h-input type="text" :id="'report-param-' + pi" x-model="params[p.name]" @keydown.enter="applyParameters()" />
             </template>
           </div>
         </template>
