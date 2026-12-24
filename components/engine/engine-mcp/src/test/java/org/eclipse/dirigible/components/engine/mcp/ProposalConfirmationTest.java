@@ -13,7 +13,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -144,10 +143,8 @@ class ProposalConfirmationTest {
 
         transactions = context.getBean(FailingTransactionManager.class);
         proposals = context.getBean(McpProposals.class);
-        McpCallLimits limits = mock(McpCallLimits.class);
-        when(limits.recordsRefusedConfirmation(anyLong())).thenReturn(true);
-        proposer = new ToolProposer(new ToolCatalogue(router), caller, proposals, record, limits, access, mock(RefusalMessages.class),
-                tenantContext);
+        proposer = new ToolProposer(new ToolCatalogue(router), caller, proposals, record, mock(McpCallLimits.class), access,
+                mock(RefusalMessages.class), tenantContext);
         signIn();
     }
 

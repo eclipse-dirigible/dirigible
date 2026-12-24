@@ -121,6 +121,63 @@ function baseFormPage() {
       return !this.pageLeft;
     },
 
+    /**
+     * The save payload with every following relation whose last lookup failed sent empty (#9708): what
+     * the form still shows was found for an earlier input, and sent it would read as the user's pick.
+     * A relation read through such a one is unanswered with it; one the user picked is theirs.
+     */
+    releaseUnanswered(follows, payload) {
+      this.unanswered = [];
+      const released = { ...payload };
+      for (const { name, derived } of follows) {
+        if (derived || !(name in payload) || !this.isUnanswered(follows, name)) continue;
+        released[name] = null;
+        this.unanswered.push(name);
+      }
+      return released;
+    },
+    /** Whether the server decides on the following relation `name`: a save sends it empty (releaseUnanswered). */
+    isUnanswered(follows, name, seen = []) {
+      const relation = follows.find((f) => f.name === name);
+      const state = relation && this['follows' + name];
+      return !!state && state.on && !seen.includes(name)
+        && (!!state.failed || this.isUnanswered(follows, relation.by, [...seen, name]));
+    },
+
+    /**
+     * After the form took over the stored record again (a save that stays on the page, a re-read): what
+     * the following relations hold is the server's by now, not a pick, so whether each one follows is
+     * decided anew, by the first answer for the stored input. One stored empty
+     * follows from the next change of its input: filling it here would leave an unsaved change nobody
+     * made. The first load of a page leaves it to init.
+     */
+    refollow(follows) {
+      if (this.isPreview) return;
+      const relations = follows.filter(({ name, derived }) => !derived && this['follows' + name]);
+      const held = (name) => (this.form[name] ?? '') !== '';
+      for (const { name, by } of relations) {
+        const state = this['follows' + name];
+        state.pass++;
+        Object.assign(state,
+          { on: true, value: String(this.form[name] ?? ''), decided: !held(name), failed: false, from: this.form[by] });
+      }
+      for (const { name } of relations) if (held(name)) this.following(this['applyFollows' + name]());
+    },
+    // The relations the running save sent empty for that reason.
+    unanswered: [],
+
+    /**
+     * After a refusal that names `name`: a relation that was sent empty is shown empty, so that the
+     * message is about what the user sees, and picking the record it had is a pick. One the user picked
+     * while the save was running stays.
+     */
+    showUnanswered(name) {
+      const state = this['follows' + name];
+      if (!this.unanswered.includes(name) || !state.on) return;
+      state.value = null;
+      this.form[name] = '';
+    },
+
     // The error of a field a check required goes once the check's condition no longer holds (#9626):
     // the marker is gone by then, and the message would contradict it.
     dropStaleCheckErrors() {
@@ -187,6 +244,7 @@ function baseFormPage() {
       // map it onto that field and say what the server said.
       const named = App.services.apiErrors.namedProperty(err, Object.keys(this.form || {}));
       if (named) {
+        this.showUnanswered(named);
         const message = App.services.apiErrors.messageWithLabels(err, this.fieldLabels);
         this.errors = { [named]: message, __summary: message };
         this.rememberServerErrors();

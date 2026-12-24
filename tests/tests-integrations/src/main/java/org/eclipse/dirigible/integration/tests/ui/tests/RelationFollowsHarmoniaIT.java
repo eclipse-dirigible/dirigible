@@ -10,7 +10,9 @@
 package org.eclipse.dirigible.integration.tests.ui.tests;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.nio.charset.StandardCharsets;
@@ -82,6 +84,12 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
                   - { name: code, type: string, length: 20 }
                 relations:
                   - { name: Account, kind: manyToOne, to: Account, follows: "lookup(number, code)" }
+              - name: Voucher
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: code, type: string, length: 20 }
+                relations:
+                  - { name: Account, kind: manyToOne, to: Account, required: true, follows: "lookup(number, code)" }
               - name: ReceiptItem
                 fields:
                   - { name: id,      type: integer, primaryKey: true, generated: true }
@@ -114,14 +122,27 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
      * Holds back every later lookup of a parent (a search of accounts by several prefixes), for the
      * test to answer or fail in the order it wants.
      */
-    private static final String HOLD_LOOKUPS = """
-            window.heldLookups = [];
-            var post = App.services.api.post;
-            App.services.api.post = function (url, body) {
-              if (!url.endsWith('/AccountController/search') || !body.conditions) return post.apply(this, arguments);
-              return new Promise(function (resolve, reject) { window.heldLookups.push({ resolve: resolve, reject: reject }); });
-            };
-            """;
+    private static final String HOLD_LOOKUPS =
+            """
+                    window.heldLookups = [];
+                    var post = App.services.api.post;
+                    App.services.api.post = function (url, body) {
+                      if (!url.endsWith('/AccountController/search') || !(body.conditions || []).some(function (c) { return c.propertyName === 'Number'; })) {
+                        return post.apply(this, arguments);
+                      }
+                      return new Promise(function (resolve, reject) { window.heldLookups.push({ resolve: resolve, reject: reject }); });
+                    };
+                    """;
+
+    /** Fails every later lookup of an account by its number. */
+    private static final String FAIL_LOOKUPS =
+            """
+                    var post = App.services.api.post;
+                    App.services.api.post = function (url, body) {
+                      if (!url.endsWith('/AccountController/search') || !body.equals || body.equals.Number == null) return post.apply(this, arguments);
+                      return Promise.reject(new Error('the server is not reachable'));
+                    };
+                    """;
 
     @Autowired
     private IRepository repository;
@@ -201,6 +222,14 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
         assertFollowed("Number", "Parent", "follows|" + fifty + "|" + fifty, "the stored parent is the computed one");
         set("Number", "Number", "'9002'");
         assertFollowed("Number", "Parent", "follows||", "a followed parent is cleared when the new number matches nothing");
+        // Saved, the row holds what the form showed (#9634): the server does not keep the parent of 501.
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Number')).save();");
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(API + "/account/AccountController/" + followed)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("Number", equalTo("9002"))
+                                                 .body("Parent", nullValue()));
     }
 
     @Test
@@ -209,6 +238,7 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
         int fifty = create("/account/AccountController", Map.of("Number", "50"));
         ide.openHomePage();
         browser.openPath(APP + "/Account/create");
+        assertFollowed("Number", "Parent", "follows||", "a new account has no number, so nothing to look up");
         set("Number", "Number", "'501'");
         assertFollowed("Number", "Parent", "follows|" + fifty + "|" + fifty, "50 is a prefix of 501");
 
@@ -234,6 +264,209 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
         assertHeldLookups(4);
         Selenide.executeJavaScript("window.heldLookups[3].resolve([]);");
         assertFollowed("Number", "Parent", "follows||", "an answer without a match clears it");
+    }
+
+    @Test
+    void a_save_after_a_failed_lookup_leaves_the_relation_to_the_server() {
+        generateAndPublish();
+        int standard = create("/settlementclass/SettlementClassController", Map.of("Name", "Standard"));
+        int special = create("/settlementclass/SettlementClassController", Map.of("Name", "Special"));
+        int fifty = create("/account/AccountController", Map.of("Number", "50", "SettlementClass", standard));
+        int sixty = create("/account/AccountController", Map.of("Number", "60", "SettlementClass", special));
+        int account = create("/account/AccountController", Map.of("Number", "501"));
+        ide.openHomePage();
+        browser.openPath(APP + "/Account/" + account + "/edit");
+        assertFollowed("Number", "Parent", "follows|" + fifty + "|" + fifty, "50 is a prefix of 501");
+        assertFollowed("Number", "SettlementClass", "follows|" + standard + "|" + standard, "the class of its parent");
+
+        Selenide.executeJavaScript(HOLD_LOOKUPS);
+        set("Number", "Number", "'601'");
+        assertHeldLookups(1);
+        Selenide.executeJavaScript("window.heldLookups[0].reject(new Error('the server is not reachable'));");
+        awaitLookups();
+        assertFollowed("Number", "Parent", "follows|" + fifty + "|" + fifty, "the form could not find the parent of 601");
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Number')).save();");
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(API + "/account/AccountController/" + account)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("Number", equalTo("601"))
+                                                 .body("Parent", equalTo(sixty))
+                                                 .body("SettlementClass", equalTo(special)));
+    }
+
+    /** The first answer the page gets is for a number the record was not stored with. */
+    @Test
+    void a_failed_first_lookup_does_not_make_the_stored_record_the_users_pick() {
+        generateAndPublish();
+        int standard = create("/settlementclass/SettlementClassController", Map.of("Name", "Standard"));
+        int special = create("/settlementclass/SettlementClassController", Map.of("Name", "Special"));
+        int fifty = create("/account/AccountController", Map.of("Number", "50", "SettlementClass", standard));
+        int sixty = create("/account/AccountController", Map.of("Number", "60", "SettlementClass", special));
+        int account = create("/account/AccountController", Map.of("Number", "501"));
+        ide.openHomePage();
+        browser.openPath(APP + "/Account/create");
+        assertFollowed("Number", "Parent", "follows||", "the application is loaded");
+        Selenide.executeJavaScript(HOLD_LOOKUPS);
+        Selenide.executeJavaScript("window.location.hash = '#/Account/" + account + "/edit';");
+        assertHeldLookups(1);
+        Selenide.executeJavaScript("window.heldLookups[0].reject(new Error('the server is not reachable'));");
+        assertFollowed("Number", "SettlementClass", "follows|" + standard + "|" + standard, "the record is loaded, its class followed");
+        assertFollowed("Number", "Parent", "follows||" + fifty, "whose the stored parent is could not be found out");
+
+        set("Number", "Number", "'601'");
+        assertHeldLookups(2);
+        Selenide.executeJavaScript("window.heldLookups[1].resolve([{ Id: " + sixty + ", Number: '60' }]);");
+        awaitLookups();
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Number')).save();");
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(API + "/account/AccountController/" + account)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("Number", equalTo("601"))
+                                                 .body("Parent", equalTo(sixty))
+                                                 .body("SettlementClass", equalTo(special)));
+    }
+
+    @Test
+    void a_refused_required_relation_is_shown_as_it_was_sent_and_can_be_picked_again() {
+        generateAndPublish();
+        int account = create("/account/AccountController", Map.of("Number", "1200"));
+        int voucher = create("/voucher/VoucherController", Map.of("Code", "1200"));
+        ide.openHomePage();
+        browser.openPath(APP + "/Voucher/" + voucher + "/edit");
+        assertFollowed("Code", "Account", "follows|" + account + "|" + account, "the account of 1200");
+
+        Selenide.executeJavaScript(FAIL_LOOKUPS);
+        set("Code", "Code", "'99'");
+        awaitLookups();
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Code')).save();");
+        assertFollowed("Code", "Account", "follows||", "the server found no account for 99, and the form shows none");
+        assertEquals("The 'Account' property is required",
+                Selenide.executeJavaScript("return Alpine.$data(document.getElementById('f_Code')).errors.Account;"));
+
+        set("Code", "Account", "'" + account + "'");
+        assertFollowed("Code", "Account", "own||" + account, "the account picked again is a pick");
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Code')).save();");
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(API + "/voucher/VoucherController/" + voucher)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("Code", equalTo("99"))
+                                                 .body("Account", equalTo(account)));
+    }
+
+    /** Whoever may not read the target cannot pick a record, so the form must not ask for one. */
+    @Test
+    void a_required_relation_the_form_cannot_look_up_does_not_keep_a_corrected_save_back() {
+        generateAndPublish();
+        int first = create("/account/AccountController", Map.of("Number", "1200"));
+        int second = create("/account/AccountController", Map.of("Number", "1300"));
+        int voucher = create("/voucher/VoucherController", Map.of("Code", "1200"));
+        ide.openHomePage();
+        browser.openPath(APP + "/Voucher/" + voucher + "/edit");
+        assertFollowed("Code", "Account", "follows|" + first + "|" + first, "the account of 1200");
+
+        Selenide.executeJavaScript(FAIL_LOOKUPS);
+        set("Code", "Code", "'99'");
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Code')).save();");
+        assertFollowed("Code", "Account", "follows||", "the server found no account for 99, and the form shows none");
+        set("Code", "Code", "'1300'");
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Code')).save();");
+        assertStoredAccount("/voucher/VoucherController/" + voucher, "1300", second);
+    }
+
+    /** A document stays open after a save: what the server stored is not a pick of the user's. */
+    @Test
+    void a_document_header_saved_twice_follows_twice_without_a_lookup() {
+        generateAndPublish();
+        create("/account/AccountController", Map.of("Number", "10"));
+        int twenty = create("/account/AccountController", Map.of("Number", "20"));
+        int thirty = create("/account/AccountController", Map.of("Number", "30"));
+        int receipt = create("/receipt/ReceiptController", Map.of("Code", "10"));
+        ide.openHomePage();
+        browser.openPath(APP + "/Receipt/" + receipt + "/edit");
+        assertFollowedReceipt(receipt, twenty, thirty);
+    }
+
+    /**
+     * Every line action re-reads the header: a record that has turned up since is not filled in by
+     * that.
+     */
+    @Test
+    void a_document_header_read_again_is_left_as_it_is_stored() {
+        generateAndPublish();
+        int receipt = create("/receipt/ReceiptController", Map.of("Code", "40"));
+        int forty = create("/account/AccountController", Map.of("Number", "40"));
+        ide.openHomePage();
+        browser.openPath(APP + "/Receipt/" + receipt + "/edit");
+        assertFollowed("Code", "Account", "follows|" + forty + "|" + forty, "the account created since the receipt was saved");
+
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Code')).loadHeader();");
+        awaitLookups();
+        assertFollowed("Code", "Account", "follows||", "the header as it is stored");
+        poll("return String(Alpine.$data(document.getElementById('f_Code')).isDirty());", "false", "nothing to save");
+
+        int fortyOne = create("/account/AccountController", Map.of("Number", "41"));
+        set("Code", "Code", "'41'");
+        assertFollowed("Code", "Account", "follows|" + fortyOne + "|" + fortyOne, "it follows the next change");
+    }
+
+    private void assertFollowedReceipt(int receipt, int twenty, int thirty) {
+        String path = "/receipt/ReceiptController/" + receipt;
+        assertRendered("Code");
+        awaitLookups();
+        Selenide.executeJavaScript(FAIL_LOOKUPS);
+        set("Code", "Code", "'20'");
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Code')).save();");
+        assertStoredAccount(path, "20", twenty);
+        assertHeld("Code", "Account", twenty);
+        awaitLookups();
+
+        set("Code", "Code", "'30'");
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Code')).save();");
+        assertStoredAccount(path, "30", thirty);
+        assertHeld("Code", "Account", thirty);
+        awaitLookups();
+
+        // A pick on the same page is still a pick.
+        set("Code", "Account", "'" + twenty + "'");
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Code')).save();");
+        assertStoredAccount(path, "30", twenty);
+        awaitLookups();
+        set("Code", "Code", "'10'");
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Code')).save();");
+        assertStoredAccount(path, "10", twenty);
+    }
+
+    private void assertStoredAccount(String path, String code, int account) {
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(API + path)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("Code", equalTo(code))
+                                                 .body("Account", equalTo(account)));
+    }
+
+    /** Polls until the page has a form for the property. */
+    private static void assertRendered(String anchor) {
+        poll("return String(!!document.getElementById('f_" + anchor + "'));", "true", "the form is shown");
+    }
+
+    /** Polls until the form holds the key for the property. */
+    private static void assertHeld(String anchor, String property, int expected) {
+        poll("return String(Alpine.$data(document.getElementById('f_" + anchor + "')).form." + property + ");", String.valueOf(expected),
+                property);
+    }
+
+    private static void poll(String script, String expected, String message) {
+        long deadline = System.currentTimeMillis() + POLL_TIMEOUT_MILLIS;
+        String value = Selenide.executeJavaScript(script);
+        while (!expected.equals(value) && System.currentTimeMillis() < deadline) {
+            Selenide.sleep(POLL_INTERVAL_MILLIS);
+            value = Selenide.executeJavaScript(script);
+        }
+        assertEquals(expected, value, message);
     }
 
     @Test
