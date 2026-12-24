@@ -4644,7 +4644,7 @@ tools:
     search: Customer
     by: [city, country]      # exact-match arguments, all optional
     text: [name]             # the free-text argument "query" looks in these
-    fields: [name, city, country]   # what a row answers; default: every field not kept out
+    fields: [name, city, country]   # what a row answers beside its id; default: every field not kept out
   - name: sales_by_region
     description: The revenue of each region, to answer questions about where sales come from.
     report: SalesByRegion
@@ -4681,7 +4681,8 @@ tools:
 - `by:`, `text:` and `fields:` belong to an entity tool: `by` and `text` to a `search` only, `fields`
   to a `read`, a `search`, a `create` or an `update`; `dimensions:`, `measures:`, `date:`, `minGroup:` and `scope:` to an
   `aggregate` only. Each names a field or a to-one relation of the entity (`subset` relations
-  only in `fields`); `text` names `string` / `text` fields only. A `search` answers at most 50 rows
+  only in `fields`); `text` names `string` / `text` fields only. A `read` and a `search` always answer
+  the record's id, named in `fields` or not, so what one tool finds another can read or change. A `search` answers at most 50 rows
   unless the caller asks for more (200 at most) and takes an offset.
 - **`aggregate: <Entity>`** answers analytic questions ("revenue by month", "orders by customer")
   without a report per question: the call chooses what to group by among the declared `dimensions:`
