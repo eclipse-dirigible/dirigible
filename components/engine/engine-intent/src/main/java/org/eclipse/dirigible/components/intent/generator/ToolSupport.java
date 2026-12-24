@@ -406,9 +406,10 @@ public final class ToolSupport {
     /**
      * The tools over one entity, as its {@code .model} entry carries them: each with its name, its
      * description, its {@code kind} ({@code read}, {@code search}, {@code aggregate}, {@code create} or
-     * {@code update}) and the properties it answers - or, for a create and an update, proposes to write
-     * -, a search with the properties it is narrowed by and looks for text in, and an aggregate with
-     * what {@link #aggregate} adds. A member kept out of tools is in none of the lists.
+     * {@code update}) and the properties it answers, the primary key always among them - or, for a
+     * create and an update, proposes to write -, a search with the properties it is narrowed by and
+     * looks for text in, and an aggregate with what {@link #aggregate} adds. A member kept out of tools
+     * is in none of the lists.
      *
      * @param entity the entity
      * @param model the intent
@@ -437,8 +438,9 @@ public final class ToolSupport {
                 continue;
             }
             entry.put("kind", search ? Kind.SEARCH.key() : Kind.READ.key());
-            entry.put("fields", tool.getFields()
-                                    .isEmpty() ? offered(members) : properties(tool.getFields(), members));
+            List<String> answered = tool.getFields()
+                                        .isEmpty() ? offered(members) : properties(tool.getFields(), members);
+            entry.put("fields", withKey(answered, entity, model));
             if (search) {
                 entry.put("by", properties(tool.getBy(), members));
                 entry.put("text", properties(tool.getText(), members));
@@ -720,6 +722,33 @@ public final class ToolSupport {
             }
         }
         return properties;
+    }
+
+    /**
+     * The properties a read or a search answers, led by the record's key when they do not name it: an
+     * answered record without its id cannot be handed to another tool.
+     */
+    private static List<String> withKey(List<String> properties, EntityIntent entity, IntentModel model) {
+        String key = keyProperty(entity, model);
+        if (key != null && !properties.contains(key)) {
+            properties.add(0, key);
+        }
+        return properties;
+    }
+
+    /**
+     * The property of an entity's primary key: the declared one, or the one the model generation gives
+     * a file child and an export's ledger, which declare none.
+     */
+    private static String keyProperty(EntityIntent entity, IntentModel model) {
+        for (FieldIntent field : entity.getFields()) {
+            if (field.isPrimaryKey() && field.getName() != null) {
+                return IntentNaming.pascalCase(field.getName());
+            }
+        }
+        boolean synthesized = entity.isFileChild() || ExportSupport.ledgerEntities(model)
+                                                                   .contains(entity.getName());
+        return synthesized ? "Id" : null;
     }
 
     /** The named members as property names; one kept out of tools, or unknown, is left out. */
