@@ -122,25 +122,27 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
      * Holds back every later lookup of a parent (a search of accounts by several prefixes), for the
      * test to answer or fail in the order it wants.
      */
-    private static final String HOLD_LOOKUPS = """
-            window.heldLookups = [];
-            var post = App.services.api.post;
-            App.services.api.post = function (url, body) {
-              if (!url.endsWith('/AccountController/search') || !(body.conditions || []).some(function (c) { return c.propertyName === 'Number'; })) {
-                return post.apply(this, arguments);
-              }
-              return new Promise(function (resolve, reject) { window.heldLookups.push({ resolve: resolve, reject: reject }); });
-            };
-            """;
+    private static final String HOLD_LOOKUPS =
+            """
+                    window.heldLookups = [];
+                    var post = App.services.api.post;
+                    App.services.api.post = function (url, body) {
+                      if (!url.endsWith('/AccountController/search') || !(body.conditions || []).some(function (c) { return c.propertyName === 'Number'; })) {
+                        return post.apply(this, arguments);
+                      }
+                      return new Promise(function (resolve, reject) { window.heldLookups.push({ resolve: resolve, reject: reject }); });
+                    };
+                    """;
 
     /** Fails every later lookup of an account by its number. */
-    private static final String FAIL_LOOKUPS = """
-            var post = App.services.api.post;
-            App.services.api.post = function (url, body) {
-              if (!url.endsWith('/AccountController/search') || !body.equals || body.equals.Number == null) return post.apply(this, arguments);
-              return Promise.reject(new Error('the server is not reachable'));
-            };
-            """;
+    private static final String FAIL_LOOKUPS =
+            """
+                    var post = App.services.api.post;
+                    App.services.api.post = function (url, body) {
+                      if (!url.endsWith('/AccountController/search') || !body.equals || body.equals.Number == null) return post.apply(this, arguments);
+                      return Promise.reject(new Error('the server is not reachable'));
+                    };
+                    """;
 
     @Autowired
     private IRepository repository;
@@ -385,6 +387,29 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
         ide.openHomePage();
         browser.openPath(APP + "/Receipt/" + receipt + "/edit");
         assertFollowedReceipt(receipt, twenty, thirty);
+    }
+
+    /**
+     * Every line action re-reads the header: a record that has turned up since is not filled in by
+     * that.
+     */
+    @Test
+    void a_document_header_read_again_is_left_as_it_is_stored() {
+        generateAndPublish();
+        int receipt = create("/receipt/ReceiptController", Map.of("Code", "40"));
+        int forty = create("/account/AccountController", Map.of("Number", "40"));
+        ide.openHomePage();
+        browser.openPath(APP + "/Receipt/" + receipt + "/edit");
+        assertFollowed("Code", "Account", "follows|" + forty + "|" + forty, "the account created since the receipt was saved");
+
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Code')).loadHeader();");
+        awaitLookups();
+        assertFollowed("Code", "Account", "follows||", "the header as it is stored");
+        poll("return String(Alpine.$data(document.getElementById('f_Code')).isDirty());", "false", "nothing to save");
+
+        int fortyOne = create("/account/AccountController", Map.of("Number", "41"));
+        set("Code", "Code", "'41'");
+        assertFollowed("Code", "Account", "follows|" + fortyOne + "|" + fortyOne, "it follows the next change");
     }
 
     private void assertFollowedReceipt(int receipt, int twenty, int thirty) {

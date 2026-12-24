@@ -147,16 +147,21 @@ function baseFormPage() {
     /**
      * After the form took over the stored record again (a save that stays on the page, a re-read): what
      * the following relations hold is the server's by now, not a pick, so whether each one follows is
-     * decided anew, by the first answer for the stored input. The first load of a page leaves it to init.
+     * decided anew, by the first answer for the stored input. One stored empty
+     * follows from the next change of its input: filling it here would leave an unsaved change nobody
+     * made. The first load of a page leaves it to init.
      */
     refollow(follows) {
       if (this.isPreview) return;
       const relations = follows.filter(({ name, derived }) => !derived && this['follows' + name]);
+      const held = (name) => (this.form[name] ?? '') !== '';
       for (const { name, by } of relations) {
-        Object.assign(this['follows' + name],
-          { on: true, value: String(this.form[name] ?? ''), decided: false, failed: false, from: this.form[by] });
+        const state = this['follows' + name];
+        state.pass++;
+        Object.assign(state,
+          { on: true, value: String(this.form[name] ?? ''), decided: !held(name), failed: false, from: this.form[by] });
       }
-      for (const { name } of relations) this.following(this['applyFollows' + name]());
+      for (const { name } of relations) if (held(name)) this.following(this['applyFollows' + name]());
     },
     // The relations the running save sent empty for that reason.
     unanswered: [],
