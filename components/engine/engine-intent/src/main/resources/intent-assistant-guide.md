@@ -298,6 +298,14 @@ not as an apology.
   `single: true` (a cross-model target is checked against its owner model at Generate); a
   `single: { per: ... }` flag cannot be a default yet and is refused, and so is a `function:
   EntityStatus` relation.
+- **`init: { from: <to-one>, valueFrom: <its to-one> }` on a to-one relation = default to the value a
+  related row holds.** When the start status depends on data - an order starts in the status its
+  payment kind names - give the kind a to-one onto the status nomenclature and read it there:
+  `- { name: Status, kind: manyToOne, to: ShopOrderStatus, function: EntityStatus, init: { from: Kind, valueFrom: StartStatus } }`.
+  A create that leaves the relation out takes `Kind.StartStatus`, on the server; with `lifecycle:` that
+  status is the record's legal start and any other is refused. No Kind, or a Kind with no StartStatus,
+  gives none (a `required:` relation is then refused by name). `from` is a same-model to-one of the
+  entity, and `valueFrom` a to-one of its target onto the relation's own target.
 - **Lifecycle events** (`notifications`, `integrations`): exactly **one** of `onCreate` / `onUpdate` /
   `onDelete` per item, and it must reference a declared entity.
 - **Recipients** (`to` in any notify block): a literal email address, a direct field

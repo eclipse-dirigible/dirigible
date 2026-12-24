@@ -2509,6 +2509,31 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                   - { name: Mint, kind: manyToOne, to: Mint, init: { flag: base } }
             """;
 
+    // Still the entities list. init: { from, valueFrom } (#9305): a Docket starts in the status its
+    // Routing names - a seeded ClearanceStatus, data on the Routing row - and its lifecycle takes that
+    // status as its start. A Routing that names none, or no Routing, gives none, and the required
+    // Status is then refused.
+    private static final String INTENT_YAML_INIT_FROM = """
+              - name: Routing
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, length: 30 }
+                relations:
+                  - { name: StartStatus, kind: manyToOne, to: ClearanceStatus }
+              - name: Docket
+                lifecycle:
+                  edges:
+                    - { from: OPEN,     to: [APPROVED] }
+                    - { from: REOPENED, to: [APPROVED] }
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: note, type: string, length: 60 }
+                relations:
+                  - { name: Routing, kind: manyToOne, to: Routing }
+                  - { name: Status, kind: manyToOne, to: ClearanceStatus, function: EntityStatus, required: true,
+                      init: { from: Routing, valueFrom: StartStatus } }
+            """;
+
     // Still the entities list. unique: { ignoreCase: true } (#8095): a login and an e-mail address are
     // one key in any letter case, stored as typed.
     private static final String INTENT_YAML_UNIQUE_IGNORE_CASE = """
@@ -2623,6 +2648,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                                   .concat(INTENT_YAML_PERIOD_POSTING)
                                                                   .concat(INTENT_YAML_STATUS_STAMPS)
                                                                   .concat(INTENT_YAML_SINGLE_FLAGS)
+                                                                  .concat(INTENT_YAML_INIT_FROM)
                                                                   .concat(INTENT_YAML_UNIQUE_IGNORE_CASE)
                                                                   .concat(INTENT_YAML_EMPTY_TO_NULL)
                                                                   .concat(INTENT_YAML_COLLECTION_COLUMNS)
@@ -2825,6 +2851,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
 
         assertEmission();
         assertInitFlagEmission();
+        assertInitFromEmission();
         assertFieldPlacementEmission();
         assertFieldEmptyTextEmission();
         assertRecordHeaderEmission();
@@ -2845,6 +2872,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertSingleFlagsRuntime();
         assertRequiredSingleFlagsRuntime();
         assertInitFlagRuntime();
+        assertInitFromRuntime();
         assertUniqueIgnoringCaseRuntime();
         assertEmptyToNullRuntime();
         assertPhonePrefixRuntime();
@@ -3285,6 +3313,71 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         updateRecord(mints, local, "{\"Id\":" + local + ",\"Name\":\"Local\",\"Base\":false}", 200);
         int orphan = createRecord(coins, "{\"Face\":\"50\"}");
         assertNull(readRecord(coins, orphan).get("Mint"), "once no row holds the flag the relation must stay empty");
+    }
+
+    /**
+     * {@code init: { from: Routing, valueFrom: StartStatus }} (#9305), generated: the repository reads
+     * the Docket's start off its Routing and holds its lifecycle to it, and the create form asks for no
+     * status it has no input for.
+     */
+    private void assertInitFromEmission() {
+        String repository = contentOf("gen/emission/data/docket/DocketRepository.java");
+        assertTrue(
+                repository.contains("new gen.emission.data.routing.RoutingRepository().findById(entity.Routing)")
+                        && repository.contains("source.StartStatus") && repository.contains("entity.Status = initFromStatus(entity);")
+                        && repository.contains("enforceLifecycleStart(entity.Status, initFromStatus(entity));"),
+                "the repository must start a Docket in its Routing's StartStatus, got: " + repository);
+        String page = contentOf("gen/emission/js/components/pages/Docket/DocketFormPage.js");
+        assertFalse(page.contains("Status: [{ rule: 'required'"), "the form must not require a status it has no input for, got: " + page);
+    }
+
+    /**
+     * {@code init: { from: Routing, valueFrom: StartStatus }} (#9305), published and running: a Docket
+     * created with one Routing starts in that Routing's StartStatus, with another in that one's. The
+     * lifecycle takes that status as the start - sent explicitly it saves, any other is refused. A
+     * Routing that names no status declares no start: the Docket then starts where the caller puts it,
+     * and with no status at all - as with no Routing - the required Status is refused by name. An
+     * update that leaves the Status out keeps it.
+     */
+    private void assertInitFromRuntime() {
+        String routings = "/routing/RoutingController";
+        String dockets = "/docket/DocketController";
+        int card = createRecord(routings, "{\"Name\":\"Card\",\"StartStatus\":1}");
+        int cash = createRecord(routings, "{\"Name\":\"Cash\",\"StartStatus\":3}");
+        int voucher = createRecord(routings, "{\"Name\":\"Voucher\"}");
+
+        int carded = createRecord(dockets, "{\"Note\":\"card\",\"Routing\":" + card + "}");
+        assertEquals(1, statusOf(dockets, carded), "a Docket paid by card starts in OPEN, its Routing's StartStatus");
+        int cashed = createRecord(dockets, "{\"Note\":\"cash\",\"Routing\":" + cash + "}");
+        assertEquals(3, statusOf(dockets, cashed), "a Docket paid in cash starts in REOPENED, its Routing's StartStatus");
+
+        int named = createRecord(dockets, "{\"Note\":\"named\",\"Routing\":" + cash + ",\"Status\":3}");
+        assertEquals(3, statusOf(dockets, named), "the start its Routing names may be sent explicitly");
+        assertDocketRefused(dockets, "{\"Note\":\"jump\",\"Routing\":" + card + ",\"Status\":2}", ".checks.lifecycleStart");
+
+        int placed = createRecord(dockets, "{\"Note\":\"voucher\",\"Routing\":" + voucher + ",\"Status\":2}");
+        assertEquals(2, statusOf(dockets, placed), "a Routing that names no start declares none");
+        assertDocketRefused(dockets, "{\"Note\":\"voucher\",\"Routing\":" + voucher + "}", ".checks.fieldRequired");
+        assertDocketRefused(dockets, "{\"Note\":\"no routing\"}", ".checks.fieldRequired");
+
+        updateRecord(dockets, carded, "{\"Id\":" + carded + ",\"Note\":\"edited\",\"Routing\":" + cash + "}", 200);
+        assertEquals(1, statusOf(dockets, carded), "an update that leaves the Status out keeps it, whatever the Routing");
+    }
+
+    private int statusOf(String controller, int id) {
+        return ((Number) readRecord(controller, id).get("Status")).intValue();
+    }
+
+    /** Asserts a Docket create is refused 400 with the given catalog key, naming the Status. */
+    private void assertDocketRefused(String dockets, String body, String messageKey) {
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .body(body)
+                                                 .when()
+                                                 .post(API + dockets)
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("messageKey", endsWith(messageKey))
+                                                 .body("field", equalTo("Status")));
     }
 
     /**

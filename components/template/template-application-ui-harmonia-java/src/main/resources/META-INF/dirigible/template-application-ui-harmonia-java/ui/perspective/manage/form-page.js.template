@@ -1108,8 +1108,10 @@ document.addEventListener('alpine:init', () => {
     // names the field to correct when it finds no record.
     validationSchema() {
       return {
+## Nor is a relation the server reads off a related row on a create (`init: { from: }`, #9305): the
+## form has no input for it.
 #foreach($property in $properties)
-#if(!$property.dataAutoIncrement && !$property.isCalculatedProperty && $property.followsDerived != "true" && $property.isRequiredProperty == "true" && !$property.dataDefaultValue)
+#if(!$property.dataAutoIncrement && !$property.isCalculatedProperty && $property.followsDerived != "true" && $property.isRequiredProperty == "true" && !$property.dataDefaultValue && !$property.relationshipInitFrom)
         ${property.name}: [{ rule: 'required', message: T('$projectName:${tprefix}.messages.error.required', 'This field is required.') }],
 #elseif($property.requiredByChecksJs)
         ${property.name}: [...this.requiredCheckRules('${property.name}')#if($property.widgetType == "EMAIL"), { rule: 'email', message: T('$projectName:${tprefix}.messages.error.email', 'Enter a valid email address.') }#end],
@@ -1125,7 +1127,7 @@ document.addEventListener('alpine:init', () => {
     validationLabels() {
       return {
 #foreach($property in $properties)
-#if(!$property.dataAutoIncrement && !$property.isCalculatedProperty && $property.followsDerived != "true" && (($property.isRequiredProperty == "true" && !$property.dataDefaultValue) || $property.widgetType == "EMAIL" || $property.widgetType == "DATE" || $property.widgetType == "MONTH" || $property.widgetType == "WEEK" || $property.requiredByChecksJs))
+#if(!$property.dataAutoIncrement && !$property.isCalculatedProperty && $property.followsDerived != "true" && (($property.isRequiredProperty == "true" && !$property.dataDefaultValue && !$property.relationshipInitFrom) || $property.widgetType == "EMAIL" || $property.widgetType == "DATE" || $property.widgetType == "MONTH" || $property.widgetType == "WEEK" || $property.requiredByChecksJs))
 #if($property.widgetLabel)#set($vlabel = $property.widgetLabelJs)#else#set($vlabel = $property.name)#end
         ${property.name}: T('$projectName:${tprefix}.t.${property.dataName}', '${vlabel}'),
 #end

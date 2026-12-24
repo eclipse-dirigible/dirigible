@@ -2675,6 +2675,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             p.put("dataDefaultValue", relation.getInit());
         }
         putInitFlag(p, relation, null);
+        putInitFrom(p, relation);
         p.put("auditType", "NONE");
         // Relationship metadata the generation reads (Dirigible .model convention): composition vs
         // association + cardinality (composition 1_n; association n_1 for manyToOne, 1_1 for oneToOne);
@@ -2796,6 +2797,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             p.put("dataDefaultValue", relation.getInit());
         }
         putInitFlag(p, relation, info);
+        putInitFrom(p, relation);
         p.put("auditType", "NONE");
         p.put("relationshipType", "ASSOCIATION");
         p.put("relationshipCardinality", oneToOne ? "1_1" : "n_1");
@@ -3317,6 +3319,19 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             }
         }
         p.put("relationshipInitFlag", flag);
+    }
+
+    /**
+     * {@code init: { from: <to-one>, valueFrom: <its to-one> }} (issue #9305): a create defaults the FK
+     * to the value the record {@code relationshipInitFrom} points at holds in
+     * {@code relationshipInitValueFrom} - read when the record is created, never a column DEFAULT. The
+     * parser checked both relations.
+     */
+    private static void putInitFrom(Map<String, Object> p, RelationIntent relation) {
+        if (relation.getInitFrom() != null) {
+            p.put("relationshipInitFrom", IntentNaming.pascalCase(relation.getInitFrom()));
+            p.put("relationshipInitValueFrom", IntentNaming.pascalCase(relation.getInitValueFrom()));
+        }
     }
 
     /**
