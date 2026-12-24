@@ -36,9 +36,11 @@ import org.flowable.engine.delegate.JavaDelegate;
 import org.flowable.engine.impl.cfg.StandaloneInMemProcessEngineConfiguration;
 import org.flowable.engine.impl.jobexecutor.DefaultFailedJobCommandFactory;
 import org.flowable.engine.runtime.ProcessInstance;
+import org.flowable.job.api.Job;
 import org.flowable.job.api.JobInfo;
 import org.flowable.job.service.impl.asyncexecutor.AsyncJobExecutorConfiguration;
 import org.flowable.job.service.impl.cmd.AcquireJobsCmd;
+import org.flowable.job.service.impl.cmd.LockExclusiveJobCmd;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -74,6 +76,38 @@ class InstanceReleasingAsyncRunnableEngineTest {
                     </definitions>
                     """;
 
+    /**
+     * Two parallel steps in a sub-process that a message interrupts, and a step after the interruption.
+     */
+    private static final String INTERRUPTED_XML =
+            """
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:flowable="http://flowable.org/bpmn" targetNamespace="http://www.flowable.org/processdef">
+                      <message id="stop" name="stop"></message>
+                      <process id="interrupted" name="Interrupted" isExecutable="true">
+                        <startEvent id="start"></startEvent>
+                        <subProcess id="work">
+                          <startEvent id="workStart"></startEvent>
+                          <parallelGateway id="fork"></parallelGateway>
+                          <serviceTask id="left" flowable:async="true" flowable:class="%1$s"></serviceTask>
+                          <serviceTask id="right" flowable:async="true" flowable:class="%1$s"></serviceTask>
+                          <sequenceFlow id="flow_start_fork" sourceRef="workStart" targetRef="fork"></sequenceFlow>
+                          <sequenceFlow id="flow_fork_left" sourceRef="fork" targetRef="left"></sequenceFlow>
+                          <sequenceFlow id="flow_fork_right" sourceRef="fork" targetRef="right"></sequenceFlow>
+                        </subProcess>
+                        <boundaryEvent id="stopped" attachedToRef="work" cancelActivity="true">
+                          <messageEventDefinition messageRef="stop"></messageEventDefinition>
+                        </boundaryEvent>
+                        <serviceTask id="after" flowable:async="true" flowable:class="%1$s"></serviceTask>
+                        <endEvent id="end"></endEvent>
+                        <sequenceFlow id="flow_start_work" sourceRef="start" targetRef="work"></sequenceFlow>
+                        <sequenceFlow id="flow_work_end" sourceRef="work" targetRef="end"></sequenceFlow>
+                        <sequenceFlow id="flow_stopped_after" sourceRef="stopped" targetRef="after"></sequenceFlow>
+                        <sequenceFlow id="flow_after_end" sourceRef="after" targetRef="end"></sequenceFlow>
+                      </process>
+                    </definitions>
+                    """;
+
     /** Records which steps ran, and lets a test decide what the very first run does. */
     public static class StepDelegate implements JavaDelegate {
 
@@ -98,13 +132,14 @@ class InstanceReleasingAsyncRunnableEngineTest {
 
         private final AtomicReference<Runnable> overtaking = new AtomicReference<>();
         private final AtomicInteger handlings = new AtomicInteger();
-        private volatile boolean alwaysLoses;
+        private volatile int losing;
+        private volatile Error error;
 
         @Override
         public Command<Object> getCommand(String jobId, Throwable exception) {
             Command<Object> handling = super.getCommand(jobId, exception);
             return commandContext -> {
-                handlings.incrementAndGet();
+                int handled = handlings.incrementAndGet();
                 Object result = handling.execute(commandContext);
                 Runnable other = overtaking.getAndSet(null);
                 if (other != null) {
@@ -112,7 +147,10 @@ class InstanceReleasingAsyncRunnableEngineTest {
                     CompletableFuture.runAsync(other)
                                      .join();
                 }
-                if (alwaysLoses) {
+                if (error != null) {
+                    throw error;
+                }
+                if (handled <= losing) {
                     throw new FlowableOptimisticLockingException("the job was updated by another transaction concurrently");
                 }
                 return result;
@@ -192,14 +230,11 @@ class InstanceReleasingAsyncRunnableEngineTest {
     void anInstanceSuspendedBeforeItsAcquiredJobRunsGoesOnAfterTheResume() throws SQLException {
         startEngine(LOCK_TIME, false);
         ProcessInstance instance = start();
-        List<? extends JobInfo> acquired = engine.getManagementService()
-                                                 .executeCommand(new AcquireJobsCmd(configuration.getAsyncExecutor()));
+        List<? extends JobInfo> acquired = acquire(configuration);
         assertEquals(1, acquired.size());
         suspension.suspend(ACME);
 
-        configuration.getAsyncExecutorExecuteAsyncRunnableFactory()
-                     .createExecuteAsyncRunnable(acquired.get(0), configuration.getJobServiceConfiguration())
-                     .run();
+        run(configuration, acquired.get(0));
 
         assertNull(lockOwner(instance));
         configuration.getAsyncExecutor()
@@ -207,6 +242,62 @@ class InstanceReleasingAsyncRunnableEngineTest {
         suspension.resume(ACME);
         awaitFinished(instance);
         assertEquals(List.of("first", "second"), StepDelegate.RAN);
+    }
+
+    /**
+     * An acquired job waits for a thread while the step it is for is interrupted, and another job of
+     * the instance takes the lock. The engine locks nothing for the interrupted job, so it has nothing
+     * to release.
+     */
+    @Test
+    void anInterruptedJobLeavesTheLockOfAnotherJobAlone() throws SQLException {
+        startEngine(LOCK_TIME, false);
+        assertInterruptedJobsLeaveTheLockTo(configuration);
+    }
+
+    @Test
+    void anInterruptedJobLeavesTheLockOfAnotherInstanceAlone() throws SQLException {
+        startEngine(LOCK_TIME, false);
+        StandaloneInMemProcessEngineConfiguration other = build("other-instance", LOCK_TIME, false, "false");
+        otherInstance = other.buildProcessEngine();
+        assertInterruptedJobsLeaveTheLockTo(other);
+    }
+
+    private void assertInterruptedJobsLeaveTheLockTo(StandaloneInMemProcessEngineConfiguration locking) throws SQLException {
+        ProcessInstance instance = engine.getRuntimeService()
+                                         .startProcessInstanceByKeyAndTenantId("interrupted", null, Map.of(), ACME);
+        List<? extends JobInfo> interrupted = acquire(configuration);
+        assertEquals(2, interrupted.size());
+        engine.getRuntimeService()
+              .messageEventReceived("stop", engine.getRuntimeService()
+                                                  .createExecutionQuery()
+                                                  .processInstanceId(instance.getId())
+                                                  .messageEventSubscriptionName("stop")
+                                                  .singleResult()
+                                                  .getId());
+        List<? extends JobInfo> after = acquire(locking);
+        assertEquals(1, after.size());
+        locking.getCommandExecutor()
+               .execute(new LockExclusiveJobCmd((Job) after.get(0), locking.getJobServiceConfiguration()));
+        String owner = locking.getAsyncExecutor()
+                              .getLockOwner();
+        assertEquals(owner, lockOwner(instance));
+
+        interrupted.forEach(job -> run(configuration, job));
+
+        assertEquals(owner, lockOwner(instance));
+        assertEquals(List.of(), StepDelegate.RAN);
+    }
+
+    private static List<? extends JobInfo> acquire(StandaloneInMemProcessEngineConfiguration acquiring) {
+        return acquiring.getCommandExecutor()
+                        .execute(new AcquireJobsCmd(acquiring.getAsyncExecutor()));
+    }
+
+    private static void run(StandaloneInMemProcessEngineConfiguration running, JobInfo job) {
+        running.getAsyncExecutorExecuteAsyncRunnableFactory()
+               .createExecuteAsyncRunnable(job, running.getJobServiceConfiguration())
+               .run();
     }
 
     /** No tenant is suspended: any other change of the step's execution overtakes the handling. */
@@ -271,7 +362,7 @@ class InstanceReleasingAsyncRunnableEngineTest {
     @Test
     void theInstanceIsReleasedWhenEveryHandlingLoses() throws SQLException {
         startEngine(LOCK_TIME, true);
-        failedJobs.alwaysLoses = true;
+        failedJobs.losing = Integer.MAX_VALUE;
         StepDelegate.FIRST_RUN.set(InstanceReleasingAsyncRunnableEngineTest::fail);
 
         ProcessInstance instance = start();
@@ -281,11 +372,65 @@ class InstanceReleasingAsyncRunnableEngineTest {
         assertEquals(BpmProviderFlowable.CONCURRENT_TRANSACTION_ATTEMPTS, failedJobs.handlings.get());
     }
 
+    /** The job is given back too, so the step does not wait for its lock time. */
+    @Test
+    void aStepWhoseEveryHandlingLostIsAcquiredAgain() {
+        startEngine(LOCK_TIME, true);
+        failedJobs.losing = BpmProviderFlowable.CONCURRENT_TRANSACTION_ATTEMPTS;
+        StepDelegate.FIRST_RUN.set(InstanceReleasingAsyncRunnableEngineTest::fail);
+
+        awaitFinished(start());
+
+        assertEquals(List.of("first", "first", "second"), StepDelegate.RAN);
+    }
+
+    @Test
+    void theInstanceIsReleasedWhenTheHandlingEndsInAnError() throws SQLException {
+        startEngine(LOCK_TIME, true);
+        failedJobs.error = new NoClassDefFoundError("gone");
+        StepDelegate.FIRST_RUN.set(InstanceReleasingAsyncRunnableEngineTest::fail);
+
+        ProcessInstance instance = start();
+
+        awaitHandlings(1);
+        awaitUnlocked(instance);
+        assertEquals(1, failedJobs.handlings.get());
+    }
+
+    /** A step that does not lock its instance: its handling is repeated all the same. */
+    @Test
+    void aNonExclusiveStepWhoseHandlingLosesIsRetried() {
+        startEngine(LOCK_TIME, true);
+        failedJobs.losing = 1;
+        StepDelegate.FIRST_RUN.set(InstanceReleasingAsyncRunnableEngineTest::fail);
+
+        awaitFinished(start("twoStepsBeside"));
+
+        assertEquals(List.of("first", "first", "second"), StepDelegate.RAN);
+        assertEquals(2, failedJobs.handlings.get());
+    }
+
+    /** The resumed job may be running in another thread already, so its handling is not repeated. */
+    @Test
+    void aNonExclusiveStepResumedWhileItFailsIsLeftToItsNextRun() {
+        startEngine(LOCK_TIME, true);
+        failedJobs.overtaking.set(() -> {
+            suspension.suspend(ACME);
+            suspension.resume(ACME);
+        });
+        StepDelegate.FIRST_RUN.set(InstanceReleasingAsyncRunnableEngineTest::fail);
+
+        awaitFinished(start("twoStepsBeside"));
+
+        assertEquals(List.of("first", "first", "second"), StepDelegate.RAN);
+        assertEquals(1, failedJobs.handlings.get());
+    }
+
     /** Once the lock time has passed the lock may be another thread's, whose step still runs. */
     @Test
     void aLockWhoseTimeHasPassedIsLeftAlone() throws Exception {
         startEngine(Duration.ofSeconds(1), true);
-        failedJobs.alwaysLoses = true;
+        failedJobs.losing = Integer.MAX_VALUE;
         StepDelegate.FIRST_RUN.set(() -> {
             await().pollDelay(Duration.ofMillis(1500))
                    .until(() -> true);
@@ -306,6 +451,11 @@ class InstanceReleasingAsyncRunnableEngineTest {
         engine.getRepositoryService()
               .createDeployment()
               .addString("twoSteps.bpmn20.xml", PROCESS_XML.formatted(StepDelegate.class.getName()))
+              .addString("twoStepsBeside.bpmn20.xml", PROCESS_XML.formatted(StepDelegate.class.getName())
+                                                                 .replace("\"twoSteps\"", "\"twoStepsBeside\"")
+                                                                 .replace("flowable:async=\"true\"",
+                                                                         "flowable:async=\"true\" flowable:exclusive=\"false\""))
+              .addString("interrupted.bpmn20.xml", INTERRUPTED_XML.formatted(StepDelegate.class.getName()))
               .tenantId(ACME)
               .deploy();
         suspension = new BpmTenantSuspension(engine, List.of());
@@ -329,8 +479,12 @@ class InstanceReleasingAsyncRunnableEngineTest {
     }
 
     private ProcessInstance start() {
+        return start("twoSteps");
+    }
+
+    private ProcessInstance start(String process) {
         return engine.getRuntimeService()
-                     .startProcessInstanceByKeyAndTenantId("twoSteps", null, Map.of(), ACME);
+                     .startProcessInstanceByKeyAndTenantId(process, null, Map.of(), ACME);
     }
 
     private void awaitFinished(ProcessInstance instance) {

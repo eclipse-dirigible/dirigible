@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.engine.bpm.flowable.config;
 
 import java.util.Date;
+import java.util.Objects;
 
 import org.flowable.common.engine.impl.interceptor.CommandContext;
 import org.flowable.engine.impl.cfg.ProcessEngineConfigurationImpl;
@@ -17,8 +18,10 @@ import org.flowable.job.api.Job;
 import org.flowable.job.api.JobInfo;
 import org.flowable.job.service.JobServiceConfiguration;
 import org.flowable.job.service.impl.asyncexecutor.ExecuteAsyncRunnable;
+import org.flowable.job.service.impl.asyncexecutor.JobExecutionObservation;
 import org.flowable.job.service.impl.asyncexecutor.JobExecutionObservationProvider;
 import org.flowable.job.service.impl.cmd.ExecuteAsyncRunnableJobCmd;
+import org.flowable.job.service.impl.cmd.LockExclusiveJobCmd;
 import org.flowable.job.service.impl.cmd.UnlockExclusiveJobCmd;
 import org.flowable.job.service.impl.persistence.entity.JobInfoEntity;
 import org.slf4j.Logger;
@@ -33,22 +36,27 @@ import org.slf4j.LoggerFactory;
  * <ul>
  * <li><b>The handling of a failed job loses to another transaction</b> on the instance - its
  * tenant's suspension, or any other change of it. The engine releases the lock only after a
- * handling that succeeded. Here the handling is repeated, and the instance is released whatever its
- * outcome.</li>
+ * handling that succeeded. Here the handling is repeated, and the instance is released also when it
+ * does not succeed.</li>
  * <li><b>The job is gone when it is about to run</b>, because the instance was suspended between
  * the job's acquisition and its run. The engine locks the instance, finds nothing to run and
  * returns.</li>
  * </ul>
  *
  * <p>
- * The lock of a step that is still running is never taken: nothing here looks for locks to clear.
- * The thread that took a lock releases it, once its own job has ended. Until the lock time has
- * passed nobody else can have locked the instance; after that another thread may have, so a failed
- * handling then leaves the lock alone.
+ * The lock of another job is never taken: nothing here looks for locks to clear. The thread that
+ * took a lock releases it, once its own job has ended. A job whose step was interrupted locks
+ * nothing, as its execution is gone, so whether the lock was taken is remembered. Until the lock
+ * time has passed nobody else can have locked the instance; after that another thread may have, so
+ * the lock is then left alone. The release is one statement: when the database does not answer it,
+ * the lock stays for its time, as with the engine.
  */
 class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(InstanceReleasingAsyncRunnable.class);
+
+    /** Whether this run locked the job's process instance. Written and read by the running thread. */
+    private boolean instanceLocked;
 
     /**
      * Instantiates a new runnable.
@@ -69,6 +77,31 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
         configuration.setAsyncExecutorExecuteAsyncRunnableFactory(InstanceReleasingAsyncRunnable::new);
     }
 
+    /**
+     * Locks the job's process instance as the engine does, and remembers whether there was one to lock:
+     * the engine locks nothing, and says nothing, when the job's execution is gone. The execution is
+     * looked up in the transaction that locks, which reads the same one, so nothing can come between.
+     */
+    @Override
+    protected boolean lockJob(JobExecutionObservation observation) {
+        Job exclusive = (Job) job;
+        try (JobExecutionObservation.Scope ignored = observation.lockScope()) {
+            instanceLocked = jobServiceConfiguration.getCommandExecutor()
+                                                    .execute(commandContext -> {
+                                                        boolean lockable = jobServiceConfiguration.getInternalJobManager()
+                                                                                                  .resolveVariableScope(exclusive) != null;
+                                                        new LockExclusiveJobCmd(exclusive, jobServiceConfiguration).execute(commandContext);
+                                                        return lockable;
+                                                    });
+            return true;
+        } catch (RuntimeException | Error ex) {
+            LOGGER.debug("Job [{}] could not lock its process instance - it is acquired again later", job.getId(), ex);
+            unacquireJob();
+            observation.lockError(ex);
+            return false;
+        }
+    }
+
     @Override
     protected void handleTransactionalJob(boolean unlock) {
         jobServiceConfiguration.getCommandExecutor()
@@ -78,7 +111,7 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
 
                                    @Override
                                    public Object execute(CommandContext commandContext) {
-                                       if (unlock && jobEntityManager.findById(jobId) == null) {
+                                       if (holdsInstance() && jobEntityManager.findById(jobId) == null) {
                                            LOGGER.debug("Job [{}] was moved or deleted before it could run - releasing its instance",
                                                    jobId);
                                            return new UnlockExclusiveJobCmd((Job) job, jobServiceConfiguration).execute(commandContext);
@@ -92,7 +125,9 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
      * Has the engine decide what follows a failed job - a retry, or the dead letters - again while a
      * concurrent transaction on the instance wins. Repeating it is safe: the decision is one
      * transaction, it was rolled back whole, and the job is read anew. A job that is gone by then was
-     * suspended or deleted, which leaves nothing to decide.
+     * suspended or deleted, which leaves nothing to decide. When every repeat loses, the job is given
+     * back to be acquired again. A handling that fails for a reason of its own keeps the job for its
+     * lock time, as the engine does: given back, its step would run again every few seconds.
      */
     @Override
     protected void handleFailedJob(Throwable exception) {
@@ -100,13 +135,20 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
             try {
                 super.handleFailedJob(exception);
                 return;
-            } catch (RuntimeException ex) {
-                if (!holdsInstance()) {
+            } catch (RuntimeException | Error ex) {
+                boolean lost = BpmTenantSuspension.isLostToConcurrentTransaction(ex);
+                boolean repeat = lost && attempt < BpmProviderFlowable.CONCURRENT_TRANSACTION_ATTEMPTS
+                        && BpmProviderFlowable.pauseBeforeRetry(attempt);
+                if (!repeat) {
+                    if (lost) {
+                        giveJobBack();
+                    }
+                    if (holdsInstance()) {
+                        unlockJobIfNeeded();
+                    }
                     throw ex;
                 }
-                if (!BpmTenantSuspension.isLostToConcurrentTransaction(ex) || attempt == BpmProviderFlowable.CONCURRENT_TRANSACTION_ATTEMPTS
-                        || !BpmProviderFlowable.pauseBeforeRetry(attempt)) {
-                    unlockJobIfNeeded();
+                if (instanceLocked ? !holdsInstance() : !holdsJob()) {
                     throw ex;
                 }
                 LOGGER.debug("The handling of failed job [{}] lost to another transaction on its process instance - repeating", job.getId(),
@@ -115,17 +157,43 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
         }
     }
 
-    /**
-     * Whether the job's process instance is certainly still locked by this thread.
-     *
-     * @return false for a job that locks no instance, and once another thread may have taken the lock
-     */
+    /** Whether the job's process instance is certainly still locked by this run. */
     private boolean holdsInstance() {
-        if (!(job instanceof Job exclusive) || !exclusive.isExclusive() || !(job instanceof JobInfoEntity locked)) {
-            return false;
+        Date expiry = ((JobInfoEntity) job).getLockExpirationTime();
+        return instanceLocked && expiry != null && expiry.after(jobServiceConfiguration.getClock()
+                                                                                       .getCurrentTime());
+    }
+
+    /**
+     * Whether the job is still the one this run acquired. A suspension and a resume put it back under
+     * another lock, and another thread may be running it.
+     */
+    private boolean holdsJob() {
+        return jobServiceConfiguration.getCommandExecutor()
+                                      .execute(commandContext -> isAcquiredByThisRun(jobEntityManager.findById(job.getId())));
+    }
+
+    private boolean isAcquiredByThisRun(JobInfoEntity current) {
+        JobInfoEntity acquired = (JobInfoEntity) job;
+        return current != null && current.getLockExpirationTime() != null && acquired.getLockExpirationTime() != null
+                && current.getLockExpirationTime()
+                          .getTime() == acquired.getLockExpirationTime()
+                                                .getTime()
+                && Objects.equals(current.getLockOwner(), acquired.getLockOwner());
+    }
+
+    private void giveJobBack() {
+        try {
+            jobServiceConfiguration.getCommandExecutor()
+                                   .execute(commandContext -> {
+                                       if (isAcquiredByThisRun(jobEntityManager.findById(job.getId()))) {
+                                           jobServiceConfiguration.getJobManager()
+                                                                  .unacquire(job);
+                                       }
+                                       return null;
+                                   });
+        } catch (RuntimeException ex) {
+            LOGGER.warn("Failed job [{}] could not be given back - it waits until its lock time has passed", job.getId(), ex);
         }
-        Date expiry = locked.getLockExpirationTime();
-        return expiry != null && expiry.after(jobServiceConfiguration.getClock()
-                                                                     .getCurrentTime());
     }
 }
