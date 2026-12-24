@@ -404,5 +404,4 @@ class GitRepositoryNameIT extends IntegrationTest {
         response.then()
                 .body("message", containsString(REFUSAL));
     }
-    // temporary: proves the changed-its job of #9742, removed before merge
 }
