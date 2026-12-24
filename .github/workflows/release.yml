@@ -18,6 +18,10 @@ on:
         description: Upload SAST and DAST code scans to Github Security
         type: boolean
         default: true
+      release-without-green-build:
+        description: Release although the master build of this commit is unfinished or red
+        type: boolean
+        default: false
 
 run-name: 'version set to ${{ github.event.inputs.releaseVersion }} for release'
 
@@ -33,7 +37,34 @@ jobs:
   # and the publishing steps below skip what an earlier attempt already published.
   preflight:
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
     steps:
+      # A release is cut from a commit whose own master build has finished green (#9742): 17 of the
+      # 20 releases of December 2026 were tagged before that build had finished, and it ended red
+      # for four of them. The input above releases anyway, as a decision somebody made.
+      - name: Refuse a commit whose master build is unfinished or red
+        if: github.run_attempt == 1 && github.event.inputs.release-without-green-build != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh api "repos/${{ github.repository }}/actions/workflows/build.yml/runs?head_sha=${{ github.sha }}&event=push&per_page=1" \
+            --jq '.workflow_runs[0] | select(. != null) | "\(.status) \(.conclusion) \(.html_url)"')
+          if [ -z "$run" ]; then
+            echo "::error::No Build run found for ${{ github.sha }} - release from a commit master has built, or set release-without-green-build"
+            exit 1
+          fi
+          read -r status conclusion url <<< "$run"
+          if [ "$status" != "completed" ]; then
+            echo "::error::The Build of ${{ github.sha }} is still $status ($url) - wait for it, or set release-without-green-build"
+            exit 1
+          fi
+          if [ "$conclusion" != "success" ]; then
+            echo "::error::The Build of ${{ github.sha }} ended $conclusion ($url) - fix master first, or set release-without-green-build"
+            exit 1
+          fi
+          echo "The Build of ${{ github.sha }} is green: $url"
+
       - name: Refuse a version that is already released
         if: github.run_attempt == 1
         env:

@@ -2138,9 +2138,11 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             // The whole left side is static, so it is baked into the view; the .report compares the
             // exposed column against the named marker - a plain condition row the builder owns.
             String viewColumn = uniqueName(usedNames, PARAMETER_COLUMN_PREFIX + IntentNaming.upperSnake(name.trim()));
-            viewSelects.add(left + " as " + quote(viewColumn));
+            boolean like = LIKE_OPERATION.equals(operation);
+            // A like search ignores case, as the list search and the report page's filter do (#8431, #9560).
+            viewSelects.add((like ? "LOWER(" + left + ")" : left) + " as " + quote(viewColumn));
             String marker = ":" + name.trim();
-            String right = LIKE_OPERATION.equals(operation) ? "'%' || " + marker + " || '%'" : marker;
+            String right = like ? "'%' || LOWER(" + marker + ") || '%'" : marker;
             conditions.add(condition(baseAlias + "." + quote(viewColumn), operation, right));
             parameters.add(reportParameter(name.trim(), type, initialValue(parameter, type, operation)));
         }
@@ -2339,11 +2341,12 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * <p>
      * A {@code timestamp} target is compared as a DATE ({@code CAST(col AS DATE)}): the input is a date
      * picker, and comparing the raw instant against midnight of the chosen day would silently drop that
-     * day's rows from a {@code le} bound. A {@code like} parameter matches anywhere in the value
-     * ({@code '%' || :p || '%'}), which is also what makes the empty default match every row. A
-     * NULLABLE target is read through {@link #emptyLiteral} - without it a row holding no value in the
-     * target column would drop out of the report the moment a parameter is declared, before the user
-     * sets anything, which is the opposite of what the neutral default promises.
+     * day's rows from a {@code le} bound. A {@code like} parameter matches anywhere in the value,
+     * ignoring case ({@code LOWER(col) LIKE '%' || LOWER(:p) || '%'}), which is also what makes the
+     * empty default match every row. A NULLABLE target is read through {@link #emptyLiteral} - without
+     * it a row holding no value in the target column would drop out of the report the moment a
+     * parameter is declared, before the user sets anything, which is the opposite of what the neutral
+     * default promises.
      *
      * <p>
      * A target the report shows translated is compared with the same {@code COALESCE} the column
@@ -2385,8 +2388,10 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 left = "COALESCE(" + left + ", " + emptyLiteral(type, operation) + ")";
             }
             String marker = ":" + name.trim();
-            String right = LIKE_OPERATION.equals(operation) ? "'%' || " + marker + " || '%'" : marker;
-            conditions.add(condition(left, operation, right));
+            boolean like = LIKE_OPERATION.equals(operation);
+            // A like search ignores case, as the list search and the report page's filter do (#8431, #9560).
+            String right = like ? "'%' || LOWER(" + marker + ") || '%'" : marker;
+            conditions.add(condition(like ? "LOWER(" + left + ")" : left, operation, right));
             parameters.add(reportParameter(name.trim(), type, initialValue(parameter, type, operation)));
         }
         return conditions;

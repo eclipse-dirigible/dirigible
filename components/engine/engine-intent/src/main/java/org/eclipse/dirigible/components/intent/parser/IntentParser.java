@@ -10,7 +10,6 @@
 package org.eclipse.dirigible.components.intent.parser;
 
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -57,6 +56,7 @@ import org.eclipse.dirigible.components.intent.generator.ProcessWaitSupport;
 import org.eclipse.dirigible.components.intent.generator.UserTaskEndSupport;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
 import org.eclipse.dirigible.components.intent.generator.ScheduleSupport;
+import org.eclipse.dirigible.components.intent.generator.SeedDates;
 import org.eclipse.dirigible.components.intent.generator.StampSupport;
 import org.eclipse.dirigible.components.intent.generator.StatementSupport;
 import org.eclipse.dirigible.components.intent.generator.StepEventSupport;
@@ -137,12 +137,14 @@ import org.eclipse.dirigible.components.intent.model.TransitionIntent;
 import org.eclipse.dirigible.components.intent.model.UniqueIntent;
 import org.eclipse.dirigible.components.intent.model.UniqueKeyIntent;
 import org.eclipse.dirigible.components.intent.model.WidgetIntent;
+import org.eclipse.dirigible.repository.api.RepositoryPath;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
 import org.yaml.snakeyaml.error.Mark;
 import org.yaml.snakeyaml.error.MarkedYAMLException;
 import org.yaml.snakeyaml.error.YAMLException;
+import org.yaml.snakeyaml.nodes.Tag;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -706,6 +708,19 @@ public final class IntentParser {
     }
 
     /**
+     * The safe constructor, leaving an unquoted date the text the author wrote (dirigible #9559). Typed
+     * as a {@code java.util.Date} it was turned back into text by {@link #GSON}, as
+     * {@code Nov 2, 2026, 12:00:00 AM} in the server's time zone.
+     */
+    private static final class DatesAsTextConstructor extends SafeConstructor {
+
+        DatesAsTextConstructor() {
+            super(new LoaderOptions());
+            yamlConstructors.put(Tag.TIMESTAMP, new ConstructYamlStr());
+        }
+    }
+
+    /**
      * Load the raw YAML tree. A syntax error is the author's (the editor parses every half-typed
      * bracket), so it is reported as a validation issue naming the line and column rather than escaping
      * as the parser's multi-line exception (dirigible #8185).
@@ -714,7 +729,7 @@ public final class IntentParser {
         if (yaml == null || yaml.isBlank()) {
             return null;
         }
-        Yaml loader = new Yaml(new SafeConstructor(new LoaderOptions()));
+        Yaml loader = new Yaml(new DatesAsTextConstructor());
         try {
             return loader.load(yaml);
         } catch (MarkedYAMLException ex) {
@@ -790,6 +805,7 @@ public final class IntentParser {
         // A report's period: shorthand becomes its from/to parameter pair before any report check
         // runs (#8506), so every validator and generator sees two ordinary parameters.
         expandReportPeriods(model, issues);
+        validateName(model, issues);
         Set<String> usesAliases = validateUses(model, issues);
         OptionalUses.validate(model, issues);
         Set<String> entityNames = validateEntities(model, usesAliases, issues);
@@ -6210,9 +6226,22 @@ public final class IntentParser {
         return entity != null && entity.isDocument() && compositionChildren == 1;
     }
 
+    /** The document's name is the base name of the files generated from it, all inside its project. */
+    private static void validateName(IntentModel model, List<String> issues) {
+        if (model.getName() != null && leadsOutside(model.getName())) {
+            issues.add("name [" + model.getName() + "] leads outside the project");
+        }
+    }
+
+    private static boolean leadsOutside(String path) {
+        return RepositoryPath.normalizeRelative(path)
+                             .isEmpty();
+    }
+
     /**
-     * Each {@code uses[]} entry must name a non-blank, unique model alias. Returns the set of declared
-     * aliases so {@link #validateEntities} can resolve cross-model relation targets against it.
+     * Each {@code uses[]} entry must name a non-blank, unique model alias, inside the workspace.
+     * Returns the set of declared aliases so {@link #validateEntities} can resolve cross-model relation
+     * targets against it.
      */
     private static Set<String> validateUses(IntentModel model, List<String> issues) {
         Set<String> aliases = new HashSet<>();
@@ -6224,6 +6253,9 @@ public final class IntentParser {
             }
             if (!aliases.add(alias)) {
                 issues.add("duplicate uses model [" + alias + "]");
+            }
+            if (leadsOutside(uses.resolveProject() + "/" + alias)) {
+                issues.add("uses model [" + alias + "] of project [" + uses.resolveProject() + "] leads outside the workspace");
             }
         }
         return aliases;
@@ -9796,10 +9828,8 @@ public final class IntentParser {
 
     /**
      * A {@code call:} action's prompt input (#8296) may list a {@code multiselect}'s options as bare
-     * strings - a bare option is its value and its label - and may write a {@code date} default
-     * unquoted, which SnakeYAML reads as a {@link java.util.Date}. Both are brought to the typed shape
-     * on the raw tree here, before the typed mapping, where Gson would refuse a bare option and mangle
-     * a date.
+     * strings - a bare option is its value and its label. They are brought to the typed shape on the
+     * raw tree here, before the typed mapping, where Gson would refuse a bare option.
      *
      * @param tree the SnakeYAML-loaded raw tree
      */
@@ -9817,12 +9847,6 @@ public final class IntentParser {
                     continue;
                 }
                 Map<Object, Object> writable = (Map<Object, Object>) input;
-                if (input.get("default") instanceof java.util.Date date) {
-                    writable.put("default", date.toInstant()
-                                                .atZone(ZoneOffset.UTC)
-                                                .toLocalDate()
-                                                .toString());
-                }
                 if (input.get("options") instanceof List<?> options) {
                     List<Object> expanded = new ArrayList<>();
                     for (Object option : options) {
@@ -18515,7 +18539,8 @@ public final class IntentParser {
      * EVERY row, leaving an empty nomenclature behind a fully green pipeline. It is an error naming the
      * key, the entity and the nearest declared name. A subset relation's value is additionally checked
      * against the normative shape (comma-separated ids) - CSVIM imports bypass the REST controller, so
-     * the generated pattern guard never sees a seed.
+     * the generated pattern guard never sees a seed. A date or timestamp field's value must be one the
+     * import reads (#9559): it refused the whole seed file, after the publish.
      */
     private static void validateSeedRowKeys(SeedIntent seed, EntityIntent entity, List<String> issues) {
         if (entity == null) {
@@ -18525,6 +18550,12 @@ public final class IntentParser {
         for (FieldIntent field : entity.getFields()) {
             if (field.getName() != null) {
                 declared.add(field.getName());
+            }
+        }
+        java.util.Map<String, FieldIntent> dated = new java.util.HashMap<>();
+        for (FieldIntent field : entity.getFields()) {
+            if (field.getName() != null && SeedDates.isDated(field)) {
+                dated.put(field.getName(), field);
             }
         }
         Set<String> subsets = new HashSet<>();
@@ -18556,6 +18587,14 @@ public final class IntentParser {
                     issues.add("seed [" + seed.getName() + "] row sets the subset relation [" + key + "] to [" + value
                             + "] - the value is the selected target ids, comma-separated (e.g. \"1,3\"). Selecting by seeded name"
                             + " is not supported yet");
+                }
+                if (dated.containsKey(key) && value != null && SeedDates.csvText(dated.get(key), value)
+                                                                        .isEmpty()) {
+                    boolean date = "date".equals(dated.get(key)
+                                                      .getType());
+                    issues.add("seed [" + seed.getName() + "] row sets [" + key + "] to [" + value + "], which is not a valid "
+                            + (date ? "date - write it as yyyy-MM-dd"
+                                    : "timestamp - write it as yyyy-MM-dd HH:mm:ss, or yyyy-MM-ddTHH:mm:ssZ for a moment in UTC"));
                 }
             }
         }

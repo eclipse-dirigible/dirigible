@@ -15,6 +15,12 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.List;
 import java.util.Map;
 
@@ -110,15 +116,61 @@ class ReportParametersTest {
         assertEquals(Map.of("left", "COALESCE(Invoice.\"INVOICE_ISSUED_ON\", DATE '9999-12-31')", "operation", "<=", "right", ":toDate"),
                 conditions.get(1));
         assertEquals(Map.of("left", "COALESCE(Invoice.\"INVOICE_TOTAL\", 0)", "operation", ">=", "right", ":minTotal"), conditions.get(2));
-        // A like search matches anywhere in the value, which is also what makes its empty default match
-        // every row.
-        assertEquals(Map.of("left", "COALESCE(Customer.\"CUSTOMER_NAME\", '')", "operation", "LIKE", "right", "'%' || :customer || '%'"),
-                conditions.get(3));
+        // A like search matches anywhere in the value, ignoring case, which is also what makes its
+        // empty default match every row.
+        assertEquals(Map.of("left", "LOWER(COALESCE(Customer.\"CUSTOMER_NAME\", ''))", "operation", "LIKE", "right",
+                "'%' || LOWER(:customer) || '%'"), conditions.get(3));
 
         assertTrue(query(document).contains("WHERE COALESCE(Invoice.\"INVOICE_ISSUED_ON\", DATE '1900-01-01') >= :fromDate"
                 + " AND COALESCE(Invoice.\"INVOICE_ISSUED_ON\", DATE '9999-12-31') <= :toDate"
                 + " AND COALESCE(Invoice.\"INVOICE_TOTAL\", 0) >= :minTotal"
-                + " AND COALESCE(Customer.\"CUSTOMER_NAME\", '') LIKE '%' || :customer || '%'"), query(document));
+                + " AND LOWER(COALESCE(Customer.\"CUSTOMER_NAME\", '')) LIKE '%' || LOWER(:customer) || '%'"), query(document));
+    }
+
+    /**
+     * #9560: a like parameter is case-insensitive, as the list search and the report page's text filter
+     * (#8431) are. The generated query is run over a real table, because PostgreSQL's LIKE is
+     * case-sensitive and only the rows show whether the comparison ignores case.
+     */
+    @Test
+    void aLikeParameterMatchesRegardlessOfCase() throws SQLException {
+        IntentModel model = IntentParser.parse("""
+                name: signals
+                entities:
+                  - name: Component
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string, required: true }
+                  - name: Signal
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: subject, type: string }
+                    relations:
+                      - { name: Component, kind: manyToOne, to: Component, required: true }
+                reports:
+                  - name: OpenSignals
+                    source: Signal
+                    dimensions: [subject, Component.name]
+                    parameters:
+                      - { name: component, target: Component.name, op: like }
+                """);
+        Map<String, Object> document = ReportIntentGenerator.buildForTest(TestContexts.context(model), model.getReports()
+                                                                                                            .get(0));
+        try (Connection connection = DriverManager.getConnection("jdbc:h2:mem:report-parameters-like;DB_CLOSE_DELAY=-1");
+                Statement statement = connection.createStatement()) {
+            statement.execute("DROP ALL OBJECTS");
+            statement.execute("CREATE TABLE \"SIGNALS_COMPONENT\" (\"COMPONENT_ID\" INT PRIMARY KEY, \"COMPONENT_NAME\" VARCHAR(100))");
+            statement.execute("CREATE TABLE \"SIGNALS_SIGNAL\" (\"SIGNAL_ID\" INT PRIMARY KEY, \"SIGNAL_SUBJECT\" VARCHAR(100),"
+                    + " \"SIGNAL_COMPONENT\" INT NOT NULL)");
+            statement.execute("INSERT INTO \"SIGNALS_COMPONENT\" VALUES (1, 'Network')");
+            statement.execute("INSERT INTO \"SIGNALS_SIGNAL\" VALUES (1, 'open', 1)");
+            try (PreparedStatement bound = connection.prepareStatement(query(document).replace(":component", "?"))) {
+                bound.setString(1, "network");
+                try (ResultSet result = bound.executeQuery()) {
+                    assertTrue(result.next(), "a lower-case like parameter matches 'Network': " + query(document));
+                }
+            }
+        }
     }
 
     @Test

@@ -297,6 +297,175 @@ jobs:
           name: ${{ env.ARTIFACT_NAME }}
           path: tests/tests-integrations/build/reports/tests
 
+  # The gate above is H2 and skips every browser IT that is not smoke-tagged, so an IT a PR adds or
+  # changes used to run for the first time on master (#9742): #9331's own IT could not pass on
+  # PostgreSQL and kept a shard red for three days, and the browser ITs of seven December PRs first
+  # ran after their merge. This job runs exactly the IT classes the PR touches - whatever their tag -
+  # once per database. A PR that touches none skips it.
+  changed-its-select:
+    runs-on: ubuntu-latest
+    outputs:
+      classes: ${{ steps.select.outputs.classes }}
+    steps:
+      # The pull_request checkout is the merge commit: its first parent is the base branch.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Select the integration tests this PR adds or changes
+        id: select
+        run: |
+          root=tests/tests-integrations/src/main
+          {
+            # an IT class that was added, modified or renamed
+            git diff --name-only --diff-filter=AMR HEAD^1 HEAD -- "$root/java" | grep -E '/[A-Za-z0-9_]+IT\.java$' || true
+            # a fixture folder named after its IT class
+            git diff --name-only --diff-filter=AMR HEAD^1 HEAD -- "$root/resources" \
+              | sed -n "s|^$root/resources/\([A-Za-z0-9_]*IT\)/.*|\1|p" | sort -u \
+              | while read -r name; do find "$root/java" -name "$name.java"; done
+          } | sort -u > changed-its.txt
+          classes=""
+          while read -r file; do
+            [ -f "$file" ] || continue
+            # upgrade and perf have their own jobs (they pull a release image, need a sized database)
+            if grep -qE '@Tag\("(upgrade|perf)"\)' "$file"; then continue; fi
+            if grep -qE '^(public )?abstract class ' "$file"; then continue; fi
+            classes="${classes:+$classes,}$(basename "$file" .java)"
+          done < changed-its.txt
+          echo "classes=$classes" >> "$GITHUB_OUTPUT"
+          echo "Selected: ${classes:-none}"
+
+  changed-its:
+    name: changed-its (${{ matrix.database }})
+    needs: changed-its-select
+    if: needs.changed-its-select.outputs.classes != ''
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [ h2, postgresql ]
+    timeout-minutes: 90
+    env:
+      POSTGRES_DB: testdb
+      POSTGRES_SYSTEM_DB: systemdb
+      POSTGRES_USER: testuser
+      POSTGRES_PASS: testpass
+      IT_CLASSES: ${{ needs.changed-its-select.outputs.classes }}
+    # A matrix leg cannot leave a service out, so the H2 leg starts a PostgreSQL it never uses.
+    services:
+      postgres:
+        image: postgres:16
+        ports:
+          - 5432:5432
+        env:
+          POSTGRES_DB: ${{ env.POSTGRES_DB }}
+          POSTGRES_USER: ${{ env.POSTGRES_USER }}
+          POSTGRES_PASSWORD: ${{ env.POSTGRES_PASS }}
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Cache local Maven repository
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: ${{ runner.os }}-maven-${{ hashFiles('**/pom.xml') }}
+          restore-keys: ${{ runner.os }}-maven-
+
+      - name: Set up JDK Corretto 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'corretto'
+          java-version: '25'
+          architecture: x64
+
+      - name: Install NodeJS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+
+      - name: Install TypeScript and esbuild
+        run: npm install -g typescript@5.9.3 esbuild
+
+      - name: Install ttyd
+        uses: ./.github/actions/install-ttyd
+
+      - name: Changed integration tests (H2)
+        if: matrix.database == 'h2'
+        run: mvn clean install -P integration-tests -Dit.test="$IT_CLASSES" -Dit.failIfNoSpecifiedTests=false
+
+      - name: Create the SystemDB database
+        if: matrix.database == 'postgresql'
+        run: PGPASSWORD=${{ env.POSTGRES_PASS }} psql -h localhost -U ${{ env.POSTGRES_USER }} -d ${{ env.POSTGRES_DB }} -c 'CREATE DATABASE ${{ env.POSTGRES_SYSTEM_DB }}'
+
+      # env: before run:, and the run: refuses to start without it - see the PostgreSQL legs of
+      # build.yml (#7249).
+      - name: Changed integration tests (PostgreSQL)
+        if: matrix.database == 'postgresql'
+        env:
+          DIRIGIBLE_DATASOURCE_DEFAULT_DRIVER: org.postgresql.Driver
+          DIRIGIBLE_DATASOURCE_DEFAULT_URL: jdbc:postgresql://localhost:5432/${{ env.POSTGRES_DB }}
+          DIRIGIBLE_DATASOURCE_DEFAULT_USERNAME: ${{ env.POSTGRES_USER }}
+          DIRIGIBLE_DATASOURCE_DEFAULT_PASSWORD: ${{ env.POSTGRES_PASS }}
+          DIRIGIBLE_DATABASE_SYSTEM_DRIVER: org.postgresql.Driver
+          DIRIGIBLE_DATABASE_SYSTEM_URL: jdbc:postgresql://localhost:5432/${{ env.POSTGRES_SYSTEM_DB }}
+          DIRIGIBLE_DATABASE_SYSTEM_USERNAME: ${{ env.POSTGRES_USER }}
+          DIRIGIBLE_DATABASE_SYSTEM_PASSWORD: ${{ env.POSTGRES_PASS }}
+        run: |
+          if [ -z "$DIRIGIBLE_DATASOURCE_DEFAULT_URL" ] || [ -z "$DIRIGIBLE_DATABASE_SYSTEM_URL" ]; then
+            echo "::error::The datasource configuration did not reach this step - the tests would run on H2 (see #7249)"
+            exit 1
+          fi
+          mvn clean install -P integration-tests -Dit.test="$IT_CLASSES" -Dit.failIfNoSpecifiedTests=false
+
+      - name: Upload integration test reports
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          retention-days: 3
+          name: failsafe-reports-changed-its-${{ matrix.database }}-${{ github.run_attempt }}
+          path: |
+            tests/tests-integrations/target/failsafe-reports
+            tests/tests-integrations/target/surefire-reports
+          if-no-files-found: ignore
+
+      # Every selected class must have left a report: a name that matched nothing passes Maven
+      # (failIfNoSpecifiedTests is off for the modules without ITs) and would be a silent skip.
+      - name: Assert the changed integration tests ran
+        run: |
+          missing=0
+          for class in $(echo "$IT_CLASSES" | tr ',' ' '); do
+            if ! ls tests/tests-integrations/target/failsafe-reports/TEST-*."$class".xml >/dev/null 2>&1; then
+              echo "::error::$class was selected but did not run"
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ]
+          if [ "${{ matrix.database }}" = "postgresql" ]; then
+            inserted=$(PGPASSWORD=${{ env.POSTGRES_PASS }} psql -v ON_ERROR_STOP=1 -h localhost -U ${{ env.POSTGRES_USER }} -d ${{ env.POSTGRES_DB }} -tAc \
+              "SELECT coalesce(sum(tup_inserted), 0) FROM pg_stat_database WHERE datname IN ('${{ env.POSTGRES_DB }}', '${{ env.POSTGRES_SYSTEM_DB }}')")
+            if [ "$inserted" -eq 0 ]; then
+              echo "::error::The tests wrote nothing to PostgreSQL - this leg ran on H2 (see #7249)"
+              exit 1
+            fi
+            echo "$inserted row(s) were written to PostgreSQL"
+          fi
+
+      - name: Upload selenide screenshots
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          retention-days: 3
+          name: selenide-screenshots-changed-its-${{ matrix.database }}-${{ github.run_attempt }}
+          path: tests/tests-integrations/build/reports/tests
+          if-no-files-found: ignore
+
   # One check that answers for the whole gate, whatever the partition count: it fails unless
   # every shard passed, a cancelled or skipped one included.
   smoke-tests:
