@@ -166,6 +166,12 @@ public interface TaskService {
 
     void setTaskVariable(String taskId, String variableName, Object variable);
 
+    /**
+     * {@link #completeTask(String, Map)} with the variables as a JSON document.
+     *
+     * @param taskId the task id
+     * @param variables the variables, as a JSON document
+     */
     void completeTask(String taskId, String variables);
 
     List<Task> findTasks(String processInstanceId, PrincipalType type);
@@ -242,6 +248,14 @@ public interface TaskService {
      */
     long countTasksByAssignee(String assignee);
 
+    /**
+     * Completes the task in the engine and nothing more: it applies none of the rules a completion in
+     * the Inbox is held to and records no completer. Client code completes through
+     * {@code BpmService#completeTask}, which does both (issue #9691).
+     *
+     * @param taskId the task id
+     * @param variables the variables
+     */
     void completeTask(String taskId, Map<String, Object> variables);
 
     List<IdentityLink> getTaskIdentityLinks(String taskId);

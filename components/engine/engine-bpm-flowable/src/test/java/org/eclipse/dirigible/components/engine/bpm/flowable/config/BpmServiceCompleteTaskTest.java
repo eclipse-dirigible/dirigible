@@ -18,6 +18,7 @@ import static org.mockito.Mockito.when;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 import org.eclipse.dirigible.components.base.context.OriginatingUser;
 import org.eclipse.dirigible.components.base.tenant.Tenant;
@@ -28,7 +29,9 @@ import org.flowable.engine.ProcessEngine;
 import org.flowable.engine.impl.cfg.StandaloneInMemProcessEngineConfiguration;
 import org.flowable.engine.runtime.ProcessInstance;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.springframework.beans.factory.ObjectProvider;
@@ -52,7 +55,7 @@ class BpmServiceCompleteTaskTest {
     private static final String OWNER_SEPARATED_PROCESS = "owner-separated";
     private static final String LABELLED_PROCESS = "labelled";
 
-    /** The user {@code UserFacade} names outside a request - who every completion here is made by. */
+    /** The user every completion here is made by, bound to the thread as an event's user is. */
     private static final String USER = "guest";
 
     /** An approval its submitter may not give (issue #8111). */
@@ -190,6 +193,8 @@ class BpmServiceCompleteTaskTest {
     private static ProcessEngine engine;
     private static BpmService bpmService;
 
+    private OriginatingUser.Binding user;
+
     @BeforeAll
     static void startEngine() {
         StandaloneInMemProcessEngineConfiguration configuration = new StandaloneInMemProcessEngineConfiguration();
@@ -215,6 +220,16 @@ class BpmServiceCompleteTaskTest {
         if (engine != null) {
             engine.close();
         }
+    }
+
+    @BeforeEach
+    void bindUser() {
+        user = OriginatingUser.bind(USER);
+    }
+
+    @AfterEach
+    void unbindUser() {
+        user.close();
     }
 
     @Test
@@ -274,9 +289,10 @@ class BpmServiceCompleteTaskTest {
     @Test
     void theCompletionRecordsTheLanguageOfItsUser() {
         ProcessInstance instance = start(SEPARATED_PROCESS, Map.of());
-        try (OriginatingUser.Binding binding = OriginatingUser.bind(null, "bg")) {
+        try (OriginatingUser.Binding binding = OriginatingUser.bind(USER, "bg")) {
             bpmService.completeTask(taskOf(instance), completion(Map.of(BpmProviderFlowable.LAST_COMPLETED_LANGUAGE, "de")));
         }
+        assertEquals(USER, variablesOf(instance).get(BpmProviderFlowable.LAST_COMPLETED_BY));
         assertEquals("bg", variablesOf(instance).get(BpmProviderFlowable.LAST_COMPLETED_LANGUAGE));
     }
 
@@ -298,8 +314,11 @@ class BpmServiceCompleteTaskTest {
 
     @Test
     void aStartByNobodyRecordsNoStarter() {
-        Map<String, Object> variables = engine.getRuntimeService()
-                                              .getVariables(bpmService.startProcess(SEPARATED_PROCESS, null, Map.of()));
+        Map<String, Object> variables;
+        try (OriginatingUser.Binding nobody = OriginatingUser.bind(null)) {
+            variables = engine.getRuntimeService()
+                              .getVariables(bpmService.startProcess(SEPARATED_PROCESS, null, Map.of()));
+        }
         assertFalse(variables.containsKey(BpmProviderFlowable.STARTED_BY));
         assertFalse(variables.containsKey(BpmProviderFlowable.STARTED_LANGUAGE));
     }
@@ -400,6 +419,36 @@ class BpmServiceCompleteTaskTest {
         assertEquals(0, engine.getRuntimeService()
                               .createProcessInstanceQuery()
                               .processInstanceId(instance.getId())
+                              .count());
+    }
+
+    /**
+     * A completion without a user - a job, a system step - is not held to the claim, which is about a
+     * person, and records no completer (issue #9691).
+     */
+    @Test
+    void aCompletionWithoutAUserIsNotHeldToTheClaimAndRecordsNobody() {
+        ProcessInstance instance = start(SEPARATED_PROCESS, Map.of());
+        bpmService.completeTask(taskOf(instance), null);
+        ProcessInstance claimed = start(CLAIMED_PROCESS, Map.of());
+
+        try (OriginatingUser.Binding nobody = OriginatingUser.bind(null)) {
+            bpmService.completeTask(taskOf(instance), null);
+            bpmService.completeTask(taskOf(claimed), null);
+        }
+
+        assertEquals(USER, historicVariable(instance, "__completedBy_submit"), "the submission was this user's");
+        assertEquals(USER, historicVariable(instance, BpmProviderFlowable.LAST_COMPLETED_BY),
+                "a completion by nobody leaves the last completer as it was");
+        assertEquals(0, engine.getRuntimeService()
+                              .createProcessInstanceQuery()
+                              .processInstanceIds(Set.of(instance.getId(), claimed.getId()))
+                              .count(),
+                "neither the separation nor the claim keeps out a completion without a user");
+        assertEquals(0, engine.getHistoryService()
+                              .createHistoricVariableInstanceQuery()
+                              .processInstanceId(claimed.getId())
+                              .variableName("__completedBy_confirm")
                               .count());
     }
 
