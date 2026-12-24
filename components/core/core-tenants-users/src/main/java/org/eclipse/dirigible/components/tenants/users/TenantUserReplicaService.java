@@ -269,8 +269,9 @@ class TenantUserReplicaService {
         try {
             return Boolean.TRUE.equals(writes.execute(status -> applyOne(tenantId, snapshot)));
         } catch (DataIntegrityViolationException race) {
-            logger.debug("Tenant users snapshot for tenant [{}]: [{}] was inserted concurrently - applying again",
-                    LogSanitizer.sanitize(tenantId), LogSanitizer.sanitize(snapshot.email()));
+            // Neither the address nor the failure, whose message may quote the row: a person is never logged.
+            logger.debug("Tenant users snapshot for tenant [{}]: the user of revision [{}] was inserted concurrently - applying again",
+                    LogSanitizer.sanitize(tenantId), snapshot.revision());
             return Boolean.TRUE.equals(writes.execute(status -> applyOne(tenantId, snapshot)));
         }
     }
@@ -304,9 +305,11 @@ class TenantUserReplicaService {
         Optional<TenantUser> stored = users.findForUpdateByTenantIdAndEmail(tenantId, email);
         if (stored.isPresent() && stored.get()
                                         .getRevision() >= revision) {
-            logger.debug("Tenant users snapshot for tenant [{}]: [{}] ignored - stored revision [{}], snapshot revision [{}]",
-                    LogSanitizer.sanitize(tenantId), LogSanitizer.sanitize(email), stored.get()
-                                                                                         .getRevision(),
+            logger.debug("Tenant users snapshot for tenant [{}]: user [{}] ignored - stored revision [{}], snapshot revision [{}]",
+                    LogSanitizer.sanitize(tenantId), stored.get()
+                                                           .getId(),
+                    stored.get()
+                          .getRevision(),
                     revision);
             return false;
         }

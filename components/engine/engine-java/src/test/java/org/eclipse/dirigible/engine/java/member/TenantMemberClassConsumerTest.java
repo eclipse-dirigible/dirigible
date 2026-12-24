@@ -25,7 +25,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.AbstractExecutorService;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import org.eclipse.dirigible.components.base.callable.CallableResultAndException;
 import org.eclipse.dirigible.components.base.context.OriginatingUser;
@@ -49,6 +55,7 @@ class TenantMemberClassConsumerTest {
 
     private ComponentContainer container;
     private TenantContext tenantContext;
+    private TenantConfigurationService configuration;
     private TenantMemberClassConsumer consumer;
     private final List<String> tenants = new ArrayList<>();
 
@@ -61,7 +68,7 @@ class TenantMemberClassConsumerTest {
             tenants.add(invocation.getArgument(0));
             return ((CallableResultAndException) invocation.getArgument(1)).call();
         });
-        TenantConfigurationService configuration = mock(TenantConfigurationService.class);
+        configuration = mock(TenantConfigurationService.class);
         when(configuration.resolveInjectableForCurrentTenant()).thenReturn(Map.of());
         consumer = new TenantMemberClassConsumer(container, tenantContext, configuration, new DirectExecutor());
     }
@@ -172,6 +179,64 @@ class TenantMemberClassConsumerTest {
                        .contains("ann@example.com"));
     }
 
+    @Test
+    void aSignalStillQueuedWhenThePersonIsErasedIsNeverHandedOver() {
+        QueueingExecutor queue = new QueueingExecutor();
+        consumer = new TenantMemberClassConsumer(container, tenantContext, configuration, queue);
+        Recording handler = register("gen.events.a.EmployeeMembers", new Recording());
+        consumer.onTenantMember(new TenantMemberEvent(TenantMemberEvent.Kind.SIGN_IN, "acme", "ann@example.com", "Ann O'Neil, Jr."));
+        consumer.onTenantMember(new TenantMemberEvent(TenantMemberEvent.Kind.SNAPSHOT, "acme", "ann@example.com", null));
+        consumer.onTenantMember(new TenantMemberEvent(TenantMemberEvent.Kind.SIGN_IN, "acme", "bob@example.com", "Bob"));
+        consumer.onTenantMember(new TenantMemberEvent(TenantMemberEvent.Kind.SIGN_IN, "other-co", "ann@example.com", "Ann"));
+
+        consumer.forget("acme", "ann@example.com");
+        queue.drain();
+
+        assertEquals(List.of(new TenantMember(TenantMember.Signal.FORGET, "ann@example.com", null),
+                new TenantMember(TenantMember.Signal.SIGN_IN, "bob@example.com", "Bob"),
+                new TenantMember(TenantMember.Signal.SIGN_IN, "ann@example.com", "Ann")), handler.members);
+        assertEquals(List.of("acme", "acme", "other-co"), tenants);
+    }
+
+    @Test
+    void aSignInPublishedAfterTheErasureIsHandedOverAsANewMembers() {
+        QueueingExecutor queue = new QueueingExecutor();
+        consumer = new TenantMemberClassConsumer(container, tenantContext, configuration, queue);
+        Recording handler = register("gen.events.a.EmployeeMembers", new Recording());
+        consumer.onTenantMember(new TenantMemberEvent(TenantMemberEvent.Kind.SIGN_IN, "acme", "ann@example.com", "Ann"));
+        consumer.forget("acme", "ann@example.com");
+
+        consumer.onTenantMember(new TenantMemberEvent(TenantMemberEvent.Kind.SIGN_IN, "acme", "ann@example.com", "Ann"));
+        queue.drain();
+        consumer.onTenantMember(new TenantMemberEvent(TenantMemberEvent.Kind.SIGN_IN, "acme", "ann@example.com", "Ann"));
+        queue.drain();
+
+        assertEquals(List.of(TenantMember.Signal.FORGET, TenantMember.Signal.SIGN_IN, TenantMember.Signal.SIGN_IN), handler.members.stream()
+                                                                                                                                   .map(TenantMember::signal)
+                                                                                                                                   .toList());
+    }
+
+    @Test
+    void anErasureWaitsForTheSignalBeingHandedOverAndThenBlanksWhatItMade() throws Exception {
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+        try {
+            consumer = new TenantMemberClassConsumer(container, tenantContext, configuration, worker);
+            Blocking handler = register("gen.events.a.EmployeeMembers", new Blocking());
+            consumer.onTenantMember(new TenantMemberEvent(TenantMemberEvent.Kind.SIGN_IN, "acme", "ann@example.com", "Ann"));
+            assertTrue(handler.entered.await(10, TimeUnit.SECONDS));
+
+            CompletableFuture<Void> erasure = CompletableFuture.runAsync(() -> consumer.forget("acme", "ann@example.com"));
+            assertThrows(TimeoutException.class, () -> erasure.get(500, TimeUnit.MILLISECONDS),
+                    "the erasure ran while a handler was still making the person's record");
+            handler.release.countDown();
+            erasure.get(10, TimeUnit.SECONDS);
+
+            assertEquals(List.of(TenantMember.Signal.SIGN_IN, TenantMember.Signal.FORGET), handler.finished);
+        } finally {
+            worker.shutdownNow();
+        }
+    }
+
     /** The formatted lines the consumer logs while the action runs, with their exceptions' messages. */
     private static List<String> capture(Runnable action) {
         Logger logger = (Logger) LoggerFactory.getLogger(TenantMemberClassConsumer.class);
@@ -220,6 +285,47 @@ class TenantMemberClassConsumerTest {
         @Override
         public void onMember(TenantMember member) {
             throw new IllegalStateException("duplicate key " + member.email());
+        }
+    }
+
+    /** Stays in a sign-in until released, and records each signal once it is through with it. */
+    static class Blocking implements TenantMemberHandler {
+
+        final CountDownLatch entered = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        final List<TenantMember.Signal> finished = new CopyOnWriteArrayList<>();
+
+        @Override
+        public void onMember(TenantMember member) {
+            if (member.signal() == TenantMember.Signal.SIGN_IN) {
+                entered.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread()
+                          .interrupt();
+                    throw new IllegalStateException(e);
+                }
+            }
+            finished.add(member.signal());
+        }
+    }
+
+    /** Keeps what it is handed until drained, as the worker does while it is busy. */
+    static class QueueingExecutor extends DirectExecutor {
+
+        private final List<Runnable> queued = new ArrayList<>();
+
+        @Override
+        public void execute(Runnable command) {
+            queued.add(command);
+        }
+
+        void drain() {
+            while (!queued.isEmpty()) {
+                queued.remove(0)
+                      .run();
+            }
         }
     }
 
