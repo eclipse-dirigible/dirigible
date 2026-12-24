@@ -30,7 +30,7 @@ import org.eclipse.dirigible.components.engine.mcp.administration.McpCaller;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpTenantAccessService;
 import org.eclipse.dirigible.components.engine.mcp.proposal.McpProposal;
 import org.eclipse.dirigible.components.engine.mcp.proposal.McpProposals;
-import org.eclipse.dirigible.components.engine.mcp.proposal.McpProposals.Decision;
+import org.eclipse.dirigible.components.engine.mcp.proposal.McpProposals.Dismissal;
 import org.eclipse.dirigible.engine.java.controller.Route;
 import org.eclipse.dirigible.engine.java.controller.RouteMatch;
 import org.slf4j.Logger;
@@ -81,6 +81,10 @@ class ToolProposer {
     private static final String REVIEW_SUFFIX = "/review";
 
     private static final int FIRST_NOT_OK = 300;
+
+    private static final int FIRST_REFUSAL = 400;
+
+    private static final int FIRST_FAILURE = 500;
 
     private static final int FORBIDDEN = 403;
 
@@ -274,10 +278,14 @@ class ToolProposer {
 
     /**
      * Confirms a proposal of the signed-in person: makes the tool's REST call as that person, now. A
-     * call the application answers with a success ends the proposal; any other answer - a role the
-     * person no longer holds, a record that moved on, a validation - is handed back as the application
-     * gave it and the proposal keeps waiting until it expires. While it runs the proposal is locked, so
-     * a second confirmation finds what the first left.
+     * call the application answers with a success ends the proposal; a refusal - a role the person no
+     * longer holds, a record that moved on, a validation - is handed back as the application gave it
+     * and the proposal keeps waiting until it expires.
+     * <p>
+     * That the confirmation is started is committed before the call, since the application commits the
+     * change in its own database. A proposal found started is therefore never called again, whether its
+     * confirmation still runs or was interrupted: nothing here can tell the two apart, and in both the
+     * change may have been made. A failure of the application is no refusal and leaves it so too.
      *
      * @param id the proposal
      * @param request the request of the person
@@ -291,78 +299,102 @@ class ToolProposer {
             return Optional.empty();
         }
         String tenantId = tenantId();
-        return proposals.decide(id, tenantId, person.getName(), found -> {
-            if (found.isEmpty()) {
-                return Decision.keep(Optional.<Answer>empty());
-            }
-            McpProposal proposal = found.get();
-            McpCaller confirming = McpCaller.deciding(tenantId, person, request, proposal.proposer());
-            long startedAt = System.currentTimeMillis();
-            if (proposals.isExpired(proposal)) {
-                return Decision.keep(Optional.of(Answer.refused(Refusal.conflict("application-core:refusals.mcp.proposalExpired",
-                        "This proposal was not confirmed in time and no longer waits. Ask the assistant to propose it again."))));
-            }
-            Optional<Refusal> refusal = refusalOf(proposal, tenantId, person);
-            if (refusal.isPresent()) {
-                recorded(confirming, proposal, McpCall.Outcome.REFUSED, 0, startedAt);
-                return Decision.keep(Optional.of(Answer.refused(refusal.get())));
-            }
-            ToolDefinition tool = toolOf(proposal).orElseThrow();
-            JsonNode arguments = argumentsOf(proposal);
-            Map<String, String> pathValues = ProposalArguments.pathValues(tool.route(), arguments);
-            RouteMatch match = caller.matchOf(tool, pathValues)
-                                     .orElseThrow();
-            String restPath = ToolCaller.restPathOf(tool, pathValues);
-            HttpMethod method = tool.route()
-                                    .httpMethod();
-            if (caller.constraintRefusal(request, restPath, method)
-                      .isPresent()) {
-                recorded(confirming, proposal, McpCall.Outcome.REFUSED, 0, startedAt);
-                return Decision.keep(Optional.of(new Answer(FORBIDDEN, null, "", null)));
-            }
-            byte[] body = ProposalArguments.body(tool.route(), arguments)
-                                           .toString()
-                                           .getBytes(StandardCharsets.UTF_8);
-            ToolResponse answered;
-            try (AssistantOrigin.Binding origin = AssistantOrigin.bind()) {
-                answered = caller.serve(match, new ProposedRequest(request, ToolCaller.servletPathOf(restPath), method.name(), body),
-                        request, response);
-            }
-            String text = answered.text();
-            Answer answer = new Answer(answered.getStatus(), answered.getContentType(), text, null);
-            if (answered.getStatus() == CONFIRMATION_REQUIRED) {
-                return Decision.keep(Optional.of(answer));
-            }
-            boolean written = answered.getStatus() < FIRST_NOT_OK;
-            recorded(confirming, proposal, written ? McpCall.Outcome.CONFIRMED : McpCall.Outcome.REFUSED,
-                    text.getBytes(StandardCharsets.UTF_8).length, startedAt);
-            return written ? Decision.remove(Optional.of(answer)) : Decision.keep(Optional.of(answer));
-        });
+        Optional<McpProposal> found = proposals.find(id, tenantId, person.getName());
+        if (found.isEmpty()) {
+            return Optional.empty();
+        }
+        McpProposal proposal = found.get();
+        McpCaller confirming = McpCaller.deciding(tenantId, person, request, proposal.proposer());
+        long startedAt = System.currentTimeMillis();
+        if (proposal.isConfirmationStarted()) {
+            return Optional.of(started());
+        }
+        if (proposals.isExpired(proposal)) {
+            return Optional.of(expired());
+        }
+        Optional<Refusal> refusal = refusalOf(proposal, tenantId, person);
+        if (refusal.isPresent()) {
+            recorded(confirming, proposal, McpCall.Outcome.REFUSED, 0, startedAt);
+            return Optional.of(Answer.refused(refusal.get()));
+        }
+        ToolDefinition tool = toolOf(proposal).orElseThrow();
+        JsonNode arguments = argumentsOf(proposal);
+        Map<String, String> pathValues = ProposalArguments.pathValues(tool.route(), arguments);
+        RouteMatch match = caller.matchOf(tool, pathValues)
+                                 .orElseThrow();
+        String restPath = ToolCaller.restPathOf(tool, pathValues);
+        HttpMethod method = tool.route()
+                                .httpMethod();
+        if (caller.constraintRefusal(request, restPath, method)
+                  .isPresent()) {
+            recorded(confirming, proposal, McpCall.Outcome.REFUSED, 0, startedAt);
+            return Optional.of(new Answer(FORBIDDEN, null, "", null));
+        }
+        byte[] body = ProposalArguments.body(tool.route(), arguments)
+                                       .toString()
+                                       .getBytes(StandardCharsets.UTF_8);
+        if (!proposals.startConfirmation(id)) {
+            // decided since it was found: by another confirmation, a dismissal, or its expiry
+            return proposals.find(id, tenantId, person.getName())
+                            .map(decided -> decided.isConfirmationStarted() ? started() : expired());
+        }
+        ToolResponse answered;
+        try (AssistantOrigin.Binding origin = AssistantOrigin.bind()) {
+            answered = caller.serve(match, new ProposedRequest(request, ToolCaller.servletPathOf(restPath), method.name(), body), request,
+                    response);
+        }
+        int status = answered.getStatus();
+        String text = answered.text();
+        boolean refused = status >= FIRST_REFUSAL && status < FIRST_FAILURE;
+        if (status != CONFIRMATION_REQUIRED) {
+            McpCall.Outcome outcome =
+                    status < FIRST_NOT_OK ? McpCall.Outcome.CONFIRMED : refused ? McpCall.Outcome.REFUSED : McpCall.Outcome.INTERRUPTED;
+            recorded(confirming, proposal, outcome, text.getBytes(StandardCharsets.UTF_8).length, startedAt);
+        }
+        if (status < FIRST_NOT_OK) {
+            proposals.confirmed(id);
+        } else if (refused) {
+            proposals.waitAgain(id);
+        }
+        return Optional.of(new Answer(status, answered.getContentType(), text, null));
+    }
+
+    private static Answer started() {
+        return Answer.refused(Refusal.conflict("application-core:refusals.mcp.proposalStarted",
+                "This proposal is already being confirmed, or its confirmation was interrupted, so the change may already have been made. Check it in the application, then dismiss the proposal."));
+    }
+
+    private static Answer expired() {
+        return Answer.refused(Refusal.conflict("application-core:refusals.mcp.proposalExpired",
+                "This proposal was not confirmed in time and no longer waits. Ask the assistant to propose it again."));
     }
 
     /**
-     * Dismisses a proposal of the signed-in person: it is removed and nothing is changed.
+     * Dismisses a proposal of the signed-in person: it is removed, and nothing is changed by that.
      *
      * @param id the proposal
      * @param request the request of the person
-     * @return {@code false} for another person's proposal, another tenant's, none, and for a caller
-     *         signed in as an assistant
+     * @return what was removed; {@link Dismissal#NONE} for another person's proposal, another tenant's,
+     *         none, and for a caller signed in as an assistant
      */
-    boolean dismiss(long id, HttpServletRequest request) {
+    Dismissal dismiss(long id, HttpServletRequest request) {
         Authentication person = person();
         if (person == null) {
-            return false;
+            return Dismissal.NONE;
         }
         String tenantId = tenantId();
-        return proposals.decide(id, tenantId, person.getName(), found -> {
-            if (found.isEmpty()) {
-                return Decision.keep(false);
-            }
-            recorded(McpCaller.deciding(tenantId, person, request, found.get()
-                                                                        .proposer()),
-                    found.get(), McpCall.Outcome.DISMISSED, 0, System.currentTimeMillis());
-            return Decision.remove(true);
-        });
+        Optional<McpProposal> found = proposals.find(id, tenantId, person.getName());
+        if (found.isEmpty()) {
+            return Dismissal.NONE;
+        }
+        McpProposal proposal = found.get();
+        Dismissal dismissal = proposals.dismiss(proposal);
+        if (dismissal != Dismissal.NONE) {
+            recorded(McpCaller.deciding(tenantId, person, request, proposal.proposer()), proposal,
+                    dismissal == Dismissal.STARTED ? McpCall.Outcome.INTERRUPTED : McpCall.Outcome.DISMISSED, 0,
+                    System.currentTimeMillis());
+        }
+        return dismissal;
     }
 
     /**
@@ -522,6 +554,9 @@ class ToolProposer {
                                        .toString());
         shown.put("expiresAt", proposal.getExpiresAt()
                                        .toString());
+        shown.put("confirmationStartedAt", proposal.isConfirmationStarted() ? proposal.getConfirmationStartedAt()
+                                                                                      .toString()
+                : null);
         return shown;
     }
 

@@ -15408,6 +15408,43 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "add-DIRIGIBLE_MCP_PROPOSALS_MCPPROPOSAL_CONFIRMATION_STARTED_AT",
+        "author": "dirigible",
+        "comment": "When the confirmation of a proposal was started, kept before the application makes the change; null while the proposal waits (#9729).",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "columnExists": {
+                  "tableName": "DIRIGIBLE_MCP_PROPOSALS",
+                  "columnName": "MCPPROPOSAL_CONFIRMATION_STARTED_AT"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "addColumn": {
+              "tableName": "DIRIGIBLE_MCP_PROPOSALS",
+              "columns": [
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_CONFIRMATION_STARTED_AT",
+                    "type": "TIMESTAMP"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
     }
   ]
 }
