@@ -44,18 +44,21 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
 
 import org.awaitility.Awaitility;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
+import org.eclipse.dirigible.components.configurations.domain.TenantConfiguration;
 import org.eclipse.dirigible.components.configurations.tenant.TenantConfigurationService;
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.engine.cms.CmisDocument;
 import org.eclipse.dirigible.components.engine.cms.CmisFolder;
 import org.eclipse.dirigible.components.engine.cms.CmisObject;
 import org.eclipse.dirigible.components.engine.cms.CmisSessionFactory;
+import org.eclipse.dirigible.components.engine.cms.access.CmsAccessService;
 import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
@@ -128,6 +131,8 @@ class TenantImportIT extends IntegrationTest {
     /** The table of a tenant's settings, which the platform makes at the tenant's first use of them. */
     private static final String SETTINGS = "DIRIGIBLE_CONFIGURATIONS";
     private static final String SETTING = "TENANT_IMPORT_IT_SETTING";
+    private static final String LATER_SETTING = "TENANT_IMPORT_IT_LATER_SETTING";
+    private static final String RESTRICTED_FOLDER = "/restricted, the board's";
     private static final Duration WAIT_FOR_A_STEP_TO_GIVE_UP = Duration.ofMinutes(5);
 
     private static DirigibleTestTenant source;
@@ -155,6 +160,9 @@ class TenantImportIT extends IntegrationTest {
 
     @Autowired
     private TenantConfigurationService configurations;
+
+    @Autowired
+    private CmsAccessService documentAccess;
 
     private final ObjectMapper json = new ObjectMapper();
 
@@ -405,6 +413,16 @@ class TenantImportIT extends IntegrationTest {
     @Test
     @Order(4)
     void aLoadThatBreaksLeavesTheTenantSuspendedAndARepeatFinishesIt() throws Exception {
+        // the source gets a setting and a restricted folder the first copy did not have, and the target
+        // is asked for both the way a request asks: through what the platform keeps in memory
+        tenantContext.execute(source.getId(), () -> {
+            configurations.set(LATER_SETTING, "set after the first copy");
+            documentAccess.grant(RESTRICTED_FOLDER, "READ", "TENANT_IMPORT_IT_AUDITOR", SOURCE_OWNER);
+            return null;
+        });
+        assertFalse(settingsInMemory(target).containsKey(LATER_SETTING));
+        assertTrue(readableWithoutRoles(target, RESTRICTED_FOLDER + "/contract.txt"));
+
         long export = exportCompletely(source);
         changeStatus(target, "SUSPENDED");
         // the target's table cannot take the archive's text: its load breaks in the middle of the import
@@ -457,9 +475,35 @@ class TenantImportIT extends IntegrationTest {
         assertEquals(rows(source, LEDGER), rows(target, LEDGER));
         assertEquals(Optional.of(SOURCE_FILE_CONTENT), document(target, SOURCE_FILE));
 
+        // what was read of the tenant before its tables were replaced is not what a request is answered
+        // from now
+        assertEquals("set after the first copy", settingsInMemory(target).get(LATER_SETTING));
+        assertFalse(readableWithoutRoles(target, RESTRICTED_FOLDER + "/contract.txt"),
+                "the folder is restricted in the copy, so it is restricted in the tenant");
+
         changeStatus(target, "PROVISIONED");
         mvc.perform(delete(PROVISIONING + target.getId() + "/imports/" + failedImport).with(provisioner()))
            .andExpect(status().isNoContent());
+    }
+
+    /**
+     * The tenant's settings as the configuration service answers them, from its cache when it has them.
+     */
+    private Map<String, String> settingsInMemory(DirigibleTestTenant tenant) throws Exception {
+        return tenantContext.execute(tenant.getId(), () -> {
+            Map<String, String> settings = new TreeMap<>();
+            for (TenantConfiguration setting : configurations.listForCurrentTenant()) {
+                settings.put(setting.key(), setting.value());
+            }
+            return settings;
+        });
+    }
+
+    /**
+     * Whether the tenant's access grants, as the access service holds them, let anybody read a path.
+     */
+    private boolean readableWithoutRoles(DirigibleTestTenant tenant, String path) throws Exception {
+        return tenantContext.execute(tenant.getId(), () -> documentAccess.isAllowed(path, "READ", role -> false));
     }
 
     private static String importBody(String fromTenantId, String link) {

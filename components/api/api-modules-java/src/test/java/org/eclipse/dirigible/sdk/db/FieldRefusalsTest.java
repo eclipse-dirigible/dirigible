@@ -156,6 +156,21 @@ class FieldRefusalsTest {
         assertEquals("Sprint", week.getField());
     }
 
+    /**
+     * A proposal that sets a value its person may not write is refused naming the property by its
+     * label, with the key the catalogs carry and the property as its field.
+     */
+    @Test
+    void aProposalOfAValueItsPersonMayNotWriteNamesTheProperty() {
+        ValidationException refusal = FieldRefusals.refusal("bg", CATALOGS, CATALOG, FieldRefusals.PROPOSAL_NOT_ALLOWED_KEY,
+                FieldRefusals.PROPOSAL_NOT_ALLOWED_TEXT, "Sap", "SAP Code", SAP_LABEL_KEY);
+
+        assertEquals("This proposal sets 'САП код', which you are not allowed to change, so nothing of it was written",
+                refusal.getMessage());
+        assertEquals(CATALOG + ".checks.fieldProposalNotAllowed", refusal.getMessageKey());
+        assertEquals("Sap", refusal.getField());
+    }
+
     /** A sentence the language's catalog does not carry keeps its default-language text. */
     @Test
     void anUntranslatedSentenceFallsBackToTheDefaultText() {

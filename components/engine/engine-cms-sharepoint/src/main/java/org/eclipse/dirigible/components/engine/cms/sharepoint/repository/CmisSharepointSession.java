@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.engine.cms.sharepoint.repository;
 
 import com.microsoft.graph.models.DriveItem;
 import org.eclipse.dirigible.components.api.sharepoint.SharepointFacade;
+import org.eclipse.dirigible.components.engine.cms.CmisObjectNotFoundException;
 import org.eclipse.dirigible.components.engine.cms.CmisSession;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.slf4j.Logger;
@@ -73,7 +74,7 @@ public class CmisSharepointSession implements CmisSession {
             }
         }
 
-        throw new IOException("Missing object with id [" + fixedId + "]");
+        throw new CmisObjectNotFoundException(fixedId);
     }
 
     private boolean isFolder(String path) {

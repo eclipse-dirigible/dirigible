@@ -314,6 +314,23 @@ public class ${name}Controller {
     /** What the tool {@code ${tool.name}} proposes to write of one ${name}#if($tool.kind == "update") - a property left out keeps its value#end. */
     public record ${tool.javaName}Input(#foreach($toolField in $tool.fieldProperties)@Documentation("${toolField.documentationJava}") ${toolField.javaClass} ${toolField.name}#if($foreach.hasNext), #end#end) {
     }
+#set($toolRoleScoped = false)
+#foreach($toolField in $tool.fieldProperties)#if($toolField.roleWriteJava)#set($toolRoleScoped = true)#end#end
+#if($toolRoleScoped)
+
+    // A proposal is written as its person reviewed it, or not at all: a value for a property only some
+    // roles may write (`visibleTo:`) is refused for a person holding none of them - the write below
+    // would leave it out and still answer that the change was made.
+    private static void tool${tool.javaName}Writable(${tool.javaName}Input input) {
+#foreach($toolField in $tool.fieldProperties)
+#if($toolField.roleWriteJava)
+        if (input.${toolField.name}() != null && !isInAnyRole("${toolField.roleWriteJava}")) {
+            throw new org.eclipse.dirigible.sdk.db.ConflictException(org.eclipse.dirigible.sdk.db.FieldRefusals.proposalNotAllowed(${catalogJava}, "${toolField.name}", ${toolField.labelJava}, ${toolField.labelKeyJava}));
+        }
+#end
+#end
+    }
+#end
 #if($tool.kind == "create")
 
     @Post("/tools/${tool.name}")
@@ -324,6 +341,11 @@ public class ${name}Controller {
     @Documentation("${tool.descriptionJava}")
     public ${name}Entity tool${tool.javaName}(@Body ${tool.javaName}Input input) {
         // Reached only by the confirmation of the person the proposal waits for - never by the tool call.
+#if($toolRoleScoped)
+        // who may not write the record at all is answered that, before anything about its fields
+        checkPermissions("write");
+        tool${tool.javaName}Writable(input);
+#end
         ${name}Entity entity = new ${name}Entity();
 #foreach($toolField in $tool.fieldProperties)
         entity.${toolField.name} = input.${toolField.name}();
@@ -363,6 +385,9 @@ public class ${name}Controller {
         // Reached only by the confirmation of the person the proposal waits for - never by the tool call.
 #if($needsRoles)
         checkPermissions("write");
+#end
+#if($toolRoleScoped)
+        tool${tool.javaName}Writable(input);
 #end
         // The record as it is stored now, with the proposed values over it: what its form would send.
         ${name}Entity entity = repository.findOne(id)
@@ -432,7 +457,7 @@ public class ${name}Controller {
             @Documentation("#if($dimension.grouping == "period")The period of#{else}The value of#end: ${dimension.documentationJava} - absent unless the groups are by it") String ${dimension.name},
 #end
             @Documentation("The number of records in the group") long ${tool.countName}#foreach($measure in $tool.measures),
-            @Documentation("#if($measure.average)The average of#{else}The sum of#end: ${measure.documentationJava}") java.math.BigDecimal ${measure.name}#end) {
+            @Documentation("#if($measure.average)The average of#{else}The sum of#end: ${measure.documentationJava} - absent when too few records of the group have a value") java.math.BigDecimal ${measure.name}#end) {
     }
 
     /** What the tool {@code ${tool.name}} answers: the groups of ${name}. */

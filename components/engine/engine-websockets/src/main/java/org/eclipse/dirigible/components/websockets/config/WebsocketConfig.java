@@ -13,6 +13,7 @@ import java.util.List;
 
 import org.eclipse.dirigible.components.base.http.access.BearerTokenAuthenticator;
 import org.eclipse.dirigible.components.base.http.access.CorsConfigurationSourceProvider;
+import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.websockets.service.WebsocketProcessor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -74,6 +75,8 @@ public class WebsocketConfig implements WebSocketMessageBrokerConfigurer {
 
     private final ObjectProvider<BearerTokenStompSessionTerminator> sessionTerminator;
 
+    private final TenantContext tenantContext;
+
     /**
      * Instantiates a new websocket config.
      *
@@ -81,12 +84,14 @@ public class WebsocketConfig implements WebSocketMessageBrokerConfigurer {
      * @param bearerTokenAuthenticator the authenticator of bearer tokens, present on the profiles that
      *        accept them
      * @param sessionTerminator ends a bearer session when its token expires
+     * @param tenantContext the tenant context, read at the handshake for the session's tenant
      */
     public WebsocketConfig(WebsocketProcessor processor, ObjectProvider<BearerTokenAuthenticator> bearerTokenAuthenticator,
-            ObjectProvider<BearerTokenStompSessionTerminator> sessionTerminator) {
+            ObjectProvider<BearerTokenStompSessionTerminator> sessionTerminator, TenantContext tenantContext) {
         this.processor = processor;
         this.bearerTokenAuthenticator = bearerTokenAuthenticator;
         this.sessionTerminator = sessionTerminator;
+        this.tenantContext = tenantContext;
     }
 
     /**
@@ -129,6 +134,10 @@ public class WebsocketConfig implements WebSocketMessageBrokerConfigurer {
         SessionLanguageHandshakeInterceptor sessionLanguage = new SessionLanguageHandshakeInterceptor();
         endpoint.addInterceptors(sessionLanguage);
         sockJsEndpoint.addInterceptors(sessionLanguage);
+        // The tenant the session is opened in, for every frame's handler.
+        SessionTenantHandshakeInterceptor sessionTenant = new SessionTenantHandshakeInterceptor(tenantContext);
+        endpoint.addInterceptors(sessionTenant);
+        sockJsEndpoint.addInterceptors(sessionTenant);
         List<String> origins = CorsConfigurationSourceProvider.stompOriginPatterns();
         if (!origins.isEmpty()) {
             LOGGER.info(

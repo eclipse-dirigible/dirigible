@@ -21,6 +21,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 import org.eclipse.dirigible.components.base.context.OriginatingUser;
+import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.base.context.ThreadLanguage;
 import org.eclipse.dirigible.components.websockets.message.InputMessage;
 import org.eclipse.dirigible.components.websockets.service.WebsocketProcessor;
@@ -43,7 +44,7 @@ class WebsocketControllerSessionLanguageTest {
 
     @Test
     void aFrameIsHandledForTheSessionsUserInTheSessionsLanguage() throws Exception {
-        WebsocketController controller = new WebsocketController(recordingProcessor(false));
+        WebsocketController controller = new WebsocketController(recordingProcessor(false), mock(TenantContext.class));
 
         controller.onMessage("chat", message(), user("anna"), session("bg"));
 
@@ -53,7 +54,7 @@ class WebsocketControllerSessionLanguageTest {
 
     @Test
     void aSessionWithoutALanguageIsHandledInNoneNotInWhatTheThreadHad() throws Exception {
-        WebsocketController controller = new WebsocketController(recordingProcessor(false));
+        WebsocketController controller = new WebsocketController(recordingProcessor(false), mock(TenantContext.class));
         ThreadLanguage.set("de");
 
         controller.onMessage("chat", message(), user("anna"), session(null));
@@ -66,13 +67,15 @@ class WebsocketControllerSessionLanguageTest {
     void theThreadsBindingIsBackAfterTheFrameAlsoWhenTheHandlerThrows() throws Exception {
         ThreadLanguage.set("de");
 
-        new WebsocketController(recordingProcessor(false)).onMessage("chat", message(), user("anna"), session("bg"));
+        new WebsocketController(recordingProcessor(false), mock(TenantContext.class)).onMessage("chat", message(), user("anna"),
+                session("bg"));
         assertEquals("de", ThreadLanguage.get()
                                          .orElse(null));
         assertTrue(OriginatingUser.get()
                                   .isEmpty());
 
-        new WebsocketController(recordingProcessor(true)).onMessage("chat", message(), user("anna"), session("bg"));
+        new WebsocketController(recordingProcessor(true), mock(TenantContext.class)).onMessage("chat", message(), user("anna"),
+                session("bg"));
         assertEquals("bg", seen.get("language"), "the failing handler ran in the session's language");
         assertEquals("de", ThreadLanguage.get()
                                          .orElse(null));
@@ -82,7 +85,7 @@ class WebsocketControllerSessionLanguageTest {
 
     @Test
     void anErrorIsHandledForTheSessionsUserInTheSessionsLanguage() throws Exception {
-        WebsocketController controller = new WebsocketController(recordingProcessor(false));
+        WebsocketController controller = new WebsocketController(recordingProcessor(false), mock(TenantContext.class));
 
         controller.handleException("chat", new IllegalStateException("broken frame"), user("anna"), session("bg"));
 

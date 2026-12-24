@@ -1600,8 +1600,10 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             e.put("sourceWriteRoles", createFromWriteGate(g.getFrom(), fromUses, sourceInfo, gates, projectName, compositionParents));
             e.put("targetWriteRoles", createFromWriteGate(g.getTo(), uses, target, gates, projectName, compositionParents));
             // What the run answers is the created target, stripped as its controller strips it. Recorded only
-            // when the target withholds something (another model's: when its owner says so, or cannot be read).
-            if (target != null ? target.withholdsReads() : crossModel || IntentEntities.withholdsReads(byName.get(g.getTo()))) {
+            // when the target may withhold something: a field of this model's entity, or any target of another
+            // model - what its owner withholds is asked of its entity at runtime, since the owner may restrict
+            // a field after this model was generated.
+            if (crossModel || IntentEntities.withholdsReads(byName.get(g.getTo()))) {
                 e.put("targetWithholdsReads", true);
             }
             // A hop reads the related row, which the create-from must load first: the resolver renders the

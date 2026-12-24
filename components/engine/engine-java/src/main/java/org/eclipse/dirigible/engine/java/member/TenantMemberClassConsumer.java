@@ -9,12 +9,15 @@
  */
 package org.eclipse.dirigible.engine.java.member;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.commons.config.Configuration;
@@ -55,7 +58,14 @@ import org.springframework.stereotype.Component;
  * <p>
  * An erasure is different: as a {@link TenantUserForgetParticipant} this runs inside it, on its
  * thread, and lets a handler's failure fail it, so the provisioning system repeats it rather than
- * the person's data staying behind.
+ * the person's data staying behind. It also ends what the worker still holds about the person: a
+ * signal published before the erasure and not handed over yet never is, or the sign-in of a moment
+ * ago would make the record again that the erasure has just blanked, and the erasure waits for the
+ * one signal being handed over at that moment, so what that makes is blanked too. A signal
+ * published after the erasure is handed over as any other: a person who signs in again is a member
+ * again. The signals are dropped when the erasure starts, so one that then fails has dropped them
+ * all the same - the provisioning system repeats it, and the person is on their way out. All of it
+ * is this instance's memory: a signal waiting on another instance is not reached.
  *
  * <p>
  * Each handler runs in the member's tenant (through {@link TenantContext}), with the tenant's
@@ -67,6 +77,12 @@ import org.springframework.stereotype.Component;
 public class TenantMemberClassConsumer implements JavaClassConsumer, TenantUserForgetParticipant, DisposableBean {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(TenantMemberClassConsumer.class);
+
+    /**
+     * The longest an erasure waits for a handler that is busy with another signal. The erasure holds
+     * its transaction meanwhile, so a handler that never returns must not hold it for good.
+     */
+    private static final Duration ERASURE_WAIT = Duration.ofSeconds(30);
 
     /** The user a handler's writes are attributed to. */
     static final String SYSTEM_USER = "system";
@@ -86,6 +102,28 @@ public class TenantMemberClassConsumer implements JavaClassConsumer, TenantUserF
     /** The one worker the sign-ins and the snapshots are handed over on, in their order. */
     private final ExecutorService worker;
 
+    /** Guards {@link #published} and the order in which signals and erasures take their number. */
+    private final Object order = new Object();
+
+    /** The number of the latest signal or erasure. */
+    private long published;
+
+    /**
+     * The persons being erased, with the number their erasure took: a signal about one of them with a
+     * lower number is dropped. An entry leaves once the worker is past everything queued before it.
+     */
+    private final Map<Person, Long> erasures = new ConcurrentHashMap<>();
+
+    /**
+     * Held while handlers run, so an erasure and a hand-over never run side by side. Fair: the erasure
+     * goes next after the hand-over in progress, rather than after however much of the queue gets in
+     * before it.
+     */
+    private final ReentrantLock handing = new ReentrantLock(true);
+
+    /** How long an erasure waits for the hand-over in progress before it fails, to be repeated. */
+    private final Duration erasureWait;
+
     /**
      * Instantiates the consumer.
      *
@@ -100,7 +138,7 @@ public class TenantMemberClassConsumer implements JavaClassConsumer, TenantUserF
             Thread thread = new Thread(runnable, "dirigible-tenant-members");
             thread.setDaemon(true);
             return thread;
-        }));
+        }), ERASURE_WAIT);
     }
 
     /**
@@ -110,9 +148,11 @@ public class TenantMemberClassConsumer implements JavaClassConsumer, TenantUserF
      * @param tenantContext the tenant context
      * @param tenantConfigurationService the tenants' configuration
      * @param worker the worker the sign-ins and the snapshots are handed over on
+     * @param erasureWait how long an erasure waits for the hand-over in progress
      */
     TenantMemberClassConsumer(ComponentContainer componentContainer, TenantContext tenantContext,
-            TenantConfigurationService tenantConfigurationService, ExecutorService worker) {
+            TenantConfigurationService tenantConfigurationService, ExecutorService worker, Duration erasureWait) {
+        this.erasureWait = erasureWait;
         this.componentContainer = componentContainer;
         this.tenantContext = tenantContext;
         this.tenantConfigurationService = tenantConfigurationService;
@@ -156,7 +196,11 @@ public class TenantMemberClassConsumer implements JavaClassConsumer, TenantUserF
         }
         TenantMember member = new TenantMember(signalOf(event.kind()), event.email(), event.name());
         try {
-            worker.execute(() -> handOver(event.tenantId(), member));
+            // numbered and queued in one step, so the queue's order is the numbers' order
+            synchronized (order) {
+                long number = ++published;
+                worker.execute(() -> handOver(event.tenantId(), member, number));
+            }
         } catch (RejectedExecutionException shuttingDown) {
             LOGGER.warn("Tenant [{}]: a [{}] reached no tenant member handler - the instance is shutting down",
                     LogSanitizer.sanitize(event.tenantId()), member.signal());
@@ -165,26 +209,42 @@ public class TenantMemberClassConsumer implements JavaClassConsumer, TenantUserF
 
     /**
      * Hands one signal to every handler, on the calling thread; a handler's failure is logged without
-     * the member's data and does not stop the others.
+     * the member's data and does not stop the others. A signal published before an erasure of the same
+     * person is dropped instead.
      *
      * @param tenantId the member's tenant
      * @param member the member and the signal
+     * @param number the number the signal took when it was published
      */
-    void handOver(String tenantId, TenantMember member) {
-        for (Registered registered : List.copyOf(handlers.values())) {
-            try {
-                run(tenantId, registered, member);
-            } catch (Exception e) {
-                LOGGER.warn("Tenant member handler [{}] failed on a [{}] in tenant [{}] with [{}]", registered.fqn(), member.signal(),
-                        LogSanitizer.sanitize(tenantId), e.getClass()
-                                                          .getName());
+    private void handOver(String tenantId, TenantMember member, long number) {
+        handing.lock();
+        try {
+            Long erasure = erasures.get(new Person(tenantId, member.email()));
+            if (erasure != null && number < erasure) {
+                LOGGER.debug("Tenant [{}]: a [{}] published before the person's erasure is dropped", LogSanitizer.sanitize(tenantId),
+                        member.signal());
+                return;
             }
+            for (Registered registered : List.copyOf(handlers.values())) {
+                try {
+                    run(tenantId, registered, member);
+                } catch (Exception e) {
+                    LOGGER.warn("Tenant member handler [{}] failed on a [{}] in tenant [{}] with [{}]", registered.fqn(), member.signal(),
+                            LogSanitizer.sanitize(tenantId), e.getClass()
+                                                              .getName());
+                }
+            }
+        } finally {
+            handing.unlock();
         }
     }
 
     /**
      * The erasure: every handler blanks what it keeps about the person, on the erasure's thread. A
-     * handler's failure fails the erasure, which the provisioning system then repeats.
+     * handler's failure fails the erasure, which the provisioning system then repeats. The signals
+     * about the person that are still queued are dropped, and the one being handed over is waited for,
+     * so nothing made from an earlier sign-in or snapshot outlives the erasure - for a bounded time: an
+     * erasure that cannot get its turn fails like one whose handler failed.
      *
      * @param tenantId the tenant
      * @param email the person's e-mail address, lower-cased
@@ -192,16 +252,62 @@ public class TenantMemberClassConsumer implements JavaClassConsumer, TenantUserF
     @Override
     public void forget(String tenantId, String email) {
         TenantMember member = new TenantMember(TenantMember.Signal.FORGET, email, null);
-        for (Registered registered : List.copyOf(handlers.values())) {
-            try {
-                run(tenantId, registered, member);
-            } catch (Exception e) {
-                LOGGER.error("Tenant member handler [{}] failed to forget a person in tenant [{}] with [{}]", registered.fqn(),
-                        LogSanitizer.sanitize(tenantId), e.getClass()
-                                                          .getName());
-                // Not the cause: its message may name the person, and the answer to the erasure would carry it.
-                throw new IllegalStateException("Tenant member handler [" + registered.fqn() + "] failed to forget a person");
+        Person person = new Person(tenantId, email);
+        long number;
+        synchronized (order) {
+            number = ++published;
+            erasures.merge(person, number, Math::max);
+        }
+        if (!awaitTurn()) {
+            release(person, number);
+            LOGGER.error("Tenant [{}]: a person was not forgotten - a tenant member handler has been busy for more than [{}]",
+                    LogSanitizer.sanitize(tenantId), erasureWait);
+            throw new IllegalStateException("The tenant member handlers are busy - a person was not forgotten");
+        }
+        try {
+            for (Registered registered : List.copyOf(handlers.values())) {
+                try {
+                    run(tenantId, registered, member);
+                } catch (Exception e) {
+                    LOGGER.error("Tenant member handler [{}] failed to forget a person in tenant [{}] with [{}]", registered.fqn(),
+                            LogSanitizer.sanitize(tenantId), e.getClass()
+                                                              .getName());
+                    // Not the cause: its message may name the person, and the answer to the erasure would carry it.
+                    throw new IllegalStateException("Tenant member handler [" + registered.fqn() + "] failed to forget a person");
+                }
             }
+        } finally {
+            handing.unlock();
+            release(person, number);
+        }
+    }
+
+    /**
+     * Takes the erasure's turn at the handlers.
+     *
+     * @return false when the hand-over in progress did not end in time, or the thread was interrupted
+     */
+    private boolean awaitTurn() {
+        try {
+            return handing.tryLock(erasureWait.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread()
+                  .interrupt();
+            return false;
+        }
+    }
+
+    /**
+     * Lets go of an erasure once the worker is past every signal queued before it - the address of an
+     * erased person is not kept in memory either. A repeated erasure of the same person has a higher
+     * number and stays until its own release.
+     */
+    private void release(Person person, long number) {
+        try {
+            worker.execute(() -> erasures.remove(person, number));
+        } catch (RejectedExecutionException shuttingDown) {
+            // nothing queued runs any more
+            erasures.remove(person, number);
         }
     }
 
@@ -237,6 +343,10 @@ public class TenantMemberClassConsumer implements JavaClassConsumer, TenantUserF
     @Override
     public void destroy() {
         worker.shutdown();
+    }
+
+    /** A person of a tenant, by the address the signals and the erasure carry. */
+    private record Person(String tenantId, String email) {
     }
 
     /** A registered handler. */

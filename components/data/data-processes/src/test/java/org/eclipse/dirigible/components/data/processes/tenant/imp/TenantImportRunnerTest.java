@@ -10,13 +10,17 @@
 package org.eclipse.dirigible.components.data.processes.tenant.imp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -33,10 +37,12 @@ import java.util.Optional;
 import java.util.Set;
 
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
+import org.eclipse.dirigible.components.base.tenant.TenantDataReplacedListener;
 import org.eclipse.dirigible.components.engine.cms.documents.DocumentZipService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 
 /**
  * What an import refuses before it touches the tenant: an archive that is not the named tenant's,
@@ -53,6 +59,8 @@ class TenantImportRunnerTest {
     private TenantImportFiles files;
     private TenantImportDatabase database;
     private DocumentZipService documents;
+    private TenantDataReplacedListener grants;
+    private TenantDataReplacedListener settings;
     private TenantImportRunner runner;
     private TenantImport tenantImport;
 
@@ -74,7 +82,67 @@ class TenantImportRunnerTest {
         when(database.tables(TARGET)).thenReturn(new LinkedHashSet<>(List.of("CUSTOMER", "INVOICE", "ONLY_HERE")));
         when(database.columns(TARGET, "CUSTOMER")).thenReturn(Set.of("CUSTOMER_ID", "CUSTOMER_NAME", "ADDED_HERE"));
         when(database.columns(TARGET, "INVOICE")).thenReturn(Set.of("INVOICE_ID", "INVOICE_CUSTOMER"));
-        runner = new TenantImportRunner(service, files, database, documents);
+        grants = mock(TenantDataReplacedListener.class);
+        settings = mock(TenantDataReplacedListener.class);
+        runner = new TenantImportRunner(service, files, database, documents, List.of(grants, settings));
+    }
+
+    @Test
+    void everyStepThatWritesTheTenantsTablesTellsWhoeverKeepsThemInMemory() throws IOException, SQLException {
+        archiveIsUnpacked();
+
+        runner.empty(ID);
+        verify(grants).tenantDataReplaced("acme");
+        verify(settings).tenantDataReplaced("acme");
+
+        runner.load(ID, "CUSTOMER");
+        verify(grants, times(2)).tenantDataReplaced("acme");
+
+        runner.complete(ID);
+        verify(grants, times(3)).tenantDataReplaced("acme");
+        verify(settings, times(3)).tenantDataReplaced("acme");
+        InOrder order = inOrder(grants, service);
+        order.verify(grants, times(3))
+             .tenantDataReplaced("acme");
+        order.verify(service)
+             .complete(ID);
+    }
+
+    @Test
+    void aStepThatFailsAfterWritingAPartTellsThemToo() throws IOException, SQLException {
+        archiveIsUnpacked();
+        when(database.load(eq(TARGET), eq("INVOICE"), any())).thenThrow(new SQLException("a row was refused", "23505"));
+
+        assertThrows(IllegalStateException.class, () -> runner.load(ID, "INVOICE"));
+
+        verify(grants).tenantDataReplaced("acme");
+        verify(settings).tenantDataReplaced("acme");
+    }
+
+    @Test
+    void oneThatFailsToHearItKeepsNeitherTheOthersFromHearingItNorTheImportFromCompleting() throws IOException, SQLException {
+        archiveIsUnpacked();
+        doThrow(new IllegalStateException("its own trouble")).when(grants)
+                                                             .tenantDataReplaced("acme");
+
+        runner.complete(ID);
+
+        verify(settings).tenantDataReplaced("acme");
+        verify(service).complete(ID);
+    }
+
+    @Test
+    void anImportRefusedBeforeItTouchesTheTenantTellsNobody() throws IOException, SQLException {
+        archiveSays(manifest(2, "COMPLETE", "somebody-else", thisPlatform(), thisApplication()));
+
+        assertRefused("not of the tenant the import names");
+
+        verifyNoInteractions(grants, settings);
+    }
+
+    private void archiveIsUnpacked() throws IOException {
+        when(service.at(eq(ID), any(), any())).thenReturn(tenantImport);
+        when(files.manifest(ID)).thenReturn(Optional.of(manifest(2, "COMPLETE", "source", thisPlatform(), thisApplication())));
     }
 
     @Test
