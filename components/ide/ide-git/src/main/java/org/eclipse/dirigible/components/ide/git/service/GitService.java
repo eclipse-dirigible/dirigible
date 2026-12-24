@@ -45,6 +45,7 @@ import org.eclipse.dirigible.components.ide.git.model.GitShareModel;
 import org.eclipse.dirigible.components.ide.git.model.GitUpdateDependenciesModel;
 import org.eclipse.dirigible.components.git.project.ProjectOriginUrls;
 import org.eclipse.dirigible.components.git.utils.GitFileUtils;
+import org.eclipse.dirigible.components.ide.git.remote.RemoteRepositoryRule;
 import org.eclipse.dirigible.components.workspace.domain.Project;
 import org.eclipse.dirigible.components.workspace.domain.Workspace;
 import org.eclipse.dirigible.components.workspace.json.ProjectDescriptor;
@@ -535,6 +536,7 @@ public class GitService {
      */
     public void setFetchUrl(String workspace, String project, String url)
             throws GitConnectorException, GitAPIException, URISyntaxException {
+        RemoteRepositoryRule.require("The fetch URL", url);
         IGitConnector gitConnector = getGitConnector(workspace, project);
         if (gitConnector != null) {
             gitConnector.setFetchUrl(url);
@@ -552,6 +554,7 @@ public class GitService {
      * @throws URISyntaxException URL with wrong format provided
      */
     public void setPushUrl(String workspace, String project, String url) throws GitConnectorException, GitAPIException, URISyntaxException {
+        RemoteRepositoryRule.require("The push URL", url);
         IGitConnector gitConnector = getGitConnector(workspace, project);
         if (gitConnector != null) {
             gitConnector.setPushUrl(url);
@@ -766,7 +769,7 @@ public class GitService {
                             DOT_GIT)
                              .toFile()
                              .exists()) {
-                        IGitConnector gitConnector = GitConnectorFactory.getConnector(gitDirectory);
+                        IGitConnector gitConnector = GitConnectorFactory.getConnector(gitDirectory, RemoteRepositoryRule.ON_TRANSPORT);
                         return gitConnector;
                     } else {
                         throw new GitConnectorException("Not a Git project directory");

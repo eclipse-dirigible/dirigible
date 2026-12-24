@@ -14,6 +14,7 @@ import org.eclipse.dirigible.components.git.domain.GitConnectorException;
 import org.eclipse.dirigible.components.git.domain.GitConnectorFactory;
 import org.eclipse.dirigible.components.ide.git.model.GitCloneModel;
 import org.eclipse.dirigible.components.git.utils.GitFileUtils;
+import org.eclipse.dirigible.components.ide.git.remote.RemoteRepositoryRule;
 import org.eclipse.dirigible.components.workspace.domain.Folder;
 import org.eclipse.dirigible.components.workspace.domain.Project;
 import org.eclipse.dirigible.components.workspace.domain.Workspace;
@@ -101,8 +102,9 @@ public class CloneCommand {
      */
     public void execute(Workspace workspace, GitCloneModel model) throws GitConnectorException {
         String repositoryUri = model.getRepository();
+        RemoteRepositoryRule.require("The repository address", repositoryUri);
         try {
-            if (repositoryUri != null && !repositoryUri.endsWith(GitFileUtils.DOT_GIT)) {
+            if (!repositoryUri.endsWith(GitFileUtils.DOT_GIT)) {
                 repositoryUri += GitFileUtils.DOT_GIT;
             }
             Set<String> clonedProjects = new HashSet<>();
@@ -210,6 +212,8 @@ public class CloneCommand {
                 String projectRepositoryURI = dependency.getUrl();
                 String projectRepositoryBranch = dependency.getBranch();
                 if (!alreadyClonedProject.exists()) {
+                    RemoteRepositoryRule.require("The address of the dependency [" + projectGuid + "] of project [" + projectName + "]",
+                            projectRepositoryURI);
                     File projectGitDirectory = GitFileUtils.createGitDirectory(user, workspace.getName(), projectRepositoryURI);
                     logger.debug("Start cloning of the project [{}] from the repository [{}] and branch [{}] into the directory [{}] ...",
                             projectGuid, projectRepositoryURI, projectRepositoryBranch, projectGitDirectory.getCanonicalPath());
