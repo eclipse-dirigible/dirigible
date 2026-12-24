@@ -821,7 +821,8 @@ public final class CrossModelSupport {
      *         that does only projects it from a third model: no repository answers for it there
      */
     @SuppressWarnings("unchecked")
-    static ToolSupport.ReadRules readRules(IntentGenerationContext context, UsesIntent uses, String targetEntity, String labelField) {
+    public static ToolSupport.ReadRules readRules(IntentGenerationContext context, UsesIntent uses, String targetEntity,
+            String labelField) {
         if (context == null || context.getRepository() == null || context.getProjectRoot() == null) {
             return null;
         }

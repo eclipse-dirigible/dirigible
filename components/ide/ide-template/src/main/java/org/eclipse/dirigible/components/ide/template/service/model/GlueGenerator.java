@@ -1722,7 +1722,7 @@ class GlueGenerator {
         bindPromptFields(item, context);
         context.put("refusalCatalogJava", javaStringOrNull(strOr(item, "refusalCatalog", "")));
         context.put("personalSurface", "false");
-        bindTransitionTools(item, context);
+        bindTransitionTools(item, context, parameters);
     }
 
     /**
@@ -1733,10 +1733,12 @@ class GlueGenerator {
      *
      * @param item the descriptor
      * @param context the template context, with its prompt fields bound
+     * @param parameters the generation parameters
      */
     @SuppressWarnings("unchecked")
-    private static void bindTransitionTools(Map<String, Object> item, Map<String, Object> context) {
+    private static void bindTransitionTools(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
         List<Map<String, Object>> tools = new ArrayList<>();
+        Map<String, Map<String, Object>> labels = new LinkedHashMap<>();
         Map<String, Map<String, Object>> prompts = new LinkedHashMap<>();
         ((List<Map<String, Object>>) context.get("promptFields")).forEach(field -> prompts.put(str(field, "prop"), field));
         String writeRoles = strOr(item, "writeRoles", "");
@@ -1757,14 +1759,39 @@ class GlueGenerator {
                 bound.put("labelJava", prompt.get("labelJava"));
                 bound.put("labelKeyJava", prompt.get("labelKeyJava"));
                 bound.put("documentationJava", JavaLiterals.escape(strOr(prompt, "label", str(input, "prop"))));
+                if (input.get("target") instanceof Map<?, ?> target) {
+                    bound.put("labelled", true);
+                    bound.put("keyClass", ToolLiterals.promptClass(str((Map<String, Object>) target, "keyType")));
+                    labels.computeIfAbsent(str(input, "prop"), prop -> reviewLabel(prop, (Map<String, Object>) target, parameters));
+                }
                 inputs.add(bound);
             }
             tool.put("inputs", inputs);
             tools.add(tool);
         }
         context.put("tools", tools);
+        context.put("toolLabels", new ArrayList<>(labels.values()));
         context.put("toolActionLabelJava", javaString(strOr(item, "actionLabel", NamingHelper.humanizeName(strOr(item, "name", "")))));
         context.put("toolActionLabelKeyJava", javaStringOrNull(strOr(item, "actionLabelKey", "")));
+    }
+
+    /**
+     * What the review of a proposed transition reads a relation input's label with (#9728): the
+     * repository of its target - another model's in that model's generation folder -, the key and the
+     * property it is shown by, and the roles that may read it.
+     */
+    private static Map<String, Object> reviewLabel(String property, Map<String, Object> target, Map<String, Object> parameters) {
+        String model = strOr(target, "model", "");
+        String genFolder = model.isBlank() ? str(parameters, "javaGenFolderName") : NamingHelper.sanitizeJavaIdentifier(model);
+        Map<String, Object> label = new LinkedHashMap<>();
+        label.put("name", property);
+        label.put("targetRepositoryClass",
+                "gen." + genFolder + ".data." + sanitize(target, "perspective") + "." + str(target, "entity") + "Repository");
+        label.put("targetKey", str(target, "key"));
+        label.put("targetText", str(target, "label"));
+        label.put("readRolesJava", ToolLiterals.readRoles(target));
+        label.put("perspectiveRoleJava", JavaLiterals.escape(strOr(target, "perspectiveRole", "")));
+        return label;
     }
 
     /**

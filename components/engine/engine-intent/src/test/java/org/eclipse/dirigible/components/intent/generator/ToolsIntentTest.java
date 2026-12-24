@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.intent.generator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -418,6 +419,55 @@ class ToolsIntentTest {
                                     .get("kind"));
         assertEquals(List.of("City"), tools.get(1)
                                            .get("fields"));
+    }
+
+    /**
+     * #9728: the review is read by the person who confirms, so a relation is named there also by a
+     * label no tool answers, and an update names the record it changes.
+     */
+    @Test
+    void theReviewOfAProposalNamesItsRelationsAndItsRecord() {
+        String name = "- { name: name, type: string, length: 100 }\n  - name: Customer";
+        IntentModel model = IntentParser.parse(WRITES.replace(name, name.replace("100 }", "100, tools: false }")) + """
+                tools:
+                  - { name: add_customer, description: Proposes a new customer., create: Customer, fields: [name, country] }
+                  - { name: move_customer, description: Proposes another country., update: Customer, fields: [country] }
+                """);
+        assertEquals("Name", keptOut(model, "Country"));
+
+        List<Map<String, Object>> tools = entityTools(model, "Customer");
+        assertEquals(List.of("Country"), labelled(tools.get(0)));
+        assertFalse(tools.get(0)
+                         .containsKey("recordLabel"),
+                "a create has no record yet");
+        assertEquals(List.of("Country"), labelled(tools.get(1)));
+        assertEquals("Name", tools.get(1)
+                                  .get("recordLabel"));
+    }
+
+    /**
+     * #9728: a transition is generated apart from its entity, so its input carries how its target is
+     * read.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aTransitionsRelationInputSaysHowItsTargetIsRead() {
+        IntentModel model = IntentParser.parse(WRITES.replace("- { field: cancelReason, required: true }",
+                "- { field: cancelReason, required: true }\n      - { field: customer }")
+                + "tools:\n  - { name: cancel_order, description: Cancels an order., action: CancelOrder }\n");
+
+        Map<String, Object> tool = ((List<Map<String, Object>>) GlueIntentGenerator.buildTransitionsForTest(model)
+                                                                                   .get(0)
+                                                                                   .get("tools")).get(0);
+        assertEquals("CancelReason", tool.get("recordLabel"), "the label a picker shows an order by");
+        List<Map<String, Object>> inputs = (List<Map<String, Object>>) tool.get("inputs");
+        assertFalse(inputs.get(0)
+                          .containsKey("target"));
+        assertEquals(
+                Map.of("entity", "Customer", "perspective", "Customer", "roleRead", "crm.Customer.CustomerReadOnly", "roleWrite",
+                        "crm.Customer.CustomerFullAccess", "key", "Id", "keyType", "integer", "label", "Name"),
+                inputs.get(1)
+                      .get("target"));
     }
 
     @Test

@@ -9,6 +9,9 @@
  */
 package org.eclipse.dirigible.components.ide.template.service.model;
 
+import static org.eclipse.dirigible.components.ide.template.service.model.ModelValues.str;
+import static org.eclipse.dirigible.components.ide.template.service.model.ModelValues.strOr;
+
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
@@ -196,5 +199,18 @@ final class ToolLiterals {
             return true;
         }
         throw new IllegalStateException(owner + ", a [" + javaClass + "] and not a date or a timestamp - regenerate the model");
+    }
+
+    /**
+     * The roles any of which reads an entity - a writer may read -, or blank when nothing gates the
+     * read.
+     */
+    static String readRoles(Map<String, Object> gate) {
+        String roleRead = gate == null ? null : str(gate, "roleRead");
+        if (roleRead == null || roleRead.isBlank()) {
+            return "";
+        }
+        String roleWrite = strOr(gate, "roleWrite", "");
+        return JavaLiterals.escape(roleWrite.isBlank() ? roleRead : roleRead + "," + roleWrite);
     }
 }

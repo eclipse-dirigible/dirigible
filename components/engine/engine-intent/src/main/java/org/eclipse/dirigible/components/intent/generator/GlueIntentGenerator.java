@@ -25,6 +25,7 @@ import org.eclipse.dirigible.components.intent.generator.SetFieldSupport.Setter;
 import org.eclipse.dirigible.components.intent.generator.WriterSupport.WriteField;
 import org.eclipse.dirigible.components.intent.generator.WriterSupport.Writer;
 import org.eclipse.dirigible.components.intent.generator.edm.CrossModelSupport;
+import org.eclipse.dirigible.components.intent.generator.edm.EdmIntentGenerator;
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.EscalateIntent;
 import org.eclipse.dirigible.components.intent.model.FieldIntent;
@@ -699,6 +700,62 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             putIdentityTarget(entry, "personal", relation, model, byName, compositionParents, context);
             return;
         }
+    }
+
+    /**
+     * What a proposal's review needs to show a prompted relation by its target's label (#9728): where
+     * the target is read, its key and display property, and the roles that may read it - the person who
+     * confirms is shown no name they could not read. Left out for a target of another model that is
+     * unknown here and for one with no label but its key; the review then shows the key.
+     */
+    private static void putReviewLabel(Map<String, Object> input, RelationIntent relation, IntentModel model,
+            Map<String, EntityIntent> byName, Map<String, String> compositionParents, PermissionSupport.Gates gates, String projectName,
+            IntentGenerationContext context) {
+        Map<String, Object> target = new LinkedHashMap<>();
+        target.put("entity", relation.getTo());
+        String key;
+        String keyType;
+        String label;
+        if (relation.isCrossModel()) {
+            UsesIntent uses = findUses(model, relation.getModel());
+            if (uses == null) {
+                return;
+            }
+            CrossModelSupport.TargetInfo info = CrossModelSupport.resolve(context, uses, relation.getTo());
+            label = EdmIntentGenerator.crossModelLabelField(info, relation);
+            ToolSupport.ReadRules rules = CrossModelSupport.readRules(context, uses, relation.getTo(), label);
+            if (rules == null) {
+                return;
+            }
+            key = info.keyField();
+            keyType = "BIGINT".equals(info.fkType()) ? "long" : "integer";
+            target.put("model", uses.getModel());
+            target.put("perspective", info.perspectiveName());
+            target.put("roleRead", rules.roleRead());
+            target.put("roleWrite", rules.roleWrite());
+            target.put("perspectiveRole", rules.perspectiveRole());
+        } else {
+            EntityIntent entity = byName.get(relation.getTo());
+            if (entity == null) {
+                return;
+            }
+            key = IntentEntities.keyFieldName(entity);
+            keyType = entity.getFields()
+                            .stream()
+                            .anyMatch(field -> field.isPrimaryKey() && "long".equals(field.getType())) ? "long" : "integer";
+            label = IntentEntities.viewLabelFieldOf(entity, relation);
+            String rolePerspective = IntentEntities.compositionPerspective(relation.getTo(), compositionParents);
+            target.put("perspective", IntentEntities.resolvePerspective(relation.getTo(), compositionParents, model));
+            target.put("roleRead", gates.readGate(projectName, rolePerspective, relation.getTo()));
+            target.put("roleWrite", gates.writeGate(projectName, rolePerspective, relation.getTo()));
+        }
+        if (label == null || label.isEmpty() || label.equals(key)) {
+            return;
+        }
+        target.put("key", key);
+        target.put("keyType", keyType);
+        target.put("label", label);
+        input.put("target", target);
     }
 
     /**
@@ -2713,9 +2770,18 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                     Map<String, Object> input = new LinkedHashMap<>();
                     input.put("prop", IntentNaming.pascalCase(p.getField()));
                     input.put("type", field == null ? "relation" : field.getType());
+                    if (relation != null) {
+                        putReviewLabel(input, relation, model, byName, compositionParents, gates, projectName, context);
+                    }
                     inputs.add(input);
                 }
-                tools.forEach(tool -> tool.put("inputs", inputs));
+                String recordLabel = IntentEntities.viewLabelFieldOf(entity, null);
+                tools.forEach(tool -> {
+                    tool.put("inputs", inputs);
+                    if (!recordLabel.isEmpty()) {
+                        tool.put("recordLabel", recordLabel);
+                    }
+                });
                 e.put("tools", tools);
             }
             if (t.stampsNumber()) {

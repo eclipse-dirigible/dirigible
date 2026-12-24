@@ -2738,7 +2738,7 @@ final class ModelParameterProcessor {
                 label.put("targetRepository", repositoryField(repositories, repositoryClass));
                 label.put("targetKey", key);
                 label.put("targetText", text);
-                label.put("readRolesJava", readRoles(gate));
+                label.put("readRolesJava", ToolLiterals.readRoles(gate));
                 label.put("perspectiveRoleJava", gate == null ? "" : JavaLiterals.escape(strOr(gate, "perspectiveRole", "")));
                 labels.put(name, label);
             }
@@ -2751,19 +2751,6 @@ final class ModelParameterProcessor {
         }
         tool.put("hasLabels", answered.stream()
                                       .anyMatch(field -> field.containsKey("labelName")));
-    }
-
-    /**
-     * The roles any of which reads an entity - a writer may read -, or blank when nothing gates the
-     * read.
-     */
-    private static String readRoles(Map<String, Object> gate) {
-        String roleRead = gate == null ? null : str(gate, "roleRead");
-        if (roleRead == null || roleRead.isBlank()) {
-            return "";
-        }
-        String roleWrite = strOr(gate, "roleWrite", "");
-        return JavaLiterals.escape(roleWrite.isBlank() ? roleRead : roleRead + "," + roleWrite);
     }
 
     /**

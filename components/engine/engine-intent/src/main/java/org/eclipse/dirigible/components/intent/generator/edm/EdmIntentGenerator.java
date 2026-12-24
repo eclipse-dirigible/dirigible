@@ -6157,7 +6157,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
      * The label of a cross-model relation's picker: the resolved target's own label, but for a target
      * without a {@code Name} the first {@code show:} entry that is one of its properties (#9320).
      */
-    private static String crossModelLabelField(CrossModelSupport.TargetInfo info, RelationIntent relation) {
+    public static String crossModelLabelField(CrossModelSupport.TargetInfo info, RelationIntent relation) {
         Set<String> properties = info.propertyNames();
         if (properties == null || relation.getShow() == null || properties.stream()
                                                                           .anyMatch("Name"::equalsIgnoreCase)) {
