@@ -229,7 +229,8 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
                                                  .then()
                                                  .statusCode(200)
                                                  .body("Number", equalTo("9002"))
-                                                 .body("Parent", nullValue()));
+                                                 .body("Parent", nullValue()),
+                POLL_TIMEOUT_MILLIS / 1000);
     }
 
     @Test
@@ -292,7 +293,8 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
                                                  .statusCode(200)
                                                  .body("Number", equalTo("601"))
                                                  .body("Parent", equalTo(sixty))
-                                                 .body("SettlementClass", equalTo(special)));
+                                                 .body("SettlementClass", equalTo(special)),
+                POLL_TIMEOUT_MILLIS / 1000);
     }
 
     /** The first answer the page gets is for a number the record was not stored with. */
@@ -325,7 +327,8 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
                                                  .statusCode(200)
                                                  .body("Number", equalTo("601"))
                                                  .body("Parent", equalTo(sixty))
-                                                 .body("SettlementClass", equalTo(special)));
+                                                 .body("SettlementClass", equalTo(special)),
+                POLL_TIMEOUT_MILLIS / 1000);
     }
 
     @Test
@@ -353,7 +356,8 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
                                                  .then()
                                                  .statusCode(200)
                                                  .body("Code", equalTo("99"))
-                                                 .body("Account", equalTo(account)));
+                                                 .body("Account", equalTo(account)),
+                POLL_TIMEOUT_MILLIS / 1000);
     }
 
     /** Whoever may not read the target cannot pick a record, so the form must not ask for one. */
@@ -445,7 +449,8 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
                                                  .then()
                                                  .statusCode(200)
                                                  .body("Code", equalTo(code))
-                                                 .body("Account", equalTo(account)));
+                                                 .body("Account", equalTo(account)),
+                POLL_TIMEOUT_MILLIS / 1000);
     }
 
     /** Polls until the page has a form for the property. */
