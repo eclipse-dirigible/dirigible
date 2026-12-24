@@ -9,12 +9,14 @@
  */
 package org.eclipse.dirigible.engine.java.member;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
@@ -61,7 +63,9 @@ import org.springframework.stereotype.Component;
  * ago would make the record again that the erasure has just blanked, and the erasure waits for the
  * one signal being handed over at that moment, so what that makes is blanked too. A signal
  * published after the erasure is handed over as any other: a person who signs in again is a member
- * again.
+ * again. The signals are dropped when the erasure starts, so one that then fails has dropped them
+ * all the same - the provisioning system repeats it, and the person is on their way out. All of it
+ * is this instance's memory: a signal waiting on another instance is not reached.
  *
  * <p>
  * Each handler runs in the member's tenant (through {@link TenantContext}), with the tenant's
@@ -73,6 +77,12 @@ import org.springframework.stereotype.Component;
 public class TenantMemberClassConsumer implements JavaClassConsumer, TenantUserForgetParticipant, DisposableBean {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(TenantMemberClassConsumer.class);
+
+    /**
+     * The longest an erasure waits for a handler that is busy with another signal. The erasure holds
+     * its transaction meanwhile, so a handler that never returns must not hold it for good.
+     */
+    private static final Duration ERASURE_WAIT = Duration.ofSeconds(30);
 
     /** The user a handler's writes are attributed to. */
     static final String SYSTEM_USER = "system";
@@ -104,8 +114,15 @@ public class TenantMemberClassConsumer implements JavaClassConsumer, TenantUserF
      */
     private final Map<Person, Long> erasures = new ConcurrentHashMap<>();
 
-    /** Held while handlers run, so an erasure and a hand-over never run side by side. */
-    private final ReentrantLock handing = new ReentrantLock();
+    /**
+     * Held while handlers run, so an erasure and a hand-over never run side by side. Fair: the erasure
+     * goes next after the hand-over in progress, rather than after however much of the queue gets in
+     * before it.
+     */
+    private final ReentrantLock handing = new ReentrantLock(true);
+
+    /** How long an erasure waits for the hand-over in progress before it fails, to be repeated. */
+    private final Duration erasureWait;
 
     /**
      * Instantiates the consumer.
@@ -121,7 +138,7 @@ public class TenantMemberClassConsumer implements JavaClassConsumer, TenantUserF
             Thread thread = new Thread(runnable, "dirigible-tenant-members");
             thread.setDaemon(true);
             return thread;
-        }));
+        }), ERASURE_WAIT);
     }
 
     /**
@@ -131,9 +148,11 @@ public class TenantMemberClassConsumer implements JavaClassConsumer, TenantUserF
      * @param tenantContext the tenant context
      * @param tenantConfigurationService the tenants' configuration
      * @param worker the worker the sign-ins and the snapshots are handed over on
+     * @param erasureWait how long an erasure waits for the hand-over in progress
      */
     TenantMemberClassConsumer(ComponentContainer componentContainer, TenantContext tenantContext,
-            TenantConfigurationService tenantConfigurationService, ExecutorService worker) {
+            TenantConfigurationService tenantConfigurationService, ExecutorService worker, Duration erasureWait) {
+        this.erasureWait = erasureWait;
         this.componentContainer = componentContainer;
         this.tenantContext = tenantContext;
         this.tenantConfigurationService = tenantConfigurationService;
@@ -224,7 +243,8 @@ public class TenantMemberClassConsumer implements JavaClassConsumer, TenantUserF
      * The erasure: every handler blanks what it keeps about the person, on the erasure's thread. A
      * handler's failure fails the erasure, which the provisioning system then repeats. The signals
      * about the person that are still queued are dropped, and the one being handed over is waited for,
-     * so nothing made from an earlier sign-in or snapshot outlives the erasure.
+     * so nothing made from an earlier sign-in or snapshot outlives the erasure - for a bounded time: an
+     * erasure that cannot get its turn fails like one whose handler failed.
      *
      * @param tenantId the tenant
      * @param email the person's e-mail address, lower-cased
@@ -238,7 +258,12 @@ public class TenantMemberClassConsumer implements JavaClassConsumer, TenantUserF
             number = ++published;
             erasures.merge(person, number, Math::max);
         }
-        handing.lock();
+        if (!awaitTurn()) {
+            release(person, number);
+            LOGGER.error("Tenant [{}]: a person was not forgotten - a tenant member handler has been busy for more than [{}]",
+                    LogSanitizer.sanitize(tenantId), erasureWait);
+            throw new IllegalStateException("The tenant member handlers are busy - a person was not forgotten");
+        }
         try {
             for (Registered registered : List.copyOf(handlers.values())) {
                 try {
@@ -254,6 +279,21 @@ public class TenantMemberClassConsumer implements JavaClassConsumer, TenantUserF
         } finally {
             handing.unlock();
             release(person, number);
+        }
+    }
+
+    /**
+     * Takes the erasure's turn at the handlers.
+     *
+     * @return false when the hand-over in progress did not end in time, or the thread was interrupted
+     */
+    private boolean awaitTurn() {
+        try {
+            return handing.tryLock(erasureWait.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread()
+                  .interrupt();
+            return false;
         }
     }
 

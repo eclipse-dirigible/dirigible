@@ -269,9 +269,11 @@ class TenantUserReplicaService {
         try {
             return Boolean.TRUE.equals(writes.execute(status -> applyOne(tenantId, snapshot)));
         } catch (DataIntegrityViolationException race) {
-            // Neither the address nor the failure, whose message may quote the row: a person is never logged.
-            logger.debug("Tenant users snapshot for tenant [{}]: the user of revision [{}] was inserted concurrently - applying again",
-                    LogSanitizer.sanitize(tenantId), snapshot.revision());
+            // Neither the address nor the failure's message, which may quote the row: a person is never logged.
+            logger.debug(
+                    "Tenant users snapshot for tenant [{}]: the user of revision [{}] was inserted concurrently ([{}]) - applying again",
+                    LogSanitizer.sanitize(tenantId), snapshot.revision(), race.getClass()
+                                                                              .getName());
             return Boolean.TRUE.equals(writes.execute(status -> applyOne(tenantId, snapshot)));
         }
     }

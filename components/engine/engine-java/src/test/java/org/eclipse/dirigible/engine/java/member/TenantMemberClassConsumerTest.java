@@ -20,6 +20,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -53,6 +54,8 @@ import ch.qos.logback.core.read.ListAppender;
 
 class TenantMemberClassConsumerTest {
 
+    private static final Duration WAIT = Duration.ofSeconds(30);
+
     private ComponentContainer container;
     private TenantContext tenantContext;
     private TenantConfigurationService configuration;
@@ -70,7 +73,7 @@ class TenantMemberClassConsumerTest {
         });
         configuration = mock(TenantConfigurationService.class);
         when(configuration.resolveInjectableForCurrentTenant()).thenReturn(Map.of());
-        consumer = new TenantMemberClassConsumer(container, tenantContext, configuration, new DirectExecutor());
+        consumer = new TenantMemberClassConsumer(container, tenantContext, configuration, new DirectExecutor(), WAIT);
     }
 
     @Test
@@ -182,7 +185,7 @@ class TenantMemberClassConsumerTest {
     @Test
     void aSignalStillQueuedWhenThePersonIsErasedIsNeverHandedOver() {
         QueueingExecutor queue = new QueueingExecutor();
-        consumer = new TenantMemberClassConsumer(container, tenantContext, configuration, queue);
+        consumer = new TenantMemberClassConsumer(container, tenantContext, configuration, queue, WAIT);
         Recording handler = register("gen.events.a.EmployeeMembers", new Recording());
         consumer.onTenantMember(new TenantMemberEvent(TenantMemberEvent.Kind.SIGN_IN, "acme", "ann@example.com", "Ann O'Neil, Jr."));
         consumer.onTenantMember(new TenantMemberEvent(TenantMemberEvent.Kind.SNAPSHOT, "acme", "ann@example.com", null));
@@ -201,7 +204,7 @@ class TenantMemberClassConsumerTest {
     @Test
     void aSignInPublishedAfterTheErasureIsHandedOverAsANewMembers() {
         QueueingExecutor queue = new QueueingExecutor();
-        consumer = new TenantMemberClassConsumer(container, tenantContext, configuration, queue);
+        consumer = new TenantMemberClassConsumer(container, tenantContext, configuration, queue, WAIT);
         Recording handler = register("gen.events.a.EmployeeMembers", new Recording());
         consumer.onTenantMember(new TenantMemberEvent(TenantMemberEvent.Kind.SIGN_IN, "acme", "ann@example.com", "Ann"));
         consumer.forget("acme", "ann@example.com");
@@ -220,7 +223,7 @@ class TenantMemberClassConsumerTest {
     void anErasureWaitsForTheSignalBeingHandedOverAndThenBlanksWhatItMade() throws Exception {
         ExecutorService worker = Executors.newSingleThreadExecutor();
         try {
-            consumer = new TenantMemberClassConsumer(container, tenantContext, configuration, worker);
+            consumer = new TenantMemberClassConsumer(container, tenantContext, configuration, worker, WAIT);
             Blocking handler = register("gen.events.a.EmployeeMembers", new Blocking());
             consumer.onTenantMember(new TenantMemberEvent(TenantMemberEvent.Kind.SIGN_IN, "acme", "ann@example.com", "Ann"));
             assertTrue(handler.entered.await(10, TimeUnit.SECONDS));
@@ -231,6 +234,30 @@ class TenantMemberClassConsumerTest {
             handler.release.countDown();
             erasure.get(10, TimeUnit.SECONDS);
 
+            assertEquals(List.of(TenantMember.Signal.SIGN_IN, TenantMember.Signal.FORGET), handler.finished);
+        } finally {
+            worker.shutdownNow();
+        }
+    }
+
+    @Test
+    void anErasureThatCannotGetItsTurnFailsWithoutThePersonsDataAndIsRepeatable() throws Exception {
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+        try {
+            consumer = new TenantMemberClassConsumer(container, tenantContext, configuration, worker, Duration.ofMillis(200));
+            Blocking handler = register("gen.events.a.EmployeeMembers", new Blocking());
+            consumer.onTenantMember(new TenantMemberEvent(TenantMemberEvent.Kind.SIGN_IN, "acme", "bob@example.com", "Bob"));
+            assertTrue(handler.entered.await(10, TimeUnit.SECONDS));
+
+            List<IllegalStateException> failures = new ArrayList<>();
+            List<String> log = capture(
+                    () -> failures.add(assertThrows(IllegalStateException.class, () -> consumer.forget("acme", "ann@example.com"))));
+            handler.release.countDown();
+            consumer.forget("acme", "ann@example.com");
+
+            assertFalse((failures.get(0)
+                                 .getMessage()
+                    + log).contains("example.com"), log.toString());
             assertEquals(List.of(TenantMember.Signal.SIGN_IN, TenantMember.Signal.FORGET), handler.finished);
         } finally {
             worker.shutdownNow();
