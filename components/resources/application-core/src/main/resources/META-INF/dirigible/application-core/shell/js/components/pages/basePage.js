@@ -396,9 +396,10 @@ function basePage() {
     leaveBusy: false,
     leaveProceed: null,
 
-    dirtySnapshot() {
+    dirtySnapshot(saved) {
       try {
-        return JSON.stringify(typeof this.toPayload === 'function' ? this.toPayload() : this.form);
+        const payload = typeof this.toPayload === 'function' ? this.toPayload() : this.form;
+        return JSON.stringify(saved ? { ...payload, ...saved } : payload);
       } catch (e) {
         console.error('[leaveGuard] could not snapshot the form', e);
         return null;
@@ -407,8 +408,9 @@ function basePage() {
 
     // Declare the current buffer saved. Called after a load and after every successful save; the page
     // registers with the shared guard from here, so the guard is armed exactly while a form is open.
-    markPristine() {
-      this.pristine = this.dirtySnapshot();
+    // `saved` names the values the server holds where the buffer may already hold a later edit.
+    markPristine(saved) {
+      this.pristine = this.dirtySnapshot(saved);
       if (!this.pickerChanges) {
         this.pickerChanges = 1;
         this.listenOnWindow('change', () => { this.pickerChanges++; });
@@ -557,6 +559,96 @@ function basePage() {
      * Only pages that HAVE such a field call load - the endpoint is generated only for those entities.
      */
     restrictedFields: [],
+
+    // ===== Relations that follow an input, on a form that does not preview them (#9708) ===========
+    // A to-one with intent `follows:` is filled by the server. A form that shows it without computing it
+    // holds the STORED record, and sending that back reads as the user's own pick - so an edit that
+    // changed what the relation follows would never move it. Such a form tells the server only what the
+    // user did: a relation they picked in this edit is sent, one whose input did not change is sent as it
+    // is stored, and any other is sent empty, for the server to follow again or to keep (#9634).
+    //
+    // `follows` is the entity's generated list: { name, by, derived } - `by` is the field or the relation
+    // it follows, `derived` marks a read-only one, which the server computes whatever arrives.
+
+    // Per buffer ('form', 'draft', 'childDraft'): the stored row and what the user picked since.
+    followed: {},
+
+    /** Start an edit of the stored `row` in `buffer`; no row (a create) leaves nothing to compare with. */
+    trackFollowed(buffer, follows, row) {
+      const known = this.followed[buffer] || { watched: {} };
+      const tracked = { follows: (row && follows) || [], stored: { ...row }, picked: {}, released: {}, watched: known.watched };
+      this.followed[buffer] = tracked;
+      for (const { name } of tracked.follows) {
+        if (tracked.watched[name]) continue;
+        tracked.watched[name] = true;
+        // Once it held anything but the stored record, what it holds is the user's - the stored one
+        // picked again included.
+        this.$watch(buffer + '.' + name, (value) => {
+          const current = this.followed[buffer];
+          if (String(value ?? '') !== String(current.stored[name] ?? '')) current.picked[name] = true;
+        });
+      }
+    },
+
+    /** The save payload of `buffer` with the relations the server is to decide on sent empty. */
+    releaseFollowed(buffer, payload) {
+      const tracked = this.followed[buffer];
+      if (!tracked) return payload;
+      const { follows, stored, picked } = tracked;
+      const edited = (name) => name in payload && String(payload[name] ?? '') !== String(stored[name] ?? '');
+      // A relation read through another one moves with it, so the chain is walked to its first input.
+      const moved = (name, seen = []) => {
+        if (edited(name)) return true;
+        const relation = follows.find((f) => f.name === name);
+        return !!relation && !picked[name] && !seen.includes(name) && moved(relation.by, [...seen, name]);
+      };
+      tracked.released = {};
+      const released = { ...payload };
+      for (const { name, by, derived } of follows) {
+        if (derived || picked[name] || !(name in payload) || edited(name) || !moved(by)) continue;
+        released[name] = null;
+        tracked.released[name] = true;
+      }
+      return released;
+    },
+
+    /**
+     * After a refusal that names `name`: a relation that was sent empty is shown empty, so that the
+     * message is about what the user sees, and picking the record it had is a pick. One the user picked
+     * while the save was running stays.
+     */
+    showReleased(buffer, name) {
+      const tracked = this.followed[buffer];
+      if (tracked && tracked.released[name] && !tracked.picked[name]) this[buffer][name] = '';
+    },
+
+    /**
+     * After a save that stays on the form: take over the relations the server filled in the `saved` row.
+     * `sent` is what the buffer held when the save started - a relation that holds another record by now
+     * was picked while the save was running, and stays the user's pick.
+     */
+    adoptFollowed(buffer, follows, saved, sent) {
+      const row = saved || sent;
+      const picked = follows.map(({ name }) => name)
+        .filter((name) => name in this[buffer] && String(this[buffer][name] ?? '') !== String(sent[name] ?? ''));
+      for (const { name } of follows) {
+        if (name in this[buffer] && !picked.includes(name)) this[buffer][name] = row[name] == null ? '' : String(row[name]);
+      }
+      this.trackFollowed(buffer, follows, row);
+      for (const name of picked) this.followed[buffer].picked[name] = true;
+    },
+
+    /** The followed relations of `buffer` as the server holds them, in the shape of the save payload. */
+    savedFollowed(buffer) {
+      const { follows, stored } = this.followed[buffer];
+      return Object.fromEntries(follows.filter(({ name }) => name in this[buffer])
+        .map(({ name }) => [name, stored[name] == null ? null : String(stored[name])]));
+    },
+
+    /** Whether a relation is filled by the server from another field of its record. */
+    isFollowed(follows, name) {
+      return (follows || []).some((f) => f.name === name);
+    },
 
     /** Whether a property may be rendered for this caller. */
     canSee(name) {

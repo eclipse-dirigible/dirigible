@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.ide.template.service.model;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -62,6 +63,68 @@ class ModelParameterProcessorTest {
         Map<String, Object> catalog = ModelTranslations.checkMessages(model);
         assertEquals("The \"discount\" is at most 50%", catalog.get("Customer_discountCap"));
         assertEquals("Exactly one", catalog.get("Customer_exactlyOne_1"));
+    }
+
+    /**
+     * #9634: a relation read through another that follows a path itself is read after it, however the
+     * two are declared, and relations following each other in a circle are still each read once.
+     */
+    @Test
+    void theRecordsOfFollowedPathsAreLoadedInTheOrderTheyReadEachOther() {
+        assertEquals(List.of("Account", "Class", "Country"),
+                followsOrder(followsPath("Team", "Class"), followsPath("Class", "Account"), followsPath("Region", "Country")));
+        assertEquals(List.of("A", "B"), followsOrder(followsPath("A", "B"), followsPath("B", "A")));
+    }
+
+    /**
+     * #9708: the forms are told which relations follow which property - a date that follows is not one.
+     */
+    @Test
+    void theRelationsThatFollowAnotherPropertyAreListedForTheForms() {
+        Map<String, Object> account = property("Account", "INTEGER");
+        account.put("followsKind", "lookup");
+        account.put("followsInput", "Code");
+        Map<String, Object> derived = followsPath("Class", "Account");
+        derived.put("followsDerived", "true");
+        Map<String, Object> due = property("Due", "DATE");
+        due.put("followsDate", "Date");
+        Map<String, Object> receipt = entity("Receipt", "Receipts", property("Code", "VARCHAR"), account, derived, due);
+        Map<String, Object> plain = entity("Bill", "Bills", property("Date", "DATE"), due);
+
+        ModelParameterProcessor.process(model(receipt, plain), parameters());
+
+        assertEquals("[{ name: 'Account', by: 'Code' }, { name: 'Class', by: 'Account', derived: true }]",
+                receipt.get("followedRelationsJs"));
+        assertNull(plain.get("followedRelationsJs"));
+    }
+
+    private static Map<String, Object> followsPath(String name, String through) {
+        Map<String, Object> property = property(name, "INTEGER");
+        property.put("followsKind", "path");
+        property.put("followsPathRelation", through);
+        return property;
+    }
+
+    /** The relations read through, in load order, of an entity whose loads are declared as given. */
+    @SuppressWarnings("unchecked")
+    private static List<Object> followsOrder(Map<String, Object>... followers) {
+        Map<String, Object> receipt = entity("Receipt", "Receipts", followers);
+        List<Map<String, Object>> loads = new ArrayList<>();
+        for (Map<String, Object> follower : followers) {
+            Map<String, Object> load = new LinkedHashMap<>();
+            load.put("local", "hop" + loads.size());
+            load.put("sourceExpression", "entity." + follower.get("followsPathRelation"));
+            load.put("entity", "Target");
+            load.put("perspective", "Target");
+            load.put("crossModel", false);
+            load.put("targetModel", "");
+            loads.add(load);
+        }
+        receipt.put("followsLoads", loads);
+        ModelParameterProcessor.process(model(receipt), parameters());
+        return ((List<Map<String, Object>>) receipt.get("followsLoads")).stream()
+                                                                        .map(load -> load.get("source"))
+                                                                        .toList();
     }
 
     /**

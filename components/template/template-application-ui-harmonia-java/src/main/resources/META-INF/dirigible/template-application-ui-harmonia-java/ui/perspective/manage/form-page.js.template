@@ -494,7 +494,7 @@ document.addEventListener('alpine:init', () => {
       // the preview always follows - there is no pick of the user's to keep.
       this.follows${property.name} = { on: true, value: null, pass: 0 };
 #else
-      this.follows${property.name} = { on: true, value: null, pass: 0, decided: false };
+      this.follows${property.name} = { on: true, value: null, pass: 0, decided: false, from: this.form.#if($property.followsKind == "path")${property.followsPathRelation}#{else}${property.followsInput}#end };
       this.${dollar}watch('form.${property.name}', (v) => {
         const follows = this.follows${property.name};
         if (v == null || v === '') follows.on = true;
@@ -569,6 +569,9 @@ document.addEventListener('alpine:init', () => {
         this.form.${property.name} = (this.form.${property.name} == null || this.form.${property.name} === '')
             ? [] : String(this.form.${property.name}).split(',').map(v => v.trim());
 #end
+#end
+#if($followedRelationsJs)
+        if (!optionsLoaded) this.refollow(${followedRelationsJs});
 #end
 #if($hasDropdowns)
         await this.ensureHeldOptions();
@@ -1078,9 +1081,21 @@ document.addEventListener('alpine:init', () => {
         next = await this.followed${property.name}();
       } catch (e) {
         console.error('[${name}FormPage] follows refresh failed for ${property.name}', e);
+        // Unanswered: a save leaves it to the server rather than send what the previous input gave (#9708).
+        if (pass === follows.pass) follows.failed = true;
         return;
       }
       if (pass !== follows.pass) return;
+#if($property.followsDerived != "true")
+      // The lookup for the record as it was loaded failed and the input has changed since: this answer
+      // cannot tell whose the stored record is, so it is the server that decides on save (#9708).
+      if (!follows.decided && (this.form.${property.name} ?? '') !== ''
+          && String(this.form.#if($property.followsKind == "path")${property.followsPathRelation}#{else}${property.followsInput}#end ?? '') !== String(follows.from ?? '')) {
+        follows.failed = true;
+        return;
+      }
+#end
+      follows.failed = false;
 #if($property.followsOtherwise)
       // Nothing to follow gives the record the model names (otherwise:, #9475), as the server does.
       if (next == null) next = '${property.followsOtherwise}';
@@ -1106,15 +1121,16 @@ document.addEventListener('alpine:init', () => {
     // the source of truth — its 422 causes are mapped via baseFormPage.applyApiError.
     // A read-only following relation (#9475) is not checked here: the server derives it on save and
     // names the field to correct when it finds no record.
+    // A following relation whose lookup failed is not either: the server looks it up (releaseUnanswered).
     validationSchema() {
       return {
 ## Nor is a relation the server reads off a related row on a create (`init: { from: }`, #9305): the
 ## form has no input for it.
 #foreach($property in $properties)
 #if(!$property.dataAutoIncrement && !$property.isCalculatedProperty && $property.followsDerived != "true" && $property.isRequiredProperty == "true" && !$property.dataDefaultValue && !$property.relationshipInitFrom)
-        ${property.name}: [{ rule: 'required', message: T('$projectName:${tprefix}.messages.error.required', 'This field is required.') }],
+        ${property.name}: #if($followedRelationsJs && $property.followsKind && $property.followsKind != "addDays")this.isUnanswered(${followedRelationsJs}, '${property.name}') ? [] : #end[{ rule: 'required', message: T('$projectName:${tprefix}.messages.error.required', 'This field is required.') }],
 #elseif($property.requiredByChecksJs)
-        ${property.name}: [...this.requiredCheckRules('${property.name}')#if($property.widgetType == "EMAIL"), { rule: 'email', message: T('$projectName:${tprefix}.messages.error.email', 'Enter a valid email address.') }#end],
+        ${property.name}: #if($followedRelationsJs && $property.followsKind && $property.followsKind != "addDays")this.isUnanswered(${followedRelationsJs}, '${property.name}') ? [] : #end[...this.requiredCheckRules('${property.name}')#if($property.widgetType == "EMAIL"), { rule: 'email', message: T('$projectName:${tprefix}.messages.error.email', 'Enter a valid email address.') }#end],
 #elseif(!$property.dataAutoIncrement && !$property.isCalculatedProperty && $property.widgetType == "EMAIL")
         ${property.name}: [{ rule: 'email', message: T('$projectName:${tprefix}.messages.error.email', 'Enter a valid email address.') }],
 #end
@@ -1169,7 +1185,7 @@ document.addEventListener('alpine:init', () => {
       }
       this.state = 'saving';
       try {
-        const payload = this.toPayload();
+        const payload = #if($followedRelationsJs)this.releaseUnanswered(${followedRelationsJs}, this.toPayload())#{else}this.toPayload()#end;
         if (this.isEdit) {
           await App.services.api.put(this.apiPath + '/' + encodeURIComponent(this.id), payload);
           this.inlineCreated = [];

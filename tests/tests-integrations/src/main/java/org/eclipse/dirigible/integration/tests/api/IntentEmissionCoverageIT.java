@@ -4595,10 +4595,11 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 "a register column over a subset must carry the options entity's lookup, got: " + campaignRegister);
         // The shape is normative, so the REPOSITORY holds it - on the create path, the user update path
         // and the system write alike. The generated form normalizes too; that is the belt, not the rule
-        // (#6897).
+        // (#6897). So do the two rows the checks before a create and an update judge (#9634).
         String campaignRepository = contentOf("gen/emission/data/campaign/CampaignRepository.java");
-        assertEquals(3, campaignRepository.split("normalizeKeySet\\(entity.Channels, \"Channels\"", -1).length - 1,
-                "every write path of the repository must normalize the subset value, got: " + campaignRepository);
+        assertEquals(5, campaignRepository.split("normalizeKeySet\\(entity.Channels, \"Channels\"", -1).length - 1,
+                "every write path of the repository, and the rows the checks judge, must normalize the subset value, got: "
+                        + campaignRepository);
         assertTrue(entryRepository.contains("EntryLineRepository"),
                 "aggregate: true must make the master repository recompute totals from its items child");
 

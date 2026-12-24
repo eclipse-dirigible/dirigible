@@ -226,7 +226,7 @@
         <template x-if="readRefused('${property.widgetDropdownControllerUrl}')">
           <div class="vbox gap-1">
             <input x-h-input type="text" readonly :value="form.${property.name} == null ? '' : String(form.${property.name})" />
-            <p x-h-field-description x-text="T('application-core:shell.related.unreadable', 'Your role cannot list these records, so the stored one is kept.')"></p>
+            <p x-h-field-description x-text="#if($property.followsKind)T('application-core:shell.related.unreadableFollowed', 'Your role cannot list these records. This one is updated on save when the field it depends on changes.')#{else}T('application-core:shell.related.unreadable', 'Your role cannot list these records, so the stored one is kept.')#end"></p>
           </div>
         </template>
         <template x-if="!readRefused('${property.widgetDropdownControllerUrl}')">
