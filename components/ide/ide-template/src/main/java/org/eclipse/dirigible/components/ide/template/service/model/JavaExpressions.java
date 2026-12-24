@@ -285,6 +285,7 @@ public final class JavaExpressions {
                 yield of == null ? null : "String.valueOf(" + of + ")";
             }
             case "concat" -> concat(reading, qualified);
+            case "message" -> message(reading, qualified);
             case "negate" -> {
                 String access = access(reading);
                 yield access + " == null ? null : " + access + ".negate()";
@@ -427,6 +428,37 @@ public final class JavaExpressions {
             return "\"\" + " + parts.get(0);
         }
         return String.join(" + ", parts);
+    }
+
+    /**
+     * A text written into a record (#9697): the catalog message resolved in the application's language,
+     * the authored text when that language has none, its tokens passed as named parameters.
+     */
+    private static String message(Map<?, ?> reading, boolean qualified) {
+        StringBuilder call = new StringBuilder("org.eclipse.dirigible.sdk.db.CheckMessages.messageIn(").append(DEFAULT_LANGUAGE)
+                                                                                                       .append(", ")
+                                                                                                       .append(literal(
+                                                                                                               text(reading, "key")))
+                                                                                                       .append(", ")
+                                                                                                       .append(literal(
+                                                                                                               text(reading, "text")));
+        if (reading.get("params") instanceof List<?> params) {
+            for (Object param : params) {
+                if (!(param instanceof Map<?, ?> named)) {
+                    return null;
+                }
+                String value = render(named.get("value"), qualified);
+                if (value == null) {
+                    return null;
+                }
+                call.append(", ")
+                    .append(literal(text(named, "name")))
+                    .append(", ")
+                    .append(value);
+            }
+        }
+        return call.append(")")
+                   .toString();
     }
 
     /**

@@ -92,9 +92,14 @@ class GluePostingsTest {
         // copy + {placeholder} template, pre-rendered as Java expressions
         assertTrue(header.stream()
                          .anyMatch(a -> "EntryDate".equals(a.get("targetProp")) && "source.Date".equals(GlueRendering.expr(a))));
+        // A text is a catalog message written in the application's language (#9697).
         assertTrue(header.stream()
-                         .anyMatch(a -> "Reason".equals(a.get("targetProp"))
-                                 && "\"Sales invoice \" + source.Number".equals(GlueRendering.expr(a))));
+                         .anyMatch(a -> "Reason".equals(a.get("targetProp")) && GlueRendering.expr(a)
+                                                                                             .startsWith(
+                                                                                                     "org.eclipse.dirigible.sdk.db.CheckMessages.messageIn(org.eclipse.dirigible.sdk.print.Print.defaultLanguage(), \"")
+                                 && GlueRendering.expr(a)
+                                                 .endsWith(
+                                                         ".postings.salesInvoicePosting.reason\", \"Sales invoice {number}\", \"number\", source.Number)")));
 
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> rows = (List<Map<String, Object>>) p.get("itemRows");

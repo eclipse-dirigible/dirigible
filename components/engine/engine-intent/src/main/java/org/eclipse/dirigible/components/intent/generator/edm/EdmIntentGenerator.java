@@ -35,6 +35,7 @@ import org.eclipse.dirigible.components.intent.model.ActionIntent;
 import org.eclipse.dirigible.components.intent.generator.action.ActionIntentGenerator;
 import org.eclipse.dirigible.components.intent.LoggedValue;
 import org.eclipse.dirigible.components.intent.generator.CreateItemsSupport;
+import org.eclipse.dirigible.components.intent.generator.WrittenTexts;
 import org.eclipse.dirigible.components.intent.generator.ExportSupport;
 import org.eclipse.dirigible.components.intent.generator.GlueIntentGenerator;
 import org.eclipse.dirigible.components.intent.generator.CaptureSupport;
@@ -1112,6 +1113,15 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         Map<String, Object> mailTexts = buildMailTexts(model);
         if (!mailTexts.isEmpty()) {
             body.put("mailTexts", mailTexts);
+        }
+        // Every text a posting or a create-from writes into a record (#9697), by the path its generated
+        // code resolves it under: the translate action folds them into the en catalog, so the text is
+        // written in the application's language like any other message.
+        List<GeneratesIntent> creates = new ArrayList<>(model.getGenerates());
+        creates.addAll(CreateItemsSupport.declared(model));
+        Map<String, Object> writtenTexts = WrittenTexts.of(model, creates);
+        if (!writtenTexts.isEmpty()) {
+            body.put("writtenTexts", writtenTexts);
         }
         // The application's reports, for the Harmonia shell to bake into config.js: its Reports
         // section and dashboard tiles then need no runtime discovery through the core repository API,
@@ -6866,7 +6876,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             Set.of("rollupGuards", "rollupGuard", "checks", "labelParts", "aggregateKeys", "groupingKeys", "relatedEntities",
                     "scopedCalendars", "agreeGuards", "lifecycleStatusNameList", "duplicateReset", "duplicateDefaults", "lookupColumns",
                     "languages", "widgets", "customActionLabels", "customActionTexts", "generateRefusals", "processTaskLabels", "mailTexts",
-                    "singleFlags", "reports", "collectionColumns", "roundToLoads", "resolveCopies", "share", "tools");
+                    "writtenTexts", "singleFlags", "reports", "collectionColumns", "roundToLoads", "resolveCopies", "share", "tools");
 
     /**
      * Compact, non-HTML-escaping JSON for the structured {@code .edm} attributes. Compact so the value

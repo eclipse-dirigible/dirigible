@@ -165,15 +165,6 @@ final class Readings {
         return reading;
     }
 
-    /**
-     * A value rendered as text.
-     *
-     * @param of the value
-     * @return the reading
-     */
-    static Map<String, Object> text(Map<String, Object> of) {
-        return of(KIND, "text", "of", of);
-    }
 
     /**
      * A string concatenation.
@@ -296,6 +287,30 @@ final class Readings {
      */
     static Map<String, Object> defaultLanguage() {
         return of(KIND, "defaultLanguage");
+    }
+
+    /**
+     * A text written into a record (#9697): the catalog message under {@code key}, resolved in the
+     * application's language, else the authored text, with each token's value as a named parameter.
+     *
+     * @param key the fully qualified catalog key
+     * @param text the authored, default-language text
+     * @param params the token values, each a {@code name} and its {@code value} reading
+     * @return the reading
+     */
+    static Map<String, Object> message(String key, String text, List<Map<String, Object>> params) {
+        return of(KIND, "message", "key", key, "text", text, "params", new ArrayList<>(params));
+    }
+
+    /**
+     * One named parameter of a {@link #message}.
+     *
+     * @param name the token's name as authored
+     * @param value the value's reading
+     * @return the parameter
+     */
+    static Map<String, Object> param(String name, Map<String, Object> value) {
+        return of("name", name, "value", value);
     }
 
     /**
