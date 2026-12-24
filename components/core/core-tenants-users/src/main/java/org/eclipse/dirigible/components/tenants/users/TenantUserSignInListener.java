@@ -32,7 +32,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>
  * Bookkeeping must never break a sign-in, so it runs in a transaction of its own inside a
- * try/catch, and a failure is a warning.
+ * try/catch, and a failure is a warning - naming the tenant, never the principal, which is often
+ * the person's e-mail address.
  *
  * <p>
  * The sign-in is then announced to the applications as a {@link TenantMemberEvent} (#9180) - unless
@@ -95,8 +96,7 @@ class TenantUserSignInListener {
                 events.publishEvent(new TenantMemberEvent(TenantMemberEvent.Kind.SIGN_IN, event.tenantId(), email, event.name()));
             }
         } catch (RuntimeException e) {
-            LOGGER.warn("Could not record that [{}] entered tenant [{}]", LogSanitizer.sanitize(event.principal()),
-                    LogSanitizer.sanitize(event.tenantId()), e);
+            LOGGER.warn("Could not record a sign-in to tenant [{}]", LogSanitizer.sanitize(event.tenantId()), e);
         }
     }
 

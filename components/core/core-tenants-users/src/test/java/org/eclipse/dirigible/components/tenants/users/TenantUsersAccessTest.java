@@ -122,6 +122,18 @@ class TenantUsersAccessTest {
     }
 
     @Test
+    void aPrincipalWithoutAnEmailIsNeverNamedInTheLog() {
+        SecurityContextHolder.getContext()
+                             .setAuthentication(new UsernamePasswordAuthenticationToken("O'Neil, Ann", "n/a", List.of()));
+
+        List<String> log = LogCapture.of(TenantUsersAccess.class, () -> assertEquals("O'Neil, Ann", access.requestedBy()));
+
+        assertFalse(log.toString()
+                       .contains("Neil"),
+                "the line names the principal: " + log);
+    }
+
+    @Test
     void thereIsNoRequesterWithoutAnAuthentication() {
         assertNull(access.requestedBy());
     }

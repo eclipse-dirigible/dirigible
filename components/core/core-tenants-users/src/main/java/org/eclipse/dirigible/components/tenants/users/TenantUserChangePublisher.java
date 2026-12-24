@@ -24,6 +24,11 @@ import tools.jackson.databind.ObjectMapper;
  * Publishes the Owners' change requests to the configured queue. There is nothing to write first
  * and nothing to compensate: the replica changes only when the provisioning system says what it
  * did, so a request the broker refused is simply answered 503 and the Owner tries again.
+ *
+ * <p>
+ * Its log lines name the request, what it asks for and the tenant, never the person it is about or
+ * the Owner who asked: both are e-mail addresses, and the request id is what the answer to the
+ * Owner and the provisioning system's own record carry.
  */
 @Component
 @Conditional(TenantUsersEnabledCondition.class)
@@ -68,8 +73,7 @@ class TenantUserChangePublisher {
             throw new TenantUsersException(HttpStatus.SERVICE_UNAVAILABLE, "PUBLISH_FAILED",
                     "The change could not be sent - try again in a moment");
         }
-        LOGGER.info("Published change request [{}]: [{}] of [{}] in tenant [{}] with roles {} to [{}]",
-                LogSanitizer.sanitize(request.requestId()), request.action(), LogSanitizer.sanitize(request.email()),
-                LogSanitizer.sanitize(request.tenantId()), request.roles(), LogSanitizer.sanitize(queue));
+        LOGGER.info("Published change request [{}]: [{}] in tenant [{}] with roles {} to [{}]", LogSanitizer.sanitize(request.requestId()),
+                request.action(), LogSanitizer.sanitize(request.tenantId()), request.roles(), LogSanitizer.sanitize(queue));
     }
 }
