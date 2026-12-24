@@ -191,6 +191,12 @@ class IntentBalanceWindowIT extends IntegrationTest {
         assertAmount("107", row(open, "Account Code", "411"), "Debit");
         assertEquals(4, count(TRIAL_BALANCE, Map.of()));
 
+        // An open start leaves nothing to open with; the end still bounds the accounts listed.
+        List<Map<String, Object>> fromTheStart = search(TRIAL_BALANCE, Map.of("toDate", "2026-01-31"));
+        assertEquals(List.of("411", "501", "701"), values(fromTheStart, "Account Code"));
+        assertAmount("0", row(fromTheStart, "Account Code", "411"), "Opening Debit");
+        assertAmount("130", row(fromTheStart, "Account Code", "411"), "Debit");
+
         // A window given backwards still opens with everything before its fromDate.
         List<Map<String, Object>> backwards = search(TRIAL_BALANCE, Map.of("fromDate", "2026-03-01", "toDate", "2026-01-31"));
         assertAmount("137", row(backwards, "Account Code", "411"), "Opening Debit");

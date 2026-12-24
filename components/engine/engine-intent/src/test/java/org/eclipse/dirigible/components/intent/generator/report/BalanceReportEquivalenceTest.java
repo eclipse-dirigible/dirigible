@@ -66,7 +66,8 @@ class BalanceReportEquivalenceTest {
     /** An account whose only line stands on an entry without a date. */
     private static final int ACCOUNT_UNDATED_ONLY = 9;
     /** The bound on the lines a balance reads: the later end of its window. */
-    private static final String READ_BOUND = "<= GREATEST(CAST(:toDate AS DATE), CAST(:fromDate AS DATE))";
+    private static final String READ_BOUND =
+            "<= CASE WHEN CAST(:toDate AS DATE) < CAST(:fromDate AS DATE)" + " THEN CAST(:fromDate AS DATE) ELSE CAST(:toDate AS DATE) END";
     /** H2 types the two divisors a digit apart, so a quotient differs around its 70th decimal. */
     private static final int COMPARED_DECIMALS = 30;
 
@@ -205,7 +206,7 @@ class BalanceReportEquivalenceTest {
         assertTrue(query.contains(bound), query);
         String unbounded =
                 query.contains(joined + bound) && !joined.isEmpty() ? query.replace(joined + bound, "") : query.replace(bound, "TRUE");
-        assertFalse(unbounded.contains("GREATEST"), unbounded);
+        assertFalse(unbounded.contains(READ_BOUND), unbounded);
         assertEquivalent(report, unbounded + "\nHAVING MIN(" + date + ") " + READ_BOUND, query);
     }
 

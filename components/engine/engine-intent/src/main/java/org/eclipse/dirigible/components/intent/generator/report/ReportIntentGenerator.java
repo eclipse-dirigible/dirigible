@@ -1806,14 +1806,16 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * <p>
      * The bound is the later end of the window: {@code :toDate}, except for a window given backwards,
      * whose opening total reaches up to {@code :fromDate}. One plain comparison, so the report editor's
-     * builder owns it as a condition row; the casts type the parameters where only a function sees
-     * them.
+     * builder owns it as a condition row. A {@code CASE}, as not every shipped dialect has
+     * {@code GREATEST}; the casts type the parameters where no column does. Neither is ever null: the
+     * repository binds the all-time default for a bound the request leaves out.
      *
      * @param date the qualified date column
      * @return the condition row
      */
     private static Map<String, Object> balanceReadCondition(String date) {
-        return condition(date, "<=", "GREATEST(CAST(:toDate AS DATE), CAST(:fromDate AS DATE))");
+        return condition(date, "<=", "CASE WHEN CAST(:toDate AS DATE) < CAST(:fromDate AS DATE) THEN CAST(:fromDate AS DATE)"
+                + " ELSE CAST(:toDate AS DATE) END");
     }
 
     /**

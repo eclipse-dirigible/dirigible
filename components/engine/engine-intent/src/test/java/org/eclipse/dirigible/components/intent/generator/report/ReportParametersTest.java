@@ -232,8 +232,9 @@ class ReportParametersTest {
         assertEquals(List.of("fromDate", "toDate", "account"), rows(document, "parameters").stream()
                                                                                            .map(parameter -> parameter.get("name"))
                                                                                            .toList());
-        assertTrue(query(document).contains("WHERE Entry.\"ENTRY_ENTRY_DATE\" <= GREATEST(CAST(:toDate AS DATE), CAST(:fromDate AS DATE))"
-                + " AND COALESCE(Entry.\"ENTRY_ACCOUNT\", '') = :account"), query(document));
+        assertTrue(query(document).contains("WHERE Entry.\"ENTRY_ENTRY_DATE\" <= CASE WHEN CAST(:toDate AS DATE) < CAST(:fromDate AS DATE)"
+                + " THEN CAST(:fromDate AS DATE) ELSE CAST(:toDate AS DATE) END" + " AND COALESCE(Entry.\"ENTRY_ACCOUNT\", '') = :account"),
+                query(document));
     }
 
     @Test
