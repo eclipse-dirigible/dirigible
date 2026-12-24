@@ -361,6 +361,17 @@ public class ${name}Controller {
         // The record as it is stored now, with the proposed values over it: what its form would send.
         ${name}Entity entity = repository.findOne(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "${name} not found"));
+#set($toolReleases = false)
+#foreach($property in $properties)
+#if($property.followsKind && $property.followsKind != "addDays" && $property.followsDerived != "true")
+#if(!$toolReleases)
+#set($toolReleases = true)
+        // Left out unless proposed, as the form does with a relation nobody picked: sent as stored it would
+        // read as a pick, and the write keeps it or lets it follow a proposed input (#9634).
+#end
+        entity.${property.name} = null;
+#end
+#end
 #foreach($toolField in $tool.fieldProperties)
         if (input.${toolField.name}() != null) {
             entity.${toolField.name} = input.${toolField.name}();

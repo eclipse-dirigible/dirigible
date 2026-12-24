@@ -354,6 +354,96 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
                                                  .body("Account", equalTo(account)));
     }
 
+    /** Whoever may not read the target cannot pick a record, so the form must not ask for one. */
+    @Test
+    void a_required_relation_the_form_cannot_look_up_does_not_keep_a_corrected_save_back() {
+        generateAndPublish();
+        int first = create("/account/AccountController", Map.of("Number", "1200"));
+        int second = create("/account/AccountController", Map.of("Number", "1300"));
+        int voucher = create("/voucher/VoucherController", Map.of("Code", "1200"));
+        ide.openHomePage();
+        browser.openPath(APP + "/Voucher/" + voucher + "/edit");
+        assertFollowed("Code", "Account", "follows|" + first + "|" + first, "the account of 1200");
+
+        Selenide.executeJavaScript(FAIL_LOOKUPS);
+        set("Code", "Code", "'99'");
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Code')).save();");
+        assertFollowed("Code", "Account", "follows||", "the server found no account for 99, and the form shows none");
+        set("Code", "Code", "'1300'");
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Code')).save();");
+        assertStoredAccount("/voucher/VoucherController/" + voucher, "1300", second);
+    }
+
+    /** A document stays open after a save: what the server stored is not a pick of the user's. */
+    @Test
+    void a_document_header_saved_twice_follows_twice_without_a_lookup() {
+        generateAndPublish();
+        create("/account/AccountController", Map.of("Number", "10"));
+        int twenty = create("/account/AccountController", Map.of("Number", "20"));
+        int thirty = create("/account/AccountController", Map.of("Number", "30"));
+        int receipt = create("/receipt/ReceiptController", Map.of("Code", "10"));
+        ide.openHomePage();
+        browser.openPath(APP + "/Receipt/" + receipt + "/edit");
+        assertFollowedReceipt(receipt, twenty, thirty);
+    }
+
+    private void assertFollowedReceipt(int receipt, int twenty, int thirty) {
+        String path = "/receipt/ReceiptController/" + receipt;
+        assertRendered("Code");
+        awaitLookups();
+        Selenide.executeJavaScript(FAIL_LOOKUPS);
+        set("Code", "Code", "'20'");
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Code')).save();");
+        assertStoredAccount(path, "20", twenty);
+        assertHeld("Code", "Account", twenty);
+        awaitLookups();
+
+        set("Code", "Code", "'30'");
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Code')).save();");
+        assertStoredAccount(path, "30", thirty);
+        assertHeld("Code", "Account", thirty);
+        awaitLookups();
+
+        // A pick on the same page is still a pick.
+        set("Code", "Account", "'" + twenty + "'");
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Code')).save();");
+        assertStoredAccount(path, "30", twenty);
+        awaitLookups();
+        set("Code", "Code", "'10'");
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Code')).save();");
+        assertStoredAccount(path, "10", twenty);
+    }
+
+    private void assertStoredAccount(String path, String code, int account) {
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(API + path)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("Code", equalTo(code))
+                                                 .body("Account", equalTo(account)));
+    }
+
+    /** Polls until the page has a form for the property. */
+    private static void assertRendered(String anchor) {
+        poll("return String(!!document.getElementById('f_" + anchor + "'));", "true", "the form is shown");
+    }
+
+    /** Polls until the form holds the key for the property. */
+    private static void assertHeld(String anchor, String property, int expected) {
+        poll("return String(Alpine.$data(document.getElementById('f_" + anchor + "')).form." + property + ");", String.valueOf(expected),
+                property);
+    }
+
+    private static void poll(String script, String expected, String message) {
+        long deadline = System.currentTimeMillis() + POLL_TIMEOUT_MILLIS;
+        String value = Selenide.executeJavaScript(script);
+        while (!expected.equals(value) && System.currentTimeMillis() < deadline) {
+            Selenide.sleep(POLL_INTERVAL_MILLIS);
+            value = Selenide.executeJavaScript(script);
+        }
+        assertEquals(expected, value, message);
+    }
+
     @Test
     void a_document_header_follows_a_lookup_by_a_field_that_is_not_the_key() {
         generateAndPublish();

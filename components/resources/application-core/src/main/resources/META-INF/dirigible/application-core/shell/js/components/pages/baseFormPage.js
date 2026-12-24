@@ -128,18 +128,35 @@ function baseFormPage() {
      */
     releaseUnanswered(follows, payload) {
       this.unanswered = [];
-      const unanswered = (name, seen = []) => {
-        const relation = follows.find((f) => f.name === name);
-        const state = relation && this['follows' + name];
-        return !!state && state.on && !seen.includes(name) && (!!state.failed || unanswered(relation.by, [...seen, name]));
-      };
       const released = { ...payload };
       for (const { name, derived } of follows) {
-        if (derived || !(name in payload) || !unanswered(name)) continue;
+        if (derived || !(name in payload) || !this.isUnanswered(follows, name)) continue;
         released[name] = null;
         this.unanswered.push(name);
       }
       return released;
+    },
+    /** Whether the server decides on the following relation `name`: a save sends it empty (releaseUnanswered). */
+    isUnanswered(follows, name, seen = []) {
+      const relation = follows.find((f) => f.name === name);
+      const state = relation && this['follows' + name];
+      return !!state && state.on && !seen.includes(name)
+        && (!!state.failed || this.isUnanswered(follows, relation.by, [...seen, name]));
+    },
+
+    /**
+     * After the form took over the stored record again (a save that stays on the page, a re-read): what
+     * the following relations hold is the server's by now, not a pick, so whether each one follows is
+     * decided anew, by the first answer for the stored input. The first load of a page leaves it to init.
+     */
+    refollow(follows) {
+      if (this.isPreview) return;
+      const relations = follows.filter(({ name, derived }) => !derived && this['follows' + name]);
+      for (const { name, by } of relations) {
+        Object.assign(this['follows' + name],
+          { on: true, value: String(this.form[name] ?? ''), decided: false, failed: false, from: this.form[by] });
+      }
+      for (const { name } of relations) this.following(this['applyFollows' + name]());
     },
     // The relations the running save sent empty for that reason.
     unanswered: [],

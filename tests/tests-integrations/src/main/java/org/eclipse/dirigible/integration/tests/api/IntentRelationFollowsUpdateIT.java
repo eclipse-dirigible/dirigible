@@ -58,6 +58,7 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
     private static final String SHIFTS = API + "/shift/ShiftController";
     private static final String PASSES = API + "/pass/PassController";
     private static final String SITES = API + "/site/SiteController";
+    private static final String TAGS = API + "/tag/TagController";
     private static final String BADGES = API + "/badge/BadgeController";
     private static final long TIMEOUT_SECONDS = 90;
 
@@ -161,6 +162,25 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
                   - { name: code, type: string, length: 20, calculatedActionOnUpdate: BadgeCodeAction }
                 relations:
                   - { name: Account, kind: manyToOne, to: Account, required: true, follows: "lookup(number, code)" }
+              - name: Tag
+                imports: |
+                  import custom.TagCodeAction;
+                  import custom.TagSourceAction;
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: note, type: string, length: 20 }
+                  - { name: code, type: string, length: 20, calculatedActionOnUpdate: TagCodeAction }
+                relations:
+                  - { name: Source, kind: manyToOne, to: SettlementClass, calculatedActionOnUpdate: TagSourceAction }
+                  - { name: Team,   kind: manyToOne, to: Team, follows: "lookup(name, code)" }
+                  - { name: Backup, kind: manyToOne, to: Team, follows: { of: "lookup(name, code)", otherwise: South } }
+                  - { name: Lead,   kind: manyToOne, to: Team, follows: "Source.Team" }
+
+            tools:
+              - name: change_account
+                description: Changes the number of an account.
+                update: Account
+                fields: [number]
 
             seeds:
               - name: teams
@@ -174,6 +194,11 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
                   - { id: 1, name: None, Team: 2 }
                   - { id: 2, name: First, Team: 1 }
                   - { id: 3, name: Second, Team: 2 }
+              - name: tags
+                entity: Tag
+                rows:
+                  - { id: 1, note: empty,  code: North, Source: 2 }
+                  - { id: 2, note: filled, code: North, Source: 2, Team: 1, Backup: 1, Lead: 1 }
               - name: workorders
                 entity: WorkOrder
                 rows:
@@ -210,6 +235,44 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
                 @Override
                 public String calculate(BadgeEntity badge) {
                     return badge.Code == null ? "B10" : badge.Code;
+                }
+            }
+            """;
+
+    /** Computes another code than the stored one. */
+    private static final String TAG_CODE_ACTION = """
+            package custom;
+
+            import org.eclipse.dirigible.sdk.component.Component;
+            import org.eclipse.dirigible.sdk.db.CalculatedField;
+
+            import gen.followsupdate.data.tag.TagEntity;
+
+            @Component
+            public class TagCodeAction implements CalculatedField<TagEntity, String> {
+
+                @Override
+                public String calculate(TagEntity tag) {
+                    return "computed";
+                }
+            }
+            """;
+
+    /** Computes another record than the stored one. */
+    private static final String TAG_SOURCE_ACTION = """
+            package custom;
+
+            import org.eclipse.dirigible.sdk.component.Component;
+            import org.eclipse.dirigible.sdk.db.CalculatedField;
+
+            import gen.followsupdate.data.tag.TagEntity;
+
+            @Component
+            public class TagSourceAction implements CalculatedField<TagEntity, Integer> {
+
+                @Override
+                public Integer calculate(TagEntity tag) {
+                    return 3;
                 }
             }
             """;
@@ -378,7 +441,29 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
         assertShift(2, "second");
         update(SHIFTS, 2, "\"Note\":\"discarded\",\"WorkOrder\":2");
         assertShift(2, "discarded");
-        shiftLogs.assertLoggedMessage("carried system-owned WorkOrder=2", Level.WARN);
+        shiftLogs.assertLoggedMessage("carried system-owned", Level.WARN);
+    }
+
+    /** What a proposal of an update tool writes: a relation it does not name was sent by nobody. */
+    @Test
+    void an_update_tool_leaves_a_relation_it_does_not_name_to_the_write() {
+        int parent = create(ACCOUNTS, "{\"Number\":\"81\"}");
+        int other = create(ACCOUNTS, "{\"Number\":\"82\"}");
+        int followed = create(ACCOUNTS, "{\"Number\":\"811\"}");
+        int picked = create(ACCOUNTS, "{\"Number\":\"812\",\"Parent\":" + other + "}");
+        assertEquals(parent, readInt(ACCOUNTS + "/" + followed, "Parent"));
+
+        for (int account : List.of(followed, picked)) {
+            restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                     .body("{\"Number\":\"82" + account + "\"}")
+                                                     .when()
+                                                     .put(ACCOUNTS + "/tools/change_account/" + account)
+                                                     .then()
+                                                     .statusCode(200),
+                    TIMEOUT_SECONDS);
+        }
+        assertEquals(other, readInt(ACCOUNTS + "/" + followed, "Parent"), "followed the number the tool changed");
+        assertEquals(other, readInt(ACCOUNTS + "/" + picked, "Parent"), "the pick stays");
     }
 
     /** The checks before the write follow the same input the write stores: its normalized text. */
@@ -420,6 +505,28 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
         update(BADGES, badge, "\"Note\":\"only the note\"");
         assertEquals(account, readInt(BADGES + "/" + badge, "Account"));
         assertEquals("B10", readString(BADGES + "/" + badge, "Code"));
+    }
+
+    /**
+     * The value such an input gets is not known when the relation is looked up, and the stored one is
+     * about to be replaced: an empty relation is not filled from it, a stored one stays.
+     */
+    @Test
+    void an_empty_relation_is_not_filled_from_the_value_a_calculation_replaces() {
+        String empty = TAGS + "/1";
+        update(TAGS, 1, "\"Note\":\"changed\"");
+        assertEquals("computed", readString(empty, "Code"));
+        assertEquals(3, readInt(empty, "Source"));
+        assertNull(readInt(empty, "Team"), "the team of the replaced code");
+        assertEquals(SOUTH, readInt(empty, "Backup"), "nothing to follow gives the otherwise: record");
+        assertNull(readInt(empty, "Lead"), "the team of the replaced source");
+
+        String filled = TAGS + "/2";
+        update(TAGS, 2, "\"Note\":\"changed\"");
+        assertEquals("computed", readString(filled, "Code"));
+        assertEquals(NORTH, readInt(filled, "Team"));
+        assertEquals(NORTH, readInt(filled, "Backup"));
+        assertEquals(NORTH, readInt(filled, "Lead"));
     }
 
     private void assertShift(int shift, String note) {
@@ -490,6 +597,8 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
     private void deployProject() {
         writeFile("app.intent", INTENT_YAML);
         writeFile("custom/BadgeCodeAction.java", BADGE_CODE_ACTION);
+        writeFile("custom/TagCodeAction.java", TAG_CODE_ACTION);
+        writeFile("custom/TagSourceAction.java", TAG_SOURCE_ACTION);
         AtomicReference<List<Map<String, Object>>> plan = new AtomicReference<>();
         restAssuredExecutor.execute(() -> plan.set(given().when()
                                                           .post("/services/ide/intent/generate?workspace=" + WORKSPACE + "&project="

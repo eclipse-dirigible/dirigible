@@ -617,6 +617,9 @@ document.addEventListener('alpine:init', () => {
           ? [] : String(this.form.${property.name}).split(',').map(v => v.trim());
 #end
 #end
+#if($followedRelationsJs)
+      if (!optionsLoaded) this.refollow(${followedRelationsJs});
+#end
       await this.ensureHeldOptions();
       // The header now holds exactly what the server holds: that is the state every exit is compared
       // against (issue #7359). Re-taken after every item change, which re-reads the header too.
@@ -1032,15 +1035,16 @@ document.addEventListener('alpine:init', () => {
     // ----- Header (master) save ------------------------------------------------------------------
     // A read-only following relation (#9475) is not checked here: the server derives it on save and
     // names the field to correct when it finds no record.
+    // A following relation whose lookup failed is not either: the server looks it up (releaseUnanswered).
     validationSchema() {
       return {
 ## Nor is a relation the server reads off a related row on a create (`init: { from: }`, #9305): the
 ## form has no input for it.
 #foreach($property in $properties)
 #if(!$property.dataAutoIncrement && !$property.isCalculatedProperty && $property.followsDerived != "true" && $property.aggregate != "true" && $property.isRequiredProperty == "true" && !$property.dataDefaultValue && !$property.relationshipInitFrom)
-        ${property.name}: [{ rule: 'required', message: T('$projectName:${tprefix}.messages.error.required', 'This field is required.') }],
+        ${property.name}: #if($followedRelationsJs && $property.followsKind && $property.followsKind != "addDays")this.isUnanswered(${followedRelationsJs}, '${property.name}') ? [] : #end[{ rule: 'required', message: T('$projectName:${tprefix}.messages.error.required', 'This field is required.') }],
 #elseif($property.requiredByChecksJs)
-        ${property.name}: [...this.requiredCheckRules('${property.name}')#if($property.widgetType == "EMAIL"), { rule: 'email', message: T('$projectName:${tprefix}.messages.error.email', 'Enter a valid email address.') }#end],
+        ${property.name}: #if($followedRelationsJs && $property.followsKind && $property.followsKind != "addDays")this.isUnanswered(${followedRelationsJs}, '${property.name}') ? [] : #end[...this.requiredCheckRules('${property.name}')#if($property.widgetType == "EMAIL"), { rule: 'email', message: T('$projectName:${tprefix}.messages.error.email', 'Enter a valid email address.') }#end],
 #elseif(!$property.dataAutoIncrement && !$property.isCalculatedProperty && $property.aggregate != "true" && $property.widgetType == "EMAIL")
         ${property.name}: [{ rule: 'email', message: T('$projectName:${tprefix}.messages.error.email', 'Enter a valid email address.') }],
 #end

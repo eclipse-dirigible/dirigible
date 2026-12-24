@@ -154,8 +154,10 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
     #end
 #end
 ## The inputs of a following value (intent follows:) that an update does not store as the payload carries
-## them: a system-owned one is restored from the stored row, a calculated one is computed after the
-## follow step. applyFollowsOnUpdate judges them as the row keeps them.
+## them. A system-owned one is restored from the stored row, so the follow step reads it from there
+## (withKeptFollowsInputs). A calculated one is computed after that step: left out, its value is not known
+## yet, so it is no reason to follow again (releaseFollowed) - and the stored value, about to be replaced,
+## is not looked up either (#9800).
 #set($followsRestoredInputs = [])
 #set($followsComputedInputs = [])
 #foreach($property in $properties)
@@ -166,12 +168,12 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 #end
 #end
 #if($followsReads && $property.isCalculatedProperty && ($property.calculatedPropertyExpressionUpdate || $property.calculatedActionOnUpdate))
-#set($ignore = $followsComputedInputs.add($property))
+#set($ignore = $followsComputedInputs.add($property.name))
 #elseif($followsReads && $preservedOnUpdate.contains($property))
 #set($ignore = $followsRestoredInputs.add($property))
 #end
 #end
-#set($hasKeptFollowsInputs = $followsRestoredInputs.size() > 0 || $followsComputedInputs.size() > 0)
+#set($hasKeptFollowsInputs = $followsRestoredInputs.size() > 0)
 ## Does any owned child REFUSE the master's delete (whenMasterDeleted: refuse)? Those checks are
 ## emitted as a block before the first cascade, so the refusal cannot arrive after a sibling's rows
 ## are already deleted - see deleteOwnedChildren.
@@ -470,7 +472,8 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## emptied, and so followed again.
 #macro(releaseFollowed $property $input)
 #if($property.followsDerived != "true")
-        if (stored != null && arrived.${property.name} == null && stored.${property.name} != null
+        if (stored != null && arrived.${property.name} == null && stored.${property.name} != null#if($followsComputedInputs.contains($input)) && entity.${input} != null#end
+
                 && !java.util.Objects.equals(stored.${input}, entity.${input})
                 && stored.${property.name}.equals(automatic${property.name}(stored))) {
             entity.${property.name} = null;
@@ -2855,8 +2858,8 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($haveCalculatedPropertyOnCreate || $haveCreateDefaults || $hasResolveCopies || $haveFollows)
         ${name}Entity entity = copyOf(submitted);
 #applyDefaults()
-        // The values as save() stores them, before anything reads one: a relation that follows a
-        // text looks up the normalized one.
+## The values as save() stores them, before anything reads one: a relation that follows a
+## text looks up the normalized one.
 #normalizeSubsets()
 #normalizeInput()
 #if($hasResolveCopies)
@@ -2907,8 +2910,8 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
 #if($haveCalculatedPropertyOnUpdate || $preservedOnUpdate.size() > 0 || $keptWhenOmitted.size() > 0 || $hasResolveCopies || $haveDerivedFollows)
         ${name}Entity entity = copyOf(submitted);
-        // The values as update() stores them, before anything compares one with the stored row: a
-        // relation that follows a text must see the same change as the write does.
+## The values as update() stores them, before anything compares one with the stored row: a
+## relation that follows a text must see the same change as the write does.
 #if($multilingual == "true" && $haveFilledRelationFollows)
         keepBaseValues(entity);
 #end
@@ -3349,10 +3352,9 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($hasKeptFollowsInputs)
 
     /**
-     * The given ${name} with the inputs of its following values as this update leaves them in the row,
-     * for the platform writes them itself: a system-owned one ({@code readOnly}, a document number)
-     * holds the stored value whatever the payload carries, and one that is calculated on update - after
-     * the relations are followed - counts as unchanged when the payload leaves it out.
+     * The given ${name} with the system-owned inputs of its following values ({@code readOnly}, a
+     * document number) as this update leaves them in the row: the stored ones, whatever the payload
+     * carries.
      *
      * @param entity the record about to be updated, not touched
      * @param stored the row as it is stored, or {@code null} when it was not read yet
@@ -3366,11 +3368,6 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         ${name}Entity copy = copyOf(entity);
 #foreach($property in $followsRestoredInputs)
         copy.${property.name} = row.${property.name};
-#end
-#foreach($property in $followsComputedInputs)
-        if (copy.${property.name} == null) {
-            copy.${property.name} = row.${property.name};
-        }
 #end
         return copy;
     }
