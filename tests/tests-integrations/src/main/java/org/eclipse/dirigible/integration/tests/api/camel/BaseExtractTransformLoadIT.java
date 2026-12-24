@@ -65,12 +65,29 @@ abstract class BaseExtractTransformLoadIT extends IntegrationTest {
                .until(() -> logAsserter.containsMessage(message, level));
     }
 
+    /**
+     * Waits for the replicated orders for three periods of the routes' ten-second cron: a route may
+     * fire before the project's CSV data is imported, and that run replicates nothing yet logs its
+     * success, so the orders arrive with a later run. Both routes upsert, so further runs leave the
+     * same rows.
+     */
     protected void assertDatabaseETLCompletion() {
         DataSource dataSource = dataSourcesManager.getDefaultDataSource();
         AssertDbConnection connection = AssertDbConnectionFactory.of(dataSource)
                                                                  .create();
 
+        await().atMost(30, TimeUnit.SECONDS)
+               .pollInterval(1, TimeUnit.SECONDS)
+               .untilAsserted(() -> assertOrdersReplicated(connection));
+    }
+
+    /**
+     * Builds the table anew on every call, because it keeps the rows it has read once, and orders it,
+     * because an upsert may move a row on PostgreSQL.
+     */
+    private static void assertOrdersReplicated(AssertDbConnection connection) {
         Table ordersTable = connection.table("\"ORDERS\"")
+                                      .columnsToOrder(new Table.Order[] {Table.Order.asc("\"ID\"")})
                                       .build();
 
         Assertions.assertThat(ordersTable)
