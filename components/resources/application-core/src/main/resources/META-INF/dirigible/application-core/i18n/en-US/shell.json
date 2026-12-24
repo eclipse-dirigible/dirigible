@@ -187,6 +187,8 @@
         "custom": "Custom",
         "last7Days": "Last 7 days",
         "last30Days": "Last 30 days",
+        "next30Days": "Next 30 days",
+        "next90Days": "Next 90 days",
         "currentMonth": "Current month",
         "previousMonth": "Previous month",
         "currentQuarter": "Current quarter",

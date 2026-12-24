@@ -121,6 +121,25 @@ class ReportPeriodTest {
     }
 
     @Test
+    void aForwardPresetReachesPastTheEndOfTheCurrentPeriod() {
+        // #9479: rows dated ahead (booked leave) need a bounded default that is not over at the end
+        // of this month / quarter / year.
+        Map<String, Object> document = document("""
+                  - name: UpcomingOrders
+                    source: OrderLine
+                    dimensions: [product.name]
+                    measures: ["sum(quantity)"]
+                    period: { target: orderedOn, default: next90Days, presets: [next30Days, next90Days, currentYear] }
+                """);
+        assertEquals(List.of(Map.of("name", "fromDate", "type", "DATE", "initial", "CURRENT_DATE"),
+                Map.of("name", "toDate", "type", "DATE", "initial", "CURRENT_DATE+P89D")), parameters(document));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> presets = (List<Map<String, Object>>) ((Map<String, Object>) document.get("period")).get("presets");
+        assertEquals(Map.of("name", "next30Days", "from", "CURRENT_DATE", "to", "CURRENT_DATE+P29D"), presets.get(0));
+        assertEquals(Map.of("name", "next90Days", "from", "CURRENT_DATE", "to", "CURRENT_DATE+P89D"), presets.get(1));
+    }
+
+    @Test
     void aCustomDefaultOpensOnAllTime() {
         Map<String, Object> document = document("""
                   - name: OrderedProducts
