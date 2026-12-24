@@ -647,7 +647,9 @@ category keyed by the number's first digit, its Settlement Class its Parent's. T
 selects them in the form before save; a record the user picks stays, and the server fills only a
 relation that arrives empty. No match (or, for `lookup`, several) leaves it empty. An update that
 leaves the relation out follows a changed input too (#9634), unless the stored record is the user's
-own, i.e. differs from what the stored input gives:
+own, i.e. differs from what the stored input gives. Rows an earlier version left behind their input
+are not repaired: they differ from it too, so they read as the user's own pick. An input that is
+calculated on the write is computed after the lookup, which does not see it (#9800):
 
 ```yaml
 relations:

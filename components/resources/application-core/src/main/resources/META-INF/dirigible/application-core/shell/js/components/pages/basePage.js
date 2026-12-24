@@ -396,9 +396,10 @@ function basePage() {
     leaveBusy: false,
     leaveProceed: null,
 
-    dirtySnapshot() {
+    dirtySnapshot(saved) {
       try {
-        return JSON.stringify(typeof this.toPayload === 'function' ? this.toPayload() : this.form);
+        const payload = typeof this.toPayload === 'function' ? this.toPayload() : this.form;
+        return JSON.stringify(saved ? { ...payload, ...saved } : payload);
       } catch (e) {
         console.error('[leaveGuard] could not snapshot the form', e);
         return null;
@@ -407,8 +408,9 @@ function basePage() {
 
     // Declare the current buffer saved. Called after a load and after every successful save; the page
     // registers with the shared guard from here, so the guard is armed exactly while a form is open.
-    markPristine() {
-      this.pristine = this.dirtySnapshot();
+    // `saved` names the values the server holds where the buffer may already hold a later edit.
+    markPristine(saved) {
+      this.pristine = this.dirtySnapshot(saved);
       if (!this.pickerChanges) {
         this.pickerChanges = 1;
         this.listenOnWindow('change', () => { this.pickerChanges++; });
@@ -612,20 +614,35 @@ function basePage() {
 
     /**
      * After a refusal that names `name`: a relation that was sent empty is shown empty, so that the
-     * message is about what the user sees, and picking the record it had is a pick.
+     * message is about what the user sees, and picking the record it had is a pick. One the user picked
+     * while the save was running stays.
      */
     showReleased(buffer, name) {
       const tracked = this.followed[buffer];
-      if (tracked && tracked.released[name]) this[buffer][name] = '';
+      if (tracked && tracked.released[name] && !tracked.picked[name]) this[buffer][name] = '';
     },
 
-    /** After a save that stays on the form: take over the relations the server filled in the `saved` row. */
-    adoptFollowed(buffer, follows, saved) {
-      if (!saved) return;
+    /**
+     * After a save that stays on the form: take over the relations the server filled in the `saved` row.
+     * `sent` is what the buffer held when the save started - a relation that holds another record by now
+     * was picked while the save was running, and stays the user's pick.
+     */
+    adoptFollowed(buffer, follows, saved, sent) {
+      const row = saved || sent;
+      const picked = follows.map(({ name }) => name)
+        .filter((name) => name in this[buffer] && String(this[buffer][name] ?? '') !== String(sent[name] ?? ''));
       for (const { name } of follows) {
-        if (name in this[buffer]) this[buffer][name] = saved[name] == null ? '' : String(saved[name]);
+        if (name in this[buffer] && !picked.includes(name)) this[buffer][name] = row[name] == null ? '' : String(row[name]);
       }
-      this.trackFollowed(buffer, follows, saved);
+      this.trackFollowed(buffer, follows, row);
+      for (const name of picked) this.followed[buffer].picked[name] = true;
+    },
+
+    /** The followed relations of `buffer` as the server holds them, in the shape of the save payload. */
+    savedFollowed(buffer) {
+      const { follows, stored } = this.followed[buffer];
+      return Object.fromEntries(follows.filter(({ name }) => name in this[buffer])
+        .map(({ name }) => [name, stored[name] == null ? null : String(stored[name])]));
     },
 
     /** Whether a relation is filled by the server from another field of its record. */

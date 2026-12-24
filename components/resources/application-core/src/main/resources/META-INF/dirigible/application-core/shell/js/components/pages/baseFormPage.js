@@ -127,6 +127,7 @@ function baseFormPage() {
      * A relation read through such a one is unanswered with it; one the user picked is theirs.
      */
     releaseUnanswered(follows, payload) {
+      this.unanswered = [];
       const unanswered = (name, seen = []) => {
         const relation = follows.find((f) => f.name === name);
         const state = relation && this['follows' + name];
@@ -134,9 +135,25 @@ function baseFormPage() {
       };
       const released = { ...payload };
       for (const { name, derived } of follows) {
-        if (!derived && name in payload && unanswered(name)) released[name] = null;
+        if (derived || !(name in payload) || !unanswered(name)) continue;
+        released[name] = null;
+        this.unanswered.push(name);
       }
       return released;
+    },
+    // The relations the running save sent empty for that reason.
+    unanswered: [],
+
+    /**
+     * After a refusal that names `name`: a relation that was sent empty is shown empty, so that the
+     * message is about what the user sees, and picking the record it had is a pick. One the user picked
+     * while the save was running stays.
+     */
+    showUnanswered(name) {
+      const state = this['follows' + name];
+      if (!this.unanswered.includes(name) || !state.on) return;
+      state.value = null;
+      this.form[name] = '';
     },
 
     // The error of a field a check required goes once the check's condition no longer holds (#9626):
@@ -205,6 +222,7 @@ function baseFormPage() {
       // map it onto that field and say what the server said.
       const named = App.services.apiErrors.namedProperty(err, Object.keys(this.form || {}));
       if (named) {
+        this.showUnanswered(named);
         const message = App.services.apiErrors.messageWithLabels(err, this.fieldLabels);
         this.errors = { [named]: message, __summary: message };
         this.rememberServerErrors();

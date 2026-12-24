@@ -84,6 +84,12 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
                   - { name: code, type: string, length: 20 }
                 relations:
                   - { name: Account, kind: manyToOne, to: Account, follows: "lookup(number, code)" }
+              - name: Voucher
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: code, type: string, length: 20 }
+                relations:
+                  - { name: Account, kind: manyToOne, to: Account, required: true, follows: "lookup(number, code)" }
               - name: ReceiptItem
                 fields:
                   - { name: id,      type: integer, primaryKey: true, generated: true }
@@ -120,8 +126,19 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
             window.heldLookups = [];
             var post = App.services.api.post;
             App.services.api.post = function (url, body) {
-              if (!url.endsWith('/AccountController/search') || !body.conditions) return post.apply(this, arguments);
+              if (!url.endsWith('/AccountController/search') || !(body.conditions || []).some(function (c) { return c.propertyName === 'Number'; })) {
+                return post.apply(this, arguments);
+              }
               return new Promise(function (resolve, reject) { window.heldLookups.push({ resolve: resolve, reject: reject }); });
+            };
+            """;
+
+    /** Fails every later lookup of an account by its number. */
+    private static final String FAIL_LOOKUPS = """
+            var post = App.services.api.post;
+            App.services.api.post = function (url, body) {
+              if (!url.endsWith('/AccountController/search') || !body.equals || body.equals.Number == null) return post.apply(this, arguments);
+              return Promise.reject(new Error('the server is not reachable'));
             };
             """;
 
@@ -274,6 +291,67 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
                                                  .body("Number", equalTo("601"))
                                                  .body("Parent", equalTo(sixty))
                                                  .body("SettlementClass", equalTo(special)));
+    }
+
+    /** The first answer the page gets is for a number the record was not stored with. */
+    @Test
+    void a_failed_first_lookup_does_not_make_the_stored_record_the_users_pick() {
+        generateAndPublish();
+        int standard = create("/settlementclass/SettlementClassController", Map.of("Name", "Standard"));
+        int special = create("/settlementclass/SettlementClassController", Map.of("Name", "Special"));
+        int fifty = create("/account/AccountController", Map.of("Number", "50", "SettlementClass", standard));
+        int sixty = create("/account/AccountController", Map.of("Number", "60", "SettlementClass", special));
+        int account = create("/account/AccountController", Map.of("Number", "501"));
+        ide.openHomePage();
+        browser.openPath(APP + "/Account/create");
+        assertFollowed("Number", "Parent", "follows||", "the application is loaded");
+        Selenide.executeJavaScript(HOLD_LOOKUPS);
+        Selenide.executeJavaScript("window.location.hash = '#/Account/" + account + "/edit';");
+        assertHeldLookups(1);
+        Selenide.executeJavaScript("window.heldLookups[0].reject(new Error('the server is not reachable'));");
+        assertFollowed("Number", "SettlementClass", "follows|" + standard + "|" + standard, "the record is loaded, its class followed");
+        assertFollowed("Number", "Parent", "follows||" + fifty, "whose the stored parent is could not be found out");
+
+        set("Number", "Number", "'601'");
+        assertHeldLookups(2);
+        Selenide.executeJavaScript("window.heldLookups[1].resolve([{ Id: " + sixty + ", Number: '60' }]);");
+        awaitLookups();
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Number')).save();");
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(API + "/account/AccountController/" + account)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("Number", equalTo("601"))
+                                                 .body("Parent", equalTo(sixty))
+                                                 .body("SettlementClass", equalTo(special)));
+    }
+
+    @Test
+    void a_refused_required_relation_is_shown_as_it_was_sent_and_can_be_picked_again() {
+        generateAndPublish();
+        int account = create("/account/AccountController", Map.of("Number", "1200"));
+        int voucher = create("/voucher/VoucherController", Map.of("Code", "1200"));
+        ide.openHomePage();
+        browser.openPath(APP + "/Voucher/" + voucher + "/edit");
+        assertFollowed("Code", "Account", "follows|" + account + "|" + account, "the account of 1200");
+
+        Selenide.executeJavaScript(FAIL_LOOKUPS);
+        set("Code", "Code", "'99'");
+        awaitLookups();
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Code')).save();");
+        assertFollowed("Code", "Account", "follows||", "the server found no account for 99, and the form shows none");
+        assertEquals("The 'Account' property is required",
+                Selenide.executeJavaScript("return Alpine.$data(document.getElementById('f_Code')).errors.Account;"));
+
+        set("Code", "Account", "'" + account + "'");
+        assertFollowed("Code", "Account", "own||" + account, "the account picked again is a pick");
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Code')).save();");
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(API + "/voucher/VoucherController/" + voucher)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("Code", equalTo("99"))
+                                                 .body("Account", equalTo(account)));
     }
 
     @Test

@@ -512,7 +512,7 @@ document.addEventListener('alpine:init', () => {
       // the preview always follows - there is no pick of the user's to keep.
       this.follows${property.name} = { on: true, value: null, pass: 0 };
 #else
-      this.follows${property.name} = { on: true, value: null, pass: 0, decided: false };
+      this.follows${property.name} = { on: true, value: null, pass: 0, decided: false, from: this.form.#if($property.followsKind == "path")${property.followsPathRelation}#{else}${property.followsInput}#end };
       this.${dollar}watch('form.${property.name}', (v) => {
         const follows = this.follows${property.name};
         if (v == null || v === '') follows.on = true;
@@ -998,6 +998,15 @@ document.addEventListener('alpine:init', () => {
         return;
       }
       if (pass !== follows.pass) return;
+#if($property.followsDerived != "true")
+      // The lookup for the record as it was loaded failed and the input has changed since: this answer
+      // cannot tell whose the stored record is, so it is the server that decides on save (#9708).
+      if (!follows.decided && (this.form.${property.name} ?? '') !== ''
+          && String(this.form.#if($property.followsKind == "path")${property.followsPathRelation}#{else}${property.followsInput}#end ?? '') !== String(follows.from ?? '')) {
+        follows.failed = true;
+        return;
+      }
+#end
       follows.failed = false;
 #if($property.followsOtherwise)
       // Nothing to follow gives the record the model names (otherwise:, #9475), as the server does.

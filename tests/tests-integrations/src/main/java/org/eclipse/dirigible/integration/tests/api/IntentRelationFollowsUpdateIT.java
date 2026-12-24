@@ -14,6 +14,7 @@ import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.nio.charset.StandardCharsets;
@@ -27,12 +28,15 @@ import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.repository.api.IResource;
 import org.eclipse.dirigible.tests.base.IntegrationTest;
+import org.eclipse.dirigible.tests.framework.logging.LogsAsserter;
 import org.eclipse.dirigible.tests.framework.restassured.RestAssuredExecutor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.annotation.DirtiesContext;
+
+import ch.qos.logback.classic.Level;
 
 /**
  * On an update that leaves a following to-one out, the server keeps the stored record only while
@@ -51,6 +55,10 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
     private static final String RECEIPTS = API + "/receipt/ReceiptController";
     private static final String SLIPS = API + "/slip/SlipController";
     private static final String VOUCHERS = API + "/voucher/VoucherController";
+    private static final String SHIFTS = API + "/shift/ShiftController";
+    private static final String PASSES = API + "/pass/PassController";
+    private static final String SITES = API + "/site/SiteController";
+    private static final String BADGES = API + "/badge/BadgeController";
     private static final long TIMEOUT_SECONDS = 90;
 
     private static final int NORTH = 1;
@@ -65,6 +73,7 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
     private static final String INTENT_YAML = """
             name: followsupdate
             description: a followed relation follows its changed input, a picked one stays
+            languages: [en, bg]
 
             entities:
               - name: Team
@@ -116,6 +125,42 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
                   - { name: code, type: string, length: 20 }
                 relations:
                   - { name: Account, kind: manyToOne, to: Account, required: true, follows: "lookup(number, code)" }
+              - name: WorkOrder
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: note, type: string, length: 20 }
+                relations:
+                  - { name: Team, kind: manyToOne, to: Team }
+              - name: Shift
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: note, type: string, length: 20 }
+                relations:
+                  - { name: WorkOrder, kind: manyToOne, to: WorkOrder, readOnly: true }
+                  - { name: Team,      kind: manyToOne, to: Team, required: true, follows: "WorkOrder.Team" }
+                  - { name: Lead,      kind: manyToOne, to: Team, readOnly: true, follows: "WorkOrder.Team" }
+              - name: Pass
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: code, type: string, length: 20, normalize: upper }
+                relations:
+                  - { name: Account, kind: manyToOne, to: Account, required: true, follows: "lookup(number, code)" }
+              - name: Site
+                multilingual: true
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, length: 60 }
+                relations:
+                  - { name: Team, kind: manyToOne, to: Team, required: true, follows: "lookup(name, name)" }
+              - name: Badge
+                imports: |
+                  import custom.BadgeCodeAction;
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: note, type: string, length: 20 }
+                  - { name: code, type: string, length: 20, calculatedActionOnUpdate: BadgeCodeAction }
+                relations:
+                  - { name: Account, kind: manyToOne, to: Account, required: true, follows: "lookup(number, code)" }
 
             seeds:
               - name: teams
@@ -129,6 +174,44 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
                   - { id: 1, name: None, Team: 2 }
                   - { id: 2, name: First, Team: 1 }
                   - { id: 3, name: Second, Team: 2 }
+              - name: workorders
+                entity: WorkOrder
+                rows:
+                  - { id: 1, note: north, Team: 1 }
+                  - { id: 2, note: south, Team: 2 }
+              - name: shifts
+                entity: Shift
+                rows:
+                  - { id: 1, note: first,  WorkOrder: 1, Team: 1, Lead: 1 }
+                  - { id: 2, note: second, WorkOrder: 1, Team: 1, Lead: 1 }
+              - name: sites
+                entity: Site
+                rows:
+                  - { id: 1, name: North, Team: 1 }
+              - name: sites-bg
+                entity: Site
+                language: bg
+                rows:
+                  - { id: 1, name: "Север" }
+            """;
+
+    /** Computes the code an update stores, after the relation that follows it. */
+    private static final String BADGE_CODE_ACTION = """
+            package custom;
+
+            import org.eclipse.dirigible.sdk.component.Component;
+            import org.eclipse.dirigible.sdk.db.CalculatedField;
+
+            import gen.followsupdate.data.badge.BadgeEntity;
+
+            @Component
+            public class BadgeCodeAction implements CalculatedField<BadgeEntity, String> {
+
+                @Override
+                public String calculate(BadgeEntity badge) {
+                    return badge.Code == null ? "B10" : badge.Code;
+                }
+            }
             """;
 
     @Autowired
@@ -276,6 +359,77 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
         assertEquals(account, readInt(VOUCHERS + "/" + voucher, "Account"));
     }
 
+    /**
+     * An input the platform writes itself is judged as the row keeps it, not as the payload carries it:
+     * left out, it has not changed.
+     */
+    @Test
+    void an_input_the_platform_owns_and_left_out_is_not_a_change() {
+        LogsAsserter shiftLogs = new LogsAsserter("app.gen.followsupdate.data.shift.ShiftRepository", Level.WARN);
+        assertShift(1, "first");
+        update(SHIFTS, 1, "\"Note\":\"left out\"");
+        assertShift(1, "left out");
+        assertFalse(shiftLogs.containsMessage("carried system-owned", Level.WARN), "nothing was discarded");
+    }
+
+    @Test
+    void a_value_the_write_discards_moves_nothing_and_is_still_reported() {
+        LogsAsserter shiftLogs = new LogsAsserter("app.gen.followsupdate.data.shift.ShiftRepository", Level.WARN);
+        assertShift(2, "second");
+        update(SHIFTS, 2, "\"Note\":\"discarded\",\"WorkOrder\":2");
+        assertShift(2, "discarded");
+        shiftLogs.assertLoggedMessage("carried system-owned WorkOrder=2", Level.WARN);
+    }
+
+    /** The checks before the write follow the same input the write stores: its normalized text. */
+    @Test
+    void the_checks_follow_the_normalized_text() {
+        int account = create(ACCOUNTS, "{\"Number\":\"N10\"}");
+        int pass = create(PASSES, "{\"Code\":\"n10\"}");
+        assertEquals("N10", readString(PASSES + "/" + pass, "Code"));
+        assertEquals(account, readInt(PASSES + "/" + pass, "Account"));
+
+        // A required relation: checked against the text as typed, it would be missing.
+        update(PASSES, pass, "\"Code\":\"n10\"");
+        assertEquals("N10", readString(PASSES + "/" + pass, "Code"));
+        assertEquals(account, readInt(PASSES + "/" + pass, "Account"));
+    }
+
+    /** A translated text sent back as it was read is not a changed input. */
+    @Test
+    void a_translated_input_sent_back_is_not_a_change() {
+        assertEquals(NORTH, readInt(SITES + "/1", "Team"));
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .header("Accept-Language", "bg")
+                                                 .body("{\"Id\":1,\"Name\":\"Север\"}")
+                                                 .when()
+                                                 .put(SITES + "/1")
+                                                 .then()
+                                                 .statusCode(200),
+                TIMEOUT_SECONDS);
+        assertEquals(NORTH, readInt(SITES + "/1", "Team"));
+        assertEquals("North", readString(SITES + "/1", "Name"));
+    }
+
+    /** An input the update computes after the relation: left out, it counts as unchanged. */
+    @Test
+    void an_input_calculated_on_update_and_left_out_is_not_a_change() {
+        int account = create(ACCOUNTS, "{\"Number\":\"B10\"}");
+        int badge = create(BADGES, "{\"Code\":\"B10\"}");
+        assertEquals(account, readInt(BADGES + "/" + badge, "Account"));
+        update(BADGES, badge, "\"Note\":\"only the note\"");
+        assertEquals(account, readInt(BADGES + "/" + badge, "Account"));
+        assertEquals("B10", readString(BADGES + "/" + badge, "Code"));
+    }
+
+    private void assertShift(int shift, String note) {
+        String url = SHIFTS + "/" + shift;
+        assertEquals(note, readString(url, "Note"));
+        assertEquals(1, readInt(url, "WorkOrder"), "WorkOrder");
+        assertEquals(NORTH, readInt(url, "Team"), "Team");
+        assertEquals(NORTH, readInt(url, "Lead"), "Lead");
+    }
+
     private void assertAccount(int account, Integer parent, Integer settlementClass) {
         assertEquals(parent, readInt(ACCOUNTS + "/" + account, "Parent"), "Parent");
         assertEquals(settlementClass, readInt(ACCOUNTS + "/" + account, "SettlementClass"), "SettlementClass");
@@ -334,7 +488,8 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
     }
 
     private void deployProject() {
-        writeIntent();
+        writeFile("app.intent", INTENT_YAML);
+        writeFile("custom/BadgeCodeAction.java", BADGE_CODE_ACTION);
         AtomicReference<List<Map<String, Object>>> plan = new AtomicReference<>();
         restAssuredExecutor.execute(() -> plan.set(given().when()
                                                           .post("/services/ide/intent/generate?workspace=" + WORKSPACE + "&project="
@@ -355,13 +510,13 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
         synchronizationProcessor.forceProcessSynchronizers();
     }
 
-    private void writeIntent() {
-        String path = PROJECT_PATH + "/app.intent";
+    private void writeFile(String name, String content) {
+        String path = PROJECT_PATH + "/" + name;
         IResource existing = repository.getResource(path);
         if (existing.exists()) {
-            existing.setContent(INTENT_YAML.getBytes(StandardCharsets.UTF_8));
+            existing.setContent(content.getBytes(StandardCharsets.UTF_8));
         } else {
-            repository.createResource(path, INTENT_YAML.getBytes(StandardCharsets.UTF_8));
+            repository.createResource(path, content.getBytes(StandardCharsets.UTF_8));
         }
     }
 

@@ -522,7 +522,9 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   the stored value gives; otherwise it follows the changed value, to its new match, to the
   `otherwise:` record or to none (#9634), and a `required` relation that finds none refuses the
   update. A pick that equals the match counts as followed. So a user's own pick cannot be cleared,
-  only replaced. Not on a
+  only replaced. A row stored before this rule whose relation no longer matches its value is not
+  repaired: it reads as the user's own pick. Do not follow a calculated field or relation: it is
+  computed after the lookup (#9800). Not on a
   cross-model, EntityStatus, composition, personal/partner/owner, calculated, `dependsOn`,
   `fixedAfterCreate`, `init` or subset relation. Use it instead of `calculatedActionOnCreate` when the
   user should see the value before save.

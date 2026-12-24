@@ -153,6 +153,25 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
         #set($ignore = $keptWhenOmitted.add($property))
     #end
 #end
+## The inputs of a following value (intent follows:) that an update does not store as the payload carries
+## them: a system-owned one is restored from the stored row, a calculated one is computed after the
+## follow step. applyFollowsOnUpdate judges them as the row keeps them.
+#set($followsRestoredInputs = [])
+#set($followsComputedInputs = [])
+#foreach($property in $properties)
+#set($followsReads = false)
+#foreach($follower in $properties)
+#if($follower.followsKind && ($follower.followsInput == $property.name || $follower.followsPathRelation == $property.name || $follower.followsDate == $property.name || $follower.followsDaysProperty == $property.name || $follower.followsDaysRelation == $property.name))
+#set($followsReads = true)
+#end
+#end
+#if($followsReads && $property.isCalculatedProperty && ($property.calculatedPropertyExpressionUpdate || $property.calculatedActionOnUpdate))
+#set($ignore = $followsComputedInputs.add($property))
+#elseif($followsReads && $preservedOnUpdate.contains($property))
+#set($ignore = $followsRestoredInputs.add($property))
+#end
+#end
+#set($hasKeptFollowsInputs = $followsRestoredInputs.size() > 0 || $followsComputedInputs.size() > 0)
 ## Does any owned child REFUSE the master's delete (whenMasterDeleted: refuse)? Those checks are
 ## emitted as a block before the first cascade, so the refusal cannot arrive after a sibling's rows
 ## are already deleted - see deleteOwnedChildren.
@@ -425,11 +444,26 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 #keepDefaultedWhenOmitted()
 #end
 #end
+## An input the platform writes itself (#9634) is not in the record yet as the row will hold it, so the step
+## runs on a copy that carries it so; the record keeps what arrived, for the preservation in update() to
+## compare, report and discard.
 #macro(applyFollowsOnUpdate)
+#set($followsRow = "entity")
+#if($hasKeptFollowsInputs)
+#set($followsRow = "following")
+        ${name}Entity following = withKeptFollowsInputs(entity, #if($haveFilledRelationFollows)followsStored#{else}null#end);
+#end
 #if($haveFilledRelationFollows)
-        applyFollows(entity#if($haveDerivedFollows), false#end, followsArrived, followsStored);
-#else
-#applyFollows()
+        applyFollows(${followsRow}#if($haveDerivedFollows), false#end, followsArrived, followsStored);
+#elseif($haveFollows)
+        applyFollows(${followsRow}#if($haveDerivedFollows && $haveFilledFollows), false#end);
+#end
+#if($hasKeptFollowsInputs)
+#foreach($property in $properties)
+#if($property.followsKind)
+        entity.${property.name} = following.${property.name};
+#end
+#end
 #end
 #end
 ## A stored record that is what the stored inputs give was followed, not picked: once an input changed it is
@@ -2821,6 +2855,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($haveCalculatedPropertyOnCreate || $haveCreateDefaults || $hasResolveCopies || $haveFollows)
         ${name}Entity entity = copyOf(submitted);
 #applyDefaults()
+        // The values as save() stores them, before anything reads one: a relation that follows a
+        // text looks up the normalized one.
+#normalizeSubsets()
+#normalizeInput()
 #if($hasResolveCopies)
         // What the create copies from a register row is part of the row the checks judge (#7911): a
         // required price the lookup fills is not missing.
@@ -2869,6 +2907,13 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
 #if($haveCalculatedPropertyOnUpdate || $preservedOnUpdate.size() > 0 || $keptWhenOmitted.size() > 0 || $hasResolveCopies || $haveDerivedFollows)
         ${name}Entity entity = copyOf(submitted);
+        // The values as update() stores them, before anything compares one with the stored row: a
+        // relation that follows a text must see the same change as the write does.
+#if($multilingual == "true" && $haveFilledRelationFollows)
+        keepBaseValues(entity);
+#end
+#normalizeSubsets()
+#normalizeInput()
 #keepDefaultedBeforeFollows()
 #if($hasResolveCopies)
         resolveCopies(entity, "onUpdate");
@@ -3297,6 +3342,35 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         ${name}Entity copy = new ${name}Entity();
 #foreach ($property in $properties)
         copy.${property.name} = source.${property.name};
+#end
+        return copy;
+    }
+#end
+#if($hasKeptFollowsInputs)
+
+    /**
+     * The given ${name} with the inputs of its following values as this update leaves them in the row,
+     * for the platform writes them itself: a system-owned one ({@code readOnly}, a document number)
+     * holds the stored value whatever the payload carries, and one that is calculated on update - after
+     * the relations are followed - counts as unchanged when the payload leaves it out.
+     *
+     * @param entity the record about to be updated, not touched
+     * @param stored the row as it is stored, or {@code null} when it was not read yet
+     * @return a copy carrying those inputs, or the record itself when there is no such row
+     */
+    private ${name}Entity withKeptFollowsInputs(${name}Entity entity, ${name}Entity stored) {
+        ${name}Entity row = stored != null || entity.${pkPropertyName} == null ? stored : findBaseById(entity.${pkPropertyName});
+        if (row == null) {
+            return entity;
+        }
+        ${name}Entity copy = copyOf(entity);
+#foreach($property in $followsRestoredInputs)
+        copy.${property.name} = row.${property.name};
+#end
+#foreach($property in $followsComputedInputs)
+        if (copy.${property.name} == null) {
+            copy.${property.name} = row.${property.name};
+        }
 #end
         return copy;
     }

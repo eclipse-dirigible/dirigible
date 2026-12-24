@@ -209,6 +209,19 @@ class RelationFollowsScopedFormsHarmoniaIT extends UserInterfaceIntegrationTest 
             };
             """;
 
+    /** Holds the next update back until {@code window.answerUpdate()}. */
+    private static final String HOLD_UPDATE = """
+            window.answerUpdate = null;
+            var put = App.services.api.put;
+            App.services.api.put = function () {
+              var self = this, sent = arguments;
+              App.services.api.put = put;
+              return new Promise(function (resolve, reject) {
+                window.answerUpdate = function () { put.apply(self, sent).then(resolve, reject); };
+              });
+            };
+            """;
+
     @Autowired
     private IRepository repository;
 
@@ -280,6 +293,33 @@ class RelationFollowsScopedFormsHarmoniaIT extends UserInterfaceIntegrationTest 
                                                  .statusCode(200)
                                                  .body("Code", equalTo("99"))
                                                  .body("Account", equalTo(ten)));
+    }
+
+    /** A document stays open after a save, so the user may pick a record while the save is running. */
+    @Test
+    void a_record_picked_while_the_document_is_saved_stays_and_is_saved_next() {
+        prepare();
+        int thirty = create("/account/AccountController", Map.of("Name", "Thirty", "Number", "30", "SettlementClass", customers));
+        assertAll(() -> assertPickDuringSave(MY_DOCUMENT, thirty), () -> assertPickDuringSave(PARTNER_DOCUMENT, thirty));
+    }
+
+    private void assertPickDuringSave(Form form, int picked) {
+        int row = edit(form, row("Employee", admin), "10", null);
+        Selenide.executeJavaScript(HOLD_UPDATE);
+        set(form, "Code", "'20'");
+        run("page.save();");
+        await(form + " is being saved", "return window.answerUpdate ? 'held' : 'pending';", "held");
+        set(form, "Account", "'" + picked + "'");
+        Selenide.executeJavaScript("window.answerUpdate();");
+        await(form + " is saved", "return page.saving ? 'saving' : 'saved';", "saved");
+        assertStored(form, row, "20", twenty, suppliers, "the save followed the new code");
+        await(form + " keeps the pick, the class is the saved one", "return page.form.Account + '|' + page.form.Settlement;",
+                picked + "|" + suppliers);
+        await(form + " has an unsaved change", "return String(page.isDirty());", "true");
+
+        run("page.save();");
+        assertStored(form, row, "20", picked, customers, "the pick is saved, and the class follows it");
+        await(form + " has nothing left to save", "return String(page.isDirty());", "false");
     }
 
     /**
