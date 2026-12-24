@@ -13,6 +13,7 @@ import org.apache.camel.CamelContext;
 import org.apache.camel.Exchange;
 import org.apache.camel.Processor;
 import org.apache.camel.support.CamelContextHelper;
+import org.eclipse.dirigible.components.base.context.ThreadLanguage;
 import org.eclipse.dirigible.components.tracing.TaskState;
 import org.eclipse.dirigible.components.tracing.TaskStateUtil;
 import org.eclipse.dirigible.components.tracing.TaskType;
@@ -30,6 +31,15 @@ class DirigibleJavaProcessor implements Processor {
 
     @Override
     public void process(Exchange exchange) {
+        // The exchange ends with the language the thread had when it started (#9693): the class it runs
+        // may set one (the deprecated User.setLanguage) and not clear it, and the next exchange on the
+        // thread would read in it. Restored, not cleared - a route a request started keeps its language.
+        try (ThreadLanguage.Scope restore = ThreadLanguage.keep()) {
+            invokeClient(exchange);
+        }
+    }
+
+    private void invokeClient(Exchange exchange) {
         TaskState taskState = null;
         if (TracingFacade.isTracingEnabled()) {
             Map<String, String> input = TaskStateUtil.getVariables(exchange.getVariables());

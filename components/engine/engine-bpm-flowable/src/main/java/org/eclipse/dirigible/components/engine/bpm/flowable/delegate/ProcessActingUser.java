@@ -14,7 +14,7 @@ import java.util.Optional;
 import org.eclipse.dirigible.components.api.security.UserFacade;
 import org.eclipse.dirigible.components.base.context.OriginatingUser;
 import org.eclipse.dirigible.components.engine.bpm.flowable.config.BpmProviderFlowable;
-import org.flowable.engine.delegate.DelegateExecution;
+import org.flowable.variable.api.delegate.VariableScope;
 
 /**
  * The user a process step acts for (issue #8690), bound as the thread's {@link OriginatingUser}
@@ -38,21 +38,22 @@ final class ProcessActingUser {
     /**
      * Binds the user the step acts for, and their language, until the returned binding is closed.
      *
-     * @param execution the step's execution
+     * @param scope the step's execution, or the task a listener runs for - both read the instance's
+     *        variables
      * @return the binding to close
      */
-    static OriginatingUser.Binding bind(DelegateExecution execution) {
+    static OriginatingUser.Binding bind(VariableScope scope) {
         Optional<String> threadUser = UserFacade.findName();
         if (threadUser.isPresent()) {
             return OriginatingUser.bind(threadUser.get(), threadLanguage());
         }
-        String completedBy = variable(execution, BpmProviderFlowable.LAST_COMPLETED_BY);
+        String completedBy = variable(scope, BpmProviderFlowable.LAST_COMPLETED_BY);
         if (completedBy != null) {
-            return OriginatingUser.bind(completedBy, variable(execution, BpmProviderFlowable.LAST_COMPLETED_LANGUAGE));
+            return OriginatingUser.bind(completedBy, variable(scope, BpmProviderFlowable.LAST_COMPLETED_LANGUAGE));
         }
-        String startedBy = variable(execution, BpmProviderFlowable.STARTED_BY);
+        String startedBy = variable(scope, BpmProviderFlowable.STARTED_BY);
         if (startedBy != null) {
-            return OriginatingUser.bind(startedBy, variable(execution, BpmProviderFlowable.STARTED_LANGUAGE));
+            return OriginatingUser.bind(startedBy, variable(scope, BpmProviderFlowable.STARTED_LANGUAGE));
         }
         return OriginatingUser.bind(null, threadLanguage());
     }
@@ -62,7 +63,7 @@ final class ProcessActingUser {
                          .orElse(null);
     }
 
-    private static String variable(DelegateExecution execution, String name) {
-        return execution.getVariable(name) instanceof String value ? value : null;
+    private static String variable(VariableScope scope, String name) {
+        return scope.getVariable(name) instanceof String value ? value : null;
     }
 }
