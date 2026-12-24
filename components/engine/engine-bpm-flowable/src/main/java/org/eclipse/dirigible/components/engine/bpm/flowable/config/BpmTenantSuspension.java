@@ -165,7 +165,7 @@ class BpmTenantSuspension implements TenantSuspensionParticipant {
      * @param failure the failure of the change
      * @return true when the change is worth repeating against the instance's new state
      */
-    private static boolean isLostToConcurrentTransaction(Throwable failure) {
+    static boolean isLostToConcurrentTransaction(Throwable failure) {
         if (BpmProviderFlowable.isLostToConcurrentTransaction(failure)) {
             return true;
         }
