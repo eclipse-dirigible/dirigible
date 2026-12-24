@@ -12,6 +12,7 @@ package org.eclipse.dirigible.components.git.domain;
 import org.eclipse.jgit.api.CloneCommand;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.InitCommand;
+import org.eclipse.jgit.api.TransportConfigCallback;
 import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.api.errors.InvalidRemoteException;
 import org.eclipse.jgit.api.errors.TransportException;
@@ -38,6 +39,20 @@ public class GitConnectorFactory {
      * @throws GitConnectorException Git Connector Exception
      */
     public static IGitConnector getConnector(String repositoryDirectory) throws GitConnectorException {
+        return getConnector(repositoryDirectory, null);
+    }
+
+    /**
+     * Gets a connector for an existing Git Repository, which hands every transport to a callback before
+     * it connects.
+     *
+     * @param repositoryDirectory the path to an existing Git Repository
+     * @param onTransport called with every transport the connector opens, before it is used; may refuse
+     *        it by throwing an unchecked exception. {@code null} for none
+     * @return a newly created {@link IGitConnector} object
+     * @throws GitConnectorException Git Connector Exception
+     */
+    public static IGitConnector getConnector(String repositoryDirectory, TransportConfigCallback onTransport) throws GitConnectorException {
         try {
             RepositoryBuilder repositoryBuilder = new RepositoryBuilder();
             File current = new File(repositoryDirectory);
@@ -45,7 +60,7 @@ public class GitConnectorFactory {
             Repository repository = repositoryBuilder.build();
             repository.getConfig()
                       .setString(GIT_BRANCH, GIT_MASTER, GIT_MERGE, GIT_REFS_HEADS_MASTER);
-            return new GitConnector(repository);
+            return new GitConnector(repository, onTransport);
         } catch (IOException ex) {
             String errorMessage = String.format("Failed to get connector for repository [%s]", repositoryDirectory);
             throw new GitConnectorException(errorMessage, ex);
