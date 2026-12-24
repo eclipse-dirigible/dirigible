@@ -711,7 +711,7 @@ Notable env-vars (non-exhaustive — full list lives in the source):
 | `DIRIGIBLE_SYNCHRONIZER_FREQUENCY` | — | Reconciliation cadence. |
 | `DIRIGIBLE_SYNCHRONIZER_CROSS_RETRY_COUNT` / `_INTERVAL_MILLIS` | — | Cross-synchronizer retry tuning. |
 | `DIRIGIBLE_TENANTS_PROVISIONING_FREQUENCY_SECONDS` | — | Tenant provisioning cadence. |
-| `DIRIGIBLE_LEAKED_CONNECTIONS_CHECK_INTERVAL_SECONDS` / `_MAX_IN_USE_SECONDS` | 30 / 180 | JDBC leak detection: a borrowed connection nothing was executed on for that long is closed; one that keeps executing is not, however long its transaction takes. |
+| `DIRIGIBLE_LEAKED_CONNECTIONS_CHECK_INTERVAL_SECONDS` / `_MAX_IN_USE_SECONDS` | 30 / 180 | JDBC leak detection: a borrowed connection on which nothing was executed and no row was read for that long is closed; one that keeps executing or reading is not, however long that takes. |
 | `DIRIGIBLE_EXEC_COMMAND_LOGGING_ENABLED` | — | Audit shell-exec calls. |
 | `DIRIGIBLE_REGISTRY_EXTERNAL_FOLDER` (`+ _AS_SUBFOLDER`, `+ _IGNORED_FOLDERS`) | — | Mount external registry. |
 | `DIRIGIBLE_GITHUB_CLIENT_ID` / `_CLIENT_SECRET` / `_SCOPE` | — | GitHub OAuth (via `github` profile). |

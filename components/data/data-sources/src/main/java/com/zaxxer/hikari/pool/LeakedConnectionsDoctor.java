@@ -68,9 +68,10 @@ public class LeakedConnectionsDoctor {
     }
 
     /**
-     * Closes the borrowed connections nothing was executed on for longer than the limit. A connection
-     * that is executing, or was within the limit, is in use however long ago it was borrowed: closing
-     * it rolls back the transaction of its borrower (#9653).
+     * Closes the borrowed connections nothing was executed on and no row was read from for longer than
+     * the limit. A connection that is executing or reading, or was within the limit, is in use however
+     * long ago it was borrowed: closing it rolls back the transaction of its borrower (#9653) or cuts
+     * the result it reads (#9689).
      *
      * @param maxIdleMillis the limit
      */
@@ -108,12 +109,12 @@ public class LeakedConnectionsDoctor {
     private static void closeLeakedEntry(InUseConnectionEntry entry, HikariProxyConnection hikariProxyConnection, long maxIdleMillis) {
         try {
             LOGGER.warn(
-                    "Found leaked connection [{}] borrowed at [{}]: it was not returned and nothing was executed on it for more than [{}] millis (DIRIGIBLE_LEAKED_CONNECTIONS_MAX_IN_USE_SECONDS). Will be closed.",
+                    "Found leaked connection [{}] borrowed at [{}]: it was not returned, and nothing was executed on it and no row was read for more than [{}] millis (DIRIGIBLE_LEAKED_CONNECTIONS_MAX_IN_USE_SECONDS). Will be closed.",
                     entry.getConnection(), entry.getBorrowedAt(), maxIdleMillis);
             entry.getConnection()
                  .close();
             hikariProxyConnection.getPoolEntry()
-                                 .evict("The connection is leaked since it is in state IN_USE and nothing was executed on it for more than ["
+                                 .evict("The connection is leaked since it is in state IN_USE, and nothing was executed on it and no row was read for more than ["
                                          + maxIdleMillis + "] millis.");
             LOGGER.debug("Leaked connection [{}] borrowed at [{}] was closed", entry.getConnection(), entry.getBorrowedAt());
         } catch (RuntimeException | SQLException ex) {

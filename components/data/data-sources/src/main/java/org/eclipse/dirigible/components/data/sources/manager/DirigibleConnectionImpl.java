@@ -26,47 +26,37 @@ class DirigibleConnectionImpl implements DirigibleConnection {
     private static final Logger logger = LoggerFactory.getLogger(DirigibleConnectionImpl.class);
 
     private final String dataSourceName;
+    private final Connection pooledConnection;
+    /** The pooled connection, reporting its use to the leaked-connection check. */
     private final Connection connection;
     private final DatabaseSystem databaseSystem;
-    private final ConnectionActivity activity;
 
     /**
      * The schema the connection was in before this borrower first switched it; null when not switched.
      */
     private String schemaToRestore;
 
-    DirigibleConnectionImpl(String dataSourceName, Connection connection, DatabaseSystem databaseSystem, ConnectionActivity activity) {
+    DirigibleConnectionImpl(String dataSourceName, Connection pooledConnection, DatabaseSystem databaseSystem,
+            ConnectionActivity activity) {
         this.dataSourceName = dataSourceName;
-        this.connection = connection;
+        this.pooledConnection = pooledConnection;
+        this.connection = TrackedJdbc.track(pooledConnection, activity);
         this.databaseSystem = databaseSystem;
-        this.activity = activity;
-    }
-
-    @FunctionalInterface
-    private interface TransactionEnd {
-        void run() throws SQLException;
-    }
-
-    private void track(TransactionEnd transactionEnd) throws SQLException {
-        activity.<Void, SQLException>track(() -> {
-            transactionEnd.run();
-            return null;
-        });
     }
 
     @Override
     public Statement createStatement() throws SQLException {
-        return TrackedStatement.of(Statement.class, connection.createStatement(), activity);
+        return connection.createStatement();
     }
 
     @Override
     public PreparedStatement prepareStatement(String sql) throws SQLException {
-        return TrackedStatement.of(PreparedStatement.class, connection.prepareStatement(sql), activity);
+        return connection.prepareStatement(sql);
     }
 
     @Override
     public CallableStatement prepareCall(String sql) throws SQLException {
-        return TrackedStatement.of(CallableStatement.class, connection.prepareCall(sql), activity);
+        return connection.prepareCall(sql);
     }
 
     @Override
@@ -86,19 +76,19 @@ class DirigibleConnectionImpl implements DirigibleConnection {
 
     @Override
     public void commit() throws SQLException {
-        track(() -> connection.commit());
+        connection.commit();
     }
 
     @Override
     public void rollback() throws SQLException {
-        track(() -> connection.rollback());
+        connection.rollback();
     }
 
     @Override
     public void close() throws SQLException {
         restoreSchema();
         connection.close();
-        LeakedConnectionsDoctor.unregisterConnection(connection);
+        LeakedConnectionsDoctor.unregisterConnection(pooledConnection);
     }
 
     @Override
@@ -153,18 +143,17 @@ class DirigibleConnectionImpl implements DirigibleConnection {
 
     @Override
     public Statement createStatement(int resultSetType, int resultSetConcurrency) throws SQLException {
-        return TrackedStatement.of(Statement.class, connection.createStatement(resultSetType, resultSetConcurrency), activity);
+        return connection.createStatement(resultSetType, resultSetConcurrency);
     }
 
     @Override
     public PreparedStatement prepareStatement(String sql, int resultSetType, int resultSetConcurrency) throws SQLException {
-        return TrackedStatement.of(PreparedStatement.class, connection.prepareStatement(sql, resultSetType, resultSetConcurrency),
-                activity);
+        return connection.prepareStatement(sql, resultSetType, resultSetConcurrency);
     }
 
     @Override
     public CallableStatement prepareCall(String sql, int resultSetType, int resultSetConcurrency) throws SQLException {
-        return TrackedStatement.of(CallableStatement.class, connection.prepareCall(sql, resultSetType, resultSetConcurrency), activity);
+        return connection.prepareCall(sql, resultSetType, resultSetConcurrency);
     }
 
     @Override
@@ -199,7 +188,7 @@ class DirigibleConnectionImpl implements DirigibleConnection {
 
     @Override
     public void rollback(Savepoint savepoint) throws SQLException {
-        track(() -> connection.rollback(savepoint));
+        connection.rollback(savepoint);
     }
 
     @Override
@@ -209,37 +198,34 @@ class DirigibleConnectionImpl implements DirigibleConnection {
 
     @Override
     public Statement createStatement(int resultSetType, int resultSetConcurrency, int resultSetHoldability) throws SQLException {
-        return TrackedStatement.of(Statement.class, connection.createStatement(resultSetType, resultSetConcurrency, resultSetHoldability),
-                activity);
+        return connection.createStatement(resultSetType, resultSetConcurrency, resultSetHoldability);
     }
 
     @Override
     public PreparedStatement prepareStatement(String sql, int resultSetType, int resultSetConcurrency, int resultSetHoldability)
             throws SQLException {
-        return TrackedStatement.of(PreparedStatement.class,
-                connection.prepareStatement(sql, resultSetType, resultSetConcurrency, resultSetHoldability), activity);
+        return connection.prepareStatement(sql, resultSetType, resultSetConcurrency, resultSetHoldability);
     }
 
     @Override
     public CallableStatement prepareCall(String sql, int resultSetType, int resultSetConcurrency, int resultSetHoldability)
             throws SQLException {
-        return TrackedStatement.of(CallableStatement.class,
-                connection.prepareCall(sql, resultSetType, resultSetConcurrency, resultSetHoldability), activity);
+        return connection.prepareCall(sql, resultSetType, resultSetConcurrency, resultSetHoldability);
     }
 
     @Override
     public PreparedStatement prepareStatement(String sql, int autoGeneratedKeys) throws SQLException {
-        return TrackedStatement.of(PreparedStatement.class, connection.prepareStatement(sql, autoGeneratedKeys), activity);
+        return connection.prepareStatement(sql, autoGeneratedKeys);
     }
 
     @Override
     public PreparedStatement prepareStatement(String sql, int[] columnIndexes) throws SQLException {
-        return TrackedStatement.of(PreparedStatement.class, connection.prepareStatement(sql, columnIndexes), activity);
+        return connection.prepareStatement(sql, columnIndexes);
     }
 
     @Override
     public PreparedStatement prepareStatement(String sql, String[] columnNames) throws SQLException {
-        return TrackedStatement.of(PreparedStatement.class, connection.prepareStatement(sql, columnNames), activity);
+        return connection.prepareStatement(sql, columnNames);
     }
 
     @Override
