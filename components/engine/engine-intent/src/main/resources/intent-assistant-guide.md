@@ -4664,6 +4664,7 @@ tools:
   - name: top_customers
     description: The customers worth a call this week.
     endpoint: custom.tools.TopCustomers
+    roles: [Sales]                           # an endpoint tool names who may call it; each declared in permissions
   - name: add_customer
     description: Proposes a new customer with its name and city.
     create: Customer
@@ -4761,6 +4762,14 @@ tools:
   Generate never rewrites the class and only warns when the two differ. So when the developer asks to
   rename or re-describe an `endpoint:` tool whose class exists, change the intent AND tell them the
   `@Tool` in `custom/` must be changed by hand to match.
+- **Give every `endpoint:` tool its `roles:`** - the roles one of which a caller must hold, each
+  declared in `permissions`. The other kinds take their roles from what they read or write and
+  refuse the key; an endpoint tool has nothing to take them from, and without `roles:` its scaffold
+  carries no `@Roles`: every signed-in user is offered it and may call it, and Generate warns. An
+  empty list is refused. The roles are scaffolded as `@Roles` on the class's operation and, like the
+  name and the description, are the class's from then on: when the developer asks to change who may
+  call an `endpoint:` tool whose class exists, change `roles:` AND tell them the `@Roles` in
+  `custom/` must be changed by hand to match - Generate only warns when the two differ.
 - Entities of another model (`uses:`) and extension entities cannot be offered here - the tool belongs
   in the intent that owns the entity.
 

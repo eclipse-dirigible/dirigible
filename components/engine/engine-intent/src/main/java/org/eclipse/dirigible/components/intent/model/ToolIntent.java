@@ -26,7 +26,7 @@ import java.util.List;
  *     text: [name]
  *   - { name: customer, description: Reads one customer by its id., read: Customer }
  *   - { name: revenue_by_month, description: The revenue of each month., report: RevenueByMonth }
- *   - { name: open_tickets, description: The tickets still open., endpoint: custom.tools.OpenTickets }
+ *   - { name: open_tickets, description: The tickets still open., endpoint: custom.tools.OpenTickets, roles: [Support] }
  *   - name: sales_analysis
  *     description: Counts invoices and sums their totals by month, customer or city.
  *     aggregate: Invoice
@@ -40,8 +40,9 @@ import java.util.List;
  * {@code aggregate} answers the entity's records counted, summed and averaged by the dimensions the
  * call chooses among the declared ones (dirigible #9352), never a record; {@code report} answers
  * the rows of a report; {@code endpoint} names a hand-written controller class under
- * {@code custom.}. {@code action} is known to the parser and refused: every action changes data,
- * and a tool that does is not generated.
+ * {@code custom.}, and is the one kind that names its own {@code roles} (dirigible #9805): the
+ * others take theirs from what they read or write. {@code action} is known to the parser and
+ * refused: every action changes data, and a tool that does is not generated.
  */
 public class ToolIntent {
 
@@ -53,6 +54,11 @@ public class ToolIntent {
     private String aggregate;
     private String report;
     private String endpoint;
+    /**
+     * The roles that may call an endpoint tool, one of which is enough; {@code null} when the key is
+     * not declared, and the class's own annotation alone then decides.
+     */
+    private List<String> roles;
     /** The entity a record of which the tool proposes to create. */
     private String create;
     /** The entity a record of which the tool proposes to change. */
@@ -133,6 +139,14 @@ public class ToolIntent {
 
     public void setEndpoint(String endpoint) {
         this.endpoint = endpoint;
+    }
+
+    public List<String> getRoles() {
+        return roles;
+    }
+
+    public void setRoles(List<String> roles) {
+        this.roles = roles;
     }
 
     public String getCreate() {

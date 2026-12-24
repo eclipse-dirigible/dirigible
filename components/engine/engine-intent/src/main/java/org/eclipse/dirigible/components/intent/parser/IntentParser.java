@@ -7603,7 +7603,7 @@ public final class IntentParser {
     }
 
     /** The role names the intent declares in its {@code permissions} block. */
-    private static Set<String> declaredRoles(IntentModel model) {
+    static Set<String> declaredRoles(IntentModel model) {
         Set<String> roles = new HashSet<>();
         for (PermissionIntent permission : model.getPermissions()) {
             if (permission.getRole() != null && !permission.getRole()

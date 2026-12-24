@@ -16,18 +16,24 @@ import java.util.regex.Pattern;
 
 /**
  * The tools a hand-written class declares, read from its source: each {@code @Tool} annotation's
- * name and description (dirigible #9351).
+ * name and description (dirigible #9351), and the roles that may call it (dirigible #9805) - the
+ * {@code @Roles} of the tool's own operation, or the class's when the operation carries none, as
+ * the dispatcher reads them.
  *
  * <p>
  * The application offers what the class's annotations say, not what the intent says, so a Generate
  * that leaves the class alone still has to tell the developer when the two differ. The source is
  * read as text - the class may not compile yet, and nothing here loads it. A name or a description
  * that is not written as string literals (a constant, a method call) is not read, and is answered
- * as {@code null}: unknown, never a difference.
+ * as {@code null}: unknown, never a difference. Roles are read the same way. Comments are not code:
+ * an annotation written inside one declares nothing.
  */
 final class DeclaredTools {
 
     private static final Pattern TOOL_ANNOTATION = Pattern.compile("@(?:[\\w.]+\\.)?Tool\\s*\\(");
+
+    /** {@code @Roles}, with or without arguments; the look-ahead keeps {@code @RolesAllowed} out. */
+    private static final Pattern ROLES_ANNOTATION = Pattern.compile("@(?:[\\w.]+\\.)?Roles(?![\\w$])\\s*(\\()?");
 
     private static final String TEXT_BLOCK = "\"\"\"";
 
@@ -36,8 +42,10 @@ final class DeclaredTools {
      *
      * @param name the name it declares, {@code null} when it declares none or one that is not a literal
      * @param description the description it declares, {@code null} when it is not a literal
+     * @param roles the roles that may call the operation carrying it - empty when neither the operation
+     *        nor the class restricts it, {@code null} when they are not written as string literals
      */
-    record Declared(String name, String description) {
+    record Declared(String name, String description, List<String> roles) {
     }
 
     private DeclaredTools() {}
@@ -49,19 +57,20 @@ final class DeclaredTools {
      * @return the annotations, in the order they are written
      */
     static List<Declared> read(String source) {
+        String code = withoutComments(source);
         List<Declared> declared = new ArrayList<>();
-        Matcher annotations = TOOL_ANNOTATION.matcher(source);
+        Matcher annotations = TOOL_ANNOTATION.matcher(code);
         while (annotations.find()) {
-            int close = closing(source, annotations.end());
+            int close = closing(code, annotations.end());
             if (close < 0) {
                 break;
             }
-            declared.add(declared(source.substring(annotations.end(), close)));
+            declared.add(declared(code.substring(annotations.end(), close), rolesOf(code, annotations.start(), close)));
         }
         return declared;
     }
 
-    private static Declared declared(String arguments) {
+    private static Declared declared(String arguments, List<String> roles) {
         String name = null;
         String description = null;
         for (String argument : split(arguments, ',')) {
@@ -76,7 +85,212 @@ final class DeclaredTools {
                 description = value;
             }
         }
-        return new Declared(name, description);
+        return new Declared(name, description, roles);
+    }
+
+    /**
+     * The roles that may call the operation whose {@code @Tool} stands at {@code tool}: its own
+     * {@code @Roles}, which overrides the class's even when it lists nobody, else the class's.
+     */
+    private static List<String> rolesOf(String code, int tool, int toolClose) {
+        Roles own = roles(code, declarationStart(code, tool), declarationEnd(code, toolClose + 1));
+        if (own.present()) {
+            return own.names();
+        }
+        int typeBody = declarationEnd(code, 0);
+        return roles(code, declarationStart(code, typeBody), typeBody).names();
+    }
+
+    /**
+     * A {@code @Roles} annotation of one declaration.
+     *
+     * @param present whether the declaration carries the annotation
+     * @param names the roles it lists - empty without the annotation, {@code null} when not literals
+     */
+    private record Roles(boolean present, List<String> names) {
+    }
+
+    private static Roles roles(String code, int from, int to) {
+        Matcher annotation = ROLES_ANNOTATION.matcher(code)
+                                             .region(from, to);
+        while (annotation.find()) {
+            if (insideLiteral(code, from, annotation.start())) {
+                continue;
+            }
+            if (annotation.group(1) == null) {
+                return new Roles(true, List.of());
+            }
+            int close = closing(code, annotation.end());
+            return new Roles(true, close < 0 ? null : roleNames(code.substring(annotation.end(), close)));
+        }
+        return new Roles(false, List.of());
+    }
+
+    /**
+     * The roles an annotation's arguments list: {@code "A"}, {@code {"A", "B"}} or {@code value = ...}.
+     */
+    private static List<String> roleNames(String arguments) {
+        String value = arguments.trim();
+        int equals = assignment(value);
+        if (equals >= 0) {
+            if (!"value".equals(value.substring(0, equals)
+                                     .trim())) {
+                return null;
+            }
+            value = value.substring(equals + 1)
+                         .trim();
+        }
+        if (value.startsWith("{") && value.endsWith("}")) {
+            value = value.substring(1, value.length() - 1);
+        }
+        List<String> names = new ArrayList<>();
+        if (value.isBlank()) {
+            return names;
+        }
+        for (String element : split(value, ',')) {
+            if (element.isBlank()) {
+                // the trailing comma an array initializer may end with
+                continue;
+            }
+            String name = text(element);
+            if (name == null) {
+                return null;
+            }
+            names.add(name);
+        }
+        return names;
+    }
+
+    /** Whether {@code position} stands inside a string literal that opens at or after {@code from}. */
+    private static boolean insideLiteral(String code, int from, int position) {
+        int index = from;
+        while (index < position) {
+            if (code.charAt(index) == '"') {
+                index = afterLiteral(code, index);
+                if (index > position) {
+                    return true;
+                }
+            } else {
+                index++;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Where the declaration that carries the annotation at {@code position} begins: after the last
+     * {@code ;} or brace before it that stands outside every literal and every annotation's arguments.
+     */
+    private static int declarationStart(String code, int position) {
+        int start = 0;
+        int depth = 0;
+        int index = 0;
+        while (index < position) {
+            char character = code.charAt(index);
+            if (character == '"') {
+                index = afterLiteral(code, index);
+                continue;
+            }
+            if (character == '\'') {
+                index = afterCharacter(code, index);
+                continue;
+            }
+            if (character == '(') {
+                depth++;
+            } else if (character == ')') {
+                depth--;
+            } else if (depth == 0 && (character == ';' || character == '{' || character == '}')) {
+                start = index + 1;
+            }
+            index++;
+        }
+        return start;
+    }
+
+    /**
+     * Where the declaration running through {@code from} ends: at its body's opening brace or its
+     * {@code ;}, outside every literal and every annotation's arguments; the source's end without one.
+     */
+    private static int declarationEnd(String code, int from) {
+        int depth = 0;
+        int index = from;
+        while (index < code.length()) {
+            char character = code.charAt(index);
+            if (character == '"') {
+                index = afterLiteral(code, index);
+                continue;
+            }
+            if (character == '\'') {
+                index = afterCharacter(code, index);
+                continue;
+            }
+            if (character == '(') {
+                depth++;
+            } else if (character == ')') {
+                depth--;
+            } else if (depth == 0 && (character == '{' || character == ';')) {
+                // `package x;` and the imports end in `;` too: the first type's header ends at a `{`
+                if (character == '{' || from > 0) {
+                    return index;
+                }
+            }
+            index++;
+        }
+        return code.length();
+    }
+
+    /** The index after the character literal that opens at {@code quote}. */
+    private static int afterCharacter(String code, int quote) {
+        int index = quote + 1;
+        while (index < code.length()) {
+            char character = code.charAt(index);
+            if (character == '\\') {
+                index += 2;
+            } else if (character == '\'') {
+                return index + 1;
+            } else {
+                index++;
+            }
+        }
+        return code.length();
+    }
+
+    /**
+     * The source with every comment blanked, each character of one replaced by a space so that every
+     * position still names the same place. A comment marker inside a string literal is text.
+     */
+    private static String withoutComments(String source) {
+        StringBuilder code = new StringBuilder(source);
+        int index = 0;
+        while (index < source.length()) {
+            char character = source.charAt(index);
+            if (character == '"') {
+                index = afterLiteral(source, index);
+            } else if (character == '\'') {
+                index = afterCharacter(source, index);
+            } else if (source.startsWith("//", index)) {
+                int end = source.indexOf('\n', index);
+                end = end < 0 ? source.length() : end;
+                blank(code, index, end);
+                index = end;
+            } else if (source.startsWith("/*", index)) {
+                int end = source.indexOf("*/", index + 2);
+                end = end < 0 ? source.length() : end + 2;
+                blank(code, index, end);
+                index = end;
+            } else {
+                index++;
+            }
+        }
+        return code.toString();
+    }
+
+    private static void blank(StringBuilder code, int from, int to) {
+        for (int index = from; index < to; index++) {
+            if (code.charAt(index) != '\n') {
+                code.setCharAt(index, ' ');
+            }
+        }
     }
 
     /** Where an {@code attribute = value} argument has its {@code =}; -1 for the bare value. */

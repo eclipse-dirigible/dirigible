@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.intent.generator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -320,7 +321,7 @@ class ToolsIntentTest {
 
     @Test
     void anEndpointToolIsScaffoldedOnceWithTheIntentsNameAndDescription() {
-        String stub = ToolEndpointStubGenerator.stub("custom.tools.OpenOrders", "open_orders", "The orders \"still\" open.");
+        String stub = ToolEndpointStubGenerator.stub("custom.tools.OpenOrders", "open_orders", "The orders \"still\" open.", null);
 
         assertTrue(stub.contains("package custom.tools;"), stub);
         assertTrue(stub.contains("public class OpenOrders {"), stub);
@@ -328,18 +329,37 @@ class ToolsIntentTest {
         assertTrue(stub.contains("@Get"), stub);
         assertTrue(stub.contains("@Tool(name = \"open_orders\", value = \"The orders \\\"still\\\" open.\")"), stub);
         assertTrue(stub.contains("public record Result("), stub);
+        // an endpoint tool that names no roles is scaffolded as it always was
+        assertFalse(stub.contains("Roles;"), stub);
+        assertFalse(stub.contains("@Roles("), stub);
+    }
+
+    @Test
+    void anEndpointToolsRolesAreScaffoldedOnItsOperation() {
+        String stub = ToolEndpointStubGenerator.stub("custom.tools.OpenOrders", "open_orders", "The orders still open.",
+                List.of("Sales", "Finance \"EU\", north"));
+
+        assertTrue(stub.contains("import org.eclipse.dirigible.sdk.security.Roles;"), stub);
+        assertTrue(stub.contains("""
+                    @Get
+                    @Roles({"Sales", "Finance \\"EU\\", north"})
+                    @Tool(name = "open_orders", value = "The orders still open.")
+                """), stub);
+        // and the scaffold is what the intent says, read back from its source
+        assertEquals(List.of(), ToolEndpointStubGenerator.differences("open_orders", "The orders still open.",
+                List.of("Finance \"EU\", north", "Sales"), "custom.tools.OpenOrders", stub));
     }
 
     @Test
     void anEndpointClassThatDeclaresTheToolAsTheIntentDoesIsNotReported() {
         String description = "The orders \"still\" open,\nза тази седмица \\ this week.";
-        String scaffold = ToolEndpointStubGenerator.stub("custom.tools.OpenOrders", "open_orders", description);
+        String scaffold = ToolEndpointStubGenerator.stub("custom.tools.OpenOrders", "open_orders", description, List.of("Sales"));
 
-        assertTrue(ToolEndpointStubGenerator.difference("open_orders", "  " + description + "\n", "custom.tools.OpenOrders", scaffold)
-                                            .isEmpty(),
-                scaffold);
-        // however the developer has laid the same text out
-        assertTrue(ToolEndpointStubGenerator.difference("open_orders", "The orders still open.", "custom.tools.OpenOrders", """
+        assertEquals(List.of(), ToolEndpointStubGenerator.differences("open_orders", "  " + description + "\n", List.of("Sales"),
+                "custom.tools.OpenOrders", scaffold), scaffold);
+        // however the developer has laid the same text out - and a class that restricts a tool the intent
+        // names no roles for is the developer's own decision
+        assertTrue(ToolEndpointStubGenerator.differences("open_orders", "The orders still open.", null, "custom.tools.OpenOrders", """
                 @Controller
                 public class OpenOrders {
                     @Get
@@ -354,11 +374,11 @@ class ToolsIntentTest {
 
     @Test
     void anEndpointClassWithAnotherDescriptionThanTheIntentsIsReportedWithBothSides() {
-        String source = ToolEndpointStubGenerator.stub("custom.tools.OpenOrders", "open_orders", "The orders still open.");
+        String source =
+                ToolEndpointStubGenerator.stub("custom.tools.OpenOrders", "open_orders", "The orders still open.", List.of("Sales"));
 
-        String advisory =
-                ToolEndpointStubGenerator.difference("open_orders", "The orders nobody has shipped yet.", "custom.tools.OpenOrders", source)
-                                         .orElseThrow();
+        String advisory = only(ToolEndpointStubGenerator.differences("open_orders", "The orders nobody has shipped yet.", List.of("Sales"),
+                "custom.tools.OpenOrders", source));
 
         assertTrue(advisory.contains("tool [open_orders]"), advisory);
         assertTrue(advisory.contains("[custom.tools.OpenOrders]"), advisory);
@@ -369,15 +389,15 @@ class ToolsIntentTest {
 
     @Test
     void anEndpointClassWithoutTheToolsNameIsReported() {
-        String advisory = ToolEndpointStubGenerator.difference("open_orders", "The orders still open.", "custom.tools.OpenOrders", """
-                @Controller
-                public class OpenOrders {
-                    @Get
-                    @Tool(name = "pending_orders", value = "The orders still open.")
-                    public Result run() { return null; }
-                }
-                """)
-                                                   .orElseThrow();
+        String advisory =
+                only(ToolEndpointStubGenerator.differences("open_orders", "The orders still open.", null, "custom.tools.OpenOrders", """
+                        @Controller
+                        public class OpenOrders {
+                            @Get
+                            @Tool(name = "pending_orders", value = "The orders still open.")
+                            public Result run() { return null; }
+                        }
+                        """));
 
         assertTrue(advisory.contains("tool [open_orders]"), advisory);
         assertTrue(advisory.contains("[custom.tools.OpenOrders]"), advisory);
@@ -386,7 +406,7 @@ class ToolsIntentTest {
 
     @Test
     void aNameOrADescriptionKeptInAConstantIsNotComparedAndNotReported() {
-        assertTrue(ToolEndpointStubGenerator.difference("open_orders", "The orders still open.", "custom.tools.OpenOrders", """
+        assertTrue(ToolEndpointStubGenerator.differences("open_orders", "The orders still open.", null, "custom.tools.OpenOrders", """
                 public class OpenOrders {
                     private static final String NAME = "open_orders";
                     @Get
@@ -395,14 +415,102 @@ class ToolsIntentTest {
                 }
                 """)
                                             .isEmpty());
-        assertTrue(ToolEndpointStubGenerator.difference("open_orders", "The orders still open.", "custom.tools.OpenOrders", """
-                public class OpenOrders {
-                    @Get
-                    @Tool(name = "open_orders", value = Texts.OPEN_ORDERS)
-                    public Result run() { return null; }
-                }
-                """)
+        assertTrue(ToolEndpointStubGenerator
+                                            .differences("open_orders", "The orders still open.", List.of("Sales"),
+                                                    "custom.tools.OpenOrders", """
+                                                            public class OpenOrders {
+                                                                @Get
+                                                                @Roles({AppRoles.SALES, "Finance"})
+                                                                @Tool(name = "open_orders", value = Texts.OPEN_ORDERS)
+                                                                public Result run() { return null; }
+                                                            }
+                                                            """)
                                             .isEmpty());
+    }
+
+    @Test
+    void anEndpointClassAdmittingOtherRolesThanTheIntentsIsReportedWithBothSides() {
+        String advisory = only(ToolEndpointStubGenerator.differences("open_orders", "The orders still open.", List.of("Sales", "Finance"),
+                "custom.tools.OpenOrders", """
+                        @Controller
+                        public class OpenOrders {
+                            // @Roles({"Sales", "Finance"}) - what it carried before
+                            @Get
+                            @Roles(value = {"Sales", "Support",})
+                            @Tool(name = "open_orders", value = "The orders still open.")
+                            public Result run() { return null; }
+                        }
+                        """));
+
+        assertTrue(advisory.contains("tool [open_orders]"), advisory);
+        assertTrue(advisory.contains("[custom.tools.OpenOrders]"), advisory);
+        assertTrue(advisory.contains("[Sales, Finance]"), advisory);
+        assertTrue(advisory.contains("admits [Sales, Support]"), advisory);
+        assertTrue(advisory.contains("@Roles"), advisory);
+
+        // the class has lost its annotation: the intent's roles restrict nothing
+        String open = only(
+                ToolEndpointStubGenerator.differences("open_orders", "The orders still open.", List.of("Sales"), "custom.tools.OpenOrders",
+                        ToolEndpointStubGenerator.stub("custom.tools.OpenOrders", "open_orders", "The orders still open.", null)));
+        assertTrue(open.contains("declares the roles [Sales]"), open);
+        assertTrue(open.contains("carries no @Roles"), open);
+    }
+
+    @Test
+    void theRolesOfAToolAreItsOperationsOrElseItsClasss() {
+        String classLevel = """
+                package custom.tools;
+
+                import org.eclipse.dirigible.sdk.security.Roles;
+
+                /** Offers what is {open} - it's the "open" list; see @Roles("Nobody"). */
+                @Controller
+                @Roles("Sales")
+                public class OpenOrders {
+                    private static final char QUOTE = '"';
+                    private static final String HINT = "put @Roles(\"Other\") here; {";
+
+                    @Get
+                    @Tool(name = "open_orders", value = "The orders still open; @Roles(\"Shown\") is not one.")
+                    public Result run(@QueryParam("city") String city) { return null; }
+
+                    @Get("/late")
+                    @Roles({})
+                    @Tool(name = "late_orders", value = "The orders that are late.")
+                    public Result late() { return null; }
+
+                    @Get("/mine")
+                    @Roles
+                    @Tool(name = "my_orders", value = "The caller's orders.")
+                    public Result mine() { return null; }
+                }
+                """;
+
+        // the class's roles are the operation's when it names none of its own
+        assertEquals(List.of(), ToolEndpointStubGenerator.differences("open_orders", "The orders still open; @Roles(\"Shown\") is not one.",
+                List.of("Sales"), "custom.tools.OpenOrders", classLevel));
+        // an operation that names its own - none here - is held to those, as the dispatcher holds it
+        assertTrue(only(ToolEndpointStubGenerator.differences("late_orders", "The orders that are late.", List.of("Sales"),
+                "custom.tools.OpenOrders", classLevel)).contains("carries no @Roles"));
+        assertTrue(only(ToolEndpointStubGenerator.differences("my_orders", "The caller's orders.", null, "custom.tools.OpenOrders",
+                classLevel)).contains("declares no roles"));
+    }
+
+    @Test
+    void anEndpointToolNoRoleRestrictsIsReported() {
+        String scaffold = ToolEndpointStubGenerator.stub("custom.tools.OpenOrders", "open_orders", "The orders still open.", null);
+
+        String advisory = only(
+                ToolEndpointStubGenerator.differences("open_orders", "The orders still open.", null, "custom.tools.OpenOrders", scaffold));
+
+        assertTrue(advisory.contains("tool [open_orders] declares no roles"), advisory);
+        assertTrue(advisory.contains("[custom.tools.OpenOrders] carries no @Roles"), advisory);
+        assertTrue(advisory.contains("`roles:`"), advisory);
+    }
+
+    private static String only(List<String> advisories) {
+        assertEquals(1, advisories.size(), advisories.toString());
+        return advisories.get(0);
     }
 
     // --- what the parser refuses ------------------------------------------------------------
@@ -537,6 +645,58 @@ class ToolsIntentTest {
                 """, "tool [b] names the endpoint [custom.tools.OpenOrders] of tool [a]");
         assertEquals(1, parse("  - { name: a, description: d, endpoint: custom.tools.OpenOrders }\n").getTools()
                                                                                                      .size());
+    }
+
+    private static final String ROLES = """
+            permissions:
+              - { role: Sales, description: Sells, can: [Order:write] }
+              - { role: Back office, description: Keeps the books, can: [Order:read] }
+            """;
+
+    @Test
+    void anEndpointToolNamesTheRolesThatMayCallIt() {
+        IntentModel model = IntentParser.parse(MODEL + ROLES + """
+                tools:
+                  - { name: a, description: d, endpoint: custom.tools.OpenOrders, roles: [Sales, Back office] }
+                  - { name: b, description: d, endpoint: custom.tools.LateOrders }
+                """);
+
+        assertEquals(List.of("Sales", "Back office"), model.getTools()
+                                                           .get(0)
+                                                           .getRoles());
+        assertNull(model.getTools()
+                        .get(1)
+                        .getRoles());
+    }
+
+    @Test
+    void theRolesOfAnEndpointToolAreDeclaredRolesAndOnlyAnEndpointNamesThem() {
+        assertRolesRefused("  - { name: a, description: d, endpoint: custom.tools.OpenOrders, roles: [Sale] }\n",
+                "tool [a] roles names role [Sale], which the intent does not declare - add it to `permissions`",
+                "(declared: Back office, Sales)");
+        assertRolesRefused("  - { name: a, description: d, endpoint: custom.tools.OpenOrders, roles: [] }\n",
+                "tool [a] declares an empty `roles`");
+        assertRolesRefused("  - { name: a, description: d, endpoint: custom.tools.OpenOrders, roles: [Sales, Sales] }\n",
+                "tool [a] roles names [Sales] more than once");
+        assertRolesRefused("  - { name: a, description: d, endpoint: custom.tools.OpenOrders, roles: [Sales, \"\"] }\n",
+                "tool [a] roles lists a blank entry");
+        assertRolesRefused("  - { name: a, description: d, read: Customer, roles: [Sales] }\n",
+                "tool [a] declares roles, but only an endpoint names its own");
+        assertRolesRefused("  - { name: a, description: d, report: RevenueByCity, roles: [Sales] }\n",
+                "tool [a] declares roles, but only an endpoint names its own");
+        // an intent that declares no role at all
+        assertRefused("  - { name: a, description: d, endpoint: custom.tools.OpenOrders, roles: [Sales] }\n",
+                "tool [a] roles names role [Sales]", "(the intent declares no roles at all)");
+    }
+
+    private static void assertRolesRefused(String tools, String... fragments) {
+        List<String> issues =
+                assertThrows(IntentValidationException.class, () -> IntentParser.parse(MODEL + ROLES + "tools:\n" + tools)).getIssues();
+        for (String fragment : fragments) {
+            assertTrue(issues.stream()
+                             .anyMatch(issue -> issue.contains(fragment)),
+                    "no issue containing [" + fragment + "] in " + issues);
+        }
     }
 
     @Test

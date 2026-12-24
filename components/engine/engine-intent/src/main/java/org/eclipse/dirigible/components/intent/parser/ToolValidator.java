@@ -100,7 +100,7 @@ final class ToolValidator {
                 case SEARCH -> validateEntityTool(tool, kind, subject, entities, model, issues);
                 case AGGREGATE -> validateAggregateTool(tool, subject, entities, model, issues);
                 case REPORT -> validateReportTool(tool, subject, reports, model, issues);
-                case ENDPOINT -> validateEndpointTool(tool, subject, endpoints, issues);
+                case ENDPOINT -> validateEndpointTool(tool, subject, endpoints, IntentParser.declaredRoles(model), issues);
                 case CREATE -> validateWriteTool(tool, kind, subject, entities, model, issues);
                 case UPDATE -> validateWriteTool(tool, kind, subject, entities, model, issues);
                 case ACTION -> validateActionTool(tool, subject, actions, issues);
@@ -162,6 +162,10 @@ final class ToolValidator {
         if (kind != Kind.SEARCH && !tool.getText()
                                         .isEmpty()) {
             issues.add(subject + " declares text, but only a search looks for text");
+        }
+        if (kind != Kind.ENDPOINT && tool.getRoles() != null) {
+            issues.add(subject + " declares roles, but only an endpoint names its own - a tool over an entity, a report or a"
+                    + " transition is offered to the roles its `permissions` grant");
         }
         boolean entityTool = kind == Kind.SEARCH || kind == Kind.READ || kind == Kind.CREATE || kind == Kind.UPDATE;
         if (!entityTool && !tool.getFields()
@@ -401,7 +405,9 @@ final class ToolValidator {
         }
     }
 
-    private static void validateEndpointTool(ToolIntent tool, String subject, Map<String, String> endpoints, List<String> issues) {
+    private static void validateEndpointTool(ToolIntent tool, String subject, Map<String, String> endpoints, Set<String> declaredRoles,
+            List<String> issues) {
+        validateEndpointRoles(tool, subject, declaredRoles, issues);
         String endpoint = tool.getEndpoint()
                               .trim();
         if (!QUALIFIED_CLASS_NAME.matcher(endpoint)
@@ -415,6 +421,32 @@ final class ToolValidator {
         if (other != null) {
             issues.add(subject + " names the endpoint [" + endpoint + "] of tool [" + other + "] - one class is scaffolded for one"
                     + " tool; a class that offers more declares them itself");
+        }
+    }
+
+    /**
+     * {@code roles: [Role, ...]} of an endpoint tool (dirigible #9805): the roles one of which a caller
+     * holds. Each is declared in {@code permissions}, as every other role list of an intent is - a role
+     * no permission declares is a typo or one the application never issues, and the tool would then
+     * answer nobody. An empty list is refused: on the class it would be an annotation that restricts
+     * nothing, the opposite of what a list of nobody says.
+     */
+    private static void validateEndpointRoles(ToolIntent tool, String subject, Set<String> declaredRoles, List<String> issues) {
+        if (tool.getRoles() == null) {
+            return;
+        }
+        if (tool.getRoles()
+                .isEmpty()) {
+            issues.add(subject + " declares an empty `roles` - list the roles that may call the tool, or remove the key");
+            return;
+        }
+        for (String role : distinct(tool.getRoles(), "roles", subject, issues)) {
+            if (!declaredRoles.contains(role)) {
+                List<String> known = new java.util.ArrayList<>(declaredRoles);
+                known.sort(null);
+                issues.add(subject + " roles names role [" + role + "], which the intent does not declare - add it to `permissions`"
+                        + (known.isEmpty() ? " (the intent declares no roles at all)" : " (declared: " + String.join(", ", known) + ")"));
+            }
         }
     }
 
