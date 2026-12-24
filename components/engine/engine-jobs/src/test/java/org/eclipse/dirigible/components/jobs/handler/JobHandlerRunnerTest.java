@@ -11,7 +11,9 @@ package org.eclipse.dirigible.components.jobs.handler;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -35,6 +37,17 @@ class JobHandlerRunnerTest {
         ObjectProvider<T> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(executor);
         return provider;
+    }
+
+    @Test
+    void whatTheHandlerRunsKnowsThatItRunsForAJob() throws Exception {
+        boolean[] duringTheRun = {false};
+        JavaJobExecutor executor = (handler, parameters) -> duringTheRun[0] = JobThread.isRunningJob();
+
+        new JobHandlerRunner(provider(executor), provider(null)).run("app.jobs.CleanupJob", JavaJobExecutor.ENGINE_JAVA, Map.of());
+
+        assertTrue(duringTheRun[0]);
+        assertFalse(JobThread.isRunningJob());
     }
 
     @Test
