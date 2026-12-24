@@ -271,12 +271,43 @@ class GlueExportsTest {
                                                         .get(0);
 
         assertFalse(export.containsKey("normalises"));
+        assertFalse(export.containsKey("endOfFile"));
         Map<String, Object> field = ((List<Map<String, Object>>) ((List<Map<String, Object>>) export.get("lineRecords")).get(0)
                                                                                                                         .get("fields")).get(
                                                                                                                                 0);
-        for (String key : List.of("replace", "case", "allowed", "onDisallowed", "collapseSpaces", "failOnLoss")) {
+        for (String key : List.of("replace", "case", "allowed", "onDisallowed", "collapseSpaces", "failOnLoss", "quote")) {
             assertFalse(field.containsKey(key), key);
         }
+    }
+
+    /**
+     * A field's own quoting and the file's end-of-file marker travel as declared, and only then
+     * (#7912).
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aFieldsQuotingAndTheEndOfFileMarkerAreCarriedWhenDeclared() {
+        IntentModel model = IntentParser.parse(INTENT + """
+                  - name: Declaration
+                    source: PurchaseInvoice
+                    format: delimited
+                    quoting: all
+                    endOfFile: "\\x1A"
+                    ledger: ExportRun
+                    records:
+                      - type: line
+                        fields: [{ from: supplier.vatNumber }, { from: taxBase, scale: 2, quote: false }]
+                """);
+        Map<String, Object> export = GlueIntentGenerator.buildExportsForTest(model)
+                                                        .get(2);
+
+        assertEquals("\u001A", export.get("endOfFile"));
+        List<Map<String, Object>> fields = (List<Map<String, Object>>) ((List<Map<String, Object>>) export.get("lineRecords")).get(0)
+                                                                                                                              .get("fields");
+        assertFalse(fields.get(0)
+                          .containsKey("quote"));
+        assertEquals(Boolean.FALSE, fields.get(1)
+                                          .get("quote"));
     }
 
     /**

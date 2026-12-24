@@ -42,9 +42,10 @@ import io.restassured.response.Response;
 /**
  * The intent {@code exports:} construct (#7855), compiled and run: a positional file in a legacy
  * encoding over an entity, an XML document over a report, and a delimited file produced through the
- * generated bean from hand-written code - every run recorded on the ledger entity with its stored
- * file and checksum, a refused parameter recording nothing, and a run the data cannot be written
- * for recorded as FAILED with the reason.
+ * generated bean from hand-written code, a statutory text file whose fields quote on their own and
+ * which ends in CTRL+Z (#7912) - every run recorded on the ledger entity with its stored file and
+ * checksum, a refused parameter recording nothing, and a run the data cannot be written for
+ * recorded as FAILED with the reason.
  *
  * <p>
  * The files are compared byte for byte: an exacting format is exactly what a near miss (a shifted
@@ -180,6 +181,23 @@ class IntentExportIT extends IntegrationTest {
                         onDisallowed: strip
                         collapseSpaces: true
                         onLoss: fail
+              # A statutory text file (#7912): text in quotes, numbers bare, CTRL+Z after the last record.
+              - name: InvoiceDeclaration
+                source: PurchaseInvoice
+                format: delimited
+                encoding: windows-1251
+                quoting: all
+                endOfFile: "\\x1A"
+                ledger: ExportRun
+                parameters:
+                  - { name: fromDate, field: documentDate, op: ge, required: true }
+                records:
+                  - type: line
+                    fields:
+                      - { from: number }
+                      - { from: note }
+                      - { from: taxBase, scale: 2, quote: false }
+                      - { from: documentDate, pattern: ddMMyyyy, quote: false }
             """;
 
     /** Hand-written code calling the generated export bean - the job-callable half of the construct. */
@@ -406,6 +424,18 @@ class IntentExportIT extends IntegrationTest {
                 "cannot be created over REST");
         assertEquals(beforeCreateRuns, ledgerRuns().size(), "a ledger row made over REST must not be stored");
         assertAnswered(LEDGER + "/" + failed.get("Id") + "/download", null, 404, "has no stored file");
+
+        // A statutory text file (#7912): the text fields quoted as the file declares, a quote inside a
+        // value doubled, the numbers bare by their own choice, CRLF after every record and CTRL+Z once
+        // after the last - alone in a file with no record.
+        create(API + "/purchaseinvoice/PurchaseInvoiceController", "{\"Number\":\"INV5\",\"DocumentDate\":\"2026-05-10\",\"TaxBase\":42.1,"
+                + "\"Note\":\"Доставка \\\"Алфа\\\"\",\"Supplier\":" + alpha + "}");
+        Response statutory = download(EXPORTS + "/InvoiceDeclarationExport/download?fromDate=2026-05-01", 200);
+        assertArrayEquals("\"INV5\",\"Доставка \"\"Алфа\"\"\",42.10,10052026\r\n\u001A".getBytes(WINDOWS_1251), statutory.asByteArray());
+        assertLedgerRun(statutory, "InvoiceDeclaration", 1);
+        Response empty = download(EXPORTS + "/InvoiceDeclarationExport/download?fromDate=2027-01-01", 200);
+        assertArrayEquals(new byte[] {0x1A}, empty.asByteArray());
+        assertLedgerRun(empty, "InvoiceDeclaration", 0);
     }
 
     /** A report value refused in Bulgarian with the shared sentence and the report's key (#9542). */

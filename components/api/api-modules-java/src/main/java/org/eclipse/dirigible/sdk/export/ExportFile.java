@@ -76,6 +76,7 @@ public final class ExportFile {
     private final List<String> normalised = new ArrayList<>();
     private final StringWriter xmlText;
     private final XMLStreamWriter xml;
+    private String endOfFile = "";
     private int records;
     private byte[] content;
 
@@ -128,7 +129,8 @@ public final class ExportFile {
      * @param lineEnding the record terminator
      * @param delimiter the field separator, e.g. {@code ,} or {@code ;}
      * @param quote the quote character, empty for none - a value that then needs quoting is refused
-     * @param quoteAll whether every value is quoted, rather than only those that must be
+     * @param quoteAll whether every value is quoted, rather than only those that must be - unless a
+     *        field decides for itself ({@link ExportField#quote(boolean)})
      * @return the file
      */
     public static ExportFile delimited(String encoding, String lineEnding, String delimiter, String quote, boolean quoteAll) {
@@ -148,6 +150,28 @@ public final class ExportFile {
      */
     public static ExportFile xml(String encoding, String rootElement) {
         return new ExportFile(Format.XML, encoding, null, null, null, false, rootElement);
+    }
+
+    /**
+     * Ends a positional or delimited file in {@code marker} - CTRL+Z (0x1A) for a format that demands
+     * one. It is written once, after the last record's terminator (alone in a file with no record), as
+     * it is: unquoted, with no terminator of its own, in the file's encoding.
+     *
+     * @param marker the end-of-file text, not empty
+     * @return this file
+     */
+    public ExportFile endOfFile(String marker) {
+        if (format == Format.XML) {
+            throw new IllegalArgumentException("An XML export has no end-of-file marker");
+        }
+        if (marker == null || marker.isEmpty()) {
+            throw new IllegalArgumentException("An end-of-file marker must not be empty");
+        }
+        if (content != null) {
+            throw new IllegalStateException("The export is already complete");
+        }
+        this.endOfFile = marker;
+        return this;
     }
 
     /**
@@ -274,7 +298,7 @@ public final class ExportFile {
                 text.append(xmlText)
                     .append('\n');
             }
-            content = encode(text);
+            content = encode(text.append(endOfFile));
         }
         return content.clone();
     }
@@ -313,8 +337,9 @@ public final class ExportFile {
             }
             return value;
         }
-        // An absent value stays empty even under quoteAll: "" would read as an empty string, not as none.
-        if (needsQuotes || (quoteAll && !absent)) {
+        // An absent value stays empty even when every value is quoted: "" would read as an empty string,
+        // not as none.
+        if (needsQuotes || (field.quotesAll(quoteAll) && !absent)) {
             return quote + value.replace(quote, quote + quote) + quote;
         }
         return value;

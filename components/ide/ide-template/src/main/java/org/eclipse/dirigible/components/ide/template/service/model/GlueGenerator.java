@@ -999,12 +999,13 @@ class GlueGenerator {
     /** The SDK {@code ExportFile} factory call a descriptor's format and its options spell. */
     private static String exportFileFactory(Map<String, Object> item) {
         String encoding = javaString(str(item, "encoding"));
-        return switch (strOr(item, "format", "")) {
+        String factory = switch (strOr(item, "format", "")) {
             case "delimited" -> "ExportFile.delimited(" + encoding + ", " + javaString(str(item, "lineEnding")) + ", "
                     + javaString(str(item, "delimiter")) + ", " + javaString(str(item, "quote")) + ", " + truthy(item, "quoteAll") + ")";
             case "xml" -> "ExportFile.xml(" + encoding + ", " + javaString(str(item, "root")) + ")";
             default -> "ExportFile.fixedWidth(" + encoding + ", " + javaString(str(item, "lineEnding")) + ")";
         };
+        return item.containsKey("endOfFile") ? factory + ".endOfFile(" + javaString(str(item, "endOfFile")) + ")" : factory;
     }
 
     /** One record field's {@code ExportField} layout, as the fluent chain that builds it. */
@@ -1044,6 +1045,11 @@ class GlueGenerator {
         }
         if (truthy(field, "attribute")) {
             spec.append(".attribute()");
+        }
+        if (field.containsKey("quote")) {
+            spec.append(".quote(")
+                .append(truthy(field, "quote"))
+                .append(")");
         }
         // The text normalisation (#7925), in the order the field applies it.
         for (Map<String, Object> replacement : asMaps(field.get("replace"))) {

@@ -771,6 +771,52 @@ class GlueGeneratorTest {
                 + ".upperCase().allowed(\"A-Z0-9 \\\\-\").stripDisallowed().collapseSpaces().failOnLoss()");
     }
 
+    /**
+     * A field's own quoting and the file's end-of-file marker (#7912) are bound as their calls, the
+     * marker escaped as a Java literal.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void anExportFieldsQuotingAndItsEndOfFileMarkerAreBound() throws IOException {
+        Map<String, Object> text = new LinkedHashMap<>();
+        text.put("name", "Name");
+        text.put("quote", Boolean.TRUE);
+        text.put("reading", Map.of("kind", "read", "owner", "row", "property", "Name"));
+        Map<String, Object> number = new LinkedHashMap<>();
+        number.put("name", "Days");
+        number.put("quote", Boolean.FALSE);
+        number.put("reading", Map.of("kind", "read", "owner", "row", "property", "Days"));
+        Map<String, Object> line = new LinkedHashMap<>();
+        line.put("constant", "LINE_0");
+        line.put("element", "line");
+        line.put("fields", List.of(text, number));
+        Map<String, Object> export = new LinkedHashMap<>();
+        export.put("name", "Declaration");
+        export.put("className", "Declaration");
+        export.put("format", "delimited");
+        export.put("encoding", "windows-1251");
+        export.put("lineEnding", "\r\n");
+        export.put("delimiter", ",");
+        export.put("quote", "\"");
+        export.put("quoteAll", Boolean.FALSE);
+        export.put("endOfFile", "\u001A");
+        export.put("ledger", "DeclarationRun");
+        export.put("ledgerPerspective", "DeclarationRun");
+        export.put("sourceKind", "entity");
+        export.put("entity", "Employee");
+        export.put("perspective", "Employee");
+        export.put("lineRecords", List.of(line));
+        export.put("fileNameReading", Map.of("kind", "string", "text", "d.txt"));
+
+        Map<String, Object> context = boundArrival("exports", export);
+
+        assertThat(context.get("fileFactory")).isEqualTo(
+                "ExportFile.delimited(\"windows-1251\", \"\\r\\n\", \",\", \"\\\"\", false).endOfFile(\"\\u001a\")");
+        List<Object> fields = (List<Object>) ((Map<String, Object>) ((List<Object>) context.get("lineRecords")).get(0)).get("fields");
+        assertThat(((Map<String, Object>) fields.get(0)).get("specExpression")).isEqualTo("ExportField.named(\"Name\").quote(true)");
+        assertThat(((Map<String, Object>) fields.get(1)).get("specExpression")).isEqualTo("ExportField.named(\"Days\").quote(false)");
+    }
+
     /** A descriptor without collections - or one from before them - binds them empty. */
     @Test
     void anArrivalWithoutCollectionsBindsThemEmpty() throws IOException {

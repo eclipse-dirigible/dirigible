@@ -6384,7 +6384,13 @@ append-only and serves its file at its own `/{id}/download`.
 - `fixedWidth`: every field needs a `width:`; `align: left|right`, `pad:` (one character) and
   `truncate: true` (cut instead of refusing a wider value) are positional-only. `lineEnding: crlf|lf`
   (CRLF by default).
-- `delimited`: `delimiter:` (`,`), `quote:` (`"`, empty for none), `quoting: minimal|all`.
+- `delimited`: `delimiter:` (`,`), `quote:` (`"`, empty for none), `quoting: minimal|all`. A field's
+  own `quote: true|false` overrides `quoting:` for that field - text in quotes and numbers bare, as
+  an authority's text file often demands (`false` still quotes a value holding the delimiter, the
+  quote or a line break); a quote inside a value is doubled.
+- `endOfFile:` (`fixedWidth` / `delimited`) is written once after the last record's line ending,
+  unquoted and with no line ending of its own - also in a file with no record: `endOfFile: "\x1A"`
+  (CTRL+Z, a YAML escape in double quotes). It must be writable in the export's `encoding:`.
 - `xml`: `root:` (the export name by default), a record's `element:` (its type by default), a field's
   `name:` (required when it cannot be derived from `from:`/`param:`) and `attribute: true`.
 - `scale:` writes a decimal rounded half-up, with `decimalSeparator:` (empty = implied point);
