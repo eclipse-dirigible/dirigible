@@ -15,6 +15,7 @@ import java.util.Map;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.base.http.access.AuthenticatedBearerToken;
 import org.eclipse.dirigible.components.base.http.access.BearerTokenAuthenticator;
+import org.eclipse.dirigible.components.websockets.endpoint.WebsocketController;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -148,8 +149,13 @@ class BearerTokenStompInterceptor implements ChannelInterceptor {
         String user = authenticated.authentication()
                                    .getName();
         Instant expiresAt = authenticated.expiresAt();
+        Map<String, Object> sessionAttributes = accessor.getSessionAttributes();
+        if (sessionAttributes != null) {
+            // the handshake's tenant was resolved for the handshake's identity, not for this token's:
+            // nothing has checked that the token's user may work in it, so the session keeps none
+            sessionAttributes.remove(WebsocketController.SESSION_TENANT_ATTRIBUTE);
+        }
         if (expiresAt != null) {
-            Map<String, Object> sessionAttributes = accessor.getSessionAttributes();
             if (sessionAttributes != null) {
                 sessionAttributes.put(EXPIRES_AT_ATTRIBUTE, expiresAt);
             }
