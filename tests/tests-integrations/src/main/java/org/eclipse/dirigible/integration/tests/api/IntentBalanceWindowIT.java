@@ -36,9 +36,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.annotation.DirtiesContext;
 
+import io.restassured.common.config.NumberReturnType;
 import io.restassured.config.JsonConfig;
 import io.restassured.config.RestAssuredConfig;
-import io.restassured.path.json.config.JsonPathConfig.NumberReturnType;
 
 /**
  * The {@code kind: balance} reports read no line dated after their window (dirigible #9243),
@@ -217,8 +217,8 @@ class IntentBalanceWindowIT extends IntegrationTest {
     }
 
     private int count(String report, Map<String, Object> filter) {
-        Object count = post(report + "/count", filter, "count");
-        return Integer.parseInt(String.valueOf(count));
+        Number count = post(report + "/count", filter, "count");
+        return count.intValue();
     }
 
     @SuppressWarnings("unchecked")
