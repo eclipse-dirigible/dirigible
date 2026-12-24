@@ -695,10 +695,12 @@ public class S3Facade {
     }
 
     /**
-     * Exists.
+     * Whether the store holds the key.
      *
      * @param keyName the key name
-     * @return true, if successful
+     * @return true when it does, false when the store says it does not
+     * @throws S3Exception when the store could not answer - which is not the answer that the key is
+     *         missing
      */
     public static boolean exists(String keyName) {
         String tenantKeyName = INSTANCE.tenantPathResolver.resolve(keyName);
@@ -721,9 +723,22 @@ public class S3Facade {
             logger.debug("[{}] is missing", tenantKeyName, ex);
             return false;
         } catch (S3Exception ex) {
+            if (!saysTheKeyIsNotThere(ex)) {
+                // a store that could not answer has not said that the key is missing
+                throw ex;
+            }
             logger.warn("Returning false for [{}]", tenantKeyName, ex);
             return false;
         }
+    }
+
+    /**
+     * Whether a refused HEAD of a key means that the key holds nothing: a 404, and a 403, which is what
+     * S3 answers for a missing key to credentials that may not list the bucket. Anything else - the
+     * store throttling, failing or unreachable - is no answer about the key.
+     */
+    private static boolean saysTheKeyIsNotThere(S3Exception refused) {
+        return refused.statusCode() == 404 || refused.statusCode() == 403;
     }
 
     /**

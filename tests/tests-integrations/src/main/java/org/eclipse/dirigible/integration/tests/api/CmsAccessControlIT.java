@@ -163,6 +163,47 @@ class CmsAccessControlIT extends IntegrationTest {
     }
 
     /**
+     * A rename to the name the folder already has moves nothing, so the rules on it and under it stay
+     * where they are and keep restricting what they restricted.
+     */
+    @Test
+    void a_rename_to_the_same_name_keeps_the_rules_on_the_folder_and_under_it() {
+        restAssuredExecutor.execute(() -> {
+            createSubtree();
+            grant(PARENT_PATH + "/" + LOCKED, "READ", GRANTED_ROLE);
+            grant(PARENT_PATH + "/" + LOCKED, "WRITE", GRANTED_ROLE);
+        }, ADMIN, PASSWORD);
+
+        String lockedFile = PARENT_PATH + "/" + LOCKED + "/" + FILE_NAME;
+        restAssuredExecutor.execute(() -> {
+            given().contentType(ContentType.JSON)
+                   .body("{\"path\":\"" + PARENT_PATH + "\",\"name\":\"" + PARENT + "\"}")
+                   .when()
+                   .put(DOCUMENTS)
+                   .then()
+                   .statusCode(204);
+
+            given().when()
+                   .get(DOCUMENTS + "/download?path=" + lockedFile)
+                   .then()
+                   .statusCode(403);
+            given().when()
+                   .get(CMS + lockedFile)
+                   .then()
+                   .statusCode(403);
+        }, PLAIN, PASSWORD);
+
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(ACCESS + "?path=" + PARENT_PATH + "/" + LOCKED)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("own.method", hasItem("READ"))
+                                                 .body("own.method", hasItem("WRITE"))
+                                                 .body("own.role", hasItem(GRANTED_ROLE)),
+                ADMIN, PASSWORD);
+    }
+
+    /**
      * A rename of an unrestricted parent moves the restricted folder under it to a new path; its rules
      * move with it, so it stays exactly as restricted as before - in the listing, the content paths, a
      * delete and an archive. And a parent holding a folder the caller may not write is not deleted

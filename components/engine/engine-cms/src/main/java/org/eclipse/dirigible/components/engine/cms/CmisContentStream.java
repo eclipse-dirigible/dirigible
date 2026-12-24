@@ -60,4 +60,14 @@ public interface CmisContentStream {
     default Optional<Instant> getLastModified() {
         return Optional.empty();
     }
+
+    /**
+     * A tag the store keeps for the stored content and changes whenever the content changes, so two
+     * reads that answer the same tag read the same bytes.
+     *
+     * @return the tag, or empty when the store keeps none
+     */
+    default Optional<String> getContentTag() {
+        return Optional.empty();
+    }
 }
