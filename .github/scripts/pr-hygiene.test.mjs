@@ -96,6 +96,8 @@ test('helpers', () => {
     assert.equal(titleIssue('a: b (#12)'), '12');
     assert.equal(titleIssue('a: b (#12) and more'), null);
     assert.equal(visibleBody('<!-- a -->b<!-- c\nd -->'), 'b');
+    assert.equal(visibleBody('a<!-<!-- x -->- y -->b'), 'ab');
+    assert.equal(visibleBody('a<!-- never closed'), 'a');
 });
 
 test('the headings of the template do not count as a description', async () => {

@@ -22,8 +22,16 @@ const REFERENCE_WORDS = '(?:fix(?:e[sd])?|close[sd]?|resolve[sd]?|refs?|referenc
 
 /** The body as a person reads it: without HTML comments (the template's hints live in them). */
 export function visibleBody(body) {
-    return (body || '').replace(/<!--[\s\S]*?-->/g, '')
-                       .trim();
+    let text = body || '';
+    let previous;
+    // Repeated until nothing changes: removing one comment can join the halves of another.
+    do {
+        previous = text;
+        text = text.replace(/<!--[\s\S]*?-->/g, '');
+    } while (text !== previous);
+    // A comment that is never closed hides the rest of the description on GitHub too.
+    const unclosed = text.indexOf('<!--');
+    return (unclosed < 0 ? text : text.slice(0, unclosed)).trim();
 }
 
 /** The visible body without code, so a rule that quotes a placeholder does not trip over itself. */
