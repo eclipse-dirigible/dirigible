@@ -67,7 +67,14 @@ public class McpCall {
         REFUSED,
 
         /** A proposal was not confirmed in time and was removed; nothing was changed. */
-        EXPIRED
+        EXPIRED,
+
+        /**
+         * The person confirmed a proposal and what became of it is not known: the application failed
+         * without refusing the change, or its confirmation had not ended when the person dismissed the
+         * proposal or its time was up. The change may have been made.
+         */
+        INTERRUPTED
     }
 
     /** How the caller signed in. */

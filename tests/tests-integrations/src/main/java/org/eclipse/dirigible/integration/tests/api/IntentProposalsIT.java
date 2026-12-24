@@ -19,8 +19,13 @@ import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -32,8 +37,10 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 import org.eclipse.dirigible.components.base.callable.CallableNoResultAndNoException;
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpTenantAccessService;
@@ -75,7 +82,8 @@ import io.modelcontextprotocol.modern.client.transport.McpHttpRequestCustomizer;
  * tool confirms. A confirmed proposal is the application's own write - its validations refuse it,
  * its history records it under the person's name with its origin kept - and one its person may no
  * longer make is refused when it is confirmed: after the role was taken away, after the record
- * moved on. A proposal nobody confirmed in time no longer waits.
+ * moved on. A proposal nobody confirmed in time no longer waits, and one whose confirmation was
+ * started and did not end is not confirmed again.
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class IntentProposalsIT extends IntegrationTest {
@@ -625,6 +633,46 @@ class IntentProposalsIT extends IntegrationTest {
                                          .body("messageKey", equalTo("application-core:refusals.mcp.proposalExpired")));
         assertThat(ticketCount()).isEqualTo(2);
 
+        // --- a confirmation that was started and did not end - an instance that stopped - is not run
+        // again:
+        // the change may have been made, so its person is told and can only dismiss the proposal
+        long interrupted = idOf(assistant.tool("open_ticket")
+                                         .arguments(Map.of("Subject", "Perhaps already opened"))
+                                         .call());
+        asPerson(CLERK, () -> given().when()
+                                     .get(PROPOSALS + "/" + interrupted)
+                                     .then()
+                                     .statusCode(200)
+                                     .body("confirmationStartedAt", nullValue()));
+        startConfirmation(interrupted);
+        asPerson(CLERK, () -> given().when()
+                                     .get(PROPOSALS)
+                                     .then()
+                                     .body("find { it.id == " + interrupted + " }.confirmationStartedAt", notNullValue()));
+        asPersonOnce(CLERK, () -> given().when()
+                                         .post(PROPOSALS + "/" + interrupted + "/confirm")
+                                         .then()
+                                         .statusCode(409)
+                                         .body("messageKey", equalTo("application-core:refusals.mcp.proposalStarted")));
+        assertThat(ticketCount()).isEqualTo(2);
+        asPersonOnce(CLERK, () -> given().when()
+                                         .post(PROPOSALS + "/" + interrupted + "/dismiss")
+                                         .then()
+                                         .statusCode(200)
+                                         .body("mayHaveChanged", equalTo(true)));
+        asPerson(CLERK, () -> given().when()
+                                     .get(PROPOSALS + "/" + interrupted)
+                                     .then()
+                                     .statusCode(404));
+
+        // --- two confirmations at the same moment make one change
+        long twice = idOf(assistant.tool("open_ticket")
+                                   .arguments(Map.of("Subject", "Opened once"))
+                                   .call());
+        assertThat(confirmTwiceAtOnce(twice)).containsOnlyOnce(200)
+                                             .allMatch(status -> status == 200 || status == 404 || status == 409);
+        assertThat(ticketCount()).isEqualTo(3);
+
         // --- a role taken away: what the person may no longer do is refused when it is confirmed
         long afterwards = idOf(assistant.tool("open_ticket")
                                         .arguments(Map.of("Subject", "Proposed while still a clerk"))
@@ -634,7 +682,7 @@ class IntentProposalsIT extends IntegrationTest {
                                          .post(PROPOSALS + "/" + afterwards + "/confirm")
                                          .then()
                                          .statusCode(403));
-        assertThat(ticketCount()).isEqualTo(2);
+        assertThat(ticketCount()).isEqualTo(3);
         // and the assistant is no longer offered what the person may no longer do
         assertThat(toolsOf(assistant(CLERK, PASSWORD))).isEmpty();
 
@@ -647,6 +695,8 @@ class IntentProposalsIT extends IntegrationTest {
                                              equalTo(List.of("CONFIRMED", "PROPOSED")))
                                      .body("calls.findAll { it.proposalId == " + urgent + " }.outcome",
                                              equalTo(List.of("DISMISSED", "REFUSED", "PROPOSED")))
+                                     .body("calls.findAll { it.proposalId == " + interrupted + " }.outcome",
+                                             equalTo(List.of("INTERRUPTED", "PROPOSED")))
                                      .body("calls.findAll { it.proposalId == " + closing + " }.outcome",
                                              equalTo(List.of("REFUSED", "PROPOSED")))
                                      .body("calls.findAll { it.proposalId == " + afterwards + " }.outcome",
@@ -806,6 +856,42 @@ class IntentProposalsIT extends IntegrationTest {
         }
     }
 
+    /** Leaves a proposal as an instance does that stopped while the application made the change. */
+    private void startConfirmation(long proposalId) throws SQLException {
+        try (Connection connection = dataSourcesManager.getSystemDataSource()
+                                                       .getConnection();
+                PreparedStatement statement = connection.prepareStatement(
+                        "UPDATE DIRIGIBLE_MCP_PROPOSALS SET MCPPROPOSAL_CONFIRMATION_STARTED_AT = ? WHERE MCPPROPOSAL_ID = ?")) {
+            statement.setTimestamp(1, Timestamp.from(Instant.now()));
+            statement.setLong(2, proposalId);
+            assertEquals(1, statement.executeUpdate(), "the proposal's row");
+        }
+    }
+
+    /** Confirms a proposal with two requests sent together, and answers their statuses. */
+    private List<Integer> confirmTwiceAtOnce(long proposalId) {
+        HttpRequest confirmation =
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + PROPOSALS + "/" + proposalId + "/confirm"))
+                           .header("Authorization", basic(CLERK, PASSWORD))
+                           .POST(HttpRequest.BodyPublishers.noBody())
+                           .build();
+        HttpClient person = HttpClient.newHttpClient();
+        List<CompletableFuture<Integer>> answers = Stream
+                                                         .generate(
+                                                                 () -> person.sendAsync(confirmation, HttpResponse.BodyHandlers.ofString())
+                                                                             .thenApply(HttpResponse::statusCode))
+                                                         .limit(2)
+                                                         .toList();
+        return answers.stream()
+                      .map(CompletableFuture::join)
+                      .toList();
+    }
+
+    private static String basic(String user, String password) {
+        return "Basic " + Base64.getEncoder()
+                                .encodeToString((user + ":" + password).getBytes(StandardCharsets.UTF_8));
+    }
+
     private void takeRolesAway(User user) throws SQLException {
         try (Connection connection = dataSourcesManager.getSystemDataSource()
                                                        .getConnection();
@@ -864,8 +950,7 @@ class IntentProposalsIT extends IntegrationTest {
     }
 
     private McpSyncClient assistant(String project, String user, String password) {
-        String basic = "Basic " + Base64.getEncoder()
-                                        .encodeToString((user + ":" + password).getBytes(StandardCharsets.UTF_8));
+        String basic = basic(user, password);
         HttpClientMcpTransport transport = HttpClientMcpTransport.builder("http://localhost:" + port + "/services/mcp/" + project)
                                                                  .requestCustomizer(McpHttpRequestCustomizer.fromSync((request, headers,
                                                                          context) -> headers.set("Authorization", basic)))
