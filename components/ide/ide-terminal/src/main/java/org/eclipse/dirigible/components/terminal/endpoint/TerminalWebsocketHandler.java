@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.terminal.endpoint;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import org.eclipse.dirigible.components.base.websocket.WebSocketTransportErrors;
 import org.eclipse.dirigible.components.terminal.client.TerminalWebsocketClientEndpoint;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -145,16 +146,19 @@ class TerminalWebsocketHandler extends BinaryWebSocketHandler implements SubProt
     }
 
     /**
-     * Handle transport error.
+     * Handle transport error. A client that closes its socket, or whose connection ends, is not an
+     * error; a real transport failure is, and is logged with its throwable.
      *
      * @param session the session
      * @param throwable the throwable
      */
     @Override
     public void handleTransportError(WebSocketSession session, Throwable throwable) {
-        if (logger.isInfoEnabled()) {
-            logger.info("[ws:terminal] Session [{}] error [{}]", session.getId(), throwable.getMessage());
+        if (WebSocketTransportErrors.isClientGone(session, throwable)) {
+            logger.debug("[ws:terminal] Session [{}] ended by the client: [{}]", session.getId(), throwable.toString(), throwable);
+            return;
         }
+        logger.error("[ws:terminal] Session [{}] transport error: [{}]", session.getId(), throwable.toString(), throwable);
     }
 
     /**
