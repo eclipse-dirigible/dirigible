@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.engine.bpm.flowable.config;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.sql.Connection;
@@ -20,6 +21,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -27,6 +30,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import org.flowable.common.engine.api.FlowableOptimisticLockingException;
 import org.flowable.common.engine.impl.interceptor.Command;
@@ -41,6 +45,7 @@ import org.flowable.job.api.JobInfo;
 import org.flowable.job.service.impl.asyncexecutor.AsyncJobExecutorConfiguration;
 import org.flowable.job.service.impl.cmd.AcquireJobsCmd;
 import org.flowable.job.service.impl.cmd.LockExclusiveJobCmd;
+import org.flowable.job.service.impl.persistence.entity.JobEntityImpl;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -263,7 +268,26 @@ class InstanceReleasingAsyncRunnableEngineTest {
         assertInterruptedJobsLeaveTheLockTo(other);
     }
 
+    /** The run of the interrupted job fails too, and its handling, which finds no job, succeeds. */
+    @Test
+    void anInterruptedJobWhoseRunFailsLeavesTheLockOfAnotherJobAlone() throws SQLException {
+        startEngine(LOCK_TIME, false);
+        assertInterruptedJobsLeaveTheLockTo(configuration,
+                job -> new InstanceReleasingAsyncRunnable(job, configuration.getJobServiceConfiguration()) {
+                    @Override
+                    protected void handleTransactionalJob(boolean unlock) {
+                        fail();
+                    }
+                }.run());
+        assertEquals(2, failedJobs.handlings.get());
+    }
+
     private void assertInterruptedJobsLeaveTheLockTo(StandaloneInMemProcessEngineConfiguration locking) throws SQLException {
+        assertInterruptedJobsLeaveTheLockTo(locking, job -> run(configuration, job));
+    }
+
+    private void assertInterruptedJobsLeaveTheLockTo(StandaloneInMemProcessEngineConfiguration locking, Consumer<JobInfo> run)
+            throws SQLException {
         ProcessInstance instance = engine.getRuntimeService()
                                          .startProcessInstanceByKeyAndTenantId("interrupted", null, Map.of(), ACME);
         List<? extends JobInfo> interrupted = acquire(configuration);
@@ -283,7 +307,7 @@ class InstanceReleasingAsyncRunnableEngineTest {
                               .getLockOwner();
         assertEquals(owner, lockOwner(instance));
 
-        interrupted.forEach(job -> run(configuration, job));
+        interrupted.forEach(run);
 
         assertEquals(owner, lockOwner(instance));
         assertEquals(List.of(), StepDelegate.RAN);
@@ -327,8 +351,9 @@ class InstanceReleasingAsyncRunnableEngineTest {
     }
 
     /**
-     * A step runs while its tenant is suspended and resumed, and while two instances look for jobs. Its
-     * lock stays, nobody starts it a second time, and its outcome counts.
+     * The suspension of a tenant waits for a step that is running, so the instance stays active until
+     * the step ends. Meanwhile the tenant is resumed, which changes nothing, and two instances look for
+     * jobs: the lock stays, nobody starts the step a second time, and its outcome counts.
      */
     @Test
     void aRunningStepKeepsItsLockAndRunsOnce() throws Exception {
@@ -352,6 +377,7 @@ class InstanceReleasingAsyncRunnableEngineTest {
                                                                              .equals(StepDelegate.RAN);
                });
 
+        assertFalse(suspending.isDone());
         end.countDown();
         suspending.join();
         suspension.resume(ACME);
@@ -443,6 +469,36 @@ class InstanceReleasingAsyncRunnableEngineTest {
         Thread.sleep(500);
         assertEquals(1, failedJobs.handlings.get());
         assertEquals("this-instance", lockOwner(instance));
+    }
+
+    /**
+     * The step runs longer than the lock time, and another instance takes the lock while the engine
+     * handles the step's failure. The handling succeeds, and the lock is not this run's to release.
+     */
+    @Test
+    void aLockAnotherInstanceTookAfterItsTimeHadPassedIsLeftAlone() throws SQLException {
+        startEngine(Duration.ofSeconds(1), false);
+        ProcessInstance instance = start();
+        JobEntityImpl other = new JobEntityImpl();
+        other.setId("other");
+        other.setExclusive(true);
+        other.setExecutionId(instance.getId());
+        other.setProcessInstanceId(instance.getId());
+        other.setLockOwner("other-instance");
+        other.setLockExpirationTime(Date.from(Instant.now()
+                                                     .plus(LOCK_TIME)));
+        failedJobs.overtaking.set(() -> configuration.getCommandExecutor()
+                                                     .execute(new LockExclusiveJobCmd(other, configuration.getJobServiceConfiguration())));
+        StepDelegate.FIRST_RUN.set(() -> {
+            await().pollDelay(Duration.ofMillis(1500))
+                   .until(() -> true);
+            fail();
+        });
+
+        run(configuration, acquire(configuration).get(0));
+
+        assertEquals(1, failedJobs.handlings.get());
+        assertEquals("other-instance", lockOwner(instance));
     }
 
     private void startEngine(Duration lockTime, boolean executing) {

@@ -44,12 +44,18 @@ import org.slf4j.LoggerFactory;
  * </ul>
  *
  * <p>
- * The lock of another job is never taken: nothing here looks for locks to clear. The thread that
- * took a lock releases it, once its own job has ended. A job whose step was interrupted locks
- * nothing, as its execution is gone, so whether the lock was taken is remembered. Until the lock
- * time has passed nobody else can have locked the instance; after that another thread may have, so
- * the lock is then left alone. The release is one statement: when the database does not answer it,
- * the lock stays for its time, as with the engine.
+ * Nothing here looks for locks to clear: the thread that took a lock releases it, once its own job
+ * has ended. Whether it took one is remembered, as a job whose step was interrupted locks nothing:
+ * its execution is gone. Once the lock time has passed another thread may have locked the instance,
+ * so the lock is then left alone. Both hold after a handling that succeeded too, where the engine
+ * releases the instance without looking.
+ *
+ * <p>
+ * The limits: whether the time has passed is judged by this platform instance's clock, so another
+ * one whose clock is ahead may take the lock earlier; and an engine that stops clears all the locks
+ * it owns, also that of a job thread that outlives the stop. A job that succeeds has its lock
+ * cleared by the engine, in the job's transaction and before the step runs, without either check.
+ * The release is one statement: when the database does not answer it, the lock stays for its time.
  */
 class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
 
@@ -143,9 +149,7 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
                     if (lost) {
                         giveJobBack();
                     }
-                    if (holdsInstance()) {
-                        unlockJobIfNeeded();
-                    }
+                    unlockJobIfNeeded();
                     throw ex;
                 }
                 if (instanceLocked ? !holdsInstance() : !holdsJob()) {
@@ -157,7 +161,18 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
         }
     }
 
-    /** Whether the job's process instance is certainly still locked by this run. */
+    /**
+     * Releases the job's process instance after its failure was handled, only while this run holds it.
+     * The engine clears the lock whoever took it.
+     */
+    @Override
+    protected void unlockJobIfNeeded() {
+        if (holdsInstance()) {
+            super.unlockJobIfNeeded();
+        }
+    }
+
+    /** Whether this run locked the job's process instance and the lock time has not passed. */
     private boolean holdsInstance() {
         Date expiry = ((JobInfoEntity) job).getLockExpirationTime();
         return instanceLocked && expiry != null && expiry.after(jobServiceConfiguration.getClock()
