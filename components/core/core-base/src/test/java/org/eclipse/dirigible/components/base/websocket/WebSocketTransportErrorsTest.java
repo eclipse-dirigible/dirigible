@@ -16,9 +16,12 @@ import static org.mockito.Mockito.when;
 
 import java.io.EOFException;
 import java.io.IOException;
+import java.net.SocketException;
 import java.nio.channels.ClosedChannelException;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.web.socket.WebSocketSession;
 
 /**
@@ -41,6 +44,33 @@ class WebSocketTransportErrorsTest {
         IOException error = new IOException(new IllegalStateException(new ClosedChannelException()));
 
         assertTrue(WebSocketTransportErrors.isClientGone(session(true), error));
+    }
+
+    /** dirigible #9712: Tomcat reports these before it closes the session. */
+    @ParameterizedTest
+    @ValueSource(strings = {"Broken pipe", "Connection reset", "Connection reset by peer", "broken PIPE",
+            "An established connection was aborted by the software in your host machine",
+            "An existing connection was forcibly closed by the remote host"})
+    void aConnectionTheClientDroppedMeansTheClientIsGoneOnAnOpenSession(String message) {
+        assertTrue(WebSocketTransportErrors.isClientGone(session(true), new IOException(message)));
+    }
+
+    @Test
+    void aConnectionResetDeeperInTheCauseChainMeansTheClientIsGone() {
+        IllegalStateException error = new IllegalStateException("send failed", new IOException(new SocketException("Connection reset")));
+
+        assertTrue(WebSocketTransportErrors.isClientGone(session(true), error));
+    }
+
+    @Test
+    void anotherIOExceptionOnAnOpenSessionIsARealTransportError() {
+        assertFalse(WebSocketTransportErrors.isClientGone(session(true), new IOException("No space left on device")));
+        assertFalse(WebSocketTransportErrors.isClientGone(session(true), new IOException()));
+    }
+
+    @Test
+    void theTextOfAnExceptionThatIsNoIOExceptionDoesNotCount() {
+        assertFalse(WebSocketTransportErrors.isClientGone(session(true), new IllegalStateException("Connection reset")));
     }
 
     @Test
