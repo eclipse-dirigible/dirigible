@@ -5328,7 +5328,8 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
      * Nothing without the block, so an entity that does not declare it generates no share code at all.
      * The life by record ({@code expiry}, #8620) rides along as typed terms per entry, its one-hop
      * reads as {@code pathLoads} - one walker for all entries, so a relation two entries read is loaded
-     * once.
+     * once. {@code servesLatest} is there only for {@code serves: latest} (#9566), so a declaration
+     * without it generates exactly what it did before.
      *
      * @param entities the model's entities
      * @param builtByName the entity maps built so far, by name
@@ -5379,6 +5380,9 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             share.put("copyEntity", copy.getName());
             share.put("copyPerspective", perspectiveFor(copy.getName(), compositionParents, settingEntities));
             share.put("copyMasterFk", masterFk);
+            if (declared.servesLatest()) {
+                share.put("servesLatest", "true");
+            }
             share.put("expiresAfterDays", String.valueOf(declared.expiresAfterDaysOrNull()));
             share.put("roles", String.join(",", declared.getRoles()));
             if (!expiry.isEmpty()) {

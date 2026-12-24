@@ -9,6 +9,8 @@
  */
 package org.eclipse.dirigible.components.engine.share;
 
+import java.util.Optional;
+
 /**
  * What an application contributes for an entity whose documents may be shared (issue #8613): the
  * name its links are stored under, and the answer to "may this record still be read through a
@@ -37,4 +39,29 @@ public interface ShareSubject {
      * @return {@code false} when the record left that state or does not exist
      */
     boolean isShareable(String recordId);
+
+    /**
+     * The stored file a link of a record serves now, given the one it was created with (#9566). By
+     * default that very file: what was issued is what the link serves. An entity that declares
+     * {@code share: serves: latest} answers the record's newest stored copy instead, so a document
+     * revised and re-published under the same number reaches the links already handed out. Asked on
+     * every open, only after {@link #isShareable} said yes, and only with the link's own record.
+     *
+     * @param recordId the record's key, as text
+     * @param createdWith the file the link was created with
+     * @return the file to serve, or empty when the record has none
+     */
+    default Optional<SharedFile> servedFile(String recordId, SharedFile createdWith) {
+        return Optional.of(createdWith);
+    }
+
+    /**
+     * A stored file a link serves.
+     *
+     * @param storagePath the file's path in the tenant's document store
+     * @param fileName the file name the reader receives
+     * @param contentType the file's content type
+     */
+    record SharedFile(String storagePath, String fileName, String contentType) {
+    }
 }

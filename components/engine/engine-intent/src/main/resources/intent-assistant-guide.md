@@ -5207,6 +5207,7 @@ reachable from outside.
     share:
       when: "status == ISSUED"      # required - only a record in this state can get a link
       copy: SalesInvoiceCopy        # required - the function: Snapshot child whose stored file is served
+      serves: created               # optional - created (default) = the copy the link was made with; latest = the newest copy
       roles: [SalesInvoiceShare]    # required - who may create and revoke links; [] admits nobody
       expiresAfterDays: 0           # optional - 0 (default) = permanent; a tenant can only shorten it
       expiry:                       # optional - the first entry the record meets sets the link's life
@@ -5234,6 +5235,12 @@ Rules to follow when proposing it:
   field, or one hop away (`Customer.Kind == 2`); a cross-model nomenclature is named by its numeric id.
   `days: 0` is permanent. The life is fixed when the link is created, for a mailed `{shareUrl}` link
   too, and the tenant's cap still shortens it.
+- **A document revised and re-published under the same number** (a knowledge-base article, a published
+  procedure, a price list, terms of service) **takes `serves: latest`**: every link, also one handed out
+  before, then serves the record's newest stored copy, so the re-publish reaches its readers. Leave it out
+  for an invoice - what was issued is what the link serves. Only a stored copy is ever served, never the
+  live record, so mint the next copy on the re-publish (a snapshot step bound to that move); a revision
+  in progress keeps serving the last stored copy. A record outside `when:` still loses its links.
 - Issuing a document does not create a link. A user creates one on the record page (Share links), sees
   how often it was opened, and can revoke it.
 - **To MAIL the link, put `{shareUrl}` in a notify `body:` / `html:`** ("mail the invoice" with a link
