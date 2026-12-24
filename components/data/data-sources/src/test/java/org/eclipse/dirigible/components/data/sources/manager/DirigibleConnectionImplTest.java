@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.data.sources.manager;
 
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import com.zaxxer.hikari.pool.ConnectionActivity;
 import com.zaxxer.hikari.pool.LeakedConnectionsDoctor;
 import org.eclipse.dirigible.components.database.DatabaseSystem;
 import org.junit.jupiter.api.Test;
@@ -31,7 +32,8 @@ import static org.mockito.Mockito.when;
 class DirigibleConnectionImplTest {
 
     private final Connection connection = mock(Connection.class);
-    private final DirigibleConnectionImpl dirigibleConnection = new DirigibleConnectionImpl("TestDB", connection, DatabaseSystem.H2);
+    private final DirigibleConnectionImpl dirigibleConnection =
+            new DirigibleConnectionImpl("TestDB", connection, DatabaseSystem.H2, new ConnectionActivity());
 
     @Test
     void closeUnregistersConnectionFromLeakedConnectionsDoctor() throws SQLException {
