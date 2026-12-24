@@ -61,7 +61,7 @@ public class ${className}Notification implements MessageHandler {
         if (!(${guardExpression})) {
             return;
         }
-        // The try opens HERE, before the relation loads and the attachment render (#7290): those read
+        // The try opens HERE, before the language, the relation loads and the attachment render (#7290): those read
         // the database too - a connection blip, a foreign key at a row a concurrent delete removed, a
         // broken .print template - and a throw from any of them used to propagate straight out of
         // onMessage with no stamp: the broker redelivers forever and the record's outcome stays empty,
@@ -75,128 +75,127 @@ public class ${className}Notification implements MessageHandler {
         org.eclipse.dirigible.sdk.share.ShareLinks.Created shareLink = null;
 #end
         try {
-#foreach($load in $relationLoads)
-#if($load.source)
-            ${load.targetEntity}Entity ${load.local} = ${load.source} == null || ${load.source}.${load.fkProperty} == null ? null : new ${load.targetEntity}Repository().findById(${load.source}.${load.fkProperty});
-#else
-            ${load.targetEntity}Entity ${load.local} = entity.${load.fkProperty} == null ? null : new ${load.targetEntity}Repository().findById(entity.${load.fkProperty});
-#end
-#end
-#if($usesRecordUrl == "true")
-            // {recordUrl} - the deep link to the record this message is about. The ROUTE is composed HERE,
-            // in the layer that knows the generated application's URL layout; the intent layer contributes
-            // only the entity and its key, which is what keeps it path-agnostic.
-            String recordUrl = Configurations.appBaseUrl()
-                    + "/services/web/${projectName}/gen/${genFolderName}/index.html#/${recordUrlEntity}/" + entity.${recordUrlKeyProperty}
-                    + "/edit";
-#end
-#if($usesInboxUrl == "true")
-            // {inboxUrl} - the deep link to the recipient's process Inbox.
-            String inboxUrl = Configurations.appBaseUrl()
-                    + "/services/web/${projectName}/gen/${genFolderName}/index.html#/inbox";
-#end
-            String to = ${toExpression};
-#if($notifyCopies)
-            String cc = #if($ccExpression)${ccExpression}#{else}null#end;
-            String bcc = #if($bccExpression)${bccExpression}#{else}null#end;
-            // A message goes out when ANY recipient key names someone - a copy to an archive mailbox needs
-            // no addressee of its own.
-            if (isBlank(to) && isBlank(cc) && isBlank(bcc)) {
-#else
-            if (to == null || to.isBlank()) {
-#end
-#if($notifyOutcomeProperty != "")
-                stampNotifySkipped(entity.${notifyOutcomeKeyProperty});
-#end
-                return;
-            }
-#if($attachLanguageExpression != "")
 #if($attachLanguageFkProperty != "")
             ${attachLanguageTargetEntity}Entity attachLanguageSource = entity.${attachLanguageFkProperty} == null ? null
                     : new ${attachLanguageTargetEntity}Repository().findById(entity.${attachLanguageFkProperty});
 #end
             // The language the mail is delivered in (#8787) - the recipient's, as language: / languageFrom:
-            // declare it, else the application's: the subject and the body are resolved in it, and an
-            // attachment renders in it.
-            String language = ${attachLanguageExpression};
+            // declare it, else the application's. A language code is not translated, so it is read first.
+            String language = #if($attachLanguageExpression != "")${attachLanguageExpression}#{else}null#end;
+            // Everything the message says is read in that language (#9663): its subject and body, the
+            // values in them and the attachment. The event's payload carries the record as its writer read
+            // it, so the record is read again by its id, then its relations - none of it in the writer's
+            // language. Bound for the block only: the language bound before it (the event's) comes back after.
+            try (org.eclipse.dirigible.sdk.security.User.LanguageBinding binding = org.eclipse.dirigible.sdk.security.User.bindLanguage(language)) {
+#if($attachKeyProperty && $attachKeyProperty != "")
+                ${entity}Entity current = entity.${attachKeyProperty} == null ? null
+                        : new gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository().findById(entity.${attachKeyProperty});
+                if (current != null) {
+                    // A record deleted between its event and this mail still gets its mail, from the payload.
+                    entity = current;
+                }
 #end
-            String subject = ${subjectExpression};
+#foreach($load in $relationLoads)
+#if($load.source)
+                ${load.targetEntity}Entity ${load.local} = ${load.source} == null || ${load.source}.${load.fkProperty} == null ? null : new ${load.targetEntity}Repository().findById(${load.source}.${load.fkProperty});
+#else
+                ${load.targetEntity}Entity ${load.local} = entity.${load.fkProperty} == null ? null : new ${load.targetEntity}Repository().findById(entity.${load.fkProperty});
+#end
+#end
+#if($usesRecordUrl == "true")
+                // {recordUrl} - the deep link to the record this message is about. The ROUTE is composed HERE,
+                // in the layer that knows the generated application's URL layout; the intent layer contributes
+                // only the entity and its key, which is what keeps it path-agnostic.
+                String recordUrl = Configurations.appBaseUrl()
+                        + "/services/web/${projectName}/gen/${genFolderName}/index.html#/${recordUrlEntity}/" + entity.${recordUrlKeyProperty}
+                        + "/edit";
+#end
+#if($usesInboxUrl == "true")
+                // {inboxUrl} - the deep link to the recipient's process Inbox.
+                String inboxUrl = Configurations.appBaseUrl()
+                        + "/services/web/${projectName}/gen/${genFolderName}/index.html#/inbox";
+#end
+                String to = ${toExpression};
+#if($notifyCopies)
+                String cc = #if($ccExpression)${ccExpression}#{else}null#end;
+                String bcc = #if($bccExpression)${bccExpression}#{else}null#end;
+                // A message goes out when ANY recipient key names someone - a copy to an archive mailbox needs
+                // no addressee of its own.
+                if (isBlank(to) && isBlank(cc) && isBlank(bcc)) {
+#else
+                if (to == null || to.isBlank()) {
+#end
+#if($notifyOutcomeProperty != "")
+                    stampNotifySkipped(entity.${notifyOutcomeKeyProperty});
+#end
+                    return;
+                }
+                String subject = ${subjectExpression};
 #if($usesShareUrl == "true")
-            // {shareUrl} (#8616) - a share link to the issued copy of the record this message is about, minted
-            // HERE: once per message, after the recipient is known, so a record with nobody to mail gets none.
-            // The generated repository applies the entity's share: exactly as the Share action does; a record it
-            // refuses fails this send like an unreachable mailbox - never a mail without its link. The URL is
-            // built on the configured base URL and is never logged.
-            shareLink = gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository.createShareLink(entity,
-                    "system (notify ${name})");
-            String shareUrl = shareLink.url();
+                // {shareUrl} (#8616) - a share link to the issued copy of the record this message is about, minted
+                // HERE: once per message, after the recipient is known, so a record with nobody to mail gets none.
+                // The generated repository applies the entity's share: exactly as the Share action does; a record it
+                // refuses fails this send like an unreachable mailbox - never a mail without its link. The URL is
+                // built on the configured base URL and is never logged.
+                shareLink = gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository.createShareLink(entity,
+                        "system (notify ${name})");
+                String shareUrl = shareLink.url();
 #end
-            String body = ${bodyExpression};
-            Map part = new HashMap();
-            part.put("type", "text");
-            part.put("contentType", "text/plain");
-            part.put("text", body);
-            List<Map> parts = new java.util.ArrayList<>();
-            parts.add(part);
+                String body = ${bodyExpression};
+                Map part = new HashMap();
+                part.put("type", "text");
+                part.put("contentType", "text/plain");
+                part.put("text", body);
+                List<Map> parts = new java.util.ArrayList<>();
+                parts.add(part);
 #if($htmlExpression)
-            Map htmlPart = new HashMap();
-            htmlPart.put("type", "text");
-            htmlPart.put("contentType", "text/html");
-            htmlPart.put("text", ${htmlExpression});
-            parts.add(htmlPart);
+                Map htmlPart = new HashMap();
+                htmlPart.put("type", "text");
+                htmlPart.put("contentType", "text/html");
+                htmlPart.put("text", ${htmlExpression});
+                parts.add(htmlPart);
 #end
 #if($attach == "print")
-            // attach: print - render the record's own print template to PDF server-side (the generated
-            // feeder assembles the { document, items } payload the template binds) and attach it, so the
-            // recipient receives the document itself and not just a notice about it.
-            Map document = new HashMap();
-            document.put("type", "attachment");
-            document.put("contentType", "application/pdf");
-            document.put("fileName", ${attachFileNameExpression});
-            // Bind the render language to the thread so the feeder's multilingual overlay resolves nomenclature
-            // values in the SAME language as the template - there is no request here to carry Accept-Language
-            // (dirigible #6947). Bound for the block only: the language bound before it (an event handler's) comes back after.
-            byte[] data;
-            try (org.eclipse.dirigible.sdk.security.User.LanguageBinding binding = org.eclipse.dirigible.sdk.security.User.bindLanguage(language)) {
-                data = org.eclipse.dirigible.sdk.print.Print.render("${attachEntity}", language,
-                        new ${attachEntity}PrintFeeder().feed(entity.${attachKeyProperty}));
-            }
-            document.put("data", data);
-            parts.add(document);
+                // attach: print - render the record's own print template to PDF server-side (the generated
+                // feeder assembles the { document, items } payload the template binds) and attach it, so the
+                // recipient receives the document itself and not just a notice about it. The feeder's
+                // multilingual overlay reads in the bound language, the template's (dirigible #6947).
+                Map document = new HashMap();
+                document.put("type", "attachment");
+                document.put("contentType", "application/pdf");
+                document.put("fileName", ${attachFileNameExpression});
+                document.put("data", org.eclipse.dirigible.sdk.print.Print.render("${attachEntity}", language,
+                        new ${attachEntity}PrintFeeder().feed(entity.${attachKeyProperty})));
+                parts.add(document);
 #elseif($attach == "report")
-            // attach: { report, bind } - run the declared report scoped to THIS recipient and attach the
-            // rendered PDF. The bindings ARE the report's parameters, which is what makes the rows this
-            // recipient's own: a customer statement is a period of rows, not one record's document.
-            Map<String, Object> reportFilter = new HashMap<>();
+                // attach: { report, bind } - run the declared report scoped to THIS recipient and attach the
+                // rendered PDF. The bindings ARE the report's parameters, which is what makes the rows this
+                // recipient's own: a customer statement is a period of rows, not one record's document. The
+                // report query's :language overlay reads in the bound language, the template's (dirigible #6947).
+                Map<String, Object> reportFilter = new HashMap<>();
 #foreach($binding in $attachReportBindings)
-            reportFilter.put("${binding.parameter}", reportValue(${binding.expression}));
+                reportFilter.put("${binding.parameter}", reportValue(${binding.expression}));
 #end
-            Map document = new HashMap();
-            document.put("type", "attachment");
-            document.put("contentType", "application/pdf");
-            document.put("fileName", ${attachFileNameExpression});
-            // Bind the render language to the thread so the report query's :language overlay resolves the
-            // translatable dimensions in the SAME language as the template - there is no request here to carry
-            // Accept-Language (dirigible #6947). Bound for the block only: the language bound before it (an event handler's) comes back after.
-            byte[] data;
-            try (org.eclipse.dirigible.sdk.security.User.LanguageBinding binding = org.eclipse.dirigible.sdk.security.User.bindLanguage(language)) {
+                Map document = new HashMap();
+                document.put("type", "attachment");
+                document.put("contentType", "application/pdf");
+                document.put("fileName", ${attachFileNameExpression});
                 Map<String, Object> reportData = new HashMap<>();
                 // The bound values double as the rendered header, so the PDF states which slice it is - a
                 // table of rows never does.
                 reportData.put("document", reportFilter);
                 reportData.put("items", new gen.${attachReportGenFolder}.data.${attachReportPerspective}.${attachReport}Repository()
                         .findAll(null, null, reportFilter));
-                data = org.eclipse.dirigible.sdk.print.Print.render("${attachReport}", language,
-                        org.eclipse.dirigible.sdk.utils.Json.stringify(reportData));
-            }
-            document.put("data", data);
-            parts.add(document);
+                document.put("data", org.eclipse.dirigible.sdk.print.Print.render("${attachReport}", language,
+                        org.eclipse.dirigible.sdk.utils.Json.stringify(reportData)));
+                parts.add(document);
 #end
 #if($notifyCopies)
-            Mail.sendAsApplication(recipients(to), recipients(cc), recipients(bcc), subject, parts);
+                Mail.sendAsApplication(recipients(to), recipients(cc), recipients(bcc), subject, parts);
 #else
-            Mail.sendAsApplication(new String[] {to}, new String[0], new String[0], subject, parts);
+                Mail.sendAsApplication(new String[] {to}, new String[0], new String[0], subject, parts);
 #end
+            }
 #if($usesShareUrl == "true")
             shareLink = null;
 #end

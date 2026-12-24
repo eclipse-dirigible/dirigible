@@ -5840,10 +5840,18 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 "a schedule's html alternative must be emitted with its relation value escaped (#7488): " + dunning);
         int dunningTry = dunning.indexOf("try {", dunning.indexOf("for (BillEntity entity : rows) {"));
         int dunningLoad = dunning.indexOf("PersonRepository().findById(entity.Person)");
-        int dunningRender = dunning.indexOf("Print.render(\"Bill\",");
+        int dunningMessage = dunning.indexOf("Message message = message(entity");
         int dunningCatch = dunning.indexOf("} catch (Exception ex) {");
-        assertTrue(dunningTry > 0 && dunningTry < dunningLoad && dunningLoad < dunningRender && dunningRender < dunningCatch,
-                "the row's loads and the attachment render must run inside the fail-soft try: " + dunning);
+        assertTrue(dunningTry > 0 && dunningTry < dunningLoad && dunningLoad < dunningMessage && dunningMessage < dunningCatch,
+                "the row's loads and the message with its attachment must run inside the fail-soft try: " + dunning);
+        // #9662 / #9663: the message is built under the language it is delivered in - the row read again,
+        // then the attachment rendered - not in the tick's, which reads in none.
+        int messageMethod = dunning.indexOf("private static Message message(");
+        int messageBinding = dunning.indexOf("User.bindLanguage(language)", messageMethod);
+        int messageReread = dunning.indexOf("new BillRepository().findById(row.Id)", messageMethod);
+        int dunningRender = dunning.indexOf("Print.render(\"Bill\",", messageMethod);
+        assertTrue(messageMethod > 0 && messageMethod < messageBinding && messageBinding < messageReread && messageReread < dunningRender,
+                "the row is read again and its document rendered under the mail's language: " + dunning);
         // #7369: a queried row with no recipient stamps `skipped` on that row before it is skip-counted,
         // so the outcome column tells a row the job passed over apart from one it never reached.
         assertTrue(dunning.contains("stampNotifySkipped(entity.Id)"),
@@ -5873,7 +5881,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         int escalatingGuard = escalating.indexOf("BillReminderRepository().findAll(Criteria.create()");
         int escalatingRecipient = escalating.indexOf("if (to == null || to.isBlank())");
         int escalatingUnit = escalating.indexOf("UnitOfWork.run(");
-        int escalatingSend = escalating.indexOf("mail(recipient, subject, parts);");
+        int escalatingSend = escalating.indexOf("mail(recipient, message.subject(), message.parts());");
         int escalatingCreated = escalating.indexOf("created++;");
         assertTrue(
                 escalatingGuard > 0 && escalatingRecipient > escalatingGuard && escalatingUnit > escalatingRecipient
