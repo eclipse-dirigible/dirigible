@@ -260,8 +260,10 @@ class McpServer {
             }
         }
         if (tool == null) {
-            guard.unknown(name, request);
-            return error(OK, id, McpProtocol.INVALID_PARAMS, "Unknown tool: " + name);
+            // counted against the rate limits like a call of a tool that exists
+            Optional<ToolResult> limited = guard.unknown(name, request);
+            return limited.isPresent() ? result(id, toolResult(limited.get(), Optional.empty(), modern))
+                    : error(OK, id, McpProtocol.INVALID_PARAMS, "Unknown tool: " + name);
         }
         ToolDefinition called = tool;
         JsonNode given = arguments;
@@ -276,6 +278,10 @@ class McpServer {
                     : answered;
         });
         Optional<JsonNode> structured = typed && !outcome.error() ? structured(outcome.text(), modern) : Optional.empty();
+        return result(id, toolResult(outcome, structured, modern));
+    }
+
+    private ObjectNode toolResult(ToolResult outcome, Optional<JsonNode> structured, boolean modern) {
         ObjectNode result = modern ? complete() : NODES.objectNode();
         ObjectNode content = result.putArray("content")
                                    .addObject();
@@ -283,7 +289,7 @@ class McpServer {
         content.put("text", outcome.text());
         structured.ifPresent(value -> result.set("structuredContent", value));
         result.put("isError", outcome.error());
-        return result(id, result);
+        return result;
     }
 
     /**

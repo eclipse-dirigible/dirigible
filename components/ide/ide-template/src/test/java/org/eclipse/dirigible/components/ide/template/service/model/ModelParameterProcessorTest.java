@@ -2900,6 +2900,42 @@ class ModelParameterProcessorTest {
     }
 
     /**
+     * A proposing tool's property only some roles may write (the intent's {@code visibleTo:}) reaches
+     * the controller with those roles, so a proposal carrying a value for it is refused for a person
+     * holding none; the sentence of that refusal reaches the catalog only for such a model.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aProposingToolsRoleScopedPropertyCarriesItsWriteRoles() {
+        Map<String, Object> rating = property("Rating", "VARCHAR");
+        rating.put("roleRead", "Finance,Risk \"A\"");
+        rating.put("roleWrite", "Finance,Risk \"A\"");
+        Map<String, Object> customer = entity("Customer", "Customers", property("Id", "INTEGER"), property("Name", "VARCHAR"), rating);
+        Map<String, Object> tool = new LinkedHashMap<>();
+        tool.put("name", "change_customer");
+        tool.put("description", "Changes a customer.");
+        tool.put("kind", "update");
+        tool.put("fields", List.of("Name"));
+        customer.put("tools", List.of(tool));
+        assertFalse(ModelTranslations.checkMessages(model(customer))
+                                     .containsKey("fieldProposalNotAllowed"));
+
+        tool.put("fields", List.of("Name", "Rating"));
+        Map<String, Object> parameters = parameters();
+        parameters.put("javaRuntime", "true");
+        ModelParameterProcessor.process(model(customer), parameters);
+
+        List<Map<String, Object>> fields = (List<Map<String, Object>>) tool.get("fieldProperties");
+        assertFalse(fields.get(0)
+                          .containsKey("roleWriteJava"));
+        assertEquals("Finance,Risk \\\"A\\\"", fields.get(1)
+                                                     .get("roleWriteJava"));
+        assertEquals("This proposal sets '{label}', which you are not allowed to change, so nothing of it was written",
+                ModelTranslations.checkMessages(model(customer))
+                                 .get("fieldProposalNotAllowed"));
+    }
+
+    /**
      * #9351: a tool an entity offers to assistants reaches the controller with its Java names, its
      * description as a string literal, the roles of the entity's read (a writer may read) and each
      * property it answers or is narrowed by with the type the entity declares for it - an argument a

@@ -176,8 +176,8 @@ public class McpTenantAccessService {
      *
      * @param tenantId the tenant
      * @param enabled whether it is on
-     * @param roles the roles one of which a person must hold, none for every signed-in person; already
-     *        checked
+     * @param roles the roles one of which a person must hold, none for every signed-in person, already
+     *        checked; {@code null} keeps the roles the tenant has
      * @param by who sets it
      * @return the access as it is now
      */
@@ -186,17 +186,23 @@ public class McpTenantAccessService {
         McpTenantAccess saved = writes.execute(status -> {
             McpTenantAccess access = repository.findById(tenantId)
                                                .orElseGet(() -> new McpTenantAccess(tenantId));
-            access.set(enabled, roles, by, now);
+            // a change that names no roles keeps the ones read here; the row is not locked, so of two
+            // changes at once the later save wins, as it did before
+            access.set(enabled, roles == null ? access.getRoles() : roles, by, now);
             return repository.save(access);
         });
         policies.invalidate(tenantId);
         policies.invalidate(ANYWHERE);
+        Policy policy = policyOf(saved);
         LOGGER.info("Assistant access of tenant [{}] is now {}{}.", LogSanitizer.sanitize(tenantId), enabled ? "on" : "off",
-                enabled && !roles.isEmpty() ? " for " + roles.size() + " role(s)" : "");
+                enabled && !policy.roles()
+                                  .isEmpty() ? " for " + policy.roles()
+                                                               .size()
+                                          + " role(s)" : "");
         if (!enabled) {
             participants.forEach(participant -> participant.accessEnded(tenantId, by));
         }
-        return policyOf(saved);
+        return policy;
     }
 
     /**

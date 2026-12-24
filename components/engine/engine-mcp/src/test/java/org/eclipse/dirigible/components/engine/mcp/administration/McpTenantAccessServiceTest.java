@@ -88,6 +88,36 @@ class McpTenantAccessServiceTest {
     }
 
     @Test
+    void aChangeThatNamesNoRolesKeepsTheRolesItIsLimitedTo() {
+        access.set("acme", true, List.of("Sales", "Accountant"), "owner");
+
+        access.set("acme", false, null, "operator");
+        access.set("acme", true, null, "operator");
+
+        assertEquals(List.of("Accountant", "Sales"), access.policyOf("acme")
+                                                           .roles());
+        assertEquals(McpTenantAccessService.Admission.ROLE, access.admission("acme", List.of("Warehouse")));
+        assertEquals("operator", access.policyOf("acme")
+                                       .changedBy());
+    }
+
+    @Test
+    void anExplicitEmptyListLiftsTheRoles() {
+        access.set("acme", true, List.of("Sales"), "owner");
+
+        access.set("acme", true, List.of(), "owner");
+
+        assertEquals(McpTenantAccessService.Admission.ADMITTED, access.admission("acme", List.of("Warehouse")));
+    }
+
+    @Test
+    void aTenantNobodyHasSetIsTurnedOnWithoutNamingRoles() {
+        access.set("acme", true, null, "owner");
+
+        assertEquals(McpTenantAccessService.Admission.ADMITTED, access.admission("acme", List.of()));
+    }
+
+    @Test
     void turningItOffEndsTheConnectionsOfTheTenant() {
         access.set("acme", true, List.of(), "owner");
         verify(participant, never()).accessEnded(any(), any());

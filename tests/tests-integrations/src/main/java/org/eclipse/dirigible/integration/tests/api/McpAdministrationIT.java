@@ -219,6 +219,32 @@ class McpAdministrationIT extends IntegrationTest {
         }
     }
 
+    @Test
+    void aChangeThatNamesNoRolesKeepsTheRolesTheTenantIsLimitedTo() throws Exception {
+        String root = token("root", ADMINISTRATOR);
+        assertThat(put(platform() + ACCESS, root, "{\"enabled\":true,\"roles\":[\"mcp-it-analyst\"]}").statusCode()).isEqualTo(200);
+        try {
+            // off and on again, as a client that only knows the switch sends it
+            assertThat(put(platform() + ACCESS, root, "{\"enabled\":false}").statusCode()).isEqualTo(200);
+            HttpResponse<String> on = put(platform() + ACCESS, root, "{\"enabled\":true}");
+            assertThat(on.statusCode()).isEqualTo(200);
+            assertThat(JsonParser.parseString(on.body())
+                                 .getAsJsonObject()
+                                 .getAsJsonArray("roles")).extracting(role -> role.getAsString())
+                                                          .containsExactly("mcp-it-analyst");
+            assertThat(post(endpoint(SHOP), token("ada", READER), TOOLS_LIST).statusCode()).isEqualTo(403);
+            // a null is not a list either
+            assertThat(put(platform() + ACCESS, root, "{\"enabled\":true,\"roles\":null}").statusCode()).isEqualTo(200);
+            assertThat(post(endpoint(SHOP), token("ada", READER), TOOLS_LIST).statusCode()).isEqualTo(403);
+
+            // only the explicit empty list lifts the roles
+            assertThat(put(platform() + ACCESS, root, "{\"enabled\":true,\"roles\":[]}").statusCode()).isEqualTo(200);
+            assertThat(post(endpoint(SHOP), token("ada", READER), TOOLS_LIST).statusCode()).isEqualTo(200);
+        } finally {
+            assistantAccess.set(defaultTenant(), true, List.of(), "mcp-it");
+        }
+    }
+
     // --- the record and the limits ---------------------------------------------------------------
 
     @Test
@@ -297,7 +323,43 @@ class McpAdministrationIT extends IntegrationTest {
                                           .containsExactly("RATE_LIMITED", "OK", "TOO_LARGE");
     }
 
+    @Test
+    void aCallOfAToolThatDoesNotExistCountsAgainstTheLimitAndRefusedCallsDoNotGrowTheRecord() throws Exception {
+        String token = token("dennis", READER);
+        DirigibleConfig.MCP_CALLS_PER_PERSON_PER_MINUTE.setIntValue(2);
+
+        for (String name : List.of("no_such_tool", "nor'this, one")) {
+            HttpResponse<String> unknown = post(endpoint(SHOP), token, toolCall(name));
+            assertThat(unknown.body()).contains("\"code\":-32602")
+                                      .contains("Unknown tool");
+        }
+        // the limit is used up by calls that named no tool: the next one is refused, whatever it names
+        for (String name : List.of("no_such_tool", "another_one", "Orders_open", "a_fourth")) {
+            HttpResponse<String> refused = post(endpoint(SHOP), token, toolCall(name));
+            assertThat(refused.body()).as(name)
+                                      .contains("Too many tool calls: at most 2 a minute")
+                                      .contains("\"isError\":true")
+                                      .doesNotContain("Unknown tool");
+        }
+
+        // the four refused calls are one row of the record
+        assertThat(calls("?person=dennis")).extracting(call -> call.get("outcome")
+                                                                   .getAsString())
+                                           .containsExactly("RATE_LIMITED", "UNKNOWN_TOOL", "UNKNOWN_TOOL");
+    }
+
     // --- plumbing --------------------------------------------------------------------------------
+
+    private static String toolCall(String name) {
+        JsonObject params = new JsonObject();
+        params.addProperty("name", name);
+        JsonObject call = new JsonObject();
+        call.addProperty("jsonrpc", "2.0");
+        call.addProperty("id", 7);
+        call.addProperty("method", "tools/call");
+        call.add("params", params);
+        return call.toString();
+    }
 
     private List<JsonObject> calls(String query) throws Exception {
         HttpResponse<String> read = get(platform() + CALLS + query, token("root", ADMINISTRATOR));

@@ -2811,6 +2811,12 @@ final class ModelParameterProcessor {
                     "\"" + JavaLiterals.escape(label == null ? String.valueOf(property.get("name")) : label.toString()) + "\"");
             entry.put("labelKeyJava",
                     catalog == null || dataName == null ? "null" : "\"" + JavaLiterals.escape(catalog + ".t." + dataName) + "\"");
+            // The roles one of which a person must hold to write the property (the intent's `visibleTo:`): a
+            // proposal carrying a value for it is refused for a person holding none, never written without it.
+            String roleWrite = str(property, "roleWrite");
+            if (roleWrite != null && !roleWrite.isBlank()) {
+                entry.put("roleWriteJava", JavaLiterals.escape(roleWrite));
+            }
             properties.add(entry);
         }
         return properties;
