@@ -35,7 +35,14 @@ import org.springframework.stereotype.Component;
  * <p>
  * The cache is per node. A clustered deployment would need an external invalidation signal, exactly
  * as the per-tenant configuration cache does today; that is a known limitation rather than an
- * oversight.
+ * oversight (#9808) - after a tenant's import the other nodes are restarted.
+ * <p>
+ * <b>A path is matched as it is written</b>, case and all: {@code /shop/Staff} is not
+ * {@code /shop/staff}, and a grant on one says nothing about the other. So a store answers a name
+ * in one spelling: S3 keys are compared byte for byte, and the internal store, which sits on a file
+ * system that may take the two for one name, answers the stored spelling only and holds every other
+ * for a path with nothing at it. Do not fold case here instead: two documents that differ in case
+ * are two documents wherever the store can hold both.
  */
 @Component
 public class CmsAccessService implements TenantDataReplacedListener {

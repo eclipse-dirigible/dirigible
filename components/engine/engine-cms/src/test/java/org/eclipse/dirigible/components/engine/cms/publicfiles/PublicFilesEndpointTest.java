@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.engine.cms.publicfiles;
 
 import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
@@ -35,6 +36,11 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
@@ -76,6 +82,8 @@ class PublicFilesEndpointTest {
 
     private MockMvc mvc;
 
+    private PublicFilesEndpoint cappedEndpoint;
+
     @BeforeEach
     void setUp() throws IOException {
         PublicFoldersTest.declareNothingElse(repository);
@@ -90,6 +98,7 @@ class PublicFilesEndpointTest {
     @AfterEach
     void tearDown() {
         Configuration.remove(DirigibleConfig.DOCUMENTS_PUBLIC_FILES_MAX_AGE_SECONDS.getKey());
+        Configuration.remove(DirigibleConfig.DOCUMENTS_PUBLIC_FILES_MAX_CONCURRENT_STREAMS.getKey());
     }
 
     @Test
@@ -331,6 +340,158 @@ class PublicFilesEndpointTest {
            .andExpect(header().doesNotExist(HttpHeaders.ETAG));
     }
 
+    @Test
+    void aContentStreamBeyondTheCapIsAnswered503AtOnceAndTheOnesWithinItAreServed() throws Exception {
+        MockMvc capped = cappedAt(2);
+        HeldContent first = new HeldContent();
+        HeldContent second = new HeldContent();
+        store("/shop/images/a.mp4", "a.mp4", "video/mp4", first, MODIFIED, null, -1);
+        store("/shop/images/b.mp4", "b.mp4", "video/mp4", second, MODIFIED, null, -1);
+        UnreadContent third = new UnreadContent();
+        CmisDocument thirdDocument = store("/shop/images/c.mp4", "c.mp4", "video/mp4", third, MODIFIED, null, -1);
+        ExecutorService visitors = Executors.newFixedThreadPool(2);
+        try {
+            Future<MvcResult> a = visitors.submit(() -> capped.perform(get("/public/files/shop/shop/images/a.mp4"))
+                                                              .andReturn());
+            Future<MvcResult> b = visitors.submit(() -> capped.perform(get("/public/files/shop/shop/images/b.mp4"))
+                                                              .andReturn());
+            assertTrue(first.beingRead.await(10, TimeUnit.SECONDS) && second.beingRead.await(10, TimeUnit.SECONDS),
+                    "both visitors are reading");
+
+            capped.perform(get("/public/files/shop/shop/images/c.mp4"))
+                  .andExpect(status().isServiceUnavailable())
+                  .andExpect(header().exists(HttpHeaders.RETRY_AFTER))
+                  .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                  .andExpect(header().doesNotExist(HttpHeaders.ETAG))
+                  .andExpect(header().doesNotExist(HttpHeaders.CONTENT_DISPOSITION))
+                  .andExpect(content().bytes(new byte[0]));
+            verify(thirdDocument, never()).getContentStream();
+
+            // a conditional request is known to need the content only once the store has answered for it
+            capped.perform(get("/public/files/shop/shop/images/c.mp4").header(HttpHeaders.IF_NONE_MATCH, "\"stale\""))
+                  .andExpect(status().isServiceUnavailable())
+                  .andExpect(header().exists(HttpHeaders.RETRY_AFTER))
+                  .andExpect(header().doesNotExist(HttpHeaders.ETAG))
+                  .andExpect(content().bytes(new byte[0]));
+            assertEquals(0, third.read, "the content of the refused answer is not read");
+            assertTrue(third.closed, "and what the store opened for it is given back");
+
+            first.release.countDown();
+            second.release.countDown();
+            assertEquals(200, a.get(10, TimeUnit.SECONDS)
+                               .getResponse()
+                               .getStatus());
+            assertEquals(200, b.get(10, TimeUnit.SECONDS)
+                               .getResponse()
+                               .getStatus());
+        } finally {
+            first.release.countDown();
+            second.release.countDown();
+            visitors.shutdownNow();
+        }
+
+        capped.perform(get("/public/files/shop/shop/images/c.mp4"))
+              .andExpect(status().isOk());
+    }
+
+    @Test
+    void anAnswerWithoutContentIsGivenWhileEveryStreamIsTaken() throws Exception {
+        MockMvc capped = cappedAt(1);
+        HeldContent held = new HeldContent();
+        store("/shop/images/a.mp4", "a.mp4", "video/mp4", held, MODIFIED, null, -1);
+        store("/shop/images/logo.png", "logo.png", "image/png", LOGO, MODIFIED);
+        ExecutorService visitors = Executors.newSingleThreadExecutor();
+        try {
+            Future<MvcResult> a = visitors.submit(() -> capped.perform(get("/public/files/shop/shop/images/a.mp4"))
+                                                              .andReturn());
+            assertTrue(held.beingRead.await(10, TimeUnit.SECONDS), "the visitor is reading");
+
+            String tag = capped.perform(head("/public/files/shop/shop/images/logo.png"))
+                               .andExpect(status().isOk())
+                               .andReturn()
+                               .getResponse()
+                               .getHeader(HttpHeaders.ETAG);
+            capped.perform(get("/public/files/shop/shop/images/logo.png").header(HttpHeaders.IF_NONE_MATCH, tag))
+                  .andExpect(status().isNotModified());
+            capped.perform(get("/public/files/shop/shop/images/missing.png"))
+                  .andExpect(status().isNotFound());
+            capped.perform(get("/public/files/shop/shop/images/logo.png"))
+                  .andExpect(status().isServiceUnavailable());
+
+            held.release.countDown();
+            assertEquals(200, a.get(10, TimeUnit.SECONDS)
+                               .getResponse()
+                               .getStatus());
+        } finally {
+            held.release.countDown();
+            visitors.shutdownNow();
+        }
+    }
+
+    @Test
+    void aStreamThatBreaksOffGivesItsPlaceBack() throws Exception {
+        MockMvc capped = cappedAt(1);
+        InputStream failing = new InputStream() {
+
+            @Override
+            public int read() throws IOException {
+                throw new IOException("the store went away");
+            }
+        };
+        store("/shop/images/broken.png", "broken.png", "image/png", failing, MODIFIED, null, -1);
+        store("/shop/images/logo.png", "logo.png", "image/png", LOGO, MODIFIED);
+
+        for (int attempt = 0; attempt < 3; attempt++) {
+            capped.perform(get("/public/files/shop/shop/images/broken.png"))
+                  .andExpect(status().isInternalServerError());
+        }
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/public/files/shop/shop/images/logo.png");
+        assertThrows(IOException.class, () -> cappedEndpoint.file("shop", "/shop/images/logo.png", request, new ClientGoneResponse()));
+
+        capped.perform(get("/public/files/shop/shop/images/logo.png"))
+              .andExpect(status().isOk())
+              .andExpect(content().bytes(LOGO));
+    }
+
+    @Test
+    void aCapOfZeroOrLessIsNoCap() throws Exception {
+        for (int cap : new int[] {0, -1}) {
+            MockMvc uncapped = cappedAt(cap);
+            HeldContent held = new HeldContent();
+            store("/shop/images/a.mp4", "a.mp4", "video/mp4", held, MODIFIED, null, -1);
+            store("/shop/images/logo.png", "logo.png", "image/png", LOGO, MODIFIED);
+            ExecutorService visitors = Executors.newSingleThreadExecutor();
+            try {
+                Future<MvcResult> a = visitors.submit(() -> uncapped.perform(get("/public/files/shop/shop/images/a.mp4"))
+                                                                    .andReturn());
+                assertTrue(held.beingRead.await(10, TimeUnit.SECONDS), "the visitor is reading");
+
+                uncapped.perform(get("/public/files/shop/shop/images/logo.png"))
+                        .andExpect(status().isOk());
+
+                held.release.countDown();
+                assertEquals(200, a.get(10, TimeUnit.SECONDS)
+                                   .getResponse()
+                                   .getStatus());
+            } finally {
+                held.release.countDown();
+                visitors.shutdownNow();
+            }
+        }
+    }
+
+    /** The endpoint as it is built when the cap on concurrent content streams is the given one. */
+    private MockMvc cappedAt(int streams) {
+        Configuration.set(DirigibleConfig.DOCUMENTS_PUBLIC_FILES_MAX_CONCURRENT_STREAMS.getKey(), String.valueOf(streams));
+        cappedEndpoint = endpoint();
+        return MockMvcBuilders.standaloneSetup(cappedEndpoint)
+                              .build();
+    }
+
+    private PublicFilesEndpoint endpoint() {
+        return new PublicFilesEndpoint(new PublicFolders(repository), accessEvaluator, cmsService);
+    }
+
     private void assertMiss(String url) throws Exception {
         mvc.perform(get(url))
            .andExpect(status().isNotFound())
@@ -347,13 +508,14 @@ class PublicFilesEndpointTest {
                           .getObjectByPath(path);
     }
 
-    private void store(String path, String name, String type, InputStream content, Instant modified, String tag, long length)
+    private CmisDocument store(String path, String name, String type, InputStream content, Instant modified, String tag, long length)
             throws IOException {
         CmisDocument document = mock(CmisDocument.class);
         when(document.getName()).thenReturn(name);
         when(document.getContentStream()).thenAnswer(invocation -> stream(type, content, modified, tag, length));
         doReturn(document).when(cmsService)
                           .getObjectByPath(path);
+        return document;
     }
 
     private static CmisContentStream stream(String type, InputStream input, Instant modified, String tag, long length) {
@@ -382,6 +544,57 @@ class PublicFilesEndpointTest {
         @Override
         public void close() {
             closed = true;
+        }
+    }
+
+    /**
+     * Content whose reader waits, as the store does for a visitor on a slow line, until it is released.
+     */
+    private static final class HeldContent extends InputStream {
+
+        final CountDownLatch beingRead = new CountDownLatch(1);
+
+        final CountDownLatch release = new CountDownLatch(1);
+
+        @Override
+        public int read() throws IOException {
+            beingRead.countDown();
+            try {
+                if (!release.await(30, TimeUnit.SECONDS)) {
+                    throw new IOException("the content was never released");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread()
+                      .interrupt();
+                throw new IOException(e);
+            }
+            return -1;
+        }
+    }
+
+    /** A response whose visitor has gone: nothing can be written to it. */
+    private static final class ClientGoneResponse extends MockHttpServletResponse {
+
+        @Override
+        public ServletOutputStream getOutputStream() {
+            return new ServletOutputStream() {
+
+                @Override
+                public void write(int value) throws IOException {
+                    setCommitted(true);
+                    throw new IOException("Broken pipe");
+                }
+
+                @Override
+                public boolean isReady() {
+                    return true;
+                }
+
+                @Override
+                public void setWriteListener(WriteListener listener) {
+                    throw new UnsupportedOperationException("the endpoint writes on the request's thread");
+                }
+            };
         }
     }
 

@@ -133,7 +133,8 @@ public class CmisInternalFolder extends CmisInternalObject implements CmisFolder
     @Override
     public CmisInternalFolder createFolder(Map<String, String> properties) throws IOException {
         String name = CmisPaths.requireInsideRoot(properties.get(CmisConstants.NAME));
-        return new CmisInternalFolder(this.session, this.internalFolder.createCollection(name));
+        StoredSpelling.requireFree(this.repository, this.internalFolder.getPath(), name);
+        return StoredSpelling.requireStoredAsAsked(new CmisInternalFolder(this.session, this.internalFolder.createCollection(name)), name);
     }
 
     /**
@@ -154,10 +155,11 @@ public class CmisInternalFolder extends CmisInternalObject implements CmisFolder
     @Override
     public CmisInternalDocument createDocument(Map<String, String> properties, CmisContentStream contentStream) throws IOException {
         String name = CmisPaths.requireInsideRoot(properties.get(CmisConstants.NAME));
+        StoredSpelling.requireFree(this.repository, this.internalFolder.getPath(), name);
 
         InputStream contentInputStream = contentStream.getStream();
         IResource resource = this.internalFolder.createResource(name, contentInputStream, true, contentStream.getMimeType());
-        return new CmisInternalDocument(this.session, resource);
+        return StoredSpelling.requireStoredAsAsked(new CmisInternalDocument(this.session, resource), name);
     }
 
     /**
