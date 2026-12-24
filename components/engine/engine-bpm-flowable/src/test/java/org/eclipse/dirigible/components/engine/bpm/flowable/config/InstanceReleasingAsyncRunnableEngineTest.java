@@ -18,6 +18,7 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -140,9 +141,8 @@ class InstanceReleasingAsyncRunnableEngineTest {
         if (engine != null) {
             engine.close();
         }
-        try (Connection connection = connect()) {
-            connection.createStatement()
-                      .execute("DROP ALL OBJECTS");
+        try (Connection connection = connect(); Statement statement = connection.createStatement()) {
+            statement.execute("DROP ALL OBJECTS");
         }
     }
 
