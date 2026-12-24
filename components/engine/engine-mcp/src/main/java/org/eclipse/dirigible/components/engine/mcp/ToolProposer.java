@@ -25,6 +25,7 @@ import org.eclipse.dirigible.components.base.refusal.RefusalMessages;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.engine.mcp.administration.AssistantAuthentication;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpCall;
+import org.eclipse.dirigible.components.engine.mcp.administration.McpCallLimits;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpCallRecord;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpCaller;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpTenantAccessService;
@@ -112,18 +113,21 @@ class ToolProposer {
 
     private final McpCallRecord record;
 
+    private final McpCallLimits limits;
+
     private final McpTenantAccessService access;
 
     private final RefusalMessages messages;
 
     private final TenantContext tenantContext;
 
-    ToolProposer(ToolCatalogue catalogue, ToolCaller caller, McpProposals proposals, McpCallRecord record, McpTenantAccessService access,
-            RefusalMessages messages, TenantContext tenantContext) {
+    ToolProposer(ToolCatalogue catalogue, ToolCaller caller, McpProposals proposals, McpCallRecord record, McpCallLimits limits,
+            McpTenantAccessService access, RefusalMessages messages, TenantContext tenantContext) {
         this.catalogue = catalogue;
         this.caller = caller;
         this.proposals = proposals;
         this.record = record;
+        this.limits = limits;
         this.access = access;
         this.messages = messages;
         this.tenantContext = tenantContext;
@@ -526,6 +530,10 @@ class ToolProposer {
     }
 
     private void recorded(McpCaller decider, McpProposal proposal, McpCall.Outcome outcome, long bytes, long startedAt) {
+        if (outcome == McpCall.Outcome.REFUSED && !limits.recordsRefusedConfirmation(proposal.getId())) {
+            // a refused proposal keeps waiting: confirming it again and again must not grow the record
+            return;
+        }
         try {
             record.record(decider, new McpCallRecord.Call(proposal.isGroupEndpoint(), proposal.getApplication(), proposal.getTool(),
                     outcome, bytes, Math.max(0, System.currentTimeMillis() - startedAt), proposal.getId()), Instant.now());

@@ -155,6 +155,19 @@ public final class FieldRefusals {
     public static final String TRANSLATED_TEXT = "'{label}' is translated and cannot be changed in this language";
 
     /**
+     * The key, under a catalog's {@code checks}, of the sentence refusing a proposal that sets a value
+     * its person may not write.
+     */
+    public static final String PROPOSAL_NOT_ALLOWED_KEY = "fieldProposalNotAllowed";
+
+    /**
+     * The default-language sentence refusing a proposal that sets a value the person confirming it may
+     * not write: the proposal is refused as a whole, never written without that value.
+     */
+    public static final String PROPOSAL_NOT_ALLOWED_TEXT =
+            "This proposal sets '{label}', which you are not allowed to change, so nothing of it was written";
+
+    /**
      * The key, under a catalog's {@code checks}, of the sentence refusing a reference to a record that
      * does not exist.
      */
@@ -578,6 +591,22 @@ public final class FieldRefusals {
     public static ValidationException translated(String catalog, String field, String label, String labelKey) {
         return refusal(CheckMessages.language(), CheckMessages::readCatalog, catalog, TRANSLATED_KEY, TRANSLATED_TEXT, field, label,
                 labelKey);
+    }
+
+    /**
+     * The refusal of a proposal of an assistant that sets a value the person confirming it holds no
+     * role to write: a proposal is written as its person reviewed it, or not at all.
+     *
+     * @param catalog the entity's model catalog, or {@code null}
+     * @param field the property the person may not write
+     * @param label the property's default-language label
+     * @param labelKey the fully qualified catalog key of that label, or {@code null}
+     * @return the refusal, carrying the key, the parameters and the field; wrapped in a 409 by the
+     *         generated controllers
+     */
+    public static ValidationException proposalNotAllowed(String catalog, String field, String label, String labelKey) {
+        return refusal(CheckMessages.language(), CheckMessages::readCatalog, catalog, PROPOSAL_NOT_ALLOWED_KEY, PROPOSAL_NOT_ALLOWED_TEXT,
+                field, label, labelKey);
     }
 
     static ValidationException refusal(String language, CheckMessages.CatalogReader catalogs, String catalog, String key, String text,

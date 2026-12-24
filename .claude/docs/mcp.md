@@ -320,7 +320,10 @@ address alone, and a session or a bearer token of the deployment's own login is 
   off. **This changed the behaviour of 15.51.0**, where every signed-in person reached the endpoints:
   after an upgrade an owner, administrator or operator turns assistants on in Settings > Assistants
   (`GET`/`PUT /services/security/mcp/access`). Tests that use an endpoint turn it on in their
-  `@BeforeEach` (`assistantAccess.set(...)`).
+  `@BeforeEach` (`assistantAccess.set(...)`). **A `PUT` that names no `roles` keeps the roles the
+  tenant is limited to** (`McpTenantAccessService.set(..., null, ...)` reads and writes them in one
+  transaction); only an explicit list changes them, and `[]` is what lifts the limit. A client that
+  sends only `{"enabled": ...}` must never widen who is admitted.
 - **"Off" is everywhere.** `ToolCallGuard.refusal` answers 404 on both endpoints (the application's
   and the group's) for whatever sign-in reached them - session, the deployment's bearer token, the
   platform's own OAuth token. `McpDiscoveryGate` keeps the discovery from answering for such a tenant:
@@ -350,7 +353,13 @@ address alone, and a session or a bearer token of the deployment's own login is 
   (600) and `DIRIGIBLE_MCP_MAX_RESULT_BYTES` (256 KiB, the UTF-8 size of the result text); 0 or less
   is no limit. A refused call is a tool result with `isError` and a translated sentence
   (`refusals.mcp.*`) that tells the person what to do, in the request's language. Behind a load
-  balancer each instance counts its own calls.
+  balancer each instance counts its own calls. **A call naming no tool the endpoint offers counts
+  against the same limits** (`ToolCallGuard.unknown` admits it before it records `UNKNOWN_TOOL`, and
+  over the limit it is answered the rate-limit result, not `-32602`). **Refused calls do not grow the
+  record:** a refused call is not counted, so nothing bounds how many a caller sends, and the record
+  takes one `RATE_LIMITED` row of a person a minute (`McpCallLimits.recordsRefusal`), not one per
+  call. The same holds for a confirmation: a refused proposal keeps waiting, so the record takes one
+  `REFUSED` row of a proposal a minute (`recordsRefusedConfirmation`), however often its person tries.
 - **Who administers:** the tenant's `Owner`, `ADMINISTRATOR`, `OPERATOR` (`McpAdministration`).
   They list and end any connection of the tenant
   (`GET`/`DELETE /services/security/mcp/administration/connections`); a person still ends their own

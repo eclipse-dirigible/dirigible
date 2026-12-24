@@ -53,7 +53,8 @@ class McpAccessEndpoint {
      * A change of the access.
      *
      * @param enabled whether it is on
-     * @param roles the roles one of which a person must hold, none or absent for every signed-in person
+     * @param roles the roles one of which a person must hold, none for every signed-in person; absent
+     *        or {@code null} to keep the roles as they are
      */
     record Change(Boolean enabled, List<String> roles) {
     }
@@ -81,7 +82,8 @@ class McpAccessEndpoint {
 
     /**
      * Sets the assistant access of the tenant. Turning it off ends every connection of an assistant in
-     * the tenant.
+     * the tenant. A change that names no roles keeps the roles the access is limited to; only an
+     * explicit list, the empty one included, changes them.
      *
      * @param change the new access
      * @param request the request of the person who changes it
@@ -132,10 +134,11 @@ class McpAccessEndpoint {
     }
 
     private static Set<String> checkedRoles(List<String> roles) {
-        Set<String> checked = new TreeSet<>();
         if (roles == null) {
-            return checked;
+            // not said: the service keeps what is stored
+            return null;
         }
+        Set<String> checked = new TreeSet<>();
         for (String role : roles) {
             String name = role == null ? "" : role.trim();
             if (name.isEmpty() || name.length() > ROLE_NAME_LENGTH || name.contains("\n") || name.contains("\r")) {
