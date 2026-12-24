@@ -22,9 +22,10 @@ import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 
 /**
- * The decision of a guarded csvim for one tenant (#9323). One row per tenant and csvim; the tenant
- * id is a plain column - the row lives in the system database and is deleted with the tenant by
- * {@link CsvimImportGuardTenantTeardown}.
+ * The decision of a guarded csvim for one tenant (#9323), and for any csvim the checksum of its
+ * last completed import (#9570, #9631); a csvim without the guard reads IMPORTED. One row per
+ * tenant and csvim; the tenant id is a plain column - the row lives in the system database and is
+ * deleted with the tenant by {@link CsvimImportGuardTenantTeardown}.
  */
 @Entity
 @Table(name = "DIRIGIBLE_CSVIM_IMPORT_GUARDS", uniqueConstraints = @UniqueConstraint(name = "UK_DIRIGIBLE_CSVIM_IMPORT_GUARDS_TENANT_CSVIM",

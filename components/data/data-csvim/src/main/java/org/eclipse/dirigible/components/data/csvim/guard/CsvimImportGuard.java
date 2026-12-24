@@ -42,7 +42,9 @@ import org.springframework.stereotype.Component;
  * runs all artefacts through their phases again, and a csvim whose content the tenant already has
  * in full is then left alone, so a row the tenant deleted stays deleted. A decision without a
  * checksum - a failed or interrupted import, or a decision of a version that recorded none - is
- * imported once more.
+ * imported once more. A csvim without the guard records its checksum too, on a row that reads
+ * IMPORTED (#9631): a new container would otherwise check each row of every seed and chosen pack
+ * again, for every tenant.
  *
  * <p>
  * A child demo whose own tables are empty but whose parent csvim was skipped lists the parent
@@ -123,7 +125,7 @@ public class CsvimImportGuard {
     /**
      * Whether an import of exactly this content has completed for the current tenant.
      *
-     * @param csvim the guarded csvim
+     * @param csvim the csvim
      * @param checksum the content's {@link CsvimChecksum}
      * @return true when there is nothing left to import
      */
@@ -135,17 +137,19 @@ public class CsvimImportGuard {
     }
 
     /**
-     * Records that every file of the csvim was imported for the current tenant.
+     * Records that every file of the csvim was imported for the current tenant. A csvim without the
+     * guard gets its row here, as IMPORTED: the tenant has its rows (#9631).
      *
-     * @param csvim the guarded csvim
+     * @param csvim the csvim
      * @param checksum the {@link CsvimChecksum} taken before the import read the files
      */
     public void recordImported(Csvim csvim, String checksum) {
-        decisions.findByTenantIdAndCsvimKey(currentTenantId(), csvim.getKey())
-                 .ifPresent(decision -> {
-                     decision.setImportedChecksum(checksum);
-                     decisions.save(decision);
-                 });
+        String tenantId = currentTenantId();
+        CsvimImportGuardRecord row = decisions.findByTenantIdAndCsvimKey(tenantId, csvim.getKey())
+                                              .orElseGet(() -> new CsvimImportGuardRecord(tenantId, csvim.getKey(),
+                                                      CsvimImportDecision.IMPORTED, Instant.now()));
+        row.setImportedChecksum(checksum);
+        decisions.save(row);
     }
 
     private String currentTenantId() {

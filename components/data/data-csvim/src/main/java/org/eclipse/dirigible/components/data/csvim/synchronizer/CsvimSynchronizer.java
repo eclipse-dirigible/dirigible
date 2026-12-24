@@ -346,11 +346,9 @@ public class CsvimSynchronizer extends MultitenantBaseSynchronizer<Csvim, Long> 
                             return true;
                         }
                         case UPDATED: {
-                            if (importGuard.guards(csvim)) {
-                                // the row is shared by the tenants and reads UPDATED once the first of them is
-                                // done: a tenant an interrupted update did not reach is completed here (#9570)
-                                importCsvim(csvim);
-                            }
+                            // the row is shared by the tenants and reads UPDATED once the first of them is
+                            // done: a tenant an interrupted update did not reach is completed here (#9570)
+                            importCsvim(csvim);
                             return true;
                         }
                     }
@@ -405,11 +403,9 @@ public class CsvimSynchronizer extends MultitenantBaseSynchronizer<Csvim, Long> 
             // a demo seed reaches only a tenant with empty tables (#9323); the decision is logged once
             return;
         }
-        if (!importGuard.guards(csvim)) {
-            importFiles(csvim, csvFiles);
-            return;
-        }
-        // taken before the files are read: a change that lands meanwhile differs from it and is imported
+        // every csvim, not only a demo: otherwise a new container checks each row of an unchanged one
+        // again, for every tenant (#9631). Taken before the files are read: a change that lands
+        // meanwhile differs from it and is imported.
         String checksum = CsvimChecksum.of(csvim, csvimProcessor);
         if (importGuard.hasImported(csvim, checksum)) {
             logger.debug("Skipping [{}]: the tenant has imported this content already", csvim.getKey());
