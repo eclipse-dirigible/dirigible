@@ -10,9 +10,11 @@
 package org.eclipse.dirigible.components.engine.cms;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.base.tenant.Tenant;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
@@ -45,6 +47,23 @@ class TenantPathResolverTest {
         when(tenantContext.isInitialized()).thenReturn(false);
 
         assertEquals("default/", resolver.resolve("/"));
+    }
+
+    @Test
+    void aPathThatWouldLeaveTheTenantsFolderIsRefused() {
+        inside("acme");
+
+        assertThrows(Refusal.class, () -> resolver.resolve("/../other/a.txt"));
+        assertThrows(Refusal.class, () -> resolver.resolve("acme/../other/a.txt"));
+    }
+
+    @Test
+    void anotherTenantsIdIsAFolderNameLikeAnyOther() {
+        inside("acme");
+
+        assertEquals("acme/other/a.txt", resolver.resolve("other/a.txt"));
+        assertEquals("acme/acme10/a.txt", resolver.resolve("acme10/a.txt"));
+        assertEquals("acme/report..pdf", resolver.resolve("/report..pdf"));
     }
 
     private void inside(String tenantId) {
