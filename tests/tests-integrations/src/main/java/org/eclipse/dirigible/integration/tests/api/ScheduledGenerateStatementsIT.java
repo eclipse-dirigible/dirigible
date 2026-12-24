@@ -19,6 +19,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -51,7 +53,8 @@ import tools.jackson.databind.ObjectMapper;
  * statements (dirigible #9525), counted on the thread that runs the job as the difference between a
  * run of {@value #MANY} lines and one of {@value #FEW}. The cost of a row must not depend on how
  * many there are, and a unit of work asks once for what it already knows: the parent is locked
- * once, the rows two guards sum are summed once, and the events are recorded in batches.
+ * once, the rows two guards sum are summed once, and the events are recorded in batches. What the
+ * job does not wait for is not counted: its events are sent, and cleared, on the outbox's thread.
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class ScheduledGenerateStatementsIT extends IntegrationTest {
@@ -65,8 +68,10 @@ class ScheduledGenerateStatementsIT extends IntegrationTest {
     private static final String PROJECTS = API + "/project/ProjectController";
     private static final String SLOTS = API + "/slot/SlotController";
     private static final String DAY_LINES = API + "/dayline/DayLineController";
+    private static final String SHEETS = API + "/sheet/SheetController";
     private static final String SHEET_ITEMS = API + "/sheet/SheetItemController";
     private static final String TRIGGER = "/services/jobs/trigger/gen.events." + PROJECT + ".";
+    private static final int HOURS = 8;
     private static final int FEW = 5;
     private static final int MANY = 15;
     private static final Duration WAIT = Duration.ofSeconds(90);
@@ -183,8 +188,25 @@ class ScheduledGenerateStatementsIT extends IntegrationTest {
         generate("MonthsJob", DAY_LINES, FEW); // the first run prepares what every later one finds
         generate("SheetsJob", SHEET_ITEMS, FEW);
 
-        assertAll(() -> assertPerLine("a line under a capped parent", "MonthsJob", DAY_LINES, 4),
-                () -> assertPerLine("a line of a document", "SheetsJob", SHEET_ITEMS, 6));
+        assertAll(() -> assertPerLine("a line under a capped parent", "MonthsJob", DAY_LINES, 3),
+                () -> assertPerLine("a line of a document", "SheetsJob", SHEET_ITEMS, 5));
+
+        // The job does not wait for its events, and none of them is lost: the roll-ups they drive catch up.
+        Awaitility.await()
+                  .atMost(WAIT)
+                  .pollInterval(Duration.ofSeconds(1))
+                  .untilAsserted(() -> assertEquals(List.of(HOURS * FEW, HOURS * FEW, HOURS * MANY), billableHoursOfSheets()));
+    }
+
+    /** What the roll-up made of each generated sheet's lines, ascending. */
+    private List<Integer> billableHoursOfSheets() throws Exception {
+        List<Integer> hours = new ArrayList<>();
+        json(mvc.perform(asAdmin(get(SHEETS)))
+                .andExpect(status().isOk())).forEach(
+                        sheet -> hours.add(sheet.path("Billable")
+                                                .asInt(0)));
+        Collections.sort(hours);
+        return hours;
     }
 
     private void assertPerLine(String what, String job, String controller, int expected) throws Exception {
@@ -214,7 +236,7 @@ class ScheduledGenerateStatementsIT extends IntegrationTest {
     private Map<String, Integer> generate(String job, String controller, int lines) throws Exception {
         int project = create(PROJECTS, "{\"Name\":\"due\"}");
         for (int i = 0; i < lines; i++) {
-            create(SLOTS, "{\"Project\":" + project + ",\"Hours\":8}");
+            create(SLOTS, "{\"Project\":" + project + ",\"Hours\":" + HOURS + "}");
         }
         int before = size(controller);
         StatementCounter.begin();

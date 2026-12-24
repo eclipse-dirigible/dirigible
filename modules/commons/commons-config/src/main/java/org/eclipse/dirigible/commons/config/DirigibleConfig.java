@@ -607,7 +607,8 @@ public enum DirigibleConfig {
      * each of its events - a broker that stalls, stalls every write. {@code background}: on a thread of
      * the outbox, so the write returns after its commit and a slow broker delays the event, not the
      * caller; a listener then sees the event after the write has returned, not before. Either way what
-     * is not delivered stays in the outbox and the relay publishes it.
+     * is not delivered stays in the outbox and the relay publishes it. The events of a scheduled job
+     * always go in the background: the job is done once its rows are saved.
      */
     EVENT_OUTBOX_DISPATCH("DIRIGIBLE_EVENT_OUTBOX_DISPATCH", "caller", meta().type(ConfigType.ENUM)),
 
