@@ -17,6 +17,7 @@ import java.util.Map;
 import org.eclipse.dirigible.components.intent.LoggedValue;
 import org.eclipse.dirigible.components.intent.generator.IntentGenerationContext;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
+import org.eclipse.dirigible.components.intent.generator.ToolSupport;
 import org.eclipse.dirigible.components.intent.model.UsesIntent;
 import org.eclipse.dirigible.components.intent.parser.IntentValidationException;
 import org.eclipse.dirigible.repository.api.IRepository;
@@ -54,6 +55,11 @@ public final class CrossModelSupport {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(CrossModelSupport.class);
     private static final Gson GSON = new Gson();
+
+    /**
+     * The {@code .model} entity key naming, comma-separated, the properties no tool may answer (#9558).
+     */
+    static final String KEPT_OUT_OF_TOOLS = "propertiesKeptOutOfTools";
 
     private CrossModelSupport() {}
 
@@ -828,6 +834,55 @@ public final class CrossModelSupport {
         }
         return repository.getResource(registryModelPath(uses))
                          .exists();
+    }
+
+    /**
+     * Who may read a cross-model target, and whether its label is kept out of tools (#9558) - read off
+     * the owner's {@code .model}, from the same two sources as {@link #resolve}. An owner generated
+     * before its model carried what is kept out of tools says nothing of it, and is regenerated to.
+     *
+     * @param context the generation context
+     * @param uses the {@code uses:} entry naming the owner model
+     * @param targetEntity the target entity
+     * @param labelField the property the target is labelled by
+     * @return the rules, or null when no readable model of the owner holds the entity, and when the one
+     *         that does only projects it from a third model: no repository answers for it there
+     */
+    @SuppressWarnings("unchecked")
+    static ToolSupport.ReadRules readRules(IntentGenerationContext context, UsesIntent uses, String targetEntity, String labelField) {
+        if (context == null || context.getRepository() == null || context.getProjectRoot() == null) {
+            return null;
+        }
+        for (String path : java.util.Arrays.asList(siblingModelPath(context.getProjectRoot(), uses.resolveProject(), uses.getModel()),
+                registryModelPath(uses))) {
+            IResource resource = path == null ? null
+                    : context.getRepository()
+                             .getResource(path);
+            if (resource == null || !resource.exists()) {
+                continue;
+            }
+            List<Map<String, Object>> entities;
+            try {
+                Map<String, Object> root = GSON.fromJson(new String(resource.getContent(), StandardCharsets.UTF_8), Map.class);
+                Map<String, Object> body = root == null ? null : (Map<String, Object>) root.get("model");
+                entities = body == null ? null : (List<Map<String, Object>>) body.get("entities");
+            } catch (RuntimeException e) {
+                LOGGER.warn("Failed to read owner model [{}] for the read rules of [{}]", LoggedValue.of(path),
+                        LoggedValue.of(targetEntity), e);
+                continue;
+            }
+            for (Map<String, Object> entity : entities == null ? List.<Map<String, Object>>of() : entities) {
+                if (targetEntity.equals(entity.get("name"))) {
+                    if ("PROJECTION".equals(str(entity.get("type"), null))) {
+                        return null;
+                    }
+                    return new ToolSupport.ReadRules(str(entity.get("roleRead"), ""), str(entity.get("roleWrite"), ""),
+                            str(entity.get("perspectiveRole"), ""), List.of(str(entity.get(KEPT_OUT_OF_TOOLS), "").split(","))
+                                                                        .contains(labelField));
+                }
+            }
+        }
+        return null;
     }
 
     /**

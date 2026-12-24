@@ -127,6 +127,11 @@ class IntentAssistantSampleIT extends IntegrationTest {
                                      .arguments(Map.of("Status", 1))
                                      .call()),
                 "Subject")).containsExactlyInAnyOrder("Invoice 2041 shows the wrong address", "Export of last month's orders");
+        // each names its customer and its status, not only their ids (#9558)
+        assertThat(column(items(agent.tool("find_tickets")
+                                     .arguments(Map.of("Customer", 2))
+                                     .call()),
+                "StatusLabel")).containsExactlyInAnyOrder("Open", "Closed");
         // a found ticket is read by the id the search answers
         List<Map<String, Object>> found = items(agent.tool("find_tickets")
                                                      .arguments(Map.of("query", "invoice"))
@@ -139,6 +144,8 @@ class IntentAssistantSampleIT extends IntegrationTest {
         assertThat(structured(ticket)).containsEntry("Subject", "Invoice 2041 shows the wrong address")
                                       .containsEntry("Priority", "HIGH")
                                       .containsEntry("Customer", 1)
+                                      .containsEntry("CustomerLabel", "Northwind Traders")
+                                      .containsEntry("StatusLabel", "Open")
                                       .doesNotContainKey("InternalNote");
         assertThat(textOf(ticket)).doesNotContain(TOOLS_KEPT_OUT);
         CallToolResult customers = agent.tool("find_customers")

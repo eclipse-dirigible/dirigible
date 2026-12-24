@@ -3110,6 +3110,81 @@ class ModelParameterProcessorTest {
                 refusal.getMessage());
     }
 
+    /**
+     * #9558: a relation a tool answers brings the repository its label is read through and the roles
+     * that may read it - those of its target here, or those the entry carries for a target of another
+     * model - under a result name the entity has no property of.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aToolNamesItsRelationsThroughTheirTargetsRepositoryAndReadGate() {
+        Map<String, Object> country = property("Country", "INTEGER");
+        country.put("widgetType", "DROPDOWN");
+        country.put("relationshipEntityName", "Country");
+        country.put("relationshipEntityPerspectiveName", "Settings");
+        country.put("widgetDropDownKey", "Id");
+        country.put("widgetDropDownValue", "Name");
+        Map<String, Object> region = property("Region", "INTEGER");
+        region.put("widgetType", "DROPDOWN");
+        region.put("relationshipEntityName", "Region");
+        region.put("relationshipEntityPerspectiveName", "Settings");
+        region.put("widgetDropDownKey", "Id");
+        region.put("widgetDropDownValue", "Id");
+        Map<String, Object> customer =
+                entity("Customer", "Customers", property("Id", "INTEGER"), country, region, property("CountryLabel", "VARCHAR"));
+        Map<String, Object> read =
+                readTool("customer", List.of("Id", "Country", "Region"), Map.of("name", "Country"), Map.of("name", "Region"));
+        Map<String, Object> search = readTool("find_customers", List.of("Country"), Map.of("name", "Country"));
+        Map<String, Object> bare = readTool("customer_ids", List.of("Id"));
+        customer.put("tools", List.of(read, search, bare));
+        Map<String, Object> target = entity("Country", "Settings", property("Id", "INTEGER"), property("Name", "VARCHAR"));
+        target.put("roleRead", "crm.Country.ReadOnly");
+        target.put("roleWrite", "crm.Country.FullAccess");
+        target.put("perspectiveRole", "Geography");
+        Map<String, Object> parameters = javaParameters();
+
+        ModelParameterProcessor.process(model(customer, target, entity("Region", "Settings", property("Id", "INTEGER"))), parameters);
+
+        String data = "gen." + parameters.get("javaGenFolderName") + ".data.settings.";
+        // one method for the two tools, and none for the relation its dropdown can only show by its key
+        List<Map<String, Object>> labels = (List<Map<String, Object>>) customer.get("toolLabels");
+        assertEquals(List.of(Map.of("name", "Country", "targetRepository", "countryRepository", "targetKey", "Id", "targetText", "Name",
+                "readRolesJava", "crm.Country.ReadOnly,crm.Country.FullAccess", "perspectiveRoleJava", "Geography")), labels);
+        assertEquals(List.of(Map.of("className", data + "CountryRepository", "field", "countryRepository")),
+                customer.get("collectionRepositories"));
+        String labelName = (String) ((List<Map<String, Object>>) read.get("fieldProperties")).get(1)
+                                                                                             .get("labelName");
+        assertTrue(labelName.startsWith("CountryLabel") && !"CountryLabel".equals(labelName), "the entity has that property: " + labelName);
+        assertFalse(((List<Map<String, Object>>) read.get("fieldProperties")).get(2)
+                                                                             .containsKey("labelName"));
+        assertEquals(Boolean.TRUE, search.get("hasLabels"));
+        assertEquals(Boolean.FALSE, bare.get("hasLabels"));
+
+        Map<String, Object> elsewhere = new LinkedHashMap<>(Map.of("name", "Country", "roleRead", "geo.ReadOnly"));
+        elsewhere.put("roleWrite", "");
+        elsewhere.put("perspectiveRole", "");
+        customer.put("tools", List.of(readTool("customer", List.of("Id", "Country"), elsewhere)));
+        ModelParameterProcessor.process(model(customer, target), javaParameters());
+        labels = (List<Map<String, Object>>) customer.get("toolLabels");
+        assertEquals("geo.ReadOnly", labels.get(0)
+                                           .get("readRolesJava"));
+        assertEquals("", labels.get(0)
+                               .get("perspectiveRoleJava"));
+    }
+
+    @SafeVarargs
+    private static Map<String, Object> readTool(String name, List<String> fields, Map<String, Object>... labels) {
+        Map<String, Object> tool = new LinkedHashMap<>();
+        tool.put("name", name);
+        tool.put("description", "Answers customers.");
+        tool.put("kind", "read");
+        tool.put("fields", fields);
+        if (labels.length > 0) {
+            tool.put("labels", List.of(labels));
+        }
+        return tool;
+    }
+
     private static Map<String, Object> dimension(String name, String grouping) {
         Map<String, Object> dimension = new LinkedHashMap<>();
         dimension.put("name", name);

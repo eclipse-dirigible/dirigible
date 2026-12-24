@@ -641,13 +641,20 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             // The tools the application offers to assistants over this entity (#9351): the REST template
             // renders each into the entity's controller, so it reads through the controller's own gate.
             // Emitted only when declared, so a model that offers nothing generates byte-identically.
-            List<Map<String, Object>> tools = ToolSupport.entityTools(entity, model);
+            List<Map<String, Object>> tools =
+                    ToolSupport.entityTools(entity, model, relation -> readRules(context, usesByAlias.get(relation.getModel()), relation));
             if (!tools.isEmpty()) {
                 entityMap.put(ToolSupport.MODEL_KEY, tools);
                 if (context != null) {
                     ToolSupport.unscopedAggregates(entity, model)
                                .forEach(context::addIssue);
                 }
+            }
+            // What no tool may answer of this entity, for a model that answers a relation to it by its label
+            // (#9558). Emitted only when something is kept out.
+            String keptOutOfTools = ToolSupport.keptOutProperties(entity, byName);
+            if (!keptOutOfTools.isEmpty()) {
+                entityMap.put(CrossModelSupport.KEPT_OUT_OF_TOOLS, keptOutOfTools);
             }
             // Custom Java imports for the generated entity Repository (e.g. a calculated-field action's
             // CalculatedField class). Base64-encoded to match the EDM editor's serialization, which the
@@ -6135,6 +6142,15 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         }
         String label = IntentEntities.viewLabelFieldOf(target, relation);
         return label.isEmpty() ? keyFieldName(target) : label;
+    }
+
+    /** Who may read a relation's target of another model by the label it is shown by, or null. */
+    private static ToolSupport.ReadRules readRules(IntentGenerationContext context, UsesIntent uses, RelationIntent relation) {
+        if (uses == null) {
+            return null;
+        }
+        return CrossModelSupport.readRules(context, uses, relation.getTo(),
+                crossModelLabelField(CrossModelSupport.resolve(context, uses, relation.getTo()), relation));
     }
 
     /**

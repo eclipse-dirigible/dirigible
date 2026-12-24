@@ -2713,7 +2713,8 @@ final class ModelParameterProcessor {
      * may see it, and the properties it answers, is narrowed by and looks for text in - each with the
      * Java type the entity declares for it. An aggregate (#9352) gets what {@link #resolveAggregate}
      * adds instead, and the repositories it names its relation groups through are collected on the
-     * entity as {@code collectionRepositories}, which the controller injects.
+     * entity as {@code collectionRepositories}, which the controller injects - as are the ones a read
+     * and a search name their to-one relations through (#9558, {@link #resolveToolLabels}).
      *
      * @param entities every entity in the model
      */
@@ -2729,6 +2730,7 @@ final class ModelParameterProcessor {
             String writeRoles = str(entity, "roleRead") == null || str(entity, "roleRead").isBlank() ? null
                     : ToolLiterals.roles(strOr(entity, "roleWrite", ""), null);
             Map<String, Map<String, Object>> repositories = new LinkedHashMap<>();
+            Map<String, Map<String, Object>> labels = new LinkedHashMap<>();
             for (Map<String, Object> tool : tools) {
                 ToolLiterals.name(tool);
                 boolean proposes = "create".equals(str(tool, "kind")) || "update".equals(str(tool, "kind"));
@@ -2743,11 +2745,87 @@ final class ModelParameterProcessor {
                 tool.put("fieldProperties", toolProperties(entity, tool.get("fields"), catalog));
                 tool.put("byProperties", toolProperties(entity, tool.get("by"), catalog));
                 tool.put("textProperties", toolProperties(entity, tool.get("text"), catalog));
+                resolveToolLabels(entity, tool, entities, repositories, labels);
+            }
+            if (!labels.isEmpty()) {
+                entity.put("toolLabels", new ArrayList<>(labels.values()));
             }
             if (!repositories.isEmpty()) {
                 entity.put("collectionRepositories", new ArrayList<>(repositories.values()));
             }
         }
+    }
+
+    /**
+     * Prepares the to-one relations a tool answers with their target's label (#9558): the target's
+     * repository, key and display property - the ones that relation's dropdown reads -, the roles that
+     * may read the target, and the name the label has among the tool's result properties. The reading
+     * itself is one method per relation of the generated controller, shared by the entity's tools, so
+     * each relation is collected once in {@code labels}. A relation the dropdown can only show by its
+     * key has no label to answer.
+     *
+     * @param entity the entity the tool is over
+     * @param tool the tool entry, its {@code fieldProperties} already resolved
+     * @param entities every entity in the model
+     * @param repositories the repositories the entity's controller injects so far, by class
+     * @param labels the relations resolved so far, by property name
+     */
+    private static void resolveToolLabels(Map<String, Object> entity, Map<String, Object> tool, List<Map<String, Object>> entities,
+            Map<String, Map<String, Object>> repositories, Map<String, Map<String, Object>> labels) {
+        List<Map<String, Object>> answered = asMaps(tool.get("fieldProperties"));
+        Set<String> taken = new HashSet<>();
+        for (Map<String, Object> property : asMaps(entity.get("properties"))) {
+            taken.add(str(property, "name"));
+        }
+        for (Map<String, Object> declared : asMaps(tool.get("labels"))) {
+            String name = str(declared, "name");
+            Map<String, Object> property = findProperty(entity, name);
+            String repositoryClass = property == null ? null : str(property, "targetRepositoryClass");
+            if (repositoryClass == null) {
+                throw new IllegalStateException("The tool [" + str(tool, "name") + "] of entity [" + str(entity, "name")
+                        + "] labels the to-one [" + name + "], whose target repository this model cannot resolve - regenerate the model");
+            }
+            String key = strOr(property, "widgetDropDownKey", "Id");
+            String text = strOr(property, "widgetDropDownValue", "Name");
+            if (key.equals(text)) {
+                continue;
+            }
+            Map<String, Object> label = labels.get(name);
+            if (label == null) {
+                // a target of another model brings its own gate, one of this model is asked for it here
+                Map<String, Object> gate =
+                        declared.containsKey("roleRead") ? declared : findEntity(entities, str(property, "relationshipEntityName"));
+                label = new LinkedHashMap<>();
+                label.put("name", name);
+                label.put("targetRepository", repositoryField(repositories, repositoryClass));
+                label.put("targetKey", key);
+                label.put("targetText", text);
+                label.put("readRolesJava", readRoles(gate));
+                label.put("perspectiveRoleJava", gate == null ? "" : JavaLiterals.escape(strOr(gate, "perspectiveRole", "")));
+                labels.put(name, label);
+            }
+            String component = ToolLiterals.property(name + "Label", taken);
+            for (Map<String, Object> field : answered) {
+                if (name.equals(field.get("name"))) {
+                    field.put("labelName", component);
+                }
+            }
+        }
+        tool.put("hasLabels", answered.stream()
+                                      .anyMatch(field -> field.containsKey("labelName")));
+    }
+
+    /**
+     * The roles any of which reads an entity - a writer may read -, or blank when nothing gates the
+     * read.
+     */
+    private static String readRoles(Map<String, Object> gate) {
+        String roleRead = gate == null ? null : str(gate, "roleRead");
+        if (roleRead == null || roleRead.isBlank()) {
+            return "";
+        }
+        String roleWrite = strOr(gate, "roleWrite", "");
+        return JavaLiterals.escape(roleWrite.isBlank() ? roleRead : roleRead + "," + roleWrite);
     }
 
     /**
