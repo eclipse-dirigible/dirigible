@@ -186,18 +186,63 @@ class ToolsIntentTest {
         IntentModel keptOut = IntentParser.parse(
                 MODEL.replace(country, "- { name: name, type: string, length: 100, tools: false }\n  - name: Customer") + tool);
         assertEquals(List.of(), labelled(entityTools(keptOut, "Customer").get(0)));
-        assertEquals("Name", ToolSupport.keptOutProperties(IntentEntities.byName(keptOut)
-                                                                         .get("Country")));
+        assertEquals("Name", keptOut(keptOut, "Country"));
 
         IntentModel expression = IntentParser.parse(MODEL.replace(country,
                 "- { name: title, type: string, length: 100 }\n      - { name: code, type: string, length: 9, tools: false }\n    label: \"{title} {code}\"\n  - name: Customer")
                 + tool);
         assertEquals(List.of(), labelled(entityTools(expression, "Customer").get(0)));
-        assertEquals("Code,Name", ToolSupport.keptOutProperties(IntentEntities.byName(expression)
-                                                                              .get("Country")));
+        assertEquals("Code,Name", keptOut(expression, "Country"));
 
-        assertEquals("", ToolSupport.keptOutProperties(IntentEntities.byName(parse(tool.substring("tools:\n".length())))
-                                                                     .get("Country")));
+        assertEquals("", keptOut(parse(tool.substring("tools:\n".length())), "Country"));
+    }
+
+    /**
+     * #9558: a {@code label:} may be built from what is one relation away - a field kept out of tools,
+     * or the {@code Name} of a record labelled by one - and may name its own entity.
+     */
+    @Test
+    void aLabelBuiltFromARelatedRecordsKeptOutFieldIsNoLabel() {
+        String entities = """
+                name: shop
+                entities:
+                  - name: Region
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: title, type: string, length: 50 }
+                      - { name: code, type: string, length: 9, tools: false }
+                    label: "{title} {code}"
+                  - name: Country
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: title, type: string, length: 50 }
+                    relations:
+                      - { name: region, kind: manyToOne, to: Region }
+                      - { name: parent, kind: manyToOne, to: Country }
+                    label: "%s"
+                  - name: Customer
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                    relations:
+                      - { name: country, kind: manyToOne, to: Country }
+                tools:
+                  - { name: customer, description: Reads one customer., read: Customer }
+                """;
+        for (String label : List.of("{title} {region.code}", "{title} {region.name}")) {
+            IntentModel model = IntentParser.parse(entities.formatted(label));
+            assertEquals(List.of(), labelled(entityTools(model, "Customer").get(0)), label);
+            assertEquals("Name", keptOut(model, "Country"), label);
+        }
+        for (String label : List.of("{title} {region.title}", "{title} {parent.name}")) {
+            IntentModel model = IntentParser.parse(entities.formatted(label));
+            assertEquals(List.of("Country"), labelled(entityTools(model, "Customer").get(0)), label);
+            assertEquals("", keptOut(model, "Country"), label);
+        }
+    }
+
+    private static String keptOut(IntentModel model, String entity) {
+        Map<String, EntityIntent> entities = IntentEntities.byName(model);
+        return ToolSupport.keptOutProperties(entities.get(entity), entities);
     }
 
     /**

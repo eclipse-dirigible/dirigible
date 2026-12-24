@@ -817,7 +817,8 @@ public final class CrossModelSupport {
      * @param uses the {@code uses:} entry naming the owner model
      * @param targetEntity the target entity
      * @param labelField the property the target is labelled by
-     * @return the rules, or null when no model of the owner holds the entity
+     * @return the rules, or null when no readable model of the owner holds the entity, and when the one
+     *         that does only projects it from a third model: no repository answers for it there
      */
     @SuppressWarnings("unchecked")
     static ToolSupport.ReadRules readRules(IntentGenerationContext context, UsesIntent uses, String targetEntity, String labelField) {
@@ -832,11 +833,21 @@ public final class CrossModelSupport {
             if (resource == null || !resource.exists()) {
                 continue;
             }
-            Map<String, Object> root = GSON.fromJson(new String(resource.getContent(), StandardCharsets.UTF_8), Map.class);
-            Map<String, Object> body = root == null ? null : (Map<String, Object>) root.get("model");
-            List<Map<String, Object>> entities = body == null ? null : (List<Map<String, Object>>) body.get("entities");
+            List<Map<String, Object>> entities;
+            try {
+                Map<String, Object> root = GSON.fromJson(new String(resource.getContent(), StandardCharsets.UTF_8), Map.class);
+                Map<String, Object> body = root == null ? null : (Map<String, Object>) root.get("model");
+                entities = body == null ? null : (List<Map<String, Object>>) body.get("entities");
+            } catch (RuntimeException e) {
+                LOGGER.warn("Failed to read owner model [{}] for the read rules of [{}]", LoggedValue.of(path),
+                        LoggedValue.of(targetEntity), e);
+                continue;
+            }
             for (Map<String, Object> entity : entities == null ? List.<Map<String, Object>>of() : entities) {
                 if (targetEntity.equals(entity.get("name"))) {
+                    if ("PROJECTION".equals(str(entity.get("type"), null))) {
+                        return null;
+                    }
                     return new ToolSupport.ReadRules(str(entity.get("roleRead"), ""), str(entity.get("roleWrite"), ""),
                             str(entity.get("perspectiveRole"), ""), List.of(str(entity.get(KEPT_OUT_OF_TOOLS), "").split(","))
                                                                         .contains(labelField));

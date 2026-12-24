@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.intent.generator;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -667,7 +668,8 @@ public final class ToolSupport {
         for (int i = 0; i < segments.length && current != null; i++) {
             Member member = members(current).get(segments[i]);
             if (member == null) {
-                return false;
+                // the Name a `label:` generates is no authored member
+                return "name".equalsIgnoreCase(segments[i]) && labelExpressionReadsKeptOut(current, byName, new HashSet<>());
             }
             if (member.keptOutOfTools()) {
                 return true;
@@ -680,7 +682,7 @@ public final class ToolSupport {
                                        .getTo());
             if (i == segments.length - 1 && current != null) {
                 // a bare to-one relation shows its target by the target's label
-                return labelReadsKeptOut(current, member.relation());
+                return labelReadsKeptOut(current, member.relation(), byName);
             }
         }
         return false;
@@ -691,10 +693,11 @@ public final class ToolSupport {
      *
      * @param target the relation's target entity
      * @param relation the relation
+     * @param byName the entities of the target's model
      * @return true when the label is, or is built from, a member declared {@code tools: false}
      */
-    public static boolean labelReadsKeptOut(EntityIntent target, RelationIntent relation) {
-        return labelReadsKeptOut(target, IntentEntities.labelFieldOf(target, relation));
+    public static boolean labelReadsKeptOut(EntityIntent target, RelationIntent relation, Map<String, EntityIntent> byName) {
+        return labelReadsKeptOut(target, IntentEntities.labelFieldOf(target, relation), byName);
     }
 
     /**
@@ -703,15 +706,16 @@ public final class ToolSupport {
      *
      * @param target the relation's target entity
      * @param relation the relation
+     * @param byName the entities of the target's model
      * @return true when the label is, or is built from, a member declared {@code tools: false}
      */
-    public static boolean viewLabelReadsKeptOut(EntityIntent target, RelationIntent relation) {
-        return labelReadsKeptOut(target, IntentEntities.viewLabelFieldOf(target, relation));
+    public static boolean viewLabelReadsKeptOut(EntityIntent target, RelationIntent relation, Map<String, EntityIntent> byName) {
+        return labelReadsKeptOut(target, IntentEntities.viewLabelFieldOf(target, relation), byName);
     }
 
-    private static boolean labelReadsKeptOut(EntityIntent target, String label) {
+    private static boolean labelReadsKeptOut(EntityIntent target, String label, Map<String, EntityIntent> byName) {
         if (target.getLabel() != null) {
-            return labelExpressionReadsKeptOut(target);
+            return labelExpressionReadsKeptOut(target, byName, new HashSet<>());
         }
         return members(target).values()
                               .stream()
@@ -720,16 +724,39 @@ public final class ToolSupport {
                                       && member.keptOutOfTools());
     }
 
-    private static boolean labelExpressionReadsKeptOut(EntityIntent target) {
-        if (target.getLabel() == null) {
+    /**
+     * Whether the {@code Name} a {@code label:} generates is built from a member kept out of tools -
+     * its own, one a relation away ({@code {customer.taxNumber}}), or one the related record's own
+     * label is built from ({@code {customer.name}}).
+     *
+     * @param seen the entities whose label is being read already: a label may name its own entity
+     */
+    private static boolean labelExpressionReadsKeptOut(EntityIntent target, Map<String, EntityIntent> byName, Set<String> seen) {
+        if (target.getLabel() == null || !seen.add(target.getName())) {
             return false;
         }
         Map<String, Member> members = members(target);
         Matcher parts = PATH.matcher(target.getLabel());
         while (parts.find()) {
-            Member part = members.get(parts.group()
-                                           .split("\\.")[0]);
-            if (part != null && part.keptOutOfTools()) {
+            String[] segments = parts.group()
+                                     .split("\\.");
+            Member part = members.get(segments[0]);
+            if (part == null) {
+                continue;
+            }
+            if (part.keptOutOfTools()) {
+                return true;
+            }
+            EntityIntent related = segments.length < 2 || part.relation() == null || part.relation()
+                                                                                         .isCrossModel() ? null
+                                                                                                 : byName.get(part.relation()
+                                                                                                                  .getTo());
+            if (related == null) {
+                continue;
+            }
+            Member read = members(related).get(segments[1]);
+            if (read == null ? "name".equalsIgnoreCase(segments[1]) && labelExpressionReadsKeptOut(related, byName, seen)
+                    : read.keptOutOfTools()) {
                 return true;
             }
         }
@@ -745,6 +772,7 @@ public final class ToolSupport {
     private static List<Map<String, Object>> labels(List<?> answered, Map<String, Member> members, IntentModel model,
             Function<RelationIntent, ReadRules> otherModels) {
         List<Map<String, Object>> labels = new ArrayList<>();
+        Map<String, EntityIntent> byName = IntentEntities.byName(model);
         for (Member member : members.values()) {
             RelationIntent relation = member.relation();
             if (relation == null || !member.isComparable() || !answered.contains(member.property())) {
@@ -761,9 +789,8 @@ public final class ToolSupport {
                 label.put("roleWrite", rules.roleWrite());
                 label.put("perspectiveRole", rules.perspectiveRole());
             } else {
-                EntityIntent target = IntentEntities.byName(model)
-                                                    .get(relation.getTo());
-                if (target == null || viewLabelReadsKeptOut(target, relation)) {
+                EntityIntent target = byName.get(relation.getTo());
+                if (target == null || viewLabelReadsKeptOut(target, relation, byName)) {
                     continue;
                 }
             }
@@ -789,16 +816,17 @@ public final class ToolSupport {
      * {@code Name} of a {@code label:} built from one.
      *
      * @param entity the entity
+     * @param byName the entities of its model
      * @return the property names, empty when every member may be answered
      */
-    public static String keptOutProperties(EntityIntent entity) {
+    public static String keptOutProperties(EntityIntent entity, Map<String, EntityIntent> byName) {
         Set<String> properties = new LinkedHashSet<>();
         for (Member member : members(entity).values()) {
             if (member.keptOutOfTools()) {
                 properties.add(member.property());
             }
         }
-        if (labelExpressionReadsKeptOut(entity)) {
+        if (labelExpressionReadsKeptOut(entity, byName, new HashSet<>())) {
             properties.add("Name");
         }
         return String.join(",", properties);

@@ -652,7 +652,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             }
             // What no tool may answer of this entity, for a model that answers a relation to it by its label
             // (#9558). Emitted only when something is kept out.
-            String keptOutOfTools = ToolSupport.keptOutProperties(entity);
+            String keptOutOfTools = ToolSupport.keptOutProperties(entity, byName);
             if (!keptOutOfTools.isEmpty()) {
                 entityMap.put(CrossModelSupport.KEPT_OUT_OF_TOOLS, keptOutOfTools);
             }
