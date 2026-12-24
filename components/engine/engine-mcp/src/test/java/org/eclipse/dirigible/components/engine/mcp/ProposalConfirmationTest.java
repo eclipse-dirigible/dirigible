@@ -34,6 +34,7 @@ import org.eclipse.dirigible.components.base.tenant.Tenant;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.engine.mcp.ToolProposer.Answer;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpCall;
+import org.eclipse.dirigible.components.engine.mcp.administration.McpCallLimits;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpCallRecord;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpCaller;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpTenantAccessService;
@@ -142,8 +143,8 @@ class ProposalConfirmationTest {
 
         transactions = context.getBean(FailingTransactionManager.class);
         proposals = context.getBean(McpProposals.class);
-        proposer =
-                new ToolProposer(new ToolCatalogue(router), caller, proposals, record, access, mock(RefusalMessages.class), tenantContext);
+        proposer = new ToolProposer(new ToolCatalogue(router), caller, proposals, record, mock(McpCallLimits.class), access,
+                mock(RefusalMessages.class), tenantContext);
         signIn();
     }
 
