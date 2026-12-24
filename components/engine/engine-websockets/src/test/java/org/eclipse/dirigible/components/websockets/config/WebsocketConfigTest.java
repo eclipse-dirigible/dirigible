@@ -99,6 +99,18 @@ class WebsocketConfigTest {
     }
 
     @Test
+    void theSessionLanguageReachesBothRegistrationsBeforeSockJsIsCreated() {
+        config.registerStompEndpoints(registry);
+
+        verify(endpoint).addInterceptors(any(SessionLanguageHandshakeInterceptor.class));
+        InOrder inOrder = inOrder(sockJsEndpoint);
+        inOrder.verify(sockJsEndpoint)
+               .addInterceptors(any(SessionLanguageHandshakeInterceptor.class));
+        inOrder.verify(sockJsEndpoint)
+               .withSockJS();
+    }
+
+    @Test
     void configuredOriginsReachBothRegistrationsBeforeSockJsIsCreated() {
         DirigibleConfig.CORS_ALLOWED_ORIGINS.setStringValue("https://app.example.com, capacitor://localhost");
 

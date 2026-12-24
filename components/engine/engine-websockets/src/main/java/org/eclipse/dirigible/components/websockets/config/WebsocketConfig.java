@@ -125,6 +125,10 @@ public class WebsocketConfig implements WebSocketMessageBrokerConfigurer {
         CrossOriginHandshakeInterceptor crossOriginMarker = new CrossOriginHandshakeInterceptor();
         endpoint.addInterceptors(crossOriginMarker);
         sockJsEndpoint.addInterceptors(crossOriginMarker);
+        // The language the session is opened in, for every frame's handler (#9692).
+        SessionLanguageHandshakeInterceptor sessionLanguage = new SessionLanguageHandshakeInterceptor();
+        endpoint.addInterceptors(sessionLanguage);
+        sockJsEndpoint.addInterceptors(sessionLanguage);
         List<String> origins = CorsConfigurationSourceProvider.stompOriginPatterns();
         if (!origins.isEmpty()) {
             LOGGER.info(
