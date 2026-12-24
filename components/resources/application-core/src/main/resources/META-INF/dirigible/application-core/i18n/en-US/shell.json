@@ -916,7 +916,8 @@
         "CONFIRMED": "Confirmed",
         "DISMISSED": "Dismissed",
         "REFUSED": "Refused at confirmation",
-        "EXPIRED": "Expired"
+        "EXPIRED": "Expired",
+        "INTERRUPTED": "Outcome not known"
       },
       "milliseconds": "{{value}} ms",
       "noLimit": "No limit",
@@ -963,11 +964,18 @@
       "no": "No",
       "confirmed": "The change was made.",
       "dismissed": "The proposal was dismissed. Nothing was changed.",
+      "dismissedStarted": "The proposal was dismissed. Its change may already have been made.",
+      "started": "Outcome not known",
+      "startedTitle": "This change may already have been made",
+      "startedHint": "You confirmed this proposal on {{time}} and the application has not reported how it ended. Check in the application whether the change was made, then dismiss the proposal. It cannot be confirmed again.",
       "refused": "The application refused the change: {{reason}}",
       "forbidden": "You may no longer make this change, so it was not made.",
       "notFound": "This proposal no longer waits, or is not yours.",
       "offline": "The server could not be reached. Try again in a moment.",
-      "failed": "The change was not made. Try again in a moment."
+      "failed": "The change was not made. Try again in a moment.",
+      "dismissFailed": "The proposal could not be dismissed. Try again in a moment.",
+      "ended": "This proposal has ended in the meantime. Its change may already have been made.",
+      "unread": "The proposals could not be read. Try again in a moment."
     }
   }
 }
