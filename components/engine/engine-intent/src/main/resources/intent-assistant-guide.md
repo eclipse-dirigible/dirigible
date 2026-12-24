@@ -4683,6 +4683,10 @@ tools:
   `aggregate` only. Each names a field or a to-one relation of the entity (`subset` relations
   only in `fields`); `text` names `string` / `text` fields only. A `search` answers at most 50 rows
   unless the caller asks for more (200 at most) and takes an offset.
+- **A to-one relation in the answer of a `read` or a `search` comes with its label**: `Customer` is the
+  id and `CustomerLabel` the customer's name, in the caller's language, so no second tool is needed to
+  name it. Nothing is declared for it. There is no label of a `subset` relation, nor of a target whose
+  label is `tools: false`; a caller who may not read the target gets the id with an empty label.
 - **`aggregate: <Entity>`** answers analytic questions ("revenue by month", "orders by customer")
   without a report per question: the call chooses what to group by among the declared `dimensions:`
   and the database counts, sums and averages. Use it instead of a `search` when the answer is a

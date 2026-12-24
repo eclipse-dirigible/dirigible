@@ -295,7 +295,7 @@ final class ToolValidator {
                     + " report over both models as a report tool instead");
         } else if (relation != null) {
             EntityIntent target = entities.get(relation.getTo());
-            if (target != null && ToolSupport.labelReadsKeptOut(target, relation)) {
+            if (target != null && ToolSupport.viewLabelReadsKeptOut(target, relation)) {
                 issues.add(named + " is answered by the label of [" + target.getName()
                         + "], which is kept out of tools (tools: false) - no tool answers it");
             }

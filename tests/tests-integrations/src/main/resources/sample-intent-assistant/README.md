@@ -16,7 +16,7 @@ its tools with the protocol's reference client, so the sample cannot silently ro
   reads them, and a `tools:` list of five tools:
   - `ticket` (`read: Ticket`) - one ticket by its id;
   - `find_tickets` (`search: Ticket`) - tickets narrowed by `Status` or `Customer`, or by a word of
-    the subject (`query`);
+    the subject (`query`), each with the name of its status and its customer next to their ids;
   - `find_customers` (`search: Customer`) - customers by `City` or a part of the name, to learn the
     id a ticket search needs;
   - `tickets_by_status` (`report: TicketsByStatus`) - how many tickets each status holds;

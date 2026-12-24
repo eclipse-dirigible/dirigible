@@ -143,7 +143,8 @@ public class ${name}Controller {
 #if($masterLock)
     private final ${masterLock.repositoryClass} masterRepository;
 #end
-## The repositories the collection columns (intent `list:` collection paths, #8295) read their rows through.
+## The repositories the collection columns (intent `list:` collection paths, #8295) read their rows through,
+## and the tools the labels of the relations they answer (#9352, #9558).
 #foreach($collectionRepository in $collectionRepositories)
     private final ${collectionRepository.className} ${collectionRepository.field};
 #end
@@ -624,11 +625,7 @@ public class ${name}Controller {
 #else
 
     /** What the tool {@code ${tool.name}} answers of one ${name}. */
-    public record ${tool.javaName}Item(#foreach($toolField in $tool.fieldProperties)@Documentation("${toolField.documentationJava}") ${toolField.javaClass} ${toolField.name}#if($foreach.hasNext), #end#end) {
-
-        static ${tool.javaName}Item of(${name}Entity entity) {
-            return new ${tool.javaName}Item(#foreach($toolField in $tool.fieldProperties)entity.${toolField.name}#if($foreach.hasNext), #end#end);
-        }
+    public record ${tool.javaName}Item(#foreach($toolField in $tool.fieldProperties)@Documentation("${toolField.documentationJava}") ${toolField.javaClass} ${toolField.name}#if($toolField.labelName), @Documentation("The label of: ${toolField.documentationJava}") String ${toolField.labelName}#end#if($foreach.hasNext), #end#end) {
     }
 #if($tool.kind == "read")
 
@@ -647,7 +644,7 @@ public class ${name}Controller {
 #if($isEntityPropertySecurityEnabled)
         redactRead(entity);
 #end
-        return ${tool.javaName}Item.of(entity);
+        return tool${tool.javaName}Items(List.of(entity)).get(0);
     }
 #else
 
@@ -712,12 +709,55 @@ public class ${name}Controller {
 #if($isEntityPropertySecurityEnabled)
         page.forEach(this::redactRead);
 #end
-        return new ${tool.javaName}Result(page.stream()
-                                             .map(${tool.javaName}Item::of)
-                                             .toList());
+        return new ${tool.javaName}Result(tool${tool.javaName}Items(page));
+    }
+#end
+
+    /** The records as the tool {@code ${tool.name}} answers them#if($tool.hasLabels), each relation with the label of what it points at#end. */
+    private List<${tool.javaName}Item> tool${tool.javaName}Items(List<${name}Entity> records) {
+#foreach($toolField in $tool.fieldProperties)
+#if($toolField.labelName)
+        Map<Object, String> labelsOf${toolField.name} = toolLabelsOf${toolField.name}(records.stream().map(entity -> entity.${toolField.name}).toList());
+#end
+#end
+        return records.stream()
+                      .map(entity -> new ${tool.javaName}Item(#foreach($toolField in $tool.fieldProperties)entity.${toolField.name}#if($toolField.labelName), labelsOf${toolField.name}.get(entity.${toolField.name})#end#if($foreach.hasNext), #end#end))
+                      .toList();
     }
 #end
 #end
+## A relation is named to an assistant as its own dropdown names it (#9558), in the caller's language and
+## read once for the records answered - and only to a caller who may read the target: the target's read
+## gate and its withheld properties are asked here, since its own controller is not on this path.
+#foreach($toolLabel in $toolLabels)
+
+    /** The labels of the records {@code ${toolLabel.name}} points at, by key; none for a caller who may not read them. */
+    private Map<Object, String> toolLabelsOf${toolLabel.name}(java.util.Collection<?> keys) {
+        Map<Object, String> labels = new java.util.HashMap<>();
+#if($toolLabel.perspectiveRoleJava != "")
+        if (!isInAnyRole("${toolLabel.perspectiveRoleJava}")) {
+            return labels;
+        }
+#end
+#if($toolLabel.readRolesJava != "")
+        if (!isInAnyRole("${toolLabel.readRolesJava}")) {
+            return labels;
+        }
+#end
+        java.util.Set<Object> targets = new java.util.HashSet<>(keys);
+        targets.remove(null);
+        if (targets.isEmpty()) {
+            return labels;
+        }
+        for (var target : ${toolLabel.targetRepository}.findAll(
+                org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().in("${toolLabel.targetKey}", targets))) {
+            org.eclipse.dirigible.sdk.security.WithheldFields.redact(target);
+            if (target.${toolLabel.targetText} != null) {
+                labels.put(target.${toolLabel.targetKey}, String.valueOf(target.${toolLabel.targetText}));
+            }
+        }
+        return labels;
+    }
 #end
 #if($immutableStatusProperty || $immutableAlways || $periodLock)
 
@@ -2608,7 +2648,7 @@ public class ${name}Controller {
 #end
     }
 #end
-#if($needsRoles || $isEntityPropertySecurityEnabled || $share || $hasRestrictedReads)
+#if($needsRoles || $isEntityPropertySecurityEnabled || $share || $hasRestrictedReads || $toolLabels)
 
     /**
      * Whether the caller holds ANY of a comma-separated role list. One role name is what the entity

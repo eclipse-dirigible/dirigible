@@ -104,6 +104,8 @@ public class ConsumedAttributesAudit {
             "visibleWhen", "fixedWhenReferencedMessage", "treeEdge", "treeEdgeMessage", "generateLineReleases",
             // Read by the intent generator of ANOTHER model, off this one's .model (#8243).
             "statusStages",
+            // Likewise: a model that answers a relation to this entity by its label in a tool (#9558).
+            "propertiesKeptOutOfTools",
             // Carried into the generated code under a name a stage derives: the authored pattern message
             // and a boolean's own words as catalog keys (ModelTranslations writes the text into the
             // en-US catalog, the templates read patternMessageTkey / booleanTrueKey), the rounding

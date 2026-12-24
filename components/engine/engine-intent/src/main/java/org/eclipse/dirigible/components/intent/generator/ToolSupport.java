@@ -11,10 +11,12 @@ package org.eclipse.dirigible.components.intent.generator;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -408,13 +410,18 @@ public final class ToolSupport {
      * description, its {@code kind} ({@code read}, {@code search}, {@code aggregate}, {@code create} or
      * {@code update}) and the properties it answers - or, for a create and an update, proposes to write
      * -, a search with the properties it is narrowed by and looks for text in, and an aggregate with
-     * what {@link #aggregate} adds. A member kept out of tools is in none of the lists.
+     * what {@link #aggregate} adds. A member kept out of tools is in none of the lists. A read and a
+     * search name in {@code labels} the to-one relations among their properties that are answered with
+     * their target's label too (#9558).
      *
      * @param entity the entity
      * @param model the intent
+     * @param otherModels who may read a relation's target of another model, as that model says; null
+     *        when it says nothing, and the relation is then answered without a label
      * @return the entries, empty when no tool is over the entity
      */
-    public static List<Map<String, Object>> entityTools(EntityIntent entity, IntentModel model) {
+    public static List<Map<String, Object>> entityTools(EntityIntent entity, IntentModel model,
+            Function<RelationIntent, ReadRules> otherModels) {
         List<Map<String, Object>> tools = new ArrayList<>();
         Map<String, Member> members = members(entity);
         for (ToolIntent tool : model.getTools()) {
@@ -439,6 +446,10 @@ public final class ToolSupport {
             entry.put("kind", search ? Kind.SEARCH.key() : Kind.READ.key());
             entry.put("fields", tool.getFields()
                                     .isEmpty() ? offered(members) : properties(tool.getFields(), members));
+            List<Map<String, Object>> labels = labels((List<?>) entry.get("fields"), members, model, otherModels);
+            if (!labels.isEmpty()) {
+                entry.put("labels", labels);
+            }
             if (search) {
                 entry.put("by", properties(tool.getBy(), members));
                 entry.put("text", properties(tool.getText(), members));
@@ -683,24 +694,114 @@ public final class ToolSupport {
      * @return true when the label is, or is built from, a member declared {@code tools: false}
      */
     public static boolean labelReadsKeptOut(EntityIntent target, RelationIntent relation) {
-        Map<String, Member> members = members(target);
+        return labelReadsKeptOut(target, IntentEntities.labelFieldOf(target, relation));
+    }
+
+    /**
+     * {@link #labelReadsKeptOut(EntityIntent, RelationIntent)} for the label the generated views and an
+     * assistant are shown, which may be a field a printout is not labelled by.
+     *
+     * @param target the relation's target entity
+     * @param relation the relation
+     * @return true when the label is, or is built from, a member declared {@code tools: false}
+     */
+    public static boolean viewLabelReadsKeptOut(EntityIntent target, RelationIntent relation) {
+        return labelReadsKeptOut(target, IntentEntities.viewLabelFieldOf(target, relation));
+    }
+
+    private static boolean labelReadsKeptOut(EntityIntent target, String label) {
         if (target.getLabel() != null) {
-            java.util.regex.Matcher parts = PATH.matcher(target.getLabel());
-            while (parts.find()) {
-                Member part = members.get(parts.group()
-                                               .split("\\.")[0]);
-                if (part != null && part.keptOutOfTools()) {
-                    return true;
-                }
-            }
+            return labelExpressionReadsKeptOut(target);
+        }
+        return members(target).values()
+                              .stream()
+                              .anyMatch(member -> member.property()
+                                                        .equals(label)
+                                      && member.keptOutOfTools());
+    }
+
+    private static boolean labelExpressionReadsKeptOut(EntityIntent target) {
+        if (target.getLabel() == null) {
             return false;
         }
-        String label = IntentEntities.labelFieldOf(target, relation);
-        return members.values()
-                      .stream()
-                      .anyMatch(member -> member.property()
-                                                .equals(label)
-                              && member.keptOutOfTools());
+        Map<String, Member> members = members(target);
+        Matcher parts = PATH.matcher(target.getLabel());
+        while (parts.find()) {
+            Member part = members.get(parts.group()
+                                           .split("\\.")[0]);
+            if (part != null && part.keptOutOfTools()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The to-one relations among the answered properties whose target may be named by its label
+     * (#9558): not a subset, whose value is a list of keys, and not one whose label is kept out of
+     * tools. A target of another model brings the roles that may read it, which this model does not
+     * hold.
+     */
+    private static List<Map<String, Object>> labels(List<?> answered, Map<String, Member> members, IntentModel model,
+            Function<RelationIntent, ReadRules> otherModels) {
+        List<Map<String, Object>> labels = new ArrayList<>();
+        for (Member member : members.values()) {
+            RelationIntent relation = member.relation();
+            if (relation == null || !member.isComparable() || !answered.contains(member.property())) {
+                continue;
+            }
+            Map<String, Object> label = new LinkedHashMap<>();
+            label.put("name", member.property());
+            if (relation.isCrossModel()) {
+                ReadRules rules = otherModels.apply(relation);
+                if (rules == null || rules.labelKeptOutOfTools()) {
+                    continue;
+                }
+                label.put("roleRead", rules.roleRead());
+                label.put("roleWrite", rules.roleWrite());
+                label.put("perspectiveRole", rules.perspectiveRole());
+            } else {
+                EntityIntent target = IntentEntities.byName(model)
+                                                    .get(relation.getTo());
+                if (target == null || viewLabelReadsKeptOut(target, relation)) {
+                    continue;
+                }
+            }
+            labels.add(label);
+        }
+        return labels;
+    }
+
+    /**
+     * What another model says of who may read a relation's target.
+     *
+     * @param roleRead the comma-separated roles that read it, blank when nothing gates the read
+     * @param roleWrite the comma-separated roles that write it, who read it too
+     * @param perspectiveRole the role its perspective asks for, blank for none
+     * @param labelKeptOutOfTools whether the label the relation shows it by is {@code tools: false}
+     */
+    public record ReadRules(String roleRead, String roleWrite, String perspectiveRole, boolean labelKeptOutOfTools) {
+    }
+
+    /**
+     * The properties of an entity no tool may answer, as the comma-separated list its model carries for
+     * the models that point at it (#9558): each member declared {@code tools: false}, and the
+     * {@code Name} of a {@code label:} built from one.
+     *
+     * @param entity the entity
+     * @return the property names, empty when every member may be answered
+     */
+    public static String keptOutProperties(EntityIntent entity) {
+        Set<String> properties = new LinkedHashSet<>();
+        for (Member member : members(entity).values()) {
+            if (member.keptOutOfTools()) {
+                properties.add(member.property());
+            }
+        }
+        if (labelExpressionReadsKeptOut(entity)) {
+            properties.add("Name");
+        }
+        return String.join(",", properties);
     }
 
     private static Map<String, Object> entry(ToolIntent tool) {

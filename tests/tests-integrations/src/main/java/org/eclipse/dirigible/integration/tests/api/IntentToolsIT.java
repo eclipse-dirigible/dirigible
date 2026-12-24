@@ -208,7 +208,8 @@ class IntentToolsIT extends IntegrationTest {
 
         // the read: every field the entity offers, typed and described - and not the one kept out of tools
         Tool read = tools.get("customer");
-        assertThat(properties(read.outputSchema())).containsOnlyKeys("Id", "Name", "City", "CreditLimit", "Since", "Rating", "Country");
+        assertThat(properties(read.outputSchema())).containsOnlyKeys("Id", "Name", "City", "CreditLimit", "Since", "Rating", "Country",
+                "CountryLabel");
         assertThat(properties(read.outputSchema()).get("Name")).containsEntry("description", "The name the customer trades under");
         assertThat(properties(read.inputSchema())).containsOnlyKeys("id");
         CallToolResult customer = admin.tool("customer")
@@ -219,6 +220,7 @@ class IntentToolsIT extends IntegrationTest {
                                         .containsEntry("City", "Sofia")
                                         .containsEntry("Since", "2024-03-01")
                                         .containsEntry("Country", bulgaria)
+                                        .containsEntry("CountryLabel", "Bulgaria")
                                         .doesNotContainKey("TaxNumber");
         assertThat(textOf(customer)).doesNotContain(TAX_NUMBER)
                                     .doesNotContain("TaxNumber");
@@ -236,7 +238,7 @@ class IntentToolsIT extends IntegrationTest {
         Tool search = tools.get("find_customers");
         assertThat(properties(search.inputSchema())).containsOnlyKeys("City", "Country", "Since", "query", "limit", "offset");
         assertThat(properties(search.inputSchema()).get("Country")).containsEntry("type", "integer");
-        assertThat(itemProperties(search.outputSchema())).containsOnlyKeys("Name", "City", "Country");
+        assertThat(itemProperties(search.outputSchema())).containsOnlyKeys("Name", "City", "Country", "CountryLabel");
         assertThat(names(admin, Map.of("City", "Sofia"))).containsExactly("Ада & Co", "Borealis");
         assertThat(names(admin, Map.of("Country", bulgaria))).containsExactly("Ада & Co", "Adamant");
         // text is looked for whatever its case, a date is read as the field's type
@@ -279,7 +281,10 @@ class IntentToolsIT extends IntegrationTest {
         assertThat(structured(reader.tool("customer")
                                     .arguments(Map.of("id", ada))
                                     .call())).containsEntry("Name", "Ада & Co")
-                                             .containsEntry("Rating", null);
+                                             .containsEntry("Rating", null)
+                                             // nor may they read the countries, so the id has no name (#9558)
+                                             .containsEntry("Country", bulgaria)
+                                             .containsEntry("CountryLabel", null);
         assertThat(names(reader, Map.of("query", RATING))).isEmpty();
         McpSyncClient finance = assistant(FINANCE, PASSWORD);
         assertThat(structured(finance.tool("customer")

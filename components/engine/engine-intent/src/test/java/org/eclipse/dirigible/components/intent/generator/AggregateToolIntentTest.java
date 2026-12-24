@@ -108,7 +108,7 @@ class AggregateToolIntentTest {
     private static Map<String, Object> tool(IntentModel model, String entity) {
         List<Map<String, Object>> tools = ToolSupport.entityTools(IntentEntities.byName(model)
                                                                                 .get(entity),
-                model);
+                model, relation -> null);
         assertEquals(1, tools.size());
         return tools.get(0);
     }

@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import java.util.Map;
 
+import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
 import org.eclipse.dirigible.components.intent.parser.IntentParser;
 import org.eclipse.dirigible.components.intent.parser.IntentValidationException;
@@ -125,7 +126,13 @@ class ToolsIntentTest {
     private static List<Map<String, Object>> entityTools(IntentModel model, String name) {
         return ToolSupport.entityTools(IntentEntities.byName(model)
                                                      .get(name),
-                model);
+                model, relation -> null);
+    }
+
+    private static List<Object> labelled(Map<String, Object> tool) {
+        return ((List<?>) tool.getOrDefault("labels", List.of())).stream()
+                                                                 .map(label -> (Object) ((Map<?, ?>) label).get("name"))
+                                                                 .toList();
     }
 
     // --- what the model files carry ---------------------------------------------------------
@@ -153,12 +160,68 @@ class ToolsIntentTest {
         // never the collection, which is no property of the entity
         assertEquals(List.of("Id", "Name", "City", "CreditLimit", "Country"), read.get("fields"));
         assertNull(read.get("by"));
+        // a to-one relation is answered with its label, unless it is kept out or not among the fields
+        // (#9558)
+        assertEquals(List.of(Map.of("name", "Country")), read.get("labels"));
 
         Map<String, Object> search = tools.get(1);
         assertEquals("search", search.get("kind"));
         assertEquals(List.of("Name", "City"), search.get("fields"));
         assertEquals(List.of("City", "Country"), search.get("by"));
         assertEquals(List.of("Name"), search.get("text"));
+        assertNull(search.get("labels"));
+    }
+
+    /**
+     * #9558: a relation is answered without a label when what it is labelled by is kept out of tools -
+     * the field itself, or a part of a {@code label:} expression - and the entity says so to the models
+     * that point at it.
+     */
+    @Test
+    void aRelationIsNotLabelledByWhatIsKeptOutOfTools() {
+        String tool = "tools:\n  - { name: customer, description: Reads one customer., read: Customer }\n";
+        String country = "- { name: name, type: string, length: 100 }\n  - name: Customer";
+        assertTrue(MODEL.contains(country));
+
+        IntentModel keptOut = IntentParser.parse(
+                MODEL.replace(country, "- { name: name, type: string, length: 100, tools: false }\n  - name: Customer") + tool);
+        assertEquals(List.of(), labelled(entityTools(keptOut, "Customer").get(0)));
+        assertEquals("Name", ToolSupport.keptOutProperties(IntentEntities.byName(keptOut)
+                                                                         .get("Country")));
+
+        IntentModel expression = IntentParser.parse(MODEL.replace(country,
+                "- { name: title, type: string, length: 100 }\n      - { name: code, type: string, length: 9, tools: false }\n    label: \"{title} {code}\"\n  - name: Customer")
+                + tool);
+        assertEquals(List.of(), labelled(entityTools(expression, "Customer").get(0)));
+        assertEquals("Code,Name", ToolSupport.keptOutProperties(IntentEntities.byName(expression)
+                                                                              .get("Country")));
+
+        assertEquals("", ToolSupport.keptOutProperties(IntentEntities.byName(parse(tool.substring("tools:\n".length())))
+                                                                     .get("Country")));
+    }
+
+    /**
+     * #9558: this model does not hold who may read a record of another one, so the entry carries what
+     * the owner's model says of it - and there is no label where the owner says nothing.
+     */
+    @Test
+    void aRelationToAnotherModelCarriesWhoMayReadItsTarget() {
+        IntentModel model = IntentParser.parse(
+                "uses:\n  - { model: places, project: places }\n" + MODEL.replace("to: Country }", "to: Region, model: places }")
+                        + "tools:\n  - { name: customer, description: Reads one customer., read: Customer }\n");
+        EntityIntent customer = IntentEntities.byName(model)
+                                              .get("Customer");
+
+        assertEquals(List.of(Map.of("name", "Country", "roleRead", "R", "roleWrite", "W", "perspectiveRole", "P")),
+                ToolSupport.entityTools(customer, model, relation -> new ToolSupport.ReadRules("R", "W", "P", false))
+                           .get(0)
+                           .get("labels"));
+        assertNull(ToolSupport.entityTools(customer, model, relation -> new ToolSupport.ReadRules("R", "W", "P", true))
+                              .get(0)
+                              .get("labels"));
+        assertNull(ToolSupport.entityTools(customer, model, relation -> null)
+                              .get(0)
+                              .get("labels"));
     }
 
     @Test
