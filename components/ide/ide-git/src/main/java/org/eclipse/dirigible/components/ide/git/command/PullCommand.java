@@ -111,6 +111,7 @@ public class PullCommand {
 
         List<String> pulledProjects = new ArrayList<String>();
         boolean atLeastOne = false;
+        GitFileUtils.checkRepositoryNames(model.getProjects());
         for (String repositoryName : model.getProjects()) {
             if (projectPropertiesVerifier.verify(workspace.getName(), repositoryName)) {
                 if (logger.isDebugEnabled()) {
