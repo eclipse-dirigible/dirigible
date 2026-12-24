@@ -235,6 +235,10 @@ class IntentProposalsIT extends IntegrationTest {
                 fields:
                   - { name: id,   type: integer, primaryKey: true, generated: true }
                   - { name: name, type: string, required: true, length: 80 }
+              - name: Agent
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, required: true, length: 80, visibleTo: [Dispatch] }
               - name: Ticket
                 fields:
                   - { name: id,    type: integer, primaryKey: true, generated: true }
@@ -242,6 +246,7 @@ class IntentProposalsIT extends IntegrationTest {
                 relations:
                   - { name: category, kind: manyToOne, to: Category }
                   - { name: engineer, kind: manyToOne, to: Engineer, model: people }
+                  - { name: agent, kind: manyToOne, to: Agent }
                   - { name: Status, kind: manyToOne, to: TicketStatus, function: EntityStatus, init: 1 }
 
             transitions:
@@ -253,10 +258,14 @@ class IntentProposalsIT extends IntegrationTest {
                 prompt:
                   - { field: engineer, required: true }
                   - { field: category }
+                  - { field: agent }
+
+            permissions:
+              - { role: Dispatch, description: Sees who a ticket is given to, can: [Agent:write], additive: true }
 
             tools:
               - { name: open_ticket, description: Opens a ticket., create: Ticket, fields: [title, category, engineer] }
-              - { name: change_ticket, description: Changes a ticket., update: Ticket, fields: [title, category, engineer] }
+              - { name: change_ticket, description: Changes a ticket., update: Ticket, fields: [title, category, engineer, agent] }
               - { name: assign_ticket, description: Assigns a ticket., action: AssignTicket }
 
             seeds:
@@ -265,6 +274,11 @@ class IntentProposalsIT extends IntegrationTest {
                 rows:
                   - { id: 1, name: Open }
                   - { id: 2, name: Assigned }
+              - name: agents
+                entity: Agent
+                rows:
+                  - { id: 1, name: Withheld One }
+                  - { id: 2, name: Withheld Two }
               - name: categories
                 entity: Category
                 rows:
@@ -661,9 +675,10 @@ class IntentProposalsIT extends IntegrationTest {
         userService.assignUserRoles(securityUtil.createUserInDefaultTenant(REVIEWER, PASSWORD),
                 roleService.findByName(REVIEW_PROJECT + ".Ticket.TicketFullAccess"),
                 roleService.findByName(REVIEW_PROJECT + ".Category.CategoryReadOnly"),
+                roleService.findByName(REVIEW_PROJECT + ".Agent.AgentReadOnly"),
                 roleService.findByName(PEOPLE_PROJECT + ".Engineer.EngineerReadOnly"));
         securityUtil.createUserInDefaultTenant(TICKETS_ONLY, PASSWORD, REVIEW_PROJECT + ".Ticket.TicketFullAccess");
-        int leak = create(REVIEW_TICKETS, "{\"Title\":\"Leak_1, north\",\"Category\":1,\"Engineer\":1}");
+        int leak = create(REVIEW_TICKETS, "{\"Title\":\"Leak_1, north\",\"Category\":1,\"Engineer\":1,\"Agent\":1}");
         int untitled = create(REVIEW_TICKETS, "{\"Category\":1}");
 
         McpSyncClient assistant = assistant(REVIEW_PROJECT, REVIEWER, PASSWORD);
@@ -698,6 +713,16 @@ class IntentProposalsIT extends IntegrationTest {
                                                   .body(field("Engineer", "proposedText"), equalTo("Grace_Hopper"))
                                                   .body(field("Category", "currentText"), equalTo("Water, cold"))
                                                   .body(field("Category", "proposedText"), equalTo("Power")));
+
+        // a label the person may read the record of, but not itself
+        for (String tool : List.of("change_ticket", "assign_ticket")) {
+            long withheld = proposalOf(assistant, tool, Map.of("id", leak, "Engineer", 2, "Agent", 2));
+            asPerson(REVIEWER, () -> review(withheld).body(field("Agent", "current"), equalTo(1))
+                                                     .body(field("Agent", "proposed"), equalTo(2))
+                                                     .body(field("Agent", "currentText"), nullValue())
+                                                     .body(field("Agent", "proposedText"), nullValue())
+                                                     .body(field("Engineer", "proposedText"), equalTo("Grace_Hopper")));
+        }
 
         // a record without a label is named by its id, and one that does not exist by the id proposed
         for (String tool : List.of("change_ticket", "assign_ticket")) {

@@ -84,9 +84,8 @@ public record ProposalReview(String subject, List<Field> fields) {
      * @return the review
      */
     public static ProposalReview ofRecord(String caption, Object label, Object id) {
-        String name = label == null ? "" : String.valueOf(label);
-        Object record = name.isBlank() || UUID_PLACEHOLDER.matcher(name)
-                                                          .matches() ? id : name;
+        String name = label == null ? null : issued(String.valueOf(label));
+        Object record = name == null || name.isBlank() ? id : name;
         return of(CheckMessages.message("application-core:generated.defaults.entityRecord", "{{entity}} {{record}}", "entity", caption,
                 "record", record));
     }
@@ -104,7 +103,9 @@ public record ProposalReview(String subject, List<Field> fields) {
     }
 
     /**
-     * This review with one more field whose values are ids or codes, shown by what they stand for.
+     * This review with one more field whose values are ids or codes, shown by what they stand for. A
+     * text that is the placeholder a document holds until its number is issued names nothing, so the
+     * value itself is shown.
      *
      * @param name the argument of the tool the field is proposed by
      * @param label the label of the field, in the reader's language
@@ -115,7 +116,12 @@ public record ProposalReview(String subject, List<Field> fields) {
      */
     public ProposalReview with(String name, String label, Object current, String currentText, String proposedText) {
         List<Field> extended = new ArrayList<>(fields);
-        extended.add(new Field(name, label, current, currentText, proposedText));
+        extended.add(new Field(name, label, current, issued(currentText), issued(proposedText)));
         return new ProposalReview(subject, extended);
+    }
+
+    private static String issued(String text) {
+        return text != null && UUID_PLACEHOLDER.matcher(text)
+                                               .matches() ? null : text;
     }
 }

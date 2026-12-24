@@ -30,4 +30,13 @@ class ProposalReviewTest {
                                                 .subject(),
                 "a document without its number yet");
     }
+
+    @Test
+    void aFieldIsNotNamedByTheNumberItsDocumentDoesNotHaveYet() {
+        assertEquals(new ProposalReview.Field("Invoice", "Invoice", 9, "INV-9", null), ProposalReview.of("Payment 1")
+                                                                                                     .with("Invoice", "Invoice", 9, "INV-9",
+                                                                                                             "0f8fad5b-d9cb-469f-a165-70867728950e")
+                                                                                                     .fields()
+                                                                                                     .get(0));
+    }
 }
