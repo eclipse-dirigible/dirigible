@@ -100,7 +100,8 @@ class PublicFilesIT extends IntegrationTest {
                   .header("Content-Disposition", startsWith("inline"))
                   .header("Cache-Control", containsString("public"))
                   .header("Cache-Control", containsString("max-age=3600"))
-                  .header("ETag", startsWith("\""))
+                  // the internal store keeps no tag of the content: the validator is weak, from the time it changed
+                  .header("ETag", startsWith("W/\""))
                   .header("Last-Modified", notNullValue())
                   .header("Set-Cookie", nullValue());
             assertArrayEquals(DEFAULT_LOGO, served.asByteArray(), "the default tenant's own logo");

@@ -215,7 +215,9 @@ the PR body shows for it - a rule nobody can see applied is not applied.
    a retry is safe.
 7. **Writing a table directly means dropping its owner's cache.** A service that caches what it reads
    (`CmsAccessService`, `TenantConfigurationCache`) is the only writer of its table, or the direct write
-   invalidates it (the tenant import of #9538 did neither).
+   invalidates it (the tenant import of #9538 did neither). The seam is `TenantDataReplacedListener`
+   (core-base): the cache implements it, and the writer calls every listener bean after each step that
+   writes, a failed one included - `TenantImportRunner.tablesWritten` is the example.
 8. **A bounded read says so.** A `LIMIT` that feeds a filter, a count or a picker has a stable order,
    tells its caller there is more, and never yields a total (#9289: the first 100 matching labels, then
    rows and totals silently short).

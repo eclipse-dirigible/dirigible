@@ -10,6 +10,8 @@
 package org.eclipse.dirigible.components.engine.cms.publicfiles;
 
 import static org.hamcrest.Matchers.startsWith;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
@@ -39,6 +41,7 @@ import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.engine.cms.CmisContentStream;
 import org.eclipse.dirigible.components.engine.cms.CmisDocument;
 import org.eclipse.dirigible.components.engine.cms.CmisFolder;
+import org.eclipse.dirigible.components.engine.cms.CmisObjectNotFoundException;
 import org.eclipse.dirigible.components.engine.cms.documents.DocumentAccessEvaluator;
 import org.eclipse.dirigible.components.engine.cms.service.CmsService;
 import org.eclipse.dirigible.repository.api.IRepository;
@@ -46,9 +49,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+import jakarta.servlet.ServletOutputStream;
+import jakarta.servlet.WriteListener;
 
 /**
  * The public route of a site's tenant files (#9266), through Spring MVC: what is served, with which
@@ -73,8 +81,8 @@ class PublicFilesEndpointTest {
         PublicFoldersTest.declareNothingElse(repository);
         PublicFoldersTest.declare(repository, "shop", "{\"folders\": [\"/shop/images\", \"/shop/leaflets\"]}");
         when(accessEvaluator.isReadableWithoutRoles(anyString())).thenReturn(true);
-        doThrow(new IOException("Object does not exist")).when(cmsService)
-                                                         .getObjectByPath(anyString());
+        doThrow(new CmisObjectNotFoundException("/a/missing/path")).when(cmsService)
+                                                                   .getObjectByPath(anyString());
         mvc = MockMvcBuilders.standaloneSetup(new PublicFilesEndpoint(new PublicFolders(repository), accessEvaluator, cmsService))
                              .build();
     }
@@ -96,7 +104,7 @@ class PublicFilesEndpointTest {
            .andExpect(header().string("X-Content-Type-Options", "nosniff"))
            .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, startsWith("inline")))
            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "max-age=600, public"))
-           .andExpect(header().string(HttpHeaders.ETAG, startsWith("\"")))
+           .andExpect(header().string(HttpHeaders.ETAG, startsWith("W/\"")))
            .andExpect(header().string(HttpHeaders.LAST_MODIFIED, httpDate(MODIFIED)))
            .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
     }
@@ -150,13 +158,96 @@ class PublicFilesEndpointTest {
     }
 
     @Test
-    void aHeadIsAnsweredWithTheHeadersOfTheFile() throws Exception {
-        store("/shop/images/logo.png", "logo.png", "image/png", LOGO, MODIFIED);
+    void anAskAgainForAnUnchangedFileDoesNotReadItsContent() throws Exception {
+        UnreadContent content = new UnreadContent();
+        store("/shop/images/film.mp4", "film.mp4", "video/mp4", content, MODIFIED, null, -1);
+        String etag = "W/\"" + Long.toHexString(MODIFIED.toEpochMilli()) + "\"";
+
+        mvc.perform(get("/public/files/shop/shop/images/film.mp4").header(HttpHeaders.IF_NONE_MATCH, etag))
+           .andExpect(status().isNotModified())
+           .andExpect(header().string(HttpHeaders.ETAG, etag))
+           .andExpect(header().string(HttpHeaders.CACHE_CONTROL, startsWith("max-age=")))
+           .andExpect(content().bytes(new byte[0]));
+
+        assertEquals(0, content.read, "a conditional request is answered from what the store records, not from the bytes");
+        assertTrue(content.closed, "the content the store opened is given back");
+    }
+
+    @Test
+    void aFileLargerThanAnyBufferIsPassedOnAsItIsReadAndNeverHeldWhole() throws Exception {
+        long size = 64L * 1024 * 1024;
+        GeneratedContent content = new GeneratedContent(size);
+        store("/shop/images/film.mp4", "film.mp4", "video/mp4", content, MODIFIED, null, size);
+        CountingResponse response = new CountingResponse();
+
+        new PublicFilesEndpoint(new PublicFolders(repository), accessEvaluator, cmsService).file("shop", "/shop/images/film.mp4",
+                new MockHttpServletRequest("GET", "/public/files/shop/shop/images/film.mp4"), response);
+
+        assertEquals(size, response.written, "every byte reaches the response");
+        assertEquals(String.valueOf(size), response.getHeader(HttpHeaders.CONTENT_LENGTH));
+        assertTrue(content.largestRead < size / 64,
+                "the content is asked for in pieces, the largest of [" + content.largestRead + "] bytes");
+        assertTrue(content.closed);
+    }
+
+    @Test
+    void theStoresOwnTagOfTheContentIsAStrongValidator() throws Exception {
+        store("/shop/images/logo.png", "logo.png", "image/png", new ByteArrayInputStream(LOGO), MODIFIED,
+                "\"9b2cf535f27731c974343645a3985328\"", LOGO.length);
+        MvcResult first = mvc.perform(get("/public/files/shop/shop/images/logo.png"))
+                             .andExpect(status().isOk())
+                             .andExpect(header().string(HttpHeaders.ETAG, startsWith("\"")))
+                             .andExpect(header().longValue(HttpHeaders.CONTENT_LENGTH, LOGO.length))
+                             .andExpect(content().bytes(LOGO))
+                             .andReturn();
+
+        mvc.perform(get("/public/files/shop/shop/images/logo.png").header(HttpHeaders.IF_NONE_MATCH, first.getResponse()
+                                                                                                          .getHeader(HttpHeaders.ETAG)))
+           .andExpect(status().isNotModified());
+    }
+
+    @Test
+    void aFileTheStoreRecordsNothingAboutIsServedWithoutAValidator() throws Exception {
+        store("/shop/images/logo.png", "logo.png", "image/png", LOGO, null);
+
+        mvc.perform(get("/public/files/shop/shop/images/logo.png").header(HttpHeaders.IF_NONE_MATCH, "\"anything\""))
+           .andExpect(status().isOk())
+           .andExpect(content().bytes(LOGO))
+           .andExpect(header().doesNotExist(HttpHeaders.ETAG))
+           .andExpect(header().doesNotExist(HttpHeaders.LAST_MODIFIED));
+    }
+
+    @Test
+    void aStoreThatFailsWhileTheContentIsReadEndsTheAnswerWithoutAFile() throws Exception {
+        InputStream broken = new InputStream() {
+
+            @Override
+            public int read() throws IOException {
+                throw new IOException("bucket unreachable");
+            }
+        };
+        store("/shop/images/logo.png", "logo.png", "image/png", broken, MODIFIED, null, -1);
+
+        mvc.perform(get("/public/files/shop/shop/images/logo.png"))
+           .andExpect(status().isInternalServerError())
+           .andExpect(content().bytes(new byte[0]))
+           .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+           .andExpect(header().doesNotExist(HttpHeaders.ETAG))
+           .andExpect(header().doesNotExist(HttpHeaders.CONTENT_DISPOSITION));
+    }
+
+    @Test
+    void aHeadIsAnsweredWithTheHeadersOfTheFileAndNoneOfItsContent() throws Exception {
+        UnreadContent content = new UnreadContent();
+        store("/shop/images/logo.png", "logo.png", "image/png", content, MODIFIED, null, 7);
 
         mvc.perform(head("/public/files/shop/shop/images/logo.png"))
            .andExpect(status().isOk())
            .andExpect(header().string(HttpHeaders.CONTENT_TYPE, "image/png"))
+           .andExpect(header().longValue(HttpHeaders.CONTENT_LENGTH, 7))
            .andExpect(header().exists(HttpHeaders.ETAG));
+
+        assertEquals(0, content.read);
     }
 
     @Test
@@ -212,6 +303,34 @@ class PublicFilesEndpointTest {
            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
     }
 
+    @Test
+    void aStoreThatCannotSayWhetherTheFileExistsIsA500NotAMiss() throws Exception {
+        doThrow(new IOException("bucket unreachable")).when(cmsService)
+                                                      .getObjectByPath("/shop/images/logo.png");
+
+        mvc.perform(get("/public/files/shop/shop/images/logo.png"))
+           .andExpect(status().isInternalServerError())
+           .andExpect(content().bytes(new byte[0]))
+           .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
+    }
+
+    @Test
+    void aStoreThatFailsInItsOwnWayAfterTheFileWasDescribedLeavesNothingACacheMayKeep() throws Exception {
+        CmisContentStream stream = stream("image/png", new ByteArrayInputStream(LOGO), MODIFIED, null, -1);
+        when(stream.getLength()).thenThrow(new IllegalStateException("bucket unreachable"));
+        CmisDocument document = mock(CmisDocument.class);
+        when(document.getName()).thenReturn("logo.png");
+        when(document.getContentStream()).thenReturn(stream);
+        doReturn(document).when(cmsService)
+                          .getObjectByPath("/shop/images/logo.png");
+
+        mvc.perform(get("/public/files/shop/shop/images/logo.png"))
+           .andExpect(status().isInternalServerError())
+           .andExpect(content().bytes(new byte[0]))
+           .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+           .andExpect(header().doesNotExist(HttpHeaders.ETAG));
+    }
+
     private void assertMiss(String url) throws Exception {
         mvc.perform(get(url))
            .andExpect(status().isNotFound())
@@ -219,21 +338,122 @@ class PublicFilesEndpointTest {
            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
     }
 
+    /** A file of the internal store: its content, the time it was changed, no length and no tag. */
     private void store(String path, String name, String type, byte[] bytes, Instant modified) throws IOException {
         CmisDocument document = mock(CmisDocument.class);
         when(document.getName()).thenReturn(name);
-        when(document.getContentStream()).thenAnswer(invocation -> stream(type, bytes, modified));
+        when(document.getContentStream()).thenAnswer(invocation -> stream(type, new ByteArrayInputStream(bytes), modified, null, -1));
         doReturn(document).when(cmsService)
                           .getObjectByPath(path);
     }
 
-    private static CmisContentStream stream(String type, byte[] bytes, Instant modified) {
+    private void store(String path, String name, String type, InputStream content, Instant modified, String tag, long length)
+            throws IOException {
+        CmisDocument document = mock(CmisDocument.class);
+        when(document.getName()).thenReturn(name);
+        when(document.getContentStream()).thenAnswer(invocation -> stream(type, content, modified, tag, length));
+        doReturn(document).when(cmsService)
+                          .getObjectByPath(path);
+    }
+
+    private static CmisContentStream stream(String type, InputStream input, Instant modified, String tag, long length) {
         CmisContentStream stream = mock(CmisContentStream.class);
-        InputStream input = new ByteArrayInputStream(bytes);
         when(stream.getMimeType()).thenReturn(type);
         when(stream.getInputStream()).thenReturn(input);
+        when(stream.getLength()).thenReturn(length);
         when(stream.getLastModified()).thenReturn(Optional.ofNullable(modified));
+        when(stream.getContentTag()).thenReturn(Optional.ofNullable(tag));
         return stream;
+    }
+
+    /** Content that counts what is read of it. */
+    private static class UnreadContent extends InputStream {
+
+        int read;
+
+        boolean closed;
+
+        @Override
+        public int read() {
+            read++;
+            return -1;
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+        }
+    }
+
+    /** Content of a given size that exists nowhere, and remembers the largest piece asked of it. */
+    private static final class GeneratedContent extends InputStream {
+
+        private long left;
+
+        int largestRead;
+
+        boolean closed;
+
+        GeneratedContent(long size) {
+            left = size;
+        }
+
+        @Override
+        public int read() {
+            if (left == 0) {
+                return -1;
+            }
+            left--;
+            return 0;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) {
+            if (left == 0) {
+                return -1;
+            }
+            int given = (int) Math.min(length, left);
+            largestRead = Math.max(largestRead, given);
+            left -= given;
+            return given;
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+        }
+    }
+
+    /** A response that counts the bytes written to it and keeps none. */
+    private static final class CountingResponse extends MockHttpServletResponse {
+
+        long written;
+
+        @Override
+        public ServletOutputStream getOutputStream() {
+            return new ServletOutputStream() {
+
+                @Override
+                public void write(int value) {
+                    written++;
+                }
+
+                @Override
+                public void write(byte[] buffer, int offset, int length) {
+                    written += length;
+                }
+
+                @Override
+                public boolean isReady() {
+                    return true;
+                }
+
+                @Override
+                public void setWriteListener(WriteListener listener) {
+                    throw new UnsupportedOperationException("the endpoint writes on the request's thread");
+                }
+            };
+        }
     }
 
     private static String httpDate(Instant instant) {
