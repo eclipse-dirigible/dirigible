@@ -3401,7 +3401,8 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
-     * The entity's composite business keys, resolved to the physical columns they constrain.
+     * The entity's business keys, resolved to the physical columns they constrain - composite, or one
+     * to-one relation's foreign-key column ("one shop per company", #9306).
      *
      * <p>
      * A name is either an own field or an own to-one relation, and both take the same column form -
@@ -3421,7 +3422,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         Set<Set<String>> declared = new HashSet<>();
         for (UniqueIntent unique : entity.getUnique()) {
             List<String> names = unique.getFields();
-            if (names.size() < 2) {
+            if (names.isEmpty()) {
                 continue; // reported by the parser
             }
             declared.add(keyOf(names));

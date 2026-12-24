@@ -6790,9 +6790,11 @@ public final class IntentParser {
      * target's id in its own {@code <ENTITY>_<RELATION>} column - the projection is only the read-side
      * copy that feeds the dropdown - and that column is what the natural key of most transactional rows
      * in a modular fleet spans ({@code (projectMonth, Employee)}, {@code (payrollRun, Employee)},
-     * {@code (Customer, period)}): the master data is owned elsewhere by design. And a single-name key
-     * is rejected naming the field attribute it duplicates, because two ways to say the same thing is
-     * how the two drift apart.
+     * {@code (Customer, period)}): the master data is owned elsewhere by design. A single-name key over
+     * a FIELD is rejected naming the field attribute it duplicates, because two ways to say the same
+     * thing is how the two drift apart; over a to-one relation it is the only way to say "at most one
+     * row per target" - one shop per company (#9306) - since a relation has no {@code unique:} of its
+     * own.
      *
      * @param entity the entity carrying the keys
      * @param issues the collecting issue list
@@ -6818,7 +6820,7 @@ public final class IntentParser {
                 issues.add(subject + " names no fields");
                 continue;
             }
-            if (names.size() == 1) {
+            if (names.size() == 1 && !relations.containsKey(names.get(0))) {
                 issues.add(subject + " [" + names.get(0) + "] spans a single field - declare unique: true on the field itself");
                 continue;
             }

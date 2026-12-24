@@ -13,7 +13,7 @@ The engine itself (architecture, generators, the assistants, glue) is described 
 | File | Constructs and keys |
 | --- | --- |
 | [`intent-dsl/models.md`](intent-dsl/models.md) | multi-model projects, `uses:` and `optional: true`, unknown-key validation, perspectives, `kind: setting`, `systemWritten:`, the intent's `name:` and table prefix, `.settings` |
-| [`intent-dsl/keys.md`](intent-dsl/keys.md) | integer primary keys, `generated:`, `uuid`, entity-level and field-level `unique:`, `ignoreCase`, `single:` |
+| [`intent-dsl/keys.md`](intent-dsl/keys.md) | integer primary keys, `generated:`, `uuid`, entity-level (also over one to-one relation: one shop per company) and field-level `unique:`, `ignoreCase`, `single:` |
 | [`intent-dsl/fields.md`](intent-dsl/fields.md) | `label:`, `countryLabels:`, boolean `labels:`, `format:` (`email`, `iban`, `url`), `pattern:`, `patternMessage:`, `normalize:`, `month` / `week`, `roundTo:`, `emptyText:`, `defaultValue:`, `fixedAfterCreate:` on a field |
 | [`intent-dsl/relations.md`](intent-dsl/relations.md) | `composition:`, `manyToMany`, `subset`, `where:`, `pickable:`, `show:`, `init:`, `tree:`, `hierarchy:` / `leafOnly:`, `related:`, `readOnly:` and `fixedAfterCreate:` on a relation, `fixedWhenReferenced:` |
 | [`intent-dsl/deletes.md`](intent-dsl/deletes.md) | `whenMasterDeleted:`, `whenTargetDeleted:`, the refusal of a write that names a missing record |
