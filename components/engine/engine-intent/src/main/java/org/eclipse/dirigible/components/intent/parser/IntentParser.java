@@ -16661,13 +16661,13 @@ public final class IntentParser {
             // The union's logical entity, so dimensions, measures and parameters are checked against the
             // columns its members map (#7946), its to-one columns included (#8619).
             Map<String, ReportUnion.Target> targets = new LinkedHashMap<>();
-            for (String column : ReportUnion.toOneColumns(report)) {
+            for (String column : ReportUnion.toOneColumns(model, report)) {
                 RelationIntent relation = ReportUnion.sameModelRelation(model, report, column);
                 if (relation != null) {
                     targets.put(column, new ReportUnion.Target(relation.getTo(), relation.getModel()));
                 }
             }
-            return ReportUnion.entity(report, targets);
+            return ReportUnion.entity(report, targets, ReportUnion.scalarColumns(model, report));
         }
         return report.getSource() == null ? null : entityByName(model, report.getSource());
     }
@@ -16690,17 +16690,15 @@ public final class IntentParser {
         }
         boolean ledger = report.isLedgerKind();
         if (ledger) {
-            validateLedgerUnion(report, subject, issues);
+            validateLedgerUnion(model, report, subject, issues);
         }
         Set<String> aliases = new HashSet<>();
         for (org.eclipse.dirigible.components.intent.model.UsesIntent uses : model.getUses()) {
             aliases.add(uses.getModel());
         }
-        List<String> passThrough = ReportUnion.toOneColumns(report)
-                                              .stream()
-                                              .filter(column -> !ReportUnion.COUNTERPARTY.equals(column))
-                                              .toList();
-        for (String column : passThrough) {
+        List<String> toOneColumns = ReportUnion.toOneColumns(model, report);
+        Map<String, FieldIntent> scalarColumns = ReportUnion.scalarColumns(model, report);
+        for (String column : ReportUnion.passThroughColumns(report)) {
             if (!REPORT_PARAMETER_NAME.matcher(column)
                                       .matches()
                     || UNION_LOGICAL_COLUMNS.contains(column.toLowerCase(Locale.ROOT))) {
@@ -16708,8 +16706,11 @@ public final class IntentParser {
                         + " - it is the name the report reads the column under");
             }
         }
+        // A scalar column (#9567) is not in this list: a member that does not map it reads NULL.
         List<String> mapped = new ArrayList<>(List.of(ReportUnion.COUNTERPARTY, ReportUnion.DATE, ReportUnion.DUE));
-        mapped.addAll(passThrough);
+        toOneColumns.stream()
+                    .filter(column -> !ReportUnion.COUNTERPARTY.equals(column))
+                    .forEach(mapped::add);
         for (String column : mapped) {
             long declaring = report.getUnion()
                                    .stream()
@@ -16799,7 +16800,20 @@ public final class IntentParser {
                     }
                 }
             }
-            for (String column : ReportUnion.toOneColumns(report)) {
+            for (Map.Entry<String, FieldIntent> scalar : scalarColumns.entrySet()) {
+                String path = ReportUnion.mapping(member, scalar.getKey());
+                FieldIntent field = ReportUnion.fieldPath(model, entity, path);
+                if (path != null && field == null) {
+                    issues.add(memberSubject + " column " + scalar.getKey() + " [" + path + "] is neither a field of [" + name
+                            + "] nor a field of an entity a to-one relation of it points at in this model");
+                } else if (field != null && !fieldType(field).equals(fieldType(scalar.getValue()))) {
+                    issues.add(memberSubject + " column " + scalar.getKey() + " reads a [" + field.getType() + "] field, but another"
+                            + " member's is [" + scalar.getValue()
+                                                       .getType()
+                            + "] - every member must map the same type");
+                }
+            }
+            for (String column : toOneColumns) {
                 String path = ReportUnion.mapping(member, column);
                 if (path == null) {
                     continue;
@@ -16825,13 +16839,16 @@ public final class IntentParser {
      * posted lines, so the opening columns read both. The report's own {@code date}/{@code debit}/
      * {@code credit} are the union's logical columns and default to them; a statement's cash basis and
      * a balance's correspondence read one document's sibling lines, and an account analysis needs a key
-     * to run its balance in - none of which a union has.
+     * to run its balance in - none of which a union has. An account analysis lists each line's
+     * counter-accounts from the union's own rows of the same entry (dirigible #9567).
      */
-    private static void validateLedgerUnion(ReportIntent report, String subject, List<String> issues) {
+    private static void validateLedgerUnion(IntentModel model, ReportIntent report, String subject, List<String> issues) {
         if (report.isLedger()) {
-            validateLedgerUnionAccount(report, subject, issues);
+            validateLedgerUnionAccount(model, report, subject, issues);
         }
-        if (report.hasCorrespondence() || !isBlank(report.getCashAccounts())) {
+        if (report.isLedger() && report.hasCorrespondence()) {
+            validateLedgerUnionCorrespondence(model, report, subject, issues);
+        } else if (report.hasCorrespondence() || !isBlank(report.getCashAccounts())) {
             issues.add(subject + " cannot be combined with correspondence/cashAccounts - those read the sibling lines of one source's"
                     + " document");
         }
@@ -16861,19 +16878,50 @@ public final class IntentParser {
      * member maps, and the ordering columns the view adds for the running balance are not a name a
      * pass-through column may take.
      */
-    private static void validateLedgerUnionAccount(ReportIntent report, String subject, List<String> issues) {
+    private static void validateLedgerUnionAccount(IntentModel model, ReportIntent report, String subject, List<String> issues) {
         String account = isBlank(report.getAccount()) ? null
                 : report.getAccount()
                         .trim();
-        if (account != null && !ReportUnion.toOneColumns(report)
+        if (account != null && !ReportUnion.toOneColumns(model, report)
                                            .contains(account)) {
             issues.add(subject + " account [" + account + "] is not a to-one column of the union - pass it through on every member as"
                     + " columns: { " + account + ": <to-one relation> }");
         }
-        for (String name : ReportUnion.toOneColumns(report)) {
+        for (String name : ReportUnion.passThroughColumns(report)) {
             if (UNION_LEDGER_ORDER_COLUMNS.contains(name)) {
                 issues.add(subject + " column [" + name + "] is a name the ledger's ordering columns take - rename it");
             }
+        }
+    }
+
+    /**
+     * The counter-accounts of an account analysis over a union (dirigible #9567) are the union's rows
+     * of the line's entry, and only a member whose {@code date:} hangs off a document has one - the
+     * posted lines. Exactly one member may: two would number their entries independently, and one entry
+     * number would pair the lines of two documents.
+     */
+    private static void validateLedgerUnionCorrespondence(IntentModel model, ReportIntent report, String subject, List<String> issues) {
+        List<String> documented = new ArrayList<>();
+        for (ReportUnionMemberIntent member : report.getUnion()) {
+            if (member == null || member.isCrossModel() || isBlank(member.getSource()) || isBlank(member.getDate())
+                    || ReportUnion.isStartOfYear(member.getDate())) {
+                continue;
+            }
+            EntityIntent entity = entityByName(model, member.getSource()
+                                                            .trim());
+            int dot = member.getDate()
+                            .trim()
+                            .indexOf('.');
+            if (entity != null && dot > 0 && toOneRelation(entity, member.getDate()
+                                                                         .trim()
+                                                                         .substring(0, dot)) != null) {
+                documented.add(member.getSource()
+                                     .trim());
+            }
+        }
+        if (documented.size() != 1) {
+            issues.add(subject + " correspondence lists the counter-accounts of a line's entry, so exactly one member's date: must hang"
+                    + " off its journal entry (<relation>.<field> over a to-one relation) - found " + documented);
         }
     }
 
@@ -17639,14 +17687,15 @@ public final class IntentParser {
                 : report.getDate()
                         .trim();
         int dateDot = date.indexOf('.');
-        if (dateDot <= 0 || toOneRelation(source, date.substring(0, dateDot)) == null) {
+        // A union's document and keys are its members' (validateLedgerUnionCorrespondence).
+        if (!report.isUnion() && (dateDot <= 0 || toOneRelation(source, date.substring(0, dateDot)) == null)) {
             issues.add(prefix + " correspondence needs the document its lines share, which is the first hop of date - so date ["
                     + report.getDate() + "] must be a <relation>.<field> path over a to-one relation of [" + source.getName()
                     + "] to its journal entry / voucher");
         }
-        if (source.getFields()
-                  .stream()
-                  .noneMatch(FieldIntent::isPrimaryKey)) {
+        if (!report.isUnion() && source.getFields()
+                                       .stream()
+                                       .noneMatch(FieldIntent::isPrimaryKey)) {
             issues.add(prefix + " correspondence needs a primaryKey on [" + source.getName()
                     + "] - a line is excluded from its own correspondent bucket by key");
         }

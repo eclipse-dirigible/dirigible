@@ -707,6 +707,22 @@ a `required` text field is refused when it is blank after that trim - spaces alo
     dimensions: [counterparty.name, currency.code]
     aging: { buckets: [30, 60, 90] }
   ```
+  A `columns:` entry may also name a FIELD (own, or one hop: `number: JournalEntry.number`); a member that does not
+  map it reads it as empty, and the members that map it must map the same type. A `kind: ledger` account card over
+  the lines and the register shows its document columns this way, and takes `correspondence:` (the counter-accounts,
+  empty on a register row) when exactly one member's `date:` hangs off its journal entry:
+  ```yaml
+  - name: AccountAnalysis
+    kind: ledger
+    union:
+      - { source: JournalEntryItem, date: JournalEntry.date, debit: debit, credit: credit,
+          columns: { account: Account, number: JournalEntry.number, documentNumber: JournalEntry.documentNumber, note: note } }
+      - { source: OpeningBalance, date: "startOfYear(year)", opening: true, debit: debit, credit: credit,
+          columns: { account: Account, documentNumber: documentNumber } }
+    account: account
+    columns: [source, number, documentNumber, note]
+    correspondence: account.number
+  ```
 - `having:` (on an aggregating report) - **keep only the groups an aggregate condition holds for** (SQL HAVING):
   comparisons over `count(*)` / `sum(x)` / `avg(x)` / `min(x)` / `max(x)` joined by `AND`/`OR`, e.g. duplicate
   supplier numbers per supplier and year: `dimensions: [Supplier, "year(date)", supplierNumber]`,
