@@ -65,9 +65,10 @@ import io.modelcontextprotocol.modern.client.transport.McpHttpRequestCustomizer;
  * without the read permission of what a tool reads is neither shown the tool nor answered by it,
  * and the field declared {@code tools: false} is in no tool's result and in no schema, while the
  * REST API keeps answering it. A field only one role may see ({@code visibleTo}) is withheld inside
- * a tool as well: answered empty, and not looked in by a search. The endpoint class is the
- * developer's from its first Generate: a description changed only in the intent leaves the class as
- * it is and is told as a warning naming both descriptions.
+ * a tool as well: answered empty, and not looked in by a search. A search that chooses its fields
+ * answers the record's id all the same (#9557). The endpoint class is the developer's from its
+ * first Generate: a description changed only in the intent leaves the class as it is and is told as
+ * a warning naming both descriptions.
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class IntentToolsIT extends IntegrationTest {
@@ -238,7 +239,18 @@ class IntentToolsIT extends IntegrationTest {
         Tool search = tools.get("find_customers");
         assertThat(properties(search.inputSchema())).containsOnlyKeys("City", "Country", "Since", "query", "limit", "offset");
         assertThat(properties(search.inputSchema()).get("Country")).containsEntry("type", "integer");
-        assertThat(itemProperties(search.outputSchema())).containsOnlyKeys("Name", "City", "Country", "CountryLabel");
+        // and the id, which fields: does not name, so a found record can be read or changed by another tool
+        assertThat(itemProperties(search.outputSchema())).containsOnlyKeys("Id", "Name", "City", "Country", "CountryLabel");
+        assertThat(itemProperties(search.outputSchema()).get("Id")).containsEntry("type", List.of("integer", "null"))
+                                                                   .containsKey("description");
+        CallToolResult found = admin.tool("find_customers")
+                                    .arguments(Map.of("query", "ада"))
+                                    .call();
+        assertThat(items(found)).singleElement()
+                                .satisfies(row -> assertThat(row).containsEntry("Id", ada));
+        ValidationResponse foundConforms = new DefaultJsonSchemaValidator().validate(search.outputSchema(), found.structuredContent());
+        assertThat(foundConforms.valid()).as(foundConforms.errorMessage())
+                                         .isTrue();
         assertThat(names(admin, Map.of("City", "Sofia"))).containsExactly("Ада & Co", "Borealis");
         assertThat(names(admin, Map.of("Country", bulgaria))).containsExactly("Ада & Co", "Adamant");
         // text is looked for whatever its case, a date is read as the field's type

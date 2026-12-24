@@ -166,7 +166,8 @@ class ToolsIntentTest {
 
         Map<String, Object> search = tools.get(1);
         assertEquals("search", search.get("kind"));
-        assertEquals(List.of("Name", "City"), search.get("fields"));
+        // the chosen fields, led by the id a found record is handed to another tool by
+        assertEquals(List.of("Id", "Name", "City"), search.get("fields"));
         assertEquals(List.of("City", "Country"), search.get("by"));
         assertEquals(List.of("Name"), search.get("text"));
         assertNull(search.get("labels"));
@@ -267,6 +268,40 @@ class ToolsIntentTest {
         assertNull(ToolSupport.entityTools(customer, model, relation -> null)
                               .get(0)
                               .get("labels"));
+    }
+
+    @Test
+    void aReadAndASearchAnswerTheIdWhateverFieldsTheyChoose() {
+        IntentModel model = parse("""
+                  - { name: customer, description: d, read: Customer, fields: [name] }
+                  - { name: find_customers, description: d, search: Customer, fields: [name, id, city] }
+                  - { name: add_customer, description: d, create: Customer, fields: [name] }
+                """);
+
+        List<Map<String, Object>> tools = entityTools(model, "Customer");
+        assertEquals(List.of("Id", "Name"), tools.get(0)
+                                                 .get("fields"));
+        // named by the author, it stays where they put it
+        assertEquals(List.of("Name", "Id", "City"), tools.get(1)
+                                                         .get("fields"));
+        // a tool that proposes a write carries no value for the key
+        assertEquals(List.of("Name"), tools.get(2)
+                                           .get("fields"));
+    }
+
+    @Test
+    void aSearchOfAFileChildAnswersTheIdItsModelIsGiven() {
+        // a file child declares no key - the model generation gives it one
+        IntentModel model = IntentParser.parse(MODEL.replace("reports:\n", """
+                  - name: CustomerFile
+                    function: Attachment
+                    relations:
+                      - { name: customer, kind: manyToOne, to: Customer, required: true, composition: true }
+                reports:
+                """) + "tools:\n  - { name: find_files, description: d, search: CustomerFile, fields: [customer] }\n");
+
+        assertEquals(List.of("Id", "Customer"), entityTools(model, "CustomerFile").get(0)
+                                                                                  .get("fields"));
     }
 
     @Test
