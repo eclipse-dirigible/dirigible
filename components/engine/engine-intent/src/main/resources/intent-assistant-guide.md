@@ -4766,7 +4766,9 @@ seeds:
 ```
 
 **Rules:** `entity` must be declared; integer `id`s stay integral. A row may set a to-one relation's
-FK by the relation's authored name (e.g. `Country: 34` on a City row).
+FK by the relation's authored name (e.g. `Country: 34` on a City row). A `date` is written `2026-11-02`,
+a `timestamp` `2026-11-02 10:30:00` (or `2026-11-02T10:30:00Z` for a moment in UTC), quoted or not; a
+value that is not a valid date or timestamp for its field is refused.
 
 **A status nomenclature must also classify each row with `stage:`** (`draft | live | cancelled | void`)
 — what that status MEANS to the lifecycle. It is metadata, not a column, and it is what makes an
