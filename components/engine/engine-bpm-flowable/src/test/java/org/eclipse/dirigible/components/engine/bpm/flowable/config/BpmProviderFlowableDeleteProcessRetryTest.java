@@ -126,7 +126,7 @@ class BpmProviderFlowableDeleteProcessRetryTest {
 
         provider.deleteProcess(INSTANCE, "deleted");
 
-        verify(runtimeService, times(BpmProviderFlowable.DELETE_PROCESS_ATTEMPTS)).deleteProcessInstance(INSTANCE, "deleted");
+        verify(runtimeService, times(BpmProviderFlowable.CONCURRENT_TRANSACTION_ATTEMPTS)).deleteProcessInstance(INSTANCE, "deleted");
     }
 
     @Test
