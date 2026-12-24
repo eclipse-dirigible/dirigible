@@ -105,7 +105,10 @@ public final class AttachmentsFacade {
         } catch (IOException absent) {
             return;
         }
-        object.delete();
+        if (!(object instanceof CmisDocument document)) {
+            throw new IOException("Attachment is not a document: " + path);
+        }
+        document.delete();
     }
 
     /**
