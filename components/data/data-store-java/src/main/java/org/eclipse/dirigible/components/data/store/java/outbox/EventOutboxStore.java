@@ -152,7 +152,7 @@ class EventOutboxStore implements TenantSchemaTable {
                 // A microsecond apart: the relay reads the entries in this column's order.
                 statement.setTimestamp(4, Timestamp.from(now.plus(i, ChronoUnit.MICROS)));
                 statement.setInt(5, event.attempts());
-                statement.setTimestamp(6, Timestamp.from(nextAttemptAt));
+                statement.setTimestamp(6, dueAt(nextAttemptAt));
                 statement.setString(7, event.user());
                 statement.setString(8, event.language());
                 statement.addBatch();
@@ -286,11 +286,19 @@ class EventOutboxStore implements TenantSchemaTable {
                         + COLUMN_NEXT_ATTEMPT_AT + "\" = ?, \"" + COLUMN_ERROR + "\" = NULL WHERE \"" + COLUMN_NEXT_ATTEMPT_AT
                         + "\" <= ? AND " + isOneOf(due));
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setTimestamp(1, Timestamp.from(claimedUntil));
+            statement.setTimestamp(1, dueAt(claimedUntil));
             statement.setTimestamp(2, Timestamp.from(now));
             setIds(statement, 3, due);
             return statement.executeUpdate();
         }
+    }
+
+    /**
+     * When an entry is due, as the column can hold it. A database rounds a finer moment, possibly up:
+     * an entry due now would then not be due yet for a reader whose clock still shows the same moment.
+     */
+    private static Timestamp dueAt(Instant moment) {
+        return Timestamp.from(moment.truncatedTo(ChronoUnit.MICROS));
     }
 
     /**
@@ -350,7 +358,7 @@ class EventOutboxStore implements TenantSchemaTable {
             try (PreparedStatement statement = connection.prepareStatement(sql)) {
                 for (PendingEvent event : claimed) {
                     statement.setInt(1, event.attempts() - 1);
-                    statement.setTimestamp(2, Timestamp.from(now));
+                    statement.setTimestamp(2, dueAt(now));
                     statement.setString(3, event.id());
                     statement.setInt(4, event.attempts());
                     statement.addBatch();
@@ -377,7 +385,7 @@ class EventOutboxStore implements TenantSchemaTable {
                                    .where(COLUMN_ATTEMPTS + " = ?")
                                    .build();
             try (PreparedStatement statement = connection.prepareStatement(sql)) {
-                statement.setTimestamp(1, Timestamp.from(now));
+                statement.setTimestamp(1, dueAt(now));
                 statement.setString(2, event.id());
                 statement.setInt(3, event.attempts());
                 statement.executeUpdate();

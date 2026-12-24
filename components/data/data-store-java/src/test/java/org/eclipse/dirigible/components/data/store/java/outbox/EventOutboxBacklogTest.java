@@ -203,9 +203,7 @@ class EventOutboxBacklogTest {
     void whatAnInstanceThatDiedHadClaimedIsDueOnceItsClaimRunsOutAndNotBefore() throws Exception {
         EventOutbox outbox = instance();
         recordAsJob(outbox, payloads(MANY));
-        // The precision of the column: a finer moment is rounded there, possibly to just after itself.
-        Instant now = Instant.now()
-                             .truncatedTo(ChronoUnit.MICROS);
+        Instant now = Instant.now();
         Instant claimedUntil = now.plusSeconds(60);
         assertThat(store.claimDue(now, claimedUntil, EventOutbox.PAGE_SIZE)).hasSize(EventOutbox.PAGE_SIZE);
 
@@ -217,6 +215,30 @@ class EventOutboxBacklogTest {
                         .containsExactlyElementsOf(payloads(EventOutbox.PAGE_SIZE));
         assertThat(next).extracting(PendingEvent::attempts)
                         .containsOnly(2);
+    }
+
+    /** On a coarse clock the sender reads the very moment the entry was recorded at. */
+    @Test
+    void anEntryIsDueAtTheVeryMomentItIsSetToAlthoughTheColumnIsCoarserThanTheClock() throws Exception {
+        Instant now = Instant.now()
+                             .truncatedTo(ChronoUnit.MICROS)
+                             .plusNanos(600);
+        Instant claimedUntil = now.plusSeconds(60);
+        store.insert(new PendingEvent("due-now", TOPIC, "{}", 0, null, null), now, connection -> {
+        });
+
+        PendingEvent recorded = onlyDue(now, claimedUntil);
+        store.release(List.of(recorded), now);
+        PendingEvent released = onlyDue(now, claimedUntil);
+        store.retryNow(released, now);
+        onlyDue(now, claimedUntil);
+        onlyDue(claimedUntil, claimedUntil.plusSeconds(60));
+    }
+
+    private PendingEvent onlyDue(Instant now, Instant claimedUntil) throws SQLException {
+        List<PendingEvent> due = store.claimDue(now, claimedUntil, EventOutbox.PAGE_SIZE);
+        assertThat(due).hasSize(1);
+        return due.get(0);
     }
 
     @Test
