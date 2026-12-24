@@ -42,7 +42,7 @@
 		<dependency>
 			<groupId>com.google.zxing</groupId>
 			<artifactId>core</artifactId>
-			<version>3.5.4</version>
+			<version>3.6.0</version>
 		</dependency>
 		<!-- The CMIS folder contract names an OpenCMIS enum, so the fake CMS of CmsStoreTest needs it -->
 		<dependency>
