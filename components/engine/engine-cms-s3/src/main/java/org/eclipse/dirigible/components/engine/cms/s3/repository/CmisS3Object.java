@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.engine.cms.s3.repository;
 
 import org.eclipse.dirigible.components.api.s3.S3Facade;
 import org.eclipse.dirigible.components.engine.cms.CmisObject;
+import org.eclipse.dirigible.components.engine.cms.CmisPaths;
 import org.eclipse.dirigible.components.engine.cms.ObjectType;
 
 import java.io.IOException;
@@ -115,6 +116,7 @@ public class CmisS3Object implements CmisObject {
      */
     @Override
     public void delete() {
+        CmisPaths.requireNotRoot(this.id);
         if (this.typeCollection) {
             S3Facade.deleteFolder(this.id);
         } else {

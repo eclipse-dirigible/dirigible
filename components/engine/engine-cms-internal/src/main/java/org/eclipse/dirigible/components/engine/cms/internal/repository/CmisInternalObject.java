@@ -12,6 +12,7 @@ package org.eclipse.dirigible.components.engine.cms.internal.repository;
 import java.io.IOException;
 
 import org.eclipse.dirigible.components.engine.cms.CmisObject;
+import org.eclipse.dirigible.components.engine.cms.CmisPaths;
 import org.eclipse.dirigible.components.engine.cms.ObjectType;
 import org.eclipse.dirigible.repository.api.IEntity;
 import org.eclipse.dirigible.repository.api.IRepository;
@@ -40,7 +41,7 @@ public class CmisInternalObject implements CmisObject {
     public CmisInternalObject(CmisInternalSession session, String path) throws IOException {
         super();
         this.session = session;
-        path = sanitize(path);
+        path = CmisPaths.requireInsideRoot(sanitize(path));
         IRepository repository = ((IRepository) session.getCmisRepository()
                                                        .getInternalObject());
         if (repository.hasCollection(path)) {
@@ -126,6 +127,8 @@ public class CmisInternalObject implements CmisObject {
      */
     @Override
     public void delete() throws IOException {
+        CmisPaths.requireNotRoot(this.getInternalEntity()
+                                     .getPath());
         this.getInternalEntity()
             .delete();
     }
@@ -150,7 +153,7 @@ public class CmisInternalObject implements CmisObject {
     @Override
     public void rename(String newName) throws IOException {
         this.getInternalEntity()
-            .renameTo(newName);
+            .renameTo(CmisPaths.requireInsideRoot(newName));
     }
 
 }

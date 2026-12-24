@@ -37,7 +37,16 @@ public class TenantPathResolver {
         this.defaultTenant = defaultTenant;
     }
 
+    /**
+     * Places a path under the current tenant's root.
+     *
+     * @param path the path in the tenant's store
+     * @return the path in the store all the tenants share
+     * @throws org.eclipse.dirigible.components.base.refusal.Refusal (400) when the path would leave the
+     *         tenant's root
+     */
     public String resolve(String path) {
+        CmisPaths.requireInsideRoot(path);
         logger.debug("Resolving tenant path for [{}]", path);
         String tenantPath = determinePath(path);
         logger.debug("Path [{}] is resolved to tenant path [{}]", path, tenantPath);
