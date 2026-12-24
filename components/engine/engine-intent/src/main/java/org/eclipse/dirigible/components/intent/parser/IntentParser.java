@@ -3920,6 +3920,11 @@ public final class IntentParser {
      * The validity period: {@code start} and {@code end} are date fields of the register, {@code value}
      * a date field of the record. A non-date on any of the three would compare as text.
      *
+     * <p>
+     * {@code asOf: true} (#7916) reads a dated series instead of periods - an exchange rate, a price
+     * change: the row in force is the newest whose {@code start} is on or before the date. So it needs
+     * {@code start}, and takes no {@code end}: a row stands until a newer one replaces it.
+     *
      * @param resolve the lookup
      * @param subject the message prefix
      * @param record the record entity, or {@code null} when unknown
@@ -3929,7 +3934,18 @@ public final class IntentParser {
     private static void validateResolveBetween(ResolveIntent resolve, String subject, EntityIntent record, EntityIntent register,
             ResolvePathSupport.Walker walker, List<String> issues) {
         Map<String, String> between = resolve.getBetween();
-        if (between.get("start") == null && between.get("end") == null) {
+        String asOf = between.get("asOf");
+        if (asOf != null && !"true".equals(asOf) && !"false".equals(asOf)) {
+            issues.add(subject + " between.asOf [" + asOf + "] must be true or false");
+        }
+        if ("true".equals(asOf)) {
+            if (between.get("start") == null) {
+                issues.add(subject + " between.asOf needs between.start - the date each register row takes effect on");
+            }
+            if (between.get("end") != null) {
+                issues.add(subject + " between.asOf takes no between.end - an as-of row stands until a newer one replaces it");
+            }
+        } else if (between.get("start") == null && between.get("end") == null) {
             issues.add(subject + " has no between.start or between.end - an effective-dated lookup needs at least one period bound");
         }
         String value = between.get("value");

@@ -109,7 +109,7 @@ final class UnknownKeyValidator {
             Map.entry("GeneratesIntent#event.onStepCompleted", Set.of("process", "step")),
             Map.entry("GenerateChildIntent#forEach", Set.of("entity", "days", "model", "match")),
             Map.entry("ResolveIntent#event", Set.of("onCreate", "onUpdate", "when")),
-            Map.entry("ResolveIntent#between", Set.of("start", "end", "value")),
+            Map.entry("ResolveIntent#between", Set.of("start", "end", "value", "asOf")),
             // A report's anti-join window (#7914) - the resolves: window's own vocabulary.
             Map.entry("ReportNotExistsIntent#between", Set.of("start", "end", "value")),
             Map.entry("ResolveIntent#found", Set.of("setStatus")), Map.entry("ResolveIntent#notFound", Set.of("setStatus")),

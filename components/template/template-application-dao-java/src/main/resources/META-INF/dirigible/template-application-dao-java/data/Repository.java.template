@@ -2632,6 +2632,20 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
             return false;
         }
         ${lookup.registerEntityClass} covered = null;
+#if($lookup.asOf)
+        // As of the date (#7916): the newest row whose ${lookup.startProperty} is on or before it, the date
+        // taken as that column's type (UTC). One query, cut at two rows - a second on the same date is a tie.
+#if($lookup.asOf == "date")
+        Object bound = java.time.LocalDate.ofInstant(java.time.Instant.ofEpochMilli(at), java.time.ZoneOffset.UTC);
+#else
+        Object bound = java.time.Instant.ofEpochMilli(at);
+#end
+        java.util.List<${lookup.registerEntityClass}> newest = new ${lookup.registerRepositoryClass}().findAll(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()#foreach($match in $lookup.matches).eq("${match.registerProperty}", ${match.local})#end#foreach($filter in $lookup.filters).eq("${filter.property}", ${filter.literal})#end.le("${lookup.startProperty}", bound).orderByDesc("${lookup.startProperty}"), 2, 0);
+        if (newest.isEmpty() || newest.size() == 2 && java.util.Objects.equals(newest.get(0).${lookup.startProperty}, newest.get(1).${lookup.startProperty})) {
+            return false; // none on or before the date, or a tie on the newest - left to the person, never picked
+        }
+        covered = newest.get(0);
+#else
         for (${lookup.registerEntityClass} row : new ${lookup.registerRepositoryClass}().findAll(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()#foreach($match in $lookup.matches).eq("${match.registerProperty}", ${match.local})#end#foreach($filter in $lookup.filters).eq("${filter.property}", ${filter.literal})#end)) {
 #if($lookup.startProperty != "")
             Long from = lookupMillis(row.${lookup.startProperty});
@@ -2653,6 +2667,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         if (covered == null) {
             return false;
         }
+#end
         boolean copied = false;
 #foreach($copy in $lookup.copies)
         if (entity.${copy.recordProperty} == null && covered.${copy.registerProperty} != null) {
