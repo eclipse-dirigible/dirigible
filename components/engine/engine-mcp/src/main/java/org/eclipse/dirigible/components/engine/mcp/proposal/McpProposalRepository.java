@@ -13,12 +13,10 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
-import jakarta.persistence.LockModeType;
 
 /**
  * The proposals of assistants that wait for their person.
@@ -48,17 +46,26 @@ public interface McpProposalRepository extends JpaRepository<McpProposal, Long> 
     long countWaiting(@Param("tenantId") String tenantId, @Param("username") String username, @Param("now") Instant now);
 
     /**
-     * One proposal of one person in a tenant, locked until the transaction ends, so that two
-     * confirmations of it never both find it.
+     * Keeps that the confirmation of a proposal was started, if it still waits. One statement decides
+     * it, so of two confirmations at the same moment - on two instances too - one starts.
      *
      * @param id the proposal
-     * @param tenantId the tenant
-     * @param username the person, as signed in
-     * @return the proposal; empty for another person's, another tenant's or none
+     * @param now the moment
+     * @return 1 when it was started, 0 when the proposal is gone, has expired, or was started before
      */
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select p from McpProposal p where p.id = :id and p.tenantId = :tenantId and p.username = :username")
-    Optional<McpProposal> findForUpdate(@Param("id") long id, @Param("tenantId") String tenantId, @Param("username") String username);
+    @Modifying(clearAutomatically = true)
+    @Query("update McpProposal p set p.confirmationStartedAt = :now where p.id = :id and p.confirmationStartedAt is null and p.expiresAt > :now")
+    int startConfirmation(@Param("id") long id, @Param("now") Instant now);
+
+    /**
+     * Has a proposal wait again after the application refused the change.
+     *
+     * @param id the proposal
+     * @return 1 when it waits again, 0 when it is gone
+     */
+    @Modifying(clearAutomatically = true)
+    @Query("update McpProposal p set p.confirmationStartedAt = null where p.id = :id")
+    int waitAgain(@Param("id") long id);
 
     /**
      * One proposal of one person in a tenant.
@@ -72,13 +79,15 @@ public interface McpProposalRepository extends JpaRepository<McpProposal, Long> 
     Optional<McpProposal> findOne(@Param("id") long id, @Param("tenantId") String tenantId, @Param("username") String username);
 
     /**
-     * The proposals that stopped waiting.
+     * The proposals that are no longer kept: the ones not confirmed in time, and the ones whose
+     * confirmation was started long ago and never ended.
      *
      * @param now the moment
-     * @return the expired proposals
+     * @param startedBefore the latest start of a confirmation that is no longer kept
+     * @return the proposals
      */
-    @Query("select p from McpProposal p where p.expiresAt <= :now")
-    List<McpProposal> findExpired(@Param("now") Instant now);
+    @Query("select p from McpProposal p where (p.confirmationStartedAt is null and p.expiresAt <= :now) or p.confirmationStartedAt <= :startedBefore")
+    List<McpProposal> findExpired(@Param("now") Instant now, @Param("startedBefore") Instant startedBefore);
 
     /**
      * Deletes one proposal, if it is still there.
@@ -89,6 +98,16 @@ public interface McpProposalRepository extends JpaRepository<McpProposal, Long> 
     @Modifying
     @Query("delete from McpProposal p where p.id = :id")
     int deleteOne(@Param("id") long id);
+
+    /**
+     * Deletes one proposal, if it is still there and its confirmation was not started.
+     *
+     * @param id the proposal
+     * @return 1 when it was deleted, 0 when it was gone or its confirmation was started
+     */
+    @Modifying
+    @Query("delete from McpProposal p where p.id = :id and p.confirmationStartedAt is null")
+    int deleteUnstarted(@Param("id") long id);
 
     /**
      * Deletes the proposals of a tenant.
