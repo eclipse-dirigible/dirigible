@@ -3309,7 +3309,8 @@ final class ModelParameterProcessor {
 
     /**
      * Whether a property declares a {@code normalize:} (#7726) the generated repository applies: a
-     * trim, characters to strip, an upper/lower case fold, or {@code emptyToNull} (#8492).
+     * trim, characters to strip, an upper/lower case fold, {@code emptyToNull} (#8492), or a phone dial
+     * prefix (#8920).
      *
      * @param property the property
      * @return true when the repository's {@code normalize} rewrites the property's value
@@ -3317,9 +3318,11 @@ final class ModelParameterProcessor {
     private static boolean declaresNormalize(Map<String, Object> property) {
         Object strip = property.get("normalizeStrip");
         String caseFold = str(property, "normalizeCase");
+        String dialPrefix = str(property, "normalizePhone");
         return "true".equals(str(property, "normalizeTrim")) || (strip != null && !strip.toString()
                                                                                         .isEmpty())
-                || "upper".equals(caseFold) || "lower".equals(caseFold) || "true".equals(str(property, "normalizeEmptyToNull"));
+                || "upper".equals(caseFold) || "lower".equals(caseFold) || "true".equals(str(property, "normalizeEmptyToNull"))
+                || (dialPrefix != null && !dialPrefix.isEmpty());
     }
 
     /**
@@ -3345,7 +3348,9 @@ final class ModelParameterProcessor {
         String caseFold = str(property, "normalizeCase");
         boolean hasStrip = strip != null && !strip.isEmpty();
         boolean hasCase = "upper".equals(caseFold) || "lower".equals(caseFold);
-        if (!trim && !hasStrip && !hasCase) {
+        String dialPrefix = str(property, "normalizePhone");
+        boolean hasPhone = dialPrefix != null && !dialPrefix.isEmpty();
+        if (!trim && !hasStrip && !hasCase && !hasPhone) {
             return true;
         }
         StringBuilder js = new StringBuilder("((v) => typeof v === 'string' ? v");
@@ -3357,6 +3362,13 @@ final class ModelParameterProcessor {
             js.append(".split('').filter((c) => !'")
               .append(JsLiterals.attributeSafe(strip))
               .append("'.includes(c)).join('')");
+        }
+        if (hasPhone) {
+            // #8920: 00<digits> -> +<digits> first, so the national rule never sees it.
+            property.put("normalizePhoneJava", JavaLiterals.escape(dialPrefix));
+            js.append(".replace(/^00/, '+').replace(/^0/, '")
+              .append(JsLiterals.attributeSafe(dialPrefix))
+              .append("')");
         }
         if (hasCase) {
             js.append("upper".equals(caseFold) ? ".toUpperCase()" : ".toLowerCase()");

@@ -1799,6 +1799,25 @@ class ModelParameterProcessorTest {
     }
 
     /**
+     * {@code normalize: [phone: {default: "+359"}]} (#8920): the dial prefix as a Java string body, and
+     * the form's function rewrites {@code 00} to {@code +} before a national {@code 0}, after the
+     * strip.
+     */
+    @Test
+    void preRendersAPhoneDialPrefixForJavaAndTheForm() {
+        Map<String, Object> mobile = property("Mobile", "VARCHAR");
+        mobile.put("normalizeStrip", " -");
+        mobile.put("normalizePhone", "+359");
+        Map<String, Object> entity = entity("Contact", "Contacts", mobile);
+        ModelParameterProcessor.process(model(entity), parameters());
+
+        assertEquals("+359", mobile.get("normalizePhoneJava"));
+        assertEquals("((v) => typeof v === 'string' ? v.split('').filter((c) => !' -'.includes(c)).join('')"
+                + ".replace(/^00/, '+').replace(/^0/, '+359') : v)", mobile.get("normalizeJs"));
+        assertTrue(Boolean.TRUE.equals(entity.get("hasNormalize")));
+    }
+
+    /**
      * {@code normalize: emptyToNull} alone (#8492) is a server step: the entity's normalize is
      * generated, the form gets no function (it already sends an emptied field as null).
      */

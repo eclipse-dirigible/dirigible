@@ -4678,6 +4678,7 @@ class EdmIntentGeneratorTest {
                       - { name: iban, type: string, length: 34, normalize: [upper, strip: " ", trim] }
                       - { name: phone, type: string, length: 20, normalize: [strip: " -()"] }
                       - { name: vat, type: string, length: 20, normalize: [trim, emptyToNull] }
+                      - { name: mobile, type: string, length: 20, normalize: [strip: " -.()", { phone: { default: "+359" } }] }
                       - { name: label, type: string }
                     """;
         java.util.Map<String, Object> account = entityByName(entities(EdmIntentGenerator.buildModelJsonForTest(
@@ -4691,10 +4692,14 @@ class EdmIntentGeneratorTest {
         assertEquals(" -()", phone.get("normalizeStrip"));
         assertNull(phone.get("normalizeCase"));
         assertNull(phone.get("normalizeEmptyToNull"));
+        assertNull(phone.get("normalizePhone"));
         assertEquals("true", propertyByName(account, "Vat").get("normalizeEmptyToNull"));
+        assertEquals("+359", propertyByName(account, "Mobile").get("normalizePhone"));
         java.util.Map<String, Object> label = propertyByName(account, "Label");
-        assertFalse(label.containsKey("normalizeTrim") || label.containsKey("normalizeStrip") || label.containsKey("normalizeCase")
-                || label.containsKey("normalizeEmptyToNull"), "a field without normalize must generate exactly as before");
+        assertFalse(
+                label.containsKey("normalizeTrim") || label.containsKey("normalizeStrip") || label.containsKey("normalizeCase")
+                        || label.containsKey("normalizeEmptyToNull") || label.containsKey("normalizePhone"),
+                "a field without normalize must generate exactly as before");
     }
 
     /**

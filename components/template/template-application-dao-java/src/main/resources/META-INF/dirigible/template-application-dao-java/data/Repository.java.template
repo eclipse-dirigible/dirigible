@@ -2973,8 +2973,8 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      */
     public static void normalize(${name}Entity entity) {
 #foreach($property in $properties)
-#if($property.normalizeTrim || $property.normalizeStrip || $property.normalizeCase || $property.normalizeEmptyToNull)
-        entity.${property.name} = org.eclipse.dirigible.sdk.db.Normalize.apply(entity.${property.name}, #if($property.normalizeTrim == "true")true#{else}false#end, #if($property.normalizeStrip)"${property.normalizeStripJava}"#{else}null#end, #if($property.normalizeCase)"${property.normalizeCase}"#{else}null#end#if($property.normalizeEmptyToNull == "true"), true#end);
+#if($property.normalizeTrim || $property.normalizeStrip || $property.normalizeCase || $property.normalizeEmptyToNull || $property.normalizePhone)
+        entity.${property.name} = org.eclipse.dirigible.sdk.db.Normalize.apply(entity.${property.name}, #if($property.normalizeTrim == "true")true#{else}false#end, #if($property.normalizeStrip)"${property.normalizeStripJava}"#{else}null#end, #if($property.normalizeCase)"${property.normalizeCase}"#{else}null#end#if($property.normalizePhone), #if($property.normalizeEmptyToNull == "true")true#{else}false#end, "${property.normalizePhoneJava}"#elseif($property.normalizeEmptyToNull == "true"), true#end);
 #end
 #end
     }

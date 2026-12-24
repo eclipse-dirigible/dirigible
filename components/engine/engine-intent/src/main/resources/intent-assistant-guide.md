@@ -623,7 +623,12 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   canonical form. An IBAN is `normalize: [strip: " ", upper]`. A transform listed twice, both case folds, or `strip`
   without its characters is refused. `emptyToNull` (#8492) stores a blank result as NULL and always runs last: put it
   on an optional `unique` text (`normalize: [trim, emptyToNull]`), else the second record saved without a value is
-  refused as a duplicate of `''`. Refused on a `required` field, which refuses a blank already.
+  refused as a duplicate of `''`. Refused on a `required` field, which refuses a blank already. `{ phone: { default:
+  "+359" } }` (#8920) stores a national number in its international form: after the strip, `00<digits>` becomes
+  `+<digits>` and `0<digits>` becomes `+359<digits>`, so `0898 123 456` under `normalize: [strip: " -.()", { phone:
+  { default: "+359" } }]` is stored `+359898123456`; anything else (already `+...`, `12345`) is left for the
+  `pattern` to judge. Quote the prefix - a bare `+359` is a number. Use it on a phone field whose `pattern` demands
+  `^\+[1-9][0-9]{6,14}$` and whose users type their national number.
 - `ageing(<date field>, [30, 60, 90])` (a report **dimension**) - **the receivables-ageing bucket**: groups rows by how
   long ago the date fell, yielding `0-30` / `31-60` / `61-90` / `90+` (a null date becomes `n/a`).
   `dimensions: ["ageing(due, [30, 60, 90])"]` with `measures: ["sum(balance)"]` is the standard receivables report.

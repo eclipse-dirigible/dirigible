@@ -3898,6 +3898,36 @@ class IntentParserTest {
         assertNormalizeIssue(FIELD_NORMALIZE.replace("normalize: lower", "normalize: [emptyToNull: yes]"), "takes no argument");
     }
 
+    /**
+     * {@code normalize: [phone: {default: "+359"}]} (#8920): the dial prefix a national number gets;
+     * refused bare, unquoted (YAML reads {@code +359} as a number), off the {@code +<code>} shape, or
+     * with any key besides {@code default}.
+     */
+    @Test
+    void fieldNormalizePhoneTakesAQuotedDialPrefix() {
+        String yaml =
+                FIELD_NORMALIZE.replace("normalize: [strip: \" -()\"]", "normalize: [strip: \" -.()\", { phone: { default: \"+359\" } }]");
+        FieldIntent phone = IntentParser.parse(yaml)
+                                        .getEntities()
+                                        .get(0)
+                                        .getFields()
+                                        .get(1);
+        assertEquals("+359", phone.normalizePhone());
+        assertEquals(" -.()", phone.normalizeStrip());
+        assertNull(IntentParser.parse(FIELD_NORMALIZE)
+                               .getEntities()
+                               .get(0)
+                               .getFields()
+                               .get(1)
+                               .normalizePhone());
+        assertNormalizeIssue(FIELD_NORMALIZE.replace("normalize: lower", "normalize: [phone]"), "lists `phone` without the dial prefix");
+        for (String phoneArgument : List.of("{ default: +359 }", "{ default: \"359\" }", "{ default: \"+0\" }",
+                "{ prefixFrom: Country.dialCode, default: \"+359\" }", "\"+359\"")) {
+            assertNormalizeIssue(FIELD_NORMALIZE.replace("normalize: lower", "normalize: [phone: " + phoneArgument + "]"),
+                    "`phone` takes the dial prefix of a national number");
+        }
+    }
+
     private static void assertNormalizeIssue(String yaml, String expected) {
         IntentValidationException ex = assertThrows(IntentValidationException.class, () -> IntentParser.parse(yaml));
         assertTrue(ex.getIssues()

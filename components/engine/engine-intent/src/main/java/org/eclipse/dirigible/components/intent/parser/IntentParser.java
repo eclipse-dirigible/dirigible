@@ -10600,19 +10600,23 @@ public final class IntentParser {
     }
 
     /**
-     * The transforms a field's {@code normalize:} may list (#7726); {@code strip} takes its characters.
+     * The transforms a field's {@code normalize:} may list (#7726); {@code strip} takes its characters,
+     * {@code phone} its dial prefix (#8920).
      */
-    private static final Set<String> NORMALIZE_TRANSFORMS = Set.of("trim", "strip", "upper", "lower", "emptyToNull");
+    private static final Set<String> NORMALIZE_TRANSFORMS = Set.of("trim", "strip", "upper", "lower", "emptyToNull", "phone");
+
+    private static final String NORMALIZE_PHONE_SHAPE = "`phone: { default: \"+359\" }` (quoted - a bare +359 is a number)";
 
     /**
      * A field's {@code normalize:} (#7726). String/text fields only - it rewrites the text the user
      * typed, and nothing else has text to rewrite. Each entry is a bare transform ({@code trim},
-     * {@code upper}, {@code lower}, {@code emptyToNull}) or {@code strip:} with the characters it
-     * removes; a transform listed twice, both case folds, or a {@code strip} without characters is
-     * refused rather than resolved, since which one wins would be invisible to the author.
-     * {@code emptyToNull} (#8492) always runs last, wherever it is listed; on a required field it is
-     * refused - a required field refuses a blank already (#7719), so the transform could never store
-     * the NULL it promises.
+     * {@code upper}, {@code lower}, {@code emptyToNull}), {@code strip:} with the characters it
+     * removes, or {@code phone: {default: "+359"}} with the dial prefix a national number gets (#8920,
+     * quoted, since YAML reads a bare {@code +359} as a number); a transform listed twice, both case
+     * folds, or a {@code strip} without characters is refused rather than resolved, since which one
+     * wins would be invisible to the author. {@code emptyToNull} (#8492) always runs last, wherever it
+     * is listed; on a required field it is refused - a required field refuses a blank already (#7719),
+     * so the transform could never store the NULL it promises.
      */
     private static void validateNormalize(String subject, FieldIntent field, List<String> issues) {
         String type = field.getType() == null ? ""
@@ -10636,16 +10640,27 @@ public final class IntentParser {
                     issues.add(subject + " `normalize` lists `strip` without the characters to remove - write `strip: \" -\"`");
                     continue;
                 }
+                if ("phone".equals(transform)) {
+                    issues.add(subject + " `normalize` lists `phone` without the dial prefix of a national number - write "
+                            + NORMALIZE_PHONE_SHAPE);
+                    continue;
+                }
             } else if (entry instanceof Map<?, ?> map && map.size() == 1) {
                 transform = String.valueOf(map.keySet()
                                               .iterator()
                                               .next());
                 Object argument = map.get(transform);
-                if (!"strip".equals(transform)) {
+                if ("phone".equals(transform)) {
+                    if (!(argument instanceof Map<?, ?> phone) || phone.size() != 1
+                            || !(phone.get("default") instanceof String prefix && prefix.matches("\\+[1-9][0-9]{0,3}"))) {
+                        issues.add(subject + " `normalize` `phone` takes the dial prefix of a national number as its only key - write "
+                                + NORMALIZE_PHONE_SHAPE);
+                        continue;
+                    }
+                } else if (!"strip".equals(transform)) {
                     issues.add(subject + " `normalize` transform [" + transform + "] takes no argument - write it bare");
                     continue;
-                }
-                if (!(argument instanceof String chars) || chars.isEmpty()) {
+                } else if (!(argument instanceof String chars) || chars.isEmpty()) {
                     issues.add(
                             subject + " `normalize` `strip` needs the characters to remove as a non-empty string, e.g. `strip: \" -()\"`");
                     continue;

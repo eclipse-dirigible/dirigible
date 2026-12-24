@@ -2520,13 +2520,15 @@ class IntentEmissionCoverageIT extends IntegrationTest {
             """;
 
     // Still the entities list. normalize: emptyToNull (#8492): an optional unique VAT number stores a
-    // blank as NULL, so any number of records without one never collide on ''.
+    // blank as NULL, so any number of records without one never collide on ''. normalize: phone
+    // (#8920): a national or 00-prefixed mobile is stored in its international form.
     private static final String INTENT_YAML_EMPTY_TO_NULL =
             """
                       - name: Registrant
                         fields:
                           - { name: id,        type: integer, primaryKey: true, generated: true }
                           - { name: vatNumber, type: string, length: 20, unique: true, normalize: [trim, emptyToNull], pattern: '^[A-Z]{2}[0-9]{8,10}$' }
+                          - { name: mobile,    type: string, length: 20, normalize: [strip: " -.()", { phone: { default: "+359" } }], pattern: '^\\+[1-9][0-9]{6,14}$', patternMessage: "Enter the mobile number with its country code" }
                     """;
 
     // Still the entities list. A list column may show a record's child rows (#8295): a team member's
@@ -2845,6 +2847,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertInitFlagRuntime();
         assertUniqueIgnoringCaseRuntime();
         assertEmptyToNullRuntime();
+        assertPhonePrefixRuntime();
         assertTimedWaitRuntime();
         assertEarlyWaitEventRuntime();
         assertCollectionColumnsRuntime();
@@ -3331,6 +3334,43 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .statusCode(400));
         updateRecord(registrants, real, "{\"Id\":" + real + ",\"VatNumber\":\" \"}", 200);
         assertNull(readRecord(registrants, real).get("VatNumber"), "an update to a blank must store NULL");
+    }
+
+    /**
+     * {@code normalize: [strip: " -.()", {phone: {default: "+359"}}]} (#8920), generated, published and
+     * running: the national, the {@code 00} and the international spelling of one number are all stored
+     * as {@code +359898123456}, on create and on update, before the {@code pattern:} reads them;
+     * another country's number keeps its code; a value no rule matches ({@code 12345}) is left as typed
+     * and refused by the pattern with its {@code patternMessage}. The form applies the same rewrite on
+     * blur.
+     */
+    private void assertPhonePrefixRuntime() {
+        assertTrue(
+                contentOf("gen/emission/data/registrant/RegistrantRepository.java").contains(
+                        "org.eclipse.dirigible.sdk.db.Normalize.apply(entity.Mobile, false, \" -.()\", null, false, \"+359\")"),
+                "a phone normalize must pass its dial prefix to the repository's normalize step");
+        assertTrue(
+                contentOf("gen/emission/views/Registrant/Registrant-form.html").contains(
+                        "@blur=\"form.Mobile = ((v) => typeof v === 'string' ? v.split('').filter((c) => !' -.()'.includes(c)).join('')"
+                                + ".replace(/^00/, '+').replace(/^0/, '+359') : v)(form.Mobile)\""),
+                "a phone normalize must reach the form input as a blur handler");
+        String registrants = "/registrant/RegistrantController";
+        for (String typed : List.of("0898123456", "00359898123456", "+359898123456", "0898 123 456", "0898 123-456")) {
+            int id = createRecord(registrants, "{\"Mobile\":\"" + typed + "\"}");
+            assertEquals("+359898123456", readRecord(registrants, id).get("Mobile"), "posted as [" + typed + "]");
+        }
+        int foreign = createRecord(registrants, "{\"Mobile\":\"+49 30 1234567\"}");
+        assertEquals("+49301234567", readRecord(registrants, foreign).get("Mobile"));
+        updateRecord(registrants, foreign, "{\"Id\":" + foreign + ",\"Mobile\":\"(0898) 123.456\"}", 200);
+        assertEquals("+359898123456", readRecord(registrants, foreign).get("Mobile"), "an update must be normalized too");
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .body("{\"Mobile\":\"12345\"}")
+                                                 .when()
+                                                 .post(API + registrants)
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("field", equalTo("Mobile"))
+                                                 .body("message", equalTo("Enter the mobile number with its country code")));
     }
 
     /** POSTs a record (no id) or PUTs it (an id) and expects a 409 carrying the given message. */
