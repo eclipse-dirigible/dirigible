@@ -2277,6 +2277,8 @@ class EdmIntentGeneratorTest {
                           "memo != null", "amount > 0"], status: 2, message: "{count} draft entries" }
                       - { kind: notExists, entity: Quotation, model: quotations, match: { Period: id }, where: "Status == 4",
                           status: 3, message: "An ordered quotation" }
+                      - { kind: notExists, entity: JournalEntry, match: { period: id }, status: 2, message: "A balance remains",
+                          having: ["sum(amount) != 0", "count(*) >= 2", "sum(amount) > -1.5"] }
                     fields:
                       - { name: id, type: integer, primaryKey: true, generated: true }
                       - { name: fromDate, type: date }
@@ -2291,6 +2293,7 @@ class EdmIntentGeneratorTest {
                       - { name: amount, type: decimal }
                     relations:
                       - { name: Status, kind: manyToOne, to: PeriodStatus }
+                      - { name: period, kind: manyToOne, to: FiscalPeriod }
                 """;
         Map<String, Object> model = EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml), "journal");
         List<Map<String, Object>> checks = (List<Map<String, Object>>) entityByName(entities(model), "FiscalPeriod").get("checks");
@@ -2312,6 +2315,15 @@ class EdmIntentGeneratorTest {
                 "a model this one does not use is counted by name at runtime");
         assertEquals(List.of(Map.of("property", "Period", "expression", "entity.Id")), ordered.get("match"));
         assertEquals(List.of(Map.of("property", "Status", "method", "eq", "valueJava", "4")), ordered.get("where"));
+        assertFalse(drafts.containsKey("having") || ordered.containsKey("having") || ordered.containsKey("havingSums"),
+                "a check without having: keeps its .model entry as it was");
+
+        // having: (#9106) - the terms, and the sums one statement computes for them, each once.
+        Map<String, Object> balance = checks.get(2);
+        assertEquals(List.of(Map.of("property", "Amount", "op", "!=", "value", "0"), Map.of("op", ">=", "value", "2"),
+                Map.of("property", "Amount", "op", ">", "value", "-1.5")), balance.get("having"));
+        assertEquals(List.of("Amount"), balance.get("havingSums"));
+        assertEquals(List.of(Map.of("property", "Period", "expression", "entity.Id")), balance.get("match"));
     }
 
     /**

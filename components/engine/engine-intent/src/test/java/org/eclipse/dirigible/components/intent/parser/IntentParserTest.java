@@ -1362,6 +1362,25 @@ class IntentParserTest {
                                .replace("where: [\"Status in [DRAFT, HELD]\", \"date >= fromDate\", \"date <= toDate\"]",
                                        "match: { name: name }"),
                 "reads its own entity [FiscalPeriod]");
+
+        // having: (#9106) - an aggregate of the matching rows, count(*) or the sum of a number field.
+        String having = yaml.replace("status: CLOSED", "having: [\"sum(amount) != 0\", \"count(*) > 1\"]\n        status: CLOSED");
+        assertEquals(List.of("sum(amount) != 0", "count(*) > 1"), IntentParser.parse(having)
+                                                                              .getEntities()
+                                                                              .get(2)
+                                                                              .getChecks()
+                                                                              .get(0)
+                                                                              .getHaving());
+        IntentParser.parse(having.replace("entity: JournalEntry", "entity: Quotation\n        model: quotations")
+                                 .replace("[\"Status in [DRAFT, HELD]\", ", "[\"Status in [3, 4]\", "));
+        assertCompareIssue(having.replace("sum(amount)", "sum(amout)"), "sums [amout], which is not a field of [JournalEntry]");
+        assertCompareIssue(having.replace("sum(amount)", "sum(memo)"), "sums [memo], a [string] - only a number field is summed");
+        assertCompareIssue(having.replace("sum(amount)", "sum(Status)"), "sums [Status], which is not a field of [JournalEntry]");
+        assertCompareIssue(having.replace("sum(amount)", "avg(amount)"), "aggregates with [avg]");
+        assertCompareIssue(having.replace("count(*)", "count(amount)"), "aggregates with [count]");
+        assertCompareIssue(having.replace("!= 0", "!= 'x'"), "is not `<aggregate>(<property of the target> or *) <op> <number>`");
+        assertCompareIssue(having.replace("[\"sum(amount) != 0\", \"count(*) > 1\"]", "[]"), "having must not be an empty list");
+        assertCompareIssue(having.replace("kind: notExists", "kind: requiredWhen"), "carries `having`");
     }
 
     /**

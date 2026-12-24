@@ -3883,13 +3883,24 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 List<Map<String, Object>> when =
                         check.getWhen() == null ? null : CheckSupport.conditionTerms(entity, byName, walker, check.getWhen());
                 List<Map<String, Object>> where = inverse ? notExistsWhere(entity, check, byName, walker) : List.of();
-                if (match.size() != authoredMatch.size() || (check.getWhen() != null && when == null) || where == null
+                List<Map<String, Object>> having = inverse ? notExistsHaving(check) : List.of();
+                if (match.size() != authoredMatch.size() || (check.getWhen() != null && when == null) || where == null || having == null
                         || (inverse && match.isEmpty() && where.isEmpty())) {
                     continue; // the parser already reported it
                 }
                 checkMap.put("match", match);
                 if (!where.isEmpty()) {
                     checkMap.put("where", where);
+                }
+                if (!having.isEmpty()) {
+                    // The rows refuse the move only while an aggregate of them holds (#9106): one
+                    // statement computes the count and the sums the terms name.
+                    checkMap.put("having", having);
+                    checkMap.put("havingSums", having.stream()
+                                                     .map(term -> term.get("property"))
+                                                     .filter(java.util.Objects::nonNull)
+                                                     .distinct()
+                                                     .toList());
                 }
                 checkMap.put("target", existsTarget(entity, check, byName, compositionParents, crossModel, usesAliases));
                 if (when != null) {
@@ -4231,6 +4242,30 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
+     * The {@code having:} terms of a {@code notExists} check (#9106): each the target {@code property}
+     * it sums (absent for {@code count(*)}), the Java {@code op} and the number it is compared with.
+     *
+     * @return the terms, or {@code null} when one does not read (the parser reported it)
+     */
+    private static List<Map<String, Object>> notExistsHaving(org.eclipse.dirigible.components.intent.model.CheckIntent check) {
+        List<Map<String, Object>> terms = new ArrayList<>();
+        for (String authored : CheckSupport.terms(check.getHaving())) {
+            CheckSupport.HavingTerm parsed = CheckSupport.havingTerm(authored);
+            if (parsed == null || !parsed.computed()) {
+                return null;
+            }
+            Map<String, Object> term = new LinkedHashMap<>();
+            if (parsed.property() != null) {
+                term.put("property", IntentNaming.pascalCase(parsed.property()));
+            }
+            term.put("op", parsed.op());
+            term.put("value", parsed.value());
+            terms.add(term);
+        }
+        return terms;
+    }
+
+    /**
      * The Java of a {@code notExists} literal: typed by the local target field it is compared with,
      * else read off its own shape - a whole number as an {@code Integer} (a relation's key, a status
      * seed id), a fraction as a {@code BigDecimal}, a quoted string, a boolean.
@@ -4289,6 +4324,12 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 for (String term : CheckSupport.terms(check.getWhere())) {
                     CheckSupport.TargetTerm parsed = CheckSupport.targetTerm(term);
                     if (parsed != null) {
+                        named.add(parsed.property());
+                    }
+                }
+                for (String term : CheckSupport.terms(check.getHaving())) {
+                    CheckSupport.HavingTerm parsed = CheckSupport.havingTerm(term);
+                    if (parsed != null && parsed.property() != null) {
                         named.add(parsed.property());
                     }
                 }

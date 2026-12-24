@@ -1051,6 +1051,12 @@ a `required` text field is refused when it is blank after that trim - spaces alo
     `uses:` it (the quotation model uses the opportunity model, so the opportunity model cannot use
     it back): the rows are then counted by name at runtime - use numeric status ids there, since
     that model's nomenclature is not readable here.
+    `having:` (#9106) refuses the move only while an AGGREGATE of the matching rows holds -
+    `count(*)` or `sum(<number field of the target>)` compared with a number, one term or a list
+    (all must hold): `{ kind: notExists, model: inventory, entity: StockMovement, match: { Store: id },
+    having: ["sum(quantity) != 0"], status: CLOSED, message: "The store still holds stock" }` - "a
+    store is not closed while it holds stock", "a cash desk is not closed with a balance". No
+    matching row at all never refuses. One SQL aggregate, never a load of the rows.
   - `{ kind: requiredWhen, field: vatGround, whenAnyItem: "vatRate == 0", status: ISSUED, message: "..." }`
     (#7560): a header value required when **ANY LINE** satisfies the condition - the legal ground a
     zero-rated line calls for (ЗДДС чл. 114). `whenAnyItem` uses the `when` grammar over the ITEMS
@@ -6972,6 +6978,7 @@ or a seeded name.
 - "this must not be changed/added once the parent is PAID/CLOSED" -> **checks** `forbidWhen`
 - "only an employee assigned to the project / a member of the team may book it" (a row of a third entity must exist for the pair) -> **checks** `exists`
 - "it must not be closed / marked lost / approved while a draft entry / an accepted quotation / an open task of another entity exists" -> **checks** `notExists` with the `status:` gate
+- "it must not be closed while its stock / its balance (a signed sum of another entity's rows) is not zero" -> **checks** `notExists` with `having: ["sum(quantity) != 0"]` and the `status:` gate
 - "nothing new may be added once the parent is PAID (but a wrong one must still be removable)" -> **checks** `forbidWhen` with `verbs: [create, update]`
 - "warn me / ask before saving when ... (but let me save anyway)" -> **checks** with `severity: warn`; "a record with the same name already exists" -> `duplicate`; "a line has price 0 / a zero-value line" -> `itemsCompare` on the document
 - "auto-expire the offer/request when its validity date passes" -> **processes** (userTask `expire:`)
