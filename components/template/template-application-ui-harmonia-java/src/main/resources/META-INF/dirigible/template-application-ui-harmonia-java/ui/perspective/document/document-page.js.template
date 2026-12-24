@@ -993,9 +993,12 @@ document.addEventListener('alpine:init', () => {
         next = await this.followed${property.name}();
       } catch (e) {
         console.error('[${name}DocumentPage] follows refresh failed for ${property.name}', e);
+        // Unanswered: a save leaves it to the server rather than send what the previous input gave (#9708).
+        if (pass === follows.pass) follows.failed = true;
         return;
       }
       if (pass !== follows.pass) return;
+      follows.failed = false;
 #if($property.followsOtherwise)
       // Nothing to follow gives the record the model names (otherwise:, #9475), as the server does.
       if (next == null) next = '${property.followsOtherwise}';
@@ -1083,7 +1086,7 @@ document.addEventListener('alpine:init', () => {
       }
       this.state = 'saving';
       try {
-        const payload = this.toPayload();
+        const payload = #if($followedRelationsJs)this.releaseUnanswered(${followedRelationsJs}, this.toPayload())#{else}this.toPayload()#end;
         if (this.isEdit) {
           await App.services.api.put(this.apiPath + '/' + encodeURIComponent(this.id), payload);
           this.inlineCreated = [];
@@ -1841,6 +1844,7 @@ document.addEventListener('alpine:init', () => {
               .forEach(key => { draft[key] = preset[key]; });
       }
       this.draft = draft;
+      this.trackFollowed('draft', this.itemsDef.follows, row);
       this.recalcDraft();
       // Filter dependent dropdowns for already-populated triggers (edit) WITHOUT touching values.
       const depTriggers = [...new Set(this.editColumns.filter(c => c.dependsOn && !c.dependsOn.header)
@@ -1878,6 +1882,7 @@ document.addEventListener('alpine:init', () => {
         const labels = {};
         for (const col of columns) labels[col.name] = T(col.tkey, col.label);
         this.draftFieldError = named;
+        this.showReleased('draft', named);
         this.draftError = App.services.apiErrors.messageWithLabels(e, labels);
         return;
       }
@@ -1931,7 +1936,7 @@ document.addEventListener('alpine:init', () => {
         const pk = this.itemsDef.primaryKey;
         const body = this.draftPayload();
         if (this.draftMode === 'edit' && this.draft[pk] != null) {
-          await App.services.api.put(this.itemsDef.apiPath + '/' + encodeURIComponent(this.draft[pk]), body);
+          await App.services.api.put(this.itemsDef.apiPath + '/' + encodeURIComponent(this.draft[pk]), this.releaseFollowed('draft', body));
         } else {
           await App.services.api.post(this.itemsDef.apiPath, body);
         }

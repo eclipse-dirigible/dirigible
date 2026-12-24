@@ -507,6 +507,7 @@
       "savedOne": "{{saved}} was saved; this record was not. It stays selected - correct this record and save again instead of creating it anew.",
       "savedMany": "{{saved}} were saved; this record was not. They stay selected - correct this record and save again instead of creating them anew.",
       "unreadable": "Your role cannot list these records, so the stored one is kept.",
+      "unreadableFollowed": "Your role cannot list these records. This one is updated on save when the field it depends on changes.",
       "error": {
         "load": "Could not load {{name}}.",
         "upload": "Could not upload the files.",

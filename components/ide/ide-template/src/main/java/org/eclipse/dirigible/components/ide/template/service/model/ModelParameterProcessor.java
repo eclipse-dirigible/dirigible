@@ -1258,6 +1258,10 @@ final class ModelParameterProcessor {
         }
         entity.put("followsLoads", inFollowsOrder(loads, asMaps(entity.get("properties"))));
         entity.put("haveFollows", "true");
+        String followedRelations = followedRelationsJs(asMaps(entity.get("properties")));
+        if (!followedRelations.isEmpty()) {
+            entity.put("followedRelationsJs", followedRelations);
+        }
         String catalog = ModelTranslations.catalog(parameters);
         for (Map<String, Object> property : asMaps(entity.get("properties"))) {
             if (!truthy(property, "followsDerived")) {
@@ -1270,6 +1274,23 @@ final class ModelParameterProcessor {
                 property.put("followsLabelArgsJava", labelArgsJava(property, catalog));
             }
         }
+    }
+
+    /**
+     * The to-one relations that follow another property, as the JavaScript list a form reads to know
+     * which of them the server decides on when their input changes (#9708), or an empty string when
+     * there is none. The names are the generator's own identifiers. A following date is not among them.
+     */
+    private static String followedRelationsJs(List<Map<String, Object>> properties) {
+        String relations = properties.stream()
+                                     .filter(property -> str(property, "followsKind") != null)
+                                     .filter(property -> !"addDays".equals(str(property, "followsKind")))
+                                     .map(property -> "{ name: '" + str(property, "name") + "', by: '"
+                                             + (str(property, "followsInput") == null ? str(property, "followsPathRelation")
+                                                     : str(property, "followsInput"))
+                                             + "'" + (truthy(property, "followsDerived") ? ", derived: true" : "") + " }")
+                                     .collect(Collectors.joining(", "));
+        return relations.isEmpty() ? "" : "[" + relations + "]";
     }
 
     /**

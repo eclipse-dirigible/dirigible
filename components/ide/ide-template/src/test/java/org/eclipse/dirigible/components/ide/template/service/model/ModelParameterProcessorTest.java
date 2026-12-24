@@ -76,6 +76,28 @@ class ModelParameterProcessorTest {
         assertEquals(List.of("A", "B"), followsOrder(followsPath("A", "B"), followsPath("B", "A")));
     }
 
+    /**
+     * #9708: the forms are told which relations follow which property - a date that follows is not one.
+     */
+    @Test
+    void theRelationsThatFollowAnotherPropertyAreListedForTheForms() {
+        Map<String, Object> account = property("Account", "INTEGER");
+        account.put("followsKind", "lookup");
+        account.put("followsInput", "Code");
+        Map<String, Object> derived = followsPath("Class", "Account");
+        derived.put("followsDerived", "true");
+        Map<String, Object> due = property("Due", "DATE");
+        due.put("followsDate", "Date");
+        Map<String, Object> receipt = entity("Receipt", "Receipts", property("Code", "VARCHAR"), account, derived, due);
+        Map<String, Object> plain = entity("Bill", "Bills", property("Date", "DATE"), due);
+
+        ModelParameterProcessor.process(model(receipt, plain), parameters());
+
+        assertEquals("[{ name: 'Account', by: 'Code' }, { name: 'Class', by: 'Account', derived: true }]",
+                receipt.get("followedRelationsJs"));
+        assertNull(plain.get("followedRelationsJs"));
+    }
+
     private static Map<String, Object> followsPath(String name, String through) {
         Map<String, Object> property = property(name, "INTEGER");
         property.put("followsKind", "path");

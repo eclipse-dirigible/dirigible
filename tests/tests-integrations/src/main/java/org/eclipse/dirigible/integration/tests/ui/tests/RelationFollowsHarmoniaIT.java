@@ -219,6 +219,7 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
         int fifty = create("/account/AccountController", Map.of("Number", "50"));
         ide.openHomePage();
         browser.openPath(APP + "/Account/create");
+        assertFollowed("Number", "Parent", "follows||", "a new account has no number, so nothing to look up");
         set("Number", "Number", "'501'");
         assertFollowed("Number", "Parent", "follows|" + fifty + "|" + fifty, "50 is a prefix of 501");
 
@@ -244,6 +245,35 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
         assertHeldLookups(4);
         Selenide.executeJavaScript("window.heldLookups[3].resolve([]);");
         assertFollowed("Number", "Parent", "follows||", "an answer without a match clears it");
+    }
+
+    @Test
+    void a_save_after_a_failed_lookup_leaves_the_relation_to_the_server() {
+        generateAndPublish();
+        int standard = create("/settlementclass/SettlementClassController", Map.of("Name", "Standard"));
+        int special = create("/settlementclass/SettlementClassController", Map.of("Name", "Special"));
+        int fifty = create("/account/AccountController", Map.of("Number", "50", "SettlementClass", standard));
+        int sixty = create("/account/AccountController", Map.of("Number", "60", "SettlementClass", special));
+        int account = create("/account/AccountController", Map.of("Number", "501"));
+        ide.openHomePage();
+        browser.openPath(APP + "/Account/" + account + "/edit");
+        assertFollowed("Number", "Parent", "follows|" + fifty + "|" + fifty, "50 is a prefix of 501");
+        assertFollowed("Number", "SettlementClass", "follows|" + standard + "|" + standard, "the class of its parent");
+
+        Selenide.executeJavaScript(HOLD_LOOKUPS);
+        set("Number", "Number", "'601'");
+        assertHeldLookups(1);
+        Selenide.executeJavaScript("window.heldLookups[0].reject(new Error('the server is not reachable'));");
+        awaitLookups();
+        assertFollowed("Number", "Parent", "follows|" + fifty + "|" + fifty, "the form could not find the parent of 601");
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Number')).save();");
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(API + "/account/AccountController/" + account)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("Number", equalTo("601"))
+                                                 .body("Parent", equalTo(sixty))
+                                                 .body("SettlementClass", equalTo(special)));
     }
 
     @Test

@@ -121,6 +121,24 @@ function baseFormPage() {
       return !this.pageLeft;
     },
 
+    /**
+     * The save payload with every following relation whose last lookup failed sent empty (#9708): what
+     * the form still shows was found for an earlier input, and sent it would read as the user's pick.
+     * A relation read through such a one is unanswered with it; one the user picked is theirs.
+     */
+    releaseUnanswered(follows, payload) {
+      const unanswered = (name, seen = []) => {
+        const relation = follows.find((f) => f.name === name);
+        const state = relation && this['follows' + name];
+        return !!state && state.on && !seen.includes(name) && (!!state.failed || unanswered(relation.by, [...seen, name]));
+      };
+      const released = { ...payload };
+      for (const { name, derived } of follows) {
+        if (!derived && name in payload && unanswered(name)) released[name] = null;
+      }
+      return released;
+    },
+
     // The error of a field a check required goes once the check's condition no longer holds (#9626):
     // the marker is gone by then, and the message would contradict it.
     dropStaleCheckErrors() {
