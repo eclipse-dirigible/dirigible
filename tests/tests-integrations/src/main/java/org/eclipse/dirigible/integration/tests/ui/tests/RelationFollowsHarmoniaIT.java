@@ -10,7 +10,9 @@
 package org.eclipse.dirigible.integration.tests.ui.tests;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.nio.charset.StandardCharsets;
@@ -201,6 +203,14 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
         assertFollowed("Number", "Parent", "follows|" + fifty + "|" + fifty, "the stored parent is the computed one");
         set("Number", "Number", "'9002'");
         assertFollowed("Number", "Parent", "follows||", "a followed parent is cleared when the new number matches nothing");
+        // Saved, the row holds what the form showed (#9634): the server does not keep the parent of 501.
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Number')).save();");
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(API + "/account/AccountController/" + followed)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("Number", equalTo("9002"))
+                                                 .body("Parent", nullValue()));
     }
 
     @Test

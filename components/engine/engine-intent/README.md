@@ -645,7 +645,9 @@ A to-one follows a lookup by a typed value with `follows:` on the relation (#932
 Parent is the account whose number is the longest proper prefix of its own Number, its Category the
 category keyed by the number's first digit, its Settlement Class its Parent's. Typing the number
 selects them in the form before save; a record the user picks stays, and the server fills only a
-relation that arrives empty. No match (or, for `lookup`, several) leaves it empty:
+relation that arrives empty. No match (or, for `lookup`, several) leaves it empty. An update that
+leaves the relation out follows a changed input too (#9634), unless the stored record is the user's
+own, i.e. differs from what the stored input gives:
 
 ```yaml
 relations:

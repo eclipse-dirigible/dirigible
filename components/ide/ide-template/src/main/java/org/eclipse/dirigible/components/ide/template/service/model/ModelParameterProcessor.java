@@ -15,12 +15,15 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -1242,17 +1245,18 @@ final class ModelParameterProcessor {
         if (!follows) {
             return;
         }
-        List<Object> loads = new ArrayList<>();
+        List<Map<String, Object>> loads = new ArrayList<>();
         for (Map<String, Object> hop : asMaps(entity.get("followsLoads"))) {
             String qualified = generatedClass(hop, parameters);
             Map<String, Object> load = new LinkedHashMap<>();
             load.put("local", hop.get("local"));
             load.put("sourceExpression", hop.get("sourceExpression"));
+            load.put("source", followsLoadSource(hop));
             load.put("entityClass", qualified + "Entity");
             load.put("repositoryClass", qualified + "Repository");
             loads.add(load);
         }
-        entity.put("followsLoads", loads);
+        entity.put("followsLoads", inFollowsOrder(loads, asMaps(entity.get("properties"))));
         entity.put("haveFollows", "true");
         String catalog = ModelTranslations.catalog(parameters);
         for (Map<String, Object> property : asMaps(entity.get("properties"))) {
@@ -1266,6 +1270,43 @@ final class ModelParameterProcessor {
                 property.put("followsLabelArgsJava", labelArgsJava(property, catalog));
             }
         }
+    }
+
+    /**
+     * The to-one of the record a followed value is loaded through: its source expression is the bare
+     * foreign key of the record, since a followed path has one hop.
+     */
+    private static String followsLoadSource(Map<String, Object> hop) {
+        String expression = str(hop, "sourceExpression");
+        return expression.substring(expression.indexOf('.') + 1);
+    }
+
+    /**
+     * The records a following value is read from, in the order the repository has to read them: one
+     * loaded through a to-one that itself follows a path comes after the record that path reads, so a
+     * chain ({@code C: B.x}, {@code B: A.y}) is followed to its end in one pass however it is declared
+     * (#9634).
+     */
+    private static List<Object> inFollowsOrder(List<Map<String, Object>> loads, List<Map<String, Object>> properties) {
+        Map<String, Map<String, Object>> bySource = new LinkedHashMap<>();
+        loads.forEach(load -> bySource.put(str(load, "source"), load));
+        Map<String, String> pathRelations = new LinkedHashMap<>();
+        properties.stream()
+                  .filter(property -> str(property, "followsPathRelation") != null)
+                  .forEach(property -> pathRelations.put(str(property, "name"), str(property, "followsPathRelation")));
+        Set<Object> ordered = new LinkedHashSet<>();
+        for (String source : bySource.keySet()) {
+            // the chain this record hangs off, walked to its start; a circle ends where it closes
+            Deque<String> chain = new ArrayDeque<>();
+            for (String link = source; link != null && !chain.contains(link); link = pathRelations.get(link)) {
+                chain.push(link);
+            }
+            chain.stream()
+                 .map(bySource::get)
+                 .filter(Objects::nonNull)
+                 .forEach(ordered::add);
+        }
+        return new ArrayList<>(ordered);
     }
 
     /**
