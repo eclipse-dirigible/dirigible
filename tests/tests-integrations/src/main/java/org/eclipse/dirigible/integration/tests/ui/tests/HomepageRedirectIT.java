@@ -32,4 +32,5 @@ public class HomepageRedirectIT extends UserInterfaceIntegrationTest {
         browser.openPath(path);
         browser.assertElementExistsByTypeAndText(HtmlElementType.PARAGRAPH, HOME_LANDING_TAGLINE);
     }
+    // temporary: proves the changed-its job of #9742, removed before merge
 }
