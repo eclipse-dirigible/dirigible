@@ -25,6 +25,7 @@ import java.util.Map;
 import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.base.http.access.BearerTokenAuthenticator;
+import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.websockets.service.WebsocketProcessor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -64,7 +65,8 @@ class WebsocketConfigTest {
 
     @BeforeEach
     void setUp() {
-        config = new WebsocketConfig(mock(WebsocketProcessor.class), mock(ObjectProvider.class), mock(ObjectProvider.class));
+        config = new WebsocketConfig(mock(WebsocketProcessor.class), mock(ObjectProvider.class), mock(ObjectProvider.class),
+                mock(TenantContext.class));
         when(registry.addEndpoint("/stomp")).thenReturn(endpoint, sockJsEndpoint);
         when(sockJsEndpoint.withSockJS()).thenReturn(mock(SockJsServiceRegistration.class));
     }
@@ -197,12 +199,24 @@ class WebsocketConfigTest {
     }
 
     @Test
+    void bothRegistrationsRecordTheSessionsTenantBeforeSockJsCopiesThem() {
+        config.registerStompEndpoints(registry);
+
+        verify(endpoint).addInterceptors(any(SessionTenantHandshakeInterceptor.class));
+        InOrder order = inOrder(sockJsEndpoint);
+        order.verify(sockJsEndpoint)
+             .addInterceptors(any(SessionTenantHandshakeInterceptor.class));
+        order.verify(sockJsEndpoint)
+             .withSockJS();
+    }
+
+    @Test
     void theBearerAuthenticatorIsResolvedLazily() {
         ObjectProvider<BearerTokenAuthenticator> provider = mock(ObjectProvider.class);
 
         ObjectProvider<BearerTokenStompSessionTerminator> terminator = mock(ObjectProvider.class);
 
-        new WebsocketConfig(mock(WebsocketProcessor.class), provider, terminator).configureClientInboundChannel(
+        new WebsocketConfig(mock(WebsocketProcessor.class), provider, terminator, mock(TenantContext.class)).configureClientInboundChannel(
                 mock(ChannelRegistration.class));
 
         verify(provider, never()).getIfAvailable();
