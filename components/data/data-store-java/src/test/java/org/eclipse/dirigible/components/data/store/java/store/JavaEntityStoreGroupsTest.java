@@ -208,6 +208,49 @@ class JavaEntityStoreGroupsTest {
     }
 
     @Test
+    void aMeasureOfFewerValuesThanTheMinimumIsNotAnswered() throws SQLException {
+        // three sales in Burgas of which one has a total, three in Ruse of which two have: a sum or an
+        // average skips the rows without a value, so Burgas' would be that one sale's total
+        execute("insert into \"GR_SALE\" values (20, '2026-05-01', timestamp '2026-05-01 12:00:00', 'Burgas', 4, 999.99)",
+                "insert into \"GR_SALE\" values (21, '2026-05-02', timestamp '2026-05-02 12:00:00', 'Burgas', 4, null)",
+                "insert into \"GR_SALE\" values (22, '2026-05-03', timestamp '2026-05-03 12:00:00', 'Burgas', 4, null)",
+                "insert into \"GR_SALE\" values (23, '2026-05-01', timestamp '2026-05-01 12:00:00', 'Ruse', 5, 500.00)",
+                "insert into \"GR_SALE\" values (24, '2026-05-02', timestamp '2026-05-02 12:00:00', 'Ruse', 5, 700.00)",
+                "insert into \"GR_SALE\" values (25, '2026-05-03', timestamp '2026-05-03 12:00:00', 'Ruse', 5, null)");
+
+        Groups groups = store.groups(Sale.class, GroupedQuery.create()
+                                                             .by("City")
+                                                             .sum("Total")
+                                                             .average("Total")
+                                                             .largestFirstBy(0)
+                                                             .minimumGroupSize(2),
+                null);
+
+        // the group itself is answered - it has three rows - and ordered after those with a sum, so that
+        // its place tells nothing of the value either
+        assertEquals(List.of("Ruse", "Sofia", "Plovdiv", "Burgas"), keysOf(groups));
+        assertEquals(List.of(3L, 5L, 2L, 3L), countsOf(groups));
+        assertEquals(0, new BigDecimal("1200.00").compareTo(measure(groups, 0, 0)));
+        assertEquals(0, new BigDecimal("600").compareTo(measure(groups, 0, 1)));
+        assertNull(measure(groups, 3, 0), "the sum of one value is that record's value");
+        assertNull(measure(groups, 3, 1), "the average of one value is that record's value");
+
+        Groups total = store.groups(Sale.class, GroupedQuery.create()
+                                                            .where("e.City = :city", Map.of("city", "Burgas"))
+                                                            .sum("Total")
+                                                            .minimumGroupSize(2),
+                null);
+        assertEquals(List.of(3L), countsOf(total));
+        assertNull(measure(total, 0, 0), "without a key the one group's measure is held to the minimum too");
+
+        Groups unbounded = store.groups(Sale.class, GroupedQuery.create()
+                                                                .where("e.City = :city", Map.of("city", "Burgas"))
+                                                                .sum("Total"),
+                null);
+        assertEquals(0, new BigDecimal("999.99").compareTo(measure(unbounded, 0, 0)), "a minimum of one withholds nothing");
+    }
+
+    @Test
     void withoutAKeyTheRowsAreOneGroupHeldToTheMinimumToo() {
         Groups total = store.groups(Sale.class, GroupedQuery.create()
                                                             .sum("Total")

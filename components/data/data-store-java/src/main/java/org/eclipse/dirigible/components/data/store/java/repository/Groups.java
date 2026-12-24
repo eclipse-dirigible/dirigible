@@ -28,8 +28,8 @@ public record Groups(List<Group> groups, boolean smallGroupsLeftOut, boolean mor
      * @param keys the value of each key of the query, in its order: the name of the period for a date
      *        reduced to one, the property's value otherwise; {@code null} for the rows without a value
      * @param count the number of rows in the group
-     * @param measures the value of each measure of the query, in its order; {@code null} where no row
-     *        of the group has a value
+     * @param measures the value of each measure of the query, in its order; {@code null} where fewer
+     *        rows of the group than the query's minimum have a value, so also where none has
      */
     public record Group(List<Object> keys, long count, List<BigDecimal> measures) {
     }

@@ -229,7 +229,8 @@ class IntentAggregateToolIT extends IntegrationTest {
         sale("2025-12-29", noon("2026-01-10", zone), "Sofia", "web", "100", "10", acme, CONFIRMED);
         sale("2025-12-31", noon("2026-02-10", zone), "Sofia", "web", "200", "20", acme, CONFIRMED);
         sale("2026-01-02", beforeMidnight, "Sofia", "shop", "50", "5", otherAcme, CONFIRMED);
-        sale("2026-01-15", atMidnight, "Varna", "shop", "150", "15", otherAcme, CONFIRMED);
+        // a sale whose margin is not known yet: the shop's two sales have one margin between them
+        sale("2026-01-15", atMidnight, "Varna", "shop", "150", null, otherAcme, CONFIRMED);
         sale("2026-03-10", null, "Varna", "phone", "500", "50", borealis, CONFIRMED);
         // and three that are no revenue: two drafts (the status a sale is created in) and a cancelled one
         sale("2026-01-20", null, "Sofia", "web", "10000", "1000", acme, null);
@@ -335,7 +336,7 @@ class IntentAggregateToolIT extends IntegrationTest {
         Map<String, Object> all = groups(finance, ANALYSIS, Map.of()).get(0);
         assertGroup(all, 6, "1999");
         assertThat(decimal(all.get("AvgTotal"))).isEqualByComparingTo("333.166667");
-        assertThat(decimal(all.get("SumMargin"))).isEqualByComparingTo("199");
+        assertThat(decimal(all.get("SumMargin"))).isEqualByComparingTo("184");
 
         // --- an aggregate that declares no minimum has the platform's: no city has five sales
         CallToolResult byCity = finance.tool(OVERVIEW)
@@ -366,6 +367,10 @@ class IntentAggregateToolIT extends IntegrationTest {
                             .containsExactly("web", "shop");
         assertThat(decimal(channels.get(0)
                                    .get("SumMargin"))).isEqualByComparingTo("129");
+        // the minimum holds for the values a measure is computed from, not only for the rows: the shop
+        // has two sales and is answered, but the sum of its one known margin would be that sale's margin
+        assertThat(channels.get(1)).containsEntry("Count", 2)
+                                   .containsEntry("SumMargin", null);
 
         // --- a reader of the entity is answered what it may see: the margin is computed for nobody else
         McpSyncClient reader = assistant(SALE_READER, PASSWORD);
@@ -421,8 +426,8 @@ class IntentAggregateToolIT extends IntegrationTest {
             Integer status) {
         create(SALES, FINANCE, PASSWORD,
                 "{\"SoldOn\":\"" + soldOn + "\"," + (paidAt == null ? "" : "\"PaidAt\":\"" + paidAt + "\",") + "\"City\":\"" + city
-                        + "\",\"Channel\":\"" + channel + "\",\"Total\":" + total + ",\"Margin\":" + margin + ",\"Customer\":" + customer
-                        + (status == null ? "" : ",\"Status\":" + status) + "}");
+                        + "\",\"Channel\":\"" + channel + "\",\"Total\":" + total + (margin == null ? "" : ",\"Margin\":" + margin)
+                        + ",\"Customer\":" + customer + (status == null ? "" : ",\"Status\":" + status) + "}");
     }
 
     /** A group's count and the sum of its totals. */
