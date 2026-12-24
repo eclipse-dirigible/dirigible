@@ -48,16 +48,17 @@ document.addEventListener('alpine:init', () => {
 #end
     selected: null,   // the row shown in the right-hand details pane
 
-    // Per-column filter row (server-side, POST /search). string -> CONTAINS (case-insensitive, #8431),
-    // number/fk -> EQ, date -> a
-    // { from, to } range of whole days, either end open (#8131; `instant` marks a timestamp column),
-    // boolean -> EQ with a real true/false picked from Yes/No (a LIKE '%true%' reaches the controller as
-    // Boolean.valueOf("%true%") = false and matches nothing, issue #7720).
+    // Per-column filters, set in the Filter menu (server-side, POST /search). string -> CONTAINS
+    // (case-insensitive, #8431), number/fk -> EQ, date -> a { from, to } range of whole days, either
+    // end open (#8131; `instant` marks a timestamp column), boolean -> EQ with a real true/false picked
+    // from Yes/No (a LIKE '%true%' reaches the controller as Boolean.valueOf("%true%") = false and
+    // matches nothing, issue #7720).
     // FK columns render a dropdown from the same lookup maps the list loads. Order + `number` mirror
     // the table header (major, non-auto-increment properties). A MULTISELECT column is type 'none':
     // its stored value is a key LIST ("1,3"), so an EQ can only match the exact whole list and a LIKE
-    // by id false-positives on multi-digit keys - buildConditions handles only string|number|fk|date|boolean,
-    // so 'none' contributes no condition by construction and the filter row renders an empty cell.
+    // by id false-positives on multi-digit keys - buildConditions handles only
+    // string|number|fk|date|boolean, so 'none' contributes no condition by construction and the
+    // Filter menu does not offer it (`availableFilters`).
     columnFilters: {},
     filterColumns: [
 #foreach($property in $listProperties)
@@ -74,6 +75,10 @@ document.addEventListener('alpine:init', () => {
     filterOpen: false,
     filterEditing: null,
     filterDraft: '',
+    // What stands typed in a relation filter's search with no option picked since (#9621), and the
+    // message saying that Apply could not use it.
+    filterTyped: '',
+    filterPickError: '',
 
     // The record preview is a right-hand sheet; the overlay binds this two-way, so dismissing it by
     // clicking the scrim has to clear the selection the same way closeDetails() does.
@@ -133,8 +138,8 @@ document.addEventListener('alpine:init', () => {
 #end
 #if($hasRestrictedFields)
       // Role-scoped fields: ask the controller which columns it withholds from this caller, so the
-      // table, its filter row and the export leave them out instead of carrying permanently empty
-      // cells. Not awaited - the table renders at once and drops the columns when the answer lands.
+      // table, the Filter menu and the export leave them out instead of offering columns that are
+      // always empty. Not awaited - the table renders at once and drops the columns when the answer lands.
       this.loadRestrictedFields().then(() => {
         this.filterColumns = this.filterColumns.filter(c => this.canSee(c.name));
         this.exportColumns = this.exportColumns.filter(c => this.canSee(c.name));
@@ -712,9 +717,9 @@ document.addEventListener('alpine:init', () => {
         const rows = await this.pickerRows('filter.' + name, rel.url, { text: rel.text, ordered: rel.ordered,
           merge: (found) => {
             this.rememberLabels(name, found);
-            const listed = new Set((this.lookupOptions[name] || []).map(o => o.value));
-            const added = toOptions(found).filter(o => !listed.has(o.value));
-            if (added.length) this.lookupOptions = { ...this.lookupOptions, [name]: this.sortOptions((this.lookupOptions[name] || []).concat(added), rel.ordered) };
+            const listed = this.lookupOptions[name] || [];
+            const all = this.withOptions(listed, toOptions(found));
+            if (all.length > listed.length) this.lookupOptions = { ...this.lookupOptions, [name]: this.sortOptions(all, rel.ordered) };
           } });
         this.rememberLabels(name, rows);
         const options = this.sortOptions(toOptions(rows), rel.ordered);
@@ -728,12 +733,30 @@ document.addEventListener('alpine:init', () => {
         console.error('[${name}ManageListPage] failed to load the filter options of ' + name, e);
       }
     },
-    // Whether the Filter menu lists every row of a relation's target - else it offers its search.
+    // Whether the Filter menu lists every row of a relation's target.
     filterOptionsComplete(name) {
       const picker = this.pickers['filter.' + name];
       return !picker || picker.complete;
     },
     searchFilterOptions(name, term) { return this.searchPicker('filter.' + name, term); },
+    // The option a typed text names on its own (#9621): the one whose label is that text, case aside.
+    // Asked of the server when the list is not all of the target, so an Apply that overtakes the
+    // search finds it too. Null when no label, or more than one, is the text,
+    // and when the lookup failed.
+    async filterOptionNamed(name, typed) {
+      const rel = this.relations[name];
+      const wanted = typed.toLowerCase();
+      if (!this.filterOptionsComplete(name)) {
+        try {
+          this.pickers['filter.' + name].merge(await this.labelMatches(rel.url, rel.text, typed, [], rel.ordered));
+        } catch (e) {
+          console.error('[${name}ManageListPage] failed to look up "' + typed + '" in ' + name, e);
+          return null;
+        }
+      }
+      const named = this.optionsForFilter(name).filter(o => String(o.text == null ? '' : o.text).trim().toLowerCase() === wanted);
+      return named.length === 1 ? named[0] : null;
+    },
     // A relationship FK shows its referenced label; otherwise fall back to the formatted value.
     lookupText(prop, v) {
       const m = this.lookups[prop];
@@ -780,8 +803,9 @@ document.addEventListener('alpine:init', () => {
       // stay on screen (only a spinner if there are none yet), never the empty/"no records" state,
       // which belongs to a query that has already returned zero rows (issue #7461).
       if (this.filtering) return this.items.length ? 'default' : 'loading';
-      // With an active column filter, keep the table (and its filter row) visible even with 0 rows,
-      // so the user can adjust/clear it — don't fall back to the "create your first record" empty state.
+      // With an active column filter or a search, 0 rows is the "no matching" state with its Clear
+      // filters button, not the "create your first record" empty state: the chips stay on screen, so
+      // the user can adjust or clear the filters.
       if (this.items.length === 0)  return (this.hasActiveColumnFilters || this.searchTerm) ? 'no-results' : 'empty';
 #if($hierarchyProperty)
       if (this.searchTerm && this.filteredItems.length === 0) return 'no-results';
@@ -789,7 +813,7 @@ document.addEventListener('alpine:init', () => {
       return 'default';
     },
 
-    // ----- Per-column server-side filter row ------------------------------------------------------
+    // ----- Per-column server-side filters ---------------------------------------------------------
     // Build POST /search conditions from the non-empty column filters (string -> a case-insensitive
     // CONTAINS (#8431), a date range -> GTE / LT, else EQ).
     buildConditions() {
@@ -863,6 +887,7 @@ document.addEventListener('alpine:init', () => {
         thisYear:  [new Date(y, 0, 1), new Date(y, 11, 31)],
       }[key];
       this.filterDraft = { from: this.toDay(range[0]), to: this.toDay(range[1]) };
+      this.filterPickError = '';
     },
 
 #if(!$hierarchyProperty)
@@ -940,8 +965,8 @@ document.addEventListener('alpine:init', () => {
     // Reload the list from the backend: POST /search when any filter is set, else the full getAll.
     async applyServerFilter() {
       const conditions = this.buildConditions();
-      // Do NOT blank the table to a spinner (state = 'loading') here: that hides the filter row the
-      // user is typing into and would report an in-flight query as the empty state. Keep the settled
+      // Do NOT blank the table to a spinner (state = 'loading') here: that would take the rows off the
+      // screen while the query runs and report an in-flight query as the empty state. Keep the settled
       // rows visible and only swap them in once this response is the newest one (issue #7461).
       const seq = ++this.filterSeq;
       this.filtering = true;
@@ -1086,6 +1111,10 @@ document.addEventListener('alpine:init', () => {
     // column edits a { from, to } copy, so Cancel leaves the range in force untouched.
     openFilterEditor(name) {
       this.filterEditing = name;
+      this.filterTyped = '';
+      this.filterPickError = '';
+      // The editor opens with an empty search box, whatever was searched the last time.
+      this.searchFilterOptions(name, '');
       this.loadFilterOptions(name);
       const v = this.columnFilters[name];
       if (this.editedFilterColumn && this.editedFilterColumn.type === 'date') {
@@ -1099,17 +1128,45 @@ document.addEventListener('alpine:init', () => {
     backToFilterMenu() { this.filterEditing = null; this.filterDraft = ''; },
     get editedFilterColumn() { return this.filterColumns.find(c => c.name === this.filterEditing) || null; },
 
-    // Apply writes the draft into the filter model and runs the ONE query it implies.
-    applyFilterDraft() {
-      if (!this.filterEditing) return;
+    // The one relation column being edited, as a list: the editor's select is built anew per column, so
+    // the search typed for one never narrows the next.
+    get editedRelationFilters() { return this.editedFilterColumn && this.editedFilterColumn.type === 'fk' ? [this.editedFilterColumn] : []; },
+    typeFilterSearch(text) { this.filterTyped = text; this.filterPickError = ''; },
+    pickFilterOption() { this.filterTyped = ''; this.filterPickError = ''; },
+
+    // Apply writes the draft into the filter model and runs the ONE query it implies. Text typed into a
+    // relation's search and not picked is never dropped (#9621): it stands for the one option called
+    // exactly that, and otherwise the editor stays open and says that a value has to be picked. Answers
+    // whether the filter was applied, for a host that closes itself.
+    async applyFilterDraft() {
+      const name = this.filterEditing;
+      if (!name) return false;
+      // A date text its picker refused is not in the draft, which still holds the date before it (#9645).
+      const [refused] = this.refusedPickers('filter');
+      if (refused) {
+        this.filterPickError = refused.message;
+        return false;
+      }
+      const typed = this.filterTyped.trim();
+      if (typed) {
+        const option = await this.filterOptionNamed(name, typed);
+        // The editor was closed, or its search changed, while the server was asked.
+        if (this.filterEditing !== name || this.filterTyped.trim() !== typed) return false;
+        if (!option) {
+          this.filterPickError = T('application-core:shell.picker.pickValue', 'No filter was applied: pick a value for "{{text}}" from the list.', { text: typed });
+          return false;
+        }
+        this.filterDraft = option.value;
+      }
       let value = this.filterDraft;
       // A range picked back to front is meant the right way round.
       if (value && value.from && value.to && value.from > value.to) value = { from: value.to, to: value.from };
       this.columnFilters = { ...this.columnFilters, [this.filterEditing]: value };
       this.closeFilterMenu();
       this.applyServerFilter();
+      return true;
     },
-    closeFilterMenu() { this.filterOpen = false; this.filterEditing = null; this.filterDraft = ''; },
+    closeFilterMenu() { this.filterOpen = false; this.filterEditing = null; this.filterDraft = ''; this.filterTyped = ''; },
 
     // Drop one filter (a chip's x). The rest stay in force.
     removeFilter(name) {

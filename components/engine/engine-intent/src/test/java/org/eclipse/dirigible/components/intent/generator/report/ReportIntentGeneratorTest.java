@@ -352,16 +352,17 @@ class ReportIntentGeneratorTest {
         // A debit line's share of a bucket is that bucket's CREDIT over the document's total credit
         // (excluding the line itself); the cast makes the share a fraction rather than integer division,
         // and the outer COALESCE gives a line with no counter side its full amount in the empty bucket.
-        String documentCredit =
-                "(SELECT SUM(COALESCE(JournalEntryItemDocumentTotal.\"JOURNAL_ENTRY_ITEM_CREDIT\", 0)) FROM \"LEDGER_JOURNAL_ENTRY_ITEM\" as JournalEntryItemDocumentTotal"
-                        + " WHERE JournalEntryItemDocumentTotal.\"JOURNAL_ENTRY_ITEM_JOURNAL_ENTRY\" = JournalEntryItem.\"JOURNAL_ENTRY_ITEM_JOURNAL_ENTRY\""
-                        + " AND JournalEntryItemDocumentTotal.\"JOURNAL_ENTRY_ITEM_ID\" <> JournalEntryItem.\"JOURNAL_ENTRY_ITEM_ID\")";
+        // The totals are aggregated once per document and joined, never summed per line (#9243).
+        String documentCredit = "DocumentTotals.\"TOTAL_CREDIT\" - COALESCE(JournalEntryItem.\"JOURNAL_ENTRY_ITEM_CREDIT\", 0)";
+        assertTrue(
+                view.contains(") as DocumentTotals ON DocumentTotals.\"DOCUMENT\" = JournalEntryItem.\"JOURNAL_ENTRY_ITEM_JOURNAL_ENTRY\""),
+                view);
         assertTrue(view.contains("COALESCE(CAST(COALESCE(JournalEntryItem.\"JOURNAL_ENTRY_ITEM_DEBIT\", 0) AS DECIMAL(34,12))"
                 + " * COALESCE(JournalEntryItemCorrespondent.\"JOURNAL_ENTRY_ITEM_CREDIT\", 0) / NULLIF(" + documentCredit + ", 0),"
                 + " COALESCE(JournalEntryItem.\"JOURNAL_ENTRY_ITEM_DEBIT\", 0)) as \"ALLOCATED_DEBIT\""), view);
         // ... and a credit line's share is the mirror image - the bucket's DEBIT over the total debit.
         assertTrue(view.contains(
-                "* COALESCE(JournalEntryItemCorrespondent.\"JOURNAL_ENTRY_ITEM_DEBIT\", 0) / NULLIF((SELECT SUM(COALESCE(JournalEntryItemDocumentTotal.\"JOURNAL_ENTRY_ITEM_DEBIT\", 0))"),
+                "* COALESCE(JournalEntryItemCorrespondent.\"JOURNAL_ENTRY_ITEM_DEBIT\", 0) / NULLIF(DocumentTotals.\"TOTAL_DEBIT\" - "),
                 view);
         // The split IS the parameter boundary: nothing in the view binds a named marker.
         assertFalse(view.contains(":fromDate") || view.contains(":toDate") || view.contains(":language"), view);
@@ -1135,6 +1136,32 @@ class ReportIntentGeneratorTest {
         // The overlay belongs to the SELECT list only: the filter still compiles against the BASE
         // table, which is why translating a nomenclature can never change what a report matches.
         assertTrue(query.contains("WHERE Unit.\"UNIT_CODE\" != 'X'"), query);
+    }
+
+    /**
+     * #9610: a parameter's value is typed by the reader, looking at the translated column - so a
+     * parameter on a translated target compares the same COALESCE the column shows. A parameter on an
+     * untranslated column and the author's filter stay on the base table.
+     */
+    @Test
+    void aParameterOnATranslatedColumnComparesTheTranslation() {
+        IntentModel model = IntentParser.parse(MULTILINGUAL_INTENT.replace("""
+                    filter: "Unit.code != 'X'"
+                """, """
+                    filter: "Unit.code != 'X'"
+                    parameters:
+                      - { name: unitName, target: Unit.name, op: like }
+                      - { name: lineNote, target: note, op: like }
+                """));
+        String query = (String) ReportIntentGenerator.buildForTest(TestContexts.context(model), model.getReports()
+                                                                                                     .get(0))
+                                                     .get("query");
+
+        assertTrue(query.contains("COALESCE(COALESCE(Unit_LANG.\"Name\", Unit.\"UNIT_NAME\"), '') LIKE '%' || :unitName || '%'"), query);
+        assertTrue(query.contains("COALESCE(Line.\"LINE_NOTE\", '') LIKE '%' || :lineNote || '%'"), query);
+        assertTrue(query.contains("Unit.\"UNIT_CODE\" != 'X'"), query);
+        assertEquals(1, query.split("LEFT JOIN \"SHOP_UNIT_LANG\"", -1).length - 1,
+                "the parameter shares the column's language join: " + query);
     }
 
     /**

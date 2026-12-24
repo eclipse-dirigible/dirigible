@@ -286,13 +286,17 @@ so it transforms any XML input, e.g. `<data/>`) — the exact input of the platf
 `PDFFacade`. Tables get proportional/percent/px column widths and a bold header row when any
 column carries a `label`; a table's font is the 10pt body size when its columns' content fits them,
 else the largest size at which it does, never below 8pt (a figure has to fit whole, other text and
-the bold labels word by word; inside a `row`, where the table's width is not known, a point smaller
-per column beyond three), unless the table sets `fontSize` (`<table source="items" fontSize="9">`,
+the bold labels word by word; inside a `row` a point smaller per column beyond three), unless the table sets `fontSize` (`<table source="items" fontSize="9">`,
 points; `9pt`/`9px` accepted, anything but a positive number is a layout error);
+a word wider than the space it is printed in - a table cell, a `row` child, the page - is broken
+inside it and the row grows: after a separator (`-`, `/`, `_`, ...), and between any two characters
+of a part that is still too wide. The break is a zero-width space (U+200B) FOP does not draw, so the
+text copied out of the PDF is the value. A figure is never broken, and a broken word counts for the
+automatic font size only with the parts that stay whole;
 fields render as **Label:** value; `text` styles map `title`/`subtitle`/
 `caption`/`link` to font presets. v1 limits (deliberate, documented in the class): header/footer render
 once in-flow, `repeatHeader`/`pageBreak` are ignored, 1 px = 1 pt, and a table with no data rows
-is skipped (FOP rejects an empty table body).
+or no columns is skipped (FOP rejects an empty table body, and a row without cells).
 
 ## Images (`renderer.ImageResolver`)
 

@@ -22,7 +22,7 @@
     <span x-h-toolbar-title class="shrink-0 text-2xl font-semibold tracking-tight" x-text="T('$projectName:${tprefix}.t.${dataName}', '${name}')"></span>
     <div x-h-toolbar-spacer></div>
     <div x-h-input-group data-size="sm">
-      <input autocomplete="off" x-h-input.group type="text" :placeholder="T('$projectName:${tprefix}.messages.inputSearch', 'Search ${menuLabel}...', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') })"
+      <input autocomplete="off" role="presentation" x-h-input.group type="text" :placeholder="T('$projectName:${tprefix}.messages.inputSearch', 'Search ${menuLabel}...', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') })"
              x-model="searchTerm" @input.debounce.300ms="onSearchChange()" />
       <div x-h-input-group-addon data-align="inline-start">
         <svg x-h-icon data-icon="search" class="size-4" role="presentation" aria-hidden="true"></svg>
@@ -83,7 +83,7 @@
 
   <!-- Loading -->
   <div x-show="displayState === 'loading'" class="p-4">
-    <div x-h-spinner></div>
+    <div x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></div>
   </div>
 
   <!-- Error -->
@@ -115,9 +115,9 @@
        x-h-split class="flex-1" data-orientation="horizontal" data-variant="border">
 
     <!-- Master: the records table -->
-    <div x-h-split-panel data-size="60%" data-min="320">
+    <div x-h-split-panel data-size="60%" data-min="320" :data-gutter-label="T('$projectName:${tprefix}.defaults.resizePanel', 'Resize panel')">
       <div class="vbox size-full">
-        <div x-h-table-container.scroll class="flex-1" data-border="true">
+        <div x-h-table-container.scroll class="flex-1">
           <table x-h-table x-list-columns data-borders="rows">
             <thead x-h-table-header>
               <tr x-h-table-row>
@@ -125,13 +125,13 @@
 #set($stickyStartDone = false)
 #foreach($property in $listProperties)
 #if(!$property.dataAutoIncrement && $property.widgetIsMajor)
-#if($stickyStartDone)#set($stickyStart = '')#else#set($stickyStart = ' data-sticky="start"')#set($stickyStartDone = true)#end
+#if($stickyStartDone)#set($stickyStart = '')#else#set($stickyStart = ' data-sticky="start" data-sticky-from="2xl"')#set($stickyStartDone = true)#end
 ## The header reads the label, as the drawer, the forms and the Filter menu do (#8132) - the name
 ## showed raw wherever the catalog had no entry for the column, which is English.
 #if($property.widgetLabel)#set($hlabel = $property.widgetLabelJs)#else#set($hlabel = $property.name)#end
-                <th x-h-table-head scope="col"${stickyStart} data-hoverable="true" data-activable="true"#if($property.isFloatType) class="text-right"#end#visibleGate($property) :aria-sort="ariaSort('${property.name}')">
+                <th x-h-table-head scope="col"${stickyStart}#if($property.isFloatType) class="text-right"#end#visibleGate($property) :aria-sort="ariaSort('${property.name}')">
                   <!-- A real button sorts, so the header is reachable and operable from the keyboard (#7645). -->
-                  <button type="button" class="hbox w-full cursor-pointer items-center justify-between" @click="cycleSort('${property.name}')">
+                  <button x-h-table-head-button x-h-tooltip-trigger.truncated.auto @click="cycleSort('${property.name}')">
                     <span x-text="T('$projectName:${tprefix}.t.${property.dataName}', '${hlabel}')"></span>
                     <svg x-h-lucide role="presentation" data-lucide="arrow-up"      class="size-4" x-show="isSortedAsc('${property.name}')"></svg>
                     <svg x-h-lucide role="presentation" data-lucide="arrow-down"    class="size-4" x-show="isSortedDesc('${property.name}')"></svg>
@@ -151,27 +151,27 @@
 #set($stickyStartDone = false)
 #foreach($property in $listProperties)
 #if(!$property.dataAutoIncrement && $property.widgetIsMajor)
-#if($stickyStartDone)#set($stickyStart = '')#else#set($stickyStart = ' data-sticky="start"')#set($stickyStartDone = true)#end
+#if($stickyStartDone)#set($stickyStart = '')#else#set($stickyStart = ' data-sticky="start" data-sticky-from="2xl"')#set($stickyStartDone = true)#end
 #if($property.widgetType == "DOCUMENT_STATUS")
                   <!-- EntityStatus column: the resolved status name as a coloured badge pill. -->
-                  <td x-h-table-cell${stickyStart}#visibleGate($property)><span x-h-badge :data-variant="statusVariant(lookupText('${property.name}', row.${property.name}), row.${property.name})" x-show="lookupText('${property.name}', row.${property.name})" x-text="lookupText('${property.name}', row.${property.name})"></span></td>
+                  <td x-h-table-cell x-h-tooltip-trigger.truncated.auto${stickyStart}#visibleGate($property)><span x-h-badge :data-variant="statusVariant(lookupText('${property.name}', row.${property.name}), row.${property.name})" x-show="lookupText('${property.name}', row.${property.name})" x-text="lookupText('${property.name}', row.${property.name})"></span></td>
 #elseif($property.widgetType == "DROPDOWN")
-                  <td x-h-table-cell${stickyStart}#visibleGate($property) x-text="lookupText('${property.name}', row.${property.name})"></td>
+                  <td x-h-table-cell x-h-tooltip-trigger.truncated.auto${stickyStart}#visibleGate($property) x-text="lookupText('${property.name}', row.${property.name})"></td>
 #elseif($property.widgetType == "MULTISELECT")
-                  <td x-h-table-cell${stickyStart}#visibleGate($property) x-text="multiLookupText('${property.name}', row.${property.name})"></td>
+                  <td x-h-table-cell x-h-tooltip-trigger.truncated.auto${stickyStart}#visibleGate($property) x-text="multiLookupText('${property.name}', row.${property.name})"></td>
 #elseif($property.isDateType)
-                  <td x-h-table-cell${stickyStart}#visibleGate($property) x-text="#emptyOpen($property, "row.${property.name}")displayValue(row.${property.name}, true)#emptyClose($property)"></td>
+                  <td x-h-table-cell x-h-tooltip-trigger.truncated.auto${stickyStart}#visibleGate($property) x-text="#emptyOpen($property, "row.${property.name}")displayValue(row.${property.name}, true)#emptyClose($property)"></td>
 #elseif($property.isFloatType)
-                  <td x-h-table-cell${stickyStart} class="text-right"#visibleGate($property) x-text="#emptyOpen($property, "row.${property.name}")formatNumber(row.${property.name}, '${property.formatPattern}')#emptyClose($property)"></td>
+                  <td x-h-table-cell x-h-tooltip-trigger.truncated.auto${stickyStart} class="text-right"#visibleGate($property) x-text="#emptyOpen($property, "row.${property.name}")formatNumber(row.${property.name}, '${property.formatPattern}')#emptyClose($property)"></td>
 #elseif($property.numberStampOnIssue)
-                  <td x-h-table-cell${stickyStart}#visibleGate($property) x-text="window.HarmoniaFormat.documentNumber(row.${property.name})"></td>
+                  <td x-h-table-cell x-h-tooltip-trigger.truncated.auto${stickyStart}#visibleGate($property) x-text="window.HarmoniaFormat.documentNumber(row.${property.name})"></td>
 #elseif($property.booleanTrueKey)
-                  <td x-h-table-cell${stickyStart}#visibleGate($property) x-text="booleanText(row.${property.name}, #booleanWords($property))"></td>
+                  <td x-h-table-cell x-h-tooltip-trigger.truncated.auto${stickyStart}#visibleGate($property) x-text="booleanText(row.${property.name}, #booleanWords($property))"></td>
 #elseif($property.widgetType == "URL")
                   <!-- A URL field (intent format: url, #9249): a link that opens in a new tab, or the text of a stored value that is no http(s) address. -->
-                  <td x-h-table-cell${stickyStart}#visibleGate($property)><a x-show="linkHref(row.${property.name})" :href="linkHref(row.${property.name})" target="_blank" rel="noopener noreferrer" class="underline" data-row-control x-text="linkHref(row.${property.name})"></a><span x-show="!linkHref(row.${property.name})" x-text="#emptyOpen($property, "row.${property.name}")displayValue(row.${property.name})#emptyClose($property)"></span></td>
+                  <td x-h-table-cell x-h-tooltip-trigger.truncated.auto${stickyStart}#visibleGate($property)><a x-show="linkHref(row.${property.name})" :href="linkHref(row.${property.name})" target="_blank" rel="noopener noreferrer" class="underline" data-row-control x-text="linkHref(row.${property.name})"></a><span x-show="!linkHref(row.${property.name})" x-text="#emptyOpen($property, "row.${property.name}")displayValue(row.${property.name})#emptyClose($property)"></span></td>
 #else
-                  <td x-h-table-cell${stickyStart}#visibleGate($property) x-text="#emptyOpen($property, "row.${property.name}")displayValue(row.${property.name})#emptyClose($property)"></td>
+                  <td x-h-table-cell x-h-tooltip-trigger.truncated.auto${stickyStart}#visibleGate($property) x-text="#emptyOpen($property, "row.${property.name}")displayValue(row.${property.name})#emptyClose($property)"></td>
 #end
 #end
 #end
@@ -182,7 +182,7 @@
         </div>
 
 ## Pager: first / last / the current page's neighbours with an ellipsis over each gap (pageWindow).
-        <nav x-h-pagination class="w-fit! p-2" x-show="totalPages > 1">
+        <nav x-h-pagination :aria-label="T('$projectName:${tprefix}.defaults.pagination', 'Pagination')" class="w-fit! p-2" x-show="totalPages > 1">
           <ul x-h-pagination-content>
             <li x-h-pagination-item>
               <a x-h-pagination-link.previous href="#" :aria-label="T('$projectName:${tprefix}.defaults.previous', 'Previous')" :aria-disabled="currentPage <= 1" :tabindex="currentPage <= 1 ? -1 : 0" @click.prevent="if (currentPage > 1) goPage(currentPage - 1)">
@@ -192,7 +192,7 @@
             </li>
             <template x-for="(p, i) in pageWindow()" :key="i">
               <li x-h-pagination-item>
-                <template x-if="p === '...'"><span x-h-pagination-ellipsis></span></template>
+                <template x-if="p === '...'"><span x-h-pagination-ellipsis :aria-label="T('$projectName:${tprefix}.defaults.morePages', 'More pages')"></span></template>
                 <template x-if="p !== '...'"><a x-h-pagination-link="currentPage === p" href="#" @click.prevent="goPage(p)" x-text="p"></a></template>
               </li>
             </template>
@@ -209,7 +209,7 @@
 
     <!-- Detail: the selected record's full property list + its actionable process tasks.
          Hidden (0%) until a row is selected, then ~40%. -->
-    <div x-h-split-panel data-size="40%" :data-hidden="!selected">
+    <div x-h-split-panel data-size="40%" :data-hidden="!selected" :data-gutter-label="T('$projectName:${tprefix}.defaults.resizePanel', 'Resize panel')">
       <div x-show="!selected" x-h-info-page class="p-4">
         <div x-h-info-page-header>
           <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-info" role="presentation" aria-hidden="true"></svg></div>

@@ -14,6 +14,9 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.function.Predicate;
@@ -123,16 +126,135 @@ public class DocumentZipService {
     }
 
     /**
-     * Unpacks an archive into a folder, creating intermediate folders as needed.
+     * What {@link #replaceTree} wrote.
+     *
+     * @param documents how many documents were written
+     * @param bytes their size together
+     */
+    public record Restored(int documents, long bytes) {
+    }
+
+    /**
+     * Replaces the store's documents by the part of an archive whose entry names start with a prefix:
+     * everything in the store is deleted, and the archive's documents are written in its place. The
+     * store's own folders ({@code __internal}, {@code __IMPORTS}) and what {@code keep} names are left
+     * as they are, and nothing of the archive is written into them.
+     * <p>
+     * It is the tenant import's write and not a person's: no caller's access is asked, and no access
+     * entry is changed. Running it again ends in the same store.
+     *
+     * @param entryPrefix what the names of the entries to take start with, e.g. {@code files/}
+     * @param keep answers true for the absolute CMS path of a folder or document at the root to keep
+     * @param archive the archive; read to its end, and closed by the caller
+     * @return what was written
+     * @throws IOException when the CMS cannot be written or the archive cannot be read
+     */
+    public Restored replaceTree(String entryPrefix, Predicate<String> keep, InputStream archive) throws IOException {
+        CmisFolder root = cmsService.getRootFolder();
+        for (CmisObject child : root.getChildren()) {
+            String childPath = DocumentsService.childPath(root.getPath(), child.getName());
+            if (DocumentsService.isHidden(childPath) || keep.test(childPath)) {
+                continue;
+            }
+            if (DocumentsService.isFolder(child)) {
+                documentsService.deleteTree((CmisFolder) child);
+            } else {
+                child.delete();
+            }
+        }
+        int documents = 0;
+        long bytes = 0;
+        ZipInputStream zip = new ZipInputStream(archive);
+        ZipEntry entry;
+        while ((entry = zip.getNextEntry()) != null) {
+            if (entry.isDirectory() || !entry.getName()
+                                             .startsWith(entryPrefix)) {
+                continue;
+            }
+            String name = safeEntryName(entry.getName()
+                                             .substring(entryPrefix.length()));
+            if (name.isBlank()) {
+                continue;
+            }
+            int firstSeparator = name.indexOf('/');
+            String rootPath = DocumentsService.childPath(root.getPath(), firstSeparator < 0 ? name : name.substring(0, firstSeparator));
+            if (DocumentsService.isHidden(rootPath) || keep.test(rootPath)) {
+                // what is kept is kept whole: an archive never writes into it
+                continue;
+            }
+            int separator = name.lastIndexOf('/');
+            CmisFolder parent = separator < 0 ? root : resolveFolder(root, name.substring(0, separator));
+            byte[] content = IOUtils.toByteArray(zip);
+            documentsService.restore(parent, separator < 0 ? name : name.substring(separator + 1), content);
+            documents++;
+            bytes += content.length;
+        }
+        return new Restored(documents, bytes);
+    }
+
+    /**
+     * Unpacks an archive into a folder, creating intermediate folders as needed. Like a single-file
+     * upload, it does not replace an existing document unless asked to: the archive is read once to
+     * find every name it would replace, and one such name refuses the whole unpack before anything is
+     * written.
      *
      * @param folderPath the target folder
      * @param archive the archive
+     * @param overwrite whether documents of the same name are replaced
      * @param request the current request
      * @throws IOException when the CMS cannot be written or the archive is unreadable
      */
-    public void unpack(String folderPath, InputStream archive, HttpServletRequest request) throws IOException {
+    public void unpack(String folderPath, InputStream archive, boolean overwrite, HttpServletRequest request) throws IOException {
         CmisFolder target = documentsService.folderOrRoot(folderPath);
-        try (ZipInputStream zip = new ZipInputStream(archive)) {
+        Path buffered = Files.createTempFile("documents-unzip", ".zip");
+        try {
+            Files.copy(archive, buffered, StandardCopyOption.REPLACE_EXISTING);
+            if (!overwrite) {
+                refuseExisting(target, buffered);
+            }
+            write(target, buffered, request);
+        } catch (ZipException | EOFException e) {
+            // A corrupt or truncated archive - what the person uploaded, not a failure of the CMS
+            throw Refusal.badRequest("application-core:refusals.cms.archiveInvalid", "The file is not a valid zip archive.")
+                         .causedBy(e);
+        } finally {
+            Files.deleteIfExists(buffered);
+        }
+    }
+
+    /** Refuses the archive when it holds a document whose name is already taken where it would land. */
+    private void refuseExisting(CmisFolder target, Path archive) throws IOException {
+        try (ZipInputStream zip = new ZipInputStream(Files.newInputStream(archive))) {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                String name = safeEntryName(entry.getName());
+                if (name.isBlank() || entry.isDirectory() || !documentExists(target, name)) {
+                    continue;
+                }
+                throw Refusal.conflict("application-core:refusals.cms.documentExists",
+                        "A document named {name} already exists in this folder.", "name", name);
+            }
+        }
+    }
+
+    /**
+     * Whether a document already exists at the relative path under the folder; no folder is created to
+     * find out.
+     */
+    private boolean documentExists(CmisFolder root, String relativePath) throws IOException {
+        CmisFolder current = root;
+        String[] segments = relativePath.split("/");
+        for (int i = 0; i < segments.length - 1; i++) {
+            current = cmsService.getChildFolderByName(current, segments[i]);
+            if (current == null) {
+                return false;
+            }
+        }
+        return cmsService.getChildDocumentByName(current, segments[segments.length - 1]) != null;
+    }
+
+    private void write(CmisFolder target, Path archive, HttpServletRequest request) throws IOException {
+        try (ZipInputStream zip = new ZipInputStream(Files.newInputStream(archive))) {
             ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {
                 String name = safeEntryName(entry.getName());
@@ -149,10 +271,6 @@ public class DocumentZipService {
                 byte[] content = IOUtils.toByteArray(zip);
                 documentsService.upload(parent.getPath(), fileName, null, content.length, new ByteArrayInputStream(content), true, request);
             }
-        } catch (ZipException | EOFException e) {
-            // A corrupt or truncated archive - what the person uploaded, not a failure of the CMS
-            throw Refusal.badRequest("application-core:refusals.cms.archiveInvalid", "The file is not a valid zip archive.")
-                         .causedBy(e);
         }
     }
 

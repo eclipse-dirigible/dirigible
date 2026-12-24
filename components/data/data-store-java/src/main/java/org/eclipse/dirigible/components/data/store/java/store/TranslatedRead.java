@@ -177,8 +177,13 @@ final class TranslatedRead {
         return "coalesce(" + LANGUAGE_ALIAS + "." + property + ", " + ALIAS + "." + property + ")";
     }
 
+    /**
+     * The expression under the language's collation. The cast gives {@code sql()}, whose result has no
+     * type, the text type a function over an ordering term asks for ({@code lower(e.Name)}, dirigible
+     * #9622); the collation stays the expression's own through it.
+     */
     private String collated(String expression) {
-        return collation == null ? expression : "sql('? collate " + collation + "', " + expression + ")";
+        return collation == null ? expression : "cast(sql('? collate " + collation + "', " + expression + ") as String)";
     }
 
     /**

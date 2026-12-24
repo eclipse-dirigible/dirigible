@@ -535,15 +535,49 @@ class TenantSelectionFilterTest {
                                         .getAuthentication()).isSameAs(entered);
     }
 
+    /** The registry knows the one tenant of a client, so the request need not say it (#9511). */
     @Test
-    void anIntegrationClientNamingNoTenantIsRefusedAndNeverServedInTheDefaultTenant() throws Exception {
-        authenticateIntegrationClient(ACME);
+    void anIntegrationClientNamingNoTenantRunsInItsOwn() throws Exception {
+        IntegrationClientAuthenticationToken client = authenticateIntegrationClient(ACME);
+        IntegrationClientAuthenticationToken entered = client.inItsTenant();
+        when(tenantSelectionManager.enterTenantAsClient(client, ACME)).thenReturn(new BearerTenantSelection(acmeTenant, entered));
 
         filter.doFilter(request, response, chain);
 
-        assertThat(response.getStatus()).isEqualTo(403);
-        assertThat(response.getContentType()).isEqualTo(MediaType.APPLICATION_JSON_VALUE);
-        assertThat(response.getContentAsString()).contains("\"reason\":\"TENANT_REQUIRED\"");
+        verify(tenantSelectionManager).enterTenantAsClient(client, ACME);
+        verify(tenantContext).execute(eq(acmeTenant), any(CallableResultAndException.class));
+        assertThat(chain.getRequest()).isNotNull();
+        assertThat(SecurityContextHolder.getContext()
+                                        .getAuthentication()).isSameAs(entered);
+    }
+
+    /** A blank header is no header. */
+    @Test
+    void anIntegrationClientWithABlankTenantHeaderRunsInItsOwn() throws Exception {
+        IntegrationClientAuthenticationToken client = authenticateIntegrationClient(ACME);
+        request.addHeader(TenantSelectionConstants.TENANT_HEADER, "   ");
+        when(tenantSelectionManager.enterTenantAsClient(client, ACME)).thenReturn(
+                new BearerTenantSelection(acmeTenant, client.inItsTenant()));
+
+        filter.doFilter(request, response, chain);
+
+        verify(tenantSelectionManager).enterTenantAsClient(client, ACME);
+        verify(tenantContext).execute(eq(acmeTenant), any(CallableResultAndException.class));
+        assertThat(chain.getRequest()).isNotNull();
+    }
+
+    /** What refuses a client that names its tenant refuses it without the header too. */
+    @Test
+    void anIntegrationClientNamingNoTenantIsRefusedWhenItsTenantCannotBeEntered() throws Exception {
+        IntegrationClientAuthenticationToken client = authenticateIntegrationClient(ACME);
+        doThrow(new TenantSelectionException(TenantSelectionException.Reason.SUSPENDED, ACME, "suspended")).when(tenantSelectionManager)
+                                                                                                           .enterTenantAsClient(client,
+                                                                                                                   ACME);
+
+        filter.doFilter(request, response, chain);
+
+        assertThat(response.getStatus()).isNotEqualTo(200);
+        assertThat(response.getContentAsString()).contains("\"reason\":\"SUSPENDED\"");
         assertThat(chain.getRequest()).isNull();
         verify(tenantContext, never()).execute(any(Tenant.class), any(CallableResultAndException.class));
     }

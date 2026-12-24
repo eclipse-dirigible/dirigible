@@ -48,7 +48,7 @@ class GeneratedShellTenantUsersIT extends IntegrationTest {
     private static final String PROJECT = "tenant-users-shell";
     private static final String GUARD =
             "x-show=\"($store.tenantUsers && $store.tenantUsers.visible) || ($store.printTemplates && $store.printTemplates.visible)"
-                    + " || ($store.tenantExport && $store.tenantExport.visible) || ($store.seedPacks && $store.seedPacks.visible)\"";
+                    + " || ($store.assistants && $store.assistants.visible) || ($store.tenantExport && $store.tenantExport.visible) || ($store.seedPacks && $store.seedPacks.visible)\"";
 
     @Autowired
     private WorkspaceService workspaceService;
@@ -70,6 +70,9 @@ class GeneratedShellTenantUsersIT extends IntegrationTest {
         assertTrue(settings.contains("$store.tenantUsers.markup"), "Settings must render the Users fragment");
         assertTrue(settings.contains("select('printTemplates'"), "Settings must offer the Print Templates entry");
         assertTrue(settings.contains("$store.printTemplates.markup"), "Settings must render the Print Templates fragment");
+        assertTrue(index.contains("stores/assistants.js"), "the shell must load the assistants store");
+        assertTrue(settings.contains("select('assistants'"), "Settings must offer the Assistants entry");
+        assertTrue(settings.contains("$store.assistants.markup"), "Settings must render the Assistants fragment");
         assertTrue(index.contains("stores/tenantExport.js"), "the shell must load the tenantExport store");
         assertTrue(settings.contains("select('tenantExport'"), "Settings must offer the Data export entry");
         assertTrue(settings.contains("$store.tenantExport.markup"), "Settings must render the Data export fragment");

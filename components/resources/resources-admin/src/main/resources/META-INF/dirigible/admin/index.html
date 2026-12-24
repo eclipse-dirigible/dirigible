@@ -143,7 +143,7 @@
           <div x-h-sidebar-footer data-borderless="true">
             <nav :aria-label="T('application-core:shell.nav.settings', 'Settings')">
               <ul x-h-sidebar-menu>
-                <li x-h-sidebar-menu-item x-show="visibleSettingsItems().length > 0 || ($store.printTemplates && $store.printTemplates.visible)">
+                <li x-h-sidebar-menu-item x-show="visibleSettingsItems().length > 0 || ($store.printTemplates && $store.printTemplates.visible) || ($store.assistants && $store.assistants.visible)">
                   <button x-h-sidebar-menu-nav :data-active="settingsMode" @click="openSettings()">
                     <svg role="presentation" x-h-lucide data-lucide="settings"></svg><span x-text="T('application-core:shell.nav.settings', 'Settings')"></span>
                   </button>
@@ -166,7 +166,7 @@
             <!-- The route-derived breadcrumb (`breadcrumbTrail`), in the application shell's markup. A hosted
                  app runs embedded, which hides its own breadcrumb, so the trail names its group, the app and
                  the page it shows. Home is the Inbox, the shell's landing page. -->
-            <nav x-h-breadcrumb data-overflow="scroll" :data-variant="isSmallScreen ? 'outline' : 'default'" data-size="md">
+            <nav x-h-breadcrumb data-overflow="scroll" :aria-label="T('application-core:shell.nav.breadcrumb', 'Breadcrumb')" :data-variant="isSmallScreen ? 'outline' : 'default'" data-size="md">
               <ol x-h-breadcrumb-list>
                 <li x-h-breadcrumb-item>
                   <span x-show="isHome" x-h-breadcrumb-page :aria-label="T('application-core:shell.nav.home', 'Home')">
@@ -329,7 +329,6 @@
         <div x-h-dialog-header>
           <h2 x-h-dialog-title x-text="($store.customActions.confirmAction && $store.customActions.confirmAction.label) || T('application-core:shell.customActions.confirmTitle', 'Run action')"></h2>
           <p x-h-dialog-description x-show="$store.customActions.dialogDescription" x-text="$store.customActions.dialogDescription"></p>
-          <button x-h-dialog-close @click="$store.customActions.cancelConfirm()" :aria-label="T('application-core:generated.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
         </div>
         <div x-h-dialog-content>
           <p
@@ -340,7 +339,7 @@
         <div x-h-dialog-footer>
           <button x-h-button data-variant="transparent" @click="$store.customActions.cancelConfirm()" :disabled="$store.customActions.confirmBusy" x-text="T('application-core:shell.customActions.confirmCancel', 'Cancel')"></button>
           <button x-h-button :data-variant="($store.customActions.confirmAction && $store.customActions.confirmAction.destructive) ? 'negative' : 'primary'" @click="$store.customActions.confirmRun()" :disabled="$store.customActions.confirmBusy">
-            <span x-show="$store.customActions.confirmBusy" x-h-spinner></span>
+            <span x-show="$store.customActions.confirmBusy" x-h-spinner :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></span>
             <span x-text="($store.customActions.confirmAction && $store.customActions.confirmAction.submit) || T('application-core:shell.customActions.confirmRun', 'Run')"></span>
           </button>
         </div>
@@ -358,7 +357,6 @@
           <div x-h-dialog-header>
             <h2 x-h-dialog-title x-text="(s.promptAction && s.promptAction.label) || T('application-core:shell.customActions.promptTitle', 'Run action')"></h2>
             <p x-h-dialog-description x-show="s.dialogDescription" x-text="s.dialogDescription"></p>
-            <button x-h-dialog-close @click="s.cancelPrompt()" :aria-label="T('application-core:generated.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
           </div>
           <div x-h-dialog-content>
             <div x-show="s.promptRefusal" x-h-alert data-variant="negative" role="alert" data-prompt-refusal>
@@ -387,7 +385,7 @@
                     </div>
                   </template>
                   <template x-if="col.widget === 'NUMBER'">
-                    <div x-h-input-number><input type="number" step="any" x-model.number="s.promptValues[col.name]" :data-prompt-field="col.name" /></div>
+                    <div x-h-input-number :data-decrease-label="T('application-core:generated.defaults.decrease', 'Decrease')" :data-increase-label="T('application-core:generated.defaults.increase', 'Increase')" :data-invalid-label="T('application-core:generated.messages.invalidDecimalSeparator', 'The decimal separator you typed was not recognized.')"><input type="number" step="any" x-model.number="s.promptValues[col.name]" :data-prompt-field="col.name" /></div>
                   </template>
                   <template x-if="col.widget === 'CHECKBOX'">
                     <div x-h-field data-orientation="horizontal">
@@ -412,10 +410,16 @@
                     </fieldset>
                   </template>
                   <template x-if="col.widget === 'DATE'">
-                    <div x-h-date-picker>
+                    <div x-h-date-picker :data-picker="'prompt.' + col.name" :data-picker-label="col.tkey ? T(col.tkey, col.label) : col.label">
                       <input type="text" :placeholder="HarmoniaFormat.dateHint()" />
                       <button x-h-date-picker-trigger :aria-label="T('application-core:generated.defaults.chooseDate', 'Choose date')"></button>
-                      <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="s.promptValues[col.name]"></div>
+                      <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="s.promptValues[col.name]" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
+                           :data-aria-prev-year="T('application-core:generated.defaults.previousYear', 'previous year')"
+                           :data-aria-prev-month="T('application-core:generated.defaults.previousMonth', 'previous month')"
+                           :data-aria-next-month="T('application-core:generated.defaults.nextMonth', 'next month')"
+                           :data-aria-next-year="T('application-core:generated.defaults.nextYear', 'next year')"
+                           :data-aria-choose-month="T('application-core:generated.defaults.chooseMonthHint', 'choose month')"
+                           :data-aria-choose-year="T('application-core:generated.defaults.chooseYearHint', 'choose year')"></div>
                     </div>
                   </template>
                   <template x-if="col.widget === 'EMAIL'">
@@ -436,7 +440,7 @@
           <div x-h-dialog-footer>
             <button x-h-button data-variant="transparent" @click="s.cancelPrompt()" :disabled="s.promptBusy" x-text="T('application-core:shell.customActions.promptCancel', 'Cancel')"></button>
             <button x-h-button :data-variant="(s.promptAction && s.promptAction.destructive) ? 'negative' : 'primary'" @click="s.promptRun()" :disabled="s.promptBusy || s.promptHasInvalid">
-              <span x-show="s.promptBusy" x-h-spinner></span>
+              <span x-show="s.promptBusy" x-h-spinner :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></span>
               <span x-text="(s.promptAction && s.promptAction.submit) || T('application-core:shell.customActions.promptRun', 'Run')"></span>
             </button>
           </div>
@@ -484,7 +488,7 @@
          data-keep-rendered exempts it from the guard's re-render on new params (app.js renderAnew, #8638), so
          picking a setting never re-renders the split or destroys the setting's iframe - Back could not step
          through the history entries of a destroyed frame. applyRoute follows the params instead. The fragment
-         renders into #app (visible) so its split lays out correctly. -->
+         renders into #app. -->
     <template x-route="/settings/:id?/:inner*" x-template.target.app="./views/_settings.html" data-keep-rendered></template>
     <!-- Hosted domain apps: /app/<perspective-id>[/<inner-route>]. No template - the iframe renders them;
          the optional inner segment mirrors the embedded app's own hash route (deep-linkable). -->
@@ -519,6 +523,7 @@
     <script src="/services/web/application-core/shell/js/stores/issues.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/about.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/printTemplates.js" defer></script>
+    <script src="/services/web/application-core/shell/js/stores/assistants.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/shells.js" defer></script>
     <script src="/services/web/application-core/shell/js/components/pages/inboxPage.js" defer></script>
     <script src="/services/web/application-core/shell/js/components/pages/documentsPage.js" defer></script>

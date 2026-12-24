@@ -13,6 +13,7 @@ import java.util.Map;
 
 import org.eclipse.dirigible.components.base.tenant.DefaultTenant;
 import org.eclipse.dirigible.components.base.tenant.Tenant;
+import org.eclipse.dirigible.components.engine.bpm.flowable.service.BpmService;
 import org.flowable.engine.ProcessEngine;
 import org.flowable.engine.runtime.Execution;
 import org.flowable.task.api.Task;
@@ -63,10 +64,13 @@ class IssueLifecycle implements ApplicationListener<ApplicationReadyEvent> {
 
     private final ProcessEngine processEngine;
 
+    private final BpmService bpmService;
+
     private final Tenant defaultTenant;
 
-    IssueLifecycle(ProcessEngine processEngine, @DefaultTenant Tenant defaultTenant) {
+    IssueLifecycle(ProcessEngine processEngine, BpmService bpmService, @DefaultTenant Tenant defaultTenant) {
         this.processEngine = processEngine;
+        this.bpmService = bpmService;
         this.defaultTenant = defaultTenant;
     }
 
@@ -99,7 +103,8 @@ class IssueLifecycle implements ApplicationListener<ApplicationReadyEvent> {
     }
 
     /**
-     * Completes the issue's waiting task with an outcome.
+     * Completes the issue's waiting task with an outcome, as any task is completed (issue #9691): the
+     * process records the operator who decided.
      *
      * @param issue the issue
      * @param taskKey the task the issue must be waiting in
@@ -108,8 +113,7 @@ class IssueLifecycle implements ApplicationListener<ApplicationReadyEvent> {
     void complete(Issue issue, String taskKey, IssueDecision decision) {
         Task task = activeTask(issue, taskKey);
         IssueTaskCompletionGuard.allow(() -> {
-            processEngine.getTaskService()
-                         .complete(task.getId(), Map.of(VARIABLE_DECISION, decision.name()));
+            bpmService.completeTask(task.getId(), Map.of(VARIABLE_DECISION, decision.name()));
             return null;
         });
     }

@@ -27,7 +27,7 @@ import com.google.gson.reflect.TypeToken;
  * fractional part is an integer, so it is read as a {@code Long}; a genuine decimal stays a
  * {@code Double}.
  */
-final class ProcessVariables {
+public final class ProcessVariables {
 
     /** Variables are untyped, so the number strategy is what decides Long versus Double. */
     private static final Gson GSON = new GsonBuilder().setObjectToNumberStrategy(ToNumberPolicy.LONG_OR_DOUBLE)
@@ -43,7 +43,7 @@ final class ProcessVariables {
      * @param json the document, may be null
      * @return the variables, or null when there is no document
      */
-    static Map<String, Object> fromJson(String json) {
+    public static Map<String, Object> fromJson(String json) {
         return GSON.fromJson(json, VARIABLES);
     }
 }

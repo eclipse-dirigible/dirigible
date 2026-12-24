@@ -137,8 +137,11 @@ public enum DirigibleConfig {
     /**
      * The languages the Region &amp; Language picker offers, comma-separated (e.g. {@code en,bg,fr}),
      * the first one the default. Per tenant: each tenant decides which languages its users see; the
-     * modules carry whatever translations they ship and fall back to the default language for anything
-     * missing.
+     * modules carry whatever translations they ship. A text missing in a user's language - a label, a
+     * refusal, a generated check or mail, a page - reads the default language's translation when the
+     * default is another language and not English, else the authored English text (#9373). A record's
+     * translated data does not: a row without a translation in the user's language reads its base
+     * value.
      */
     APPLICATION_LANGUAGES("DIRIGIBLE_APPLICATION_LANGUAGES", "en", meta().type(ConfigType.LIST)
                                                                          .tenant(8)), //
@@ -373,6 +376,14 @@ public enum DirigibleConfig {
      * {@link #TENANT_EXPORT_ENABLED} is on.
      */
     TENANT_EXPORT_MAX_ARCHIVES("DIRIGIBLE_TENANT_EXPORT_MAX_ARCHIVES", "3"),
+
+    /**
+     * How many minutes a link to a tenant export's archive answers. The provisioning system asks for
+     * one ({@code POST /services/tenant-provisioning/tenants/{id}/exports/{exportId}/link}) and hands
+     * it to the instance that imports the archive; it answers once. Used when
+     * {@link #TENANT_EXPORT_ENABLED} is on.
+     */
+    TENANT_EXPORT_LINK_MINUTES("DIRIGIBLE_TENANT_EXPORT_LINK_MINUTES", "15"),
 
     SNOWFLAKE_ADMIN_USERNAME("DIRIGIBLE_SNOWFLAKE_ADMIN_USERNAME", null),
 
@@ -639,6 +650,91 @@ public enum DirigibleConfig {
      * in a deployment: it lets a tenant make the application call itself.
      */
     TENANT_WEBHOOKS_ALLOW_LOOPBACK_FOR_TESTS("DIRIGIBLE_TENANT_WEBHOOKS_ALLOW_LOOPBACK_FOR_TESTS", Boolean.FALSE.toString()),
+
+    /**
+     * Whether an AI assistant may connect to an application's MCP endpoint by signing its user in: the
+     * platform then answers as the OAuth authorization server of those endpoints (discovery, consent,
+     * tokens). Off, the endpoints accept only what the deployment's login accepts already.
+     */
+    MCP_OAUTH_ENABLED("DIRIGIBLE_MCP_OAUTH_ENABLED", Boolean.FALSE.toString()),
+
+    /** How long, in minutes, an access token issued to an assistant is accepted. */
+    MCP_OAUTH_ACCESS_TOKEN_MINUTES("DIRIGIBLE_MCP_OAUTH_ACCESS_TOKEN_MINUTES", "60"),
+
+    /**
+     * How long, in days, an assistant may renew its access without the person signing in again, counted
+     * from its last renewal.
+     */
+    MCP_OAUTH_REFRESH_TOKEN_DAYS("DIRIGIBLE_MCP_OAUTH_REFRESH_TOKEN_DAYS", "30"),
+
+    /**
+     * Where the roles of a person come from the identity provider at sign-in: how old, in hours, the
+     * roles last seen for the person may be before an assistant's connection stops and asks for a new
+     * sign-in. The roles are seen again with every request the person makes in the browser.
+     */
+    MCP_OAUTH_ROLES_MAX_AGE_HOURS("DIRIGIBLE_MCP_OAUTH_ROLES_MAX_AGE_HOURS", "24"),
+
+    /**
+     * FOR TESTS ONLY: lets an assistant identify itself by a plain-HTTP client metadata document on a
+     * loopback address, so a test can serve it in-process. Link-local and private addresses stay
+     * refused. Never set it in a deployment: it lets a caller make the application call itself.
+     */
+    MCP_OAUTH_ALLOW_LOOPBACK_CLIENTS_FOR_TESTS("DIRIGIBLE_MCP_OAUTH_ALLOW_LOOPBACK_CLIENTS_FOR_TESTS", Boolean.FALSE.toString()),
+
+    /**
+     * How many tool calls one person may make through assistants in one tenant within a minute, all
+     * their assistants and sign-ins together. A call beyond it is refused with an answer the assistant
+     * can explain. Zero or less: no limit.
+     */
+    MCP_CALLS_PER_PERSON_PER_MINUTE("DIRIGIBLE_MCP_CALLS_PER_PERSON_PER_MINUTE", "60"),
+
+    /**
+     * How many tool calls all the people of one tenant may make through assistants within a minute.
+     * Zero or less: no limit.
+     */
+    MCP_CALLS_PER_TENANT_PER_MINUTE("DIRIGIBLE_MCP_CALLS_PER_TENANT_PER_MINUTE", "600"),
+
+    /**
+     * The largest result, in bytes of UTF-8, a tool call hands to an assistant. A larger one is
+     * withheld and the assistant is told to ask for less. Zero or less: no limit.
+     */
+    MCP_MAX_RESULT_BYTES("DIRIGIBLE_MCP_MAX_RESULT_BYTES", "262144"),
+
+    /**
+     * How many days the record of the tool calls assistants made is kept. The record never holds what a
+     * call asked or answered, only who, which assistant, which tool, when and how much.
+     */
+    MCP_CALL_RECORD_RETENTION_DAYS("DIRIGIBLE_MCP_CALL_RECORD_RETENTION_DAYS", "90"),
+
+    /**
+     * How many hours a change an assistant proposed waits for its author to confirm it in the
+     * application. After that it is refused and removed. At least one hour.
+     */
+    MCP_PROPOSAL_EXPIRY_HOURS("DIRIGIBLE_MCP_PROPOSAL_EXPIRY_HOURS", "72"),
+
+    /**
+     * How many proposals of assistants one person may have waiting in one tenant. A tool call beyond it
+     * is refused until the person has confirmed or dismissed some. At least one.
+     */
+    MCP_PROPOSALS_MAX_PENDING_PER_PERSON("DIRIGIBLE_MCP_PROPOSALS_MAX_PENDING_PER_PERSON", "20"),
+
+    /**
+     * The largest proposal, in bytes of UTF-8 of its arguments, a tool call may leave waiting. At least
+     * one kibibyte.
+     */
+    MCP_PROPOSAL_MAX_BYTES("DIRIGIBLE_MCP_PROPOSAL_MAX_BYTES", "65536"),
+
+    /**
+     * The fewest records a group has for an aggregate tool to answer it, where the tool declares no
+     * minimum of its own: a smaller group is left out, so that a count, a sum or an average cannot be
+     * read as the value of one record. One or less: every group is answered.
+     */
+    MCP_AGGREGATE_MIN_GROUP_SIZE("DIRIGIBLE_MCP_AGGREGATE_MIN_GROUP_SIZE", "5"),
+
+    /**
+     * The most groups one call of an aggregate tool answers, whatever the call asks for.
+     */
+    MCP_AGGREGATE_MAX_GROUPS("DIRIGIBLE_MCP_AGGREGATE_MAX_GROUPS", "500"),
 
     /**
      * Interval (seconds) between ticks of the watchdog that re-attempts client-Java runtime state a
@@ -984,6 +1080,9 @@ public enum DirigibleConfig {
                                                                .secret()), //
     S3_PROVIDER("DIRIGIBLE_S3_PROVIDER", null), //
     S3_BUCKET("DIRIGIBLE_S3_BUCKET", null), //
+    S3_ENDPOINT("DIRIGIBLE_S3_ENDPOINT", null, meta().group("documents")), //
+    S3_PATH_STYLE_ACCESS("DIRIGIBLE_S3_PATH_STYLE_ACCESS", Boolean.FALSE.toString(), meta().group("documents")
+                                                                                           .type(ConfigType.BOOLEAN)), //
     DATABASE_SYSTEM_DRIVER("DIRIGIBLE_DATABASE_SYSTEM_DRIVER", null), //
     DATABASE_SYSTEM_URL("DIRIGIBLE_DATABASE_SYSTEM_URL", null), //
     DATABASE_SYSTEM_USERNAME("DIRIGIBLE_DATABASE_SYSTEM_USERNAME", null), //
@@ -1037,6 +1136,7 @@ public enum DirigibleConfig {
     SCHEDULER_EMAIL_TEMPLATE_ENABLE("DIRIGIBLE_SCHEDULER_EMAIL_TEMPLATE_ENABLE", "/job/templates/template-enable.txt"), //
     SCHEDULER_LOGS_RETENTION_PERIOD("DIRIGIBLE_SCHEDULER_LOGS_RETENTION_PERIOD", "168", meta().type(ConfigType.DURATION)), //
     SERVER_PORT("DIRIGIBLE_SERVER_PORT", "8080"), //
+    SERVER_COMPRESSION("DIRIGIBLE_SERVER_COMPRESSION", Boolean.TRUE.toString()), //
     SESSION_COOKIE_SAMESITE("DIRIGIBLE_SESSION_COOKIE_SAMESITE", "lax", meta().type(ConfigType.ENUM)), //
     SESSION_COOKIE_SECURE("DIRIGIBLE_SESSION_COOKIE_SECURE", Boolean.FALSE.toString()), //
     SPRING_ADMIN_CLIENT_PASSWORD("DIRIGIBLE_SPRING_ADMIN_CLIENT_PASSWORD", "admin", meta().secret()), //

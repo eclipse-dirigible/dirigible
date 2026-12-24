@@ -106,6 +106,14 @@ Never `mvn install` while an IT run is in progress in any worktree (`pgrep -fl m
     && node build.js` in `generate-sources`). `package.json` pins esbuild and every bundled package
     exactly (there is no lockfile); a floating range is what made the bundle change on its own. Bump a
     pin and commit the rebuilt bundle together.
+  - The integrations editor's component catalogue, `designer/components/components.json` +
+    `components.properties` in `components/ui/editor-integrations` and in
+    `components/resources/resources-karavan-libs` (#9403). Not rewritten by a build: it is the Camel
+    components the runtime ships, and `CamelComponentCatalogueTest` (engine-camel) fails on every Camel
+    version bump or added Camel dependency until it is regenerated with
+    `mvn -pl components/engine/engine-camel test -Dtest=CamelComponentCatalogueTest -Dcamel.catalogue.regenerate=true`
+    - commit the four rewritten files. The designer bundle next to them carries hand patches, see
+    `components/ui/editor-integrations/PATCHES.md`.
 
   A build WITHOUT `-P quick-build` (license plugin active) also adds a second license header to the
   database and monitoring shell `index.html` (#8763) - same rule, not your change.
@@ -146,7 +154,26 @@ Never `mvn install` while an IT run is in progress in any worktree (`pgrep -fl m
    comes back empty, the added JS builds no sentence by concatenation, and every key the change adds is
    in every shipped language's catalog (each `i18n/<locale>/` folder; today `en-US` and `bg-BG`). An issue whose fix adds a message names its key in
    "Done when".
-7. Say plainly in the PR what was verified and what was not. Never describe a check you did not run.
+7. **The ITs the PR gate will NOT run for you, run by name** - the gate is H2 and runs only the untagged
+   HTTP ITs plus `@Tag("smoke")`; the `ui`, `slow` and `samples` shards and every PostgreSQL leg run first
+   on master, where a break costs everyone's next push. So, before pushing:
+   - **a changed text, aria-label, i18n key, CSS class, selector, store field or JS function signature**:
+     `git grep -nF '<old value>' -- tests/ '*/src/test/*'` and run every IT it hits;
+   - **a sync-to-async change** in a shared runtime script (`application-core/shell/js/**`, a store,
+     `customActions.js`) or a literal turned into `T(...)`: every IT that reads that state right after the
+     action (#9512 made `customActions.trigger()` wait for the catalog; `IntentCallActionSampleIT` read
+     `confirmAction` synchronously and master went red on both databases);
+   - **a new or changed IT, or any change to SQL, DDL, a column type, the JDBC catalog, locks or
+     concurrency**: run it once on **PostgreSQL** too (recipe in `keeping-master-green.md`) - six of the
+     22 master-green fixes since October were tests that had only ever run on H2.
+   The rules for WRITING an IT that stays green (no substring checks over random ids, poll for the final
+   value, unique selectors, a stub HTTP server reads its request body, no scheduler minute boundaries)
+   are in [`keeping-master-green.md`](keeping-master-green.md) - read it before adding or changing an IT.
+8. **When a PR in the same area merges before yours, `gh pr update-branch` and rerun your new tests.** A
+   re-run of a failed check builds the OLD merge snapshot. Two PRs that each passed alone and failed
+   together (#8913 + #8914, #8891 + #8898) are the cheapest red master to prevent.
+9. Say plainly in the PR what was verified and what was not - name the ITs run, and on which database.
+   Never describe a check you did not run.
 
 ### Commit, push, PR
 

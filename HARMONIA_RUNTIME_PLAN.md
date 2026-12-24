@@ -129,7 +129,7 @@ this repo as the canonical pattern source for Workstreams 1–5.
   This is the parity target for the generated `list` / `master-list` templates.
 - **Toasts** are an `Alpine.store('toasts')` queue rendered through `x-h-notification-overlay` templates;
   the public `$notifications.add({ id, template, position, timeout, data, sound })` magic is the way to
-  raise one (Dirigible's shared `notifications` store is handed it once at shell init via `attachToaster`).
+  raise one (Dirigible's shared `notifications` store calls the same object as `Harmonia.notifications`).
 - **Empty/error states** use `x-h-info-page` (icon/title/description/actions) — the answer to the plan's
   "message page (empty-state)" minor gap. Dashboards use `x-h-tile` + the `tile-*`/`grid-cols-1..12`
   utilities.
@@ -371,7 +371,7 @@ Process Inbox (`/inbox`) and Documents (`/documents`).
 
 ### Embedding (Phase 1 — no CDN)
 
-Alpine `3.17.4`, Harmonia `3.6.3`, Lucide `1.48.0` and Pinecone Router `7.6.0` are **webjars** (served
+Alpine `3.17.6`, Harmonia `3.10.0`, Lucide `1.94.0` and Pinecone Router `7.6.0` are **webjars** (served
 version-less via webjars-locator at `/webjars/...`; the versions are the `*.version` properties in the
 root pom). The chart.js webjar was dropped with the AngularJS dashboard shell (reports use Harmonia's
 native `x-h-chart-*`), and the once-vendored Pinecone Router copy under `application-core/.../vendor/`

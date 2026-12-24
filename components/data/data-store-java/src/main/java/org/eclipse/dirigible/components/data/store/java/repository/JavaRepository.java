@@ -28,6 +28,7 @@ import org.eclipse.dirigible.components.base.i18n.EffectiveLanguage;
 import org.eclipse.dirigible.components.base.spring.BeanProvider;
 import org.eclipse.dirigible.components.data.store.java.store.JavaEntityStore;
 import org.eclipse.dirigible.sdk.db.ConcurrentWriteException;
+import org.eclipse.dirigible.sdk.db.ConflictException;
 import org.eclipse.dirigible.sdk.db.DeleteRefusals;
 import org.eclipse.dirigible.sdk.db.DeleteRestrictionException;
 import org.eclipse.dirigible.sdk.db.DuplicateKeyException;
@@ -484,6 +485,22 @@ public abstract class JavaRepository<T> {
     }
 
     /**
+     * {@link #findAll(Criteria, int, int)} over the stored base values, whatever the language of the
+     * work - what a write compares with, never a translation (dirigible #9596). A uniqueness or
+     * duplicate check compares the base value being written; read translated, it would compare it with
+     * the other rows' translations, and the writer's language would decide the answer. For an entity
+     * that is not {@code @Multilingual} this is {@link #findAll(Criteria, int, int)}.
+     *
+     * @param criteria the query criteria, compared with the base values
+     * @param limit max rows to return; non-positive means unlimited
+     * @param offset rows to skip; non-positive means none
+     * @return the requested page, in its base values
+     */
+    protected List<T> findAllBase(Criteria criteria, int limit, int offset) {
+        return store().findAll(entityClass, criteria, limit, offset, null);
+    }
+
+    /**
      * The record a login maps to through the entity's identity property - the person behind the
      * personal, partner and owner surfaces. The generated repository stores the identity value in its
      * {@link LoginIdentity} canonical form (trimmed, lower-cased) whatever case it was typed in, so the
@@ -629,6 +646,27 @@ public abstract class JavaRepository<T> {
     }
 
     /**
+     * The count and the sums of the rows of an entity another model generates, named as in
+     * {@link #countRowsOf(String, String, Criteria)}, in one statement (a {@code notExists} check with
+     * {@code having:}, dirigible #9106). A model that is not deployed holds no rows.
+     *
+     * @param genFolder the owner model's generated folder name
+     * @param entity the entity's name
+     * @param criteria the rows to aggregate
+     * @param sumProperties the numeric properties to sum; may be empty
+     * @return the count and the sums; zero rows and zero sums when the entity is not registered
+     */
+    protected Totals totalsOf(String genFolder, String entity, Criteria criteria, List<String> sumProperties) {
+        return store().totalsGenerated(genFolder, entity, criteria, sumProperties)
+                      .orElseGet(() -> {
+                          LOGGER.debug("{} sums no {}.{} rows - that model is not deployed", label(), genFolder, entity);
+                          Map<String, java.math.BigDecimal> zeros = new LinkedHashMap<>();
+                          sumProperties.forEach(property -> zeros.put(property, java.math.BigDecimal.ZERO));
+                          return new Totals(0L, zeros);
+                      });
+    }
+
+    /**
      * Refuses the delete of a record while a record referencing it through a relation that RESTRICTS
      * its delete still exists (intent {@code whenTargetDeleted: restrict}, the default for a to-one,
      * dirigible #7547). Every delete runs it before anything is written; a generated repository whose
@@ -735,14 +773,16 @@ public abstract class JavaRepository<T> {
 
     /**
      * One attempt at the delete, in ONE transaction: the record locked and the restrictions checked,
-     * then the references released and the record deleted.
+     * then the references released and the record deleted. A deadlock victim is run again within it
+     * (dirigible #9618).
      */
     private void releaseAndDelete(Object id, List<TargetDeleteRule> rules, Runnable delete) {
         String target = entityClass.getName();
-        UnitOfWork.run(() -> {
+        UnitOfWork.callRetryingDeadlock(() -> {
             requireDeletable(id, rules);
             rules.forEach(rule -> rule.release(target, id));
             delete.run();
+            return null;
         });
     }
 
@@ -875,7 +915,7 @@ public abstract class JavaRepository<T> {
      * inserted between this lookup and the write is not seen.
      *
      * @param entity the entity about to be written
-     * @throws ValidationException carrying the contribution's message when the update is refused
+     * @throws ValidationException carrying the contribution's refusal when the update is refused
      */
     private void requireTargetAgreement(T entity) {
         List<TargetAgreementRule> rules = agreementRules();
@@ -908,7 +948,7 @@ public abstract class JavaRepository<T> {
      *
      * @param id the primary key of the row about to be written
      * @param values the properties the write sets
-     * @throws ValidationException carrying the contribution's message when the write is refused
+     * @throws ValidationException carrying the contribution's refusal when the write is refused
      */
     private void requireTargetAgreement(Object id, Map<String, Object> values) {
         List<TargetAgreementRule> rules = agreementRules();
@@ -938,9 +978,9 @@ public abstract class JavaRepository<T> {
     }
 
     private static void refuseIfRelied(TargetAgreementRule rule, String target, Object id, String property) {
-        String refusal = rule.refusal(target, id, property);
+        ValidationException refusal = rule.refuse(target, id, property);
         if (refusal != null) {
-            throw new ValidationException(refusal);
+            throw refusal;
         }
     }
 
@@ -1076,6 +1116,17 @@ public abstract class JavaRepository<T> {
     }
 
     /**
+     * {@link #count(Criteria)} over the stored base values, whatever the language of the work - the
+     * count a uniqueness check asks (dirigible #9596); see {@link #findAllBase(Criteria, int, int)}.
+     *
+     * @param criteria the query criteria, compared with the base values
+     * @return the number of matching entities
+     */
+    protected long countBase(Criteria criteria) {
+        return store().count(entityClass, criteria, null);
+    }
+
+    /**
      * The count of the entities matching a {@link Criteria} and the sum of the given numeric properties
      * over them, in one database statement - without loading a row. Any ordering is ignored.
      *
@@ -1085,6 +1136,17 @@ public abstract class JavaRepository<T> {
      */
     public Totals totals(Criteria criteria, java.util.List<String> sumProperties) {
         return store().totals(entityClass, criteria, sumProperties, readLanguage());
+    }
+
+    /**
+     * The entities counted, summed and averaged by group, in the database - without loading a row
+     * (dirigible #9352). A group of fewer rows than the query's minimum is not answered.
+     *
+     * @param query what to group by, what to compute and which rows to count
+     * @return the groups, in the query's order
+     */
+    public Groups groups(GroupedQuery query) {
+        return store().groups(entityClass, query, readLanguage());
     }
 
     /**
@@ -1142,13 +1204,32 @@ public abstract class JavaRepository<T> {
      * (dirigible #8735). A record read translated and saved whole carries the translations; without
      * this they would overwrite the base values. Exactly the properties the record has a translation of
      * are kept; in a language the record has no translation in, or without a language, the entity is
-     * left as it is. Reads only the language row of this record and, when it has one, the stored row.
+     * left as it is. Reads only the language row of this record and, when it has one, the stored row. A
+     * property sent with another value than its translation is an edit the application cannot store
+     * (translations come only from the seeds), so the update is refused with a 409 naming it rather
+     * than answered 200 with the edit dropped (dirigible #9597).
      *
      * @param entity the entity about to be updated
      * @return the same entity
+     * @throws ConflictException naming the first property whose translated value the write changes
      */
     protected T keepBaseValues(T entity) {
-        return store().keepBaseValues(entityClass, entity, readLanguage());
+        List<String> edited = store().keepBaseValues(entityClass, entity, readLanguage());
+        if (!edited.isEmpty()) {
+            throw new ConflictException(translatedRefusal(edited.get(0)));
+        }
+        return entity;
+    }
+
+    /**
+     * The refusal of an edit of a property's translated value. A generated repository names the
+     * property by its catalog label; this default names it by the property.
+     *
+     * @param property the translated property the write changes
+     * @return the refusal
+     */
+    protected ValidationException translatedRefusal(String property) {
+        return FieldRefusals.translated(null, property, property, null);
     }
 
     /**

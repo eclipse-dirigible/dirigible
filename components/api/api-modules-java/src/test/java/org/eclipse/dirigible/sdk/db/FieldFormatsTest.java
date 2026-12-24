@@ -17,6 +17,7 @@ import java.math.BigInteger;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -40,6 +41,17 @@ class FieldFormatsTest {
         assertFalse(FieldFormats.isIban("BG00BNBG96611020345678"));
         assertFalse(FieldFormats.isIban("BG81BNBG96611020345678"));
         assertFalse(FieldFormats.isIban("GB82WEST12345698765433"));
+    }
+
+    /**
+     * dirigible #9568: check digits are computed as 98 less a remainder, so they lie between 02 and 98
+     * - 00, 01 and 99 leave the same remainder as 97, 98 and 02 and are refused all the same.
+     */
+    @ParameterizedTest
+    @CsvSource({"97, 00, BNBG96611020345081", "98, 01, BNBG96611020345063", "02, 99, BNBG96611020345045", "97, 00, ZZZZ379144ACCT01"})
+    void checkDigitsOutsideTheirRangeAreRefused(String checkDigits, String congruent, String account) {
+        assertTrue(FieldFormats.isIban("BG" + checkDigits + account));
+        assertFalse(FieldFormats.isIban("BG" + congruent + account));
     }
 
     /** The value is checked as stored: the printed form is the job of {@code normalize:}. */

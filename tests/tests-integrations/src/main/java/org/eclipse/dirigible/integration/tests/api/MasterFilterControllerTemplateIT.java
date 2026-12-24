@@ -51,9 +51,11 @@ class MasterFilterControllerTemplateIT {
 
         String rendered = render("EntityController.java.template", context);
 
-        assertTrue(rendered.contains("@QueryParam(\"Invoice\") Long Invoice) {"),
+        assertTrue(rendered.contains(
+                "@QueryParam(\"Invoice\") @Documentation(\"The id of the master record whose InvoiceItem records to answer\") Long Invoice) {"),
                 "the list must declare the master filter with the FK's Java class: " + rendered);
-        assertTrue(rendered.contains("upload(@QueryParam(\"Invoice\") Long Invoice) {"),
+        assertTrue(rendered.contains(
+                "upload(@QueryParam(\"Invoice\") @Documentation(\"The id of the master record the files belong to\") Long Invoice) {"),
                 "the upload must declare the master filter with the FK's Java class: " + rendered);
         assertFalse(rendered.contains("@QueryParam(\"Invoice\") String Invoice"), "no master filter may be bound untyped: " + rendered);
         assertFalse(rendered.contains("@QueryParam(\"Invoice\") Integer Invoice"), "no master filter may hard-code Integer: " + rendered);
@@ -68,7 +70,8 @@ class MasterFilterControllerTemplateIT {
 
             String rendered = render(template, context);
 
-            assertTrue(rendered.contains("getAll(@QueryParam(\"Invoice\") Long Invoice,"),
+            assertTrue(rendered.contains(
+                    "getAll(@QueryParam(\"Invoice\") @Documentation(\"The id of the Invoice whose records to answer\") Long Invoice,"),
                     template + " must declare the parent filter with the FK's Java class: " + rendered);
             assertTrue(rendered.contains("private void requireMyParent(Long parentId) {"),
                     template + " must prove the parent by its typed id: " + rendered);

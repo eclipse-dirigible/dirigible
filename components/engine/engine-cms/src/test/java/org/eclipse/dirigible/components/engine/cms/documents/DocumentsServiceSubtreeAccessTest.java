@@ -87,7 +87,7 @@ class DocumentsServiceSubtreeAccessTest {
 
         documentsService.rename("/parent", "renamed", request);
 
-        verify(accessService).relocate(eq("/parent"), eq("/renamed"), eq("someone"), any());
+        verify(accessService).relocate(eq("/parent"), eq("/renamed"), eq("someone"), any(), any());
     }
 
     @Test

@@ -260,6 +260,14 @@ public class XslFoRendererTest {
     }
 
     @Test
+    public void tableWithoutColumnsIsSkipped() {
+        String fo = renderTemplate("<document><text>Kept</text><table source=\"items\"></table></document>",
+                Map.of("items", List.of(Map.of("name", "Widget"))));
+        assertFalse(fo.contains("<fo:table "));
+        assertTrue(fo.contains(">Kept</fo:block>"));
+    }
+
+    @Test
     public void freeStandingRowBecomesASingleRowTable() {
         String fo = renderTemplate(
                 "<document><row><stack flex=\"2\"><text>L</text></stack><stack flex=\"1\"><text>R</text></stack></row></document>",
@@ -362,5 +370,45 @@ public class XslFoRendererTest {
                 "<fo:table-cell padding=\"2pt\"><fo:block>1</fo:block></fo:table-cell>\n<fo:table-cell padding=\"2pt\"><fo:block>Widget</fo:block>"));
         assertTrue(fo, fo.contains(
                 "<fo:table-cell padding=\"2pt\"><fo:block>2</fo:block></fo:table-cell>\n<fo:table-cell padding=\"2pt\"><fo:block>Gadget</fo:block>"));
+    }
+
+    private static final String ZWSP = "\u200B";
+
+    /** The acceptance case of #9625: the name breaks in its column and the table keeps its size. */
+    @Test
+    public void aWordWiderThanItsColumnBreaksInsideItAndDoesNotShrinkTheTable() {
+        String name = "Стоманена".repeat(22);
+        String fo = renderTemplate(GOODS_RECEIPT_TABLE.formatted(""), Map.of("items", List.of(Map.of("Name", name, "Total", "1 254.00"))));
+        assertTrue(fo.contains(">" + String.join(ZWSP, name.split("")) + "</fo:block>"));
+        assertTrue(fo.contains(">1 254.00</fo:block>"));
+        assertTrue(fo.contains("width=\"100%\" space-after=\"8pt\" font-size=\"10pt\""));
+    }
+
+    @Test
+    public void aWordInARowBreaksToTheWidthAndFontOfItsPlace() {
+        // 515pt between the margins: 100pt for the code, the rest for the note
+        String word = "abcdefghijklmnopqrst"; // 11.2em: 112pt at 10pt, 90pt at 8pt
+        String broken = String.join(ZWSP, word.split(""));
+        String row = "<row><stack width=\"100\"><field label=\"Code\">{{w}}</field></stack><text>{{w}}</text></row>";
+
+        String body = renderTemplate("<document>" + row + "</document>", Map.of("w", word));
+        assertTrue(body, body.contains("Code: </fo:inline>" + broken + "</fo:block>"));
+        assertTrue(body, body.contains("<fo:block>" + word + "</fo:block>"));
+
+        String footer = renderTemplate("<document><footer>" + row + "</footer></document>", Map.of("w", word));
+        assertFalse("the footer prints at 8pt, where the word fits", footer.contains(ZWSP));
+
+        String title = renderTemplate("<document><row><text style=\"title\" width=\"150\">{{w}}</text><text>x</text></row></document>",
+                Map.of("w", word));
+        assertTrue(title, title.contains(">" + broken + "</fo:block>"));
+    }
+
+    @Test
+    public void aTableInARowBreaksItsWordsToItsOwnColumns() {
+        String fo = renderTemplate(
+                "<document><row><table width=\"200\" source=\"items\"><column width=\"*\">{{a}}</column><column width=\"*\">{{b}}</column></table><text>x</text></row></document>",
+                Map.of("items", List.of(Map.of("a", "abcdefghijklmnopqrst", "b", "abcdefgh"))));
+        assertTrue(fo, fo.contains(">" + String.join(ZWSP, "abcdefghijklmnopqrst".split("")) + "</fo:block>"));
+        assertTrue(fo, fo.contains(">abcdefgh</fo:block>"));
     }
 }

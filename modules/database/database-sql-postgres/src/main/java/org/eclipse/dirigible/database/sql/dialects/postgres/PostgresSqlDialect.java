@@ -268,4 +268,13 @@ public class PostgresSqlDialect extends
         }
     }
 
+    /**
+     * UUID and TIMESTAMP WITH TIME ZONE are native types here.
+     *
+     * @return the transfer-only types this database has
+     */
+    @Override
+    protected Set<DataType> getTransferOnlyDataTypes() {
+        return Set.of(DataType.UUID, DataType.TIMESTAMP_WITH_TIME_ZONE);
+    }
 }

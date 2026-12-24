@@ -18,6 +18,7 @@ import java.util.Map;
 
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.database.DirigibleDataSource;
+import org.eclipse.dirigible.components.database.TenantSchemaTable;
 import org.eclipse.dirigible.database.sql.DataType;
 import org.eclipse.dirigible.database.sql.SqlFactory;
 import org.slf4j.Logger;
@@ -31,7 +32,7 @@ import org.springframework.stereotype.Component;
  * table is created on first use (create-if-absent).
  */
 @Component
-class TenantConfigurationStore {
+class TenantConfigurationStore implements TenantSchemaTable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(TenantConfigurationStore.class);
 
@@ -157,6 +158,16 @@ class TenantConfigurationStore {
                 return resultSet.next();
             }
         }
+    }
+
+    @Override
+    public String tableName() {
+        return TABLE_NAME;
+    }
+
+    @Override
+    public void ensureTable(Connection connection) throws SQLException {
+        ensureTableExists(connection);
     }
 
     private void ensureTableExists(Connection connection) throws SQLException {

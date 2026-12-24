@@ -10,25 +10,32 @@
 package org.eclipse.dirigible.components.extensions.aggregation;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.eclipse.dirigible.commons.config.AppLanguage;
 import org.eclipse.dirigible.commons.config.ApplicationLanguages;
+import org.eclipse.dirigible.components.base.i18n.CatalogMessages;
 import org.eclipse.dirigible.components.extensions.modules.ExtensionModule;
 import org.eclipse.dirigible.components.extensions.modules.ExtensionModuleReader;
 import org.eclipse.dirigible.repository.api.ICollection;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.repository.api.IResource;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -39,7 +46,10 @@ import tools.jackson.databind.json.JsonMapper;
  * A locale carries {@code id}, {@code label}, an optional {@code order}, and an optional
  * {@code common}: the registry path of its common catalog, served under the {@code common}
  * namespace (empty when the locale declares none). Every other namespace is a top-level registry
- * folder, whose catalogs are the {@code i18n/<locale>/*.json} files in it, merged.
+ * folder, whose catalogs are the {@code i18n/<locale>/*.json} files in it, deep-merged in the order
+ * of {@link CatalogMessages#mergeOrder} (the author's files over the generated
+ * {@code *.model.json}, #9476). A catalog that cannot be read - missing, malformed, not a JSON
+ * object - is logged and left out, and the rest of the answer stands (#9459).
  *
  * <p>
  * Beside the registered locales, every language the instance offers ({@link ApplicationLanguages})
@@ -61,6 +71,11 @@ class LocalesAggregator {
     private static final String LABEL = "label";
 
     private static final String COMMON = "common";
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(LocalesAggregator.class);
+
+    /** An i18next plural form's suffix. */
+    private static final Pattern PLURAL_FORM = Pattern.compile("_(?:zero|one|two|few|many|other)$");
 
     private static final JsonMapper JSON = JsonMapper.builder()
                                                      .build();
@@ -92,9 +107,26 @@ class LocalesAggregator {
      * @param namespaces the namespaces to include besides {@code common}, or {@code null} for every one
      * @return the locales and the translations, keyed by locale id and then by namespace
      * @throws UnknownLocaleException when a requested language resolves to no locale
-     * @throws IllegalStateException when a common catalog a locale declares does not exist
      */
     Map<String, Object> aggregate(List<String> extensionPoints, List<String> languages, List<String> namespaces) {
+        return aggregate(extensionPoints, languages, namespaces, null);
+    }
+
+    /**
+     * Aggregates as {@link #aggregate(List, List, List)}, each catalog narrowed to the keys another
+     * language lacks (#9462): a reader's fallback language is read only for a key the reader's own
+     * catalog does not carry, so the rest of it is never needed.
+     *
+     * @param extensionPoints the extension points
+     * @param languages the locales to translate, as for {@link #aggregate(List, List, List)}
+     * @param namespaces the namespaces to include besides {@code common}, or {@code null} for every one
+     * @param missingIn the language whose catalogs decide which keys are answered - only those its
+     *        catalog of the same namespace does not carry in any plural form - or {@code null} for all
+     * @return the locales and the translations, keyed by locale id and then by namespace
+     * @throws UnknownLocaleException when a requested language, or {@code missingIn}, resolves to no
+     *         locale
+     */
+    Map<String, Object> aggregate(List<String> extensionPoints, List<String> languages, List<String> namespaces, String missingIn) {
         ICollection registry = repository.getCollection(IRepositoryStructure.PATH_REGISTRY_PUBLIC);
         List<Map<String, Object>> registered = reader.read(extensionPoints, EXPORTS)
                                                      .stream()
@@ -114,10 +146,74 @@ class LocalesAggregator {
                 translations.put(String.valueOf(locale.get(ID)), translations(locale, namespaces, registry));
             }
         }
+        if (missingIn != null) {
+            Map<String, Object> reference = resolve(locales, missingIn).orElseThrow(() -> new UnknownLocaleException(missingIn));
+            Map<String, Object> carried = translations(reference, namespaces, registry);
+            translations.replaceAll((id, catalogs) -> missingFrom(asMap(catalogs), carried));
+        }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("locales", locales);
         result.put("translations", translations);
         return result;
+    }
+
+    /**
+     * One locale's catalogs, by namespace, narrowed to the keys the same namespace of the carried
+     * catalogs lacks; a namespace keeps its entry, empty when nothing is missing.
+     */
+    private static Map<String, Object> missingFrom(Map<String, Object> catalogs, Map<String, Object> carried) {
+        Map<String, Object> missing = new LinkedHashMap<>();
+        catalogs.forEach((namespace, catalog) -> {
+            Set<String> keys = new HashSet<>();
+            Object reference = carried.get(namespace);
+            if (reference instanceof Map<?, ?>) {
+                collectKeys(asMap(reference), "", keys);
+            }
+            missing.put(namespace, onlyMissing(asMap(catalog), "", keys));
+        });
+        return missing;
+    }
+
+    /**
+     * The keys of a catalog as i18next reads them - the path of each leaf, nested or dotted alike -
+     * each without its plural suffix, so a key carried in any plural form counts as carried.
+     */
+    private static void collectKeys(Map<String, Object> catalog, String prefix, Set<String> keys) {
+        catalog.forEach((name, value) -> {
+            if (value instanceof Map<?, ?>) {
+                collectKeys(asMap(value), prefix + name + ".", keys);
+            } else {
+                keys.add(withoutPluralForm(prefix + name));
+            }
+        });
+    }
+
+    /**
+     * The leaves of a catalog whose key is not carried, in its own shape; emptied objects are dropped.
+     */
+    private static Map<String, Object> onlyMissing(Map<String, Object> catalog, String prefix, Set<String> carried) {
+        Map<String, Object> missing = new LinkedHashMap<>();
+        catalog.forEach((name, value) -> {
+            if (value instanceof Map<?, ?>) {
+                Map<String, Object> nested = onlyMissing(asMap(value), prefix + name + ".", carried);
+                if (!nested.isEmpty()) {
+                    missing.put(name, nested);
+                }
+            } else if (!carried.contains(withoutPluralForm(prefix + name))) {
+                missing.put(name, value);
+            }
+        });
+        return missing;
+    }
+
+    private static String withoutPluralForm(String key) {
+        return PLURAL_FORM.matcher(key)
+                          .replaceFirst("");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asMap(Object catalog) {
+        return (Map<String, Object>) catalog;
     }
 
     /** A locale for every offered language that no registered locale stands for. */
@@ -202,12 +298,12 @@ class LocalesAggregator {
                 continue;
             }
             ICollection catalogs = registry.getCollection(module + "/i18n/" + folder.get());
-            for (String catalog : catalogs.getResourcesNames()) {
+            for (String catalog : CatalogMessages.mergeOrder(catalogs.getResourcesNames())) {
                 String catalogPath = "/" + module + "/i18n/" + folder.get() + "/" + catalog;
                 if (!catalogPath.equals(commonPath)) {
                     @SuppressWarnings("unchecked")
                     Map<String, Object> merged = (Map<String, Object>) translations.computeIfAbsent(module, key -> new LinkedHashMap<>());
-                    merged.putAll(readCatalog(catalogPath));
+                    CatalogMessages.deepMerge(merged, readCatalog(catalogPath));
                 }
             }
         }
@@ -223,12 +319,28 @@ class LocalesAggregator {
         return i18n.exists() ? AppLanguage.pick(i18n.getCollectionsNames(), language) : Optional.empty();
     }
 
+    /**
+     * One catalog's texts, or none when it cannot be read (#9459): a file that is missing, malformed or
+     * not a JSON object is logged with its registry path and left out, so it costs the reader its own
+     * texts only, never the whole answer.
+     */
     private Map<String, Object> readCatalog(String registryPath) {
         IResource resource = repository.getResource(IRepositoryStructure.PATH_REGISTRY_PUBLIC + registryPath);
         if (!resource.exists()) {
-            throw new IllegalStateException("Translation catalog [" + registryPath + "] does not exist in the registry");
+            LOGGER.error("Translation catalog [{}] does not exist in the registry - its texts read their defaults", registryPath);
+            return new LinkedHashMap<>();
         }
-        return JSON.readValue(resource.getContent(), OBJECT);
+        try {
+            Map<String, Object> catalog = JSON.readValue(resource.getContent(), OBJECT);
+            if (catalog == null) {
+                LOGGER.error("Translation catalog [{}] is not a JSON object - its texts read their defaults", registryPath);
+                return new LinkedHashMap<>();
+            }
+            return catalog;
+        } catch (JacksonException ex) {
+            LOGGER.error("Translation catalog [{}] cannot be read - its texts read their defaults", registryPath, ex);
+            return new LinkedHashMap<>();
+        }
     }
 
 }

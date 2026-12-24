@@ -12,7 +12,9 @@ package org.eclipse.dirigible.sdk.db;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import org.eclipse.dirigible.components.base.refusal.RefusalBody;
 import org.eclipse.dirigible.sdk.db.GenerateRefusals.Label;
+import org.springframework.http.HttpStatusCode;
 
 /**
  * Builds the refusals a generated application answers about a record as a whole (dirigible #8775) -
@@ -44,6 +46,18 @@ public final class RecordRefusals {
 
     /** The default-language sentence refusing an action whose condition the record does not meet. */
     public static final String CONDITION_NOT_MET_TEXT = "{action} requires {condition}";
+
+    /**
+     * The key of the sentence refusing an action whose condition the record does not meet, without the
+     * condition's expression (dirigible #9359).
+     */
+    public static final String GUARD_NOT_MET_KEY = "actionGuardNotMet";
+
+    /**
+     * The default-language sentence refusing an action whose condition the record does not meet: the
+     * action and the record, never the expression, which no person reading it wrote.
+     */
+    public static final String GUARD_NOT_MET_TEXT = "{action} is not possible for this {entity} in its current state";
 
     /** The key of the sentence refusing a create-from already run for its source. */
     public static final String ALREADY_GENERATED_KEY = "actionAlreadyGenerated";
@@ -108,6 +122,45 @@ public final class RecordRefusals {
      */
     public static final String PERIOD_OVERLAP_TEXT =
             "The {period} {start} - {end} overlaps {period} {other} ({otherStart} - {otherEnd}) - a date can fall in only one {period}";
+
+    /** The key of the sentence refusing a slot on a weekday the slot picker keeps closed. */
+    public static final String SLOTS_CLOSED_KEY = "slotsClosed";
+
+    /** The default-language sentence refusing a slot on a closed weekday (dirigible #8097). */
+    public static final String SLOTS_CLOSED_TEXT = "{entity} slots are closed on this day";
+
+    /** The key of the sentence refusing a slot outside the opening hours. */
+    public static final String SLOTS_HOURS_KEY = "slotsHours";
+
+    /**
+     * The default-language sentence refusing a slot outside the opening hours: {@code {open}} -
+     * {@code {close}} is the window.
+     */
+    public static final String SLOTS_HOURS_TEXT = "{entity} slots run from {open} to {close}";
+
+    /** The key of the sentence refusing a slot off the picker's grid. */
+    public static final String SLOTS_GRID_KEY = "slotsGrid";
+
+    /**
+     * The default-language sentence refusing a slot off the grid: a slot starts every {@code {step}}
+     * minutes from {@code {open}}.
+     */
+    public static final String SLOTS_GRID_TEXT = "{entity} slots start every {step} minutes from {open}";
+
+    /** The key of the sentence refusing a slot another record holds. */
+    public static final String SLOTS_BOOKED_KEY = "slotsBooked";
+
+    /** The default-language sentence refusing a slot another record holds. */
+    public static final String SLOTS_BOOKED_TEXT = "This {entity} slot is already booked";
+
+    /** The key of the sentence refusing a slot another record holds for the same resource. */
+    public static final String SLOTS_BOOKED_FOR_KEY = "slotsBookedFor";
+
+    /**
+     * The default-language sentence refusing a slot another record holds for the same resource:
+     * {@code {resource}} is the label of the relation the slots are booked per.
+     */
+    public static final String SLOTS_BOOKED_FOR_TEXT = "This {entity} slot is already booked for this {resource}";
 
     /** The key of the sentence refusing a change to the detail of an append-only master. */
     public static final String MASTER_APPEND_ONLY_KEY = "masterAppendOnly";
@@ -200,7 +253,9 @@ public final class RecordRefusals {
     }
 
     /**
-     * The refusal of a transition whose {@code when:} condition the record does not meet.
+     * The refusal of a transition whose {@code when:} condition the record does not meet, naming the
+     * condition as the model writes it. A transition generated before dirigible #9359 calls it; one
+     * generated since calls {@link #guardNotMet}, so a person never reads the expression.
      *
      * @param catalog the model catalog, or {@code null}
      * @param action the transition
@@ -209,6 +264,20 @@ public final class RecordRefusals {
      */
     public static ValidationException conditionNotMet(String catalog, Label action, String condition) {
         return refusal(catalog, CONDITION_NOT_MET_KEY, CONDITION_NOT_MET_TEXT, null, "action", action, "condition", condition);
+    }
+
+    /**
+     * The refusal of a transition whose {@code when:} condition the record does not meet, naming the
+     * action and the record (dirigible #9359). The condition's expression is the model's, not the
+     * reader's, so it is left to the log.
+     *
+     * @param catalog the model catalog, or {@code null}
+     * @param action the transition
+     * @param entity the record's entity
+     * @return the refusal, carrying the key and the parameters
+     */
+    public static ValidationException guardNotMet(String catalog, Label action, Label entity) {
+        return refusal(catalog, GUARD_NOT_MET_KEY, GUARD_NOT_MET_TEXT, null, "action", action, "entity", entity);
     }
 
     /**
@@ -336,6 +405,70 @@ public final class RecordRefusals {
     }
 
     /**
+     * The refusal of a slot on a weekday the slot picker keeps closed (dirigible #9491).
+     *
+     * @param catalog the model catalog, or {@code null}
+     * @param entity the slots entity
+     * @return the refusal, carrying the key and the parameters
+     */
+    public static ValidationException slotsClosed(String catalog, Label entity) {
+        return refusal(catalog, SLOTS_CLOSED_KEY, SLOTS_CLOSED_TEXT, null, "entity", entity);
+    }
+
+    /**
+     * The refusal of a slot outside the opening hours (dirigible #9491).
+     *
+     * @param catalog the model catalog, or {@code null}
+     * @param entity the slots entity
+     * @param open the opening time, {@code HH:MM}
+     * @param close the closing time, {@code HH:MM}
+     * @return the refusal, carrying the key and the parameters
+     */
+    public static ValidationException slotsHours(String catalog, Label entity, String open, String close) {
+        return refusal(catalog, SLOTS_HOURS_KEY, SLOTS_HOURS_TEXT, null, "entity", entity, "open", open, "close", close);
+    }
+
+    /**
+     * The refusal of a slot off the picker's grid (dirigible #9491).
+     *
+     * @param catalog the model catalog, or {@code null}
+     * @param entity the slots entity
+     * @param step the minutes between two slots
+     * @param open the opening time the grid starts at, {@code HH:MM}
+     * @return the refusal, carrying the key and the parameters
+     */
+    public static ValidationException slotsGrid(String catalog, Label entity, int step, String open) {
+        return refusal(catalog, SLOTS_GRID_KEY, SLOTS_GRID_TEXT, null, "entity", entity, "step", step, "open", open);
+    }
+
+    /**
+     * The refusal of a slot another record holds (dirigible #9491).
+     *
+     * @param catalog the model catalog, or {@code null}
+     * @param entity the slots entity
+     * @param field the property holding the slot's start
+     * @return the refusal, carrying the key, the parameters and the field; wrapped in a 409 by the
+     *         caller
+     */
+    public static ValidationException slotsBooked(String catalog, Label entity, String field) {
+        return refusal(catalog, SLOTS_BOOKED_KEY, SLOTS_BOOKED_TEXT, field, "entity", entity);
+    }
+
+    /**
+     * The refusal of a slot another record holds for the same resource (dirigible #9491).
+     *
+     * @param catalog the model catalog, or {@code null}
+     * @param entity the slots entity
+     * @param resource the relation the slots are booked per
+     * @param field the property holding the slot's start
+     * @return the refusal, carrying the key, the parameters and the field; wrapped in a 409 by the
+     *         caller
+     */
+    public static ValidationException slotsBookedFor(String catalog, Label entity, Label resource, String field) {
+        return refusal(catalog, SLOTS_BOOKED_FOR_KEY, SLOTS_BOOKED_FOR_TEXT, field, "entity", entity, "resource", resource);
+    }
+
+    /**
      * The refusal of a change to a detail whose master - or an ancestor further up - is append-only.
      *
      * @param catalog the model catalog, or {@code null}
@@ -453,14 +586,32 @@ public final class RecordRefusals {
     }
 
     /**
-     * The body a hand-written generated endpoint answers a refusal with - the one a generated
-     * controller's refusal carries ({@code message}, {@code messageKey}, {@code messageParams},
-     * {@code field}), plus {@code error} holding the same text for the clients that read the older
-     * {@code {"error": reason}} shape.
+     * The body a hand-written generated endpoint answers a refusal with - the platform's one refusal
+     * body (dirigible #9547): {@code status}, {@code error} = the HTTP phrase, {@code message},
+     * {@code messageKey} + {@code messageParams}, {@code field}, and the {@code requestId} of the
+     * request when one is bound.
      *
+     * @param status the HTTP status the endpoint answers with, 400 or 409
      * @param refusal the refusal
      * @return the body, to be serialized as JSON
      */
+    public static Map<String, Object> body(int status, ValidationException refusal) {
+        return RefusalBody.of(HttpStatusCode.valueOf(status), refusal.getMessage(), refusal.getMessageKey(), refusal.getMessageParams(),
+                refusal.getField());
+    }
+
+    /**
+     * The body an endpoint generated before dirigible #9547 answers a refusal with - {@code message},
+     * {@code messageKey}, {@code messageParams}, {@code field}, plus {@code error} holding the same
+     * text for the clients that read the older {@code {"error": reason}} shape. Kept so those
+     * applications compile against this SDK; a regeneration calls
+     * {@link #body(int, ValidationException)}.
+     *
+     * @param refusal the refusal
+     * @return the body, to be serialized as JSON
+     * @deprecated use {@link #body(int, ValidationException)}, the platform's one refusal body
+     */
+    @Deprecated
     public static Map<String, Object> body(ValidationException refusal) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("error", refusal.getMessage());
@@ -492,7 +643,7 @@ public final class RecordRefusals {
             }
         }
         Map<String, Object> values = CheckMessages.params(named);
-        String messageKey = catalog == null || catalog.isBlank() ? null : catalog + ".checks." + key;
+        String messageKey = CheckMessages.checkKey(catalog, key);
         return new ValidationException(CheckMessages.resolve(language, catalogs, messageKey, text, values), messageKey, values, field);
     }
 }

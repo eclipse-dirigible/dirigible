@@ -21,7 +21,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 
+import io.restassured.path.json.JsonPath;
 import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
@@ -57,6 +59,11 @@ import org.springframework.beans.factory.annotation.Autowired;
  * same person on another project-month is accepted - so the key is composite, not a single-column
  * unique wearing a composite name.</li>
  * </ol>
+ *
+ * <p>
+ * dirigible #9306: a key over ONE to-one relation - one shop per company - is the same constraint
+ * over the relation's FK column alone. A second shop for the same company is answered 409 with the
+ * authored message and its catalog key, and a shop for another company is accepted.
  */
 class IntentCrossModelUniqueIT extends IntegrationTest {
 
@@ -75,6 +82,10 @@ class IntentCrossModelUniqueIT extends IntegrationTest {
 
             entities:
               - name: Employee
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string,  required: true, length: 100 }
+              - name: Company
                 fields:
                   - { name: id,   type: integer, primaryKey: true, generated: true }
                   - { name: name, type: string,  required: true, length: 100 }
@@ -101,6 +112,14 @@ class IntentCrossModelUniqueIT extends IntegrationTest {
                 relations:
                   - { name: ProjectTimesheet, kind: manyToOne, to: ProjectTimesheet, required: true }
                   - { name: Employee, kind: manyToOne, to: Employee, model: employees, required: true }
+              - name: Shop
+                unique:
+                  - { fields: [Company], message: "This company already has a shop" }
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string,  length: 100 }
+                relations:
+                  - { name: Company, kind: manyToOne, to: Company, model: employees, required: true }
             """;
 
     @Autowired
@@ -124,6 +143,7 @@ class IntentCrossModelUniqueIT extends IntegrationTest {
         synchronizationProcessor.forceProcessSynchronizers();
 
         assertSecondTimesheetForTheSamePersonAndMonthIsRefused();
+        assertSecondShopForTheSameCompanyIsRefused();
     }
 
     /**
@@ -143,6 +163,73 @@ class IntentCrossModelUniqueIT extends IntegrationTest {
         String repositoryCode = contentOf(CONSUMER, "gen/" + CONSUMER_MODEL + "/data/employeetimesheet/EmployeeTimesheetRepository.java");
         assertTrue(repositoryCode.contains("This employee already has a timesheet for this project-month"),
                 "the generated repository must carry the authored conflict message");
+
+        assertTrue(Pattern.compile("\"name\":\\s*\"Shop_Company\",\\s*\"columns\":\\s*\\[\"SHOP_COMPANY\"\\]")
+                          .matcher(schema)
+                          .find(),
+                "a key over one to-one relation is a unique index over its FK column alone: " + schema);
+        assertTrue(
+                contentOf(CONSUMER, "gen/" + CONSUMER_MODEL + "/data/shop/ShopRepository.java").contains("This company already has a shop"),
+                "the generated repository must carry the authored conflict message of the one-relation key");
+    }
+
+    /**
+     * #9306: one shop per company. The second shop of a company is refused with the authored message,
+     * through its catalog key; a shop of another company is accepted.
+     */
+    private void assertSecondShopForTheSameCompanyIsRefused() {
+        String companies = "/services/java/" + OWNER + "/gen/" + OWNER_MODEL + "/api/company/CompanyController";
+        String shops = "/services/java/" + CONSUMER + "/gen/" + CONSUMER_MODEL + "/api/shop/ShopController";
+
+        AtomicInteger acmeId = new AtomicInteger();
+        AtomicInteger globexId = new AtomicInteger();
+        restAssuredExecutor.execute(() -> acmeId.set(given().contentType("application/json")
+                                                            .body("{\"Name\":\"Acme\"}")
+                                                            .when()
+                                                            .post(companies)
+                                                            .then()
+                                                            .statusCode(200)
+                                                            .extract()
+                                                            .path("Id")));
+        restAssuredExecutor.execute(() -> globexId.set(given().contentType("application/json")
+                                                              .body("{\"Name\":\"Globex\"}")
+                                                              .when()
+                                                              .post(companies)
+                                                              .then()
+                                                              .statusCode(200)
+                                                              .extract()
+                                                              .path("Id")));
+
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .body(shop(acmeId.get()))
+                                                 .when()
+                                                 .post(shops)
+                                                 .then()
+                                                 .statusCode(200));
+        restAssuredExecutor.execute(() -> {
+            JsonPath body = given().contentType("application/json")
+                                   .body(shop(acmeId.get()))
+                                   .when()
+                                   .post(shops)
+                                   .then()
+                                   .statusCode(409)
+                                   .extract()
+                                   .jsonPath();
+            assertEquals("This company already has a shop", body.getString("message"), "the second shop of a company: " + body.prettify());
+            assertTrue(String.valueOf(body.getString("messageKey"))
+                             .endsWith("checks.Shop_unique_Shop_Company"),
+                    "the refusal is translated through the key's catalog entry: " + body.prettify());
+        });
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .body(shop(globexId.get()))
+                                                 .when()
+                                                 .post(shops)
+                                                 .then()
+                                                 .statusCode(200));
+    }
+
+    private static String shop(int companyId) {
+        return "{\"Company\":" + companyId + ",\"Name\":\"Shop\"}";
     }
 
     /**

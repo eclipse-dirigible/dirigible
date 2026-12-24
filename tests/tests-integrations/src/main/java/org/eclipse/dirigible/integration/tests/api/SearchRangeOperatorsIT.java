@@ -12,6 +12,7 @@ package org.eclipse.dirigible.integration.tests.api;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.both;
 import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.lessThan;
@@ -27,6 +28,9 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
 import org.eclipse.dirigible.repository.api.IRepository;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.repository.api.IResource;
 import org.eclipse.dirigible.tests.base.IntegrationTest;
@@ -75,7 +79,14 @@ class SearchRangeOperatorsIT extends IntegrationTest {
     private static final String HOURS = "Appointment slots run from 09:00 to 18:00";
     private static final String GRID = "Appointment slots start every 30 minutes from 09:00";
     private static final String BOOKED = "This Appointment slot is already booked for this Employee";
-    private static final String BOOKED_BG = "Служителят вече има запазен час в този слот";
+    /**
+     * The platform's Bulgarian sentences, the entity and the resource named by the project's labels
+     * (#9491).
+     */
+    private static final String HOURS_BG = "Часовете за „Преглед“ са от 09:00 до 18:00";
+    private static final String BOOKED_BG = "Този час за „Преглед“ вече е запазен за този запис „Служител“";
+    /** The project's own wording of one sentence, which wins over the platform's. */
+    private static final String GRID_BG = "Прегледите започват на всеки {step} минути от {open}";
 
     /**
      * Booking carries the day-edge rows the range search reads, so it is no slots entity: its rows lie
@@ -120,14 +131,15 @@ class SearchRangeOperatorsIT extends IntegrationTest {
             """;
 
     /**
-     * A translator's overlay of the booked refusal, under the key the generated en-US catalog writes.
+     * A translator's overlay: the labels of the entity and of the resource the slots are booked per,
+     * and the project's own wording of the grid refusal, under the key the generated en-US catalog
+     * writes.
      */
     private static final String BG_OVERLAY = """
             {
               "range-model": {
-                "checks": {
-                  "Appointment_slots_booked": "Служителят вече има запазен час в този слот"
-                }
+                "checks": { "slotsGrid": "%s" },
+                "t": { "%s": "Преглед", "%s": "Служител" }
               }
             }
             """;
@@ -174,8 +186,12 @@ class SearchRangeOperatorsIT extends IntegrationTest {
         writeResource(projectPath() + "/app.intent", INTENT);
         generateProject();
         String catalog = contentOf(projectPath() + "/i18n/en-US/range.model.json");
-        assertTrue(catalog.contains("\"Appointment_slots_booked\": \"" + BOOKED + "\""), catalog);
-        writeResource(projectPath() + "/i18n/bg-BG/range.model.json", BG_OVERLAY);
+        // One shared sentence per rule (#9491): the entity and the resource are placeholders, filled with
+        // their labels in the reader's language.
+        assertTrue(catalog.contains("\"slotsBookedFor\": \"This {entity} slot is already booked for this {resource}\""), catalog);
+        String model = contentOf(projectPath() + "/range.model");
+        writeResource(projectPath() + "/i18n/bg-BG/range.model.json",
+                BG_OVERLAY.formatted(GRID_BG, dataName(model, "Appointment", null), dataName(model, "Appointment", "Employee")));
         publishProject();
         synchronizationProcessor.forceProcessSynchronizers();
 
@@ -184,11 +200,18 @@ class SearchRangeOperatorsIT extends IntegrationTest {
         post(APPOINTMENTS, appointment(MONDAY, 8, 30, 2), null, 400).body("message", equalTo(HOURS));
         post(APPOINTMENTS, appointment(MONDAY, 18, 0, 2), null, 400).body("message", equalTo(HOURS));
         post(APPOINTMENTS, appointment(MONDAY, 10, 7, 2), null, 400).body("message", equalTo(GRID));
+        post(APPOINTMENTS, appointment(MONDAY, 8, 30, 2), "bg", 400).body("message", equalTo(HOURS_BG))
+                                                                    .body("messageKey", endsWith(".checks.slotsHours"));
+        post(APPOINTMENTS, appointment(MONDAY, 10, 7, 2), "bg", 400).body("message", equalTo(GRID_BG.replace("{step}", "30")
+                                                                                                    .replace("{open}", "09:00")));
 
         // A free slot is booked; the same slot for the same Employee is taken, in the reader's language.
         int booked = id(post(APPOINTMENTS, appointment(MONDAY, 10, 0, 2), null, 200));
         post(APPOINTMENTS, appointment(MONDAY, 10, 0, 2), null, 409).body("message", equalTo(BOOKED));
-        post(APPOINTMENTS, appointment(MONDAY, 10, 0, 2), "bg", 409).body("message", equalTo(BOOKED_BG));
+        post(APPOINTMENTS, appointment(MONDAY, 10, 0, 2), "bg", 409).body("message", equalTo(BOOKED_BG))
+                                                                    // the key and the start property, as every other refusal (#9359)
+                                                                    .body("messageKey", endsWith(".checks.slotsBookedFor"))
+                                                                    .body("field", equalTo("At"));
         // ...and free for another Employee.
         int other = id(post(APPOINTMENTS, appointment(MONDAY, 10, 0, 1), null, 200));
 
@@ -253,6 +276,37 @@ class SearchRangeOperatorsIT extends IntegrationTest {
     private static int id(ValidatableResponse created) {
         return created.extract()
                       .path("Id");
+    }
+
+    /**
+     * The data name of an entity, or of one of its properties, in the generated model - the key its
+     * label is translated under.
+     */
+    private static String dataName(String model, String entity, String property) {
+        for (JsonElement candidate : JsonParser.parseString(model)
+                                               .getAsJsonObject()
+                                               .getAsJsonObject("model")
+                                               .getAsJsonArray("entities")) {
+            JsonObject entityObject = candidate.getAsJsonObject();
+            if (!entity.equals(entityObject.get("name")
+                                           .getAsString())) {
+                continue;
+            }
+            if (property == null) {
+                return entityObject.get("dataName")
+                                   .getAsString();
+            }
+            for (JsonElement field : entityObject.getAsJsonArray("properties")) {
+                if (property.equals(field.getAsJsonObject()
+                                         .get("name")
+                                         .getAsString())) {
+                    return field.getAsJsonObject()
+                                .get("dataName")
+                                .getAsString();
+                }
+            }
+        }
+        throw new IllegalStateException("The model has no " + entity + (property == null ? "" : "." + property));
     }
 
     private String contentOf(String path) {

@@ -10,6 +10,8 @@
 package org.eclipse.dirigible.integration.tests.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.InputStream;
@@ -26,10 +28,18 @@ import org.junit.jupiter.api.Test;
  *
  * <p>
  * A Harmonia date picker left unconfigured displays and parses in the document's language, or
- * absent one the browser's, which is a silent corruption rather than a cosmetic mismatch:
- * {@code 06.09.2026} typed into an m/d/yyyy field is a perfectly valid 9 June, saved without a
- * warning. So the picker is handed {@code HarmoniaFormat.pickerConfig()} - the instance pattern
- * translated into the order/delimiter/width triple the widget takes - everywhere a date is entered.
+ * absent one the browser's, not in the instance pattern, which is a silent corruption rather than a
+ * cosmetic mismatch: on an English page {@code 06/09/2026} is a perfectly valid 9 June, saved
+ * without a warning, whatever day the instance pattern reads it as. So the picker is handed
+ * {@code HarmoniaFormat.pickerConfig()} - the instance pattern translated into the
+ * order/delimiter/width triple the widget takes - everywhere a date is entered. Harmonia refuses a
+ * typed date in any other shape itself; the picker is handed the sentence to refuse it with in the
+ * user's language. A dotted date and a year-first one name their own order, so
+ * {@code HarmoniaFormat.readTypedDate} respells them for the picker first (#9565); that every
+ * picker of a page is reached is {@code TypedDateHarmoniaIT}'s to prove, in a browser. A time
+ * picker takes its clock from the Timestamp pattern the same way, through
+ * {@code HarmoniaFormat.timePickerConfig()}, and a date-time picker through
+ * {@code HarmoniaFormat.pickerConfig('dateTime')}.
  *
  * <p>
  * The derivation itself is exercised by evaluating the shipped {@code format.js} in a polyglot
@@ -46,9 +56,15 @@ class HarmoniaDateFormatIT {
     /** A user's Number pattern with a dot grouping and a comma decimal - "1.234,56". */
     private static final String COMMA_DECIMAL = "#.##0,00";
 
+    /** The translated refusal of a typed date, as every date picker popup names it. */
+    private static final String DATE_HINT_LABEL =
+            ":data-invalid-label=\"T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })\"";
+
     /** The generated / shipped surfaces where a date is entered. */
     private static final List<String> PICKER_SURFACES =
-            List.of("/META-INF/dirigible/template-application-ui-harmonia-java/ui/perspective/manage/form-view.html.template",
+            List.of("/META-INF/dirigible/admin/index.html", "/META-INF/dirigible/application/index.html",
+                    "/META-INF/dirigible/partner/index.html", "/META-INF/dirigible/personal/index.html",
+                    "/META-INF/dirigible/template-application-ui-harmonia-java/ui/perspective/manage/form-view.html.template",
                     "/META-INF/dirigible/template-application-ui-harmonia-java/ui/perspective/manage/list-view.html.template",
                     "/META-INF/dirigible/template-application-ui-harmonia-java/ui/perspective/document/document-view.html.template",
                     "/META-INF/dirigible/template-application-ui-harmonia-java/ui/perspective/report-file/index.html.template",
@@ -126,10 +142,8 @@ class HarmoniaDateFormatIT {
     }
 
     /**
-     * A value typed in a shape other than the configured one is handed by the picker to the browser's
-     * Date constructor, which reads {@code 06.09.2026} month first: 9 June under the default ISO
-     * pattern (#7591). A dotted date is read day first and respelled in the instance pattern, which the
-     * picker then reads as configured.
+     * The picker refuses a typed date in neither the instance pattern nor ISO, so one that names its
+     * own order - dotted, day first (#7591), or opening with the year - is respelled for it (#9565).
      */
     @Test
     void aDottedDateIsReadDayFirstWhateverThePattern() {
@@ -146,44 +160,52 @@ class HarmoniaDateFormatIT {
         // No picker configuration: the picker keeps its locale default, and ISO is what it always reads.
         try (Context context = load("MMMM d, yyyy")) {
             assertEquals("2026-09-06", typed(context, "06.09.2026"));
-            assertEquals("null", typed(context, "6/9/2026"));
         }
     }
 
     /**
-     * A value already in the configured shape, or no numeric date at all, is the picker's own to read.
+     * A page generated before the pickers took a configuration has them read the page language's order,
+     * where the instance pattern's spelling could name another day, so it gets ISO.
+     */
+    @Test
+    void aPickerNotConfiguredFromThePatternIsHandedIso() {
+        for (String pattern : List.of("yyyy-MM-dd", "dd.MM.yyyy", "dd/MM/yyyy")) {
+            try (Context context = load(pattern)) {
+                assertEquals("2026-09-06", eval(context, "HarmoniaFormat.readTypedDate('06.09.2026', false)").asString(), pattern);
+            }
+        }
+    }
+
+    /**
+     * A value in the configured shape is the picker's to read, a dotted pattern of another order
+     * included.
      */
     @Test
     void aValueInTheConfiguredShapeIsLeftToThePicker() {
         try (Context context = load(null)) {
-            assertEquals("null", typed(context, "2026-09-06"));
-            assertEquals("null", typed(context, "Sep 6, 2026"));
-            assertEquals("null", typed(context, ""));
+            assertLeftToThePicker(context, "2026-09-06", "Sep 6, 2026", "");
         }
         try (Context context = load("dd.MM.yyyy")) {
-            assertEquals("null", typed(context, "06.09.2026"));
-            assertEquals("null", typed(context, "6.9.26"));
+            assertLeftToThePicker(context, "06.09.2026", "6.9.26");
+        }
+        try (Context context = load("MM.dd.yyyy")) {
+            assertLeftToThePicker(context, "09.06.2026");
         }
         try (Context context = load("MM/dd/yyyy")) {
-            assertEquals("null", typed(context, "09/06/2026"));
+            assertLeftToThePicker(context, "09/06/2026");
         }
     }
 
     /**
-     * A numeric date whose separator implies no order is refused rather than guessed, and so is a day
-     * that does not exist - the picker would roll 31.02 over into March.
+     * A numeric date whose separator implies no order is not guessed at, and a day that does not exist
+     * is not rolled over into the next month: both reach the picker as typed, which refuses them.
      */
     @Test
-    void anAmbiguousOrImpossibleDateIsRefused() {
-        try (Context context = load(null)) {
-            assertEquals("refused", typed(context, "6/9/2026"));
-            assertEquals("refused", typed(context, "06-09-2026"));
-            assertEquals("refused", typed(context, "31.02.2026"));
-            assertEquals("refused", typed(context, "2026-02-31"));
-        }
-        try (Context context = load("dd.MM.yyyy")) {
-            assertEquals("refused", typed(context, "31.02.2026"));
-            assertEquals("refused", typed(context, "6/9/2026"));
+    void anAmbiguousOrImpossibleDateIsLeftForThePickerToRefuse() {
+        for (String pattern : List.of("yyyy-MM-dd", "dd.MM.yyyy", "MM/dd/yyyy", "MMMM d, yyyy")) {
+            try (Context context = load(pattern)) {
+                assertLeftToThePicker(context, "31.02.2026", "2026.02.31", "06-09-2026", "6/9/2026");
+            }
         }
     }
 
@@ -264,6 +286,82 @@ class HarmoniaDateFormatIT {
         }
     }
 
+    /**
+     * Harmonia refuses a typed date in any other shape than the configured one or ISO, with an English
+     * sentence unless the popup names its own; every date picker names the translated one, which also
+     * tells the user the shape it takes.
+     */
+    @Test
+    void everyDatePickerRefusesInTheUsersLanguage() throws Exception {
+        for (String surface : PICKER_SURFACES) {
+            String content = read(surface);
+
+            assertEquals(occurrences(content, "x-h-date-picker-popup="), occurrences(content, DATE_HINT_LABEL),
+                    surface + " has a date picker that refuses a typed date in English");
+        }
+    }
+
+    /**
+     * The clock of a time picker follows the instance Timestamp pattern, as the date pickers follow the
+     * Date pattern; left to Harmonia it is the page language's, a 12-hour clock in English.
+     */
+    @Test
+    void theTimePickerClockFollowsTheTimestampPattern() {
+        try (Context context = load(null)) {
+            assertFalse(eval(context, "HarmoniaFormat.timePickerConfig().is12Hour").asBoolean(), "the default pattern is HH:mm:ss");
+        }
+        try (Context context = load(null, "MM/dd/yyyy hh:mm a")) {
+            assertTrue(eval(context, "HarmoniaFormat.timePickerConfig().is12Hour").asBoolean());
+        }
+        try (Context context = load(null, "dd.MM.yyyy H:mm")) {
+            assertFalse(eval(context, "HarmoniaFormat.timePickerConfig().is12Hour").asBoolean());
+        }
+        // Quoted text is a literal: the h of 'Uhr' names no hour.
+        try (Context context = load(null, "dd.MM.yyyy HH:mm 'Uhr'")) {
+            assertFalse(eval(context, "HarmoniaFormat.timePickerConfig().is12Hour").asBoolean(), "a quoted literal is not an hour field");
+        }
+    }
+
+    /**
+     * A date-time picker's time editor takes the same clock; it stayed on a 24-hour clock under an
+     * {@code h} / {@code K} Timestamp pattern while the time pickers beside it showed AM / PM.
+     */
+    @Test
+    void theDateTimePickerClockFollowsTheTimestampPattern() {
+        try (Context context = load(null)) {
+            assertFalse(eval(context, "HarmoniaFormat.pickerConfig('dateTime').is12Hour").asBoolean(), "the default pattern is HH:mm:ss");
+            assertTrue(eval(context, "HarmoniaFormat.pickerConfig().is12Hour === undefined").asBoolean(), "a date picker has no clock");
+        }
+        try (Context context = load(null, "MM/dd/yyyy hh:mm a")) {
+            assertTrue(eval(context, "HarmoniaFormat.pickerConfig('dateTime').is12Hour").asBoolean());
+            assertEquals("MDY", eval(context, "HarmoniaFormat.pickerConfig('dateTime').order").asString(),
+                    "the date half is still described");
+        }
+        try (Context context = load(null, "dd.MM.yyyy H:mm")) {
+            assertFalse(eval(context, "HarmoniaFormat.pickerConfig('dateTime').is12Hour").asBoolean());
+        }
+        try (Context context = load(null, "dd.MM.yyyy HH:mm 'Uhr'")) {
+            assertFalse(eval(context, "HarmoniaFormat.pickerConfig('dateTime').is12Hour").asBoolean(),
+                    "a quoted literal is not an hour field");
+        }
+    }
+
+    @Test
+    void everyTimePickerIsConfiguredFromTheInstancePattern() throws Exception {
+        String configured = "x-h-time-picker=\"HarmoniaFormat.timePickerConfig()\"";
+        int pickers = 0;
+        for (String surface : PICKER_SURFACES) {
+            String content = read(surface);
+
+            // Every x-h-time-picker that is not one of its parts (-trigger, -input) is the configured wrapper.
+            assertEquals(occurrences(content, "x-h-time-picker"),
+                    occurrences(content, "x-h-time-picker-") + occurrences(content, configured),
+                    surface + " has a time picker whose clock is the page language's");
+            pickers += occurrences(content, configured);
+        }
+        assertTrue(pickers > 0, "no surface declares a configured time picker - has the markup moved?");
+    }
+
     /** A date column filters through the same picker, not a native input in the browser's locale. */
     @Test
     void theListColumnFilterIsThePickerToo() throws Exception {
@@ -283,12 +381,24 @@ class HarmoniaDateFormatIT {
         return context.eval("js", expression);
     }
 
-    /** What readTypedDate makes of a typed value: the respelled value, "refused" or "null". */
+    /** What readTypedDate respells a typed value to, null when it leaves the value as typed. */
     private static String typed(Context context, String text) {
-        context.getBindings("js")
-               .putMember("__typed", text);
-        return eval(context, "(function (r) { return r === null ? 'null' : r.refused ? 'refused' : r.value; })"
-                + "(HarmoniaFormat.readTypedDate(__typed))").asString();
+        Value respelled = eval(context, "HarmoniaFormat.readTypedDate(" + jsString(text) + ")");
+        return respelled.isNull() ? null : respelled.asString();
+    }
+
+    private static void assertLeftToThePicker(Context context, String... texts) {
+        for (String text : texts) {
+            assertNull(typed(context, text), "[" + text + "] must reach the picker as typed");
+        }
+    }
+
+    private static int occurrences(String content, String token) {
+        int count = 0;
+        for (int at = content.indexOf(token); at >= 0; at = content.indexOf(token, at + token.length())) {
+            count++;
+        }
+        return count;
     }
 
     private static Context load(String datePattern) {
@@ -315,19 +425,19 @@ class HarmoniaDateFormatIT {
                                  .build();
         StringBuilder stored = new StringBuilder("var __stored = {};");
         if (datePattern != null) {
-            stored.append("__stored['codbex.harmonia.format.date'] = '")
-                  .append(datePattern)
-                  .append("';");
+            stored.append("__stored['codbex.harmonia.format.date'] = ")
+                  .append(jsString(datePattern))
+                  .append(";");
         }
         if (dateTimePattern != null) {
-            stored.append("__stored['codbex.harmonia.format.datetime'] = '")
-                  .append(dateTimePattern)
-                  .append("';");
+            stored.append("__stored['codbex.harmonia.format.datetime'] = ")
+                  .append(jsString(dateTimePattern))
+                  .append(";");
         }
         if (numberPattern != null) {
-            stored.append("__stored['codbex.harmonia.format.number'] = '")
-                  .append(numberPattern)
-                  .append("';");
+            stored.append("__stored['codbex.harmonia.format.number'] = ")
+                  .append(jsString(numberPattern))
+                  .append(";");
         }
         context.eval("js",
                 "var window = this; " + stored + " var localStorage = { getItem: function (k) { return __stored[k] || null; } };");
@@ -337,6 +447,15 @@ class HarmoniaDateFormatIT {
             throw new IllegalStateException("Failed to evaluate " + FORMAT_JS, ex);
         }
         return context;
+    }
+
+    /**
+     * A JavaScript string literal of the value, so a pattern with a quoted literal stays one string.
+     */
+    private static String jsString(String value) {
+        return "'" + value.replace("\\", "\\\\")
+                          .replace("'", "\\'")
+                + "'";
     }
 
     private static String read(String resource) throws Exception {

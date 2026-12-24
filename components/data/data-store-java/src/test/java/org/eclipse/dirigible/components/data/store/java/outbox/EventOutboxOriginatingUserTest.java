@@ -116,7 +116,7 @@ class EventOutboxOriginatingUserTest {
         outbox.prepare();
         EventOutbox.Batch batch;
         try (OriginatingUser.Binding binding = OriginatingUser.bind("alice")) {
-            batch = outbox.record(session, List.of(new DomainEvent(TOPIC, "{}")));
+            batch = record(List.of(new DomainEvent(TOPIC, "{}")));
         }
 
         // Dispatched off the writer's binding: the user comes from the entry, not from the thread.
@@ -129,7 +129,7 @@ class EventOutboxOriginatingUserTest {
     void the_relay_redelivers_as_the_user_whose_write_recorded_the_event() throws SQLException {
         outbox.prepare();
         try (OriginatingUser.Binding binding = OriginatingUser.bind("alice")) {
-            outbox.record(session, List.of(new DomainEvent(TOPIC, "{}")));
+            record(List.of(new DomainEvent(TOPIC, "{}")));
         }
 
         // The relay job's thread has no user of its own.
@@ -142,7 +142,7 @@ class EventOutboxOriginatingUserTest {
     @Test
     void an_event_raised_without_a_user_is_published_without_one() throws SQLException {
         outbox.prepare();
-        outbox.record(session, List.of(new DomainEvent(TOPIC, "{}")));
+        record(List.of(new DomainEvent(TOPIC, "{}")));
 
         assertThat(storedUsers()).containsExactly((String) null);
         outbox.relay();
@@ -165,7 +165,7 @@ class EventOutboxOriginatingUserTest {
         outbox.prepare();
         EventOutbox.Batch batch;
         try (OriginatingUser.Binding binding = OriginatingUser.bind("alice", "bg")) {
-            batch = outbox.record(session, List.of(new DomainEvent(TOPIC, "{}")));
+            batch = record(List.of(new DomainEvent(TOPIC, "{}")));
         }
 
         batch.dispatch();
@@ -178,7 +178,7 @@ class EventOutboxOriginatingUserTest {
     void the_relay_redelivers_in_the_language_of_the_write() throws SQLException {
         outbox.prepare();
         try (OriginatingUser.Binding binding = OriginatingUser.bind("alice", "bg")) {
-            outbox.record(session, List.of(new DomainEvent(TOPIC, "{}")));
+            record(List.of(new DomainEvent(TOPIC, "{}")));
         }
         assertThat(storedLanguages()).containsExactly("bg");
 
@@ -192,7 +192,7 @@ class EventOutboxOriginatingUserTest {
     void an_event_raised_without_a_language_is_published_without_one() throws SQLException {
         outbox.prepare();
         try (OriginatingUser.Binding binding = OriginatingUser.bind("alice")) {
-            outbox.record(session, List.of(new DomainEvent(TOPIC, "{}")));
+            record(List.of(new DomainEvent(TOPIC, "{}")));
         }
 
         assertThat(storedLanguages()).containsExactly((String) null);
@@ -216,7 +216,7 @@ class EventOutboxOriginatingUserTest {
     void a_language_longer_than_any_real_tag_is_not_recorded() throws SQLException {
         outbox.prepare();
         try (OriginatingUser.Binding binding = OriginatingUser.bind("alice", "x".repeat(EventOutboxStore.LANGUAGE_MAX_LENGTH + 1))) {
-            outbox.record(session, List.of(new DomainEvent(TOPIC, "{}")));
+            record(List.of(new DomainEvent(TOPIC, "{}")));
         }
 
         assertThat(storedUsers()).containsExactly("alice");
@@ -242,7 +242,7 @@ class EventOutboxOriginatingUserTest {
         assertThat(publishedIn).containsExactly((String) null);
 
         try (OriginatingUser.Binding binding = OriginatingUser.bind("alice", "bg")) {
-            outbox.record(session, List.of(new DomainEvent(TOPIC, "{}")));
+            record(List.of(new DomainEvent(TOPIC, "{}")));
         }
         assertThat(storedLanguages()).containsExactly("bg");
     }
@@ -266,7 +266,7 @@ class EventOutboxOriginatingUserTest {
         assertThat(publishedAs).containsExactly((String) null);
 
         try (OriginatingUser.Binding binding = OriginatingUser.bind("alice", "bg")) {
-            outbox.record(session, List.of(new DomainEvent(TOPIC, "{}")));
+            record(List.of(new DomainEvent(TOPIC, "{}")));
         }
         assertThat(storedUsers()).containsExactly("alice");
         assertThat(storedLanguages()).containsExactly("bg");
@@ -321,5 +321,12 @@ class EventOutboxOriginatingUserTest {
                         throw e.getCause();
                     }
                 });
+    }
+
+    /** Records the events as a transaction that raised them does. */
+    private EventOutbox.Batch record(List<DomainEvent> events) {
+        EventOutbox.Collector collector = new EventOutbox.Collector(outbox);
+        collector.add(events);
+        return collector.record(session);
     }
 }

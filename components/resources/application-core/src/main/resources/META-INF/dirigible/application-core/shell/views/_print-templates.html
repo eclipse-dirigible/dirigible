@@ -83,7 +83,7 @@
   </div>
 
   <div x-show="$store.printTemplates.loading" x-cloak class="hbox items-center gap-2">
-    <span x-h-spinner></span>
+    <span x-h-spinner :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></span>
     <span x-h-text.muted class="text-sm" x-text="$store.printTemplates.t('shell.printTemplates.loading', 'Loading…')"></span>
   </div>
 
@@ -95,7 +95,7 @@
     </div>
   </div>
 
-  <div x-show="$store.printTemplates.templates.length > 0" x-h-table-container.scroll>
+  <div x-show="$store.printTemplates.templates.length > 0" x-h-table-container.scroll data-border="true">
     <table id="print-templates-table" x-h-table data-borders="rows">
       <thead x-h-table-header>
         <tr x-h-table-row>

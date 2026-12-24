@@ -1,5 +1,17 @@
 # engine-document
 
+**Contents**
+
+- The contract (read this first)
+- The print template catalogue (`PrintTemplateCatalog`)
+- Endpoints
+- Structure notes
+- Images in a template (`PrintImageResolver`)
+- Links in a template (`href`, #8615)
+- QR codes in a template (`PrintQrCodeEncoder`, #8608)
+- Renderer v1 limits (documented in `XslFoRenderer`, deliberate)
+- Registration
+
 Print templates for generated applications: the runtime half of the document-template engine
 (the authoring half is `modules/parsers/document` + `engine-intent`'s `PrintIntentGenerator`).
 Merged via PR [#6119](https://github.com/eclipse-dirigible/dirigible/pull/6119).
@@ -180,7 +192,7 @@ and the **multilingual translation overlay** all apply. The page then POSTs that
 feeder is called as the logged-in user (auth + tenant are the caller's). **Language:** the print
 dialog's chosen language drives BOTH halves — it is the `?lang=` that selects the CMS template folder
 (labels) AND is sent as the feeder GET's `Accept-Language` (via `api.get(url, { language: lang })`),
-because the repositories' multilingual overlay reads `User.getLanguage()`/`Accept-Language`; without
+because the repositories' multilingual overlay reads `User.findLanguage()`/`Accept-Language`; without
 that pin the nomenclature VALUES would translate to the UI locale while the template is in the print
 language (dirigible #6945). The JSON body is parsed with a **plain Gson**
 (`ToNumberPolicy.LONG_OR_DOUBLE`) — never `JsonHelper`/`GsonHelper` (the `@Expose` trap; and

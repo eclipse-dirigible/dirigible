@@ -27,10 +27,11 @@ import org.eclipse.dirigible.components.intent.model.ReportUnionMemberIntent;
 /**
  * The logical source a report's {@code union:} reads (dirigible #7946): one entity, named after the
  * report, whose fields are the columns every member maps - {@code source}, {@code counterparty},
- * {@code date}, {@code due} and {@code amount}, plus the to-one {@code columns:} its members pass
- * through (dirigible #8619). The parser validates a union report's dimensions, measures and
- * parameters against it and the generator resolves them against it, so a union report is an
- * ordinary report over that entity - its table being the generated {@code UNION ALL} view.
+ * {@code date}, {@code due} and {@code amount}, plus the {@code columns:} its members pass through
+ * - to-one (dirigible #8619) or scalar (dirigible #9567). The parser validates a union report's
+ * dimensions, measures and parameters against it and the generator resolves them against it, so a
+ * union report is an ordinary report over that entity - its table being the generated
+ * {@code UNION ALL} view.
  */
 public final class ReportUnion {
 
@@ -48,6 +49,17 @@ public final class ReportUnion {
     public static final String DEBIT = "debit";
     /** The credit side, of a union under a ledger kind (dirigible #8298). */
     public static final String CREDIT = "credit";
+    /** The member's document key, of a union under {@code kind: ledger} (dirigible #9336). */
+    public static final String ENTRY = "entry";
+    /** The member's own primary key, of a union under {@code kind: ledger} (dirigible #9336). */
+    public static final String LINE = "line";
+    /** The member's order among the union's members, of a union under {@code kind: ledger}. */
+    public static final String ORDINAL = "ordinal";
+    /**
+     * The flag column of a union whose members include an opening register (dirigible #9472): 1 for its
+     * rows.
+     */
+    public static final String OPENING = "openingRegister";
     /** The date function that reads a year number as the first day of that year. */
     public static final String START_OF_YEAR = "startOfYear";
 
@@ -70,16 +82,35 @@ public final class ReportUnion {
     /**
      * The union's to-one columns, in the order the view selects them: {@code counterparty} when the
      * members map it, then the pass-through {@code columns:} (dirigible #8619) in the order they are
-     * first declared.
+     * first declared - every one but the scalar columns ({@link #scalarColumns}).
      *
+     * @param model the intent model
      * @param report the union report
      * @return the logical names of the to-one columns
      */
-    public static List<String> toOneColumns(ReportIntent report) {
+    public static List<String> toOneColumns(IntentModel model, ReportIntent report) {
         Set<String> names = new LinkedHashSet<>();
         if (declares(report, ReportUnionMemberIntent::getCounterparty)) {
             names.add(COUNTERPARTY);
         }
+        Set<String> scalars = scalarColumns(model, report).keySet();
+        for (String name : passThroughColumns(report)) {
+            if (!scalars.contains(name)) {
+                names.add(name);
+            }
+        }
+        return new ArrayList<>(names);
+    }
+
+    /**
+     * Every name the members' {@code columns:} pass through, to-one or scalar, in the order they are
+     * first declared.
+     *
+     * @param report the union report
+     * @return the logical names
+     */
+    public static List<String> passThroughColumns(ReportIntent report) {
+        Set<String> names = new LinkedHashSet<>();
         for (ReportUnionMemberIntent member : report.getUnion()) {
             if (member != null) {
                 for (String name : member.getColumns()
@@ -91,6 +122,70 @@ public final class ReportUnion {
             }
         }
         return new ArrayList<>(names);
+    }
+
+    /**
+     * The union's scalar columns (dirigible #9567): the pass-through {@code columns:} no same-model
+     * member maps to a to-one path and one maps to a field path ({@link #fieldPath}) - an entry number,
+     * a document number, a note. A member that does not map one reads NULL, so an opening register
+     * shows no entry number beside the posted lines' own. Each is typed as the field of the first
+     * same-model member mapping it.
+     *
+     * @param model the intent model
+     * @param report the union report
+     * @return the field each scalar column is typed after, by logical name, in declared order
+     */
+    public static Map<String, FieldIntent> scalarColumns(IntentModel model, ReportIntent report) {
+        Map<String, FieldIntent> scalars = new LinkedHashMap<>();
+        for (String column : passThroughColumns(report)) {
+            FieldIntent first = null;
+            boolean toOne = false;
+            for (ReportUnionMemberIntent member : report.getUnion()) {
+                if (member == null || member.isCrossModel() || isBlank(member.getSource())) {
+                    continue;
+                }
+                EntityIntent entity = entity(model, member.getSource()
+                                                          .trim());
+                String path = mapping(member, column);
+                toOne |= toOnePath(model, entity, path) != null;
+                first = first != null ? first : fieldPath(model, entity, path);
+            }
+            if (!toOne && first != null) {
+                scalars.put(column, first);
+            }
+        }
+        return scalars;
+    }
+
+    /**
+     * The field a member path names: the entity's own field, or - one hop away - a field of the entity
+     * a SAME-model to-one of it points at ({@code JournalEntry.number} on a journal line).
+     *
+     * @param model the intent model
+     * @param entity the member entity
+     * @param path the member's path
+     * @return the field the path ends in, or null
+     */
+    public static FieldIntent fieldPath(IntentModel model, EntityIntent entity, String path) {
+        if (entity == null || isBlank(path)) {
+            return null;
+        }
+        String[] segments = path.trim()
+                                .split("\\.");
+        EntityIntent owner = entity;
+        if (segments.length == 2) {
+            RelationIntent hop = toOne(entity, segments[0]);
+            owner = hop == null || hop.isCrossModel() || hop.getTo() == null ? null : entity(model, hop.getTo());
+        }
+        if (owner == null || segments.length > 2) {
+            return null;
+        }
+        for (FieldIntent field : owner.getFields()) {
+            if (segments[segments.length - 1].equals(field.getName())) {
+                return field;
+            }
+        }
+        return null;
     }
 
     /**
@@ -190,31 +285,16 @@ public final class ReportUnion {
     }
 
     /**
-     * The union's logical entity, with a to-one relation for {@code counterparty}.
-     *
-     * @param report the union report
-     * @param counterpartyTo the entity {@code counterparty} points at, or null when the union declares
-     *        none or its target is not known here
-     * @param counterpartyModel the {@code uses:} alias owning that entity, or null for this model
-     * @return the entity, named after the report
-     */
-    public static EntityIntent entity(ReportIntent report, String counterpartyTo, String counterpartyModel) {
-        Map<String, Target> targets = new LinkedHashMap<>();
-        if (counterpartyTo != null) {
-            targets.put(COUNTERPARTY, new Target(counterpartyTo, counterpartyModel));
-        }
-        return entity(report, targets);
-    }
-
-    /**
      * The union's logical entity.
      *
      * @param report the union report
-     * @param targets what each of its to-one columns points at, by logical name - a column missing here
-     *        (its target is not known here) has no relation on the entity
+     * @param targets what each of its to-one columns points at, by logical name, in the order of
+     *        {@link #toOneColumns} - a column missing here (its target is not known here) has no
+     *        relation on the entity
+     * @param scalars its scalar columns ({@link #scalarColumns})
      * @return the entity, named after the report
      */
-    public static EntityIntent entity(ReportIntent report, Map<String, Target> targets) {
+    public static EntityIntent entity(ReportIntent report, Map<String, Target> targets, Map<String, FieldIntent> scalars) {
         EntityIntent entity = new EntityIntent();
         entity.setName(report.getName());
         List<FieldIntent> fields = new ArrayList<>();
@@ -225,29 +305,42 @@ public final class ReportUnion {
         if (declares(report, ReportUnionMemberIntent::getDue)) {
             fields.add(field(DUE, "date", false));
         }
+        if (hasOpeningRegister(report)) {
+            fields.add(field(OPENING, "integer", false));
+        }
         if (report.isLedgerKind()) {
             fields.add(field(DEBIT, "decimal", false));
             fields.add(field(CREDIT, "decimal", false));
         } else {
             fields.add(field(AMOUNT, "decimal", false));
         }
+        scalars.forEach((name, typed) -> fields.add(field(name, typed.getType(), false)));
         entity.setFields(fields);
         List<RelationIntent> relations = new ArrayList<>();
-        for (String column : toOneColumns(report)) {
-            Target target = targets.get(column);
-            if (target != null) {
-                RelationIntent relation = new RelationIntent();
-                relation.setName(column);
-                relation.setKind("manyToOne");
-                relation.setTo(target.to());
-                relation.setModel(target.model());
-                relations.add(relation);
-            }
-        }
+        targets.forEach((column, target) -> {
+            RelationIntent relation = new RelationIntent();
+            relation.setName(column);
+            relation.setKind("manyToOne");
+            relation.setTo(target.to());
+            relation.setModel(target.model());
+            relations.add(relation);
+        });
         if (!relations.isEmpty()) {
             entity.setRelations(relations);
         }
         return entity;
+    }
+
+    /**
+     * Whether any member is an opening-balance register ({@code opening: true}, dirigible #9472).
+     *
+     * @param report the union report
+     * @return whether the union carries the {@link #OPENING} flag column
+     */
+    public static boolean hasOpeningRegister(ReportIntent report) {
+        return report.getUnion()
+                     .stream()
+                     .anyMatch(member -> member != null && member.isOpening());
     }
 
     private static FieldIntent field(String name, String type, boolean required) {

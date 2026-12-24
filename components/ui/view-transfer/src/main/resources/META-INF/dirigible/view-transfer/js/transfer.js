@@ -33,6 +33,7 @@ transferView.controller('TransferController', ($scope, $http) => {
     $scope.allLogs = [];
     $scope.logs = [];
     $scope.autoScroll = true;
+    $scope.running = false;
 
     let transferWebsocket = null;
 
@@ -111,7 +112,21 @@ transferView.controller('TransferController', ($scope, $http) => {
 
     function transferData(config) {
         $scope.clearLog();
+        $scope.running = true;
         transferWebsocket.send(JSON.stringify(config));
+    }
+
+    $scope.stopTransfer = () => {
+        if ($scope.running && transferWebsocket) {
+            transferWebsocket.send('stop');
+        }
+    };
+
+    // the last line of a run: finished (with or without failures), stopped, or failed outright
+    function isClosingLine(text) {
+        return text.indexOf('Transfer has been finished') >= 0
+            || text.indexOf('Transfer has been stopped') >= 0
+            || text.indexOf('Transfer failed') >= 0;
     }
 
     function connect() {
@@ -142,9 +157,21 @@ transferView.controller('TransferController', ($scope, $http) => {
                     date: new Date().toISOString()
                 });
 
-                if (level === "ERROR" || level === "WARN") {
+                if (isClosingLine(message.data)) {
+                    $scope.$evalAsync(() => {
+                        $scope.running = false;
+                    });
+                }
+
+                if (level === "ERROR") { // a WARN (a skipped table) stays in the log: it is not a failure
                     statusBarHub.showError(message.data || fallbackMsg);
                 }
+            };
+
+            transferWebsocket.onclose = () => {
+                $scope.$evalAsync(() => {
+                    $scope.running = false;
+                });
             };
 
             transferWebsocket.onerror = (error) => {

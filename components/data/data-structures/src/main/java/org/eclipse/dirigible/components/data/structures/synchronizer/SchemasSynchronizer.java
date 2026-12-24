@@ -30,6 +30,7 @@ import org.eclipse.dirigible.components.data.structures.service.ViewService;
 import org.eclipse.dirigible.components.data.structures.synchronizer.schema.SchemaCreateProcessor;
 import org.eclipse.dirigible.components.data.structures.synchronizer.schema.SchemaPassConnection;
 import org.eclipse.dirigible.components.data.structures.synchronizer.table.TableAlterProcessor;
+import org.eclipse.dirigible.components.data.structures.synchronizer.table.TableIndexes;
 import org.eclipse.dirigible.components.data.structures.synchronizer.schema.SchemaUpdateProcessor;
 import org.eclipse.dirigible.database.sql.SqlFactory;
 import org.slf4j.Logger;
@@ -43,6 +44,7 @@ import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.text.ParseException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import static java.text.MessageFormat.format;
@@ -63,6 +65,12 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
      * The Constant FILE_EXTENSION_SCHEMA.
      */
     private static final String FILE_EXTENSION_SCHEMA = ".schema";
+
+    /**
+     * Appended to the content a schema with foreign keys is checksummed from, see
+     * {@link #checksumContent}.
+     */
+    private static final String RELATION_INDEXES_MARKER = "\nrelation-indexes:1";
 
     /**
      * The schema service.
@@ -142,6 +150,7 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
               .forEach(t -> {
                   t.setSchemaReference(schema);
                   // t.setSchema(schema.getName());
+                  indexForeignKeys(t);
                   t.setConstraints(carryConstraints(t));
                   TablesSynchronizer.assignParent(t);
               });
@@ -340,6 +349,62 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
                                 .filter(name -> !name.isEmpty())
                                 .toArray(String[]::new);
         return dropped.length == 0 ? null : dropped;
+    }
+
+    /**
+     * Declares a plain index for each foreign key of the table (#9488). The key itself never reaches
+     * the database (see {@link #carryConstraints}), and the index a database would keep for it went
+     * with it: every read of "the rows of this parent" scanned the child table. The index is over the
+     * key's columns, named by {@link TableIndexes#nameOf}, and is created with the table or added to
+     * one that exists - never dropped again, see {@link TableIndexes}.
+     *
+     * @param table the parsed table, its foreign keys still attached
+     */
+    static void indexForeignKeys(Table table) {
+        TableConstraints parsed = table.getConstraints();
+        if (parsed == null || parsed.getForeignKeys() == null) {
+            return;
+        }
+        for (TableConstraintForeignKey foreignKey : parsed.getForeignKeys()) {
+            if (foreignKey.getColumns() == null || foreignKey.getColumns().length == 0) {
+                continue;
+            }
+            String[] columns = Arrays.stream(foreignKey.getColumns())
+                                     .map(String::trim)
+                                     .toArray(String[]::new);
+            String name = TableIndexes.nameOf(table.getName(), columns);
+            if (table.getIndex(name) != null) {
+                continue;
+            }
+            TableIndex index = new TableIndex();
+            index.setName(name);
+            index.setType("");
+            index.setColumns(columns);
+            index.setTable(table);
+            table.getIndexes()
+                 .add(index);
+        }
+    }
+
+    /**
+     * The bytes a schema's change detection is computed from. A schema that declares a foreign key is
+     * told apart from the same file as a release before #9488 processed it, so the first pass after an
+     * upgrade parses it again and its alter adds the relation indexes to the tables that already exist,
+     * in every tenant - with no regeneration and no republish.
+     *
+     * @param location the schema location
+     * @param content the schema file
+     * @return the content, followed by the marker when the schema declares a foreign key
+     */
+    @Override
+    public byte[] checksumContent(String location, byte[] content) {
+        if (!new String(content, StandardCharsets.UTF_8).contains("\"foreignKey\"")) {
+            return content;
+        }
+        byte[] marker = RELATION_INDEXES_MARKER.getBytes(StandardCharsets.UTF_8);
+        byte[] marked = Arrays.copyOf(content, content.length + marker.length);
+        System.arraycopy(marker, 0, marked, content.length, marker.length);
+        return marked;
     }
 
     /**

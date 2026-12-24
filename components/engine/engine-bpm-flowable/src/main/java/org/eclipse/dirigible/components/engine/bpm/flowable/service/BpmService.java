@@ -424,6 +424,34 @@ public class BpmService {
     }
 
     /**
+     * The business keys of the running instances among {@code instanceIds}, in one query. An instance
+     * that has ended, or has no business key, is absent from the answer.
+     *
+     * @param instanceIds the process instance ids
+     * @return business key by process instance id
+     */
+    public Map<String, String> getBusinessKeys(Collection<String> instanceIds) {
+        Map<String, String> keys = new HashMap<>();
+        for (ProcessInstance instance : bpmProviderFlowable.getProcessInstances(instanceIds)) {
+            if (instance.getBusinessKey() != null) {
+                keys.put(instance.getId(), instance.getBusinessKey());
+            }
+        }
+        return keys;
+    }
+
+    /**
+     * The name of a process definition, or null when it is not there.
+     *
+     * @param processDefinitionId the definition id
+     * @return the name
+     */
+    public String getProcessDefinitionName(String processDefinitionId) {
+        ProcessDefinition definition = bpmProviderFlowable.getProcessDefinitionById(processDefinitionId);
+        return definition == null ? null : definition.getName();
+    }
+
+    /**
      * Gets the completed historic process instances.
      *
      * @return the process instances
@@ -620,20 +648,27 @@ public class BpmService {
      * and is refused when the task is separated from one this user completed (issue #8111), or when it
      * completes only claimed and nobody has claimed it (issue #8461).
      *
+     * <p>
+     * Every door a task is completed through comes here - the Inbox, the IDE's BPM view and the client
+     * SDK's {@code Tasks.complete} (issue #9691). A completion without a user (a job, a system step) is
+     * neither separated nor held to the claim, which is about a person, and records no completer.
+     *
      * @param taskId the task id
      * @param variables the completion's variables, as the caller sent them
      */
     public void completeTask(String taskId, Map<String, Object> variables) {
         Object action = variables == null ? null : variables.get(ACTION_VARIABLE);
         refuseSeparated(taskId, Optional.of(action == null ? "" : action.toString()));
-        refuseUnclaimed(taskId);
+        Optional<String> user = UserFacade.findName();
+        if (user.isPresent()) {
+            refuseUnclaimed(taskId);
+        }
         Map<String, Object> writable = writableVariables(taskId, variables);
         String key = bpmProviderFlowable.getTaskDefinitionKey(taskId);
-        String user = UserFacade.getName();
-        if (key != null && user != null) {
+        if (key != null && user.isPresent()) {
             writable = writable == null ? new HashMap<>() : writable;
-            writable.put(BpmProviderFlowable.COMPLETED_BY_PREFIX + key, user);
-            writable.put(BpmProviderFlowable.LAST_COMPLETED_BY, user);
+            writable.put(BpmProviderFlowable.COMPLETED_BY_PREFIX + key, user.get());
+            writable.put(BpmProviderFlowable.LAST_COMPLETED_BY, user.get());
             writable.put(BpmProviderFlowable.LAST_COMPLETED_LANGUAGE, UserFacade.findLanguage()
                                                                                 .orElse(null));
         }
@@ -657,7 +692,8 @@ public class BpmService {
      * @param completion the action a completion names (empty text for none), or empty for a claim
      */
     private void refuseSeparated(String taskId, Optional<String> completion) {
-        Optional<BpmProviderFlowable.Separation> separation = bpmProviderFlowable.getSeparation(taskId, UserFacade.getName());
+        Optional<BpmProviderFlowable.Separation> separation = bpmProviderFlowable.getSeparation(taskId, UserFacade.findName()
+                                                                                                                  .orElse(null));
         if (separation.isPresent()) {
             throw separationRefusal(separation.get(), completion);
         }

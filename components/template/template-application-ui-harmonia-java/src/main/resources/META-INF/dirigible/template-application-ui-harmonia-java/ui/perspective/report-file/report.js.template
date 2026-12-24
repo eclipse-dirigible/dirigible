@@ -7,41 +7,12 @@
 
 /*
  * Standalone report page for ${name}. Queries the generated Java report controller
- * (reportFileEntity): GET / (rows, with limit/offset), GET /count, POST /export (all rows). Carries
- * its own minimal fetch client so the page is self-contained (not part of the SPA shell).
+ * (reportFileEntity): GET / (rows, with limit/offset), GET /count, POST /export (all rows). The page
+ * is standalone (not part of the SPA shell) but calls through the shell's App.services.api, so the
+ * rows come in the language chosen in Settings, not the browser's (#9357), and a failure is the
+ * ApiError the shared apiErrors gate reads: a 400/409 refusal is quoted, anything else keeps the
+ * neutral fallback (#7151, #7263).
  */
-const reportHttp = {
-  // A failure carries the status and the server's text the way the shell's ApiError does, so the
-  // shared apiErrors gate decides what the page may show: a 400/409 refusal (a parameter the report
-  // controller rejected) is quoted, anything else keeps the neutral fallback (#7151, #7263).
-  async failure(r) {
-    const text = await r.text().catch(() => '');
-    let reason = '';
-    // The body's one sentence, read as every client reads it (#8856); a non-JSON body carries none.
-    try { reason = App.services.apiErrors.messageOf(JSON.parse(text)); } catch (_) { /* non-JSON */ }
-    const err = new Error('HTTP ' + r.status);
-    err.httpStatus = r.status;
-    err.errorMessage = reason;
-    return err;
-  },
-  async get(url) {
-    const r = await fetch(url, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' });
-    if (!r.ok) throw await this.failure(r);
-    const t = await r.text();
-    return t ? JSON.parse(t) : null;
-  },
-  async post(url, body) {
-    const r = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-      body: JSON.stringify(body || {}),
-      credentials: 'same-origin',
-    });
-    if (!r.ok) throw await this.failure(r);
-    const t = await r.text();
-    return t ? JSON.parse(t) : null;
-  },
-};
 
 document.addEventListener('alpine:init', () => {
   Alpine.data('reportPage', () => ({
@@ -52,10 +23,11 @@ document.addEventListener('alpine:init', () => {
     // The report's typed output columns (generation-time metadata) — the filterable surface. Each
     // entry is { key: <result-set alias>, kind: date|number|boolean|text }, driving the per-column
     // filter controls (date/number ranges, boolean select, text contains), plus the column's catalog
-    // id and default-language label (tId, label) that head it (#8671).
+    // id and default-language label (tId, label) that head it (#8671), and `whole` for a whole-number
+    // column, whose range inputs step by one so a fraction is refused before it is sent (#9542).
     reportColumns: [
 #foreach($column in $columns)
-      { key: '${column.aliasJs}', kind: #if($column.typeTypescript == "Date")'date'#elseif($column.typeTypescript == "number")'number'#elseif($column.typeTypescript == "boolean")'boolean'#{else}'text'#end, align: '${column.alignJs}', agg: '${column.aggregateJs}'#if($column.patternJs), pattern: '${column.patternJs}'#end, tId: '${column.tIdJs}', label: '${column.labelJs}' },
+      { key: '${column.aliasJs}', kind: #if($column.typeTypescript == "Date")'date'#elseif($column.typeTypescript == "number")'number'#elseif($column.typeTypescript == "boolean")'boolean'#{else}'text'#end, align: '${column.alignJs}', agg: '${column.aggregateJs}'#if($column.whole), whole: true#end#if($column.patternJs), pattern: '${column.patternJs}'#end, tId: '${column.tIdJs}', label: '${column.labelJs}' },
 #end
     ],
     // The report's declared runtime parameters (the .report `parameters` block - e.g. the balance
@@ -64,7 +36,7 @@ document.addEventListener('alpine:init', () => {
     reportParams: [
 #if($parameters)
 #foreach($parameter in $parameters)
-      { name: '${parameter.name}', tId: '${parameter.tId}', kind: #if($parameter.typeTypescript == "Date")'date'#elseif($parameter.typeTypescript == "number")'number'#{else}'text'#end },
+      { name: '${parameter.name}', tId: '${parameter.tId}', kind: #if($parameter.typeTypescript == "Date")'date'#elseif($parameter.typeTypescript == "number")'number'#{else}'text'#end#if($parameter.whole), whole: true#end },
 #end
 #end
     ],
@@ -106,6 +78,9 @@ document.addEventListener('alpine:init', () => {
     // Always an object: every open editor (the menu's and each chip's) binds its fields, and Alpine
     // re-reads those bindings while a closing editor is still on the page.
     filterDraft: {},
+    // Why Apply did nothing: a date its picker refused, in the edited filter or among the parameters.
+    filterPickError: '',
+    paramError: '',
     state: 'loading',   // loading | error | empty | no-results | default
     error: null,
     // An Export or Print that failed. Kept apart from `error`, which replaces the rows: those are
@@ -230,7 +205,8 @@ document.addEventListener('alpine:init', () => {
     // A preset's translated name - the select's options and the window named in the title.
     presetLabel(name) {
       const fallback = {
-        custom: 'Custom', last7Days: 'Last 7 days', last30Days: 'Last 30 days', currentMonth: 'Current month',
+        custom: 'Custom', last7Days: 'Last 7 days', last30Days: 'Last 30 days', next30Days: 'Next 30 days', next90Days: 'Next 90 days',
+        currentMonth: 'Current month',
         previousMonth: 'Previous month', currentQuarter: 'Current quarter', lastQuarter: 'Last quarter',
         yearToDate: 'Year to date', currentYear: 'Current year', previousYear: 'Previous year',
       };
@@ -280,6 +256,14 @@ document.addEventListener('alpine:init', () => {
     get activeFilterCount() { return this.conditions().length; },
 
     applyFilters() { this.page = 1; this.load(); },
+
+    // The parameters' own Apply. A date text its picker refused is not in `params`, which still hold
+    // the date before it, so the report is not run for a date the page does not show (#9645).
+    applyParameters() {
+      const [refused] = HarmoniaFormat.refusedPickers('params');
+      this.paramError = refused ? refused.message : '';
+      if (!refused) this.applyFilters();
+    },
 
     clearFilters() {
       for (const col of this.reportColumns) {
@@ -343,6 +327,7 @@ document.addEventListener('alpine:init', () => {
     // Open the editor for one column on a copy of its filter, so Cancel leaves the one in force untouched.
     openFilterEditor(key) {
       this.filterEditing = key;
+      this.filterPickError = '';
       this.filterDraft = { ...(this.filters[key] || this.blankFilter()) };
     },
     backToFilterMenu() { this.filterMenuEditing = false; this.filterEditing = null; this.filterDraft = {}; },
@@ -350,15 +335,22 @@ document.addEventListener('alpine:init', () => {
     get editedFilterColumn() { return this.reportColumns.find(c => c.key === this.filterEditing) || null; },
 
     // Apply writes the draft into `filters` and runs the one query it implies. A range entered back
-    // to front is meant the right way round.
+    // to front is meant the right way round. Answers whether the filter was applied, for a chip that
+    // closes itself: a date text its picker refused is not in the draft, so the editor stays open (#9645).
     applyFilterDraft() {
-      if (!this.filterEditing) return;
+      if (!this.filterEditing) return false;
+      const [refused] = HarmoniaFormat.refusedPickers('filter');
+      if (refused) {
+        this.filterPickError = refused.message;
+        return false;
+      }
       const draft = { ...this.filterDraft };
       if (draft.from && draft.to && draft.from > draft.to) [draft.from, draft.to] = [draft.to, draft.from];
       if (this.isBound(draft.min) && this.isBound(draft.max) && Number(draft.min) > Number(draft.max)) [draft.min, draft.max] = [draft.max, draft.min];
       this.filters[this.filterEditing] = draft;
       this.closeFilterMenu();
       this.applyFilters();
+      return true;
     },
 
     // Drop one filter (a chip's x). The rest stay in force.
@@ -388,6 +380,7 @@ document.addEventListener('alpine:init', () => {
         thisYear:  [new Date(y, 0, 1), new Date(y, 11, 31)],
       }[key];
       this.filterDraft = { ...this.filterDraft, from: this.toDay(range[0]), to: this.toDay(range[1]) };
+      this.filterPickError = '';
     },
     toDay(date) {
       return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
@@ -414,8 +407,8 @@ document.addEventListener('alpine:init', () => {
         // the most recent records in the report's natural order - rather than the first ones.
         try {
           const c = filtered
-            ? await reportHttp.post(this.apiBase + '/count', { conditions, ...params })
-            : await reportHttp.get(this.apiBase + '/count');
+            ? await App.services.api.post(this.apiBase + '/count', { conditions, ...params })
+            : await App.services.api.get(this.apiBase + '/count');
           this.count = (c && c.count != null) ? c.count : 0;
         } catch (e) { this.count = 0; }
         const offset = this.preview
@@ -423,9 +416,9 @@ document.addEventListener('alpine:init', () => {
           : (this.page - 1) * this.limit;
         let rows;
         if (filtered) {
-          rows = await reportHttp.post(this.apiBase + '/search', { ${dollar}limit: this.limit, ${dollar}offset: offset, conditions, ...params });
+          rows = await App.services.api.post(this.apiBase + '/search', { ${dollar}limit: this.limit, ${dollar}offset: offset, conditions, ...params });
         } else {
-          rows = await reportHttp.get(this.apiBase + '?${dollar}limit=' + this.limit + '&${dollar}offset=' + offset);
+          rows = await App.services.api.get(this.apiBase + '?${dollar}limit=' + this.limit + '&${dollar}offset=' + offset);
         }
         this.rows = rows || [];
         // Columns come from the row keys (the report's result-set aliases, e.g. "Member Name"),
@@ -460,9 +453,8 @@ document.addEventListener('alpine:init', () => {
       // A circular chart slices the FIRST measure by the dimension, so the dimension values are named
       // by the legend alone - it stays on whatever the series count - and each legend entry carries
       // the slice's share of the measure total. Pie and doughnut additionally suppress the in-slice
-      // data label: the chart library prints the raw measure there with a percent sign, so a 336-hour
-      // sum reads "336%" (codbex/harmonia#113, fixed after 2.14.2). The share belongs in the legend
-      // either way.
+      // data label, which would only repeat that share (it once printed the raw measure with a
+      // percent sign, a 336-hour sum reading "336%" - codbex/harmonia#113).
       if (this.chartType === 'pie' || this.chartType === 'doughnut') {
         return { labels: this.shareLabels(labels, data[0]), series: data, legend: true, dataLabels: false };
       }
@@ -623,7 +615,7 @@ document.addEventListener('alpine:init', () => {
     // filters and parameters in force; 'page' is the page of rows on screen.
     async exportScopeRows(scope) {
       if (scope === 'page') return (this.rows || []).slice();
-      const data = await reportHttp.post(this.apiBase + '/export', { conditions: this.conditions(), ...this.paramValues() });
+      const data = await App.services.api.post(this.apiBase + '/export', { conditions: this.conditions(), ...this.paramValues() });
       return Array.isArray(data) ? data : [];
     },
     // Export the rows in scope as CSV.

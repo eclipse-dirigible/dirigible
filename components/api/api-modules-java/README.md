@@ -60,6 +60,7 @@ log.info("file size: {}", Files.size("/users/admin/workspace/proj/foo.txt"));
 | `junit`                              | `sdk.junit.Assert`                                             | Plain `AssertionError`s; use real JUnit 5 in test sources. |
 | `log/logging`                        | `sdk.log.Logging` + `sdk.log.Logger`                           |       |
 | `mail/client`                        | `sdk.mail.Mail`                                                |       |
+| _(none)_                             | `sdk.mcp.Tool`                                                 | Java-only: on a `@Get` method of a `@Controller`, offers the operation to AI assistants as a tool of the application at `/services/mcp/<project>`, and at `/services/mcp`, the endpoint of every application, as `<project>__<name>` (Model Context Protocol). The value is the description the model chooses the tool by; `name` defaults to `<ClassName>_<methodName>`. The path and query parameters are the arguments, and a call runs as the signed-in user, held to the operation's `@Roles` and the project's access constraints as the REST call is. |
 | `messaging/producer`                 | `sdk.messaging.Producer`                                       |       |
 | `messaging/consumer`                 | `sdk.messaging.Consumer`                                       |       |
 | `mongodb/client`                     | `sdk.mongodb.Client`                                           | Returns the raw `com.mongodb.client.MongoClient`. |

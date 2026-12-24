@@ -40,11 +40,6 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## The business keys (#8661): a composite `unique:` or a `unique: true` field - a write colliding with one
 ## is refused with its message by this repository, see duplicateKeys().
 #set($hasDuplicateKeys = false)
-## A period register's writes retry a deadlock victim (#7829): its overlap check locks every row.
-#set($periodUnit = "call")
-#if($periodStatusProperty)
-#set($periodUnit = "callRetryingDeadlock")
-#end
 #if($uniqueConstraints && !$uniqueConstraints.isEmpty())
 #set($hasDuplicateKeys = true)
 #end
@@ -85,12 +80,26 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
         #set($ignore = $actionDerivedOnUpdate.add($property))
     #end
 ## The defaults a create applies (applyDefaults) - the checks' candidate row carries them too (#8910).
-    #if($property.dataDefaultValueJavaLiteral || ($property.relationshipInitFlag && $property.targetRepositoryClass))
+    #if($property.dataDefaultValueJavaLiteral || ($property.relationshipInitFlag && $property.targetRepositoryClass) || $property.relationshipInitFrom)
         #set($haveCreateDefaults = "true")
+    #end
+## A lifecycle whose start is read off a related row (init: { from, valueFrom }, #9305).
+    #if($property.relationshipInitFrom && $property.name == $lifecycleStatusProperty)
+        #set($lifecycleStartFrom = "true")
     #end
 ## A date that follows another date plus a number of days until a caller sets it (intent follows:, #9210).
     #if($property.followsKind)
         #set($haveFollows = "true")
+    #end
+## ...and one that is read-only besides (#9475) is derived: never a caller's value, computed again on
+## every create and every full-row update. The ones read off a loaded record wait for that load.
+    #if($property.followsDerived == "true")
+        #set($haveDerivedFollows = "true")
+    #elseif($property.followsKind)
+        #set($haveFilledFollows = "true")
+    #end
+    #if($property.followsKind == "addDays" || $property.followsKind == "path")
+        #set($haveLoadedFollows = "true")
     #end
     #if($property.widgetType == "MULTISELECT")
         #set($haveSubsets = "true")
@@ -137,7 +146,8 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## NOT NULL.
 ## A following date (intent follows:, #9210) is kept the same way: an update that leaves it out keeps the
 ## date the row holds - a user's own above all - and the formula fills only a row that holds none.
-    #if(!$property.dataPrimaryKey && ($property.dataDefaultValue || $property.relationshipInitFlag || $property.followsKind) && !$preservedOnUpdate.contains($property))
+## A derived one (readOnly beside follows:, #9475) is not kept: an update computes it again.
+    #if(!$property.dataPrimaryKey && ($property.dataDefaultValue || $property.relationshipInitFlag || $property.relationshipInitFrom || ($property.followsKind && $property.followsDerived != "true")) && !$preservedOnUpdate.contains($property))
         #set($ignore = $keptWhenOmitted.add($property))
     #end
 #end
@@ -212,6 +222,11 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## A roll-up column read as the BigDecimal the guards compute in (#7944): an integral one (its Java class
 ## named by the guard's type key) is converted, a decimal one is read as it is.
 #macro(rollupDecimal $type $expr)#if($type && $type != "")java.math.BigDecimal.valueOf(${expr})#{else}${expr}#end#end
+## The rows a guard sums besides the one in hand: the children of its parent its filter selects, summed
+## by the database in one statement (#9630) - loading them made creating N children of one parent read
+## about N * N rows. The id is null on a create, and `ne` reads null as "has an id": every stored row.
+## The read joins the open unit of work, so it counts the rows this unit has written and not committed.
+#macro(siblingCriteria $guard)Criteria.create().eq("${guard.fkProperty}", entity.${guard.fkProperty})#if($guard.filterChain)${guard.filterChain}#end.ne("${guard.childIdField}", entity.${guard.childIdField})#end
 #macro(rollupGuardBody $rollupGuard $lockParent)
 #if($rollupGuard.parentGenFolder && $rollupGuard.parentGenFolder != "")
 #set($guardParentType = "gen.${rollupGuard.parentGenFolder}.data.${rollupGuard.parentPerspective}.${rollupGuard.parentEntity}")
@@ -224,15 +239,14 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 #end
             ${guardParentType}Entity guardParent = new ${guardParentType}Repository().findById(entity.${rollupGuard.fkProperty});
             if (guardParent != null && guardParent.${rollupGuard.capacityField} != null) {
-                java.math.BigDecimal guardConsumed = java.math.BigDecimal.ZERO;
-                for (${name}Entity guardRow : findAll(Criteria.create().eq("${rollupGuard.fkProperty}", entity.${rollupGuard.fkProperty})#if($rollupGuard.filterChain)${rollupGuard.filterChain}#end)) {
-                    if (entity.${rollupGuard.childIdField} != null && entity.${rollupGuard.childIdField}.equals(guardRow.${rollupGuard.childIdField})) {
-                        continue;
-                    }
-                    if (guardRow.${rollupGuard.ofField} != null) {
-                        guardConsumed = guardConsumed.add(#rollupDecimal($rollupGuard.ofFieldType "guardRow.${rollupGuard.ofField}"));
-                    }
+#if($rollupGuard.sharedTotals)
+                if (${rollupGuard.sharedTotals} == null) {
+                    ${rollupGuard.sharedTotals} = totals(#siblingCriteria($rollupGuard), java.util.List.of(${rollupGuard.sumFieldsJava}));
                 }
+                java.math.BigDecimal guardConsumed = ${rollupGuard.sharedTotals}.sum("${rollupGuard.ofField}");
+#else
+                java.math.BigDecimal guardConsumed = totals(#siblingCriteria($rollupGuard), java.util.List.of("${rollupGuard.ofField}")).sum("${rollupGuard.ofField}");
+#end
                 java.math.BigDecimal guardIncoming = entity.${rollupGuard.ofField} == null ? java.math.BigDecimal.ZERO : #rollupDecimal($rollupGuard.ofFieldType "entity.${rollupGuard.ofField}");
                 if (guardConsumed.add(guardIncoming).compareTo(#rollupDecimal($rollupGuard.capacityFieldType "guardParent.${rollupGuard.capacityField}")) > 0) {
 ## The refusal names what the write asked for (#8775): an authored message is a catalog entry whose
@@ -251,7 +265,14 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
             }
         }
 #end
+## The sums a capacity guard read are the ones the fit guards of the same rows need: nothing is written
+## between the two, so they are asked for once (#9525).
 #macro(rollupGuardCheck)
+#foreach($fitSet in $rollupFitSets)
+#if($fitSet.sharedTotals)
+        org.eclipse.dirigible.components.data.store.java.repository.Totals ${fitSet.sharedTotals} = null;
+#end
+#end
 #foreach($rollupGuard in $rollupGuards)
 #if($rollupGuard.capacityField && (!$rollupGuard.guardStatusProperty || $rollupGuard.guardStatusProperty == ""))
 #rollupGuardBody($rollupGuard true)
@@ -276,19 +297,17 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## projected here from the store, as the capacity guard does - the rows the roll-up counts, this one
 ## as written - and the parent's own requireFits refuses it before anything is stored. Run after the
 ## calculated fields, since the summed field may be one of them.
+## The fit guards summing the same rows - one relation, one filter - are one set (rollupFitSets, #9630):
+## one aggregate statement answers all of them.
 #macro(rollupFitCheck)
-#foreach($rollupGuard in $rollupGuards)
-#if($rollupGuard.fitField && $rollupGuard.fitField != "")
-        if (entity.${rollupGuard.fkProperty} != null#if($rollupGuard.incomingMatch && $rollupGuard.incomingMatch != "") && ${rollupGuard.incomingMatch}#end) {
-            java.math.BigDecimal fitSum = entity.${rollupGuard.ofField} == null ? java.math.BigDecimal.ZERO : #rollupDecimal($rollupGuard.ofFieldType "entity.${rollupGuard.ofField}");
-            for (${name}Entity fitRow : findAll(Criteria.create().eq("${rollupGuard.fkProperty}", entity.${rollupGuard.fkProperty})#if($rollupGuard.filterChain)${rollupGuard.filterChain}#end)) {
-                if (fitRow.${rollupGuard.ofField} != null && !fitRow.${rollupGuard.childIdField}.equals(entity.${rollupGuard.childIdField})) {
-                    fitSum = fitSum.add(#rollupDecimal($rollupGuard.ofFieldType "fitRow.${rollupGuard.ofField}"));
-                }
-            }
-            ${rollupGuard.parentEntity}Repository.requireFits("${rollupGuard.fitField}", fitSum);
-        }
+#foreach($fitSet in $rollupFitSets)
+        if (entity.${fitSet.fkProperty} != null#if($fitSet.incomingMatch && $fitSet.incomingMatch != "") && ${fitSet.incomingMatch}#end) {
+            org.eclipse.dirigible.components.data.store.java.repository.Totals fitTotals = #if($fitSet.sharedTotals)${fitSet.sharedTotals} != null ? ${fitSet.sharedTotals} : #{end}totals(#siblingCriteria($fitSet), java.util.List.of(${fitSet.sumFieldsJava}));
+#foreach($fit in $fitSet.fits)
+            ${fit.parentEntity}Repository.requireFits("${fit.fitField}", fitTotals.sum("${fit.ofField}")
+                    .add(entity.${fit.ofField} == null ? java.math.BigDecimal.ZERO : #rollupDecimal($fit.ofFieldType "entity.${fit.ofField}")));
 #end
+        }
 #end
 #end
 ## The gated half. Run wherever the row is persisted carrying the gate status - including the TARGETED
@@ -373,15 +392,36 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
         }
 #end
 #end
+## A relation's `init: { from: K, valueFrom: V }` (#9305) is the V of the record K points at, read once
+## every other default is in place - K may be one of them.
+#foreach($property in $properties)
+#if($property.relationshipInitFrom)
+        if (entity.${property.name} == null) {
+            entity.${property.name} = initFrom${property.name}(entity);
+        }
+#end
+#end
 #end
 ## A date that follows another date plus a number of days (intent follows:, #9210) is filled where it
 ## arrives empty and its inputs are known - never over a value the caller sent. It runs once the
 ## record's defaults and copied values are in place, since the date or the days may be one of them.
+## A read-only following relation (#9475) is derived instead: whatever arrives is replaced by what it
+## follows gives - or by its `otherwise:` record, as any following relation that finds none is.
 #macro(applyFollows)
 #if($haveFollows)
-        applyFollows(entity);
+        applyFollows(entity#if($haveDerivedFollows && $haveFilledFollows), false#end);
 #end
 #end
+## A system write (updateWithoutEvent) fills nothing a caller left empty, but a derived relation is
+## what its input says on that path too - a workflow renumbering a record re-derives it.
+#macro(applyDerivedFollows)
+#if($haveDerivedFollows)
+        applyFollows(entity#if($haveFilledFollows), true#end);
+#end
+#end
+## Whether a following value is waiting to be filled: only one that is empty - a derived one was
+## emptied first - and, for one that is not derived, never on the pass that computes the derived alone.
+#macro(followsWaits $property)#if($haveDerivedFollows && $property.followsDerived != "true")!derivedOnly && #{end}entity.${property.name} == null#end
 ## Text input is trimmed on every write, before anything reads it (#7719): leading and trailing
 ## whitespace is never meaningful in a business field, and keeping it let a single space satisfy a
 ## required field and two spellings of one name differ by a trailing blank. The primary key is left
@@ -430,6 +470,22 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## an empty one is not missing - an intent relation with `init:` is exactly that, and refusing it would
 ## reject every create that leaves the opening status to the model.
 #macro(requiredCheck)
+## A required relation the repository derives (readOnly beside follows:, #9475) that found no record is
+## not the caller's omission of it: the refusal names the value it was derived from, the one to correct.
+## An input that is itself missing is left to the checks below.
+#foreach($property in $properties)
+#if($property.followsDerived == "true" && $property.dataNotNull && !$property.followsOtherwise && $property.followsSourceArgsJava)
+#if($property.followsKind == "path")
+        if (entity.${property.name} == null && entity.${property.followsPathRelation} != null) {
+            throw org.eclipse.dirigible.sdk.db.FieldRefusals.followsNone(${catalogJava}, ${property.followsSourceArgsJava}, ${property.followsLabelArgsJava});
+        }
+#else
+        if (entity.${property.name} == null && !org.eclipse.dirigible.sdk.db.Normalize.isBlank(entity.${property.followsInput})) {
+            throw org.eclipse.dirigible.sdk.db.FieldRefusals.followsNoMatch(${catalogJava}, ${property.followsSourceArgsJava}, ${property.followsLabelArgsJava}, entity.${property.followsInput});
+        }
+#end
+#end
+#end
 #foreach($property in $properties)
 ## A text value that is blank is as missing as a null one (#7719): the write has trimmed it already, so
 ## a whitespace-only value arrives here empty.
@@ -666,6 +722,24 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         }
         return issued;
     }
+#if($share.servesLatest == "true")
+
+    /**
+     * The file a share link of a ${name} serves (intent {@code share: serves: latest}, #9566): the
+     * record's newest stored ${share.copyEntity}, read on every open - so a ${name} revised and
+     * re-published under the same number reaches every link already handed out. Asked only after
+     * isShareable said yes, and only for the link's own record; a revision not yet re-published has no
+     * stored copy, so the link keeps serving the last published one.
+     */
+    @Override
+    public java.util.Optional<org.eclipse.dirigible.components.engine.share.ShareSubject.SharedFile> servedFile(String recordId,
+            org.eclipse.dirigible.components.engine.share.ShareSubject.SharedFile createdWith) {
+        var issued = issuedCopy(#foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end.valueOf(recordId));
+        return issued == null ? java.util.Optional.empty()
+                : java.util.Optional.of(new org.eclipse.dirigible.components.engine.share.ShareSubject.SharedFile(issued.StoragePath,
+                        issued.FileName, issued.ContentType));
+    }
+#end
 
     /**
      * The life in days of a share link created now on a ${name} - the single reading of it, used by the
@@ -773,20 +847,16 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
 #if($hasCapacityGuards)
         // A capacity guard and the write it admits commit in ONE unit, the guarded parent locked from
-        // the guard's read to the commit (#7827) - see rollupGuardBody. A unit the database rolled back
-        // to break a deadlock is run again, as the reference check's is (#8341, #8507).
+        // the guard's read to the commit (#7827) - see rollupGuardBody.
 #end
 #if($periodStatusProperty)
         // A period row commits in ONE unit of work with the overlap check that admits it, the register
-        // locked from the check's read to the commit (#7829) - see requireNoOverlappingPeriod. A unit the
-        // database rolled back to break a deadlock is run again, as the reference check's is (#8341).
+        // locked from the check's read to the commit (#7829) - see requireNoOverlappingPeriod.
 #end
-#if($hasCapacityGuards || $periodStatusProperty)
-#set($writeUnit = "callRetryingDeadlock")
-#else
-#set($writeUnit = "call")
-#end
-        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.${writeUnit}(() -> {
+        // This unit owns the transaction, so it is the one that runs a deadlock victim again (#9618):
+        // the reference check's unit below only joins it, and a joined unit never repeats. Every run
+        // starts from the entity as the caller handed it over.
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
 #if($documentItem)
             // The header is locked FIRST: the line's reference check share-locks it too, and two lines
             // added at once would each hold that share lock while waiting to write the total. Taken
@@ -812,6 +882,9 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #applyFollows()
 #if($lifecycleInitialStatus)
         enforceLifecycleStart(entity.${lifecycleStatusProperty});
+#end
+#if($lifecycleStartFrom)
+        enforceLifecycleStart(entity.${lifecycleStatusProperty}, initFrom${lifecycleStatusProperty}(entity));
 #end
 #if($periodLock)
         requirePeriodOpen(entity.${periodLock.dateProperty});
@@ -882,7 +955,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // break a deadlock is run again (#8341, #8507): on H2 the share lock is exclusive, so a write and
         // a derived write naming the same rows in another order deadlock although neither changed
         // anything the other read.
-        ${name}Entity saved = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+        ${name}Entity saved = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
 #if($hasTreeEdges)
             requireAcyclic(entity);
 #end
@@ -894,7 +967,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #elseif($numbersOnCreate)
         // The number is drawn inside the insert's transaction (#8113): a create the database refuses - a
         // duplicate key, a value its column cannot hold - takes its number back with the row.
-        ${name}Entity saved = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> insert(entity));
+        ${name}Entity saved = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> insert(entity));
 #else
         ${name}Entity saved = insert(entity);
 #end
@@ -986,20 +1059,16 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($periodStatusProperty)
         // A period row's overlap check holds the register locked until this write commits (#7829).
 #end
-#if($hasCapacityGuards || $periodStatusProperty)
-#set($updateUnit = "callRetryingDeadlock")
-#else
-#set($updateUnit = "call")
-#end
+        // The unit owns the transaction, so it runs a deadlock victim again - see save() (#9618).
 #if($hasDuplicateKeys)
         try {
-            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.${updateUnit}(() -> updateInUnit(entity));
+            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> updateInUnit(entity));
         } catch (RuntimeException e) {
             // A merge reaches the database when the unit commits, past the write that maps a collision.
             throw duplicateKeyOr(e);
         }
 #else
-        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.${updateUnit}(() -> updateInUnit(entity));
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> updateInUnit(entity));
 #end
     }
 
@@ -1178,7 +1247,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($hasReferenceChecks || $hasTreeEdges)
         // The reference check and the update are ONE transaction, the rows it names share-locked until
         // it commits - see save() (#8252).
-        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
 #if($hasTreeEdges)
             requireAcyclic(entity);
 #end
@@ -1196,7 +1265,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($hasReferenceChecks || $hasTreeEdges)
         // The reference check and the update are ONE transaction, the rows it names share-locked until
         // it commits - see save() (#8252).
-        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
 #if($hasTreeEdges)
             requireAcyclic(entity);
 #end
@@ -1257,12 +1326,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
                 new ${guardParentType}Repository().lockForUpdate(entity.${rollupGuard.fkProperty});
                 ${guardParentType}Entity guardParent = new ${guardParentType}Repository().findById(entity.${rollupGuard.fkProperty});
                 if (guardParent != null && guardParent.${rollupGuard.capacityField} != null) {
-                    java.math.BigDecimal guardKept = java.math.BigDecimal.ZERO;
-                    for (${name}Entity guardRow : findAll(Criteria.create().eq("${rollupGuard.fkProperty}", entity.${rollupGuard.fkProperty})#if($rollupGuard.filterChain)${rollupGuard.filterChain}#end)) {
-                        if (guardRow.${rollupGuard.ofField} != null && !entity.${rollupGuard.childIdField}.equals(guardRow.${rollupGuard.childIdField})) {
-                            guardKept = guardKept.add(#rollupDecimal($rollupGuard.ofFieldType "guardRow.${rollupGuard.ofField}"));
-                        }
-                    }
+                    java.math.BigDecimal guardKept = totals(#siblingCriteria($rollupGuard), java.util.List.of("${rollupGuard.ofField}")).sum("${rollupGuard.ofField}");
                     if (guardKept.compareTo(#rollupDecimal($rollupGuard.capacityFieldType "guardParent.${rollupGuard.capacityField}")) > 0) {
                         // Refused as the update lowering the amount by as much is: the sum with the row, and what taking it out adds.
                         java.math.BigDecimal guardConsumed = guardKept.add(guardLeaving);
@@ -1333,13 +1397,13 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // row's overlap check holds (#7829).
 #if($hasDuplicateKeys)
         try {
-            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.${periodUnit}(() -> updateWithoutEventInUnit(entity));
+            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> updateWithoutEventInUnit(entity));
         } catch (RuntimeException e) {
             // A merge reaches the database when the unit commits, past the write that maps a collision.
             throw duplicateKeyOr(e);
         }
 #else
-        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.${periodUnit}(() -> updateWithoutEventInUnit(entity));
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> updateWithoutEventInUnit(entity));
 #end
     }
 
@@ -1353,6 +1417,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #normalizeSubsets()
 #normalizeInput()
 #keepDefaultedWhenOmitted()
+#applyDerivedFollows()
 #roundToMinorUnits()
 #if($hasStatusStamps)
         // The status the record stands in BEFORE this write: a stamp records an arrival, and the
@@ -1413,7 +1478,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         ${name}Entity historyBefore = entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName});
 #if($hasReferenceChecks || $hasTreeEdges)
         // The reference check and the write are ONE transaction - see save() (#8252).
-        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
 #if($hasTreeEdges)
             requireAcyclic(entity);
 #end
@@ -1431,7 +1496,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #else
 #if($hasReferenceChecks || $hasTreeEdges)
         // The reference check and the write are ONE transaction - see save() (#8252).
-        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+        ${name}Entity updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
 #if($hasTreeEdges)
             requireAcyclic(entity);
 #end
@@ -1502,8 +1567,8 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // One unit with the header total(s) it moves - see save() (#8096) - with the row lock a
         // notExists check counts under (#8002), and with the lock a gated duplicate check holds until
         // the write commits (#7750): a transition button and a workflow setter move the status through
-        // here.
-        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> updatePropertiesInUnit(id, values, eventTopic));
+        // here. It runs a deadlock victim again, as save() does (#9618).
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> updatePropertiesInUnit(id, values, eventTopic));
     }
 
     private int updatePropertiesInUnit(Object id, java.util.Map<String, Object> values, String eventTopic) {
@@ -1717,10 +1782,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         }
         switch (property) {
 #foreach($property in $properties)
-#if($property.overflowMessageArgsJava)
+#if($property.overflowMax)
             case "${property.name}" -> {
                 if (value.setScale(${property.dataScale}, java.math.RoundingMode.HALF_UP).precision() > ${property.dataPrecision}) {
-                    throw org.eclipse.dirigible.sdk.db.CheckMessages.fieldRefusal("${property.name}", ${property.overflowMessageArgsJava}, "value", value.setScale(${property.dataScale}, java.math.RoundingMode.HALF_UP).toPlainString());
+                    throw org.eclipse.dirigible.sdk.db.FieldRefusals.overflow(${catalogJava}, ${property.refusalFieldArgsJava}, value.setScale(${property.dataScale}, java.math.RoundingMode.HALF_UP).toPlainString(), "${property.overflowMax}");
                 }
             }
 #end
@@ -1969,6 +2034,20 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         }
     }
 #end
+#if($lifecycleStartFrom)
+
+    /**
+     * The start of this record's lifecycle is read off a related row (intent init from, #9305): created
+     * in any other status, the record would skip the graph rather than travel it. A related row that
+     * names no start declares none, and then any start stands, as without an init.
+     */
+    private void enforceLifecycleStart(Object status, Object initial) {
+        if (status != null && initial != null && !String.valueOf(initial).equals(String.valueOf(status))) {
+            throw org.eclipse.dirigible.sdk.db.RecordRefusals.lifecycleStart(${catalogJava}, ${entityRefusalLabelJava},
+                    "${lifecycleStatusProperty}", lifecycleLabel(initial), lifecycleLabel(status));
+        }
+    }
+#end
 #end
 #if($hasStatusStamps)
 
@@ -2131,9 +2210,11 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($property.dataUniqueIgnoreCase)
 #set($refusalField = '"' + $property.name + '", "' + $property.name + '", null')
 #if($property.refusalFieldArgsJava)#set($refusalField = $property.refusalFieldArgsJava)#end
-        if (entity.${property.name} != null && count(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()
-                                                                                                          .eqNormalized("${property.name}", entity.${property.name})
-                                                                                                          .ne("${pkPropertyName}", entity.${pkPropertyName})) > 0) {
+        // Compared with the other rows' BASE values (#9596): a translated count would hold the value
+        // written against their translations, and the writer's language would decide the refusal.
+        if (entity.${property.name} != null && countBase(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()
+                                                                                                              .eqNormalized("${property.name}", entity.${property.name})
+                                                                                                              .ne("${pkPropertyName}", entity.${pkPropertyName})) > 0) {
             ${name}Entity stored = entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName});
             if (stored == null || !entity.${property.name}.equals(stored.${property.name})) {
                 // The refusal the column's own UNIQUE gets (#8669), so every writer - controller, generate
@@ -2146,7 +2227,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
     }
 #end
-#if($slotMessageArgs)
+#if($slotRules)
 
     /**
      * The slot picker's promise (intent {@code slots:}), held for a user write - the generated
@@ -2173,15 +2254,15 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($slotDisabledDays)
             // 0 = Sunday .. 6 = Saturday, as the picker counts a weekday.
             if (java.util.List.of(${slotDisabledDays}).contains(local.getDayOfWeek().getValue() % 7)) {
-                throw org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${slotMessageArgs.closed});
+                throw org.eclipse.dirigible.sdk.db.RecordRefusals.slotsClosed(${catalogJava}, ${entityRefusalLabelJava});
             }
 #end
             int minute = local.getHour() * 60 + local.getMinute();
             if (minute < ${slotOpenMinute} || minute >= ${slotCloseMinute}) {
-                throw org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${slotMessageArgs.hours}, "open", "${slotOpen}", "close", "${slotClose}");
+                throw org.eclipse.dirigible.sdk.db.RecordRefusals.slotsHours(${catalogJava}, ${entityRefusalLabelJava}, "${slotOpen}", "${slotClose}");
             }
             if ((minute - ${slotOpenMinute}) % ${slotStepMinutes} != 0 || local.getSecond() != 0 || local.getNano() != 0) {
-                throw org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${slotMessageArgs.grid}, "step", ${slotStepMinutes}, "open", "${slotOpen}");
+                throw org.eclipse.dirigible.sdk.db.RecordRefusals.slotsGrid(${catalogJava}, ${entityRefusalLabelJava}, ${slotStepMinutes}, "${slotOpen}");
             }
         }
         if (moved#if($slotResourceProperty) || !java.util.Objects.equals(entity.${slotResourceProperty}, stored.${slotResourceProperty})#end) {
@@ -2190,8 +2271,13 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
                     .eq("${slotResourceProperty}", entity.${slotResourceProperty})#end
                     .ne("${pkPropertyName}", entity.${pkPropertyName});
             if (count(taken) > 0) {
-                throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
-                        org.eclipse.dirigible.sdk.db.CheckMessages.message(${slotMessageArgs.booked}));
+                // A 409 with the key and the start property, as every other refusal of the repository (#9359).
+                throw new org.eclipse.dirigible.sdk.db.ConflictException(
+#if($slotResourceLabelJava)
+                        org.eclipse.dirigible.sdk.db.RecordRefusals.slotsBookedFor(${catalogJava}, ${entityRefusalLabelJava}, ${slotResourceLabelJava}, "${slotStartProperty}"));
+#else
+                        org.eclipse.dirigible.sdk.db.RecordRefusals.slotsBooked(${catalogJava}, ${entityRefusalLabelJava}, "${slotStartProperty}"));
+#end
             }
         }
     }
@@ -2346,7 +2432,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
                     // until the write commits, so the second writer waits and then counts the first one's
                     // row. One lock per move, the same one for every writer, so the turns cannot deadlock.
                     // (checkFor() asks outside a unit and takes no lock; the write it precedes does.)
-                    java.util.List<${name}Entity> lockScope = findAll(#duplicateCriteria($check).orderByAsc("${pkPropertyName}"), 1, 0);
+                    java.util.List<${name}Entity> lockScope = findAllBase(#duplicateCriteria($check).orderByAsc("${pkPropertyName}"), 1, 0);
                     if (!lockScope.isEmpty()) {
                         lockForUpdate(lockScope.get(0).${pkPropertyName});
                     }
@@ -2356,7 +2442,8 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
                 if (entity.${pkPropertyName} != null) {
                     duplicateOf.ne("${pkPropertyName}", entity.${pkPropertyName});
                 }
-                java.util.List<${name}Entity> duplicates = findAll(duplicateOf, 1, 0);
+                // the other rows' base values, as the value written is one (#9596)
+                java.util.List<${name}Entity> duplicates = findAllBase(duplicateOf, 1, 0);
                 if (!duplicates.isEmpty()) {
 #if($check.matchProperty)
                     throw org.eclipse.dirigible.sdk.db.CheckMessages.refusal(${check.messageArgsJava}, "match", duplicates.get(0).${check.matchProperty});
@@ -2441,7 +2528,20 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
 #end
                                                                                            ;
+#if($check.having)
+                // ...and only while an aggregate of those rows holds (#9106) - a store still holding stock
+                // is one whose movements do not sum to zero. One statement counts and sums them.
+                java.util.List<String> havingSums = java.util.List.of(#foreach($sum in $check.havingSums)"${sum}"#if($foreach.hasNext), #end#end);
 #if($check.targetGenFolder)
+                org.eclipse.dirigible.components.data.store.java.repository.Totals havingTotals =
+                        totalsOf("${check.targetGenFolder}", "${check.targetEntity}", refusing, havingSums);
+#else
+                org.eclipse.dirigible.components.data.store.java.repository.Totals havingTotals =
+                        new ${check.targetRepositoryClass}().totals(refusing, havingSums);
+#end
+                long refusingRows = havingTotals.count() > 0#foreach($term in $check.having)
+                        && #if($term.property)havingTotals.sum("${term.property}")#{else}java.math.BigDecimal.valueOf(havingTotals.count())#{end}.compareTo(new java.math.BigDecimal("${term.value}")) ${term.op} 0#{end} ? havingTotals.count() : 0L;
+#elseif($check.targetGenFolder)
                 long refusingRows = countRowsOf("${check.targetGenFolder}", "${check.targetEntity}", refusing);
 #else
                 long refusingRows = new ${check.targetRepositoryClass}().count(refusing);
@@ -2575,6 +2675,20 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
             return false;
         }
         ${lookup.registerEntityClass} covered = null;
+#if($lookup.asOf)
+        // As of the date (#7916): the newest row whose ${lookup.startProperty} is on or before it, the date
+        // taken as that column's type (UTC). One query, cut at two rows - a second on the same date is a tie.
+#if($lookup.asOf == "date")
+        Object bound = java.time.LocalDate.ofInstant(java.time.Instant.ofEpochMilli(at), java.time.ZoneOffset.UTC);
+#else
+        Object bound = java.time.Instant.ofEpochMilli(at);
+#end
+        java.util.List<${lookup.registerEntityClass}> newest = new ${lookup.registerRepositoryClass}().findAll(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()#foreach($match in $lookup.matches).eq("${match.registerProperty}", ${match.local})#end#foreach($filter in $lookup.filters).eq("${filter.property}", ${filter.literal})#end.le("${lookup.startProperty}", bound).orderByDesc("${lookup.startProperty}"), 2, 0);
+        if (newest.isEmpty() || newest.size() == 2 && java.util.Objects.equals(newest.get(0).${lookup.startProperty}, newest.get(1).${lookup.startProperty})) {
+            return false; // none on or before the date, or a tie on the newest - left to the person, never picked
+        }
+        covered = newest.get(0);
+#else
         for (${lookup.registerEntityClass} row : new ${lookup.registerRepositoryClass}().findAll(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()#foreach($match in $lookup.matches).eq("${match.registerProperty}", ${match.local})#end#foreach($filter in $lookup.filters).eq("${filter.property}", ${filter.literal})#end)) {
 #if($lookup.startProperty != "")
             Long from = lookupMillis(row.${lookup.startProperty});
@@ -2596,6 +2710,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         if (covered == null) {
             return false;
         }
+#end
         boolean copied = false;
 #foreach($copy in $lookup.copies)
         if (entity.${copy.recordProperty} == null && covered.${copy.registerProperty} != null) {
@@ -2712,7 +2827,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($haveScaledDecimals)
         roundDecimals(submitted);
 #end
-#if($haveCalculatedPropertyOnUpdate || $preservedOnUpdate.size() > 0 || $keptWhenOmitted.size() > 0 || $hasResolveCopies)
+#if($haveCalculatedPropertyOnUpdate || $preservedOnUpdate.size() > 0 || $keptWhenOmitted.size() > 0 || $hasResolveCopies || $haveDerivedFollows)
         ${name}Entity entity = copyOf(submitted);
 #keepDefaultedWhenOmitted()
 #if($hasResolveCopies)
@@ -2934,8 +3049,8 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      */
     public static void normalize(${name}Entity entity) {
 #foreach($property in $properties)
-#if($property.normalizeTrim || $property.normalizeStrip || $property.normalizeCase || $property.normalizeEmptyToNull)
-        entity.${property.name} = org.eclipse.dirigible.sdk.db.Normalize.apply(entity.${property.name}, #if($property.normalizeTrim == "true")true#{else}false#end, #if($property.normalizeStrip)"${property.normalizeStripJava}"#{else}null#end, #if($property.normalizeCase)"${property.normalizeCase}"#{else}null#end#if($property.normalizeEmptyToNull == "true"), true#end);
+#if($property.normalizeTrim || $property.normalizeStrip || $property.normalizeCase || $property.normalizeEmptyToNull || $property.normalizePhone)
+        entity.${property.name} = org.eclipse.dirigible.sdk.db.Normalize.apply(entity.${property.name}, #if($property.normalizeTrim == "true")true#{else}false#end, #if($property.normalizeStrip)"${property.normalizeStripJava}"#{else}null#end, #if($property.normalizeCase)"${property.normalizeCase}"#{else}null#end#if($property.normalizePhone), #if($property.normalizeEmptyToNull == "true")true#{else}false#end, "${property.normalizePhoneJava}"#elseif($property.normalizeEmptyToNull == "true"), true#end);
 #end
 #end
     }
@@ -2946,47 +3061,74 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * Fills the dates of a ${name} that follow another date plus a number of days (intent follows:,
      * #9210) and the to-one relations that follow a lookup (#9326): only a value that arrives empty,
      * and only when what it follows is known - a value the caller sent is never replaced, and a
-     * missing input or match leaves the field as it is. A related record is loaded once, and only when
-     * a value is actually waiting for it. The relations that look a record up by a typed text come
-     * first: another value may follow the record they pick.
+     * missing input or match leaves the field as it is, or gives it the record its otherwise: names
+     * (#9475). A related record is loaded once, and only when a value is actually waiting for it. The
+     * relations that look a record up by a typed text come first: another value may follow the record
+     * they pick.
+#if($haveDerivedFollows)
+     *
+     * <p>
+     * A read-only following relation (#9475) is derived instead: whatever arrives is replaced by what
+     * it follows gives now, on every create and every update, whoever writes.
+#end
      *
      * @param entity the record about to be written, completed in place
+#if($haveDerivedFollows && $haveFilledFollows)
+     * @param derivedOnly whether only the read-only following relations are computed - a system write
+     *        fills nothing else
+#end
      */
-    private static void applyFollows(${name}Entity entity) {
+    private static void applyFollows(${name}Entity entity#if($haveDerivedFollows && $haveFilledFollows), boolean derivedOnly#end) {
 #foreach($property in $properties)
 #if($property.followsKind == "longestPrefix" || $property.followsKind == "lookup")
         // ${property.name} = ${property.follows}
-        if (entity.${property.name} == null) {
-            entity.${property.name} = followed${property.name}(entity.${property.followsInput});
+#if($property.followsDerived == "true")
+        entity.${property.name} = followed${property.name}(entity.${property.followsInput}#if($property.relationshipEntityName == $name), entity.${pkPropertyName}#end);
+#else
+        if (#followsWaits($property)) {
+            entity.${property.name} = followed${property.name}(entity.${property.followsInput}#if($property.relationshipEntityName == $name), entity.${pkPropertyName}#end);
         }
 #end
+#elseif($property.followsKind == "path" && $property.followsDerived == "true")
+        // ${property.name} is derived: never the value that arrived
+        entity.${property.name} = null;
 #end
+#end
+#if($haveLoadedFollows)
         boolean pending = false;
 #foreach($property in $properties)
 #if($property.followsKind == "addDays")
-        pending |= entity.${property.name} == null && entity.${property.followsDate} != null;
+        pending |= #followsWaits($property) && entity.${property.followsDate} != null;
 #elseif($property.followsKind == "path")
-        pending |= entity.${property.name} == null && entity.${property.followsPathRelation} != null;
+        pending |= #followsWaits($property) && entity.${property.followsPathRelation} != null;
 #end
 #end
-        if (!pending) {
-            return;
-        }
+        if (pending) {
 #foreach($load in $followsLoads)
-        Object ${load.local}Fk = ${load.sourceExpression};
-        ${load.entityClass} ${load.local} = ${load.local}Fk == null ? null : new ${load.repositoryClass}().findById(${load.local}Fk);
+            Object ${load.local}Fk = ${load.sourceExpression};
+            ${load.entityClass} ${load.local} = ${load.local}Fk == null ? null : new ${load.repositoryClass}().findById(${load.local}Fk);
 #end
 #foreach($property in $properties)
 #if($property.followsKind == "addDays")
-        // ${property.name} = ${property.follows}
-        Object days${property.name} = ${property.followsDaysExpression};
-        if (entity.${property.name} == null && entity.${property.followsDate} != null && days${property.name} instanceof Number number) {
-            entity.${property.name} = entity.${property.followsDate}.plusDays(number.longValue());
-        }
+            // ${property.name} = ${property.follows}
+            Object days${property.name} = ${property.followsDaysExpression};
+            if (#followsWaits($property) && entity.${property.followsDate} != null && days${property.name} instanceof Number number) {
+                entity.${property.name} = entity.${property.followsDate}.plusDays(number.longValue());
+            }
 #elseif($property.followsKind == "path")
-        // ${property.name} = ${property.follows}
-        if (entity.${property.name} == null) {
-            entity.${property.name} = ${property.followsPathExpression};
+            // ${property.name} = ${property.follows}
+            if (#followsWaits($property)) {
+                entity.${property.name} = ${property.followsPathExpression};
+            }
+#end
+#end
+        }
+#end
+#foreach($property in $properties)
+#if($property.followsOtherwise)
+        // ${property.name}: nothing to follow gives the record the model names (otherwise:)
+        if (#followsWaits($property)) {
+            entity.${property.name} = ${property.dataTypeJavaClass}.valueOf("${property.followsOtherwise}");
         }
 #end
 #end
@@ -2998,8 +3140,12 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * The ${property.relationshipEntityName} whose ${property.followsTargetProperty} is the longest proper
      * prefix of the typed text (intent follows: ${property.follows}, #9326), or {@code null} when the
      * text is blank, has no proper prefix or none is a ${property.followsTargetProperty}.
+#if($property.relationshipEntityName == $name)
+     * The row being written is never its own match: on an update its stored text is still the old one,
+     * which may be a prefix of the new one (#9481).
+#end
      */
-    private static ${property.dataTypeJavaClass} followed${property.name}(String typed) {
+    private static ${property.dataTypeJavaClass} followed${property.name}(String typed#if($property.relationshipEntityName == $name), Object ownKey#end) {
         if (typed == null || typed.length() < 2) {
             return null;
         }
@@ -3012,6 +3158,11 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         for (var row : new ${property.targetRepositoryClass}().findAll(
                 org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().in("${property.followsTargetProperty}", prefixes))) {
             String candidate = row.${property.followsTargetProperty};
+#if($property.relationshipEntityName == $name)
+            if (ownKey != null && ownKey.equals(row.${property.widgetDropDownKey})) {
+                continue;
+            }
+#end
             if (candidate != null && candidate.length() > foundLength) {
                 found = row.${property.widgetDropDownKey};
                 foundLength = candidate.length();
@@ -3025,8 +3176,11 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * The one ${property.relationshipEntityName} whose ${property.followsTargetProperty} equals the typed
      * text#if($property.followsFrom) from character ${property.followsFrom}, ${property.followsLength} long#end
      * (intent follows: ${property.follows}, #9326), or {@code null} when there is none or several.
+#if($property.relationshipEntityName == $name)
+     * The row being written is never its own match (#9481).
+#end
      */
-    private static ${property.dataTypeJavaClass} followed${property.name}(String typed) {
+    private static ${property.dataTypeJavaClass} followed${property.name}(String typed#if($property.relationshipEntityName == $name), Object ownKey#end) {
 #if($property.followsFrom)
         if (typed == null || typed.length() < ${property.followsFrom} - 1 + ${property.followsLength}) {
             return null;
@@ -3049,13 +3203,16 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         }
 #end
         var rows = new ${property.targetRepositoryClass}().findAll(
-                org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().eq("${property.followsTargetProperty}", value), 2, 0);
+                org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().eq("${property.followsTargetProperty}", value)#if($property.relationshipEntityName == $name), 3#else, 2#end, 0);
+#if($property.relationshipEntityName == $name)
+        rows = rows.stream().filter(row -> ownKey == null || !ownKey.equals(row.${property.widgetDropDownKey})).toList();
+#end
         return rows.size() == 1 ? rows.get(0).${property.widgetDropDownKey} : null;
     }
 #end
 #end
 #end
-#if($haveCalculatedPropertyOnCreate || $haveCreateDefaults || $haveCalculatedPropertyOnUpdate || $preservedOnUpdate.size() > 0 || $keptWhenOmitted.size() > 0 || $hasResolveCopies)
+#if($haveCalculatedPropertyOnCreate || $haveCreateDefaults || $haveCalculatedPropertyOnUpdate || $preservedOnUpdate.size() > 0 || $keptWhenOmitted.size() > 0 || $hasResolveCopies || $haveFollows)
 
     private static ${name}Entity copyOf(${name}Entity source) {
         ${name}Entity copy = new ${name}Entity();
@@ -3092,6 +3249,26 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         }
 #end
     }
+#end
+#foreach($property in $properties)
+#if($property.relationshipInitFrom)
+#foreach($initSource in $properties)
+#if($initSource.name == $property.relationshipInitFrom)
+
+    /**
+     * The ${property.name} a new record takes: the ${property.relationshipInitValueFrom} of its ${initSource.name} (intent init
+     * from, #9305), read when it is created - none while it names no record, or one that holds none.
+     */
+    private static ${property.dataTypeJavaClass} initFrom${property.name}(${name}Entity entity) {
+        if (entity.${initSource.name} == null) {
+            return null;
+        }
+        var source = new ${initSource.targetRepositoryClass}().findById(entity.${initSource.name});
+        return source == null ? null : source.${property.relationshipInitValueFrom};
+    }
+#end
+#end
+#end
 #end
 ## The body of a warnings method: every check of the given list, in declaration order. A gated check
 ## (#9050) reads the `status` local of the method it is rendered into.
@@ -3133,10 +3310,11 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($check.normalizedFields && $check.normalizedFields.contains($field))
                 || duplicateStored.${field} == null || !entity.${field}.trim().equalsIgnoreCase(duplicateStored.${field}.trim())#else
                 || !java.util.Objects.equals(entity.${field}, duplicateStored.${field})#end#end)) {
-            for (${name}Entity other : findAll(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()#foreach($field in $check.fields)
+            // the other rows' base values, as the value written is one (#9596)
+            for (${name}Entity other : findAllBase(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()#foreach($field in $check.fields)
 #if($check.normalizedFields && $check.normalizedFields.contains($field))
                                                                                                                          .eqNormalized("${field}", entity.${field})#else
-                                                                                                                         .eq("${field}", entity.${field})#end#end)) {
+                                                                                                                         .eq("${field}", entity.${field})#end#end, -1, -1)) {
                 if (!java.util.Objects.equals(other.${pkPropertyName}, entity.${pkPropertyName})) {
 #if($check.matchProperty)
                     warnings.add(org.eclipse.dirigible.sdk.db.CheckMessages.warning("${check.codeJavaLiteral}", ${check.messageArgsJava}, "match",
@@ -3310,14 +3488,16 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($compositionChildren && $compositionChildren.size() > 0)
         // The record and the children it owns leave together or not at all: a repository call is
         // otherwise its own transaction, so a failure half-way through the cascade would commit some of
-        // the children and keep the record - the orphan state this cascade exists to prevent.
-        UnitOfWork.run(() -> {
+        // the children and keep the record - the orphan state this cascade exists to prevent. The unit
+        // owns the transaction, so it runs a deadlock victim again (#9618).
+        UnitOfWork.callRetryingDeadlock(() -> {
             // Refused by a referencing record's whenTargetDeleted: restrict BEFORE the children are
             // touched - the history trail is not part of the transaction, so a later refusal would leave
             // it recording child deletes that were rolled back. Inside the unit, so the record is locked
             // before its references are counted and a write naming it cannot slip in between (#8252).
             requireDeletable(entity.${pkPropertyName});
             deleteWithOwnedChildren(entity);
+            return null;
         });
     }
 
@@ -3370,9 +3550,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($compositionChildren && $compositionChildren.size() > 0)
         // One transaction for the record and the children it owns, the record locked and its references
         // counted before the children are touched - see delete(entity).
-        UnitOfWork.run(() -> {
+        UnitOfWork.callRetryingDeadlock(() -> {
             requireDeletable(id);
             deleteByIdWithOwnedChildren(id);
+            return null;
         });
     }
 
@@ -3839,14 +4020,15 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 
     /**
      * Refuses a change of a relied-on property while a ${name} row references the record - with the
-     * agree check's own message, as the junction's own write would be refused.
+     * agree check's own catalog entry, as the junction's own write would be refused, in the request's
+     * language and naming the property (dirigible #9359).
      */
     @Override
-    public String refusal(String targetEntity, Object targetId, String property) {
+    public org.eclipse.dirigible.sdk.db.ValidationException refuse(String targetEntity, Object targetId, String property) {
 #foreach($rule in $targetAgreementRules)
         if ("${rule.targetEntityClass}".equals(targetEntity) && "${rule.property}".equals(property)
                 && count(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().eq("${rule.fkProperty}", targetId)) > 0) {
-            return "${rule.messageJavaLiteral}";
+            return org.eclipse.dirigible.sdk.db.CheckMessages.fieldRefusal("${rule.property}", ${rule.messageArgsJava});
         }
 #end
         return null;
@@ -3910,14 +4092,38 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
     // a page or a condition on it applies to that value. Work with no language (a job, a route, a
     // timer step) reads the base values. An update keeps the stored base value of every property the
     // read translated (JavaRepository.keepBaseValues, #8735), so a record read translated and saved
-    // whole never writes a translation into the base row.
+    // whole never writes a translation into the base row - and refuses one that changes a translated
+    // value (#9597): the application does not store translations, so the edit would be lost.
+
+    /**
+     * The refusal of an edit of a translated ${name} property, naming it by its label (#9597).
+     */
+    @Override
+    protected org.eclipse.dirigible.sdk.db.ValidationException translatedRefusal(String property) {
+        return switch (property) {
+#foreach($property in $properties)
+## The @Translatable properties of the entity template - keep the two conditions in step.
+#if(($property.dataType == "VARCHAR" || $property.dataType == "CHAR" || $property.dataType == "CLOB") && !$property.dataPrimaryKey && !$property.relationshipEntityName && $property.widgetType != "MULTISELECT" && $property.isCalculatedProperty != "true" && $property.translatable != "false" && (!$property.auditType || $property.auditType == "NONE"))
+#set($refusalField = '"' + $property.name + '", "' + $property.name + '", null')
+#if($property.refusalFieldArgsJava)#set($refusalField = $property.refusalFieldArgsJava)#end
+            case "${property.name}" -> org.eclipse.dirigible.sdk.db.FieldRefusals.translated(${catalogJava}, ${refusalField});
+#end
+#end
+            default -> super.translatedRefusal(property);
+        };
+    }
 
     /**
      * How many ${name} rows have no translation in each language of the application other than the
      * default one - what the shells' Settings report as incomplete data translations (#8789).
      */
     public TranslationCoverage translationCoverage() {
-        return Translator.coverage("${tablePrefix}${dataName}", "#foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataName}#end#end");
+## The base language is the module's (#9599), and a record is translated only when its row fills every
+## translatable column - the @Translatable properties of the entity template, kept in step.
+#set($baseLanguage = "null")
+#if($baseLanguageJava)#set($baseLanguage = $baseLanguageJava)#end
+        return Translator.coverage("${tablePrefix}${dataName}", "#foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataName}#end#end", ${baseLanguage},
+                java.util.List.of(#set($first = true)#foreach($property in $properties)#if(($property.dataType == "VARCHAR" || $property.dataType == "CHAR" || $property.dataType == "CLOB") && !$property.dataPrimaryKey && !$property.relationshipEntityName && $property.widgetType != "MULTISELECT" && $property.isCalculatedProperty != "true" && $property.translatable != "false" && (!$property.auditType || $property.auditType == "NONE"))#if(!$first), #end"${property.name}"#set($first = false)#end#end));
     }
 #end
 #foreach($property in $properties)
@@ -3961,21 +4167,12 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * after every line change.
      */
     private void recalculate(${name}Entity entity) {
+        // Summed by the database, in one statement: a document's lines are never loaded for its footer.
+        org.eclipse.dirigible.components.data.store.java.repository.Totals lines = entity.${documentMaster.masterPk} == null ? null
+                : new ${documentMaster.childEntity}Repository().totals(Criteria.create().eq("${documentMaster.fkProperty}", entity.${documentMaster.masterPk}),
+                        java.util.List.of(#foreach($f in $documentMaster.fields)"${f.field}"#if($foreach.hasNext), #end#end));
 #foreach($f in $documentMaster.fields)
-        BigDecimal sum${f.field} = BigDecimal.ZERO;
-#end
-        if (entity.${documentMaster.masterPk} != null) {
-            for (${documentMaster.childEntity}Entity row : new ${documentMaster.childEntity}Repository().findAll(
-                    Criteria.create().eq("${documentMaster.fkProperty}", entity.${documentMaster.masterPk}))) {
-#foreach($f in $documentMaster.fields)
-                if (row.${f.field} != null) {
-                    sum${f.field} = sum${f.field}.add(row.${f.field});
-                }
-#end
-            }
-        }
-#foreach($f in $documentMaster.fields)
-        entity.${f.field} = sum${f.field};
+        entity.${f.field} = lines == null ? BigDecimal.ZERO : lines.sum("${f.field}");
 #end
     }
 

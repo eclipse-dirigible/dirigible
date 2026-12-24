@@ -9,6 +9,8 @@
  */
 package org.eclipse.dirigible.components.data.csvim.service;
 
+import java.util.Collection;
+
 import org.eclipse.dirigible.components.base.artefact.BaseArtefactService;
 import org.eclipse.dirigible.components.data.csvim.domain.CsvFile;
 import org.eclipse.dirigible.components.data.csvim.repository.CsvFileRepository;
@@ -29,6 +31,20 @@ public class CsvFileService extends BaseArtefactService<CsvFile, Long> {
      */
     public CsvFileService(CsvFileRepository repository) {
         super(repository);
+    }
+
+    /**
+     * Deletes the files with the given ids, in one statement that goes past the persistence context. A
+     * file is not deleted through its entity: its csvim holds it in a collection that cascades, and a
+     * flush that reaches the csvim takes the deletion back without a word.
+     *
+     * @param ids the ids of the files; none deletes nothing
+     */
+    public void deleteByIds(Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return;
+        }
+        getRepo().deleteAllByIdInBatch(ids);
     }
 
 }

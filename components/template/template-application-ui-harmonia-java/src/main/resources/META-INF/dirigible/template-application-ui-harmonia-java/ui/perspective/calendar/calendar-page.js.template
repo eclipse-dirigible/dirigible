@@ -32,9 +32,9 @@ document.addEventListener('alpine:init', () => {
     state: 'loading',
     error: null,
     items: [],
-    // Config for x-h-calendar. Harmonia applies `view` (and `date`) on EVERY config it is handed, so
-    // only this first one names the initial view; a reload hands over the events alone and the
-    // calendar stays on the view and period the user navigated to.
+    // Config for x-h-calendar. Only this first one names the initial view; a reload hands over the
+    // events alone, and the calendar writes the view and period the user navigated to back into it
+    // (`view` and `date` are two-way), so it stays there.
     calCfg: { view: '${calendarInitialView}', events: [] },
 
     // Controller path for ${name}, relative to App.config.restBase (api.* prepends it).

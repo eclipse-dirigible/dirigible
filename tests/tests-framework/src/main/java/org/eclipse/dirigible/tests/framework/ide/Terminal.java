@@ -22,7 +22,9 @@ public class Terminal {
     }
 
     public void enterCommand(String command) {
-        browser.clickOnElementByAttributePattern(HtmlElementType.CANVAS, HtmlAttribute.CLASS, "xterm-link-layer");
+        // the screen element, of which a terminal has exactly one: each renderer adds its own link-layer
+        // canvas, so a fallback from the WebGL renderer to the canvas one can leave two of those
+        browser.clickOnElementByAttributePattern(HtmlElementType.DIV, HtmlAttribute.CLASS, "xterm-screen");
         browser.type(command);
         browser.pressEnter();
     }

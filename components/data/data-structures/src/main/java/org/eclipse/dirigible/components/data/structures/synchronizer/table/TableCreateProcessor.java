@@ -199,6 +199,10 @@ public class TableCreateProcessor {
         }
         if (indexes != null) {
             for (TableIndex indexModel : indexes) {
+                if (!indexModel.isUnique()) {
+                    // a plain index is created after the table, where one refused does not refuse the table
+                    continue;
+                }
                 String name = indexModel.getName();
                 String type = indexModel.getType();
                 Boolean isUnique = indexModel.isUnique();
@@ -225,6 +229,7 @@ public class TableCreateProcessor {
                 }
             }
         }
+        TableIndexes.createMissing(connection, tableModel);
     }
 
     /**

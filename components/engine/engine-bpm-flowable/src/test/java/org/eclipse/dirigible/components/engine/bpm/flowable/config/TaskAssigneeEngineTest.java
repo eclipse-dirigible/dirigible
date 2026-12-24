@@ -44,7 +44,8 @@ class TaskAssigneeEngineTest {
         when(tenant.getId()).thenReturn(TENANT);
         TenantContext tenantContext = mock(TenantContext.class);
         when(tenantContext.getCurrentTenant()).thenReturn(tenant);
-        tasks = new TaskServiceImpl(engine.getTaskService(), tenantContext, mock(FlowableArtefactsValidator.class));
+        tasks = new TaskServiceImpl(engine.getTaskService(), engine.getRuntimeService(), tenantContext,
+                mock(FlowableArtefactsValidator.class));
         assign("Ann.Lee");
         assign("ann.lee");
         assign("ANN.LEE");

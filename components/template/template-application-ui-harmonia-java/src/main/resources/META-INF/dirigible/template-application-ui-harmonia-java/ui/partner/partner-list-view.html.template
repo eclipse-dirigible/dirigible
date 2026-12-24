@@ -45,7 +45,7 @@
   </div>
 
   <!-- Loading (the first load only - a refresh keeps the rows on screen) -->
-  <div x-show="state === 'loading'"><div x-h-spinner></div></div>
+  <div x-show="state === 'loading'"><div x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></div></div>
 
   <!-- Error -->
   <div x-show="state === 'error'" x-h-info-page>
@@ -81,7 +81,7 @@
       <thead x-h-table-header>
         <tr x-h-table-row>
           <template x-for="(col, ci) in columns" :key="col.name">
-            <th x-h-table-head scope="col" :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''"
+            <th x-h-table-head x-h-tooltip-trigger.truncated.auto scope="col" :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" :class="col.number ? 'text-right' : ''"
                 x-text="T(col.tkey, col.label)"></th>
           </template>
         </tr>
@@ -90,7 +90,7 @@
         <template x-for="row in items" :key="row.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end">
           <tr x-h-table-row data-hoverable="true" class="cursor-pointer" @click="rowClicked($event, row)">
             <template x-for="(col, ci) in columns" :key="col.name">
-              <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''">
+              <td x-h-table-cell x-h-tooltip-trigger.truncated.auto :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" :class="col.number ? 'text-right' : ''">
                 <template x-if="col.status"><span x-h-badge :data-variant="statusVariant(statusText(row), row[col.name])" x-text="statusText(row)"></span></template>
                 <template x-if="!col.status &amp;&amp; col.link &amp;&amp; linkHref(row[col.name])"><a :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" data-row-control x-text="linkHref(row[col.name])"></a></template>
                 <template x-if="!col.status &amp;&amp; !(col.link &amp;&amp; linkHref(row[col.name]))"><span x-text="display(row, col)"></span></template>
@@ -105,7 +105,7 @@
 ## neighbours with an ellipsis over each gap (pageWindow).
   <div class="hbox items-center justify-between gap-2" x-show="state === 'default' &amp;&amp; listTotal > 0">
     <span class="text-sm text-muted-foreground" x-text="showingRange()"></span>
-    <nav x-h-pagination class="w-fit!" x-show="totalPages > 1">
+    <nav x-h-pagination :aria-label="T('$projectName:${tprefix}.defaults.pagination', 'Pagination')" class="w-fit!" x-show="totalPages > 1">
       <ul x-h-pagination-content>
         <li x-h-pagination-item>
           <a x-h-pagination-link.previous href="#" :aria-label="T('$projectName:${tprefix}.defaults.previous', 'Previous')" :aria-disabled="currentPage <= 1" :tabindex="currentPage <= 1 ? -1 : 0" @click.prevent="if (currentPage > 1) goPage(currentPage - 1)">
@@ -115,7 +115,7 @@
         </li>
         <template x-for="(p, i) in pageWindow()" :key="i">
           <li x-h-pagination-item>
-            <template x-if="p === '...'"><span x-h-pagination-ellipsis></span></template>
+            <template x-if="p === '...'"><span x-h-pagination-ellipsis :aria-label="T('$projectName:${tprefix}.defaults.morePages', 'More pages')"></span></template>
             <template x-if="p !== '...'"><a x-h-pagination-link="currentPage === p" href="#" @click.prevent="goPage(p)" x-text="p"></a></template>
           </li>
         </template>

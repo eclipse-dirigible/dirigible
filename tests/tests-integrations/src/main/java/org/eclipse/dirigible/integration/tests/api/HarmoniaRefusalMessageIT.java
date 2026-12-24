@@ -15,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.List;
 
 import org.graalvm.polyglot.Context;
@@ -115,6 +116,36 @@ class HarmoniaRefusalMessageIT {
             assertEquals("", saveFailureMessage(context));
             assertEquals("A delivery date cannot be in the past", context.eval("js", "page.errors.Date")
                                                                          .asString());
+        }
+    }
+
+    /**
+     * #9546: a refusal the server built from a catalog (it carries a {@code messageKey}) is quoted
+     * whatever its length - a delete refusal listing five kinds of records passes 300 characters in
+     * Bulgarian - and whatever it quotes; a keyless body that long or with markup is still read as a
+     * proxy's page and keeps the caller's sentence.
+     */
+    @Test
+    void aKeyedRefusalIsQuotedWhateverItsLengthAndAKeylessOneIsNot() {
+        String references = String.join("\\n", Collections.nCopies(6, "Поръчка за продажба: 12 записа"));
+        String longRefusal = "Записът „Клиент“ се използва от следните записи и не може да бъде изтрит:\\n" + references
+                + "\\nПремахнете или променете връзките в тези записи и опитайте да изтриете отново.";
+        String pattern = "Стойността на „Код“ не отговаря на изисквания шаблон „(?<prefix>[A-Z]{3})-\\\\d+“";
+        try (Context context = load()) {
+            assertTrue(context.eval("js", "'" + longRefusal + "'.length")
+                              .asInt() > 300,
+                    "the refusal must be longer than the keyless limit");
+            assertEquals(context.eval("js", "'" + longRefusal + "'")
+                                .asString(),
+                    refusalText(context, 409, longRefusal, "app:app-model.checks.deleteReferenced"));
+            assertEquals(context.eval("js", "'" + pattern + "'")
+                                .asString(),
+                    refusalText(context, 400, pattern, "application-core:generated.checks.fieldPattern"));
+            assertEquals("", refusalText(context, 409, longRefusal, null), "a keyless body over 300 characters is not quoted");
+            assertEquals("", refusalText(context, 400, "<html><body>Bad Request</body></html>", null),
+                    "a keyless body with markup is not quoted");
+            assertEquals("", refusalText(context, 500, "could not execute statement", "app:app-model.checks.deleteReferenced"),
+                    "a fault is never quoted, keyed or not");
         }
     }
 
@@ -238,6 +269,17 @@ class HarmoniaRefusalMessageIT {
                 "page.applyApiError({ isApiError: true, httpStatus: " + status + ", errorType: '" + errorType + "', errorMessage: '"
                         + message.replace("'", "\\'") + "', field: '" + field
                         + "', messageKey: 'shipping:shipping-model.checks.Delivery_0' }, { fallbackMessage: 'Could not save.' });");
+    }
+
+    /**
+     * The shipped {@code refusalText} of an error; {@code message} is a JavaScript string literal's
+     * body.
+     */
+    private static String refusalText(Context context, int status, String message, String messageKey) {
+        return context.eval("js",
+                "App.services.apiErrors.refusalText({ isApiError: true, httpStatus: " + status + ", errorMessage: '" + message
+                        + "', messageKey: " + (messageKey == null ? "null" : "'" + messageKey + "'") + " })")
+                      .asString();
     }
 
     private static String fieldError(Context context, String field) {

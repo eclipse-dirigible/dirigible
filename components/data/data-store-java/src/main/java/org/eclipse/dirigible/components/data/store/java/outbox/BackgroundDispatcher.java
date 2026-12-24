@@ -82,18 +82,23 @@ final class BackgroundDispatcher {
         if (events.isEmpty() || stopped) {
             return;
         }
-        if (queued.addAndGet(events.size()) > QUEUE_CAPACITY) {
-            queued.addAndGet(-events.size());
+        // A transaction larger than the room left hands over the first of its events; the relay sends the
+        // rest after them.
+        int room = Math.clamp(QUEUE_CAPACITY - queued.getAndAdd(events.size()), 0, events.size());
+        if (room < events.size()) {
+            queued.addAndGet(room - events.size());
             if (reportedFull.compareAndSet(false, true)) {
                 LOGGER.warn("The event outbox's background dispatch has [{}] entries waiting for the broker and takes no more; "
                         + "the entries stay in the outbox and the relay publishes them.", QUEUE_CAPACITY);
             }
+        }
+        if (room == 0) {
             return;
         }
         // The destination's name and the tenant stamped on the message come from the current tenant, and
         // the thread that sends has none of its own.
         Tenant tenant = tenantContext.isNotInitialized() ? null : tenantContext.getCurrentTenant();
-        queue.add(new Handoff(tenant, List.copyOf(events), relayTakesOverAt));
+        queue.add(new Handoff(tenant, List.copyOf(events.subList(0, room)), relayTakesOverAt));
         ensureStarted();
     }
 

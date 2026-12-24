@@ -282,8 +282,10 @@ public final class ReportItemsSupport {
      * @param source the source entity
      * @param byName the local entities by name
      * @param model the model
+     * @param projectName the project the report is generated into, whose catalog translates its columns
      */
-    static void put(GeneratesIntent g, Map<String, Object> e, EntityIntent source, Map<String, EntityIntent> byName, IntentModel model) {
+    static void put(GeneratesIntent g, Map<String, Object> e, EntityIntent source, Map<String, EntityIntent> byName, IntentModel model,
+            String projectName) {
         boolean rows = g.hasReportRows();
         GeneratesItemsIntent items = g.getItems();
         ReportIntent report = report(model, rows ? g.getFromReport() : items.getFromReport());
@@ -295,7 +297,14 @@ public final class ReportItemsSupport {
         (rows ? g.getParameters() : items.getParameters()).forEach(
                 (name, property) -> parameters.add(Map.of("name", name, "property", IntentNaming.pascalCase(property))));
         e.put("reportParameters", parameters);
-        e.put("reportCells", cells(rows ? g.getMap() : items.getMap(), written, byName, model, report, amountScale));
+        List<Map<String, Object>> reportCells = cells(rows ? g.getMap() : items.getMap(), written, byName, model, report, amountScale);
+        e.put("reportCells", reportCells);
+        // What a refused cell names its column by (#9588): the label the report heads it with, keyed
+        // in the report's own catalog - not the alias the row is keyed by.
+        e.put("reportCatalog", projectName + ":" + IntentNaming.reportCatalogPrefix(report.getName()));
+        Map<String, Map<String, Object>> columns = new LinkedHashMap<>();
+        addColumns(reportCells, columns);
+        e.put("reportColumns", new ArrayList<>(columns.values()));
         List<Map<String, Object>> where = new ArrayList<>();
         List<ScheduleConditionIntent> conditions = rows ? g.getWhere() : items.getWhere();
         if (conditions != null) {
@@ -318,7 +327,10 @@ public final class ReportItemsSupport {
             }
             return;
         }
-        e.put("counterCells", cells(items.getCounter(), written, byName, model, report, amountScale));
+        List<Map<String, Object>> counterCells = cells(items.getCounter(), written, byName, model, report, amountScale);
+        e.put("counterCells", counterCells);
+        addColumns(counterCells, columns);
+        e.put("reportColumns", new ArrayList<>(columns.values()));
         e.put("toItemEntity", items.getTo());
         e.put("toFkProperty", IntentEntities.itemsBackReference(written, g.getTo()));
         e.put("backRefProperty", backReference(g, source));
@@ -364,6 +376,23 @@ public final class ReportItemsSupport {
      */
     public static String undoLabel(GeneratesIntent g) {
         return "Undo " + IntentNaming.customActionLabel(g.getName(), g.getLabel());
+    }
+
+    /**
+     * The report columns the cells read, each with its label and translation id - a balance report's
+     * column is labelled by its alias (#9588).
+     */
+    private static void addColumns(List<Map<String, Object>> cells, Map<String, Map<String, Object>> columns) {
+        for (Map<String, Object> cell : cells) {
+            String alias = String.valueOf(cell.get("alias"));
+            columns.computeIfAbsent(alias, read -> {
+                Map<String, Object> column = new LinkedHashMap<>();
+                column.put("alias", read);
+                column.put("label", read);
+                column.put("tId", ReportIntentGenerator.translationId(read));
+                return column;
+            });
+        }
     }
 
     /** One row shape's cells, each with the conversion its target property takes. */

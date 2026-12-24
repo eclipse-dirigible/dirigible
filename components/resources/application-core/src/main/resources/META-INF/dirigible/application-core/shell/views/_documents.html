@@ -25,7 +25,7 @@
     <button x-h-button data-variant="transparent" data-size="icon-sm" :disabled="!hasBack()" @click="goBack()" :aria-label="T('application-core:generated.defaults.back', 'Back')"><svg role="presentation" x-h-lucide data-lucide="arrow-left"></svg></button>
     <button x-h-button data-variant="transparent" data-size="icon-sm" :disabled="!hasForward()" @click="goForward()" :aria-label="T('application-core:shell.documents.forward', 'Forward')"><svg role="presentation" x-h-lucide data-lucide="arrow-right"></svg></button>
     <button x-h-button data-variant="transparent" data-size="icon-sm" @click="refresh()" :aria-label="T('application-core:generated.defaults.refresh', 'Refresh')"><svg role="presentation" x-h-lucide data-lucide="refresh-cw"></svg></button>
-    <nav x-h-breadcrumb data-overflow="scroll" class="px-1">
+    <nav x-h-breadcrumb data-overflow="scroll" :aria-label="T('application-core:shell.documents.folderPath', 'Folder path')" class="px-1">
       <ol x-h-breadcrumb-list>
         <template x-for="(c, i) in breadcrumbs" :key="c.path + ':' + i">
           <li x-h-breadcrumb-item>
@@ -62,7 +62,7 @@
   <div x-h-split class="flex-1" data-orientation="horizontal" data-variant="border">
 
     <!-- Master: file/folder list (with drag-and-drop upload) -->
-    <div x-h-split-panel data-size="20%" data-min="340">
+    <div x-h-split-panel data-size="20%" data-min="340" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
       <div class="vbox size-full" style="position: relative;" @dragover="onDragOver($event)" @dragleave="onDragLeave()" @drop="onDrop($event)">
         <div x-show="showDropZone" x-h-info-page class="size-full" style="position:absolute; inset:0; z-index:5; background:var(--background); opacity:0.96;">
           <div x-h-info-page-header>
@@ -71,7 +71,7 @@
           </div>
         </div>
 
-        <div x-show="state === 'loading'" class="p-4"><div x-h-spinner></div></div>
+        <div x-show="state === 'loading'" class="p-4"><div x-h-spinner :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></div></div>
 
         <div x-show="state === 'default'" x-h-table-container.scroll class="flex-1">
           <table x-h-table data-borders="rows">
@@ -117,7 +117,7 @@
     </div>
 
     <!-- Detail: File Preview -->
-    <div x-h-split-panel data-size="80%">
+    <div x-h-split-panel data-size="80%" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
       <div class="vbox size-full">
         <!-- CSV → table -->
         <div x-show="selectedFile && canPreview && !previewLoading && previewType === 'csv'" x-h-table-container.scroll class="flex-1">
@@ -140,7 +140,7 @@
         <iframe x-show="selectedFile && canPreview && !previewLoading && previewType === 'web'"
                 :src="previewUrl" @load="onPreviewLoaded()" :title="T('application-core:shell.documents.filePreview', 'File Preview')" class="flex-1" style="width:100%; border:0;"></iframe>
         <!-- Loading -->
-        <div x-show="selectedFile && canPreview && previewLoading" class="p-4"><div x-h-spinner></div></div>
+        <div x-show="selectedFile && canPreview && previewLoading" class="p-4"><div x-h-spinner :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></div></div>
         <!-- Empty / not previewable -->
         <div x-show="!selectedFile || !canPreview" x-h-info-page class="p-4">
           <div x-h-info-page-header>
@@ -156,7 +156,7 @@
   <!-- New folder dialog -->
   <div x-h-dialog-overlay :data-open="newFolderOpen">
     <div x-h-dialog>
-      <div x-h-dialog-header><h2 x-h-dialog-title x-text="T('application-core:shell.documents.newFolder', 'New folder')"></h2><button x-h-dialog-close @click="newFolderOpen = false" :aria-label="T('application-core:shell.documents.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button></div>
+      <div x-h-dialog-header><h2 x-h-dialog-title x-text="T('application-core:shell.documents.newFolder', 'New folder')"></h2></div>
       <div x-h-dialog-content>
         <div x-h-field>
           <label x-h-label for="nf" x-text="T('application-core:shell.documents.folderName', 'Folder name')"></label>
@@ -177,7 +177,6 @@
     <div x-h-dialog>
       <div x-h-dialog-header>
         <h2 x-h-dialog-title x-text="T('application-core:shell.documents.manageAccess', 'Manage access')"></h2>
-        <button x-h-dialog-close @click="accessOpen = false" :aria-label="T('application-core:shell.documents.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
       </div>
       <div x-h-dialog-content>
         <p class="text-sm text-muted-foreground mb-3">
@@ -243,7 +242,7 @@
   <!-- Rename dialog -->
   <div x-h-dialog-overlay :data-open="renameOpen">
     <div x-h-dialog>
-      <div x-h-dialog-header><h2 x-h-dialog-title x-text="T('application-core:shell.documents.rename', 'Rename')"></h2><button x-h-dialog-close @click="renameOpen = false" :aria-label="T('application-core:shell.documents.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button></div>
+      <div x-h-dialog-header><h2 x-h-dialog-title x-text="T('application-core:shell.documents.rename', 'Rename')"></h2></div>
       <div x-h-dialog-content>
         <div x-h-field>
           <label x-h-label for="rn" x-text="T('application-core:shell.documents.newName', 'New name')"></label>
@@ -261,7 +260,7 @@
   <!-- Delete dialog -->
   <div x-h-dialog-overlay :data-open="deleteOpen">
     <div x-h-dialog>
-      <div x-h-dialog-header><h2 x-h-dialog-title x-text="T('application-core:shell.documents.delete', 'Delete')"></h2><button x-h-dialog-close @click="deleteOpen = false" :aria-label="T('application-core:shell.documents.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button></div>
+      <div x-h-dialog-header><h2 x-h-dialog-title x-text="T('application-core:shell.documents.delete', 'Delete')"></h2></div>
       <div x-h-dialog-content>
         <p x-text="T('application-core:shell.documents.deleteConfirm', deleteTargets.length === 1 ? 'Delete {{name}}? This cannot be undone.' : 'Delete {{count}} items? This cannot be undone.', { count: deleteTargets.length, name: deleteTargets[0] && deleteTargets[0].name })"></p>
       </div>

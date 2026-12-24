@@ -44,10 +44,11 @@ public final class ExportField {
     private final String decimalSeparator;
     private final String pattern;
     private final boolean attribute;
+    private final Boolean quote;
     private final Text text;
 
     private ExportField(String name, int width, boolean alignRight, char pad, boolean truncate, Integer scale, String decimalSeparator,
-            String pattern, boolean attribute, Text text) {
+            String pattern, boolean attribute, Boolean quote, Text text) {
         this.name = name;
         this.width = width;
         this.alignRight = alignRight;
@@ -57,6 +58,7 @@ public final class ExportField {
         this.decimalSeparator = decimalSeparator;
         this.pattern = pattern;
         this.attribute = attribute;
+        this.quote = quote;
         this.text = text;
     }
 
@@ -70,7 +72,7 @@ public final class ExportField {
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("An export field needs a name");
         }
-        return new ExportField(name, 0, false, ' ', false, null, ".", null, false, Text.NONE);
+        return new ExportField(name, 0, false, ' ', false, null, ".", null, false, null, Text.NONE);
     }
 
     /**
@@ -83,7 +85,7 @@ public final class ExportField {
         if (width < 1) {
             throw new IllegalArgumentException("Export field [" + name + "] width must be at least 1, got " + width);
         }
-        return new ExportField(name, width, alignRight, pad, truncate, scale, decimalSeparator, pattern, attribute, text);
+        return new ExportField(name, width, alignRight, pad, truncate, scale, decimalSeparator, pattern, attribute, quote, text);
     }
 
     /**
@@ -92,7 +94,7 @@ public final class ExportField {
      * @return the refined field
      */
     public ExportField alignRight() {
-        return new ExportField(name, width, true, pad, truncate, scale, decimalSeparator, pattern, attribute, text);
+        return new ExportField(name, width, true, pad, truncate, scale, decimalSeparator, pattern, attribute, quote, text);
     }
 
     /**
@@ -103,7 +105,7 @@ public final class ExportField {
      * @return the refined field
      */
     public ExportField pad(char pad) {
-        return new ExportField(name, width, alignRight, pad, truncate, scale, decimalSeparator, pattern, attribute, text);
+        return new ExportField(name, width, alignRight, pad, truncate, scale, decimalSeparator, pattern, attribute, quote, text);
     }
 
     /**
@@ -113,7 +115,7 @@ public final class ExportField {
      * @return the refined field
      */
     public ExportField truncate() {
-        return new ExportField(name, width, alignRight, pad, true, scale, decimalSeparator, pattern, attribute, text);
+        return new ExportField(name, width, alignRight, pad, true, scale, decimalSeparator, pattern, attribute, quote, text);
     }
 
     /**
@@ -126,7 +128,7 @@ public final class ExportField {
         if (scale < 0) {
             throw new IllegalArgumentException("Export field [" + name + "] scale must not be negative, got " + scale);
         }
-        return new ExportField(name, width, alignRight, pad, truncate, scale, decimalSeparator, pattern, attribute, text);
+        return new ExportField(name, width, alignRight, pad, truncate, scale, decimalSeparator, pattern, attribute, quote, text);
     }
 
     /**
@@ -138,7 +140,7 @@ public final class ExportField {
      */
     public ExportField decimalSeparator(String separator) {
         return new ExportField(name, width, alignRight, pad, truncate, scale, separator == null ? "." : separator, pattern, attribute,
-                text);
+                quote, text);
     }
 
     /**
@@ -149,7 +151,7 @@ public final class ExportField {
      */
     public ExportField pattern(String pattern) {
         DateTimeFormatter.ofPattern(pattern);
-        return new ExportField(name, width, alignRight, pad, truncate, scale, decimalSeparator, pattern, attribute, text);
+        return new ExportField(name, width, alignRight, pad, truncate, scale, decimalSeparator, pattern, attribute, quote, text);
     }
 
     /**
@@ -158,7 +160,19 @@ public final class ExportField {
      * @return the refined field
      */
     public ExportField attribute() {
-        return new ExportField(name, width, alignRight, pad, truncate, scale, decimalSeparator, pattern, true, text);
+        return new ExportField(name, width, alignRight, pad, truncate, scale, decimalSeparator, pattern, true, quote, text);
+    }
+
+    /**
+     * The same delimited field quoted always ({@code true}) or only when its value must be
+     * ({@code false}: it holds the delimiter, the quote or a line break), whatever the file's own
+     * quoting - text in quotes and numbers bare, as a statutory file may demand.
+     *
+     * @param quote whether every value of the field is quoted
+     * @return the refined field
+     */
+    public ExportField quote(boolean quote) {
+        return new ExportField(name, width, alignRight, pad, truncate, scale, decimalSeparator, pattern, attribute, quote, text);
     }
 
     /**
@@ -290,7 +304,7 @@ public final class ExportField {
     }
 
     private ExportField with(Text normalisation) {
-        return new ExportField(name, width, alignRight, pad, truncate, scale, decimalSeparator, pattern, attribute, normalisation);
+        return new ExportField(name, width, alignRight, pad, truncate, scale, decimalSeparator, pattern, attribute, quote, normalisation);
     }
 
     /**
@@ -304,6 +318,11 @@ public final class ExportField {
 
     boolean isAttribute() {
         return attribute;
+    }
+
+    /** Whether every value is quoted: the field's own choice, or {@code quoteAll} when it made none. */
+    boolean quotesAll(boolean quoteAll) {
+        return quote == null ? quoteAll : quote;
     }
 
     /**

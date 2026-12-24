@@ -89,8 +89,8 @@ class FilterOptionsOrderHarmoniaIT extends UserInterfaceIntegrationTest {
      * {@code |} - read from the DOM, so the leading "All" is part of the answer.
      */
     private static final String RENDERED_OPTIONS = """
-            var select = [...document.querySelectorAll('select')].find(s => s.options.length > 1);
-            return select ? [...select.options].map(o => o.textContent.trim()).join('|') : 'pending';
+            var options = [...document.querySelectorAll('[data-filter-relation] [role=option]')];
+            return options.length > 1 ? options.map(o => o.textContent.trim()).join('|') : 'pending';
             """;
 
     @Autowired
@@ -149,7 +149,7 @@ class FilterOptionsOrderHarmoniaIT extends UserInterfaceIntegrationTest {
         evaluate("var page = " + PAGE + "; page.openFilterEditor('" + relation + "'); return '';");
         String options = poll(RENDERED_OPTIONS, text -> true);
         evaluate("var page = " + PAGE + "; page.closeFilterMenu(); return '';");
-        poll("return document.querySelectorAll('select option').length > 1 ? 'pending' : 'closed';", "closed"::equals);
+        poll("return document.querySelector('[data-filter-relation]') ? 'pending' : 'closed';", "closed"::equals);
         return options;
     }
 

@@ -106,6 +106,10 @@ import org.eclipse.dirigible.sdk.http.PathParam;
 import org.eclipse.dirigible.sdk.http.Post;
 import org.eclipse.dirigible.sdk.http.Put;
 import org.eclipse.dirigible.sdk.http.QueryParam;
+#if($tools)
+import org.eclipse.dirigible.sdk.mcp.Tool;
+import org.eclipse.dirigible.sdk.security.Roles;
+#end
 #if($reportedOnCreate.size() > 0 || $generatedKey)
 import org.eclipse.dirigible.sdk.log.Logger;
 import org.eclipse.dirigible.sdk.log.Logging;
@@ -163,10 +167,10 @@ public class ${name}Controller {
 
     @Get
     @Documentation("List ${name}")
-    public List<${name}Entity> getAll(@QueryParam("$limit") Integer limit,
-                                      @QueryParam("$offset") Integer offset#if($layoutType == "MANAGE_DETAILS" || $layoutType == "LIST_DETAILS"),
-                                      @QueryParam("${masterEntityId}") ${masterEntityIdJavaClass} ${masterEntityId}#end#if($ownerProperty),
-                                      @QueryParam("mine") boolean mine#end) {
+    public List<${name}Entity> getAll(@QueryParam("$limit") @Documentation("The most records to answer") Integer limit,
+                                      @QueryParam("$offset") @Documentation("How many records to skip before the first one answered") Integer offset#if($layoutType == "MANAGE_DETAILS" || $layoutType == "LIST_DETAILS"),
+                                      @QueryParam("${masterEntityId}") @Documentation("The id of the master record whose ${name} records to answer") ${masterEntityIdJavaClass} ${masterEntityId}#end#if($ownerProperty),
+                                      @QueryParam("mine") @Documentation("Whether to answer only the records the caller owns") boolean mine#end) {
 #if($needsRoles)
         checkPermissions("read");
 #end
@@ -217,7 +221,7 @@ public class ${name}Controller {
 
     @Get("/count")
     @Documentation("Count ${name}")
-    public Map<String, Long> count(#if($ownerProperty)@QueryParam("mine") boolean mine#end) {
+    public Map<String, Long> count(#if($ownerProperty)@QueryParam("mine") @Documentation("Whether to answer only the records the caller owns") boolean mine#end) {
 #if($needsRoles)
         checkPermissions("read");
 #end
@@ -231,7 +235,7 @@ public class ${name}Controller {
 
     @Post("/count")
     @Documentation("Count ${name} with filter")
-    public Map<String, Long> countWithFilter(@Body Map<String, Object> filter#if($ownerProperty), @QueryParam("mine") boolean mine#end) {
+    public Map<String, Long> countWithFilter(@Body Map<String, Object> filter#if($ownerProperty), @QueryParam("mine") @Documentation("Whether to answer only the records the caller owns") boolean mine#end) {
 #if($needsRoles)
         checkPermissions("read");
 #end
@@ -248,7 +252,7 @@ public class ${name}Controller {
 
     @Post("/search")
     @Documentation("Search ${name}")
-    public List<${name}Entity> search(@Body Map<String, Object> filter#if($ownerProperty), @QueryParam("mine") boolean mine#end) {
+    public List<${name}Entity> search(@Body Map<String, Object> filter#if($ownerProperty), @QueryParam("mine") @Documentation("Whether to answer only the records the caller owns") boolean mine#end) {
 #if($needsRoles)
         checkPermissions("read");
 #end
@@ -270,7 +274,7 @@ public class ${name}Controller {
 
     @Get("/{id}")
     @Documentation("Get ${name} by id")
-    public ${name}Entity getById(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
+    public ${name}Entity getById(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
 #if($needsRoles)
         checkPermissions("read");
 #end
@@ -284,11 +288,442 @@ public class ${name}Controller {
 #end
         return entity;
     }
+## What the application offers to assistants over ${name} (intent `tools:`, #9351). Each tool is a read
+## of this controller, behind the gate every read here applies, answering a type of its own: only the
+## properties the tool offers are in it, so a property kept out of tools is in no result and in no
+## schema an assistant is shown. The roles on the operation are the read gate's, so a caller without
+## them is not shown the tool either.
+##
+## A tool that writes (intent `create:` / `update:`, #9353) is this controller's own create or update
+## behind a typed input of the properties the tool names. A call of the tool never reaches it: the
+## platform stores the call as a proposal, the person it was made for reviews it in the application,
+## and only their confirmation makes this REST call - as them, with the roles they hold then. The
+## `/review` operation beside it is what the review page reads: the labels a person knows the
+## properties by and, for an update, the values the record holds now.
+#set($toolKeyClass = "")
+#set($toolKeyName = "")
+#foreach($property in $properties)#if($property.dataPrimaryKey)#set($toolKeyClass = $property.dataTypeJavaClass)#set($toolKeyName = $property.name)#end#end
+#set($toolEntityLabelKey = "null")
+#if($labelCatalogKeyJava)#set($toolEntityLabelKey = $labelCatalogKeyJava)#end
+#set($toolEntityLabel = '"' + $name + '"')
+#if($entityLabelJava)#set($toolEntityLabel = $entityLabelJava)#end
+#foreach($tool in $tools)
+#if($tool.kind == "create" || $tool.kind == "update")
+
+    /** What the tool {@code ${tool.name}} proposes to write of one ${name}#if($tool.kind == "update") - a property left out keeps its value#end. */
+    public record ${tool.javaName}Input(#foreach($toolField in $tool.fieldProperties)@Documentation("${toolField.documentationJava}") ${toolField.javaClass} ${toolField.name}#if($foreach.hasNext), #end#end) {
+    }
+#if($tool.kind == "create")
+
+    @Post("/tools/${tool.name}")
+    @Tool(name = "${tool.nameJava}", value = "${tool.descriptionJava}")
+#if($tool.rolesJava)
+    @Roles({${tool.rolesJava}})
+#end
+    @Documentation("${tool.descriptionJava}")
+    public ${name}Entity tool${tool.javaName}(@Body ${tool.javaName}Input input) {
+        // Reached only by the confirmation of the person the proposal waits for - never by the tool call.
+        ${name}Entity entity = new ${name}Entity();
+#foreach($toolField in $tool.fieldProperties)
+        entity.${toolField.name} = input.${toolField.name}();
+#end
+        return create(entity);
+    }
+
+    @Get("/tools/${tool.name}/review")
+#if($tool.rolesJava)
+    @Roles({${tool.rolesJava}})
+#end
+    @Documentation("What a proposal of the tool ${tool.nameJava} would write, as its person reviews it")
+    public org.eclipse.dirigible.sdk.mcp.ProposalReview tool${tool.javaName}Review() {
+#if($needsRoles)
+        checkPermissions("write");
+#end
+        return org.eclipse.dirigible.sdk.mcp.ProposalReview.of(org.eclipse.dirigible.sdk.db.CheckMessages.message(${toolEntityLabelKey}, ${toolEntityLabel}))
+#foreach($toolField in $tool.fieldProperties)
+                .with("${toolField.name}", org.eclipse.dirigible.sdk.db.CheckMessages.message(${toolField.labelKeyJava}, ${toolField.labelJava}), null)
+#end
+        ;
+    }
+#else
+
+    @Put("/tools/${tool.name}/{id}")
+    @Tool(name = "${tool.nameJava}", value = "${tool.descriptionJava}")
+#if($tool.rolesJava)
+    @Roles({${tool.rolesJava}})
+#end
+    @Documentation("${tool.descriptionJava}")
+    public ${name}Entity tool${tool.javaName}(@PathParam("id") @Documentation("The id of the ${name}") ${toolKeyClass} id, @Body ${tool.javaName}Input input) {
+        // Reached only by the confirmation of the person the proposal waits for - never by the tool call.
+#if($needsRoles)
+        checkPermissions("write");
+#end
+        // The record as it is stored now, with the proposed values over it: what its form would send.
+        ${name}Entity entity = repository.findOne(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "${name} not found"));
+#foreach($toolField in $tool.fieldProperties)
+        if (input.${toolField.name}() != null) {
+            entity.${toolField.name} = input.${toolField.name}();
+        }
+#end
+        return update(id, entity);
+    }
+
+    @Get("/tools/${tool.name}/{id}/review")
+#if($tool.rolesJava)
+    @Roles({${tool.rolesJava}})
+#end
+    @Documentation("What a proposal of the tool ${tool.nameJava} would change of ${name} {id}, as its person reviews it")
+    public org.eclipse.dirigible.sdk.mcp.ProposalReview tool${tool.javaName}Review(@PathParam("id") @Documentation("The id of the ${name}") ${toolKeyClass} id) {
+#if($needsRoles)
+        checkPermissions("read");
+#end
+        ${name}Entity entity = repository.findOne(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "${name} not found"));
+#if($isEntityPropertySecurityEnabled)
+        redactRead(entity);
+#end
+        return org.eclipse.dirigible.sdk.mcp.ProposalReview.of(org.eclipse.dirigible.sdk.db.CheckMessages.message(${toolEntityLabelKey}, ${toolEntityLabel}))
+#foreach($toolField in $tool.fieldProperties)
+                .with("${toolField.name}", org.eclipse.dirigible.sdk.db.CheckMessages.message(${toolField.labelKeyJava}, ${toolField.labelJava}), entity.${toolField.name})
+#end
+        ;
+    }
+#end
+#elseif($tool.kind == "aggregate")
+## An aggregate (intent `aggregate:`, #9352) answers no record: the ${name} counted, summed and averaged
+## by the dimensions the call chooses among the declared ones, computed in the database. A group of
+## fewer records than the minimum is left out, so a number cannot be read as one record's value; a
+## dimension, a measure or a window over a property withheld from the caller is refused.
+
+    /** What the tool {@code ${tool.name}} may group ${name} by. */
+    public enum ${tool.javaName}Dimension {
+        #foreach($dimension in $tool.dimensions)${dimension.name}#if($foreach.hasNext), #end#end
+
+    }
+#if($tool.measures.size() > 0)
+
+    /** What the tool {@code ${tool.name}} computes over a group of ${name}. */
+    public enum ${tool.javaName}Measure {
+        #foreach($measure in $tool.measures)${measure.name}("${measure.property}")#if($foreach.hasNext), #end#end;
+
+        private final String property;
+
+        ${tool.javaName}Measure(String property) {
+            this.property = property;
+        }
+    }
+#end
+
+    /** One group of ${name} the tool {@code ${tool.name}} answers. */
+    public record ${tool.javaName}Group(
+#foreach($dimension in $tool.dimensions)
+            @Documentation("#if($dimension.grouping == "period")The period of#{else}The value of#end: ${dimension.documentationJava} - absent unless the groups are by it") String ${dimension.name},
+#end
+            @Documentation("The number of records in the group") long ${tool.countName}#foreach($measure in $tool.measures),
+            @Documentation("#if($measure.average)The average of#{else}The sum of#end: ${measure.documentationJava}") java.math.BigDecimal ${measure.name}#end) {
+    }
+
+    /** What the tool {@code ${tool.name}} answers: the groups of ${name}. */
+    public record ${tool.javaName}Result(@Documentation("The groups: in the order of time when grouped by a period, the largest first otherwise") List<${tool.javaName}Group> groups,
+            @Documentation("Whether groups of too few records to be answered were left out - the numbers answered do not add up to a total") boolean smallGroupsLeftOut,
+            @Documentation("Whether there are more groups than were answered") boolean moreGroups) {
+    }
+
+    @Get("/tools/${tool.name}")
+    @Tool(name = "${tool.nameJava}", value = "${tool.descriptionJava}")
+#if($tool.rolesJava)
+    @Roles({${tool.rolesJava}})
+#end
+    @Documentation("${tool.descriptionJava}")
+    public ${tool.javaName}Result tool${tool.javaName}(
+            @QueryParam("groupBy") @Documentation("What to group by; one group of every record when absent") ${tool.javaName}Dimension groupBy,
+            @QueryParam("thenBy") @Documentation("What to group by within each group of groupBy") ${tool.javaName}Dimension thenBy,
+#if($tool.hasPeriods)
+            @QueryParam("period") @Documentation("The period a date is grouped by: MONTH when absent; a WEEK is the ISO week, from Monday") org.eclipse.dirigible.components.data.store.java.repository.GroupedQuery.Period period,
+#end
+#if($tool.date)
+            @QueryParam("from") @Documentation("Only the records from this day on (YYYY-MM-DD), by: ${tool.dateDocumentationJava}") java.time.LocalDate from,
+            @QueryParam("to") @Documentation("Only the records up to and including this day (YYYY-MM-DD), by: ${tool.dateDocumentationJava}") java.time.LocalDate to,
+#end
+#if($tool.measures.size() > 0)
+            @QueryParam("measure") @Documentation("Only this measure, the groups ordered by it, largest first; every measure when absent") ${tool.javaName}Measure measure,
+#end
+            @QueryParam("limit") @Documentation("The most groups to answer: 100 when absent") Integer limit) {
+#if($needsRoles)
+        checkPermissions("read");
+#end
+        List<${tool.javaName}Dimension> by = new java.util.ArrayList<>();
+        if (groupBy != null) {
+            by.add(groupBy);
+        }
+        if (thenBy != null && thenBy != groupBy) {
+            by.add(thenBy);
+        }
+        org.eclipse.dirigible.components.data.store.java.repository.GroupedQuery query =
+                org.eclipse.dirigible.components.data.store.java.repository.GroupedQuery.create();
+        for (${tool.javaName}Dimension dimension : by) {
+#if($hasWithheldReads)
+            if (${name}Entity.isWithheldFromCaller(dimension.name())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not allowed to group by: " + dimension);
+            }
+#end
+            switch (dimension) {
+#foreach($dimension in $tool.dimensions)
+#if($dimension.grouping == "period")
+                case ${dimension.name} -> query.byPeriod("${dimension.name}", period == null
+                        ? org.eclipse.dirigible.components.data.store.java.repository.GroupedQuery.Period.MONTH
+                        : period);
+#elseif($dimension.targetTextWithheld)
+                case ${dimension.name} -> {
+                    // the group is named by a property of ${dimension.name} the caller may not read
+                    if (${dimension.targetEntityClass}.isWithheldFromCaller("${dimension.targetText}")) {
+                        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not allowed to group by: " + dimension);
+                    }
+                    query.by("${dimension.name}");
+                }
+#else
+                case ${dimension.name} -> query.by("${dimension.name}");
+#end
+#end
+            }
+        }
+#if($tool.measures.size() > 0)
+        // every measure the caller may read, or the one asked for - which is then refused, not left out
+        List<${tool.javaName}Measure> computed = new java.util.ArrayList<>();
+        for (${tool.javaName}Measure candidate : measure == null ? ${tool.javaName}Measure.values() : new ${tool.javaName}Measure[] {measure}) {
+#if($hasWithheldReads)
+            if (${name}Entity.isWithheldFromCaller(candidate.property)) {
+                if (measure != null) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not allowed to compute: " + candidate);
+                }
+                continue;
+            }
+#end
+            computed.add(candidate);
+            switch (candidate) {
+#foreach($measure in $tool.measures)
+                case ${measure.name} -> query.#if($measure.average)average#{else}sum#end("${measure.property}");
+#end
+            }
+        }
+        if (measure != null) {
+            query.largestFirstBy(0);
+        }
+#end
+        List<String> conditions = new java.util.ArrayList<>();
+        Map<String, Object> params = new LinkedHashMap<>();
+#if($tool.date)
+        if (from != null || to != null) {
+#if($hasWithheldReads)
+            if (${name}Entity.isWithheldFromCaller("${tool.date}")) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not allowed to filter by: ${tool.date}");
+            }
+#end
+#if($tool.dateTimestamp)
+            // A timestamp is narrowed by the day its periods are grouped by, so a window ends where a
+            // group does.
+            org.eclipse.dirigible.components.data.store.java.repository.GroupedQuery.Period day =
+                    org.eclipse.dirigible.components.data.store.java.repository.GroupedQuery.Period.DAY;
+            String windowDay = day.expression("e.${tool.date}");
+            if (from != null) {
+                conditions.add(windowDay + " >= :windowFrom");
+                params.put("windowFrom", day.number(from));
+            }
+            if (to != null) {
+                conditions.add(windowDay + " <= :windowTo");
+                params.put("windowTo", day.number(to));
+            }
+#else
+            if (from != null) {
+                conditions.add("e.${tool.date} >= :windowFrom");
+                params.put("windowFrom", from);
+            }
+            if (to != null) {
+                conditions.add("e.${tool.date} <= :windowTo");
+                params.put("windowTo", to);
+            }
+#end
+        }
+#end
+#if($tool.scopeProperty)
+        // The records of the lifecycle stage the aggregate counts (intent `scope:`, live when not
+        // declared): a draft or a cancelled ${name} is in no group#if($tool.scopeIsDimension) - unless the groups are by the status
+        // itself, which is then the breakdown asked for#end.
+#if($tool.scopeIsDimension)
+        if (!by.contains(${tool.javaName}Dimension.${tool.scopeProperty})) {
+            conditions.add("e.${tool.scopeProperty} in (:scope)");
+            params.put("scope", List.of(${tool.scopeValuesJava}));
+        }
+#else
+        conditions.add("e.${tool.scopeProperty} in (:scope)");
+        params.put("scope", List.of(${tool.scopeValuesJava}));
+#end
+#end
+        query.where(String.join(" and ", conditions), params)
+             .minimumGroupSize(org.eclipse.dirigible.components.data.store.java.repository.GroupLimits.minimumGroupSize(${tool.minGroupJava}))
+             .limit(org.eclipse.dirigible.components.data.store.java.repository.GroupLimits.groups(limit));
+        org.eclipse.dirigible.components.data.store.java.repository.Groups groups = repository.groups(query);
+#if($tool.hasRelations)
+        // A group by a to-one is named by its target's display text - the one that relation's dropdown
+        // shows, in the caller's language - read once for the groups answered. Two targets of the same
+        // name stay two groups: the database grouped them by their keys.
+#foreach($dimension in $tool.dimensions)
+#if($dimension.grouping == "relation")
+        Map<Object, String> ${dimension.variable}Labels = new java.util.HashMap<>();
+        if (by.contains(${tool.javaName}Dimension.${dimension.name})) {
+            int position = by.indexOf(${tool.javaName}Dimension.${dimension.name});
+            java.util.Set<Object> targets = new java.util.HashSet<>();
+            for (var group : groups.groups()) {
+                if (group.keys().get(position) != null) {
+                    targets.add(group.keys().get(position));
+                }
+            }
+            if (!targets.isEmpty()) {
+                for (var target : ${dimension.targetRepository}.findAll(
+                        org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().in("${dimension.targetKey}", targets))) {
+                    if (target.${dimension.targetText} != null) {
+                        ${dimension.variable}Labels.put(target.${dimension.targetKey}, String.valueOf(target.${dimension.targetText}));
+                    }
+                }
+            }
+        }
+#end
+#end
+#end
+        List<${tool.javaName}Group> answered = new java.util.ArrayList<>();
+        for (var group : groups.groups()) {
+            String[] keys = new String[${tool.dimensions.size()}];
+            for (int position = 0; position < by.size(); position++) {
+                Object key = group.keys().get(position);
+                if (key != null) {
+#if($tool.hasRelations)
+                    keys[by.get(position).ordinal()] = switch (by.get(position)) {
+#foreach($dimension in $tool.dimensions)
+#if($dimension.grouping == "relation")
+                        case ${dimension.name} -> ${dimension.variable}Labels.getOrDefault(key, String.valueOf(key));
+#end
+#end
+                        default -> String.valueOf(key);
+                    };
+#else
+                    keys[by.get(position).ordinal()] = String.valueOf(key);
+#end
+                }
+            }
+#if($tool.measures.size() > 0)
+            java.math.BigDecimal[] measures = new java.math.BigDecimal[${tool.measures.size()}];
+            for (int position = 0; position < computed.size(); position++) {
+                measures[computed.get(position).ordinal()] = group.measures().get(position);
+            }
+#end
+            answered.add(new ${tool.javaName}Group(#foreach($dimension in $tool.dimensions)keys[$foreach.index], #end group.count()#foreach($measure in $tool.measures), measures[$foreach.index]#end));
+        }
+        return new ${tool.javaName}Result(answered, groups.smallGroupsLeftOut(), groups.more());
+    }
+#else
+
+    /** What the tool {@code ${tool.name}} answers of one ${name}. */
+    public record ${tool.javaName}Item(#foreach($toolField in $tool.fieldProperties)@Documentation("${toolField.documentationJava}") ${toolField.javaClass} ${toolField.name}#if($foreach.hasNext), #end#end) {
+
+        static ${tool.javaName}Item of(${name}Entity entity) {
+            return new ${tool.javaName}Item(#foreach($toolField in $tool.fieldProperties)entity.${toolField.name}#if($foreach.hasNext), #end#end);
+        }
+    }
+#if($tool.kind == "read")
+
+    @Get("/tools/${tool.name}/{id}")
+    @Tool(name = "${tool.nameJava}", value = "${tool.descriptionJava}")
+#if($tool.rolesJava)
+    @Roles({${tool.rolesJava}})
+#end
+    @Documentation("${tool.descriptionJava}")
+    public ${tool.javaName}Item tool${tool.javaName}(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
+#if($needsRoles)
+        checkPermissions("read");
+#end
+        ${name}Entity entity = repository.findOne(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "${name} not found"));
+#if($isEntityPropertySecurityEnabled)
+        redactRead(entity);
+#end
+        return ${tool.javaName}Item.of(entity);
+    }
+#else
+
+    /** What the tool {@code ${tool.name}} answers: one page of ${name}. */
+    public record ${tool.javaName}Result(@Documentation("The records found, one page of them") List<${tool.javaName}Item> items) {
+    }
+
+    @Get("/tools/${tool.name}")
+    @Tool(name = "${tool.nameJava}", value = "${tool.descriptionJava}")
+#if($tool.rolesJava)
+    @Roles({${tool.rolesJava}})
+#end
+    @Documentation("${tool.descriptionJava}")
+    public ${tool.javaName}Result tool${tool.javaName}(
+#foreach($toolBy in $tool.byProperties)
+            @QueryParam("${toolBy.name}") @Documentation("Only the records with this value of: ${toolBy.documentationJava}") ${toolBy.argumentJavaClass} ${toolBy.name},
+#end
+#if($tool.textProperties.size() > 0)
+            @QueryParam("query") @Documentation("Text to look for, whatever its case, in: #foreach($toolText in $tool.textProperties)${toolText.documentationJava}#if($foreach.hasNext), #end#end") String query,
+#end
+            @QueryParam("limit") @Documentation("The most records to answer: 50 when absent, 200 at most") Integer limit,
+            @QueryParam("offset") @Documentation("The number of records to skip, for the next page") Integer offset) {
+#if($needsRoles)
+        checkPermissions("read");
+#end
+        Map<String, Object> equals = new LinkedHashMap<>();
+#foreach($toolBy in $tool.byProperties)
+#if($toolBy.argumentJavaClass == "String")
+        if (${toolBy.name} != null && !${toolBy.name}.isBlank()) {
+#else
+        if (${toolBy.name} != null) {
+#end
+            equals.put("${toolBy.name}", ${toolBy.name});
+        }
+#end
+        Map<String, Object> filter = new LinkedHashMap<>();
+        filter.put("equals", equals);
+#if($tool.textProperties.size() > 0)
+        if (query != null && !query.isBlank()) {
+            List<Map<String, Object>> anyOf = new java.util.ArrayList<>();
+#foreach($toolText in $tool.textProperties)
+#if($hasWithheldReads)
+            if (!${name}Entity.isWithheldFromCaller("${toolText.name}")) {
+                anyOf.add(Map.of("propertyName", "${toolText.name}", "operator", "CONTAINS", "value", query));
+            }
+#else
+            anyOf.add(Map.of("propertyName", "${toolText.name}", "operator", "CONTAINS", "value", query));
+#end
+#end
+#if($hasWithheldReads)
+            if (anyOf.isEmpty()) {
+                // every text the tool looks in is withheld from the caller, so nothing can be found by it
+                return new ${tool.javaName}Result(List.of());
+            }
+#end
+            filter.put("anyOf", anyOf);
+        }
+#end
+        filter.put("$limit", limit == null || limit.intValue() < 1 ? 50 : Math.min(limit.intValue(), 200));
+        filter.put("$offset", offset == null || offset.intValue() < 0 ? 0 : offset.intValue());
+        List<${name}Entity> page = runFilter(filter);
+#if($isEntityPropertySecurityEnabled)
+        page.forEach(this::redactRead);
+#end
+        return new ${tool.javaName}Result(page.stream()
+                                             .map(${tool.javaName}Item::of)
+                                             .toList());
+    }
+#end
+#end
+#end
 #if($immutableStatusProperty || $immutableAlways || $periodLock)
 
     @Get("/{id}/mutable")
     @Documentation("Whether ${name} {id} currently accepts user edits/deletes - the immutability pre-check the generated UI gates its Edit affordances on (the PUT/DELETE 409 stays authoritative)")
-    public Map<String, Boolean> mutable(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
+    public Map<String, Boolean> mutable(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
 #if($needsRoles)
         checkPermissions("read");
 #end
@@ -372,7 +807,7 @@ public class ${name}Controller {
 
     @Get("/{id}/share-links")
     @Documentation("The share links of ${name} {id}, newest first - never their tokens, which are shown once, at creation")
-    public List<Map<String, Object>> shareLinks(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
+    public List<Map<String, Object>> shareLinks(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
         requireShareRole();
         ${name}Entity entity = repository.findOne(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "${name} not found"));
@@ -391,7 +826,7 @@ public class ${name}Controller {
 
     @Post("/{id}/share-links")
     @Documentation("Create a share link to the issued copy of ${name} {id} - the answer carries the URL, which cannot be read again")
-    public Map<String, Object> createShareLink(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
+    public Map<String, Object> createShareLink(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
         requireShareRole();
         ${name}Entity entity = repository.findOne(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "${name} not found"));
@@ -413,7 +848,7 @@ public class ${name}Controller {
 
     @Delete("/{id}/share-links/{linkId}")
     @Documentation("Revoke one share link of ${name} {id} - it stops answering at once")
-    public void revokeShareLink(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id, @PathParam("linkId") String linkId) {
+    public void revokeShareLink(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id, @PathParam("linkId") String linkId) {
         requireShareRole();
         if (repository.findOne(id).isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "${name} not found");
@@ -434,7 +869,7 @@ public class ${name}Controller {
 
     @Get("/{id}/history")
     @Documentation("The change history of ${name} {id} - one entry per property whose value changed, newest first")
-    public List<Map<String, Object>> history(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
+    public List<Map<String, Object>> history(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
 #if($needsRoles)
         checkPermissions("read");
 #end
@@ -516,7 +951,7 @@ public class ${name}Controller {
 #end
         }
 #end
-#if($slotMessageArgs)
+#if($slotRules)
         // The slot picker's promise (intent `slots:`, #8097): an open day, inside the window, on the grid,
         // in a slot nobody else holds.
         repository.requireBookableSlot(checked);
@@ -615,20 +1050,22 @@ public class ${name}Controller {
      */
     @Post("/{id}/duplicate")
     @Documentation("Duplicate ${name} by id")
-    public ${name}Entity duplicate(@PathParam("id") ${dupPkType} id, @Body ${name}Entity values) {
+    public ${name}Entity duplicate(@PathParam("id") @Documentation("The id of the ${name}") ${dupPkType} id, @Body ${name}Entity values) {
 #if($needsRoles)
         // The copy is read like a GET and written like a POST: both gates, create() asks the second.
         checkPermissions("read");
 #end
+        // The request's own unit, so it repeats a deadlock victim (#9521): the copy's create names the
+        // source's parents, and the copy is built from what the block reads, never from an earlier run.
 #if($hasDuplicateKeys)
         try {
-            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> duplicateLocked(id, values));
+            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> duplicateLocked(id, values));
         } catch (RuntimeException e) {
             // Outside the unit: a duplicate business key is raised by its commit.
             throw repository.duplicateKeyOr(e);
         }
 #else
-        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> duplicateLocked(id, values));
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> duplicateLocked(id, values));
 #end
     }
 
@@ -696,7 +1133,7 @@ public class ${name}Controller {
 
     @Post("/upload")
     @Documentation("Upload one or more files as ${name} attachments (multipart/form-data)")
-    public List<${name}Entity> upload(@QueryParam("${masterEntityId}") ${masterEntityIdJavaClass} ${masterEntityId}) {
+    public List<${name}Entity> upload(@QueryParam("${masterEntityId}") @Documentation("The id of the master record the files belong to") ${masterEntityIdJavaClass} ${masterEntityId}) {
 #if($systemWritten)
         refuseSystemWritten("uploaded");
 #end
@@ -736,7 +1173,7 @@ public class ${name}Controller {
 
     @Get("/{id}/download")
     @Documentation("Download the ${name} attachment file (disposition=inline opens it in the browser instead)")
-    public void download(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id,
+    public void download(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id,
             @org.eclipse.dirigible.sdk.http.QueryParam("disposition") String disposition) {
 #if($needsRoles)
         checkPermissions("read");
@@ -767,7 +1204,7 @@ public class ${name}Controller {
 
     @Put("/{id}")
     @Documentation("Update ${name} by id")
-    public ${name}Entity update(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id, @Body ${name}Entity entity) {
+    public ${name}Entity update(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id, @Body ${name}Entity entity) {
 #if($systemWritten)
         refuseSystemWritten("updated");
 #end
@@ -779,10 +1216,12 @@ public class ${name}Controller {
         // write (Resolve moving a ticket out of IN PROCESS) was reverted by a PUT carrying back the
         // status it had read, and the ended flow left the record open with no task. Locked, the step
         // either committed before the checks read the row - and the stale status is refused as any
-        // direct edit of it is - or waits for this write and lands after it.
+        // direct edit of it is - or waits for this write and lands after it. The unit is this request's
+        // own, so it is the one that repeats a deadlock victim (#9521): the repository's retrying unit
+        // only joins it, and a joined unit never repeats.
 #if($hasDuplicateKeys)
         try {
-            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> {
+            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
                 repository.lockForUpdate(id);
                 return updateLocked(id, entity);
             });
@@ -791,7 +1230,7 @@ public class ${name}Controller {
             throw repository.duplicateKeyOr(e);
         }
 #else
-        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> {
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
             repository.lockForUpdate(id);
             return updateLocked(id, entity);
         });
@@ -846,7 +1285,7 @@ public class ${name}Controller {
 #end
         }
 #end
-#if($slotMessageArgs)
+#if($slotRules)
         // The slot picker's promise (intent `slots:`, #8097): an open day, inside the window, on the grid,
         // in a slot nobody else holds.
         repository.requireBookableSlot(checked);
@@ -900,7 +1339,7 @@ public class ${name}Controller {
 #end
         }
 #end
-#if($slotMessageArgs)
+#if($slotRules)
         // The slot picker's promise (intent `slots:`, #8097): an open day, inside the window, on the grid,
         // in a slot nobody else holds.
         repository.requireBookableSlot(checked);
@@ -924,7 +1363,7 @@ public class ${name}Controller {
 
     @Delete("/{id}")
     @Documentation("Delete ${name} by id")
-    public void deleteById(@PathParam("id") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
+    public void deleteById(@PathParam("id") @Documentation("The id of the ${name}") #foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id) {
 #if($systemWritten)
         refuseSystemWritten("deleted");
 #end
@@ -1043,6 +1482,9 @@ public class ${name}Controller {
             // a stable order, so that a page of the result means the same rows on every call
             orderBy = "e.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end";
 #end
+            if (filter != null && filter.get("$labelOrder") instanceof Map<?, ?> label) {
+                orderBy = labelOrder(label, params, orderBy);
+            }
         }
         // The page the caller asked for, in the body next to the conditions (dirigible #7982): the
         // shell's report widgets ask for $limit 1 or 5 and were handed every matching row. On a
@@ -1199,24 +1641,68 @@ public class ${name}Controller {
     }
 
     /**
-     * The LIKE pattern of a CONTAINS condition: the value lower-cased, its wildcards escaped with
-     * {@code !}, between two {@code %}. Only a text field can be matched this way.
+     * The order a relation picker reads a page of its options in (dirigible #9622, #9629): of the rows
+     * matching the text typed into it, the one whose label is that text first, then those whose label
+     * starts with it, then the rest; within that by label, ignoring case, unless the picker lists the
+     * rows in {@code declared}, the entity's own order. On a multilingual entity the label is the
+     * translated one. The typed text is bound into {@code params}, its wildcards taken literally.
      */
-    private static String containsPattern(String field, Object value) {
+    private static String labelOrder(Map<?, ?> label, Map<String, Object> params, String declared) {
+        String field = String.valueOf(label.get("propertyName"));
+#if($hasWithheldReads)
+        // Rows in the order of a value withheld from the caller would answer that value; the picker
+        // lists them without their label, in the declared order.
+        if (${name}Entity.isWithheldFromCaller(field)) {
+            return declared;
+        }
+#end
+        boolean text = isTextField(requireKnownField(field));
+        String expression = text ? "lower(e." + field + ")" : "e." + field;
+        StringBuilder order = new StringBuilder();
+        String match = label.get("match") == null ? "" : String.valueOf(label.get("match"))
+                                                               .trim()
+                                                               .toLowerCase(Locale.ROOT);
+        if (text && !match.isEmpty()) {
+            order.append("case when ").append(expression).append(" = :labelText then 0 when ")
+                 .append(expression).append(" like :labelPrefix escape '!' then 1 else 2 end, ");
+            params.put("labelText", match);
+            params.put("labelPrefix", escapeLike(match) + "%");
+        }
+        if (Boolean.TRUE.equals(label.get("sort"))) {
+            order.append(expression).append(", ");
+        }
+        return order.append(declared)
+                    .toString();
+    }
+
+    /** Whether a filter field holds text. */
+    private static boolean isTextField(String field) {
         try {
-            if (${name}Entity.class.getField(field)
-                                      .getType() != String.class) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "CONTAINS needs a text field: " + field);
-            }
+            return ${name}Entity.class.getField(field)
+                                      .getType() == String.class;
         } catch (NoSuchFieldException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown filter field: " + field, e);
         }
-        String text = value == null ? "" : String.valueOf(value)
-                                                 .toLowerCase(Locale.ROOT);
-        return "%" + text.replace("!", "!!")
-                         .replace("%", "!%")
-                         .replace("_", "!_")
+    }
+
+    /**
+     * The LIKE pattern of a CONTAINS condition: the value lower-cased, its wildcards escaped, between
+     * two {@code %}. Only a text field can be matched this way.
+     */
+    private static String containsPattern(String field, Object value) {
+        if (!isTextField(field)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "CONTAINS needs a text field: " + field);
+        }
+        return "%" + escapeLike(value == null ? "" : String.valueOf(value)
+                                                           .toLowerCase(Locale.ROOT))
                 + "%";
+    }
+
+    /** A text with its LIKE wildcards escaped with {@code !}. */
+    private static String escapeLike(String text) {
+        return text.replace("!", "!!")
+                   .replace("%", "!%")
+                   .replace("_", "!_");
     }
 
     private static String requireKnownField(String field) {
@@ -1873,8 +2359,11 @@ public class ${name}Controller {
 ## A required value the PLATFORM supplies is not the caller's to send: the generated repository fills a
 ## document number and a uuid on insert, so demanding them here would refuse every create of a numbered
 ## document with a message about a field no form has (#7099). A relation defaulting from a flag
-## (`init: { flag: }`, #8683) is filled there too; with no holder the repository refuses it by name.
-#set($requiredChecked = $property.isRequiredProperty && !$property.dataDefaultValue && !$property.relationshipInitFlag && !$property.numberStampOnCreate && !$property.generatedUuid)
+## (`init: { flag: }`, #8683) is filled there too; with no holder the repository refuses it by name - and
+## so is one read off a related row (`init: { from:, valueFrom: }`, #9305).
+## So is a read-only following relation (#9475): the repository derives it, and refuses one that
+## finds no record by the field it follows.
+#set($requiredChecked = $property.isRequiredProperty && !$property.dataDefaultValue && !$property.relationshipInitFlag && !$property.relationshipInitFrom && !$property.numberStampOnCreate && !$property.generatedUuid && $property.followsDerived != "true")
 #if($requiredChecked)
 ## A whitespace-only text value is no value (#7719) - the repository trims it to empty on the write.
         if (entity.${property.name} == null#if($property.dataTypeJavaClass == "String") || org.eclipse.dirigible.sdk.db.Normalize.isBlank(entity.${property.name})#end) {

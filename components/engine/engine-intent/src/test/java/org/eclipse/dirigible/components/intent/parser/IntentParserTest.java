@@ -1362,6 +1362,25 @@ class IntentParserTest {
                                .replace("where: [\"Status in [DRAFT, HELD]\", \"date >= fromDate\", \"date <= toDate\"]",
                                        "match: { name: name }"),
                 "reads its own entity [FiscalPeriod]");
+
+        // having: (#9106) - an aggregate of the matching rows, count(*) or the sum of a number field.
+        String having = yaml.replace("status: CLOSED", "having: [\"sum(amount) != 0\", \"count(*) > 1\"]\n        status: CLOSED");
+        assertEquals(List.of("sum(amount) != 0", "count(*) > 1"), IntentParser.parse(having)
+                                                                              .getEntities()
+                                                                              .get(2)
+                                                                              .getChecks()
+                                                                              .get(0)
+                                                                              .getHaving());
+        IntentParser.parse(having.replace("entity: JournalEntry", "entity: Quotation\n        model: quotations")
+                                 .replace("[\"Status in [DRAFT, HELD]\", ", "[\"Status in [3, 4]\", "));
+        assertCompareIssue(having.replace("sum(amount)", "sum(amout)"), "sums [amout], which is not a field of [JournalEntry]");
+        assertCompareIssue(having.replace("sum(amount)", "sum(memo)"), "sums [memo], a [string] - only a number field is summed");
+        assertCompareIssue(having.replace("sum(amount)", "sum(Status)"), "sums [Status], which is not a field of [JournalEntry]");
+        assertCompareIssue(having.replace("sum(amount)", "avg(amount)"), "aggregates with [avg]");
+        assertCompareIssue(having.replace("count(*)", "count(amount)"), "aggregates with [count]");
+        assertCompareIssue(having.replace("!= 0", "!= 'x'"), "is not `<aggregate>(<property of the target> or *) <op> <number>`");
+        assertCompareIssue(having.replace("[\"sum(amount) != 0\", \"count(*) > 1\"]", "[]"), "having must not be an empty list");
+        assertCompareIssue(having.replace("kind: notExists", "kind: requiredWhen"), "carries `having`");
     }
 
     /**
@@ -2588,6 +2607,69 @@ class IntentParserTest {
                      .stream()
                      .anyMatch(i -> i.contains("[numerator] which is not the id or a translatable")),
                 "expected a non-translatable row-key issue, got: " + ex.getIssues());
+    }
+
+    /**
+     * #9595: a record has one translation per language - a second row would replace the first on
+     * import.
+     */
+    @Test
+    void aRecordTranslatedTwiceIntoOneLanguageIsRejected() {
+        String yaml = MULTILINGUAL_HEAD.replace("      - { id: 1, name: \"Килограм\" }\n",
+                "      - { id: 1, name: \"Килограм\" }\n      - { id: 1, name: \"Кг\" }\n");
+        IntentValidationException ex = assertThrows(IntentValidationException.class, () -> IntentParser.parse(yaml));
+        assertTrue(ex.getIssues()
+                     .contains("seed [uoms-bg] translates UoM [1] into [bg] again - a record has one translation per language"),
+                "expected a duplicate-translation issue, got: " + ex.getIssues());
+    }
+
+    @Test
+    void aRecordTranslatedIntoOneLanguageByTwoSeedsIsRejected() {
+        String yaml = MULTILINGUAL_HEAD + """
+                  - name: uoms-bg-more
+                    entity: UoM
+                    language: bg
+                    rows:
+                      - { id: 1, name: "Кг" }
+                """;
+        IntentValidationException ex = assertThrows(IntentValidationException.class, () -> IntentParser.parse(yaml));
+        assertTrue(ex.getIssues()
+                     .contains("seed [uoms-bg-more] translates UoM [1] into [bg] again - seed [uoms-bg] already does"
+                             + " - a record has one translation per language"),
+                "expected a duplicate-translation issue across seeds, got: " + ex.getIssues());
+    }
+
+    @Test
+    void aRecordTranslatedIntoTwoLanguagesParses() {
+        IntentModel model = IntentParser.parse(MULTILINGUAL_HEAD.replace("languages: [en, bg]", "languages: [en, bg, de]") + """
+                  - name: uoms-de
+                    entity: UoM
+                    language: de
+                    rows:
+                      - { id: 1, name: "Kilogramm" }
+                """);
+        assertEquals(2, model.getSeeds()
+                             .size());
+    }
+
+    /** #9595: a translation of a record no base seed creates translates nothing. */
+    @Test
+    void aTranslationOfARecordTheBaseSeedDoesNotDeclareIsRejected() {
+        String yaml = MULTILINGUAL_HEAD.replace("""
+                seeds:
+                """, """
+                seeds:
+                  - name: uoms
+                    entity: UoM
+                    rows:
+                      - { id: 2, name: Kilogram }
+                """);
+        IntentValidationException ex = assertThrows(IntentValidationException.class, () -> IntentParser.parse(yaml));
+        assertTrue(ex.getIssues()
+                     .contains("seed [uoms-bg] translates UoM [1], which no base seed of UoM declares"
+                             + " - add the row to the base seed or remove the translation"),
+                "expected an unknown-record issue, got: " + ex.getIssues());
+        IntentParser.parse(yaml.replace("{ id: 2, name: Kilogram }", "{ id: 1, name: Kilogram }"));
     }
 
     @Test
@@ -3833,6 +3915,36 @@ class IntentParserTest {
         assertNormalizeIssue(FIELD_NORMALIZE.replace("unique: true, normalize: [emptyToNull", "required: true, normalize: [emptyToNull"),
                 "lists `emptyToNull` on a required field");
         assertNormalizeIssue(FIELD_NORMALIZE.replace("normalize: lower", "normalize: [emptyToNull: yes]"), "takes no argument");
+    }
+
+    /**
+     * {@code normalize: [phone: {default: "+359"}]} (#8920): the dial prefix a national number gets;
+     * refused bare, unquoted (YAML reads {@code +359} as a number), off the {@code +<code>} shape, or
+     * with any key besides {@code default}.
+     */
+    @Test
+    void fieldNormalizePhoneTakesAQuotedDialPrefix() {
+        String yaml =
+                FIELD_NORMALIZE.replace("normalize: [strip: \" -()\"]", "normalize: [strip: \" -.()\", { phone: { default: \"+359\" } }]");
+        FieldIntent phone = IntentParser.parse(yaml)
+                                        .getEntities()
+                                        .get(0)
+                                        .getFields()
+                                        .get(1);
+        assertEquals("+359", phone.normalizePhone());
+        assertEquals(" -.()", phone.normalizeStrip());
+        assertNull(IntentParser.parse(FIELD_NORMALIZE)
+                               .getEntities()
+                               .get(0)
+                               .getFields()
+                               .get(1)
+                               .normalizePhone());
+        assertNormalizeIssue(FIELD_NORMALIZE.replace("normalize: lower", "normalize: [phone]"), "lists `phone` without the dial prefix");
+        for (String phoneArgument : List.of("{ default: +359 }", "{ default: \"359\" }", "{ default: \"+0\" }",
+                "{ prefixFrom: Country.dialCode, default: \"+359\" }", "\"+359\"")) {
+            assertNormalizeIssue(FIELD_NORMALIZE.replace("normalize: lower", "normalize: [phone: " + phoneArgument + "]"),
+                    "`phone` takes the dial prefix of a national number");
+        }
     }
 
     private static void assertNormalizeIssue(String yaml, String expected) {

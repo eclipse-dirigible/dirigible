@@ -138,7 +138,7 @@ class IntentGeneratesConfirmableWarningIT extends IntegrationTest {
 
         // A confirmation of another code is no confirmation - the check's position included (#9126):
         // a check with an id has one code.
-        run(running, "ProjectMonth.compare.0", 428);
+        run(running, "ProjectMonth_compare_hours_gt", 428);
         assertEquals(0, countInvoices());
 
         // Confirmed: the invoice is created and the month flipped.

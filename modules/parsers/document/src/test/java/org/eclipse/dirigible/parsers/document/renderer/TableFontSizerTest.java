@@ -48,4 +48,15 @@ public class TableFontSizerTest {
         // "Quantity" in bold needs ~5.6em: 52pt of text room fits it at 9pt, not at 10pt
         assertEquals(9, TableFontSizer.fit(56, List.of(Measurement.px(56)), List.of("Quantity"), List.of(List.of("1"))), DELTA);
     }
+
+    @Test
+    public void aWordThatIsBrokenDoesNotCountButOneThatFitsAtASmallerSizeDoes() {
+        List<Measurement> widths = List.of(Measurement.px(60));
+        assertEquals(10, TableFontSizer.fit(60, widths, List.of(""), List.of(List.of("abcdefgh".repeat(25)))), DELTA);
+        assertEquals(9, TableFontSizer.fit(60, widths, List.of(""), List.of(List.of("abcdefghij"), List.of("abcdefgh".repeat(25)))), DELTA);
+        // a name with separators breaks after them, so its widest part counts
+        assertEquals(9, TableFontSizer.fit(60, widths, List.of(""), List.of(List.of("abc-defghijkl/abcdef_abc"))), DELTA);
+        // seven wide letters: 0.62em each by the estimate, 0.86em in the font - they fit at 8pt only
+        assertEquals(8, TableFontSizer.fit(60, widths, List.of(""), List.of(List.of("mmmmmmm"))), DELTA);
+    }
 }

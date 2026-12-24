@@ -6,11 +6,11 @@
   (@event-click / @date-click reference bare handlers so Alpine passes the event - avoids a Velocity
   $event reference in the attribute.)
 -->
-<div x-data="${name}CalendarPage" class="vbox size-full gap-4 p-4">
+<div x-data="${name}CalendarPage" class="vbox size-full gap-4">
 
   <!-- One action row, the manage list's: the page carries no title (the shell's breadcrumb names it),
        the view switch and New stay visible, and the contributed actions collapse into the overflow. -->
-  <div class="hbox flex-wrap items-center gap-2">
+  <div class="hbox flex-wrap items-center gap-2 px-4 pt-4">
 #if($calendarScopeProperty)
     <!-- Opened as /${name}?${calendarScopeProperty}=<id>: the events are those of one record, and the
          chip says which. Its x drops the scope and shows every event. -->
@@ -60,10 +60,10 @@
   </div>
 
   <!-- Loading (the first load only - a reload keeps the calendar on screen) -->
-  <div x-show="state === 'loading'"><div x-h-spinner></div></div>
+  <div x-show="state === 'loading'" class="px-4"><div x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></div></div>
 
   <!-- Error -->
-  <div x-show="state === 'error'" x-h-info-page>
+  <div x-show="state === 'error'" x-h-info-page class="px-4">
     <div x-h-info-page-header>
       <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-error" role="presentation" aria-hidden="true"></svg></div>
       <div x-h-info-page-title x-text="T('$projectName:${tprefix}.messages.error.loading', 'Could not load')"></div>
@@ -88,6 +88,12 @@
          :data-aria-next="T('$projectName:${tprefix}.defaults.nextPeriod', 'Next period')"
          :data-aria-views="T('$projectName:${tprefix}.defaults.changeView', 'Change view')"
          :data-more-label="T('$projectName:${tprefix}.defaults.moreEvents', '+{count} more')"
+         :data-all-day-label="T('$projectName:${tprefix}.defaults.allDay', 'All day')"
+         :data-time-range-label="T('$projectName:${tprefix}.defaults.timeRange', '{start} to {end}')"
+         :data-unconfirmed-label="T('$projectName:${tprefix}.defaults.unconfirmed', 'unconfirmed')"
+         :data-rejected-label="T('$projectName:${tprefix}.defaults.rejected', 'rejected')"
+         :data-event-count-label="T('$projectName:${tprefix}.defaults.eventCount', 'Events: {count}')"
+         :data-has-events-label="T('$projectName:${tprefix}.defaults.hasEvents', 'has events')"
          @event-click="onEventClick" @date-click="onDateClick"></div>
   </div>
 

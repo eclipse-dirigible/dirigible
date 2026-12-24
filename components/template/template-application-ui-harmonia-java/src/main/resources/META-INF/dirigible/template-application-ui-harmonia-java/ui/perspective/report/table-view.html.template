@@ -37,7 +37,7 @@
       </button>
     </div>
   </div>
-  <div x-show="state === 'loading'"><div x-h-spinner></div></div>
+  <div x-show="state === 'loading'"><div x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></div></div>
   <div x-show="state === 'error'" x-h-info-page>
     <div x-h-info-page-header>
       <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-error" role="presentation" aria-hidden="true"></svg></div>
@@ -63,7 +63,7 @@
 ## The first column stays in view while a wide list scrolls sideways (#8660): pinned to the start edge.
 #set($stickyStartDone = false)
 #foreach($property in $properties)
-#if($stickyStartDone)#set($stickyStart = '')#else#set($stickyStart = ' data-sticky="start"')#set($stickyStartDone = true)#end
+#if($stickyStartDone)#set($stickyStart = '')#else#set($stickyStart = ' data-sticky="start" data-sticky-from="2xl"')#set($stickyStartDone = true)#end
             <th x-h-table-head scope="col"${stickyStart}#if($property.isNumberType) class="text-right"#end>#if($property.widgetLabel)${property.widgetLabel}#else${property.name}#end</th>
 #end
           </tr>
@@ -73,7 +73,7 @@
             <tr x-h-table-row data-hoverable="true">
 #set($stickyStartDone = false)
 #foreach($property in $properties)
-#if($stickyStartDone)#set($stickyStart = '')#else#set($stickyStart = ' data-sticky="start"')#set($stickyStartDone = true)#end
+#if($stickyStartDone)#set($stickyStart = '')#else#set($stickyStart = ' data-sticky="start" data-sticky-from="2xl"')#set($stickyStartDone = true)#end
 #if($property.isFloatType)
               <td x-h-table-cell${stickyStart} class="text-right" x-text="displayNumber(row.${property.name}, '${property.formatPattern}')"></td>
 #elseif($property.isNumberType)

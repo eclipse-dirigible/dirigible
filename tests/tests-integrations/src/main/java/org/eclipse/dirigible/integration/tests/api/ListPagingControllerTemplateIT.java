@@ -45,7 +45,8 @@ class ListPagingControllerTemplateIT {
                 {"EntityPartnerController.java.template", "Employee"}}) {
             String rendered = render(surface[0]);
 
-            assertTrue(rendered.contains("getAll(@QueryParam(\"$limit\") Integer limit, @QueryParam(\"$offset\") Integer offset)"),
+            assertTrue(rendered.contains("getAll(@QueryParam(\"$limit\") @Documentation(\"The most records to answer\") Integer limit,"
+                    + " @QueryParam(\"$offset\") @Documentation(\"How many records to skip before the first one answered\") Integer offset)"),
                     surface[0] + " must declare the page parameters: " + rendered);
             assertTrue(rendered.contains("repository.findAll(Criteria.create().eq(\"" + surface[1] + "\", me).orderByAsc(\"Id\"),"),
                     surface[0] + " must page in a stable order: " + rendered);

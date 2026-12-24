@@ -15,6 +15,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -23,6 +24,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.database.DirigibleDataSource;
+import org.eclipse.dirigible.components.database.TenantSchemaTable;
 import org.eclipse.dirigible.database.sql.DataType;
 import org.eclipse.dirigible.database.sql.SqlFactory;
 import org.slf4j.Logger;
@@ -41,7 +43,7 @@ import org.springframework.stereotype.Component;
  * Every other operation opens its own connection.
  */
 @Component
-class EventOutboxStore {
+class EventOutboxStore implements TenantSchemaTable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(EventOutboxStore.class);
 
@@ -63,6 +65,9 @@ class EventOutboxStore {
      * A longer one is not recorded, see {@code EventOutbox}.
      */
     static final int LANGUAGE_MAX_LENGTH = 35;
+
+    /** Entries sent to the database in one batch. */
+    private static final int INSERT_BATCH_SIZE = 100;
 
     private static final String LANGUAGE_LENGTH = "(" + LANGUAGE_MAX_LENGTH + ")";
 
@@ -96,23 +101,33 @@ class EventOutboxStore {
             return;
         }
         try (Connection connection = connection()) {
-            createTableIfAbsent(connection);
-            addColumnsIfAbsent(connection);
+            ensureTable(connection);
         }
         preparedTenants.add(tenant);
     }
 
+    @Override
+    public String tableName() {
+        return TABLE_NAME;
+    }
+
+    @Override
+    public void ensureTable(Connection connection) throws SQLException {
+        createTableIfAbsent(connection);
+        addColumnsIfAbsent(connection);
+    }
+
     /**
-     * Records one event on the given connection — the connection of the transaction that is writing the
-     * entity row.
+     * Records events on the given connection — the connection of the transaction that is writing the
+     * entity rows — in batches of {@value #INSERT_BATCH_SIZE}.
      *
      * @param connection the transaction's connection
-     * @param event the event to record
-     * @param nextAttemptAt when the relay may first take the entry over; the in-process dispatch that
-     *        follows the commit owns it until then
-     * @throws SQLException if the insert fails, which must fail the enclosing transaction
+     * @param events the events to record, in the order they are to be delivered
+     * @param nextAttemptAt when the relay may first take the entries over; the in-process dispatch that
+     *        follows the commit owns them until then
+     * @throws SQLException if an insert fails, which must fail the enclosing transaction
      */
-    void insert(Connection connection, PendingEvent event, Instant nextAttemptAt) throws SQLException {
+    void insert(Connection connection, List<PendingEvent> events, Instant nextAttemptAt) throws SQLException {
         String sql = SqlFactory.getNative(connection)
                                .insert()
                                .into(TABLE_NAME)
@@ -125,17 +140,30 @@ class EventOutboxStore {
                                .column(COLUMN_USER)
                                .column(COLUMN_LANGUAGE)
                                .build();
-        Timestamp now = Timestamp.from(Instant.now());
+        Instant now = Instant.now();
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setString(1, event.id());
-            statement.setString(2, event.topic());
-            statement.setString(3, event.payload());
-            statement.setTimestamp(4, now);
-            statement.setInt(5, event.attempts());
-            statement.setTimestamp(6, Timestamp.from(nextAttemptAt));
-            statement.setString(7, event.user());
-            statement.setString(8, event.language());
-            statement.executeUpdate();
+            int batched = 0;
+            for (int i = 0; i < events.size(); i++) {
+                PendingEvent event = events.get(i);
+                statement.setString(1, event.id());
+                statement.setString(2, event.topic());
+                statement.setString(3, event.payload());
+                // A microsecond apart: the relay reads the entries in this column's order.
+                statement.setTimestamp(4, Timestamp.from(now.plus(i, ChronoUnit.MICROS)));
+                statement.setInt(5, event.attempts());
+                statement.setTimestamp(6, Timestamp.from(nextAttemptAt));
+                statement.setString(7, event.user());
+                statement.setString(8, event.language());
+                statement.addBatch();
+                batched++;
+                if (batched == INSERT_BATCH_SIZE) {
+                    statement.executeBatch();
+                    batched = 0;
+                }
+            }
+            if (batched > 0) {
+                statement.executeBatch();
+            }
         }
     }
 
@@ -155,7 +183,7 @@ class EventOutboxStore {
             boolean autoCommit = connection.getAutoCommit();
             connection.setAutoCommit(false);
             try {
-                insert(connection, event, nextAttemptAt);
+                insert(connection, List.of(event), nextAttemptAt);
                 alongside.execute(connection);
                 connection.commit();
             } catch (SQLException | RuntimeException ex) {

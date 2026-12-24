@@ -153,7 +153,7 @@ public final class PromptColumns {
             default -> widgetOf(input.getType());
         };
         Map<String, Object> column = column(input.getName(), caption(input.getLabel(), input.getName()), null, widget,
-                input.isLookup() ? localLookup(input.getEntity(), model, context) : null);
+                input.isLookup() ? localLookup(input.getEntity(), null, model, context) : null);
         if (input.isLookup()) {
             EntityIntent entity = IntentEntities.byName(model)
                                                 .get(input.getEntity());
@@ -200,16 +200,17 @@ public final class PromptColumns {
             UsesIntent uses = CrossModelSupport.owningModel(context, uses(model, relation.getModel()), relation.getTo());
             return crossModelLookup(context, uses, relation.getTo());
         }
-        return localLookup(relation.getTo(), model, context);
+        return localLookup(relation.getTo(), relation, model, context);
     }
 
     /** The lookup of an entity of the model: its controller, its key and its label property. */
-    private static Map<String, Object> localLookup(String entityName, IntentModel model, IntentGenerationContext context) {
+    private static Map<String, Object> localLookup(String entityName, RelationIntent relation, IntentModel model,
+            IntentGenerationContext context) {
         EntityIntent related = IntentEntities.byName(model)
                                              .get(entityName);
         String perspective = IntentEntities.resolvePerspective(entityName, IntentEntities.compositionParents(model), model);
         return lookup(apiBase(context.getProjectName(), IntentNaming.javaModule(context)), perspective, entityName,
-                IntentEntities.keyFieldName(related), IntentEntities.labelFieldOf(related));
+                IntentEntities.keyFieldName(related), IntentEntities.labelFieldOf(related, relation));
     }
 
     private static boolean isDetailOf(EntityIntent target, String forEntity) {
@@ -299,10 +300,18 @@ public final class PromptColumns {
      * form and list translate the same caption by (issue #7820).
      */
     private static String captionKey(String project, String model, String entity, String property) {
-        return project + ":" + model + "-model.t." + IntentNaming.upperSnake(entity) + "_" + IntentNaming.upperSnake(property);
+        return project + ":" + IntentNaming.catalogPrefix(model) + ".t." + IntentNaming.upperSnake(entity) + "_"
+                + IntentNaming.upperSnake(property);
     }
 
-    private static String caption(String label, String field) {
+    /**
+     * What a prompt input is captioned by: its authored label, else its humanized name.
+     *
+     * @param label the authored label, may be blank
+     * @param field the input's or field's name
+     * @return the caption
+     */
+    public static String caption(String label, String field) {
         return label != null && !label.isBlank() ? label : IntentNaming.humanize(field);
     }
 

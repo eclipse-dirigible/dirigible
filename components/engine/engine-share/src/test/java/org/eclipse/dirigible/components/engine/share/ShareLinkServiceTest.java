@@ -33,6 +33,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -66,6 +67,8 @@ class ShareLinkServiceTest {
     private static final String SUBJECT = "SALES_INVOICE";
 
     private static final byte[] PDF = "%PDF-1.7 issued copy".getBytes(StandardCharsets.UTF_8);
+
+    private static final byte[] REVISED = "%PDF-1.7 revised and re-published copy".getBytes(StandardCharsets.UTF_8);
 
     private final Map<String, byte[]> files = new HashMap<>(Map.of("/Attachments/InvoiceCopy/one.pdf", PDF));
 
@@ -323,6 +326,87 @@ class ShareLinkServiceTest {
     }
 
     @Test
+    void byDefaultALinkKeepsServingTheCopyItWasCreatedWith() {
+        ShareLinkService.Created created = create(0);
+
+        // A re-publish mints the next copy; a link of an entity that declares nothing does not follow it.
+        files.put("/Attachments/InvoiceCopy/two.pdf", REVISED);
+
+        ShareLinkService.Opened opened = service.open(created.token(), "203.0.113.5", null)
+                                                .orElseThrow();
+        assertArrayEquals(PDF, opened.content());
+        assertEquals("INV-7.pdf", opened.file()
+                                        .fileName());
+    }
+
+    @Test
+    void aLinkThatServesTheLatestCopyFollowsTheRecordToItsNewestStoredCopy() {
+        LatestSubject subject = new LatestSubject(SUBJECT);
+        contribute(subject);
+        ShareLinkService.Created created = create(0);
+
+        files.put("/Attachments/InvoiceCopy/two.pdf", REVISED);
+        subject.copies.put("7", new ShareSubject.SharedFile("/Attachments/InvoiceCopy/two.pdf", "INV-7_v2.pdf", "application/pdf"));
+
+        ShareLinkService.Opened opened = service.open(created.token(), "203.0.113.5", null)
+                                                .orElseThrow();
+        assertArrayEquals(REVISED, opened.content());
+        assertEquals("INV-7_v2.pdf", opened.file()
+                                           .fileName());
+        // Asked for the link's own record only: another record's copy is never what it serves.
+        assertEquals(List.of("7"), subject.asked);
+        assertEquals(1, service.list(SUBJECT, "7")
+                               .get(0)
+                               .openCount());
+    }
+
+    @Test
+    void aLinkThatServesTheLatestCopyServesNothingWhileItsRecordHasNone() {
+        LatestSubject subject = new LatestSubject(SUBJECT);
+        contribute(subject);
+        ShareLinkService.Created created = create(0);
+
+        assertTrue(service.open(created.token(), "203.0.113.5", null)
+                          .isEmpty());
+        // Not revoked for that: once a copy is stored again, the same link answers with it.
+        assertEquals(ShareLink.STATUS_ACTIVE, service.list(SUBJECT, "7")
+                                                     .get(0)
+                                                     .status(clock.instant()));
+        subject.copies.put("7", new ShareSubject.SharedFile("/Attachments/InvoiceCopy/one.pdf", "INV-7.pdf", "application/pdf"));
+        assertTrue(service.open(created.token(), "203.0.113.5", null)
+                          .isPresent());
+    }
+
+    @Test
+    void aWithdrawnOrDeletedRecordTakesALatestLinkWithItAndItsNewestCopyIsNeverAsked() {
+        LatestSubject subject = new LatestSubject(SUBJECT);
+        contribute(subject);
+        ShareLinkService.Created created = create(0);
+        subject.copies.put("7", new ShareSubject.SharedFile("/Attachments/InvoiceCopy/one.pdf", "INV-7.pdf", "application/pdf"));
+
+        // Withdrawn and deleted read the same to the link: the record is not in its shareable state.
+        shareable.remove("7");
+
+        assertTrue(service.open(created.token(), "203.0.113.5", null)
+                          .isEmpty());
+        assertTrue(subject.asked.isEmpty(), "a record out of its state has no copy asked for");
+        assertEquals(ShareLinkService.REVOKED_BY_STATE, service.list(SUBJECT, "7")
+                                                               .get(0)
+                                                               .revokedBy());
+    }
+
+    @Test
+    void aSubjectThatCannotNameTheFileServesNothing() {
+        LatestSubject subject = new LatestSubject(SUBJECT);
+        subject.failure = new IllegalStateException("the copy table is gone");
+        contribute(subject);
+        ShareLinkService.Created created = create(0);
+
+        assertTrue(service.open(created.token(), "203.0.113.5", null)
+                          .isEmpty());
+    }
+
+    @Test
     void anOpenBeforeAnyLinkExistsFindsNothingAndCreatesNoTable() throws SQLException {
         assertTrue(service.open(ShareTokens.newSecret(), "203.0.113.5", null)
                           .isEmpty());
@@ -391,7 +475,7 @@ class ShareLinkServiceTest {
         when(clientBeans.current()).thenReturn(beans);
     }
 
-    private final class Subject implements ShareSubject {
+    private class Subject implements ShareSubject {
 
         private final String name;
 
@@ -407,6 +491,32 @@ class ShareLinkServiceTest {
         @Override
         public boolean isShareable(String recordId) {
             return shareable.getOrDefault(recordId, false);
+        }
+    }
+
+    /**
+     * A subject whose entity declared {@code share: serves: latest} (#9566): it answers the newest
+     * stored copy of a record, and records which records it was asked about.
+     */
+    private final class LatestSubject extends Subject {
+
+        private final Map<String, ShareSubject.SharedFile> copies = new HashMap<>();
+
+        private final List<String> asked = new ArrayList<>();
+
+        private RuntimeException failure;
+
+        private LatestSubject(String name) {
+            super(name);
+        }
+
+        @Override
+        public Optional<SharedFile> servedFile(String recordId, SharedFile createdWith) {
+            asked.add(recordId);
+            if (failure != null) {
+                throw failure;
+            }
+            return Optional.ofNullable(copies.get(recordId));
         }
     }
 

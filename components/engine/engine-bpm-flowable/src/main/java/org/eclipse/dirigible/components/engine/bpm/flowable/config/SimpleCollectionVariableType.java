@@ -17,6 +17,7 @@ import org.flowable.variable.api.types.VariableType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.List;
 import java.util.Queue;
@@ -26,6 +27,13 @@ public class SimpleCollectionVariableType implements VariableType {
 
     public static final String TYPE_NAME = "simpleCollection";
     private static final Logger LOGGER = LoggerFactory.getLogger(SimpleCollectionVariableType.class);
+
+    /**
+     * The longest value the text column of a variable takes ({@code TEXT_} of {@code ACT_RU_VARIABLE}
+     * and {@code ACT_HI_VARINST}), which is also where the engine's own string type stops using it. A
+     * longer collection is stored as bytes, as the engine stores a longer string.
+     */
+    static final int MAX_TEXT_LENGTH = 4000;
 
     @Override
     public String getTypeName() {
@@ -41,7 +49,11 @@ public class SimpleCollectionVariableType implements VariableType {
     public Object getValue(ValueFields valueFields) {
         String simpleCollectionJson = valueFields.getTextValue();
         if (null == simpleCollectionJson) {
-            return null;
+            byte[] bytes = valueFields.getBytes();
+            if (null == bytes) {
+                return null;
+            }
+            simpleCollectionJson = new String(bytes, StandardCharsets.UTF_8);
         }
 
         SimpleCollection simpleCollection = GsonHelper.fromJson(simpleCollectionJson, SimpleCollection.class);
@@ -186,6 +198,7 @@ public class SimpleCollectionVariableType implements VariableType {
     public void setValue(Object value, ValueFields valueFields) {
         if (value == null) {
             valueFields.setTextValue(null);
+            valueFields.setBytes(null);
         } else {
 
             SimpleCollection.CollectionType collectionType = determineCollectionType(value);
@@ -194,7 +207,13 @@ public class SimpleCollectionVariableType implements VariableType {
 
             SimpleCollection simpleCollection = new SimpleCollection(collectionType, elementType, jsonValue);
             String variableValue = GsonHelper.toJson(simpleCollection);
-            valueFields.setTextValue(variableValue);
+            if (variableValue.length() <= MAX_TEXT_LENGTH) {
+                valueFields.setTextValue(variableValue);
+                valueFields.setBytes(null);
+            } else {
+                valueFields.setTextValue(null);
+                valueFields.setBytes(variableValue.getBytes(StandardCharsets.UTF_8));
+            }
         }
     }
 

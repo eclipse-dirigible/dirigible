@@ -65,6 +65,12 @@ public class ReportUnionMemberIntent {
     /** An optional predicate over the member's own fields, narrowing the rows it contributes. */
     private String filter;
     /**
+     * Under a balance or statement kind (dirigible #9472): the member is an opening-balance register
+     * dated {@code startOfYear(<year>)}. Its rows open the books on 1 January, so a window starting on
+     * that day reads them in its opening columns, while a window of an earlier year never sees them.
+     */
+    private boolean opening;
+    /**
      * Further to-one columns the member passes through (dirigible #8619), by logical name: the member's
      * to-one relation - or a one-hop {@code Relation.Relation} path - the report reads under that name,
      * e.g. {@code { currency: Currency }}. Like {@link #counterparty}, a column is mapped by every
@@ -147,6 +153,14 @@ public class ReportUnionMemberIntent {
 
     public void setFilter(String filter) {
         this.filter = filter;
+    }
+
+    public boolean isOpening() {
+        return opening;
+    }
+
+    public void setOpening(boolean opening) {
+        this.opening = opening;
     }
 
     public Map<String, String> getColumns() {

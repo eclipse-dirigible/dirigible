@@ -64,9 +64,13 @@
               <svg role="presentation" x-h-lucide data-lucide="${appIcon}" class="size-8 text-primary"></svg>
 #end
               <div class="vbox min-w-0">
+#if($appTitleJs)
+                <span class="truncate" x-text="T('$projectName:${tprefix}.t.appTitle', '${appTitleJs}')">${appTitle}</span>
+#else
                 <span class="truncate">${appTitle}</span>
-#if($appDescription && $appDescription != '')
-                <span class="truncate text-sm font-normal text-muted-foreground">${appDescription}</span>
+#end
+#if($appDescriptionJs)
+                <span class="truncate text-sm font-normal text-muted-foreground" x-text="T('$projectName:${tprefix}.t.appDescription', '${appDescriptionJs}')"></span>
 #end
               </div>
             </div>
@@ -90,6 +94,15 @@
                       <span x-h-sidebar-menu-badge x-show="$store.processTasks.tasks.length" role="img"
                             :aria-label="T('application-core:shell.nav.openTasks', 'Open tasks: {{count}}', { count: $store.processTasks.tasks.length })"
                             x-text="$store.processTasks.tasks.length"></span>
+                    </button>
+                  </li>
+                  <!-- The changes assistants proposed on this person's behalf (#9353): offered while one waits. -->
+                  <li x-h-sidebar-menu-item x-show="$store.proposals && ($store.proposals.count > 0 || currentPath.indexOf('/proposals') === 0)" x-cloak>
+                    <button id="shell-nav-proposals" x-h-sidebar-menu-nav :data-active="currentPath.indexOf('/proposals') === 0" @click="navigate('/proposals')">
+                      <svg role="presentation" x-h-lucide data-lucide="bot"></svg><span x-text="T('application-core:shell.nav.proposals', 'Proposals')"></span>
+                      <span x-h-sidebar-menu-badge x-show="$store.proposals && $store.proposals.count" role="img"
+                            :aria-label="T('application-core:shell.nav.waitingProposals', 'Proposals waiting: {{count}}', { count: $store.proposals ? $store.proposals.count : 0 })"
+                            x-text="$store.proposals ? $store.proposals.count : ''"></span>
                     </button>
                   </li>
                   <li x-h-sidebar-menu-item x-show="$store.issues.available">
@@ -118,7 +131,7 @@
                   <li x-h-sidebar-menu-item>
                     <button x-h-sidebar-menu-nav :data-active="isActive('/my/${entity.name}')" @click="navigate('/my/${entity.name}')">
                       <svg role="presentation" x-h-lucide data-lucide="#if($entity.iconName && $entity.iconName != '')${entity.iconName}#{else}user#end"></svg>
-                      <span x-text="T('$projectName:${tprefix}.defaults.myEntity', 'My {{name}}', { name: T('$projectName:${tprefix}.t.${entity.dataName}_plural', navLabel('#if($entity.menuLabel && $entity.menuLabel != '')${entity.menuLabel}#{else}${entity.name}#end')) })"></span>
+                      <span x-text="T('$projectName:${tprefix}.defaults.myEntity', 'My {{name}}', { name: T('$projectName:${tprefix}.t.${entity.dataName}_plural', navLabel('${entity.menuLabel}')) })"></span>
                     </button>
                   </li>
 #end
@@ -144,7 +157,7 @@
                   <li x-h-sidebar-menu-item#if($entity.perspectiveRole || $entity.roleRead || $entity.roleWrite) x-show="navReadable('${projectName}-${entity.name}')"#end>
                     <button x-h-sidebar-menu-nav :data-active="isActive('/${entity.name}')" @click="navigate('/${entity.name}')">
                       <svg role="presentation" x-h-lucide data-lucide="#if($entity.iconName && $entity.iconName != '')${entity.iconName}#{else}list#end"></svg>
-                      <span x-text="T('$projectName:${tprefix}.t.${entity.dataName}_plural', navLabel('#if($entity.menuLabel && $entity.menuLabel != '')${entity.menuLabel}#{else}${entity.name}#end'))"></span>
+                      <span x-text="T('$projectName:${tprefix}.t.${entity.dataName}_plural', navLabel('${entity.menuLabel}'))"></span>
                     </button>
                   </li>
 #end
@@ -183,7 +196,7 @@
 #if($hasSettings)
                 <li x-h-sidebar-menu-item>
 #else
-                <li x-h-sidebar-menu-item x-show="($store.tenantUsers && $store.tenantUsers.visible) || ($store.printTemplates && $store.printTemplates.visible) || ($store.tenantExport && $store.tenantExport.visible) || ($store.seedPacks && $store.seedPacks.visible)" x-cloak>
+                <li x-h-sidebar-menu-item x-show="($store.tenantUsers && $store.tenantUsers.visible) || ($store.printTemplates && $store.printTemplates.visible) || ($store.assistants && $store.assistants.visible) || ($store.tenantExport && $store.tenantExport.visible) || ($store.seedPacks && $store.seedPacks.visible)" x-cloak>
 #end
                   <button x-h-sidebar-menu-nav :data-active="isActive('/settings')" @click="navigate('/settings')">
                     <svg role="presentation" x-h-lucide data-lucide="settings"></svg><span x-text="T('application-core:shell.nav.settings', 'Settings')"></span>
@@ -208,7 +221,7 @@
                     :aria-label="T('application-core:shell.nav.navigation', 'Navigation')" @click="openSideNav()" data-size="icon">
               <svg role="presentation" x-h-lucide data-lucide="menu"></svg>
             </button>
-            <nav x-h-breadcrumb data-overflow="scroll"
+            <nav x-h-breadcrumb data-overflow="scroll" :aria-label="T('application-core:shell.nav.breadcrumb', 'Breadcrumb')"
                  :data-variant="isSmallScreen ? 'outline' : 'default'" data-size="md">
               <ol x-h-breadcrumb-list>
                 <li x-h-breadcrumb-item>
@@ -366,7 +379,6 @@
         <div x-h-dialog-header>
           <h2 x-h-dialog-title x-text="($store.customActions.confirmAction && $store.customActions.confirmAction.label) || T('application-core:shell.customActions.confirmTitle', 'Run action')"></h2>
           <p x-h-dialog-description x-show="$store.customActions.dialogDescription" x-text="$store.customActions.dialogDescription"></p>
-          <button x-h-dialog-close @click="$store.customActions.cancelConfirm()" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
         </div>
         <div x-h-dialog-content>
           <p x-h-text.muted x-text="($store.customActions.confirmAction && $store.customActions.confirmAction.confirm) ? $store.customActions.confirmText : $store.customActions.confirmBody"></p>
@@ -374,7 +386,7 @@
         <div x-h-dialog-footer>
           <button x-h-button data-variant="transparent" @click="$store.customActions.cancelConfirm()" :disabled="$store.customActions.confirmBusy" x-text="T('application-core:shell.customActions.confirmCancel', 'Cancel')"></button>
           <button x-h-button :data-variant="($store.customActions.confirmAction && $store.customActions.confirmAction.destructive) ? 'negative' : 'primary'" @click="$store.customActions.confirmRun()" :disabled="$store.customActions.confirmBusy">
-            <span x-show="$store.customActions.confirmBusy" x-h-spinner></span>
+            <span x-show="$store.customActions.confirmBusy" x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></span>
             <span x-text="($store.customActions.confirmAction && $store.customActions.confirmAction.submit) || T('application-core:shell.customActions.confirmRun', 'Run')"></span>
           </button>
         </div>
@@ -392,7 +404,6 @@
           <div x-h-dialog-header>
             <h2 x-h-dialog-title x-text="(s.promptAction && s.promptAction.label) || T('application-core:shell.customActions.promptTitle', 'Run action')"></h2>
             <p x-h-dialog-description x-show="s.dialogDescription" x-text="s.dialogDescription"></p>
-            <button x-h-dialog-close @click="s.cancelPrompt()" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
           </div>
           <div x-h-dialog-content>
             <div x-show="s.promptRefusal" x-h-alert data-variant="negative" role="alert" data-prompt-refusal>
@@ -422,7 +433,7 @@
                     </div>
                   </template>
                   <template x-if="col.widget === 'NUMBER'">
-                    <div x-h-input-number><input type="number" step="any" x-model.number="s.promptValues[col.name]" :data-prompt-field="col.name" /></div>
+                    <div x-h-input-number :data-decrease-label="T('$projectName:${tprefix}.defaults.decrease', 'Decrease')" :data-increase-label="T('$projectName:${tprefix}.defaults.increase', 'Increase')" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidDecimalSeparator', 'The decimal separator you typed was not recognized.')"><input type="number" step="any" x-model.number="s.promptValues[col.name]" :data-prompt-field="col.name" /></div>
                   </template>
                   <template x-if="col.widget === 'CHECKBOX'">
                     <div x-h-field data-orientation="horizontal">
@@ -447,21 +458,27 @@
                     </fieldset>
                   </template>
                   <template x-if="col.widget === 'DATE'">
-                    <div x-h-date-picker.table>
+                    <div x-h-date-picker.table :data-picker="'prompt.' + col.name" :data-picker-label="col.tkey ? T(col.tkey, col.label) : col.label">
                       <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" />
                       <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
-                      <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="s.promptValues[col.name]"></div>
+                      <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="s.promptValues[col.name]" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
+                           :data-aria-prev-year="T('$projectName:${tprefix}.defaults.previousYear', 'previous year')"
+                           :data-aria-prev-month="T('$projectName:${tprefix}.defaults.previousMonth', 'previous month')"
+                           :data-aria-next-month="T('$projectName:${tprefix}.defaults.nextMonth', 'next month')"
+                           :data-aria-next-year="T('$projectName:${tprefix}.defaults.nextYear', 'next year')"
+                           :data-aria-choose-month="T('$projectName:${tprefix}.defaults.chooseMonthHint', 'choose month')"
+                           :data-aria-choose-year="T('$projectName:${tprefix}.defaults.chooseYearHint', 'choose year')"></div>
                     </div>
                   </template>
                   <template x-if="col.widget === 'EMAIL'">
-                    <input x-h-input type="email" autocomplete="off" x-model="s.promptValues[col.name]" :data-prompt-field="col.name"
+                    <input x-h-input type="email" autocomplete="off" role="presentation" x-model="s.promptValues[col.name]" :data-prompt-field="col.name"
                            :aria-invalid="s.promptShowsInvalid(col) ? 'true' : null" @blur="s.promptBlur(col)" />
                   </template>
                   <template x-if="col.widget === 'EMAIL'">
                     <p x-h-field-error x-show="s.promptShowsInvalid(col)" x-text="T('application-core:shell.apiErrors.field.Email', 'Enter a valid email address.')"></p>
                   </template>
                   <template x-if="!['DROPDOWN','NUMBER','CHECKBOX','DATE','MULTISELECT','EMAIL'].includes(col.widget)">
-                    <input autocomplete="off" x-h-input type="text" x-model="s.promptValues[col.name]" :pattern="col.pattern" :title="col.patternTkey ? T(col.patternTkey, col.patternMessage) : null" :data-prompt-field="col.name" />
+                    <input autocomplete="off" role="presentation" x-h-input type="text" x-model="s.promptValues[col.name]" :pattern="col.pattern" :title="col.patternTkey ? T(col.patternTkey, col.patternMessage) : null" :data-prompt-field="col.name" />
                   </template>
                   <p x-h-field-description x-show="col.help" x-text="col.help"></p>
                 </div>
@@ -471,7 +488,7 @@
           <div x-h-dialog-footer>
             <button x-h-button data-variant="transparent" @click="s.cancelPrompt()" :disabled="s.promptBusy" x-text="T('application-core:shell.customActions.promptCancel', 'Cancel')"></button>
             <button x-h-button :data-variant="(s.promptAction && s.promptAction.destructive) ? 'negative' : 'primary'" @click="s.promptRun()" :disabled="s.promptBusy || s.promptHasInvalid">
-              <span x-show="s.promptBusy" x-h-spinner></span>
+              <span x-show="s.promptBusy" x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></span>
               <span x-text="(s.promptAction && s.promptAction.submit) || T('application-core:shell.customActions.promptRun', 'Run')"></span>
             </button>
           </div>
@@ -517,6 +534,8 @@
     <!-- Built-in shell sections (always present): Process Inbox + Documents. -->
     <template x-route="/inbox" x-template.target.app="/services/web/application-core/shell/views/_inbox.html"></template>
     <template x-route="/issues" x-template.target.app="/services/web/application-core/shell/views/_issues.html"></template>
+    <template x-route="/proposals" x-template.target.app="/services/web/application-core/shell/views/_proposals.html"></template>
+    <template x-route="/proposals/:id" x-template.target.app="/services/web/application-core/shell/views/_proposals.html"></template>
     <template x-route="/documents" x-template.target.app="/services/web/application-core/shell/views/_documents.html"></template>
     <!-- Settings landing: the platform preferences, the Users section for a tenant owner, and the
          setting entities (each still has its own CRUD route below). Always routed. -->
@@ -651,7 +670,7 @@
     <script>
       window.__harmoniaNav = {
 #foreach($entity in $models)
-        "${entity.name}": "#if($entity.menuLabel && $entity.menuLabel != '')${entity.menuLabel}#{else}${entity.name}#end",
+        "${entity.name}": "${entity.menuLabel}",
 #end
       };
       // Route segment -> i18n catalog key (the shared shell translates breadcrumbs through these).
@@ -706,6 +725,8 @@
     <script src="/services/web/application-core/shell/js/stores/about.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/tenantUsers.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/printTemplates.js" defer></script>
+    <script src="/services/web/application-core/shell/js/stores/assistants.js" defer></script>
+    <script src="/services/web/application-core/shell/js/stores/proposals.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/tenantExport.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/seedPacks.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/notifications.js" defer></script>

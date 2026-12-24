@@ -63,6 +63,9 @@ final class ModelTemplateAdapters {
     record PreparedModel(Map<String, Object> model, boolean entityShaped) {
     }
 
+    /** The SQL types of a whole number - a report value of one is never a fraction (#9542). */
+    private static final Set<String> WHOLE_NUMBER_TYPES = Set.of("TINYINT", "SMALLINT", "INT", "INTEGER", "BIGINT");
+
     /** The template rendering a standalone report. */
     private static final String REPORT_FILE_TEMPLATE = "template-application-ui-harmonia-java/template/template-report-file.js";
 
@@ -190,6 +193,15 @@ final class ModelTemplateAdapters {
         // string.
         parameters.put("appTitleJson", JsonLiterals.escape(String.valueOf(parameters.get("appTitle"))));
         parameters.put("appDescription", strOr(model, "description", ""));
+        // The header names the application in the reader's language (#9495) when the model authors its
+        // title or description: catalog entries t.appTitle / t.appDescription, read through T() from an
+        // attribute. A bare project name is no text to translate.
+        if (blankToNull(str(model, "title")) != null) {
+            parameters.put("appTitleJs", JsLiterals.attributeSafe(str(model, "title")));
+        }
+        if (blankToNull(str(model, "description")) != null) {
+            parameters.put("appDescriptionJs", JsLiterals.attributeSafe(str(model, "description")));
+        }
         // An explicit generate-time icon wins over the model's, which wins over a neutral default.
         String appIcon = blankToNull(str(parameters, "appIcon"));
         if (appIcon == null) {
@@ -200,6 +212,10 @@ final class ModelTemplateAdapters {
         List<Object> languages = ModelValues.asList(model.get("languages"));
         parameters.put("appLanguages",
                 JavaScriptJson.compact(languages.isEmpty() ? List.of(DEFAULT_APP_LANGUAGE) : new ArrayList<>(languages)));
+        // The language the base rows hold - the first the module declares (#9599): what the generated
+        // translation coverage does not count as missing. A model without languages: leaves it to the
+        // platform's first language, as before.
+        parameters.put("baseLanguageJava", languages.isEmpty() ? "null" : JavaScriptJson.compact(String.valueOf(languages.get(0))));
         // Whether the application has data to translate at all - a multilingual entity. The shell's
         // translation check holds the declared data languages against the platform's only then, so a
         // fully translated application without such data is not reported as untranslated (#8137).
@@ -355,6 +371,14 @@ final class ModelTemplateAdapters {
             String alias = strOr(column, "alias", "");
             column.put("tIdJs", JsLiterals.escape(strOr(column, "tId", ModelTranslations.translationId(alias))));
             column.put("labelJs", JsLiterals.escape(strOr(column, "label", alias)));
+            // The same caption for the generated repository, which names the column in a refused filter
+            // value (#9542).
+            column.put("aliasJava", JavaLiterals.escape(alias));
+            column.put("tIdJava", JavaLiterals.escape(strOr(column, "tId", ModelTranslations.translationId(alias))));
+            column.put("labelJava", JavaLiterals.escape(strOr(column, "label", alias)));
+            // A whole-number column's range inputs step by one, so the browser refuses a fraction before
+            // it is sent (#9542).
+            column.put("whole", WHOLE_NUMBER_TYPES.contains(strOr(column, "type", "").toUpperCase(java.util.Locale.ROOT)));
             // The rest of the page's column entry is a single-quoted JS string too (#8748): an
             // apostrophe or a backslash in an authored alias, aggregate or pattern ended the literal and
             // the page did not parse.
@@ -380,6 +404,9 @@ final class ModelTemplateAdapters {
                 drillColumn.put("aliasJs", JsLiterals.escape(strOr(drillColumn, "alias", "")));
             }
         }
+        // An intent's report names its parameters only: the generated repository keys them as the page and
+        // the catalog do (#9617).
+        ModelTranslations.labelReportParameters(model);
         for (Map<String, Object> parameter : asMaps(model.get("parameters"))) {
             ModelDataTypes.DataType dataType = ModelDataTypes.parse(str(parameter, "type"));
             parameter.put("typeJava", dataType.java());
@@ -389,6 +416,10 @@ final class ModelTemplateAdapters {
             // value is fine but a quote or a backslash would end that literal and fail the compile of
             // the whole generated module (#7295).
             parameter.put("initialJavaLiteral", JavaLiterals.escape(strOr(parameter, "initial", "")));
+            // What a refused value names the parameter by (#9542): the page's label and its catalog entry.
+            parameter.put("labelJava", JavaLiterals.escape(strOr(parameter, "label", "")));
+            parameter.put("tIdJava", JavaLiterals.escape(strOr(parameter, "tId", "")));
+            parameter.put("whole", WHOLE_NUMBER_TYPES.contains(strOr(parameter, "type", "").toUpperCase(java.util.Locale.ROOT)));
             // A relative moment as a date parameter's initial (#8506) - START_OF_MONTH, CURRENT_DATE-P30D -
             // is resolved by the generated repository on every request. A bare CURRENT_DATE keeps its own
             // branch in the template.
@@ -440,7 +471,45 @@ final class ModelTemplateAdapters {
         parameters.put("javaGenFolderName", NamingHelper.sanitizeJavaIdentifier(str(parameters, "genFolderName")));
         parameters.put("javaPerspectiveName", NamingHelper.sanitizeJavaIdentifier(str(parameters, "perspectiveName")));
         parameters.put("roles", reportRoles(model));
+        String catalog = ModelTranslations.catalog(parameters);
+        if (catalog != null) {
+            model.put("catalogJava", JavaLiterals.escape(catalog));
+        }
+        resolveReportTools(model);
         return new PreparedModel(model, false);
+    }
+
+    /**
+     * Prepares the tools a report offers to assistants (the intent's {@code tools:}, #9351) for the
+     * generated controller: each tool's Java names, its description as a string literal and the roles
+     * that may see it, and - for the typed row a tool answers - each column's property name and Java
+     * type.
+     *
+     * @param model the parsed report model
+     */
+    private static void resolveReportTools(Map<String, Object> model) {
+        List<Map<String, Object>> tools = asMaps(model.get("tools"));
+        if (tools.isEmpty()) {
+            return;
+        }
+        Map<String, Object> security = asMap(model.get("security"));
+        String roles = security == null ? null : ToolLiterals.roles(str(security, "roleRead"), null);
+        for (Map<String, Object> tool : tools) {
+            ToolLiterals.name(tool);
+            if (roles != null) {
+                tool.put("rolesJava", roles);
+            }
+        }
+        Set<String> taken = new HashSet<>();
+        for (Map<String, Object> column : asMaps(model.get("columns"))) {
+            String alias = strOr(column, "alias", "");
+            column.put("toolProperty", ToolLiterals.property(alias, taken));
+            column.put("toolJavaClass", ToolLiterals.rowClass(ModelDataTypes.parse(str(column, "type"))
+                                                                            .javaClass()));
+        }
+        for (Map<String, Object> parameter : asMaps(model.get("parameters"))) {
+            parameter.put("nameJava", JavaLiterals.escape(str(parameter, "name")));
+        }
     }
 
     /**

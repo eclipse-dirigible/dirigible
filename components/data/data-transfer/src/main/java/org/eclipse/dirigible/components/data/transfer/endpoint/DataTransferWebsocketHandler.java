@@ -11,15 +11,17 @@ package org.eclipse.dirigible.components.data.transfer.endpoint;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
 import java.io.Writer;
+import java.nio.channels.ClosedChannelException;
 import java.util.Date;
-import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.eclipse.dirigible.commons.api.helpers.GsonHelper;
 import org.eclipse.dirigible.components.data.transfer.callback.DataTransferCallbackHandler;
@@ -47,7 +49,7 @@ public class DataTransferWebsocketHandler extends TextWebSocketHandler {
     private final DataTransferService dataTransferService;
 
     /** The Constant HANDLERS. */
-    private static final Map<String, DataTransferCallbackHandler> HANDLERS = new HashMap<String, DataTransferCallbackHandler>();
+    private static final Map<String, DataTransferCallbackHandler> HANDLERS = new ConcurrentHashMap<String, DataTransferCallbackHandler>();
 
     /**
      * Instantiates a new data transfer websocket endpoint.
@@ -132,8 +134,11 @@ public class DataTransferWebsocketHandler extends TextWebSocketHandler {
                                   try {
                                       session.sendMessage(new TextMessage(line));
                                   } catch (IOException e) {
-                                      if (logger.isErrorEnabled()) {
-                                          logger.error(e.getMessage(), e);
+                                      if (session.isOpen()) {
+                                          logger.error("[ws:transfer] A transfer log line could not be sent to session {}", session.getId(),
+                                                  e);
+                                      } else {
+                                          logger.debug("[ws:transfer] Session {} is closed, a log line is dropped", session.getId(), e);
                                       }
                                   }
                               });
@@ -160,7 +165,8 @@ public class DataTransferWebsocketHandler extends TextWebSocketHandler {
     }
 
     /**
-     * Handle transport error.
+     * Handle transport error. A client that closes its socket, or whose connection ends, is not an
+     * error; a real transport failure is, and is logged with its throwable.
      *
      * @param session the session
      * @param exception the exception
@@ -168,12 +174,23 @@ public class DataTransferWebsocketHandler extends TextWebSocketHandler {
      */
     @Override
     public void handleTransportError(WebSocketSession session, Throwable exception) throws Exception {
-        if (logger.isErrorEnabled()) {
-            logger.error(String.format("[ws:ws:transfer] Session %s error %s", session.getId(), exception.getMessage()));
+        if (isClientGone(session, exception)) {
+            logger.debug("[ws:transfer] Session {} ended by the client: {}", session.getId(), exception.toString(), exception);
+            return;
         }
-        if (logger.isErrorEnabled()) {
-            logger.error("[ws:ws:transfer] " + exception.getMessage(), exception);
+        logger.error("[ws:transfer] Session {} transport error: {}", session.getId(), exception.toString(), exception);
+    }
+
+    private static boolean isClientGone(WebSocketSession session, Throwable exception) {
+        if (!session.isOpen()) {
+            return true;
         }
+        for (Throwable cause = exception; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
+            if (cause instanceof EOFException || cause instanceof ClosedChannelException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -185,9 +202,12 @@ public class DataTransferWebsocketHandler extends TextWebSocketHandler {
      */
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) throws Exception {
-        if (logger.isDebugEnabled()) {
-            logger.debug(String.format("[ws:ws:transfer] Session %s closed because of %s", session.getId(), status.getReason()));
+        // a run nobody watches any more is stopped, at the next batch of the table it is in
+        DataTransferCallbackHandler handler = HANDLERS.remove(session.getId());
+        if (handler != null) {
+            handler.stopTransfer();
         }
+        logger.debug("[ws:transfer] Session {} closed: {}", session.getId(), status);
     }
 
 }

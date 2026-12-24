@@ -18,6 +18,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -129,12 +130,13 @@ class ModelParameterProcessorTest {
     }
 
     /**
-     * #8096: a bounded derived total refuses in the reader's language - the repository's requireFits
-     * hands {@code CheckMessages} the key the en-US catalog writes the message under, which names the
-     * largest value the column holds. An unmarked decimal is not bounded.
+     * #8096: a bounded derived total refuses in the reader's language. #9491: through the shared
+     * {@code fieldOverflow} sentence, which names the field by its label and carries the column's
+     * largest value as a value - no technical name, no number baked into the text. An unmarked decimal
+     * is not bounded.
      */
     @Test
-    void aBoundedTotalRefusesUnderACatalogKeyNamingTheColumnsLargestValue() {
+    void aBoundedTotalRefusesWithTheSharedSentenceAndTheColumnsLargestValue() {
         Map<String, Object> net = property("Net", "DECIMAL");
         net.put("dataPrecision", "6");
         net.put("dataScale", "2");
@@ -144,28 +146,33 @@ class ModelParameterProcessorTest {
         rate.put("dataScale", "2");
         Map<String, Object> order = entity("SalesOrder", "SalesOrder", property("Id", "INTEGER"), net, rate);
         Map<String, Object> model = model(order);
-        Map<String, Object> parameters = parameters();
-        parameters.put("filePath", "sales.model");
 
-        ModelParameterProcessor.resolveOverflowChecks(order, parameters);
+        ModelParameterProcessor.resolveOverflowChecks(order);
 
-        assertEquals("\"bookstore:sales-model.checks.SalesOrder_overflow_Net\", "
-                + "\"SalesOrder.Net would become {value}, more than the 9999.99 it can hold\"", net.get("overflowMessageArgsJava"));
+        assertEquals("9999.99", net.get("overflowMax"));
         assertEquals(Boolean.TRUE, order.get("hasOverflowChecks"));
-        assertFalse(rate.containsKey("overflowMessageArgsJava"));
+        assertFalse(rate.containsKey("overflowMax"));
         Map<String, Object> catalog = ModelTranslations.checkMessages(model);
-        assertEquals("SalesOrder.Net would become {value}, more than the 9999.99 it can hold", catalog.get("SalesOrder_overflow_Net"));
-        assertFalse(catalog.containsKey("SalesOrder_overflow_Rate"));
+        assertEquals("'{label}' would become {value}, more than the {max} it can hold", catalog.get("fieldOverflow"));
+        assertFalse(catalog.keySet()
+                           .stream()
+                           .anyMatch(key -> key.contains("_overflow_")),
+                "no sentence of the model's own: " + catalog.keySet());
     }
 
     /**
      * #8097: a slots view on a timestamp start hands its repository the window in minutes, read as the
-     * picker reads it, and four refusals the en-US catalog carries; a date start, which the picker
-     * never marks booked, gets none.
+     * picker reads it; a date start, which the picker never marks booked, gets nothing. #9491: the
+     * refusals are the shared sentences, the resource named by its label ("Physician"), never by its
+     * property name.
      */
     @Test
-    void slotRulesBecomeCatalogKeysOnATimestampStartOnly() {
-        Map<String, Object> appointment = entity("Appointment", "Appointment", property("Id", "INTEGER"), property("At", "TIMESTAMP"));
+    void slotRulesUseTheSharedSentencesOnATimestampStartOnly() {
+        Map<String, Object> employee = property("Employee", "INTEGER");
+        employee.put("dataName", "APPOINTMENT_EMPLOYEE");
+        employee.put("widgetLabel", "Physician");
+        Map<String, Object> appointment =
+                entity("Appointment", "Appointment", property("Id", "INTEGER"), property("At", "TIMESTAMP"), employee);
         appointment.put("entityLabel", "Appointment");
         appointment.put("slotsView", "true");
         appointment.put("slotStartProperty", "At");
@@ -183,21 +190,21 @@ class ModelParameterProcessorTest {
 
         ModelParameterProcessor.process(model, parameters);
 
+        assertEquals(Boolean.TRUE, appointment.get("slotRules"));
         assertEquals(540, appointment.get("slotOpenMinute"));
         assertEquals(1080, appointment.get("slotCloseMinute"));
         assertEquals(30, appointment.get("slotStepMinutes"));
         // #8936: the picker's title reaches the slots page as authored - the page resolves the FK.
         assertEquals("Customer", appointment.get("slotTitleProperty"));
-        Map<String, Object> args = (Map<String, Object>) appointment.get("slotMessageArgs");
-        assertEquals(
-                "\"bookstore:clinic-model.checks.Appointment_slots_booked\", \"This Appointment slot is already booked for this Employee\"",
-                args.get("booked"));
-        assertNull(visit.get("slotMessageArgs"));
+        assertEquals("new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label(\"Physician\", "
+                + "\"bookstore:clinic-model.t.APPOINTMENT_EMPLOYEE\")", appointment.get("slotResourceLabelJava"));
+        assertNull(visit.get("slotRules"));
         Map<String, Object> catalog = ModelTranslations.checkMessages(model);
-        assertEquals("Appointment slots are closed on this day", catalog.get("Appointment_slots_closed"));
-        assertEquals("Appointment slots run from {open} to {close}", catalog.get("Appointment_slots_hours"));
-        assertEquals("Appointment slots start every {step} minutes from {open}", catalog.get("Appointment_slots_grid"));
-        assertFalse(catalog.containsKey("Visit_slots_closed"));
+        assertEquals("{entity} slots are closed on this day", catalog.get("slotsClosed"));
+        assertEquals("{entity} slots run from {open} to {close}", catalog.get("slotsHours"));
+        assertEquals("{entity} slots start every {step} minutes from {open}", catalog.get("slotsGrid"));
+        assertEquals("This {entity} slot is already booked for this {resource}", catalog.get("slotsBookedFor"));
+        assertFalse(catalog.containsKey("slotsBooked"), "only the sentence of the model's shape");
     }
 
     /**
@@ -1667,7 +1674,7 @@ class ModelParameterProcessorTest {
      * The cross-model parent of a junction's {@code checks: agree} (#7701): the check names the
      * junction's foreign key and the parent's relied-on property, and this pass resolves the parent's
      * generated entity class in its OWNER model's package - what the parent's repository names itself
-     * by when it asks every {@code TargetAgreementRule} - plus the message's Java-literal twin. A
+     * by when it asks every {@code TargetAgreementRule} - plus the check's catalog key and message. A
      * warning contributes nothing, and a foreign key that resolved no repository is dropped.
      */
     @Test
@@ -1700,8 +1707,10 @@ class ModelParameterProcessorTest {
                                              .get("fkProperty"));
         assertEquals("Customer", rules.get(0)
                                       .get("property"));
-        assertEquals("The \\\"customer\\\" must match the invoice's", rules.get(0)
-                                                                           .get("messageJavaLiteral"));
+        // the junction check's own catalog entry, the one its own write is refused with (#9359)
+        String messageArgs = (String) rules.get(0)
+                                           .get("messageArgsJava");
+        assertTrue(messageArgs.endsWith("checks.InvoicePayment_agree_0\", \"The \\\"customer\\\" must match the invoice's\""), messageArgs);
         assertEquals(Boolean.TRUE, allocation.get("hasTargetAgreementRules"));
     }
 
@@ -1786,6 +1795,25 @@ class ModelParameterProcessorTest {
                 + ".join('').toUpperCase() : v)", js);
         assertFalse(js.contains("\"") || js.contains("&") || js.contains("<"), "the function must survive an HTML attribute: " + js);
         assertNull(label.get("normalizeJs"), "a property without normalize gets no function");
+        assertTrue(Boolean.TRUE.equals(entity.get("hasNormalize")));
+    }
+
+    /**
+     * {@code normalize: [phone: {default: "+359"}]} (#8920): the dial prefix as a Java string body, and
+     * the form's function rewrites {@code 00} to {@code +} before a national {@code 0}, after the
+     * strip.
+     */
+    @Test
+    void preRendersAPhoneDialPrefixForJavaAndTheForm() {
+        Map<String, Object> mobile = property("Mobile", "VARCHAR");
+        mobile.put("normalizeStrip", " -");
+        mobile.put("normalizePhone", "+359");
+        Map<String, Object> entity = entity("Contact", "Contacts", mobile);
+        ModelParameterProcessor.process(model(entity), parameters());
+
+        assertEquals("+359", mobile.get("normalizePhoneJava"));
+        assertEquals("((v) => typeof v === 'string' ? v.split('').filter((c) => !' -'.includes(c)).join('')"
+                + ".replace(/^00/, '+').replace(/^0/, '+359') : v)", mobile.get("normalizeJs"));
         assertTrue(Boolean.TRUE.equals(entity.get("hasNormalize")));
     }
 
@@ -2872,19 +2900,179 @@ class ModelParameterProcessorTest {
     }
 
     /**
+     * #9351: a tool an entity offers to assistants reaches the controller with its Java names, its
+     * description as a string literal, the roles of the entity's read (a writer may read) and each
+     * property it answers or is narrowed by with the type the entity declares for it - an argument a
+     * controller cannot bind as that type arriving as text.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aToolReachesTheControllerWithItsJavaNamesItsRolesAndItsTypedProperties() {
+        Map<String, Object> customer = entity("Customer", "Customers", property("Id", "INTEGER"), property("Name", "VARCHAR"),
+                property("Since", "DATE"), property("TaxNumber", "VARCHAR"));
+        customer.put("roleRead", "bookstore.Customers.CustomerReadOnly,Sales");
+        customer.put("roleWrite", "bookstore.Customers.CustomerFullAccess,Sales");
+        Map<String, Object> tool = new LinkedHashMap<>();
+        tool.put("name", "find_customers");
+        tool.put("description", "Finds \"good\" customers.");
+        tool.put("kind", "search");
+        tool.put("fields", List.of("Id", "Name", "Since"));
+        tool.put("by", List.of("Id", "Since"));
+        tool.put("text", List.of("Name"));
+        customer.put("tools", List.of(tool));
+        Map<String, Object> parameters = parameters();
+        parameters.put("javaRuntime", "true");
+
+        ModelParameterProcessor.process(model(customer), parameters);
+
+        assertEquals("FindCustomers", tool.get("javaName"));
+        assertEquals("find_customers", tool.get("nameJava"));
+        assertEquals("Finds \\\"good\\\" customers.", tool.get("descriptionJava"));
+        assertEquals("\"bookstore.Customers.CustomerReadOnly\", \"Sales\", \"bookstore.Customers.CustomerFullAccess\"",
+                tool.get("rolesJava"));
+        List<Map<String, Object>> fields = (List<Map<String, Object>>) tool.get("fieldProperties");
+        assertEquals(List.of("Id", "Name", "Since"), fields.stream()
+                                                           .map(field -> field.get("name"))
+                                                           .toList());
+        assertEquals("java.time.LocalDate", fields.get(2)
+                                                  .get("javaClass"));
+        List<Map<String, Object>> by = (List<Map<String, Object>>) tool.get("byProperties");
+        assertEquals("Integer", by.get(0)
+                                  .get("argumentJavaClass"));
+        assertEquals("String", by.get(1)
+                                 .get("argumentJavaClass"));
+        assertEquals(List.of("Name"), ((List<Map<String, Object>>) tool.get("textProperties")).stream()
+                                                                                              .map(text -> text.get("name"))
+                                                                                              .toList());
+    }
+
+    /**
+     * #9352: an aggregate reaches the controller with what its template cannot work out itself - a
+     * result name per measure that no dimension already has, whether a call may choose a period,
+     * whether the window's date carries a time of day, the minimum group size and the lifecycle scope
+     * as literals - and a measure over something that is not a number is refused rather than rendered.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void anAggregateReachesTheControllerWithItsMeasureNamesItsWindowAndItsScope() {
+        Map<String, Object> sale = entity("Sale", "Sales", property("Id", "INTEGER"), property("SoldOn", "DATE"),
+                property("PaidAt", "TIMESTAMP"), property("City", "VARCHAR"), property("Total", "DECIMAL"), property("Status", "INTEGER"),
+                property("Count", "INTEGER"));
+        Map<String, Object> tool = new LinkedHashMap<>();
+        tool.put("name", "sales_analysis");
+        tool.put("description", "Counts sales.");
+        tool.put("kind", "aggregate");
+        tool.put("dimensions", List.of(dimension("SoldOn", "period"), dimension("City", "value"), dimension("Count", "value")));
+        tool.put("measures", List.of(measure("SumTotal", "sum", "Total"), measure("AvgTotal", "avg", "Total")));
+        tool.put("date", "PaidAt");
+        tool.put("minGroup", 3);
+        tool.put("scopeProperty", "Status");
+        tool.put("scopeValues", List.of(2, 3));
+        sale.put("tools", List.of(tool));
+        Map<String, Object> parameters = parameters();
+        parameters.put("javaRuntime", "true");
+
+        ModelParameterProcessor.process(model(sale), parameters);
+
+        assertEquals("SalesAnalysis", tool.get("javaName"));
+        assertEquals(Boolean.TRUE, tool.get("hasPeriods"));
+        assertEquals(Boolean.FALSE, tool.get("hasRelations"));
+        // a dimension is called Count, so the number of records takes another name
+        assertNotEquals("Count", tool.get("countName"));
+        List<Map<String, Object>> measures = (List<Map<String, Object>>) tool.get("measures");
+        assertEquals(List.of("SumTotal", "AvgTotal"), measures.stream()
+                                                              .map(measure -> measure.get("name"))
+                                                              .toList());
+        assertEquals(List.of(false, true), measures.stream()
+                                                   .map(measure -> measure.get("average"))
+                                                   .toList());
+        assertEquals(Boolean.TRUE, tool.get("dateTimestamp"));
+        assertEquals("Integer.valueOf(3)", tool.get("minGroupJava"));
+        assertEquals("2, 3", tool.get("scopeValuesJava"));
+        assertEquals(Boolean.FALSE, tool.get("scopeIsDimension"));
+
+        tool.put("date", "SoldOn");
+        tool.remove("minGroup");
+        tool.put("scopeValues", List.of());
+        Map<String, Object> again = parameters();
+        again.put("javaRuntime", "true");
+        ModelParameterProcessor.process(model(sale), again);
+        assertEquals(Boolean.FALSE, tool.get("dateTimestamp"));
+        assertEquals("null", tool.get("minGroupJava"));
+        assertFalse(tool.containsKey("scopeProperty"));
+
+        tool.put("measures", List.of(measure("SumCity", "sum", "City")));
+        Map<String, Object> refused = parameters();
+        refused.put("javaRuntime", "true");
+        IllegalStateException refusal =
+                assertThrows(IllegalStateException.class, () -> ModelParameterProcessor.process(model(sale), refused));
+        assertTrue(refusal.getMessage()
+                          .contains("[City]"),
+                refusal.getMessage());
+    }
+
+    private static Map<String, Object> dimension(String name, String grouping) {
+        Map<String, Object> dimension = new LinkedHashMap<>();
+        dimension.put("name", name);
+        dimension.put("grouping", grouping);
+        return dimension;
+    }
+
+    private static Map<String, Object> measure(String name, String function, String property) {
+        Map<String, Object> measure = new LinkedHashMap<>();
+        measure.put("name", name);
+        measure.put("function", function);
+        measure.put("property", property);
+        return measure;
+    }
+
+    /**
+     * #9351: a tool over an entity nothing gates carries no roles, and one naming a property the entity
+     * does not have is refused rather than rendered into a controller that does not compile.
+     */
+    @Test
+    void aToolOfAnUngatedEntityHasNoRolesAndAnUnknownPropertyIsRefused() {
+        Map<String, Object> customer = entity("Customer", "Customers", property("Id", "INTEGER"));
+        Map<String, Object> tool = new LinkedHashMap<>();
+        tool.put("name", "customer");
+        tool.put("description", "Reads one customer.");
+        tool.put("kind", "read");
+        tool.put("fields", List.of("Id"));
+        customer.put("tools", List.of(tool));
+        Map<String, Object> parameters = parameters();
+        parameters.put("javaRuntime", "true");
+
+        ModelParameterProcessor.process(model(customer), parameters);
+
+        assertFalse(tool.containsKey("rolesJava"));
+
+        tool.put("fields", List.of("Id", "Gone"));
+        Map<String, Object> again = parameters();
+        again.put("javaRuntime", "true");
+        IllegalStateException refusal =
+                assertThrows(IllegalStateException.class, () -> ModelParameterProcessor.process(model(customer), again));
+        assertTrue(refusal.getMessage()
+                          .contains("[Gone]"),
+                refusal.getMessage());
+    }
+
+    /**
      * #8784: a page names an entity by its menu label inside a single-quoted JavaScript string, so the
-     * label arrives escaped for one; an entity without a menu label gets none.
+     * label arrives escaped for one. #9494: an entity without a menu label is named by the plural its
+     * catalog writes, in the pages and in its perspective descriptor alike.
      */
     @Test
     void theMenuLabelIsEscapedForAJavaScriptString() {
         Map<String, Object> report = entity("SalesByOwner", "Reports");
         report.put("menuLabel", "Owner's sales");
-        Map<String, Object> plain = entity("Customer", "Customers");
+        Map<String, Object> plain = entity("PurchaseOrder", "PurchaseOrders");
 
         ModelParameterProcessor.process(model(report, plain), parameters());
 
         assertEquals("Owner\\'s sales", report.get("menuLabelJs"));
-        assertNull(plain.get("menuLabelJs"));
+        assertEquals("Purchase Orders", plain.get("menuLabel"));
+        assertEquals("Purchase Orders", plain.get("menuLabelJs"));
+        assertEquals("Purchase Orders", plain.get("menuLabelJson"));
     }
 
     /** The condition over the lines (#7560) renders against the loop's `item`, a decimal by value. */
@@ -3004,6 +3192,26 @@ class ModelParameterProcessorTest {
         Map<String, Object> plain = new LinkedHashMap<>();
         ModelTranslations.fillEntityCatalog(model(entity("Invoice", "Invoices", property("Id", "INTEGER"))), plain);
         assertFalse(plain.containsKey("mail"));
+    }
+
+    /**
+     * The texts the postings and create-froms write into records land in the catalog's {@code postings}
+     * and {@code generates} sections as they are nested (#9697), so a language catalog translates a
+     * written text under the key its generated code resolves.
+     */
+    @Test
+    void theWrittenTextsSeedTheCatalogsPostingsAndGeneratesSections() {
+        Map<String, Object> postings = Map.of("salesInvoicePosting", Map.of("note", "Sales invoice {number}"));
+        Map<String, Object> generates =
+                Map.of("invoiceFromTimesheet", Map.of("lines", Map.of("1", Map.of("name", "Services for {period}"))));
+        Map<String, Object> model = model(entity("Invoice", "Invoices", property("Id", "INTEGER")));
+        model.put("writtenTexts", Map.of("postings", postings, "generates", generates));
+        Map<String, Object> catalog = new LinkedHashMap<>();
+
+        ModelTranslations.fillEntityCatalog(model, catalog);
+
+        assertEquals(postings, catalog.get("postings"));
+        assertEquals(generates, catalog.get("generates"));
     }
 
     /**

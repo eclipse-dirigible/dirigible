@@ -22,22 +22,33 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -73,6 +84,7 @@ import org.springframework.security.oauth2.core.oidc.OidcIdToken;
 import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -80,7 +92,9 @@ import tools.jackson.databind.ObjectMapper;
 /**
  * The tenant data export, end to end on one instance: two tenants, each with rows in an application
  * table and a stored document; an Owner exports their tenant and downloads one archive that holds
- * their tenant's data and nothing of the other's.
+ * their tenant's data and nothing of the other's. And the system that provisions the tenants
+ * exports a named one completely - suspended too - and has the archive fetched through a link that
+ * answers once (#9508).
  *
  * <p>
  * Both tenants are provisioned after the instance booted, so every export here also shows that a
@@ -109,11 +123,32 @@ class TenantExportIT extends IntegrationTest {
     private static final String BETA_FILE = "beta-contract.txt";
     private static final String ALPHA_FILE_CONTENT = "the contract of alpha";
     private static final Duration WAIT = Duration.ofSeconds(120);
+    /**
+     * A moment that is past wherever the test runs: the column has no time zone, and a time stamp set
+     * through JDBC is written in the machine's zone while the platform reads it as UTC.
+     */
+    private static final Timestamp LONG_AGO = Timestamp.from(Instant.now()
+                                                                    .minus(Duration.ofDays(2)));
+    private static final String PROVISIONING = "/services/tenant-provisioning/tenants/";
+    private static final String LEDGER = "TENANT_EXPORT_LEDGER";
+    private static final String LEDGER_TEXT = "\u0424\u0430\u043a\u0442\u0443\u0440\u0430 \u2116 7";
+    private static final String LEDGER_UUID = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    /** A time of day that does not exist where the clocks went forward that night (Europe/Sofia). */
+    private static final LocalDateTime LEDGER_AT = LocalDateTime.of(2026, 3, 29, 3, 30, 0);
+    /**
+     * The platform's tables a tenant's schema may hold, as TenantExportTables classifies them. A table
+     * that is not here is one nobody decided about: put it on a list there, then here.
+     */
+    private static final Set<String> COPIED_WITH_THE_TENANT = Set.of("DIRIGIBLE_CONFIGURATIONS", "DIRIGIBLE_DOCUMENT_NUMBERS",
+            "DIRIGIBLE_CMS_ACCESS", "DIRIGIBLE_MIGRATIONS", "DIRIGIBLE_EVENT_OUTBOX");
+    private static final Set<String> BOUND_TO_THE_TENANT_ID =
+            Set.of("DIRIGIBLE_WEBHOOK_DELIVERIES", "DIRIGIBLE_WEBHOOK_ATTEMPTS", "DIRIGIBLE_SHARE_LINKS", "DIRIGIBLE_SHARE_LINK_OPENS");
 
     private static DirigibleTestTenant alpha;
     private static DirigibleTestTenant beta;
     private static long alphaExport;
     private static byte[] alphaArchive;
+    private static long alphaCopy;
 
     @Autowired
     private MockMvc mvc;
@@ -141,6 +176,7 @@ class TenantExportIT extends IntegrationTest {
         DirigibleConfig.TENANT_RESOLUTION_STRATEGY.setStringValue("TOKEN_GROUPS");
         DirigibleConfig.APP_ID.setStringValue(APP_ID);
         DirigibleConfig.TENANT_GROUPS_CLAIM.setStringValue(GROUPS_CLAIM);
+        DirigibleConfig.TENANT_PROVISIONING_API_ENABLED.setBooleanValue(true);
         DirigibleConfig.TENANT_EXPORT_ENABLED.setBooleanValue(true);
         DirigibleConfig.TENANT_EXPORT_MAX_ARCHIVES.setStringValue("2");
     }
@@ -239,14 +275,26 @@ class TenantExportIT extends IntegrationTest {
         JsonNode manifest = json.readTree(entries.get("manifest.json"));
         assertEquals(alpha.getId(), manifest.get("tenantId")
                                             .asString());
-        assertEquals(1, manifest.get("files")
+        assertEquals(2, manifest.get("format")
                                 .asInt());
+        assertEquals("APPLICATION", manifest.get("profile")
+                                            .asString());
+        assertEquals(1, manifest.get("files")
+                                .get("count")
+                                .asInt());
+        assertEquals(ALPHA_FILE_CONTENT.length(), manifest.get("files")
+                                                          .get("bytes")
+                                                          .asInt());
         assertEquals(1, manifest.get("tables")
                                 .size());
         assertEquals(1, manifest.get("tables")
                                 .get(0)
                                 .get("rows")
                                 .asInt());
+        assertEquals(sha256(csv), manifest.get("tables")
+                                          .get(0)
+                                          .get("checksum")
+                                          .asString());
     }
 
     @Test
@@ -426,14 +474,365 @@ class TenantExportIT extends IntegrationTest {
                                                        .getConnection();
                 PreparedStatement statement = connection.prepareStatement(
                         "UPDATE DIRIGIBLE_TENANT_EXPORTS SET TENEXPORT_EXPIRES_AT = ? WHERE TENEXPORT_ID = ?")) {
-            statement.setTimestamp(1, Timestamp.from(Instant.now()
-                                                            .minusSeconds(60)));
+            statement.setTimestamp(1, LONG_AGO);
             statement.setLong(2, alphaExport);
             assertEquals(1, statement.executeUpdate());
         }
         mvc.perform(get(EXPORTS + "/" + alphaExport + "/archive").session(enter(alpha, ALPHA_OWNER, "Owner"))
                                                                  .with(authentication(person(alpha, ALPHA_OWNER, "Owner"))))
            .andExpect(status().isGone());
+    }
+
+    // --- the export of a named tenant, for the system that provisions it ---------------------------
+
+    @Test
+    @Order(8)
+    void theProvisionerExportsANamedTenantCompletely() throws Exception {
+        createTheLedger(alpha);
+
+        String accepted = mvc.perform(post(PROVISIONING + alpha.getId() + "/exports").with(provisioner())
+                                                                                     .contentType(MediaType.APPLICATION_JSON)
+                                                                                     .content("{\"profile\":\"COMPLETE\"}"))
+                             .andExpect(status().isAccepted())
+                             .andExpect(jsonPath("$.profile").value("COMPLETE"))
+                             .andExpect(jsonPath("$.tenantId").value(alpha.getId()))
+                             .andExpect(jsonPath("$.requestedBy").value("provisioner"))
+                             .andReturn()
+                             .getResponse()
+                             .getContentAsString();
+        alphaCopy = json.readTree(accepted)
+                        .get("id")
+                        .asLong();
+        JsonNode completed = awaitCopy(alpha, alphaCopy);
+        JsonNode manifest = completed.get("manifest");
+        assertEquals(2, manifest.get("format")
+                                .asInt());
+        assertEquals("COMPLETE", manifest.get("profile")
+                                         .asString());
+        assertEquals(alpha.getId(), manifest.get("tenantId")
+                                            .asString());
+
+        // every table of the tenant's schema but the ones bound to the tenant's id
+        Set<String> schemaTables = tablesOf(alpha);
+        Set<String> unclassified = new TreeSet<>(schemaTables);
+        unclassified.removeIf(table -> !table.startsWith("DIRIGIBLE_") || COPIED_WITH_THE_TENANT.contains(table)
+                || BOUND_TO_THE_TENANT_ID.contains(table));
+        assertEquals(Set.of(), unclassified,
+                "a platform table of a tenant's schema nobody decided about - classify it in TenantExportTables");
+        Set<String> expected = new TreeSet<>(schemaTables);
+        expected.removeAll(BOUND_TO_THE_TENANT_ID);
+        Map<String, JsonNode> tables = new TreeMap<>();
+        manifest.get("tables")
+                .forEach(table -> tables.put(table.get("name")
+                                                  .asString()
+                                                  .toUpperCase(Locale.ROOT),
+                        table));
+        assertEquals(expected, tables.keySet());
+        assertTrue(schemaTables.contains("DIRIGIBLE_SHARE_LINK_OPENS"), schemaTables.toString());
+        assertTrue(tables.containsKey(LEDGER), "a table no application declares is the tenant's too");
+        assertEquals(expected.size(), manifest.get("tableOrder")
+                                              .size());
+
+        // the counter is the database's: three rows were inserted and two deleted, the next is the fourth
+        JsonNode ledger = tables.get(LEDGER);
+        assertEquals(1, ledger.get("rows")
+                              .asInt());
+        assertEquals(1, ledger.get("counters")
+                              .size());
+        assertEquals("ENTRY_ID", ledger.get("counters")
+                                       .get(0)
+                                       .get("column")
+                                       .asString()
+                                       .toUpperCase(Locale.ROOT));
+        assertEquals(4, ledger.get("counters")
+                              .get(0)
+                              .get("next")
+                              .asInt());
+
+        // another tenant's routes do not reach it
+        mvc.perform(get(PROVISIONING + beta.getId() + "/exports/" + alphaCopy).with(provisioner()))
+           .andExpect(status().isNotFound());
+        mvc.perform(post(PROVISIONING + beta.getId() + "/exports/" + alphaCopy + "/link").with(provisioner()))
+           .andExpect(status().isNotFound());
+        mvc.perform(delete(PROVISIONING + beta.getId() + "/exports/" + alphaCopy).with(provisioner()))
+           .andExpect(status().isNotFound());
+        // ... and the tenant's owner sees it among the tenant's exports
+        mvc.perform(get(EXPORTS + "/" + alphaCopy).session(enter(alpha, ALPHA_OWNER, "Owner"))
+                                                  .with(authentication(person(alpha, ALPHA_OWNER, "Owner"))))
+           .andExpect(status().isOk())
+           .andExpect(jsonPath("$.requestedBy").value("provisioner"));
+
+        // the archive is fetched through a link, without a session, once
+        String path = linkTo(alpha, alphaCopy);
+        MockHttpServletResponse download = mvc.perform(get(path))
+                                              .andExpect(status().isOk())
+                                              .andReturn()
+                                              .getResponse();
+        assertEquals("application/zip", download.getContentType());
+        byte[] archive = download.getContentAsByteArray();
+        assertEquals(completed.get("sizeBytes")
+                              .asLong(),
+                archive.length);
+        MockHttpServletResponse again = mvc.perform(get(path))
+                                           .andExpect(status().isNotFound())
+                                           .andReturn()
+                                           .getResponse();
+        assertEquals(0, again.getContentAsByteArray().length, "a link that no longer answers says nothing");
+
+        Map<String, String> entries = unzip(archive);
+        assertEquals(json.readTree(entries.get("manifest.json")), manifest, "the route answers the manifest that is in the archive");
+        String ledgerCsv = entry(entries, "database/" + LEDGER + ".csv");
+        assertEquals(sha256(ledgerCsv), ledger.get("checksum")
+                                              .asString());
+        // exact values: text outside ASCII, a uuid as its text, a local date-time through no time zone
+        assertTrue(ledgerCsv.contains("\"" + LEDGER_TEXT + "\""), ledgerCsv);
+        assertTrue(ledgerCsv.contains("\"" + LEDGER_UUID + "\""), ledgerCsv);
+        assertTrue(ledgerCsv.contains("\"2026-03-29 03:30:00.0\""), ledgerCsv);
+        assertTrue(entry(entries, "database/" + TABLE + ".csv").contains(ALPHA_NOTE));
+        assertEquals(ALPHA_FILE_CONTENT, entries.get("files/" + ALPHA_FILE));
+        for (String name : entries.keySet()) {
+            for (String bound : BOUND_TO_THE_TENANT_ID) {
+                assertFalse(name.toUpperCase(Locale.ROOT)
+                                .startsWith("DATABASE/" + bound + "."),
+                        name);
+            }
+        }
+    }
+
+    @Test
+    @Order(9)
+    void aRepeatedRequestAnswersTheExportThatRunsAndALinkIsOnlyTheNewestWithinItsLife() throws Exception {
+        // asked again while it runs: the same export, so the caller's retry starts nothing twice
+        setStatus(alphaCopy, "RUNNING");
+        mvc.perform(post(PROVISIONING + alpha.getId() + "/exports").with(provisioner())
+                                                                   .contentType(MediaType.APPLICATION_JSON)
+                                                                   .content("{\"profile\":\"COMPLETE\"}"))
+           .andExpect(status().isAccepted())
+           .andExpect(jsonPath("$.id").value(alphaCopy));
+        mvc.perform(post(PROVISIONING + alpha.getId() + "/exports/" + alphaCopy + "/link").with(provisioner()))
+           .andExpect(status().isConflict());
+        setStatus(alphaCopy, "COMPLETED");
+
+        // a new link ends the one before
+        String first = linkTo(alpha, alphaCopy);
+        String second = linkTo(alpha, alphaCopy);
+        mvc.perform(get(first))
+           .andExpect(status().isNotFound());
+        mvc.perform(get(second))
+           .andExpect(status().isOk());
+
+        // a link past its life does not answer
+        String late = linkTo(alpha, alphaCopy);
+        try (Connection connection = dataSourcesManager.getSystemDataSource()
+                                                       .getConnection();
+                PreparedStatement statement = connection.prepareStatement(
+                        "UPDATE DIRIGIBLE_TENANT_EXPORTS SET TENEXPORT_LINK_EXPIRES_AT = ? WHERE TENEXPORT_ID = ?")) {
+            statement.setTimestamp(1, LONG_AGO);
+            statement.setLong(2, alphaCopy);
+            assertEquals(1, statement.executeUpdate());
+        }
+        mvc.perform(get(late))
+           .andExpect(status().isNotFound());
+        mvc.perform(get("/public/tenant-export/never-made"))
+           .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @Order(10)
+    void theRoutesAreTheProvisionersAndRefuseWhatIsNotATenantToExport() throws Exception {
+        String complete = "{\"profile\":\"COMPLETE\"}";
+        // the tenant's owner is not the provisioner
+        mvc.perform(post(PROVISIONING + alpha.getId() + "/exports").session(enter(alpha, ALPHA_OWNER, "Owner"))
+                                                                   .with(authentication(person(alpha, ALPHA_OWNER, "Owner")))
+                                                                   .contentType(MediaType.APPLICATION_JSON)
+                                                                   .content(complete))
+           .andExpect(status().isForbidden());
+        mvc.perform(post(PROVISIONING + alpha.getId() + "/exports").with(provisioner())
+                                                                   .contentType(MediaType.APPLICATION_JSON)
+                                                                   .content("{\"profile\":\"APPLICATION\"}"))
+           .andExpect(status().isBadRequest())
+           .andExpect(jsonPath("$.status").value(400))
+           .andExpect(jsonPath("$.message").exists());
+        mvc.perform(post(PROVISIONING + "no-such-tenant/exports").with(provisioner())
+                                                                 .contentType(MediaType.APPLICATION_JSON)
+                                                                 .content(complete))
+           .andExpect(status().isNotFound());
+        mvc.perform(post(PROVISIONING + "default-tenant/exports").with(provisioner())
+                                                                 .contentType(MediaType.APPLICATION_JSON)
+                                                                 .content(complete))
+           .andExpect(status().isBadRequest());
+        mvc.perform(get(PROVISIONING + alpha.getId() + "/exports/999999").with(provisioner()))
+           .andExpect(status().isNotFound());
+    }
+
+    /** A copy is taken of a tenant nobody can change: the provisioner suspends it, then exports it. */
+    @Test
+    @Order(11)
+    void aSuspendedTenantIsExported() throws Exception {
+        changeStatus(beta, "SUSPENDED");
+        try {
+            String accepted = mvc.perform(post(PROVISIONING + beta.getId() + "/exports").with(provisioner())
+                                                                                        .contentType(MediaType.APPLICATION_JSON)
+                                                                                        .content("{\"profile\":\"COMPLETE\"}"))
+                                 .andExpect(status().isAccepted())
+                                 .andReturn()
+                                 .getResponse()
+                                 .getContentAsString();
+            long copy = json.readTree(accepted)
+                            .get("id")
+                            .asLong();
+            JsonNode completed = awaitCopy(beta, copy);
+            assertEquals(beta.getId(), completed.get("manifest")
+                                                .get("tenantId")
+                                                .asString());
+
+            Map<String, String> entries = unzip(mvc.perform(get(linkTo(beta, copy)))
+                                                   .andExpect(status().isOk())
+                                                   .andReturn()
+                                                   .getResponse()
+                                                   .getContentAsByteArray());
+            assertTrue(entry(entries, "database/" + TABLE + ".csv").contains(BETA_NOTE));
+            assertTrue(entries.containsKey("files/" + BETA_FILE), entries.keySet()
+                                                                         .toString());
+
+            // the caller makes room for the next one
+            mvc.perform(delete(PROVISIONING + beta.getId() + "/exports/" + copy).with(provisioner()))
+               .andExpect(status().isNoContent());
+            mvc.perform(get(PROVISIONING + beta.getId() + "/exports/" + copy).with(provisioner()))
+               .andExpect(status().isNotFound());
+        } finally {
+            changeStatus(beta, "PROVISIONED");
+        }
+    }
+
+    /**
+     * The order a caller may well use: the export is asked for, then the tenant is suspended. The
+     * suspension stops the tenant's running processes - but not this one.
+     */
+    @Test
+    @Order(12)
+    void anExportThatRunsWhenItsTenantIsSuspendedGoesOn() throws Exception {
+        long copy = json.readTree(mvc.perform(post(PROVISIONING + beta.getId() + "/exports").with(provisioner())
+                                                                                            .contentType(MediaType.APPLICATION_JSON)
+                                                                                            .content("{\"profile\":\"COMPLETE\"}"))
+                                     .andExpect(status().isAccepted())
+                                     .andReturn()
+                                     .getResponse()
+                                     .getContentAsString())
+                        .get("id")
+                        .asLong();
+        changeStatus(beta, "SUSPENDED");
+        try {
+            assertEquals("COMPLETED", awaitCopy(beta, copy).get("status")
+                                                           .asString());
+            mvc.perform(delete(PROVISIONING + beta.getId() + "/exports/" + copy).with(provisioner()))
+               .andExpect(status().isNoContent());
+        } finally {
+            changeStatus(beta, "PROVISIONED");
+        }
+    }
+
+    private static RequestPostProcessor provisioner() {
+        return user("provisioner").roles("TENANT_PROVISIONER");
+    }
+
+    private void changeStatus(DirigibleTestTenant tenant, String status) throws Exception {
+        mvc.perform(put(PROVISIONING + tenant.getId() + "/status").with(provisioner())
+                                                                  .contentType(MediaType.APPLICATION_JSON)
+                                                                  .content("{\"status\":\"" + status + "\"}"))
+           .andExpect(status().isOk());
+    }
+
+    private JsonNode awaitCopy(DirigibleTestTenant tenant, long id) {
+        Awaitility.await()
+                  .atMost(WAIT)
+                  .pollInterval(Duration.ofSeconds(1))
+                  .until(() -> {
+                      JsonNode copy = copy(tenant, id);
+                      if ("FAILED".equals(copy.get("status")
+                                              .asString())) {
+                          throw new AssertionError("export [" + id + "] failed: " + copy);
+                      }
+                      return "COMPLETED".equals(copy.get("status")
+                                                    .asString());
+                  });
+        return copy(tenant, id);
+    }
+
+    private JsonNode copy(DirigibleTestTenant tenant, long id) {
+        try {
+            return json.readTree(mvc.perform(get(PROVISIONING + tenant.getId() + "/exports/" + id).with(provisioner()))
+                                    .andExpect(status().isOk())
+                                    .andReturn()
+                                    .getResponse()
+                                    .getContentAsString());
+        } catch (Exception ex) {
+            throw new IllegalStateException("Could not read export [" + id + "]", ex);
+        }
+    }
+
+    /** Asks for a link to an export's archive and answers its path on the instance. */
+    private String linkTo(DirigibleTestTenant tenant, long id) throws Exception {
+        JsonNode link = json.readTree(mvc.perform(post(PROVISIONING + tenant.getId() + "/exports/" + id + "/link").with(provisioner()))
+                                         .andExpect(status().isCreated())
+                                         .andExpect(jsonPath("$.expiresAt").exists())
+                                         .andReturn()
+                                         .getResponse()
+                                         .getContentAsString());
+        String path = link.get("path")
+                          .asString();
+        assertTrue(path.startsWith("/public/tenant-export/"), path);
+        assertTrue(link.get("url")
+                       .asString()
+                       .endsWith(path),
+                link.toString());
+        return path;
+    }
+
+    /**
+     * A table no application declares, with what an owner's export never met: an identity column whose
+     * counter is ahead of its rows, a uuid, text outside ASCII and a local date-time. And one of the
+     * platform's tables that a copy leaves behind, as the platform creates it - unquoted.
+     */
+    private void createTheLedger(DirigibleTestTenant tenant) throws SQLException {
+        try (Connection connection = tenantConnection(tenant); Statement statement = connection.createStatement()) {
+            statement.execute("CREATE TABLE \"" + LEDGER + "\" (\"ENTRY_ID\" BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, "
+                    + "\"ENTRY_TEXT\" VARCHAR(100), \"ENTRY_AT\" TIMESTAMP, \"ENTRY_UUID\" UUID)");
+            try (PreparedStatement insert = connection.prepareStatement(
+                    "INSERT INTO \"" + LEDGER + "\" (\"ENTRY_TEXT\", \"ENTRY_AT\", \"ENTRY_UUID\") VALUES (?, ?, ?)")) {
+                for (int entry = 0; entry < 3; entry++) {
+                    insert.setString(1, LEDGER_TEXT);
+                    insert.setObject(2, LEDGER_AT);
+                    insert.setObject(3, UUID.fromString(LEDGER_UUID));
+                    assertEquals(1, insert.executeUpdate());
+                }
+            }
+            assertEquals(2, statement.executeUpdate("DELETE FROM \"" + LEDGER + "\" WHERE \"ENTRY_ID\" > 1"));
+            statement.execute("CREATE TABLE IF NOT EXISTS DIRIGIBLE_SHARE_LINK_OPENS (OPEN_ID INTEGER PRIMARY KEY)");
+        }
+    }
+
+    /** The tables of a tenant's schema, in upper case. */
+    private Set<String> tablesOf(DirigibleTestTenant tenant) throws SQLException {
+        Set<String> tables = new TreeSet<>();
+        try (Connection connection = tenantConnection(tenant);
+                ResultSet rows = connection.getMetaData()
+                                           .getTables(connection.getCatalog(), connection.getSchema(), null, null)) {
+            while (rows.next()) {
+                String type = rows.getString("TABLE_TYPE");
+                if ("TABLE".equals(type) || "BASE TABLE".equals(type)) {
+                    tables.add(rows.getString("TABLE_NAME")
+                                   .toUpperCase(Locale.ROOT));
+                }
+            }
+        }
+        return tables;
+    }
+
+    private static String sha256(String content) throws NoSuchAlgorithmException {
+        return HexFormat.of()
+                        .formatHex(MessageDigest.getInstance("SHA-256")
+                                                .digest(content.getBytes(StandardCharsets.UTF_8)));
     }
 
     // --- the export's routes ----------------------------------------------------------------------

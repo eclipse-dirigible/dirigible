@@ -111,18 +111,48 @@ public class WriterDataTransferCallbackHandler implements DataTransferCallbackHa
     /**
      * Transfer finished.
      *
-     * @param count the count
+     * @param transferred the number of tables transferred
+     * @param failed the number of tables that failed
+     * @param skipped the number of tables skipped because the target already held rows
      */
     @Override
-    public void transferFinished(int count) {
-        write("Transfer has been finished successfully for tables count: " + count, SEVERITY_INFO);
+    public void transferFinished(int transferred, int failed, int skipped) {
+        String counts = String.format("tables transferred: %d, failed: %d, skipped: %d", transferred, failed, skipped);
+        if (failed > 0) {
+            write("Transfer has been finished with failures - " + counts, SEVERITY_ERROR);
+        } else {
+            write("Transfer has been finished successfully - " + counts, SEVERITY_INFO);
+        }
+        closeWriter();
+    }
+
+    private void closeWriter() {
         try {
             this.writer.close();
         } catch (IOException e) {
-            if (logger.isErrorEnabled()) {
-                logger.error(e.getMessage());
-            }
+            logger.error("The transfer log could not be closed", e);
         }
+    }
+
+    /**
+     * Transfer stopped: the closing line of a run the user stopped, a warning, never an error.
+     *
+     * @param transferred the number of tables transferred
+     * @param failed the number of tables that failed
+     * @param skipped the number of tables skipped
+     * @param inProgressTable the table the stop interrupted, or null
+     * @param copiedRows the rows of that table copied before the stop
+     */
+    @Override
+    public void transferStopped(int transferred, int failed, int skipped, String inProgressTable, int copiedRows) {
+        StringBuilder line = new StringBuilder("Transfer has been stopped - ");
+        line.append(String.format("tables transferred: %d, failed: %d, skipped: %d", transferred, failed, skipped));
+        if (inProgressTable != null) {
+            line.append(String.format(", stopped in table %s after %d rows, which stay in the target (a new run skips that table "
+                    + "as not empty until its rows are removed)", inProgressTable, copiedRows));
+        }
+        write(line.toString(), SEVERITY_WARNING);
+        closeWriter();
     }
 
     /**
@@ -203,7 +233,7 @@ public class WriterDataTransferCallbackHandler implements DataTransferCallbackHa
      */
     @Override
     public void dataTransferFinished() {
-        write("Data transfer has been finished successfully.", SEVERITY_INFO);
+        write("Data transfer of all tables has been processed.", SEVERITY_INFO);
 
     }
 
@@ -286,10 +316,7 @@ public class WriterDataTransferCallbackHandler implements DataTransferCallbackHa
      */
     @Override
     public void tableSkipped(String table, String reason) {
-        if (logger.isDebugEnabled()) {
-            logger.debug("Table " + table + " has been skipped due to: " + reason, SEVERITY_WARNING);
-        }
-
+        write("Table " + table + " has been skipped due to: " + reason, SEVERITY_WARNING);
     }
 
     /**
@@ -298,9 +325,6 @@ public class WriterDataTransferCallbackHandler implements DataTransferCallbackHa
     @Override
     public void stopTransfer() {
         stopped = true;
-        if (logger.isDebugEnabled()) {
-            logger.debug("Transfer has been stopped.", SEVERITY_WARNING);
-        }
     }
 
     /**

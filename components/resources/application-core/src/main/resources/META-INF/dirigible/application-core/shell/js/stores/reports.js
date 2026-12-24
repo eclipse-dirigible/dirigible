@@ -329,7 +329,8 @@ document.addEventListener('alpine:init', () => {
       const preset = it && it.period && it.period.default;
       if (!preset || preset === 'custom') return '';
       const fallback = {
-        last7Days: 'Last 7 days', last30Days: 'Last 30 days', currentMonth: 'Current month', previousMonth: 'Previous month',
+        last7Days: 'Last 7 days', last30Days: 'Last 30 days', next30Days: 'Next 30 days', next90Days: 'Next 90 days',
+        currentMonth: 'Current month', previousMonth: 'Previous month',
         currentQuarter: 'Current quarter', lastQuarter: 'Last quarter', yearToDate: 'Year to date', currentYear: 'Current year',
         previousYear: 'Previous year',
       };
@@ -418,7 +419,7 @@ document.addEventListener('alpine:init', () => {
 
     // GET when no body, POST with a JSON body otherwise; throws { status } on a non-OK response.
     async _fetchJson(url, body) {
-      const r = await fetch(url, {
+      const r = await App.services.api.fetch(url, {
         method: body === undefined ? 'GET' : 'POST',
         headers: body === undefined
           ? { 'Accept': 'application/json' }

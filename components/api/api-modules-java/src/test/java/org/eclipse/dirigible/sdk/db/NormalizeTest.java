@@ -52,6 +52,24 @@ class NormalizeTest {
         assertEquals("", Normalize.apply("", false, null, null, false));
     }
 
+    /**
+     * A national or {@code 00}-prefixed number gets its international form after the strip (#8920);
+     * what matches no rule is left for the pattern.
+     */
+    @Test
+    void a_dial_prefix_rewrites_a_national_number_to_its_international_form() {
+        for (String typed : new String[] {"0898123456", "00359898123456", "+359898123456", "0898 123 456", "0898 123-456"}) {
+            assertEquals("+359898123456", Normalize.apply(typed, false, " -.()", null, false, "+359"), typed);
+        }
+        assertEquals("+49301234567", Normalize.apply("+49 30 1234567", false, " -.()", null, false, "+359"));
+        assertEquals("12345", Normalize.apply("12345", false, " -.()", null, false, "+359"));
+        assertEquals("", Normalize.apply("", false, null, null, false, "+359"));
+        assertEquals("   ", Normalize.apply("   ", false, null, null, false, "+359"));
+        assertNull(Normalize.apply("   ", true, null, null, true, "+359"));
+        assertNull(Normalize.apply(null, false, " ", null, false, "+359"));
+        assertEquals("0898123456", Normalize.apply("0898123456", false, null, null, false, null), "no prefix, no rewrite");
+    }
+
     @Test
     void stripping_works_on_code_points_outside_the_basic_plane() {
         assertEquals("ab", Normalize.apply("a😀b", false, "😀", null));

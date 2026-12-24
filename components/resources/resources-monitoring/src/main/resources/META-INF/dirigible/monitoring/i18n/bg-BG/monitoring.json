@@ -141,7 +141,20 @@
     "synchronizersOk": "Всички синхронизатори са успешни",
     "synchronizersTitle": "Синхронизатори с грешка",
     "title": "Обзор",
-    "updated": "Обновено в {{time}}"
+    "updated": "Обновено в {{time}}",
+    "healthStatus": {
+      "Ready": "Готов",
+      "NotReady": "Не е готов",
+      "Running": "Работи"
+    },
+    "readinessState": {
+      "INITIALIZING": "Стартиране",
+      "SYNCHRONIZING": "Синхронизиране",
+      "READY": "Готов",
+      "READY_DEGRADED": "Готов, с проблеми"
+    },
+    "poolUsage": "{{name}}: {{active}}/{{max}} активни, {{waiting}} чакащи",
+    "poolUsageUnbounded": "{{name}}: {{active}} активни, {{waiting}} чакащи"
   },
   "processes": {
     "actionDone": "Неуспешната стъпка беше подадена отново.",
@@ -207,6 +220,9 @@
     "commit": "Ревизия",
     "cpu": "Процесор",
     "cpuOverTime": "Процесор, докато страницата е отворена",
+    "heapSeries": "Памет MB",
+    "cpuSeries": "Процесор %",
+    "sampledAt": "Час",
     "cpuSystem": "Система {{value}}",
     "database": "База данни",
     "deadlocked": "{{count}} блокирани",
@@ -227,6 +243,7 @@
     "threads": "Нишки",
     "threadsDetail": "{{daemon}} служебни, връх {{peak}}",
     "title": "Система",
-    "version": "Версия"
+    "version": "Версия",
+    "javaRuntime": "Java {{version}} · процес {{pid}}"
   }
 }

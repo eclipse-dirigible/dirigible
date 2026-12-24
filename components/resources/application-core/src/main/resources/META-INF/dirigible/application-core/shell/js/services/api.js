@@ -185,6 +185,15 @@ App.services.api = {
     return locale.value || null;
   },
 
+  // A raw fetch in the app's language (#9357), for a caller that reads the response itself - a
+  // store's own status handling, a file or a PDF - but whose answer still carries text a person
+  // reads: a refusal, a server-written label, overlaid data. The language flag goes out as
+  // Accept-Language, as from request(), unless the caller set one; nothing else of request() applies.
+  async fetch(url, init = {}) {
+    const language = await this.language();
+    return fetch(url, language ? { ...init, headers: { 'Accept-Language': language, ...init.headers } } : init);
+  },
+
   // The browser's IANA time zone ('Europe/Sofia'), or null where Intl cannot name it.
   timeZone() {
     try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (e) { return null; }
@@ -366,12 +375,12 @@ App.services.confirmWarnings = function (warnings) {
   return new Promise(resolve => {
     const host = document.createElement('div');
     // Alpine initialises the Harmonia directives of the subtree; the dialog itself needs no state.
-    // It is mounted CLOSED and opened on the next frame: the overlay directive starts hidden and
-    // opens only on a CHANGE of data-open, which it can observe only once Alpine has attached it.
+    // It is mounted open: Harmonia opens a dialog whose data-open is already true once Alpine has
+    // initialised it, and focuses its first control - Cancel, the answer that writes nothing.
     host.setAttribute('x-data', '{}');
     host.innerHTML = `
-      <div x-h-dialog-overlay data-open="false">
-        <div x-h-dialog role="alertdialog" aria-modal="true">
+      <div x-h-dialog-overlay data-open="true">
+        <div x-h-dialog role="alertdialog">
           <div x-h-dialog-header>
             <h2 x-h-dialog-title></h2>
           </div>
@@ -414,9 +423,5 @@ App.services.confirmWarnings = function (warnings) {
     yes.addEventListener('click', () => answer(true));
     document.addEventListener('keydown', onKey, true);
     document.body.appendChild(host);
-    // A task, not a frame: Alpine attaches the directive in the microtask after the append, and a
-    // frame never comes in a background tab. Opening focuses the first button - Cancel, the answer
-    // that writes nothing.
-    setTimeout(() => host.querySelector('[x-h-dialog-overlay]').setAttribute('data-open', 'true'), 0);
   });
 };

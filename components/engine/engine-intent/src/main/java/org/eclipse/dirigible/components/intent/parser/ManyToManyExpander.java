@@ -187,7 +187,7 @@ final class ManyToManyExpander {
         if (!isBlank(relation.getFunction())) {
             unsupported.add("function");
         }
-        if (!isBlank(relation.getInit()) || relation.getInitFlag() != null) {
+        if (!isBlank(relation.getInit()) || relation.getInitFlag() != null || relation.getInitFrom() != null) {
             unsupported.add("init");
         }
         if (relation.getDependsOn() != null) {

@@ -9,7 +9,10 @@
  */
 package org.eclipse.dirigible.components.intent.generator.report;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -27,6 +30,7 @@ import java.util.stream.Collectors;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import org.eclipse.dirigible.components.intent.LoggedValue;
+import org.eclipse.dirigible.components.intent.generator.IntentEntities;
 import org.eclipse.dirigible.components.intent.generator.IntentGenerationContext;
 import org.eclipse.dirigible.components.intent.generator.StatementSupport;
 import org.eclipse.dirigible.components.intent.generator.edm.CrossModelSupport;
@@ -34,6 +38,7 @@ import org.eclipse.dirigible.components.intent.generator.edm.EdmIntentGenerator;
 import org.eclipse.dirigible.components.intent.generator.DashboardPlacement;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
 import org.eclipse.dirigible.components.intent.generator.PermissionSupport;
+import org.eclipse.dirigible.components.intent.generator.ToolSupport;
 import org.eclipse.dirigible.components.intent.generator.NotifySupport;
 import org.eclipse.dirigible.components.intent.generator.print.ReportPrintTemplate;
 import org.eclipse.dirigible.components.intent.generator.IntentTargetGenerator;
@@ -424,7 +429,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
 
         // A union report (dirigible #7946) is an ordinary report over its logical entity, whose table is
         // the generated UNION ALL view of its members.
-        UnionPrepared union = report.isUnion() ? prepareUnion(context, model, report, aggregated) : null;
+        UnionPrepared union = report.isUnion() ? prepareUnion(context, model, report, aggregated || report.isLedger()) : null;
         EntityIntent source = union != null ? union.entity() : entityByName(model, report.getSource());
         String baseAlias = tableAlias(report.getSource() == null ? report.getName() : report.getSource());
         String baseTable;
@@ -567,12 +572,14 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             // A NOT EXISTS is no comparison the editor's condition rows can hold, so a report carrying one
             // keeps its predicate in the query alone and opens free-style.
             conditions = absent != null ? null : conditions(filter, scope);
+            String readWindow = statementQuery == null ? null : statementQuery.readWindow();
             String where;
             if (conditions == null) {
-                where = rawWhere(filter, scope, and(parameterConditions.isEmpty() ? null : predicate(parameterConditions), absent));
+                String bound = and(parameterConditions.isEmpty() ? null : predicate(parameterConditions), absent);
+                where = rawWhere(filter, scope, and(bound, readWindow));
             } else {
                 conditions.addAll(parameterConditions);
-                where = predicate(conditions);
+                where = and(predicate(conditions), readWindow);
             }
             joinRows = joinRows(joins);
             query = statementQuery == null ? buildQuery(baseTable, baseAlias, joinRows, columns, where)
@@ -672,6 +679,13 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             document.put("orderings", orderings);
         }
         document.put("security", security(context, report.getName(), PermissionSupport.gates(context.getModel(), context.getSettings())));
+        // The tools the application offers to assistants over this report (#9351): the REST template
+        // renders each into the report's controller, behind the report's own read gate. Emitted only
+        // when declared, so a report nothing offers generates byte-identically.
+        List<Map<String, Object>> tools = ToolSupport.reportTools(report, context.getModel());
+        if (!tools.isEmpty()) {
+            document.put(ToolSupport.MODEL_KEY, tools);
+        }
         return new Emission(document, views);
     }
 
@@ -1428,14 +1442,15 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      */
     private static UnionPrepared prepareUnion(IntentGenerationContext context, IntentModel model, ReportIntent report, boolean aggregated) {
         Map<String, ReportUnion.Target> targets = new LinkedHashMap<>();
-        for (String column : ReportUnion.toOneColumns(report)) {
+        for (String column : ReportUnion.toOneColumns(model, report)) {
             targets.put(column, unionTarget(context, model, report, column));
         }
-        EntityIntent entity = ReportUnion.entity(report, targets);
+        Map<String, FieldIntent> scalars = ReportUnion.scalarColumns(model, report);
+        EntityIntent entity = ReportUnion.entity(report, targets, scalars);
         List<String> arms = new ArrayList<>();
         for (ReportUnionMemberIntent member : report.getUnion()) {
-            arms.add(member.isCrossModel() ? crossModelUnionArm(context, model, report, member, targets, aggregated)
-                    : unionArm(context, model, report, member, targets, aggregated));
+            arms.add(member.isCrossModel() ? crossModelUnionArm(context, model, report, member, targets, scalars, aggregated)
+                    : unionArm(context, model, report, member, targets, scalars, aggregated));
         }
         String viewName = IntentNaming.tableName(context, report.getName()) + "_UNION";
         return new UnionPrepared(entity, new ViewArtifact(report.getName() + "Union.view", viewName, String.join("\nUNION ALL\n", arms)));
@@ -1472,7 +1487,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
 
     /** One same-model member's arm of the union view. */
     private static String unionArm(IntentGenerationContext context, IntentModel model, ReportIntent report, ReportUnionMemberIntent member,
-            Map<String, ReportUnion.Target> targets, boolean aggregated) {
+            Map<String, ReportUnion.Target> targets, Map<String, FieldIntent> scalars, boolean aggregated) {
         String name = member.getSource()
                             .trim();
         EntityIntent entity = entityByName(model, name);
@@ -1483,7 +1498,11 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             registerJoin(joins, ref);
             return ref.qualified();
         };
-        List<Map<String, Object>> columns = unionColumns(report, member, targets, alias, name, qualify);
+        FieldIntent primaryKey = primaryKeyOf(entity);
+        RelationIntent entryRelation = documentRelation(entity, member.getDate());
+        List<Map<String, Object>> columns = unionColumns(report, member, targets, scalars, alias, name, qualify,
+                entryRelation == null ? null : alias + "." + quote(column(name, entryRelation.getName())),
+                primaryKey == null ? null : alias + "." + quote(column(name, primaryKey.getName())));
         String filter = buildWhere(context, model, entity, alias, joins, member.getFilter());
         RelationIntent status = LifecycleStages.statusRelation(entity);
         Map<String, Object> scope = status != null && mentionsWord(member.getFilter(), status.getName()) ? null
@@ -1499,7 +1518,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * they are known.
      */
     private static String crossModelUnionArm(IntentGenerationContext context, IntentModel model, ReportIntent report,
-            ReportUnionMemberIntent member, Map<String, ReportUnion.Target> targets, boolean aggregated) {
+            ReportUnionMemberIntent member, Map<String, ReportUnion.Target> targets, Map<String, FieldIntent> scalars, boolean aggregated) {
         String name = member.getSource()
                             .trim();
         CrossModelSupport.TargetInfo info = unionMemberInfo(context, model, member);
@@ -1529,7 +1548,8 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                                                                 + "] - every member must name the same entity"));
             }
         }
-        List<Map<String, Object>> columns = unionColumns(report, member, targets, alias, name, qualify);
+        List<Map<String, Object>> columns =
+                unionColumns(report, member, targets, scalars, alias, name, qualify, null, alias + "." + quote(info.keyColumn()));
         String filter = crossModelFilter(info, alias, name, member.getFilter());
         String scope = crossModelScope(context, report, member, info, alias, aggregated);
         String where = scope == null ? filter : filter == null ? scope : "(" + filter + ") AND " + scope;
@@ -1562,10 +1582,17 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * The logical columns of one arm, in the order every arm selects them, aliased with the view's own
      * column names.
      *
+     * @param scalars the union's scalar columns (dirigible #9567) - the member's field, or a NULL of
+     *        the column's type where it maps none
      * @param qualify a member field path to its qualified column
+     * @param entryKey the member's document key column, or null when its date does not hang off a
+     *        document
+     * @param lineKey the member's primary key column - the last ordering key of a ledger's running
+     *        balance
      */
     private static List<Map<String, Object>> unionColumns(ReportIntent report, ReportUnionMemberIntent member,
-            Map<String, ReportUnion.Target> targets, String alias, String name, Function<String, String> qualify) {
+            Map<String, ReportUnion.Target> targets, Map<String, FieldIntent> scalars, String alias, String name,
+            Function<String, String> qualify, String entryKey, String lineKey) {
         String union = report.getName();
         List<Map<String, Object>> columns = new ArrayList<>();
         columns.add(unionColumn(union, ReportUnion.SOURCE, "CAST(" + sqlLiteral(name) + " AS " + LEDGER_TEXT_TYPE + ")"));
@@ -1576,6 +1603,11 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             String expression = path.indexOf('.') < 0 ? alias + "." + quote(column(name, path)) : qualify.apply(path);
             columns.add(unionColumn(union, column, expression));
         }
+        scalars.forEach((column, typed) -> {
+            String path = ReportUnion.mapping(member, column);
+            columns.add(unionColumn(union, column,
+                    path == null ? "CAST(NULL AS " + IntentEntities.sqlType(typed.getType()) + ")" : qualify.apply(path)));
+        });
         if (ReportUnion.declares(report, ReportUnionMemberIntent::getDate)) {
             columns.add(unionColumn(union, ReportUnion.DATE, dateExpression(member.getDate(), qualify)));
         }
@@ -1584,13 +1616,47 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                                                                                           .trim())
                     + " AS DATE)"));
         }
+        if (ReportUnion.hasOpeningRegister(report) || report.isLedger()) {
+            columns.add(unionColumn(union, ReportUnion.OPENING, member.isOpening() ? "CAST(1 AS INTEGER)" : "CAST(0 AS INTEGER)"));
+        }
         if (report.isLedgerKind()) {
             columns.add(unionColumn(union, ReportUnion.DEBIT, signedSum(member.getDebit(), qualify)));
             columns.add(unionColumn(union, ReportUnion.CREDIT, signedSum(member.getCredit(), qualify)));
+            if (report.isLedger()) {
+                columns.addAll(ledgerOrderColumns(report, member, entryKey, lineKey));
+            }
         } else {
             columns.add(unionColumn(union, ReportUnion.AMOUNT, signedSum(member.getAmount(), qualify)));
         }
         return columns;
+    }
+
+    /**
+     * The ordering columns a union under {@code kind: ledger} carries (dirigible #9336), so its running
+     * balance has one deterministic order across the members: the member's position (the
+     * opening-register flag the view already carries sorts a register first), its document and its own
+     * key.
+     */
+    private static List<Map<String, Object>> ledgerOrderColumns(ReportIntent report, ReportUnionMemberIntent member, String entryKey,
+            String lineKey) {
+        String union = report.getName();
+        return List.of(unionColumn(union, ReportUnion.ORDINAL, String.valueOf(report.getUnion()
+                                                                                    .indexOf(member))),
+                unionColumn(union, ReportUnion.ENTRY, entryKey == null ? "CAST(NULL AS INTEGER)" : entryKey),
+                unionColumn(union, ReportUnion.LINE, lineKey));
+    }
+
+    /**
+     * The to-one relation a member's {@code date:} path leaves through - the document (journal entry)
+     * its line belongs to - or null when the date is an own field or a {@code startOfYear(...)}.
+     */
+    private static RelationIntent documentRelation(EntityIntent entity, String date) {
+        if (date == null || ReportUnion.isStartOfYear(date)) {
+            return null;
+        }
+        String path = date.trim();
+        int dot = path.indexOf('.');
+        return dot <= 0 ? null : relationByName(entity, path.substring(0, dot));
     }
 
     /**
@@ -1716,6 +1782,41 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                           .find();
     }
 
+    /**
+     * The balance windows - opening, period, closing - over a date column. Opening is strictly before
+     * {@code :fromDate}, the period is inclusive of both bounds, closing is everything up to
+     * {@code :toDate}. A row of an opening register (dirigible #9472) is dated the 1 January of its
+     * year and opens that year's books: on the day the window starts it is opening, not period, so
+     * opening + period = closing holds and an earlier year's window never reaches it.
+     *
+     * @param date the qualified date column
+     * @param flag the qualified opening-register flag column, or null when the union has no register
+     * @return opening, period and closing conditions
+     */
+    private static String[] balanceWindows(String date, String flag) {
+        String closing = date + " <= :toDate";
+        if (flag == null) {
+            return new String[] {date + " < :fromDate", date + " >= :fromDate AND " + closing, closing};
+        }
+        String register = "(" + flag + " = 1 AND " + date + " = :fromDate)";
+        return new String[] {"(" + date + " < :fromDate OR " + register + ")",
+                date + " >= :fromDate AND " + closing + " AND NOT " + register, closing};
+    }
+
+    /**
+     * The qualified opening-register flag of a union report, registering its join, or null for any
+     * other report.
+     */
+    private static String openingFlag(IntentGenerationContext context, IntentModel model, EntityIntent source, String baseAlias,
+            ReportIntent report, Map<String, Join> joins) {
+        if (!report.isUnion() || !ReportUnion.hasOpeningRegister(report)) {
+            return null;
+        }
+        ColumnRef flag = resolve(context, model, source, baseAlias, ReportUnion.OPENING);
+        registerJoin(joins, flag);
+        return flag.qualified();
+    }
+
     private static void addAgingColumn(List<Map<String, Object>> columns, ColumnRef amount, String alias, String bucket, String open) {
         String expression = "CASE WHEN " + bucket + " THEN " + open + " ELSE 0 END";
         columns.add(column(amount.tableAlias, alias, amount.physicalColumn, "DECIMAL", "SUM", false, expression));
@@ -1756,9 +1857,10 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             debitAmount = allocated(debitAmount, counterCredit, documentCredit);
             creditAmount = allocated(creditAmount, counterDebit, documentDebit);
         }
-        String opening = date.qualified() + " < :fromDate";
-        String period = date.qualified() + " >= :fromDate AND " + date.qualified() + " <= :toDate";
-        String closing = date.qualified() + " <= :toDate";
+        String[] windows = balanceWindows(date.qualified(), openingFlag(context, model, source, baseAlias, report, joins));
+        String opening = windows[0];
+        String period = windows[1];
+        String closing = windows[2];
         addBalanceColumn(columns, debit, opening, debitAmount, "Opening Debit");
         addBalanceColumn(columns, credit, opening, creditAmount, "Opening Credit");
         addBalanceColumn(columns, debit, period, debitAmount, "Debit");
@@ -1902,8 +2004,13 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         String counterCredit = "COALESCE(" + correspondent + "." + quote(credit.physicalColumn) + ", 0)";
         // A debit line corresponds with the CREDIT side of its document, so its share of a bucket is
         // that bucket's credit over the document's total credit - and vice versa.
-        String allocatedDebit = allocated(debitAmount, counterCredit, documentTotal(source, baseAlias, baseTable, report, credit));
-        String allocatedCredit = allocated(creditAmount, counterDebit, documentTotal(source, baseAlias, baseTable, report, debit));
+        boolean totalsOnce = isExact(source, report.getDebit()) && isExact(source, report.getCredit());
+        String totalDebit = totalsOnce ? DOCUMENT_TOTALS + "." + quote(DOCUMENT_TOTALS_DEBIT) + " - " + debitAmount
+                : documentTotal(source, baseAlias, baseTable, report, debit);
+        String totalCredit = totalsOnce ? DOCUMENT_TOTALS + "." + quote(DOCUMENT_TOTALS_CREDIT) + " - " + creditAmount
+                : documentTotal(source, baseAlias, baseTable, report, credit);
+        String allocatedDebit = allocated(debitAmount, counterCredit, totalCredit);
+        String allocatedCredit = allocated(creditAmount, counterDebit, totalDebit);
 
         List<String> viewSelects = new ArrayList<>();
         List<Map<String, Object>> columns = new ArrayList<>();
@@ -2040,6 +2147,9 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 .append(" ON ")
                 .append(join.on);
         }
+        if (totalsOnce) {
+            view.append(documentTotalsJoin(source, baseAlias, baseTable, report, debit, credit));
+        }
         if (viewWhere != null && !viewWhere.isBlank()) {
             view.append("\nWHERE ")
                 .append(viewWhere);
@@ -2094,6 +2204,42 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         return "(SELECT SUM(COALESCE(" + alias + "." + quote(amount.physicalColumn) + ", 0)) FROM " + quote(baseTable) + " as " + alias
                 + " WHERE " + alias + "." + quote(documentColumn) + " = " + baseAlias + "." + quote(documentColumn) + " AND " + alias + "."
                 + quote(keyColumn) + " <> " + baseAlias + "." + quote(keyColumn) + ")";
+    }
+
+    /** The alias of the per-document totals a correspondence view joins, and its columns. */
+    private static final String DOCUMENT_TOTALS = "DocumentTotals";
+    private static final String DOCUMENT_TOTALS_DOCUMENT = "DOCUMENT";
+    private static final String DOCUMENT_TOTALS_DEBIT = "TOTAL_DEBIT";
+    private static final String DOCUMENT_TOTALS_CREDIT = "TOTAL_CREDIT";
+
+    /**
+     * Both totals of every document, computed once (dirigible #9243) and joined to its lines - what
+     * {@link #documentTotal} sums again for every line, and twice: over a million lines that was most
+     * of the general ledger's time. The document's total less the line's own amount is the same
+     * denominator; with nothing else on the counter side it is 0 where the subquery found no row, and
+     * {@link #allocated} reads both as "no counter side".
+     *
+     * <p>
+     * A LEFT join, as a line without a document keeps its full amount.
+     */
+    private static String documentTotalsJoin(EntityIntent source, String baseAlias, String baseTable, ReportIntent report, ColumnRef debit,
+            ColumnRef credit) {
+        String alias = source.getName() + DOCUMENT_TOTAL_SUFFIX;
+        String documentColumn = quote(documentColumn(source, report));
+        return "\nLEFT JOIN (SELECT " + alias + "." + documentColumn + " as " + quote(DOCUMENT_TOTALS_DOCUMENT) + ", SUM(COALESCE(" + alias
+                + "." + quote(debit.physicalColumn) + ", 0)) as " + quote(DOCUMENT_TOTALS_DEBIT) + ", SUM(COALESCE(" + alias + "."
+                + quote(credit.physicalColumn) + ", 0)) as " + quote(DOCUMENT_TOTALS_CREDIT) + " FROM " + quote(baseTable) + " as " + alias
+                + " GROUP BY " + alias + "." + documentColumn + ") as " + DOCUMENT_TOTALS + " ON " + DOCUMENT_TOTALS + "."
+                + quote(DOCUMENT_TOTALS_DOCUMENT) + " = " + baseAlias + "." + documentColumn;
+    }
+
+    /**
+     * Whether an amount field is stored exactly, so a total less one of its terms is the total of the
+     * others. A {@code double} is not: the rest could read as a tiny amount instead of none.
+     */
+    private static boolean isExact(EntityIntent source, String field) {
+        FieldIntent amount = fieldByName(source, field.trim());
+        return amount != null && !"double".equalsIgnoreCase(amount.getType());
     }
 
     /**
@@ -2175,6 +2321,12 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * target column would drop out of the report the moment a parameter is declared, before the user
      * sets anything, which is the opposite of what the neutral default promises.
      *
+     * <p>
+     * A target the report shows translated is compared with the same {@code COALESCE} the column
+     * selects (dirigible #9610): the reader types what they read, so the search matches the translation
+     * in their language. The author's {@code filter:} and {@code scope:} stay on the base column, where
+     * translating a value cannot change what they match.
+     *
      * @param context the generation context
      * @param model the intent model
      * @param source the report's source entity
@@ -2200,7 +2352,11 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             registerJoin(joins, ref);
             boolean timestamp = "TIMESTAMP".equals(ref.reportType);
             String type = timestamp ? DATE_TYPE : ref.reportType;
-            String left = timestamp ? "CAST(" + ref.qualified() + " AS DATE)" : ref.qualified();
+            // A translated target is compared as the column shows it (#9610): the reader types what
+            // they read. filter: and scope: - written by the author, in the base language - stay on
+            // the base column.
+            String compared = ref.translationExpression() != null ? ref.translationExpression() : ref.qualified();
+            String left = timestamp ? "CAST(" + compared + " AS DATE)" : compared;
             if (ref.nullable) {
                 left = "COALESCE(" + left + ", " + emptyLiteral(type, operation) + ")";
             }
@@ -2313,6 +2469,16 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
     private static final String LEDGER_ENTRY = "LEDGER_ENTRY";
     private static final String LEDGER_LINE = "LEDGER_LINE";
 
+    /** The values of {@link #LEDGER_ROW}, in the order the rows read. */
+    private static final int LEDGER_OPENING_ROW = 0;
+    private static final int LEDGER_LINE_ROW = 1;
+    private static final int LEDGER_CLOSING_ROW = 2;
+    /**
+     * Under a union, the key between the date and the entry: the register's rows first, then the
+     * members in order.
+     */
+    private static final String LEDGER_RANK = "LEDGER_RANK";
+
     /** The fixed output columns of a ledger, around the authored per-line ones. */
     private static final String LEDGER_LABEL_COLUMN = "Line";
     private static final String LEDGER_DATE_COLUMN = "Date";
@@ -2339,6 +2505,25 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * running the view until the database gives up.
      */
     private static final int ACCOUNT_TREE_MAX_DEPTH = 64;
+
+    /**
+     * What each row of a ledger adds to its balance: the opening balance, a line's debit less credit.
+     */
+    private static final String LEDGER_MOVEMENT = "LEDGER_MOVEMENT";
+
+    /** The derived table listing the correspondent accounts of a ledger's lines, once per side. */
+    private static final String LEDGER_CORRESPONDENTS = "\"LedgerCorrespondents\"";
+
+    /** The derived table of the sides the window's lines stand on, inside the correspondents. */
+    private static final String LEDGER_SIDES = "\"LedgerSides\"";
+
+    /** The columns of a side: its entry (as in the lines), which amounts it has, the line it is of. */
+    private static final String LEDGER_SIDE_DEBITED = "\"DEBITED\"";
+    private static final String LEDGER_SIDE_CREDITED = "\"CREDITED\"";
+    private static final String LEDGER_SIDE_OWN_LINE = "\"OWN_LINE\"";
+
+    /** The column of {@link #LEDGER_CORRESPONDENTS} listing the accounts a side faces. */
+    private static final String LEDGER_CORRESPONDENTS_ACCOUNTS = "\"ACCOUNTS\"";
 
     /** The type every text cell of a ledger's union is cast to, so the arms agree on it. */
     private static final String LEDGER_TEXT_TYPE = "VARCHAR(255)";
@@ -2371,18 +2556,24 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * pass the filter, the lifecycle scope and the authored parameters:
      * <ol>
      * <li>the OPENING row: the balance of everything strictly before {@code :fromDate};</li>
-     * <li>the LINES of the window, each carrying the opening balance plus the running
-     * {@code SUM(debit - credit) OVER (ORDER BY date, entry, line)} - the line key last, so two lines
-     * of one entry never share a running total;</li>
+     * <li>the LINES of the window;</li>
      * <li>the CLOSING row: the window's debit and credit turnover and the balance up to and including
      * {@code :toDate}.</li>
      * </ol>
+     * Each arm carries what its row adds to the balance, and the balance is one running sum over the
+     * union, ordered by arm, date, entry and line - the line key last, so two lines of one entry never
+     * share a running total. So the opening balance is summed once and no line runs a query of its own
+     * (dirigible #9242). The arms are derived tables and not common table expressions: H2 reuses the
+     * last result of a union's arm whose own text binds no changed parameter, without looking into the
+     * common table expression it reads, and answered one account's totals for another's.
+     *
+     * <p>
      * The windows are the balance report's to the token, so opening + debit - credit = closing for the
      * account, and equals what {@code kind: balance} shows for it over the same window. The union is
      * ordered by arm, date, entry and line in a trailing {@code ORDER BY}: the generated repository
      * APPENDS its {@code LIMIT}/{@code OFFSET}, so the database pages the ordered result and a 50k-line
-     * account is never loaded whole - and the window function, inside the derived table, is computed
-     * over the whole window before the page is cut, so a page's running balance is correct.
+     * account is never loaded whole - and a window function is computed over the whole result before
+     * the page is cut, so a page's running balance is correct.
      *
      * <p>
      * When the account entity declares a {@code hierarchy}, a group account lists the lines of every
@@ -2419,7 +2610,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         String creditAmount = "COALESCE(" + credit.qualified() + ", 0)";
 
         Set<String> usedAliases = new LinkedHashSet<>(List.of(LEDGER_LABEL_COLUMN, LEDGER_DATE_COLUMN, LEDGER_DEBIT_COLUMN,
-                LEDGER_CREDIT_COLUMN, LEDGER_BALANCE_COLUMN, LEDGER_ROW, LEDGER_ENTRY, LEDGER_LINE));
+                LEDGER_CREDIT_COLUMN, LEDGER_BALANCE_COLUMN, LEDGER_ROW, LEDGER_RANK, LEDGER_ENTRY, LEDGER_LINE, LEDGER_MOVEMENT));
         List<Map<String, Object>> lineColumns = new ArrayList<>();
         for (String authored : report.getColumns()) {
             if (authored == null || authored.isBlank()) {
@@ -2430,99 +2621,126 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             lineColumns.add(column(ref.tableAlias, uniqueName(usedAliases, ref.displayAlias), ref.physicalColumn, ref.reportType, "NONE",
                     false, ref.translationExpression()));
         }
-        if (report.hasCorrespondence()) {
-            lineColumns.add(column(baseAlias, uniqueName(usedAliases, LEDGER_CORRESPONDENCE_COLUMN), LEDGER_CORRESPONDENCE_COLUMN,
-                    "CHARACTER VARYING", "NONE", false,
-                    correspondentAccounts(context, model, source, baseAlias, baseTable, report, debit, credit)));
-        }
+        String correspondenceAlias = uniqueName(usedAliases, LEDGER_CORRESPONDENCE_COLUMN);
 
         String filter = buildWhere(context, model, source, baseAlias, joins, report.getFilter());
         Map<String, Object> scope = scopeCondition(context, model, source, baseAlias, report, true);
         List<Map<String, Object>> parameters = balanceParameters();
         parameters.add(reportParameter(LEDGER_ACCOUNT_PARAMETER, accountKeyType(context, model, accountRelation), LEDGER_NO_ACCOUNT));
         List<Map<String, Object>> parameterConditions = parameterConditions(context, model, source, baseAlias, report, joins, parameters);
-        String restriction =
-                rawWhere(filter, scope, and(account.predicate(), parameterConditions.isEmpty() ? null : predicate(parameterConditions)));
+        String accountPredicate = and(account.predicate(), parameterConditions.isEmpty() ? null : predicate(parameterConditions));
 
         String dateColumn = date.qualified();
         String documentColumn = documentColumn(source, report);
-        String entryKey = documentColumn == null ? "CAST(NULL AS INTEGER)" : baseAlias + "." + quote(documentColumn);
-        String lineKey = baseAlias + "." + quote(keyColumn(source));
-        String signed = debitAmount + " - " + creditAmount;
-        String opening = "(SELECT COALESCE(SUM(" + signed + "), 0)" + ledgerFrom(baseTable, baseAlias, joins, false) + "\nWHERE "
-                + and(dateColumn + " < :fromDate", restriction) + ")";
-        String period = and(dateColumn + " >= :fromDate AND " + dateColumn + " <= :toDate", restriction);
+        boolean union = report.isUnion();
+        String entryKey = union ? baseAlias + "." + quote(column(source.getName(), ReportUnion.ENTRY))
+                : documentColumn == null ? "CAST(NULL AS INTEGER)" : baseAlias + "." + quote(documentColumn);
+        String lineKey =
+                union ? baseAlias + "." + quote(column(source.getName(), ReportUnion.LINE)) : baseAlias + "." + quote(keyColumn(source));
+        // Under a union the rows are ordered by date, then the opening register's rows, then the members in
+        // the order they are declared, then document and key (dirigible #9336).
+        String rank = union
+                ? "CASE WHEN " + baseAlias + "." + quote(column(source.getName(), ReportUnion.OPENING)) + " = 1 THEN -1 ELSE " + baseAlias
+                        + "." + quote(column(source.getName(), ReportUnion.ORDINAL)) + " END"
+                : null;
+        // A register row dated the window's first day is part of what the window opens with.
+        String registerOpening = union ? baseAlias + "." + quote(column(source.getName(), ReportUnion.OPENING)) + " = 1" : null;
+        String beforeWindow = union ? "(" + dateColumn + " < :fromDate OR (" + registerOpening + " AND " + dateColumn + " = :fromDate))"
+                : dateColumn + " < :fromDate";
+        String inWindow = dateColumn + " >= :fromDate AND " + dateColumn + " <= :toDate";
+        if (union) {
+            inWindow += " AND NOT (" + registerOpening + " AND " + dateColumn + " = :fromDate)";
+        }
+        String opening = rawWhere(filter, scope, and(accountPredicate, beforeWindow));
 
-        List<String> openingCells = new ArrayList<>();
+        String period = rawWhere(filter, scope, and(accountPredicate, inWindow));
+        Correspondents correspondents = null;
+        if (report.hasCorrespondence()) {
+            String periodLines = ledgerFrom(baseTable, baseAlias, referencedJoins(joins, period)) + "\nWHERE " + period;
+            // Over a union the sibling lines are the view's rows of the same entry - only the member whose
+            // date hangs off a document has one, so a register row faces nothing (dirigible #9567).
+            correspondents = correspondents(context, model, source, baseTable, report, debit, credit, entryKey, lineKey, periodLines,
+                    union ? column(source.getName(), ReportUnion.ENTRY) : documentColumn,
+                    union ? column(source.getName(), ReportUnion.LINE) : keyColumn(source));
+        }
+
+        List<String> aliases = new ArrayList<>();
+        List<String> framingCells = new ArrayList<>();
         List<String> lineCells = new ArrayList<>();
-        List<String> closingCells = new ArrayList<>();
         for (Map<String, Object> column : lineColumns) {
             // The framing rows carry no per-line value; an untyped NULL takes the lines arm's type.
             String alias = quote((String) column.get("alias"));
-            openingCells.add("NULL as " + alias);
+            aliases.add(alias);
+            framingCells.add("NULL as " + alias);
             lineCells.add(columnTerm(column) + " as " + alias);
-            closingCells.add("NULL as " + alias);
+        }
+        if (correspondents != null) {
+            String alias = quote(correspondenceAlias);
+            aliases.add(alias);
+            framingCells.add("NULL as " + alias);
+            lineCells.add(LEDGER_CORRESPONDENTS + "." + LEDGER_CORRESPONDENTS_ACCOUNTS + " as " + alias);
         }
 
-        StringBuilder sql = new StringBuilder("SELECT * FROM (\n");
-        sql.append(ledgerArmHead(0, "NULL", "NULL", sqlLiteral(LEDGER_OPENING_LABEL), "CAST(:fromDate AS DATE)", openingCells))
-           .append(", NULL as ")
-           .append(quote(LEDGER_DEBIT_COLUMN))
-           .append(", NULL as ")
-           .append(quote(LEDGER_CREDIT_COLUMN))
+        String rankCell = union ? "NULL" : null;
+        String lineOrder = ledgerColumn(LEDGER_ROW) + ", " + ledgerColumn(LEDGER_DATE_COLUMN) + ", "
+                + (union ? ledgerColumn(LEDGER_RANK) + ", " : "") + ledgerColumn(LEDGER_ENTRY) + ", " + ledgerColumn(LEDGER_LINE);
+        StringBuilder sql = new StringBuilder("SELECT ").append(ledgerColumn(LEDGER_ROW));
+        if (union) {
+            sql.append(", ")
+               .append(ledgerColumn(LEDGER_RANK));
+        }
+        for (String keyColumn : List.of(LEDGER_ENTRY, LEDGER_LINE, LEDGER_LABEL_COLUMN, LEDGER_DATE_COLUMN)) {
+            sql.append(", ")
+               .append(ledgerColumn(keyColumn));
+        }
+        for (String alias : aliases) {
+            sql.append(", ")
+               .append(LEDGER_ALIAS)
+               .append('.')
+               .append(alias);
+        }
+        sql.append(", ")
+           .append(ledgerTotal(LEDGER_DEBIT_COLUMN))
            .append(", ")
-           .append(opening)
-           .append(" as ")
-           .append(quote(LEDGER_BALANCE_COLUMN))
-           .append("\nUNION ALL\n")
-           .append(ledgerArmHead(1, entryKey, lineKey, "NULL", dateColumn, lineCells))
-           .append(", ")
-           .append(debitAmount)
-           .append(" as ")
-           .append(quote(LEDGER_DEBIT_COLUMN))
-           .append(", ")
-           .append(creditAmount)
-           .append(" as ")
-           .append(quote(LEDGER_CREDIT_COLUMN))
-           .append(", ")
-           .append(opening)
-           .append(" + SUM(")
-           .append(signed)
+           .append(ledgerTotal(LEDGER_CREDIT_COLUMN))
+           .append(", SUM(")
+           .append(ledgerColumn(LEDGER_MOVEMENT))
            .append(") OVER (ORDER BY ")
-           .append(dateColumn)
-           .append(", ")
-           .append(entryKey)
-           .append(", ")
-           .append(lineKey)
+           .append(lineOrder)
            .append(") as ")
            .append(quote(LEDGER_BALANCE_COLUMN))
-           .append(ledgerFrom(baseTable, baseAlias, joins, true))
+           .append("\nFROM (\n")
+           .append(ledgerArmHead(LEDGER_OPENING_ROW, rankCell, "NULL", "NULL", sqlLiteral(LEDGER_OPENING_LABEL), "CAST(:fromDate AS DATE)",
+                   framingCells))
+           .append(ledgerAmounts("NULL", "NULL", "COALESCE(SUM(" + debitAmount + " - " + creditAmount + "), 0)"))
+           .append(ledgerFrom(baseTable, baseAlias, referencedJoins(joins, opening)))
            .append("\nWHERE ")
+           .append(opening)
+           .append("\nUNION ALL\n")
+           .append(ledgerArmHead(LEDGER_LINE_ROW, rank, entryKey, lineKey, "NULL", dateColumn, lineCells))
+           .append(ledgerAmounts(debitAmount, creditAmount, debitAmount + " - " + creditAmount))
+           .append(ledgerFrom(baseTable, baseAlias, joins.values()));
+        if (correspondents != null) {
+            sql.append("\nLEFT JOIN (")
+               .append(correspondents.query())
+               .append("\n) as ")
+               .append(LEDGER_CORRESPONDENTS)
+               .append(" ON ")
+               .append(correspondents.on());
+        }
+        // The closing row adds nothing. NULL rather than 0: with an arm of another type PostgreSQL plans
+        // the
+        // union as a whole and computes the correspondent accounts even for the count of the rows.
+        sql.append("\nWHERE ")
            .append(period)
            .append("\nUNION ALL\n")
-           .append(ledgerArmHead(2, "NULL", "NULL", sqlLiteral(LEDGER_CLOSING_LABEL), "CAST(:toDate AS DATE)", closingCells))
-           .append(", COALESCE(SUM(")
-           .append(debitAmount)
-           .append("), 0) as ")
-           .append(quote(LEDGER_DEBIT_COLUMN))
-           .append(", COALESCE(SUM(")
-           .append(creditAmount)
-           .append("), 0) as ")
-           .append(quote(LEDGER_CREDIT_COLUMN))
-           .append(", ")
-           .append(opening)
-           .append(" + COALESCE(SUM(")
-           .append(signed)
-           .append("), 0) as ")
-           .append(quote(LEDGER_BALANCE_COLUMN))
-           .append(ledgerFrom(baseTable, baseAlias, joins, false))
-           .append("\nWHERE ")
-           .append(period)
+           .append(ledgerArmHead(LEDGER_CLOSING_ROW, rankCell, "NULL", "NULL", sqlLiteral(LEDGER_CLOSING_LABEL), "CAST(:toDate AS DATE)",
+                   framingCells))
+           .append(ledgerAmounts("NULL", "NULL", "NULL"))
            .append("\n) as ")
            .append(LEDGER_ALIAS)
            .append("\nORDER BY ")
-           .append(LEDGER_ALIAS + "." + quote(LEDGER_ROW) + ", " + LEDGER_ALIAS + "." + quote(LEDGER_DATE_COLUMN) + ", " + LEDGER_ALIAS
-                   + "." + quote(LEDGER_ENTRY) + ", " + LEDGER_ALIAS + "." + quote(LEDGER_LINE));
+           .append(lineOrder);
 
         List<Map<String, Object>> columns = new ArrayList<>();
         columns.add(column(LEDGER_ALIAS, LEDGER_LABEL_COLUMN, LEDGER_LABEL_COLUMN, "CHARACTER VARYING", "NONE", false));
@@ -2530,6 +2748,9 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         for (Map<String, Object> column : lineColumns) {
             String alias = (String) column.get("alias");
             columns.add(column(LEDGER_ALIAS, alias, alias, (String) column.get("type"), "NONE", false));
+        }
+        if (correspondents != null) {
+            columns.add(column(LEDGER_ALIAS, correspondenceAlias, correspondenceAlias, "CHARACTER VARYING", "NONE", false));
         }
         columns.add(column(LEDGER_ALIAS, LEDGER_DEBIT_COLUMN, LEDGER_DEBIT_COLUMN, "DECIMAL", "NONE", false));
         columns.add(column(LEDGER_ALIAS, LEDGER_CREDIT_COLUMN, LEDGER_CREDIT_COLUMN, "DECIMAL", "NONE", false));
@@ -2541,10 +2762,12 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * The leading cells every ledger arm shares - its ordering keys, its label, its date and the
      * per-line columns - up to (not including) the three amounts.
      */
-    private static String ledgerArmHead(int row, String entryKey, String lineKey, String label, String date, List<String> cells) {
+    private static String ledgerArmHead(int row, String rank, String entryKey, String lineKey, String label, String date,
+            List<String> cells) {
         StringBuilder head = new StringBuilder("SELECT ").append(row)
                                                          .append(" as ")
                                                          .append(quote(LEDGER_ROW))
+                                                         .append(rank == null ? "" : ", " + rank + " as " + quote(LEDGER_RANK))
                                                          .append(", ")
                                                          .append(entryKey)
                                                          .append(" as ")
@@ -2570,18 +2793,29 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         return head.toString();
     }
 
-    /**
-     * The FROM clause of one ledger arm. The two framing arms aggregate, so they skip the language
-     * joins - those only translate the per-line columns the lines arm selects.
-     */
-    private static String ledgerFrom(String baseTable, String baseAlias, Map<String, Join> joins, boolean withLanguage) {
+    /** The amounts every ledger arm ends with, after {@link #ledgerArmHead}. */
+    private static String ledgerAmounts(String debit, String credit, String movement) {
+        return ", " + debit + " as " + quote(LEDGER_DEBIT_COLUMN) + ", " + credit + " as " + quote(LEDGER_CREDIT_COLUMN) + ", " + movement
+                + " as " + quote(LEDGER_MOVEMENT);
+    }
+
+    /** A column of the ledger's union. */
+    private static String ledgerColumn(String name) {
+        return LEDGER_ALIAS + "." + quote(name);
+    }
+
+    /** An amount column of the result: a line's own, and on the closing row the sum over the lines. */
+    private static String ledgerTotal(String name) {
+        return "CASE WHEN " + ledgerColumn(LEDGER_ROW) + " = " + LEDGER_CLOSING_ROW + " THEN COALESCE(SUM(" + ledgerColumn(name)
+                + ") OVER (), 0) ELSE " + ledgerColumn(name) + " END as " + quote(name);
+    }
+
+    /** The FROM clause reading the ledger's lines over the given joins. */
+    private static String ledgerFrom(String baseTable, String baseAlias, Collection<Join> joins) {
         StringBuilder from = new StringBuilder("\nFROM ").append(quote(baseTable))
                                                          .append(" as ")
                                                          .append(baseAlias);
-        for (Join join : joins.values()) {
-            if (join.language && !withLanguage) {
-                continue;
-            }
+        for (Join join : joins) {
             from.append('\n')
                 .append(join.type)
                 .append(" JOIN ")
@@ -2592,6 +2826,27 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 .append(join.on);
         }
         return from.toString();
+    }
+
+    /**
+     * The joins an aggregate over the ledger's lines needs: the INNER ones, which decide which lines
+     * exist, and each LEFT one its predicate reads. The rest only bring in what the per-line columns
+     * show - a partner's name, a translation - and a LEFT join on a key changes no total (dirigible
+     * #9242).
+     */
+    private static Collection<Join> referencedJoins(Map<String, Join> joins, String predicate) {
+        StringBuilder references = new StringBuilder(predicate);
+        Deque<Join> referenced = new ArrayDeque<>();
+        List<Join> declared = new ArrayList<>(joins.values());
+        // From the last: a join's ON may read an earlier join's table, never a later one's.
+        for (int index = declared.size() - 1; index >= 0; index--) {
+            Join join = declared.get(index);
+            if (REQUIRED_JOIN_TYPE.equals(join.type) || references.indexOf(join.alias + ".") >= 0) {
+                references.append(join.on);
+                referenced.addFirst(join);
+            }
+        }
+        return referenced;
     }
 
     /**
@@ -2655,66 +2910,64 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
+     * The correspondent accounts of a ledger's lines.
+     *
+     * @param query the query of {@link #LEDGER_CORRESPONDENTS}
+     * @param on the condition joining it to the lines
+     */
+    private record Correspondents(String query, String on) {
+    }
+
+    /**
      * A ledger line's correspondent accounts - the {@code correspondence} path of every line on the
      * OPPOSITE side of the same entry, distinct and ordered, as one text cell. A line faces several
      * accounts in a compound entry, which is why this is a list rather than the balance report's
      * proportional allocation: the ledger shows each line's own amount, so there is nothing to split.
      * The pairing is the balance axis's - same entry, not the line itself, opposite side.
+     *
+     * <p>
+     * The list is aggregated once per entry and side, not once per line (dirigible #9242): every line
+     * carrying one amount faces the whole other side of its entry, and is not on it itself. Only a line
+     * carrying BOTH amounts stands on both sides and has to be left out of its own list, so such a line
+     * is a side of its own - {@code OWN_LINE}, 0 for the shared sides. The four columns of a side are
+     * its key and the lines join it by equality on all of them, which is what lets PostgreSQL drop the
+     * whole list from a query that does not read it, such as the count of the report's rows.
+     *
+     * @param documentColumn the column of a sibling line naming its entry
+     * @param keyColumn the column of a sibling line holding its key
      */
-    private static String correspondentAccounts(IntentGenerationContext context, IntentModel model, EntityIntent source, String baseAlias,
-            String baseTable, ReportIntent report, ColumnRef debit, ColumnRef credit) {
+    private static Correspondents correspondents(IntentGenerationContext context, IntentModel model, EntityIntent source, String baseTable,
+            ReportIntent report, ColumnRef debit, ColumnRef credit, String entryKey, String lineKey, String periodLines,
+            String documentColumn, String keyColumn) {
         String correspondent = source.getName() + CORRESPONDENT_SUFFIX;
-        String documentColumn = documentColumn(source, report);
-        String keyColumn = keyColumn(source);
         ColumnRef bucket = resolve(context, model, source, correspondent, report.getCorrespondence()
                                                                                 .trim(),
                 CORRESPONDENT_SUFFIX, REQUIRED_JOIN_TYPE);
         String value = "CAST(" + bucket.qualified() + " AS " + LEDGER_TEXT_TYPE + ")";
-        StringBuilder sql = new StringBuilder("(SELECT STRING_AGG(DISTINCT ").append(value)
-                                                                             .append(", ', ' ORDER BY ")
-                                                                             .append(value)
-                                                                             .append(") FROM ")
-                                                                             .append(quote(baseTable))
-                                                                             .append(" as ")
-                                                                             .append(correspondent);
-        if (bucket.join != null) {
-            sql.append(' ')
-               .append(bucket.join.type)
-               .append(" JOIN ")
-               .append(quote(bucket.join.table))
-               .append(" as ")
-               .append(bucket.join.alias)
-               .append(" ON ")
-               .append(bucket.join.on);
-        }
-        String counterDebit = "COALESCE(" + correspondent + "." + quote(debit.physicalColumn) + ", 0)";
-        String counterCredit = "COALESCE(" + correspondent + "." + quote(credit.physicalColumn) + ", 0)";
-        return sql.append(" WHERE ")
-                  .append(correspondent)
-                  .append('.')
-                  .append(quote(documentColumn))
-                  .append(" = ")
-                  .append(baseAlias)
-                  .append('.')
-                  .append(quote(documentColumn))
-                  .append(" AND ")
-                  .append(correspondent)
-                  .append('.')
-                  .append(quote(keyColumn))
-                  .append(" <> ")
-                  .append(baseAlias)
-                  .append('.')
-                  .append(quote(keyColumn))
-                  .append(" AND ((COALESCE(")
-                  .append(debit.qualified())
-                  .append(", 0) <> 0 AND ")
-                  .append(counterCredit)
-                  .append(" <> 0) OR (COALESCE(")
-                  .append(credit.qualified())
-                  .append(", 0) <> 0 AND ")
-                  .append(counterDebit)
-                  .append(" <> 0)))")
-                  .toString();
+        String counterDebited = "COALESCE(" + correspondent + "." + quote(debit.physicalColumn) + ", 0) <> 0";
+        String counterCredited = "COALESCE(" + correspondent + "." + quote(credit.physicalColumn) + ", 0) <> 0";
+
+        String entryColumn = quote(LEDGER_ENTRY);
+        String debited = "COALESCE(" + debit.qualified() + ", 0) <> 0";
+        String credited = "COALESCE(" + credit.qualified() + ", 0) <> 0";
+        String ownLine = "CASE WHEN " + debited + " AND " + credited + " THEN " + lineKey + " ELSE 0 END";
+        String sides = "SELECT DISTINCT " + entryKey + " as " + entryColumn + ", " + debited + " as " + LEDGER_SIDE_DEBITED + ", "
+                + credited + " as " + LEDGER_SIDE_CREDITED + ", " + ownLine + " as " + LEDGER_SIDE_OWN_LINE + periodLines;
+        String side = LEDGER_SIDES + ".";
+        String key = side + entryColumn + ", " + side + LEDGER_SIDE_DEBITED + ", " + side + LEDGER_SIDE_CREDITED + ", " + side
+                + LEDGER_SIDE_OWN_LINE;
+        String query =
+                "SELECT " + key + ", STRING_AGG(DISTINCT " + value + ", ', ' ORDER BY " + value + ") as " + LEDGER_CORRESPONDENTS_ACCOUNTS
+                        + ledgerFrom(baseTable, correspondent, bucket.join == null ? List.of() : List.of(bucket.join)) + "\nINNER JOIN ("
+                        + sides + ") as " + LEDGER_SIDES + " ON " + correspondent + "." + quote(documentColumn) + " = " + side + entryColumn
+                        + " AND ((" + side + LEDGER_SIDE_DEBITED + " AND " + counterCredited + ") OR (" + side + LEDGER_SIDE_CREDITED
+                        + " AND " + counterDebited + ")) AND (NOT (" + side + LEDGER_SIDE_DEBITED + " AND " + side + LEDGER_SIDE_CREDITED
+                        + ") OR " + correspondent + "." + quote(keyColumn) + " <> " + side + LEDGER_SIDE_OWN_LINE + ")\nGROUP BY " + key;
+
+        String listed = LEDGER_CORRESPONDENTS + ".";
+        String on = listed + entryColumn + " = " + entryKey + " AND " + listed + LEDGER_SIDE_DEBITED + " = (" + debited + ") AND " + listed
+                + LEDGER_SIDE_CREDITED + " = (" + credited + ") AND " + listed + LEDGER_SIDE_OWN_LINE + " = " + ownLine;
+        return new Correspondents(query, on);
     }
 
     /** The alias of the per-account balance subquery a statement's lines read. */
@@ -2779,8 +3032,15 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             debitAmount = cashBasis.cashPaid();
             creditAmount = cashBasis.cashReceived();
         }
-        return new StatementQuery(account.qualified(), balanceSums(date, debitAmount, creditAmount), statementLines(report), viewName,
-                accounts, cashBasis);
+        // A line dated after the window feeds none of the three windows, so it is not read (dirigible
+        // #9243). A statement's rows are its declared lines, so an account seen only later costs it no
+        // row - a balance report would lose that account's row of zeros, and so reads every line. The
+        // second bound keeps a window given backwards answering as it did: its opening reaches past
+        // :toDate.
+        String readWindow = "(" + date.qualified() + " <= :toDate OR " + date.qualified() + " <= :fromDate)";
+        return new StatementQuery(account.qualified(), readWindow,
+                balanceSums(date, openingFlag(context, model, source, baseAlias, report, joins), debitAmount, creditAmount),
+                statementLines(report), viewName, accounts, cashBasis);
     }
 
     /** The alias the per-entry cash totals view is joined under in a cash-basis statement. */
@@ -2903,13 +3163,15 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * - so the two kinds cannot disagree about what a period is.
      *
      * @param date the window-driving date column
+     * @param flag the qualified opening-register flag column of a union, or null (see
+     *        {@link #balanceWindows})
      * @param debit the debit amount, already coalesced
      * @param credit the credit amount, already coalesced
      * @return the select terms
      */
-    private static List<String> balanceSums(ColumnRef date, String debit, String credit) {
-        Map<String, String> windows = Map.of("opening", date.qualified() + " < :fromDate", "period",
-                date.qualified() + " >= :fromDate AND " + date.qualified() + " <= :toDate", "closing", date.qualified() + " <= :toDate");
+    private static List<String> balanceSums(ColumnRef date, String flag, String debit, String credit) {
+        String[] bounds = balanceWindows(date.qualified(), flag);
+        Map<String, String> windows = Map.of("opening", bounds[0], "period", bounds[1], "closing", bounds[2]);
         List<String> sums = new ArrayList<>();
         for (StatementSupport.Balance balance : StatementSupport.balanceColumns()) {
             String amount = balance.debit() ? debit : credit;
@@ -3031,14 +3293,15 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * why the boundary is exactly here.
      *
      * @param accountColumn the qualified account-code column of the source
+     * @param readWindow the condition keeping the ledger rows some window can count
      * @param balanceSums the six windowed per-account sums, as select terms
      * @param lines the statement's lines, already flattened
      * @param viewName the database name of the generated lines view
      * @param accounts where the lines view enumerates account codes from
      * @param cashBasis the cash-basis additions, or null for a statement on the accrual basis
      */
-    private record StatementQuery(String accountColumn, List<String> balanceSums, List<StatementLine> lines, String viewName,
-            AccountSource accounts, CashBasis cashBasis) {
+    private record StatementQuery(String accountColumn, String readWindow, List<String> balanceSums, List<StatementLine> lines,
+            String viewName, AccountSource accounts, CashBasis cashBasis) {
 
         /**
          * The thin statement SQL: one subquery reducing the ledger to a balance per account, joined to the
@@ -4581,7 +4844,14 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         return dot < 0 ? reference : reference.substring(dot + 1);
     }
 
-    private static String translationId(String raw) {
+    /**
+     * The translation id a report column is keyed by in the report's catalog - {@code t.<id>}, which
+     * the report page heads the column with.
+     *
+     * @param raw the column's alias
+     * @return the id
+     */
+    public static String translationId(String raw) {
         if (raw == null) {
             return "";
         }

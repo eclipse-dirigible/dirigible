@@ -51,10 +51,7 @@ document.addEventListener('alpine:init', () => {
 
     init() {
       const locale = Alpine.store('locale');
-      if (locale) {
-        this.language = locale.value;
-        this.$watch('language', (v) => locale.set(v));
-      }
+      if (locale) locale.mirror(this, 'language');
       this._breakpoint = Harmonia.getBreakpointListener((isNarrow) => { this.isCompact = isNarrow; }, 1024);
     },
 
@@ -72,7 +69,7 @@ document.addEventListener('alpine:init', () => {
       this.selected = name;
       this.selectedTitle = title || '';
       this.error = null;
-      if (name === 'tenantUsers' || name === 'printTemplates' || name === 'tenantExport' || name === 'seedPacks') {
+      if (name === 'tenantUsers' || name === 'printTemplates' || name === 'tenantExport' || name === 'seedPacks' || name === 'assistants') {
         // The platform's own sections render from their stores - absent on a page generated before them.
         const store = window.Alpine && Alpine.store(name);
         if (store) store.load();

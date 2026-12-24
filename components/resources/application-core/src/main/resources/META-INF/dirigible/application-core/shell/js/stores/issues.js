@@ -170,7 +170,8 @@ document.addEventListener('alpine:init', () => {
         recordId: given.recordId != null ? String(given.recordId) : undefined,
         build: await this.loadBuild(),
         browser: navigator.userAgent,
-        language: navigator.language,
+        // The language the application rendered and sent, not the browser's (#9377).
+        language: Alpine.store('locale') ? Alpine.store('locale').value : navigator.language,
         failedRequest: failures[0] || undefined,
         failures: failures,
         consoleTail: (window.__issuesConsoleTail || consoleTail).slice(-CONSOLE_TAIL),
@@ -323,7 +324,7 @@ document.addEventListener('alpine:init', () => {
       this.error = '';
       try {
         const isForm = body instanceof FormData;
-        const response = await fetch(url, {
+        const response = await App.services.api.fetch(url, {
           method: method,
           headers: isForm || body === undefined ? HEADERS : Object.assign({ 'Content-Type': 'application/json' }, HEADERS),
           credentials: 'same-origin',
@@ -349,10 +350,14 @@ document.addEventListener('alpine:init', () => {
       }
     },
 
-    /** The words for a refusal: the server's own text only for a 400/409/413, short and without markup. */
+    /**
+     * The words for a refusal: the server's own text only for a 400/409/413, short and without markup
+     * unless the body carries the catalog key it was built from (#9546).
+     */
     messageFor(status, refusal) {
       const reason = refusal && typeof refusal.message === 'string' ? refusal.message : '';
-      if ((status === 400 || status === 409 || status === 413) && reason && reason.length <= 300 && reason.indexOf('<') < 0) return reason;
+      const quotable = reason && (refusal.messageKey || (reason.length <= 300 && reason.indexOf('<') < 0));
+      if ((status === 400 || status === 409 || status === 413) && quotable) return reason;
       if (status === 404) return this.t('shell.issues.notFound', 'This issue does not exist, or is not yours.');
       if (status === 0) return this.t('shell.issues.offline', 'The server could not be reached. Try again in a moment.');
       return this.t('shell.issues.failed', 'That did not work. Try again in a moment.');

@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.api.security.UserFacade;
@@ -352,15 +353,32 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
             @RequestParam(value = "type", required = false) String type, @RequestParam(value = "limit", required = false) Integer limit) {
         // One instance's open tasks are a handful; the limit is still honoured, before the per-task
         // mapping (dirigible #7982).
-        List<TaskDTO> taskDTOS = bpmService.findTasks(id, TaskListingType.operator(type))
-                                           .stream()
-                                           .limit(limit != null && limit > 0 ? limit : Long.MAX_VALUE)
-                                           .map(this::mapToDTO)
-                                           .collect(Collectors.toList());
-        return ResponseEntity.ok(taskDTOS);
+        List<Task> tasks = bpmService.findTasks(id, TaskListingType.operator(type))
+                                     .stream()
+                                     .limit(limit != null && limit > 0 ? limit : Long.MAX_VALUE)
+                                     .collect(Collectors.toList());
+        return ResponseEntity.ok(mapToDTOs(tasks));
     }
 
-    private TaskDTO mapToDTO(Task task) {
+    /**
+     * Maps a listing's tasks, naming each one's process and business key. The keys come from ONE query
+     * over the listing's instances and a definition's name is read once per definition. A task without
+     * an instance (standalone), or whose instance ended after the listing was read, keeps those columns
+     * empty rather than failing the listing.
+     */
+    private List<TaskDTO> mapToDTOs(List<Task> tasks) {
+        Set<String> instanceIds = tasks.stream()
+                                       .map(Task::getProcessInstanceId)
+                                       .filter(Objects::nonNull)
+                                       .collect(Collectors.toSet());
+        Map<String, String> businessKeys = instanceIds.isEmpty() ? Map.of() : bpmService.getBusinessKeys(instanceIds);
+        Map<String, String> definitionNames = new HashMap<>();
+        return tasks.stream()
+                    .map(task -> mapToDTO(task, businessKeys, definitionNames))
+                    .collect(Collectors.toList());
+    }
+
+    private TaskDTO mapToDTO(Task task, Map<String, String> businessKeys, Map<String, String> definitionNames) {
         List<IdentityLink> identityLinks = bpmService.getTaskIdentityLinks(task.getId());
 
         TaskDTO dto = new TaskDTO();
@@ -371,6 +389,15 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
         dto.setCreateTime(task.getCreateTime());
         dto.setDueDate(task.getDueDate());
         dto.setProcessInstanceId(task.getProcessInstanceId());
+        dto.setProcessInstanceBusinessKey(task.getProcessInstanceId() == null ? null : businessKeys.get(task.getProcessInstanceId()));
+        String definitionId = task.getProcessDefinitionId();
+        dto.setProcessDefinitionId(definitionId);
+        if (definitionId != null) {
+            if (!definitionNames.containsKey(definitionId)) {
+                definitionNames.put(definitionId, bpmService.getProcessDefinitionName(definitionId));
+            }
+            dto.setProcessDefinitionName(definitionNames.get(definitionId));
+        }
         dto.setCandidateUsers(identityLinks.stream()
                                            .map(IdentityLinkInfo::getUserId)
                                            .filter(Objects::nonNull)
@@ -384,11 +411,7 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
 
     @GetMapping(value = "/bpm-processes/tasks")
     public ResponseEntity<List<TaskDTO>> getTasks(@RequestParam(value = "type", required = false) String type) {
-        List<TaskDTO> taskDTOS = bpmService.findTasks(TaskListingType.operator(type))
-                                           .stream()
-                                           .map(this::mapToDTO)
-                                           .collect(Collectors.toList());
-        return ResponseEntity.ok(taskDTOS);
+        return ResponseEntity.ok(mapToDTOs(bpmService.findTasks(TaskListingType.operator(type))));
     }
 
     @GetMapping(value = "/bpm-processes/tasks/{taskId}/variables")

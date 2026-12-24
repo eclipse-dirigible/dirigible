@@ -57,6 +57,21 @@ class ReportParameterLabelsTest {
         assertEquals("Period start", authored.get("label"));
     }
 
+    /**
+     * A blank id or label names nothing, on the page or in a refusal, so it counts as absent (#9617).
+     */
+    @Test
+    void replaces_a_blank_key_and_label() {
+        Map<String, Object> blank = parameter("fromDate");
+        blank.put("tId", "");
+        blank.put("label", "");
+
+        ModelTranslations.labelReportParameters(report(blank));
+
+        assertEquals("paramFromDate", blank.get("tId"));
+        assertEquals("From Date", blank.get("label"));
+    }
+
     @Test
     void puts_the_labels_into_the_report_catalog() {
         Map<String, Object> report = report(parameter("fromDate"));

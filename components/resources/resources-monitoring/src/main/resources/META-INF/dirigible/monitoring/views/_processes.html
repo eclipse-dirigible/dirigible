@@ -22,7 +22,7 @@
              :placeholder="T('monitoring:processes.search', 'Search process, business key or id')" />
     </div>
     <button x-h-button data-variant="outline" data-size="sm" @click="state.load()" :disabled="state.loading">
-      <template x-if="state.loading"><span x-h-spinner class="size-4"></span></template>
+      <template x-if="state.loading"><span x-h-spinner class="size-4" :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></span></template>
       <svg role="presentation" x-h-lucide data-lucide="refresh-cw" x-show="!state.loading"></svg>
       <span x-text="T('monitoring:overview.refresh', 'Refresh')"></span>
     </button>
@@ -31,7 +31,7 @@
   <div x-h-split class="flex-1 min-h-0" data-orientation="horizontal" data-variant="border">
 
     <!-- Instances -->
-    <div x-h-split-panel data-size="40%">
+    <div x-h-split-panel data-size="40%" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
       <div class="vbox size-full overflow-auto">
         <div x-show="state.loading" x-cloak class="vbox gap-2 p-3">
           <template x-for="i in 5" :key="i"><div x-h-skeleton class="h-6 w-full"></div></template>
@@ -65,7 +65,7 @@
     </div>
 
     <!-- Detail: collapsed until an instance is selected. -->
-    <div x-h-split-panel data-size="60%" :data-hidden="!state.selected">
+    <div x-h-split-panel data-size="60%" :data-hidden="!state.selected" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
       <template x-if="state.selected">
         <div class="vbox size-full min-h-0">
 
@@ -88,7 +88,7 @@
               <div class="flex-1"></div>
               <button x-h-button data-variant="outline" data-size="sm" :disabled="state.acting"
                       @click="state.act('RETRY')">
-                <template x-if="state.acting"><span x-h-spinner class="size-4"></span></template>
+                <template x-if="state.acting"><span x-h-spinner class="size-4" :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></span></template>
                 <svg role="presentation" x-h-lucide data-lucide="rotate-cw" x-show="!state.acting"></svg>
                 <span x-text="T('monitoring:processes.retry', 'Retry')"></span>
               </button>
@@ -158,8 +158,8 @@
 
             <!-- Variables (read-only - editing them is Workbench territory) -->
             <div id="monitoring-process-panel-variables" x-h-tabs-content aria-labelledby="monitoring-process-tab-variables"
-                 :hidden="tab !== 'variables'" tabindex="-1" class="flex-1 min-h-0 overflow-auto p-3">
-              <div x-show="!state.variables.length" x-h-text.muted class="text-sm"
+                 :hidden="tab !== 'variables'" tabindex="-1" class="flex-1 min-h-0 overflow-auto">
+              <div x-show="!state.variables.length" x-h-text.muted class="p-3 text-sm"
                    x-text="T('monitoring:processes.noVariables', 'This instance carries no variables.')"></div>
               <div x-h-table-container x-show="state.variables.length">
                 <table x-h-table>
@@ -185,8 +185,8 @@
 
             <!-- Open user tasks -->
             <div id="monitoring-process-panel-tasks" x-h-tabs-content aria-labelledby="monitoring-process-tab-tasks"
-                 :hidden="tab !== 'tasks'" tabindex="-1" class="flex-1 min-h-0 overflow-auto p-3">
-              <div x-show="!state.tasks.length" x-h-text.muted class="text-sm"
+                 :hidden="tab !== 'tasks'" tabindex="-1" class="flex-1 min-h-0 overflow-auto">
+              <div x-show="!state.tasks.length" x-h-text.muted class="p-3 text-sm"
                    x-text="T('monitoring:processes.noTasks', 'No open user tasks.')"></div>
               <div x-h-table-container x-show="state.tasks.length">
                 <table x-h-table>

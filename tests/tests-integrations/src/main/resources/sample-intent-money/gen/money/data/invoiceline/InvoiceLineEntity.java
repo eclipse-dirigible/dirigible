@@ -32,15 +32,15 @@ public class InvoiceLineEntity {
     public java.math.BigDecimal Quantity;
 
     @Column(name = "INVOICE_LINE_UNIT_PRICE", precision = 18, scale = 2, nullable = false)
-    @Documentation("UnitPrice")
+    @Documentation("Unit Price")
     public java.math.BigDecimal UnitPrice;
 
     @Column(name = "INVOICE_LINE_VAT_RATE", precision = 5, scale = 2, nullable = false)
-    @Documentation("VatRate")
+    @Documentation("Vat Rate")
     public java.math.BigDecimal VatRate;
 
     @Column(name = "INVOICE_LINE_VAT_AMOUNT", precision = 18, scale = 2, nullable = true)
-    @Documentation("VatAmount")
+    @Documentation("Vat Amount")
     public java.math.BigDecimal VatAmount;
 
 }

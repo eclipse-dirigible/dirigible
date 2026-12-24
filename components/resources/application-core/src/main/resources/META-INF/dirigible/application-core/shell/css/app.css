@@ -24,25 +24,10 @@ html, body { height: 100%; margin: 0; }
 }
 
 /*
- * Cap Harmonia dialogs to the viewport.
- * A non-fullscreen x-h-dialog is centred (top/left 50% + translate) with no max-height of
- * its own, so a tall form dialog - e.g. the document line-item editor with many fields -
- * would grow past the screen and push its header and Save/Cancel footer off the top and
- * bottom edges, unreachable. The cap keeps them on screen; the body scrolls because
- * x-h-dialog-content is the dialog's one scrolling region (Harmonia gives it
- * flex-1 min-h-0 overflow-y-auto itself). Keyed on Harmonia's stable data-slot so it
- * applies to every dialog on every shell.
- */
-[data-slot="dialog"] {
-  max-height: calc(100vh - 2rem);
-}
-
-/*
  * List column widths (issue #7467) - see App.listColumns in js/app.js, which sets the widths.
- * A value that does not fit its column ends in an ellipsis (the full value is the cell's tooltip).
- * Only the first header row truncates: the manage list's filter row holds dropdowns and date
- * pickers that must not be clipped. The "no data" message (data-col-free) and the row-actions cell
- * keep their overflow.
+ * A value that does not fit its column ends in an ellipsis (the full value is the cell's tooltip),
+ * and so does a header label. The "no data" message (data-col-free) and the row-actions cell keep
+ * their overflow.
  */
 /* Fixed layout here, not through Harmonia's data-fixed (declared incompatible with its scroll
    container): App.listColumns always pairs it with an explicit table width, so the list scrolls. */
@@ -53,15 +38,20 @@ table[data-list-columns] > tbody > tr > td:not([data-col-free]):not([data-row-ac
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The header's label + sort icon row - a div or, on the manage list, the sort <button>, which would
-   otherwise shrink-wrap to its label and spill past the column instead of truncating it. */
-table[data-list-columns] > thead > tr:first-child > th > .hbox { min-width: 0; max-width: 100%; }
-table[data-list-columns] > thead > tr:first-child > th > .hbox > span {
+/* The header's label + sort icon row - the sort button (x-h-table-head-button), which would
+   otherwise shrink-wrap to its label and spill past the column instead of truncating it. The .hbox
+   rules serve the hand-built sort <button> of list pages generated before Harmonia 3.8, which keep
+   it until their next Generate (#7427). */
+table[data-list-columns] > thead > tr:first-child > th > .hbox,
+table[data-list-columns] > thead > tr:first-child > th > [data-slot="table-head-button"] { min-width: 0; max-width: 100%; }
+table[data-list-columns] > thead > tr:first-child > th > .hbox > span,
+table[data-list-columns] > thead > tr:first-child > th > [data-slot="table-head-button"] > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-table[data-list-columns] > thead > tr:first-child > th > .hbox > svg { flex-shrink: 0; }
+table[data-list-columns] > thead > tr:first-child > th > .hbox > svg,
+table[data-list-columns] > thead > tr:first-child > th > [data-slot="table-head-button"] > svg { flex-shrink: 0; }
 table[data-list-columns] > tbody > tr > td[data-col-free] { overflow: visible; }
 /* A badge (status column) truncates inside its cell rather than spilling out of it. */
 table[data-list-columns] > tbody > tr > td > [data-slot="badge"] {
@@ -70,13 +60,16 @@ table[data-list-columns] > tbody > tr > td > [data-slot="badge"] {
   text-overflow: ellipsis;
 }
 
-/* Below Harmonia's md breakpoint (a phone) the first column scrolls with the others (#8676). Pinned
-   (#8660) it keeps its own width - 12rem in a list, up to 28rem in a panel, unbounded nowrap in a
-   report - and on a phone that is most of the table, or all of it, with nothing left to scroll the
-   other columns into. The row actions (data-sticky="end", 3.5rem) stay pinned. */
+/* On a phone the first column scrolls with the others (#8676). Pinned (#8660) it keeps its own
+   width - 12rem in a list, up to 28rem in a panel, unbounded nowrap in a report - and on a phone that
+   is most of the table, or all of it, with nothing left to scroll the other columns into. Since
+   Harmonia 3.10 the pinned cells say so themselves (data-sticky-from, which follows the width of the
+   table's container). This rule serves the pages generated before it, which keep a bare
+   data-sticky="start" until their next Generate (#7427). The row actions (data-sticky="end", 3.5rem)
+   stay pinned. */
 @media (width < 48rem) {
-  th[data-sticky="start"],
-  td[data-sticky="start"] {
+  th[data-sticky="start"]:not([data-sticky-from]),
+  td[data-sticky="start"]:not([data-sticky-from]) {
     position: static;
   }
 }

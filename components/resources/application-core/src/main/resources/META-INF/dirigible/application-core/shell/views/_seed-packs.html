@@ -36,7 +36,7 @@
     <div x-h-alert-description x-text="$store.seedPacks.error"></div>
   </div>
 
-  <div x-h-table-container.scroll>
+  <div x-h-table-container.scroll data-border="true">
     <table id="seed-packs-table" x-h-table data-borders="rows">
       <thead x-h-table-header>
         <tr x-h-table-row>
@@ -60,7 +60,7 @@
               <div class="vbox gap-1">
                 <template x-if="$store.seedPacks.isRunning(item)">
                   <div class="hbox items-center gap-2" data-running>
-                    <span x-h-spinner></span>
+                    <span x-h-spinner :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></span>
                     <span x-h-text.muted class="text-sm" x-text="$store.seedPacks.progress(item)"></span>
                   </div>
                 </template>

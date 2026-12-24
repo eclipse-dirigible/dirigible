@@ -25,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -40,8 +41,11 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.core.exc.StreamReadException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -100,9 +104,12 @@ class I18nKeyCoverageIT {
      */
     private static final String TENANT_PICKER = "classpath*:static/tenant-selection.html";
 
+    /** The consent page of an assistant's connection, a classpath static page of engine-mcp. */
+    private static final String ASSISTANT_CONSENT = "classpath*:static/mcp-consent.html";
+
     /**
-     * Where the keys are asked for: the generated-application templates, the shells, Home and the
-     * tenant picker.
+     * Where the keys are asked for: the generated-application templates, the shells, Home, the tenant
+     * picker and the consent page of an assistant's connection.
      */
     private static final List<String> SOURCES = List.of("classpath*:" + DIRIGIBLE + "template-application-ui-harmonia-java/**/*.template",
             "classpath*:" + DIRIGIBLE + "template-application-ui-harmonia-java/**/*.js", FORM_TEMPLATES,
@@ -114,13 +121,7 @@ class I18nKeyCoverageIT {
             "classpath*:" + DIRIGIBLE + "builder/**/*.js", "classpath*:" + DIRIGIBLE + "builder/**/*.html",
             "classpath*:" + DIRIGIBLE + "database/**/*.js", "classpath*:" + DIRIGIBLE + "database/**/*.html",
             "classpath*:" + DIRIGIBLE + "monitoring/**/*.js", "classpath*:" + DIRIGIBLE + "monitoring/**/*.html",
-            "classpath*:" + DIRIGIBLE + "home/**/*.js", "classpath*:" + DIRIGIBLE + "home/**/*.html", TENANT_PICKER);
-
-    /**
-     * The standalone pages that ask for shell keys with a literal fallback: Home and the tenant picker.
-     */
-    private static final List<String> STANDALONE_PAGES =
-            List.of("classpath*:" + DIRIGIBLE + "home/**/*.js", "classpath*:" + DIRIGIBLE + "home/**/*.html", TENANT_PICKER);
+            "classpath*:" + DIRIGIBLE + "home/**/*.js", "classpath*:" + DIRIGIBLE + "home/**/*.html", TENANT_PICKER, ASSISTANT_CONSENT);
 
     /**
      * A generated page's own key: {@code T('$projectName:${tprefix}.<path>', ...)} with a literal path.
@@ -163,6 +164,15 @@ class I18nKeyCoverageIT {
     /** The namespace the shells share, which {@link #everyShellKeyShipsInEveryLanguage()} guards. */
     private static final String CORE_NAMESPACE = "application-core";
 
+    /** The application-core section the shells' own catalog, {@code shell.json}, holds. */
+    private static final String SHELL_SECTION = "shell.";
+
+    /**
+     * A key prefix built in a template literal, {@code `<namespace>:<prefix>.${...}`}: group 1 is the
+     * namespace and the prefix with its trailing dot.
+     */
+    private static final Pattern TEMPLATE_PREFIX = Pattern.compile("`([a-z][a-z-]*:[A-Za-z0-9_.]+\\.)\\$\\{");
+
     /**
      * The Harmonia shells' own namespaces, each of which must be found asked for. The {@code documents}
      * and {@code inbox} catalogs belong to BlimpKit IDE perspectives, which are English by decision and
@@ -199,6 +209,17 @@ class I18nKeyCoverageIT {
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    /**
+     * A reader that refuses a key declared twice in one object; a plain one keeps the last copy without
+     * a word.
+     */
+    private static final ObjectMapper STRICT_JSON = JsonMapper.builder()
+                                                              .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                                                              .build();
+
+    /** Every catalog the platform ships, whichever module carries it. */
+    private static final String EVERY_CATALOG = "classpath*:" + DIRIGIBLE + "*/i18n/**/*.json";
+
     /** An i18next that resolves {@code ns:path} keys in its active language, and formats nothing. */
     private static final String STUB_I18NEXT = """
             var i18next = {
@@ -228,9 +249,10 @@ class I18nKeyCoverageIT {
     void everyGeneratedPageKeyIsInTheSharedChrome() {
         Map<String, String> catalog = generatedChrome("en-US");
         Map<String, Set<String>> used = usedKeys(GENERATED_KEY);
-        // A key built at run time ('...t.' + entity - the app's own entity names) is not a key.
+        // A key built at run time ('...t.' + entity - the app's own entity names) is not a key, and one
+        // of the `t` section (`t.appTitle`, #9495) is the model's own catalog that Generate writes.
         used.keySet()
-            .removeIf(key -> key.isEmpty() || key.endsWith("."));
+            .removeIf(key -> key.isEmpty() || key.endsWith(".") || key.startsWith("t."));
         assertTrue(used.size() > 50, "only " + used.size() + " generated-page keys found - a source pattern stopped matching");
         List<String> missing = new ArrayList<>();
         used.forEach((key, files) -> {
@@ -317,7 +339,8 @@ class I18nKeyCoverageIT {
         for (Class<?> refusals : List.of(org.eclipse.dirigible.sdk.db.FieldRefusals.class,
                 org.eclipse.dirigible.sdk.db.DeleteRefusals.class, org.eclipse.dirigible.sdk.db.GenerateRefusals.class,
                 org.eclipse.dirigible.sdk.db.RecordRefusals.class, org.eclipse.dirigible.sdk.db.EventMessages.class,
-                org.eclipse.dirigible.sdk.imports.ImportMessages.class, org.eclipse.dirigible.sdk.export.ExportMessages.class)) {
+                org.eclipse.dirigible.sdk.db.ConcurrentWriteException.class, org.eclipse.dirigible.sdk.imports.ImportMessages.class,
+                org.eclipse.dirigible.sdk.export.ExportMessages.class)) {
             for (java.lang.reflect.Field key : refusals.getFields()) {
                 String name = key.getName();
                 if (name.endsWith("_KEY")) {
@@ -475,6 +498,69 @@ class I18nKeyCoverageIT {
     }
 
     /**
+     * The shells' catalogs carry no dead entries either (#9458): every key of the application-core
+     * {@code shell.json} and of the {@code monitoring}, {@code database} and {@code builder} catalogs
+     * is asked for, literally or under a prefix a source builds keys from
+     * ({@code 'monitoring:issues.status.'
+     * + status}, {@code const KEY = 'application-core:shell.capture.'}). Only the shared chrome used to
+     * be held to the code, so 32 shell entries no page read were still translated in every language.
+     */
+    @Test
+    void everyShellCatalogKeyIsAskedFor() {
+        Map<String, Set<String>> asked = new TreeMap<>();
+        Set<String> core = asked.computeIfAbsent(CORE_NAMESPACE, namespace -> new TreeSet<>());
+        core.addAll(usedKeys(CORE_KEY).keySet());
+        core.addAll(usedKeys(SHELL_HELPER_KEY).keySet());
+        usedNamespacedKeys().forEach((namespace, keys) -> asked.computeIfAbsent(namespace, n -> new TreeSet<>())
+                                                               .addAll(keys.keySet()));
+        usedKeys(TEMPLATE_PREFIX).keySet()
+                                 .forEach(key -> asked.computeIfAbsent(key.substring(0, key.indexOf(':')), n -> new TreeSet<>())
+                                                      .add(key.substring(key.indexOf(':') + 1)));
+        List<String> unused = new ArrayList<>();
+        Set<String> shell = new TreeSet<>(coreCatalog("en-US").keySet());
+        shell.removeIf(key -> !key.startsWith(SHELL_SECTION));
+        unused.addAll(unaskedKeys(CORE_NAMESPACE, shell, asked.get(CORE_NAMESPACE)));
+        for (String namespace : SHELL_NAMESPACES) {
+            unused.addAll(unaskedKeys(namespace, namespaceCatalog(namespace, "en-US").keySet(), asked.getOrDefault(namespace, Set.of())));
+        }
+        assertNoneMissing("keys of a shell catalog nothing asks for, literally or under a built prefix - remove them from every language",
+                unused);
+    }
+
+    /**
+     * The check itself reports a key nothing asks for, and leaves alone a key asked for literally,
+     * through its plural forms or under a built prefix.
+     */
+    @Test
+    void theUnaskedKeyCheckCatchesAKeyNothingAsksFor() {
+        Set<String> catalog = new TreeSet<>(Set.of("issues.status.OPEN", "jobs.count_one", "jobs.count_other", "jobs.title", "jobs.stale"));
+        Set<String> asked = Set.of("issues.status.", "jobs.count", "jobs.title");
+        assertEquals(List.of("monitoring:jobs.stale"), unaskedKeys("monitoring", catalog, asked));
+    }
+
+    /**
+     * The keys of one namespace's catalog nothing asks for: neither the key itself, nor - for a plural
+     * form - the key it is asked for by, nor a prefix ending with a dot that a source builds keys from.
+     *
+     * @param namespace the namespace, for the message
+     * @param catalog the namespace's keys in the default language
+     * @param asked the keys and the built prefixes the sources ask for
+     * @return each unasked key, with its namespace
+     */
+    static List<String> unaskedKeys(String namespace, Set<String> catalog, Set<String> asked) {
+        List<String> prefixes = asked.stream()
+                                     .filter(key -> key.endsWith("."))
+                                     .toList();
+        return catalog.stream()
+                      .filter(key -> !asked.contains(key) && !asked.contains(PLURAL_FORM.matcher(key)
+                                                                                        .replaceFirst("")))
+                      .filter(key -> prefixes.stream()
+                                             .noneMatch(key::startsWith))
+                      .map(key -> namespace + ":" + key)
+                      .toList();
+    }
+
+    /**
      * The problems of one namespace's keys: each key the sources ask for literally must be in every
      * language - as itself or, asked for with a count, as its {@code _other} plural form - with the
      * placeholders of its default-language text. A key built at run time ends with a dot here and is
@@ -510,10 +596,10 @@ class I18nKeyCoverageIT {
      * One home per word (#8783): the standalone report page used to carry its own copy of the generated
      * pages' chrome under {@code shell.report.*}, translated twice and already disagreeing in
      * Bulgarian. It now asks for the generated pages' keys, and no current template or shell file asks
-     * for a {@code shell.report} word the generated catalog also has. Those keys stay in the catalog
-     * only as aliases for report pages generated before the change - a project's page is rewritten by
-     * an explicit Generate alone, so dropping them would turn an older application's report page back
-     * to English - and an alias must read, in every language, exactly what its generated key reads.
+     * for a {@code shell.report} word the generated catalog also has. The aliases kept for report pages
+     * generated before the change are gone (#9458) - the applications in use are regenerated - and a
+     * {@code shell.report} word another shell still reads beside its generated twin must read, in every
+     * language, exactly what its generated key reads.
      */
     @Test
     void aReportWordHasOneHome() {
@@ -614,6 +700,40 @@ class I18nKeyCoverageIT {
     }
 
     /**
+     * A catalog declares each key once. JSON keeps the last of two copies silently, so a copy edited in
+     * one place and read from the other shows nowhere but on screen; {@code generated.json} carried
+     * three such copies of {@code defaults} keys in both languages.
+     */
+    @Test
+    void everyCatalogDeclaresEachKeyOnce() {
+        List<Resource> catalogs = resources(EVERY_CATALOG);
+        assertFalse(catalogs.isEmpty(), "no catalog found on the classpath: " + EVERY_CATALOG);
+        List<String> problems = new ArrayList<>();
+        for (Resource catalog : catalogs) {
+            duplicateKey(read(catalog)).ifPresent(problem -> problems.add(pagePath(url(catalog)) + ": " + problem));
+        }
+        assertNoneMissing("catalog(s) declare a key twice", problems);
+    }
+
+    /** The duplicate check names a key declared twice, and says nothing of a catalog without one. */
+    @Test
+    void theDuplicateCheckCatchesARepeatedKey() {
+        assertEquals(Optional.empty(), duplicateKey("{ \"defaults\": { \"week\": \"Week\", \"month\": \"Month\" } }"));
+        String problem = duplicateKey("{ \"defaults\": { \"week\": \"Week\", \"month\": \"Month\", \"week\": \"Week\" } }").orElseThrow();
+        assertTrue(problem.contains("\"week\""), problem);
+    }
+
+    /** The parser's message naming the first key the catalog declares twice in one object, if any. */
+    private static Optional<String> duplicateKey(String catalog) {
+        try {
+            STRICT_JSON.readTree(catalog);
+            return Optional.empty();
+        } catch (StreamReadException ex) {
+            return Optional.of(ex.getOriginalMessage());
+        }
+    }
+
+    /**
      * One key, one meaning (#8779). The default language renders a {@code T()} call's baked fallback
      * and every other language the catalog's text for the key, so a key used with two fallbacks - the
      * Save button on {@code defaults.update}, whose catalog text is "Update" - reads one thing in
@@ -626,10 +746,9 @@ class I18nKeyCoverageIT {
         List<String> problems = new ArrayList<>();
         problems.addAll(fallbackDrift("generated:", List.of(HARMONIA_TEMPLATES), "\\$projectName:\\$\\{tprefix\\}\\.",
                 generatedChrome("en-US"), MANY_KEYS));
-        problems.addAll(
-                fallbackDrift("application-core:", List.of(HARMONIA_TEMPLATES), "application-core:", coreCatalog("en-US"), MANY_KEYS));
-        problems.addAll(fallbackDrift("application-core (standalone pages):", STANDALONE_PAGES, "application-core:", coreCatalog("en-US"),
-                MANY_KEYS));
+        // every page that asks for a shell key: the templates, the shared runtime, each shell, Home and
+        // the tenant picker
+        problems.addAll(fallbackDrift("application-core:", SOURCES, "application-core:", coreCatalog("en-US"), MANY_KEYS));
         Map<String, String> monitoring = new TreeMap<>();
         for (Resource resource : resources("classpath*:" + DIRIGIBLE + "monitoring/i18n/en-US/*.json")) {
             monitoring.putAll(flatten(json(resource)));
@@ -898,6 +1017,27 @@ class I18nKeyCoverageIT {
     }
 
     /**
+     * A failed save that names causes no field of the form holds counts them in the user's language,
+     * and so does a printed list's row count: one key each, whose plural forms the shell catalog
+     * carries - evaluated over the real i18next, whose plural rules decide.
+     */
+    @Test
+    void theErrorCountAndThePrintedRowCountInBulgarianPickTheirPluralForm() {
+        String causes = "T('application-core:shell.apiErrors.additionalErrors', 'x', { count: %d })";
+        String rows = "T('application-core:shell.print.rows', 'x', { count: %d, date: '16.12.2026 10:30' })";
+        try (Context context = loadI18n("bg", JSON.createObjectNode(), read(resources(I18NEXT).get(0)))) {
+            assertEquals("Възникна още 1 грешка.", context.eval("js", causes.formatted(1))
+                                                          .asString());
+            assertEquals("Възникнаха още 3 грешки.", context.eval("js", causes.formatted(3))
+                                                            .asString());
+            assertEquals("1 ред - 16.12.2026 10:30", context.eval("js", rows.formatted(1))
+                                                            .asString());
+            assertEquals("3 реда - 16.12.2026 10:30", context.eval("js", rows.formatted(3))
+                                                             .asString());
+        }
+    }
+
+    /**
      * A generated form's client-side validation speaks the user's language (#8350): the rule messages
      * and the summary of a failed save resolve through the platform's copy of the template catalog, and
      * the summary names the fields by the labels it is handed - evaluated over the real i18next, which
@@ -1082,10 +1222,18 @@ class I18nKeyCoverageIT {
                 };
                 var App = { config: { projectName: 'orders' } };
                 var __requests = [];
+                // Answers as the locales service does: the translations of the locale it picks for the
+                // requested language (the primary subtag), keyed by that locale.
                 var fetch = function (url) {
                   __requests.push(url);
+                  var asked = /[?&]langs=([^&]+)/.exec(url);
+                  var all = JSON.parse(__translations);
+                  var translations = {};
+                  Object.keys(all).forEach(function (id) {
+                    if (!asked || id.split('-')[0] === decodeURIComponent(asked[1]).split('-')[0]) translations[id] = all[id];
+                  });
                   return Promise.resolve({ ok: true, json: function () {
-                    return Promise.resolve({ locales: [{ id: 'en-US' }, { id: 'bg-BG' }], translations: JSON.parse(__translations) });
+                    return Promise.resolve({ locales: [{ id: 'en-US' }, { id: 'bg-BG' }], translations: translations });
                   } });
                 };
                 """.formatted(savedLanguage));
@@ -1221,8 +1369,13 @@ class I18nKeyCoverageIT {
         return catalog;
     }
 
+    /**
+     * A text's placeholder names: i18next's {@code {{name}}} and the {@code {name}} a Harmonia label
+     * template fills itself ({@code data-time-range-label}'s {@code {start}}, {@code data-more-label}'s
+     * {@code {count}}), so a translation that drops either reads without its value.
+     */
     private static Set<String> placeholders(String text) {
-        Set<String> names = new TreeSet<>();
+        Set<String> names = singleBracePlaceholders(text);
         Matcher matcher = PLACEHOLDER.matcher(text);
         while (matcher.find()) {
             names.add(matcher.group(1));

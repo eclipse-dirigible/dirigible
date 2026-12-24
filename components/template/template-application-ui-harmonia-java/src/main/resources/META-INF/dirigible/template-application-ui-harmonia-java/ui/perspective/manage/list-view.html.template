@@ -22,18 +22,28 @@
 ## closeFilterMenu(), while a chip owns its popover's open flag and has to drop it here too, or
 ## Enter would clear the editor and leave the chip's panel standing empty.
 #macro(filterValueEditor $dismiss)
-            <template x-if="editedFilterColumn &amp;&amp; editedFilterColumn.type === 'fk'">
+            <!-- The control the forms pick a relation with (#9621): the search is inside the open list, so
+                 the matches show as they are typed, and a target larger than the first page is searched on
+                 the server (#8358). Built per column (x-for with a key), or the search typed for one
+                 column would narrow the next. -->
+            <template x-for="column in editedRelationFilters" :key="column.name">
               <div class="vbox gap-1">
-              <!-- A target larger than the first page the options list is searched on the server (#8358). -->
-              <input x-h-input type="search" autocomplete="off" x-show="!filterOptionsComplete(editedFilterColumn.name)"
-                     :aria-label="T('$projectName:${tprefix}.defaults.search', 'Search')" :placeholder="T('$projectName:${tprefix}.defaults.search', 'Search')"
-                     @input.debounce.300ms="searchFilterOptions(editedFilterColumn.name, $event.target.value)" />
-              <select x-model="filterDraft" class="w-full text-sm rounded-md border border-border px-2 py-1">
-                <option value="" x-text="T('$projectName:${tprefix}.defaults.all', 'All')"></option>
-                <template x-for="opt in optionsForFilter(editedFilterColumn.name)" :key="opt.value">
-                  <option :value="opt.value" x-text="opt.text"></option>
-                </template>
-              </select>
+                <div x-h-select data-filter-relation>
+                  <input x-h-select-input x-model="filterDraft" :aria-label="filterLabel(column)" :aria-invalid="filterPickError ? 'true' : null"
+                         :placeholder="T('$projectName:${tprefix}.messages.inputSelectAny', 'Select...')" />
+                  <div x-h-select-content>
+                    <div x-h-select-search :aria-label="T('$projectName:${tprefix}.defaults.search', 'Search')" data-filter="contains"
+                         @input="typeFilterSearch($event.target.value)" @input.debounce.300ms="searchFilterOptions(column.name, $event.target.value)"></div>
+                    <div x-h-select-list>
+                      <div x-h-select-option="T('$projectName:${tprefix}.defaults.all', 'All')" data-value="" @click="pickFilterOption()" @keydown.enter="pickFilterOption()" @keydown.space="pickFilterOption()"></div>
+                      <template x-for="opt in optionsForFilter(column.name)" :key="opt.value">
+                        <div x-h-select-option="opt.text" :data-value="opt.value" @click="pickFilterOption()" @keydown.enter="pickFilterOption()" @keydown.space="pickFilterOption()"></div>
+                      </template>
+                    </div>
+                    <p data-picker-hint x-show="pickerHint('filter.' + column.name)" x-text="pickerHint('filter.' + column.name)" class="shrink-0 border-t px-3 py-1.5 text-xs text-muted-foreground"></p>
+                  </div>
+                </div>
+                <p data-filter-pick-error role="alert" x-show="filterPickError" x-text="filterPickError" class="text-xs text-negative" style="max-width: 18rem"></p>
               </div>
             </template>
             <!-- A boolean column is a Yes/No choice, not a text box: there is nothing sensible to type
@@ -53,7 +63,7 @@
                  It takes a range (#8131): From and To, either left empty for an open end, and the
                  quick periods, each of which fills both. -->
             <template x-if="editedFilterColumn &amp;&amp; editedFilterColumn.type === 'date'">
-              <div class="vbox gap-3">
+              <div class="vbox gap-3" @change="filterPickError = ''">
                 <div class="hbox flex-wrap gap-1">
                   <template x-for="preset in datePresets" :key="preset.key">
                     <button x-h-button data-variant="outline" data-size="sm" @click="applyDatePreset(preset.key)"
@@ -62,24 +72,37 @@
                 </div>
                 <div class="vbox gap-1">
                   <span class="text-xs text-muted-foreground" x-text="T('application-core:shell.list.dateFrom', 'From')"></span>
-                  <div x-h-date-picker>
+                  <div x-h-date-picker data-picker="filter.from" :data-picker-label="T('application-core:shell.list.dateFrom', 'From')">
                     <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-label="T('application-core:shell.list.dateFrom', 'From')" />
                     <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
-                    <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="filterDraft.from"></div>
+                    <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="filterDraft.from" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
+                         :data-aria-prev-year="T('$projectName:${tprefix}.defaults.previousYear', 'previous year')"
+                         :data-aria-prev-month="T('$projectName:${tprefix}.defaults.previousMonth', 'previous month')"
+                         :data-aria-next-month="T('$projectName:${tprefix}.defaults.nextMonth', 'next month')"
+                         :data-aria-next-year="T('$projectName:${tprefix}.defaults.nextYear', 'next year')"
+                         :data-aria-choose-month="T('$projectName:${tprefix}.defaults.chooseMonthHint', 'choose month')"
+                         :data-aria-choose-year="T('$projectName:${tprefix}.defaults.chooseYearHint', 'choose year')"></div>
                   </div>
                 </div>
                 <div class="vbox gap-1">
                   <span class="text-xs text-muted-foreground" x-text="T('application-core:shell.list.dateTo', 'To')"></span>
-                  <div x-h-date-picker>
+                  <div x-h-date-picker data-picker="filter.to" :data-picker-label="T('application-core:shell.list.dateTo', 'To')">
                     <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-label="T('application-core:shell.list.dateTo', 'To')" />
                     <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
-                    <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="filterDraft.to"></div>
+                    <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="filterDraft.to" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
+                         :data-aria-prev-year="T('$projectName:${tprefix}.defaults.previousYear', 'previous year')"
+                         :data-aria-prev-month="T('$projectName:${tprefix}.defaults.previousMonth', 'previous month')"
+                         :data-aria-next-month="T('$projectName:${tprefix}.defaults.nextMonth', 'next month')"
+                         :data-aria-next-year="T('$projectName:${tprefix}.defaults.nextYear', 'next year')"
+                         :data-aria-choose-month="T('$projectName:${tprefix}.defaults.chooseMonthHint', 'choose month')"
+                         :data-aria-choose-year="T('$projectName:${tprefix}.defaults.chooseYearHint', 'choose year')"></div>
                   </div>
                 </div>
+                <p data-filter-pick-error role="alert" x-show="filterPickError" x-text="filterPickError" class="text-xs text-negative" style="max-width: 18rem"></p>
               </div>
             </template>
             <template x-if="editedFilterColumn &amp;&amp; editedFilterColumn.type !== 'fk' &amp;&amp; editedFilterColumn.type !== 'date' &amp;&amp; editedFilterColumn.type !== 'boolean'">
-              <input autocomplete="off" x-h-input type="text" class="w-full" x-model="filterDraft" @keydown.enter="${dismiss}applyFilterDraft()"
+              <input autocomplete="off" role="presentation" x-h-input type="text" class="w-full" x-model="filterDraft" @keydown.enter="${dismiss}applyFilterDraft()"
                      :placeholder="T('$projectName:${tprefix}.defaults.filter', 'Filter')" />
             </template>
 #end
@@ -91,7 +114,7 @@
        The page carries no title of its own either; the shell's breadcrumb names it. -->
   <div class="hbox flex-wrap items-center gap-2">
     <div x-h-input-group class="max-w-sm">
-      <input autocomplete="off" x-h-input.group type="text" :placeholder="T('$projectName:${tprefix}.messages.inputSearch', 'Search ${menuLabel}...', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') })"
+      <input autocomplete="off" role="presentation" x-h-input.group type="text" :placeholder="T('$projectName:${tprefix}.messages.inputSearch', 'Search ${menuLabel}...', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') })"
              x-model="searchTerm" @input.debounce.300ms="onSearchChange()" />
       <div x-h-input-group-addon data-align="inline-start">
         <svg x-h-icon data-icon="search" class="size-4" role="presentation" aria-hidden="true"></svg>
@@ -131,7 +154,7 @@
           </template>
         </div>
 
-        <!-- Step two: the value. The controls are the ones the table's filter row carried. -->
+        <!-- Step two: the value, in the same controls a chip's popover shows (the filterValueEditor macro). -->
         <div class="vbox" x-show="filterEditing" x-cloak>
           <div x-h-toolbar data-variant="transparent" data-size="sm">
             <button x-h-button data-variant="transparent" data-size="icon-sm" @click="backToFilterMenu()"
@@ -268,11 +291,7 @@
            The trigger carries BOTH a bound state and an @click, which is how Harmonia hands over
            full manual control (auto: !(expression && ownClick)) - so this toggles `open` itself and
            restores the outside-click dismissal that goes with the automatic mode. -->
-      <!-- relative z-20: x-h-chip carries transform-gpu, which makes it a stacking context, so the
-           popover inside it cannot escape however high its own z-index is - and the scrolling table
-           below gives its sticky thead z-2, which would then paint over the open panel. Lifting the
-           CHIP above that row lifts the popover with it. -->
-      <div x-h-chip data-variant="information" class="relative z-20" x-data="{ open: false }" @click.outside="open = false">
+      <div x-h-chip data-variant="information" x-data="{ open: false }" @click.outside="open = false">
         <button x-h-chip-button x-h-popover-trigger="open" @click="open = !open; open &amp;&amp; openFilterEditor(chip.name)">
           <span class="text-muted-foreground" x-text="chip.label + ':'"></span>
           <span class="truncate" style="max-width: 14rem" x-text="chip.text"></span>
@@ -289,7 +308,7 @@
             <div x-h-toolbar-spacer></div>
             <button x-h-button data-variant="outline" data-size="sm" @click="open = false; backToFilterMenu()"
                     x-text="T('$projectName:${tprefix}.defaults.cancel', 'Cancel')"></button>
-            <button x-h-button data-variant="primary" data-size="sm" @click="open = false; applyFilterDraft()"
+            <button x-h-button data-variant="primary" data-size="sm" @click="if (await applyFilterDraft()) open = false"
                     x-text="T('$projectName:${tprefix}.defaults.apply', 'Apply')"></button>
           </div>
         </div>
@@ -300,7 +319,7 @@
   </div>
 
   <!-- Loading -->
-  <div x-show="displayState === 'loading'"><div x-h-spinner></div></div>
+  <div x-show="displayState === 'loading'"><div x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></div></div>
 
   <!-- Error -->
   <div x-show="displayState === 'error'" x-h-info-page>
@@ -359,16 +378,17 @@
 #set($stickyStartDone = false)
 #foreach($property in $listProperties)
 #if(!$property.dataAutoIncrement && $property.widgetIsMajor)
-#if($stickyStartDone)#set($stickyStart = '')#else#set($stickyStart = ' data-sticky="start"')#set($stickyStartDone = true)#end
+#if($stickyStartDone)#set($stickyStart = '')#else#set($stickyStart = ' data-sticky="start" data-sticky-from="2xl"')#set($stickyStartDone = true)#end
 ## The header reads the label, as the drawer, the forms and the Filter menu do (#8132) - the name
 ## showed raw wherever the catalog had no entry for the column, which is English.
 #if($property.widgetLabel)#set($hlabel = $property.widgetLabelJs)#else#set($hlabel = $property.name)#end
 #if($property.collectionColumn)
 ## A collection column (intent `list:` collection path, #8295) is not sortable: a plain header.
-                <th x-h-table-head scope="col"${stickyStart}#visibleGate($property)><span x-text="T('$projectName:${tprefix}.t.${property.dataName}', '${hlabel}')"></span></th>
+                <th x-h-table-head x-h-tooltip-trigger.truncated.auto scope="col"${stickyStart}#visibleGate($property)><span x-text="T('$projectName:${tprefix}.t.${property.dataName}', '${hlabel}')"></span></th>
 #else
-                <th x-h-table-head scope="col"${stickyStart}#if($property.isNumberType && $property.widgetType != "DROPDOWN" && $property.widgetType != "DOCUMENT_STATUS") class="text-right"#end#visibleGate($property) :aria-sort="ariaSort('${property.name}')">
-                  <button class="hbox #if($property.isNumberType && $property.widgetType != "DROPDOWN" && $property.widgetType != "DOCUMENT_STATUS")w-full justify-end #{end}cursor-pointer items-center gap-1" @click="cycleSort('${property.name}')">
+#set($numericHead = $property.isNumberType && $property.widgetType != "DROPDOWN" && $property.widgetType != "DOCUMENT_STATUS")
+                <th x-h-table-head scope="col"${stickyStart}#if($numericHead) class="text-right"#end#visibleGate($property) :aria-sort="ariaSort('${property.name}')">
+                  <button x-h-table-head-button x-h-tooltip-trigger.truncated.auto @click="cycleSort('${property.name}')">
                     <span x-text="T('$projectName:${tprefix}.t.${property.dataName}', '${hlabel}')"></span>
                     <svg x-h-lucide role="presentation" class="size-4"
                          :data-lucide="isSortedAsc('${property.name}') ? 'arrow-up' : (isSortedDesc('${property.name}') ? 'arrow-down' : 'chevrons-up-down')"></svg>
@@ -391,13 +411,13 @@
 #set($stickyStartDone = false)
 #foreach($property in $listProperties)
 #if(!$property.dataAutoIncrement && $property.widgetIsMajor)
-#if($stickyStartDone)#set($stickyStart = '')#else#set($stickyStart = ' data-sticky="start"')#set($stickyStartDone = true)#end
+#if($stickyStartDone)#set($stickyStart = '')#else#set($stickyStart = ' data-sticky="start" data-sticky-from="2xl"')#set($stickyStartDone = true)#end
 #if($hierarchyProperty && !$treeColumnDone)
 #set($treeColumnDone = true)
                   <!-- The tree column: indent by depth, the expand chevron (or a spacer of its width on a
                        leaf, so siblings line up), the entity's icon, then the value as the flat table
                        prints it. In table mode the depth is 0 and the tree affordances are hidden. -->
-                  <td x-h-table-cell${stickyStart}#visibleGate($property)>
+                  <td x-h-table-cell x-h-tooltip-trigger.truncated.auto${stickyStart}#visibleGate($property)>
                     <div class="hbox items-center gap-1 min-w-0" :style="treeVisible ? 'padding-left: ' + (depth * 1.5) + 'rem' : ''">
                       <button type="button" x-h-button data-variant="transparent" data-size="icon-sm" class="shrink-0" x-show="treeVisible &amp;&amp; hasChildren"
                               data-row-control @click="toggleNode(row)" :aria-expanded="isCollapsed(row) ? 'false' : 'true'"
@@ -433,29 +453,29 @@
 #elseif($property.collectionColumn)
                   <!-- A collection column (intent `list:` collection path, #8295): the texts of the record's
                        child rows, one chip each, as the controller answers them. -->
-                  <td x-h-table-cell${stickyStart}#visibleGate($property)><div class="hbox flex-wrap gap-1"><template x-for="(text, i) in (row.${property.name} || [])" :key="i"><span x-h-chip x-text="text"></span></template></div></td>
+                  <td x-h-table-cell x-h-tooltip-trigger.truncated.auto${stickyStart}#visibleGate($property)><div class="hbox flex-wrap gap-1"><template x-for="(text, i) in (row.${property.name} || [])" :key="i"><span x-h-chip x-text="text"></span></template></div></td>
 #elseif($property.widgetType == "DOCUMENT_STATUS")
                   <!-- EntityStatus column: the resolved status name as a coloured badge pill. -->
-                  <td x-h-table-cell${stickyStart}#visibleGate($property)><span x-h-badge :data-variant="statusVariant(lookupText('${property.name}', row.${property.name}), row.${property.name})" x-show="lookupText('${property.name}', row.${property.name})" x-text="lookupText('${property.name}', row.${property.name})"></span></td>
+                  <td x-h-table-cell x-h-tooltip-trigger.truncated.auto${stickyStart}#visibleGate($property)><span x-h-badge :data-variant="statusVariant(lookupText('${property.name}', row.${property.name}), row.${property.name})" x-show="lookupText('${property.name}', row.${property.name})" x-text="lookupText('${property.name}', row.${property.name})"></span></td>
 #elseif($property.widgetType == "DROPDOWN")
-                  <td x-h-table-cell${stickyStart}#visibleGate($property) x-text="lookupText('${property.name}', row.${property.name})"></td>
+                  <td x-h-table-cell x-h-tooltip-trigger.truncated.auto${stickyStart}#visibleGate($property) x-text="lookupText('${property.name}', row.${property.name})"></td>
 #elseif($property.widgetType == "MULTISELECT")
-                  <td x-h-table-cell${stickyStart}#visibleGate($property) x-text="multiLookupText('${property.name}', row.${property.name})"></td>
+                  <td x-h-table-cell x-h-tooltip-trigger.truncated.auto${stickyStart}#visibleGate($property) x-text="multiLookupText('${property.name}', row.${property.name})"></td>
 #elseif($property.isDateType)
-                  <td x-h-table-cell${stickyStart}#visibleGate($property) x-text="#emptyOpen($property, "row.${property.name}")displayValue(row.${property.name}, true)#emptyClose($property)"></td>
+                  <td x-h-table-cell x-h-tooltip-trigger.truncated.auto${stickyStart}#visibleGate($property) x-text="#emptyOpen($property, "row.${property.name}")displayValue(row.${property.name}, true)#emptyClose($property)"></td>
 #elseif($property.isFloatType)
-                  <td x-h-table-cell${stickyStart} class="text-right"#visibleGate($property) x-text="#emptyOpen($property, "row.${property.name}")formatNumber(row.${property.name}, '${property.formatPattern}')#emptyClose($property)"></td>
+                  <td x-h-table-cell x-h-tooltip-trigger.truncated.auto${stickyStart} class="text-right"#visibleGate($property) x-text="#emptyOpen($property, "row.${property.name}")formatNumber(row.${property.name}, '${property.formatPattern}')#emptyClose($property)"></td>
 #elseif($property.isNumberType)
-                  <td x-h-table-cell${stickyStart} class="text-right"#visibleGate($property) x-text="#emptyOpen($property, "row.${property.name}")displayValue(row.${property.name})#emptyClose($property)"></td>
+                  <td x-h-table-cell x-h-tooltip-trigger.truncated.auto${stickyStart} class="text-right"#visibleGate($property) x-text="#emptyOpen($property, "row.${property.name}")displayValue(row.${property.name})#emptyClose($property)"></td>
 #elseif($property.numberStampOnIssue)
-                  <td x-h-table-cell${stickyStart}#visibleGate($property) x-text="window.HarmoniaFormat.documentNumber(row.${property.name})"></td>
+                  <td x-h-table-cell x-h-tooltip-trigger.truncated.auto${stickyStart}#visibleGate($property) x-text="window.HarmoniaFormat.documentNumber(row.${property.name})"></td>
 #elseif($property.booleanTrueKey)
-                  <td x-h-table-cell${stickyStart}#visibleGate($property) x-text="booleanText(row.${property.name}, #booleanWords($property))"></td>
+                  <td x-h-table-cell x-h-tooltip-trigger.truncated.auto${stickyStart}#visibleGate($property) x-text="booleanText(row.${property.name}, #booleanWords($property))"></td>
 #elseif($property.widgetType == "URL")
                   <!-- A URL field (intent format: url, #9249): a link that opens in a new tab, or the text of a stored value that is no http(s) address. -->
-                  <td x-h-table-cell${stickyStart}#visibleGate($property)><a x-show="linkHref(row.${property.name})" :href="linkHref(row.${property.name})" target="_blank" rel="noopener noreferrer" class="underline" data-row-control x-text="linkHref(row.${property.name})"></a><span x-show="!linkHref(row.${property.name})" x-text="#emptyOpen($property, "row.${property.name}")displayValue(row.${property.name})#emptyClose($property)"></span></td>
+                  <td x-h-table-cell x-h-tooltip-trigger.truncated.auto${stickyStart}#visibleGate($property)><a x-show="linkHref(row.${property.name})" :href="linkHref(row.${property.name})" target="_blank" rel="noopener noreferrer" class="underline" data-row-control x-text="linkHref(row.${property.name})"></a><span x-show="!linkHref(row.${property.name})" x-text="#emptyOpen($property, "row.${property.name}")displayValue(row.${property.name})#emptyClose($property)"></span></td>
 #else
-                  <td x-h-table-cell${stickyStart}#visibleGate($property) x-text="#emptyOpen($property, "row.${property.name}")displayValue(row.${property.name})#emptyClose($property)"></td>
+                  <td x-h-table-cell x-h-tooltip-trigger.truncated.auto${stickyStart}#visibleGate($property) x-text="#emptyOpen($property, "row.${property.name}")displayValue(row.${property.name})#emptyClose($property)"></td>
 #end
 #end
 #end
@@ -512,7 +532,7 @@
 ## A hierarchical entity hides it while the (unpaged) tree is showing - one x-show, both conditions.
         <div class="hbox items-center justify-between gap-2" x-show="#if($hierarchyProperty)!treeVisible &amp;&amp; #{end}sortedItems.length > 0">
           <span class="text-sm text-muted-foreground" x-text="showingRange()"></span>
-        <nav x-h-pagination class="w-fit!" x-show="totalPages > 1">
+        <nav x-h-pagination :aria-label="T('$projectName:${tprefix}.defaults.pagination', 'Pagination')" class="w-fit!" x-show="totalPages > 1">
           <ul x-h-pagination-content>
             <li x-h-pagination-item>
               <a x-h-pagination-link.previous href="#" :aria-label="T('$projectName:${tprefix}.defaults.previous', 'Previous')" :aria-disabled="currentPage <= 1" :tabindex="currentPage <= 1 ? -1 : 0" @click.prevent="if (currentPage > 1) goPage(currentPage - 1)">
@@ -522,7 +542,7 @@
             </li>
             <template x-for="(p, i) in pageWindow()" :key="i">
               <li x-h-pagination-item>
-                <template x-if="p === '...'"><span x-h-pagination-ellipsis></span></template>
+                <template x-if="p === '...'"><span x-h-pagination-ellipsis :aria-label="T('$projectName:${tprefix}.defaults.morePages', 'More pages')"></span></template>
                 <template x-if="p !== '...'"><a x-h-pagination-link="currentPage === p" href="#" @click.prevent="goPage(p)" x-text="p"></a></template>
               </li>
             </template>
@@ -540,9 +560,10 @@
   <!-- The selected record's full property list + its actionable process tasks, in a sheet over the
        list rather than a panel beside it, so the table keeps the full width it is read in. The
        overlay owns detailsOpen two-way: dismissing it by the scrim goes through the same
-       closeDetails() the Close button calls (see the watcher in the page component). -->
+       closeDetails() the Close button calls (see the watcher in the page component). A side sheet
+       grows no wider than 24rem unless it carries a max-w- class, so max-w-dvw lets the width apply. -->
   <div x-h-sheet-overlay="detailsOpen">
-    <div x-h-sheet data-align="right" style="width: min(38rem, 100vw)">
+    <div x-h-sheet data-align="right" class="max-w-dvw" style="width: min(38rem, 100vw)">
       <div class="vbox size-full min-h-0">
 
         <!-- The header does not scroll with the record: one primary action, everything else behind
@@ -696,15 +717,15 @@
                 <span x-h-badge data-variant="outline" x-show="rows.length" x-text="rows.length"></span>
               </div>
               <div class="vbox gap-4">
-                <div x-show="state === 'loading'"><div x-h-spinner></div></div>
+                <div x-show="state === 'loading'"><div x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></div></div>
                 <div x-show="state === 'error'" x-h-text.muted x-text="error"></div>
                 <div x-show="state === 'empty'" x-h-text.muted x-text="T('$projectName:${tprefix}.messages.noRecordsYet', 'No records yet.')"></div>
-                <div x-show="state === 'default'" x-h-table-container.scroll style="max-height: 320px">
+                <div x-show="state === 'default'" x-h-table-container.scroll data-border="true" style="max-height: 320px">
                   <table x-h-table data-borders="rows">
                     <thead x-h-table-header>
                       <tr x-h-table-row>
                         <template x-for="(col, ci) in def.columns" :key="col.name">
-                          <th x-h-table-head scope="col" :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''" x-text="columnHeader(col)"></th>
+                          <th x-h-table-head scope="col" :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" :class="col.number ? 'text-right' : ''" x-text="columnHeader(col)"></th>
                         </template>
                         <th x-h-table-head scope="col" data-col-actions data-sticky="end"></th>
                       </tr>
@@ -713,13 +734,13 @@
                       <template x-for="row in rows" :key="row[def.primaryKey]">
                         <tr x-h-table-row data-hoverable="true">
                           <template x-for="(col, ci) in def.columns" :key="col.name">
-                            <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''">
+                            <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" :class="col.number ? 'text-right' : 'whitespace-normal'">
 #if($rendersCollectionColumns)
                               <template x-if="col.list"><div class="hbox flex-wrap gap-1"><template x-for="(text, i) in (row[col.name] || [])" :key="i"><span x-h-chip x-text="text"></span></template></div></template>
 #end
                               <template x-if="col.number"><span x-text="cellValue(col, row)"></span></template>
                               <template x-if="!col.number#if($rendersCollectionColumns) &amp;&amp; !col.list#end">
-                                <div style="white-space: normal; overflow-wrap: break-word; max-width: 28rem;"><a x-show="col.link &amp;&amp; linkHref(row[col.name])" :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" x-text="linkHref(row[col.name])"></a><span x-show="!(col.link &amp;&amp; linkHref(row[col.name]))" x-text="cellValue(col, row)"></span></div>
+                                <div style="overflow-wrap: break-word; max-width: 28rem;"><a x-show="col.link &amp;&amp; linkHref(row[col.name])" :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" x-text="linkHref(row[col.name])"></a><span x-show="!(col.link &amp;&amp; linkHref(row[col.name]))" x-text="cellValue(col, row)"></span></div>
                               </template>
                             </td>
                           </template>
@@ -787,7 +808,6 @@
       <div x-h-dialog-header>
         <h2 x-h-dialog-title x-text="T('$projectName:${tprefix}.defaults.deleteTitle', 'Delete {{name}}?', { name: T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}') })"></h2>
         <p x-h-dialog-description></p>
-        <button x-h-dialog-close @click="deleteOpen = false" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
       </div>
       <div x-h-dialog-content>
         <p x-text="T('$projectName:${tprefix}.messages.deleteConfirm', 'Are you sure you want to delete {{name}}? This action cannot be undone.', { name: T('$projectName:${tprefix}.defaults.entityRecord', '{{entity}} {{record}}', { entity: T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}'), record: recordLabel(deleteTarget) }).trim() })"></p>
@@ -798,7 +818,7 @@
       <div x-h-dialog-footer>
         <button x-h-button data-variant="outline" @click="deleteOpen = false" :disabled="deleteBusy" x-text="T('$projectName:${tprefix}.defaults.cancel', 'Cancel')"></button>
         <button x-h-button data-variant="negative" x-show="canWrite()" @click="confirmDelete()" :disabled="deleteBusy || deleteRefused">
-          <span x-show="deleteBusy" x-h-spinner></span>
+          <span x-show="deleteBusy" x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></span>
           <span x-text="T('$projectName:${tprefix}.defaults.delete', 'Delete')"></span>
         </button>
       </div>

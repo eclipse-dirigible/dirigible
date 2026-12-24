@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.engine.bpm.flowable.delegate;
 
 import java.util.List;
+import java.util.Map;
 
 import org.flowable.common.engine.impl.interceptor.CommandContext;
 import org.flowable.engine.impl.cfg.ProcessEngineConfigurationImpl;
@@ -46,7 +47,8 @@ public class EarlyMessageJobHandler implements JobHandler {
         ProcessEngineConfigurationImpl configuration = CommandContextUtil.getProcessEngineConfiguration(commandContext);
         ExecutionEntity processInstance = configuration.getExecutionEntityManager()
                                                        .findById(job.getProcessInstanceId());
-        if (processInstance == null || processInstance.getVariable(EarlyMessages.variableName(messageName)) == null) {
+        Object kept = processInstance == null ? null : processInstance.getVariable(EarlyMessages.variableName(messageName));
+        if (kept == null) {
             return;
         }
         List<EventSubscriptionEntity> subscriptions = configuration.getEventSubscriptionServiceConfiguration()
@@ -59,6 +61,8 @@ public class EarlyMessageJobHandler implements JobHandler {
         }
         LOGGER.debug("Process instance [{}] reached its catch event for message [{}] after the message arrived - delivering it now",
                 job.getProcessInstanceId(), messageName);
-        EventSubscriptionUtil.eventReceived(subscriptions.get(0), null, false);
+        // A kept message carries who sent it (issue #9695): the payload records them as the user who
+        // resumed the process, as a message delivered on the spot does.
+        EventSubscriptionUtil.eventReceived(subscriptions.get(0), kept instanceof Map<?, ?> movedBy ? movedBy : null, false);
     }
 }

@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.intent.parser;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -175,6 +176,20 @@ class ShareIntentTest {
     }
 
     @Test
+    void aLinkServesTheCopyItWasCreatedWithUnlessTheLatestIsDeclared() {
+        assertFalse(servesLatest(YAML));
+        assertFalse(servesLatest(serving("created")));
+        assertTrue(servesLatest(serving("latest")));
+    }
+
+    @Test
+    void aServesOtherThanCreatedOrLatestIsRejected() {
+        assertIssue(serving("newest"),
+                "entity [SalesInvoice] share serves [newest] must be `created` (the default - a link serves the copy it was created with)"
+                        + " or `latest`");
+    }
+
+    @Test
     void anUnknownKeyUnderShareIsRejected() {
         assertIssue(YAML.replace("copy: SalesInvoiceCopy", "copy: SalesInvoiceCopy\n      anyone: true"), "anyone");
     }
@@ -285,6 +300,16 @@ class ShareIntentTest {
     void aShareUrlInAFanOutIsRejected() {
         assertIssue(mailing("{ forEach: SalesInvoiceItem, to: a@example.com, subject: \"Invoice\", body: \"Read it at {shareUrl}\" }"),
                 "uses {shareUrl} in a forEach");
+    }
+
+    /** The fixture with {@code serves:} (#9566) under its share:. */
+    private static String serving(String serves) {
+        return YAML.replace("copy: SalesInvoiceCopy", "copy: SalesInvoiceCopy\n      serves: " + serves);
+    }
+
+    private static boolean servesLatest(String yaml) {
+        return invoice(IntentParser.parse(yaml)).getShare()
+                                                .servesLatest();
     }
 
     private static EntityIntent invoice(IntentModel model) {

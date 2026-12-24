@@ -55,7 +55,7 @@
     </div>
   </div>
 
-  <div x-show="$store.tenantUsers.items.length > 0 || $store.tenantUsers.sendingInvites.length > 0" x-h-table-container.scroll>
+  <div x-show="$store.tenantUsers.items.length > 0 || $store.tenantUsers.sendingInvites.length > 0" x-h-table-container.scroll data-border="true">
     <table id="tenant-users-table" x-h-table data-borders="rows">
       <thead x-h-table-header>
         <tr x-h-table-row>
@@ -91,7 +91,7 @@
               <div class="vbox gap-1">
                 <template x-if="$store.tenantUsers.isPending(user)">
                   <div class="hbox items-center gap-2" data-pending>
-                    <span x-h-spinner></span>
+                    <span x-h-spinner :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></span>
                     <span x-h-text.muted class="text-sm"
                           x-text="$store.tenantUsers.inProgress(user) ? $store.tenantUsers.t('shell.tenantUsers.inProgress', 'Change in progress') : $store.tenantUsers.t('shell.tenantUsers.sending', 'Sending…')"></span>
                   </div>
@@ -154,7 +154,7 @@
             </td>
             <td x-h-table-cell>
               <div class="hbox items-center gap-2" data-pending>
-                <span x-h-spinner></span>
+                <span x-h-spinner :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></span>
                 <span x-h-text.muted class="text-sm" x-text="$store.tenantUsers.t('shell.tenantUsers.sending', 'Sending…')"></span>
               </div>
             </td>

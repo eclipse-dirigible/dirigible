@@ -17,7 +17,7 @@
  *
  * Provides: errors, saveFailureMessage, loadFailureMessage, unmatchedCauses, serverErrors,
  *           fieldMap, clearError, resetSaveOutcome, dropStaleServerErrors, rememberServerErrors,
- *           validateOnBlur, scrollToSummary, navigateBack, refreshIcons,
+ *           refusedErrors, following, followsSettled, validateOnBlur, scrollToSummary, navigateBack, refreshIcons,
  *           applyApiError, mapCauses, applyLoadError, inlineCreated,
  *           adoptCreatedOption, rememberInlineCreated, savedAlongside
  *           (the relation pickers - pickerRows, searchPicker - are basePage's).
@@ -72,6 +72,71 @@ function baseFormPage() {
         this.errors[field] = '';
         if (this.errors.__summary === refused.message) this.errors.__summary = '';
       }
+      this.dropStaleCheckErrors();
+      this.dropStaleRefusals();
+    },
+
+    // The errors of the fields whose picker shows a text it refused (#9645), as { <Property>: hint }:
+    // validate() adds them to the schema's, the model behind such a field being the value it held before.
+    refusedErrors() {
+      this.refusedFields = Object.fromEntries(this.refusedPickers('form').map(({ field, hint }) => [field, hint]));
+      return { ...this.refusedFields };
+    },
+    refusedFields: {},
+
+    // Such an error goes once the picker took a text, or was emptied.
+    dropStaleRefusals() {
+      if (!this.pickerChanges) return;
+      const refused = new Set(this.refusedPickers('form').map(({ field }) => field));
+      for (const [field, hint] of Object.entries(this.refusedFields)) {
+        if (refused.has(field)) continue;
+        delete this.refusedFields[field];
+        if (this.errors[field] !== hint) continue;
+        this.errors[field] = '';
+        if (!Object.keys(this.errors).some((key) => key !== '__summary' && this.errors[key])) this.errors.__summary = '';
+      }
+    },
+
+    // The lookups that fill a field from another one (follows, Depends-On) and have not answered yet.
+    followsRunning: [],
+
+    // Remembers a lookup until it has settled; the page passes every one it starts through here.
+    following(lookup) {
+      const settled = lookup.finally(() => {
+        this.followsRunning = this.followsRunning.filter((running) => running !== settled);
+      });
+      this.followsRunning.push(settled);
+      return settled;
+    },
+
+    // Waits until no such lookup is running, including the ones an answer started in turn (#9635): a
+    // save right after typing would otherwise send what was filled for the previous text. The tick
+    // lets the watchers of the last change start theirs. Answers whether the page is still shown.
+    async followsSettled() {
+      await this.$nextTick();
+      while (this.followsRunning.length) {
+        await Promise.allSettled(this.followsRunning);
+        await this.$nextTick();
+      }
+      return !this.pageLeft;
+    },
+
+    // The error of a field a check required goes once the check's condition no longer holds (#9626):
+    // the marker is gone by then, and the message would contradict it.
+    dropStaleCheckErrors() {
+      for (const [field, checks] of Object.entries(this.requiredChecks)) {
+        if (!this.errors[field] || this.requiredByCheck(checks, this.form)) continue;
+        if (!checks.some((check) => check.message && T(check.tkey, check.message) === this.errors[field])) continue;
+        this.errors[field] = '';
+        if (!Object.keys(this.errors).some((key) => key !== '__summary' && this.errors[key])) this.errors.__summary = '';
+      }
+    },
+
+    // The validationSchema() rules of a field a check requires, in the check's own words (#9626): none
+    // while its condition does not hold, and none for a field withheld from this caller.
+    requiredCheckRules(field) {
+      const check = this.canSee(field) ? this.requiredByCheck(this.requiredChecks[field], this.form) : null;
+      return check && check.message ? [{ rule: 'required', message: T(check.tkey, check.message) }] : [];
     },
 
     // Remember the field errors a refusal just set, with the values they are about.
@@ -96,7 +161,7 @@ function baseFormPage() {
       if (!typed) return;
       const field = el.id.slice(2);
       const rules = this.validationSchema()[field];
-      if (!rules) return;
+      if (!rules || !rules.length) return;
       const { errors } = FormValidation.validate({ [field]: this.form[field] }, { [field]: rules });
       this.errors[field] = errors[field] || '';
     },
@@ -156,7 +221,9 @@ function baseFormPage() {
       }
       this.unmatchedCauses = unmatched;
       if (unmatched.length) {
-        errors.__summary = `${unmatched.length} additional ${unmatched.length === 1 ? 'error' : 'errors'} occurred.`;
+        errors.__summary = T('application-core:shell.apiErrors.additionalErrors',
+          unmatched.length === 1 ? '{{count}} additional error occurred.' : '{{count}} additional errors occurred.',
+          { count: unmatched.length });
       }
       this.errors = errors;
     },

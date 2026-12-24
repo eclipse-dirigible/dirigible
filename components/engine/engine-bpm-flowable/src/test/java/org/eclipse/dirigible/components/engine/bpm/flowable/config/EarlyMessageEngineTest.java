@@ -24,6 +24,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
+import org.eclipse.dirigible.components.base.context.OriginatingUser;
 import org.eclipse.dirigible.components.base.tenant.Tenant;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.EarlyMessageJobHandler;
@@ -213,6 +214,77 @@ class EarlyMessageEngineTest {
         provider.deliverMessageEvent(instance.getId(), MESSAGE);
         awaitEnded(instance);
         assertEquals(Boolean.TRUE, repliedOf(instance), "a message to the parked wait resumes it at once");
+    }
+
+    /**
+     * A message records who resumed the process, in their language, so the steps after the wait act for
+     * them (#9695) - and records no task completer.
+     */
+    @Test
+    void aMessageToTheParkedWaitRecordsWhoSentItAndNoCompleter() {
+        ProcessInstance instance = start();
+        TransitTask.RELEASE.release();
+        complete(instance);
+        awaitActivities(instance, List.of("awaitReply"));
+
+        try (OriginatingUser.Binding writer = OriginatingUser.bind("ivan", "bg")) {
+            provider.deliverMessageEvent(instance.getId(), MESSAGE);
+        }
+
+        awaitEnded(instance);
+        assertEquals("ivan", historicVariable(instance, BpmProviderFlowable.LAST_COMPLETED_BY));
+        assertEquals("bg", historicVariable(instance, BpmProviderFlowable.LAST_COMPLETED_LANGUAGE));
+        assertEquals(0, engine.getHistoryService()
+                              .createHistoricVariableInstanceQuery()
+                              .processInstanceId(instance.getId())
+                              .variableNameLike(BpmProviderFlowable.COMPLETED_BY_PREFIX + "%")
+                              .count(),
+                "a message completes no task");
+    }
+
+    /** A message kept before the wait was armed records who sent it when it is delivered (#9695). */
+    @Test
+    void aKeptMessageRecordsWhoSentItWhenItIsDelivered() {
+        ProcessInstance instance = start();
+        TransitTask.RELEASE.release();
+        complete(instance);
+        awaitActivities(instance, List.of("pause"));
+
+        try (OriginatingUser.Binding writer = OriginatingUser.bind("ivan", "bg")) {
+            provider.deliverMessageEvent(instance.getId(), MESSAGE);
+        }
+
+        awaitEnded(instance);
+        assertEquals(Boolean.TRUE, repliedOf(instance), "the kept message must resume the wait once it is armed");
+        assertEquals("ivan", historicVariable(instance, BpmProviderFlowable.LAST_COMPLETED_BY));
+        assertEquals("bg", historicVariable(instance, BpmProviderFlowable.LAST_COMPLETED_LANGUAGE));
+    }
+
+    /** A message nobody sent (a job, the platform) records no one: the previous actor stays. */
+    @Test
+    void aMessageWithoutAUserRecordsNobody() {
+        ProcessInstance instance = start();
+        TransitTask.RELEASE.release();
+        complete(instance);
+        awaitActivities(instance, List.of("awaitReply"));
+
+        provider.deliverMessageEvent(instance.getId(), MESSAGE);
+
+        awaitEnded(instance);
+        assertEquals(0, engine.getHistoryService()
+                              .createHistoricVariableInstanceQuery()
+                              .processInstanceId(instance.getId())
+                              .variableName(BpmProviderFlowable.LAST_COMPLETED_BY)
+                              .count());
+    }
+
+    private static Object historicVariable(ProcessInstance instance, String name) {
+        return engine.getHistoryService()
+                     .createHistoricVariableInstanceQuery()
+                     .processInstanceId(instance.getId())
+                     .variableName(name)
+                     .singleResult()
+                     .getValue();
     }
 
     @Test

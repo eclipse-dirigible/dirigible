@@ -21,7 +21,8 @@ import java.util.Locale;
  * The generated repository applies it on every create and update, and the generated controllers
  * before their checks, so the value a {@code pattern:} or a {@code checks:} rule reads is the value
  * that is stored. The transforms run in one fixed order whatever order the intent lists them in:
- * trim, then strip, then the case fold, then {@code emptyToNull} (issue #8492).
+ * trim, then strip, then the phone prefix (issue #8920), then the case fold, then
+ * {@code emptyToNull} (issue #8492).
  */
 public final class Normalize {
 
@@ -53,6 +54,25 @@ public final class Normalize {
      *         {@code emptyToNull}
      */
     public static String apply(String value, boolean trim, String strip, String caseFold, boolean emptyToNull) {
+        return apply(value, trim, strip, caseFold, emptyToNull, null);
+    }
+
+    /**
+     * Normalizes one value, and with a dial prefix rewrites a phone number to its international form
+     * (issue #8920), after the strip: {@code 00<digits>} becomes {@code +<digits>}, a national
+     * {@code 0<digits>} becomes {@code <dialPrefix><digits>}. Anything else - already {@code +...}, no
+     * leading {@code 0}, empty - is left as it is, for a {@code pattern:} to judge.
+     *
+     * @param value the submitted value, may be null
+     * @param trim whether leading and trailing whitespace is removed
+     * @param strip the characters removed wherever they occur, null or empty for none
+     * @param caseFold {@code upper}, {@code lower}, or null for none
+     * @param emptyToNull whether a result that {@link #isBlank} becomes null, applied last
+     * @param dialPrefix the prefix a national number gets, such as {@code +359}, or null for no rewrite
+     * @return the normalized value, or null for a null value or a blank result under
+     *         {@code emptyToNull}
+     */
+    public static String apply(String value, boolean trim, String strip, String caseFold, boolean emptyToNull, String dialPrefix) {
         if (value == null) {
             return null;
         }
@@ -63,6 +83,13 @@ public final class Normalize {
                   .filter(codePoint -> strip.indexOf(codePoint) < 0)
                   .forEach(kept::appendCodePoint);
             result = kept.toString();
+        }
+        if (dialPrefix != null && !dialPrefix.isEmpty()) {
+            if (result.startsWith("00")) {
+                result = "+" + result.substring(2);
+            } else if (result.startsWith("0")) {
+                result = dialPrefix + result.substring(1);
+            }
         }
         if ("upper".equals(caseFold)) {
             result = result.toUpperCase(Locale.ROOT);

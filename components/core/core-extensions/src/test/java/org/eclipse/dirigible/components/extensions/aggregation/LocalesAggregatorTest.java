@@ -15,6 +15,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -33,6 +36,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 /**
  * The locales and their merged catalogs: {@code common} from the locale's own path, then each
@@ -57,6 +66,19 @@ class LocalesAggregatorTest {
     private IRepository repository;
 
     private ICollection root;
+
+    private final ListAppender<ILoggingEvent> log = new ListAppender<>();
+
+    @BeforeEach
+    void captureLog() {
+        log.start();
+        ((Logger) LoggerFactory.getLogger(LocalesAggregator.class)).addAppender(log);
+    }
+
+    @AfterEach
+    void releaseLog() {
+        ((Logger) LoggerFactory.getLogger(LocalesAggregator.class)).detachAppender(log);
+    }
 
     @BeforeEach
     void registry() {
@@ -211,9 +233,145 @@ class LocalesAggregatorTest {
         assertEquals(Map.of("bg-BG", Map.of("common", Map.of(), "orders", Map.of("title", "локал"))), result.get("translations"));
     }
 
+    /**
+     * #9462: a fallback language's catalogs narrowed to what the reader's language lacks - a complete
+     * namespace answers empty, a partial one only its missing keys, nested or dotted, and a key the
+     * reader's language carries in another plural form is not answered.
+     */
+    @Test
+    void answers_only_the_keys_the_missing_in_language_lacks() {
+        Configuration.set(LANGUAGES, "bg,en,ro");
+        stub(reader, POINT, json(EN_US));
+        localeFolders("orders", List.of("bg-BG", "ro-RO"));
+        localeFolders("untranslated", List.of("bg-BG", "ro-RO"));
+        localeFolders("resources-locale", null);
+        catalogs("orders", "bg-BG", List.of("a.json"));
+        catalogs("orders", "ro-RO", List.of("a.json"));
+        catalogs("untranslated", "bg-BG", List.of("u.json"));
+        catalogs("untranslated", "ro-RO", List.of("u.json"));
+        catalog("/orders/i18n/bg-BG/a.json",
+                "{\"title\": \"Поръчки\", \"rows_one\": \"{{count}} ред\", \"rows_other\": \"{{count}} реда\", \"nav\": {\"back\": \"Назад\", \"next\": \"Напред\"}}");
+        catalog("/orders/i18n/ro-RO/a.json", "{\"title\": \"Comenzi\", \"rows_few\": \"{{count}} rânduri\", \"nav.back\": \"Înapoi\"}");
+        catalog("/untranslated/i18n/bg-BG/u.json", "{\"title\": \"Без превод\"}");
+        catalog("/untranslated/i18n/ro-RO/u.json", "{\"title\": \"Netradus\"}");
+
+        Map<String, Object> result =
+                new LocalesAggregator(reader, repository).aggregate(List.of(POINT), List.of("bg"), List.of("orders", "untranslated"), "ro");
+
+        assertEquals(
+                Map.of("bg-BG", Map.of("common", Map.of(), "orders", Map.of("nav", Map.of("next", "Напред")), "untranslated", Map.of())),
+                result.get("translations"));
+    }
+
+    /** #9462: without missingIn every key is answered, as before. */
+    @Test
+    void answers_every_key_without_missing_in() {
+        stub(reader, POINT, json(EN_US));
+
+        Map<String, Object> result = new LocalesAggregator(reader, repository).aggregate(List.of(POINT), List.of("en-US"), null, null);
+
+        assertEquals(Map.of("en-US", Map.of("common", Map.of("save", "Save"), "orders", Map.of("title", "Orders", "shared", "from b"))),
+                result.get("translations"));
+    }
+
+    /** #9462: a missingIn language no locale stands for is refused as a requested one is. */
+    @Test
+    void refuses_a_missing_in_language_no_locale_stands_for() {
+        stub(reader, POINT, json(EN_US));
+        LocalesAggregator aggregator = new LocalesAggregator(reader, repository);
+        List<String> languages = List.of("en-US");
+
+        assertThrows(UnknownLocaleException.class, () -> aggregator.aggregate(List.of(POINT), languages, null, "xx"));
+    }
+
+    /**
+     * #9459: a catalog that cannot be read - malformed, or JSON but not an object - is left out and
+     * logged with its registry path; the module's other files, the other modules and {@code common} are
+     * answered as usual.
+     */
+    @Test
+    void an_unreadable_catalog_leaves_the_rest_of_the_answer() {
+        stub(reader, POINT, json(EN_US));
+        when(root.getCollectionsNames()).thenReturn(List.of("resources-locale", "orders", "broken"));
+        localeFolders("broken", List.of("en-US"));
+        catalogs("broken", "en-US", List.of("malformed.json", "array.json", "null.json", "good.json"));
+        catalog("/broken/i18n/en-US/malformed.json", "{\"title\": \"Broken\",}");
+        catalog("/broken/i18n/en-US/array.json", "[]");
+        catalog("/broken/i18n/en-US/null.json", "null");
+        catalog("/broken/i18n/en-US/good.json", "{\"save\": \"Keep\"}");
+
+        Map<String, Object> result = new LocalesAggregator(reader, repository).aggregate(List.of(POINT), List.of("en-US"), null);
+
+        assertEquals(Map.of("en-US", Map.of("common", Map.of("save", "Save"), "orders", Map.of("title", "Orders", "shared", "from b"),
+                "broken", Map.of("save", "Keep"))), result.get("translations"));
+        assertEquals(List.of("/broken/i18n/en-US/array.json", "/broken/i18n/en-US/malformed.json", "/broken/i18n/en-US/null.json"),
+                errorPaths());
+    }
+
+    /**
+     * #9459: only {@code *.json} in a locale folder is a catalog - a README or a .DS_Store is not read.
+     */
+    @Test
+    void reads_only_the_json_files_of_a_locale_folder() {
+        stub(reader, POINT, json(EN_US));
+        catalogs("orders", "en-US", List.of("a.json", "README.md", ".DS_Store", "b.json"));
+
+        Map<String, Object> result = new LocalesAggregator(reader, repository).aggregate(List.of(POINT), List.of("en-US"), null);
+
+        assertEquals(Map.of("en-US", Map.of("common", Map.of("save", "Save"), "orders", Map.of("title", "Orders", "shared", "from b"))),
+                result.get("translations"));
+        verify(repository, never()).getResource(IRepositoryStructure.PATH_REGISTRY_PUBLIC + "/orders/i18n/en-US/README.md");
+        verify(repository, never()).getResource(IRepositoryStructure.PATH_REGISTRY_PUBLIC + "/orders/i18n/en-US/.DS_Store");
+        assertEquals(List.of(), errorPaths());
+    }
+
+    /** #9459: a common catalog a locale declares but the registry does not have yields an empty one. */
+    @Test
+    void a_missing_common_catalog_yields_an_empty_common() {
+        String missing = "/nav/i18n/en-US/common.json";
+        stub(reader, POINT, json("{'id': 'en-US', 'label': 'English (US)', 'common': '" + missing + "'}"));
+        IResource absent = mock(IResource.class);
+        when(repository.getResource(IRepositoryStructure.PATH_REGISTRY_PUBLIC + missing)).thenReturn(absent);
+
+        Map<String, Object> result = new LocalesAggregator(reader, repository).aggregate(List.of(POINT), List.of("en-US"), null);
+
+        assertEquals(Map.of("en-US", Map.of("common", Map.of(), "resources-locale", Map.of("save", "Save"), "orders",
+                Map.of("title", "Orders", "shared", "from b"))), result.get("translations"));
+        assertEquals(List.of(missing), errorPaths());
+    }
+
+    /** The registry paths the ERROR lines name, in the order they were logged, each with its cause. */
+    private List<String> errorPaths() {
+        return log.list.stream()
+                       .filter(event -> event.getLevel() == Level.ERROR)
+                       .map(event -> String.valueOf(event.getArgumentArray()[0]))
+                       .toList();
+    }
+
     @SuppressWarnings("unchecked")
     private static List<Map<String, Object>> locales(Map<String, Object> result) {
         return (List<Map<String, Object>>) result.get("locales");
+    }
+
+    @Test
+    void merges_two_files_carrying_the_same_top_level_key_and_the_authors_file_wins_a_leaf() {
+        stub(reader, POINT, json(EN_US));
+        // listed in both orders: the result must not depend on the listing
+        for (List<String> listing : List.of(List.of("acc-chrome.json", "acc.model.json"), List.of("acc.model.json", "acc-chrome.json"))) {
+            catalogs("orders", "en-US", listing);
+            catalog("/orders/i18n/en-US/acc.model.json",
+                    "{\"m\": {\"t\": {\"a\": \"generated a\"}, \"defaults\": {\"addChild\": \"Add child\", \"x\": \"gx\"}}}");
+            catalog("/orders/i18n/en-US/acc-chrome.json", "{\"m\": {\"defaults\": {\"addChild\": \"Add sub-account\"}}}");
+
+            Map<String, Object> result = new LocalesAggregator(reader, repository).aggregate(List.of(POINT), null, List.of("orders"));
+
+            @SuppressWarnings("unchecked")
+            Map<String, Object> orders =
+                    (Map<String, Object>) ((Map<String, Object>) ((Map<String, Object>) result.get("translations")).get("en-US")).get(
+                            "orders");
+            assertEquals(Map.of("m", Map.of("t", Map.of("a", "generated a"), "defaults", Map.of("addChild", "Add sub-account", "x", "gx"))),
+                    orders);
+        }
     }
 
     private void localeFolders(String module, List<String> locales) {

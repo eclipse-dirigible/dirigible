@@ -1,0 +1,143 @@
+{
+    "model": {
+        "entities": [
+            {
+                "properties": [
+                    {
+                        "calculatedPropertyExpressionCreate": "",
+                        "calculatedPropertyExpressionUpdate": "",
+                        "dataAutoIncrement": "true",
+                        "dataLength": "0",
+                        "dataName": "PURCHASE_ORDER_ID",
+                        "dataNullable": "true",
+                        "dataPrimaryKey": "true",
+                        "dataType": "INTEGER",
+                        "dataUnique": "false",
+                        "isCalculatedProperty": "false",
+                        "isRequiredProperty": "false",
+                        "name": "Id",
+                        "widgetIsMajor": "true",
+                        "widgetLength": "20",
+                        "widgetSize": "",
+                        "widgetType": "TEXTBOX"
+                    },
+                    {
+                        "calculatedPropertyExpressionCreate": "",
+                        "calculatedPropertyExpressionUpdate": "",
+                        "dataAutoIncrement": "false",
+                        "dataLength": "40",
+                        "dataName": "PURCHASE_ORDER_NAME",
+                        "dataNullable": "false",
+                        "dataPrecision": "NaN",
+                        "dataPrimaryKey": "false",
+                        "dataScale": "NaN",
+                        "dataType": "VARCHAR",
+                        "dataUnique": "false",
+                        "isCalculatedProperty": "false",
+                        "isRequiredProperty": "true",
+                        "name": "Name",
+                        "widgetIsMajor": "true",
+                        "widgetLength": "40",
+                        "widgetSize": "",
+                        "widgetType": "TEXTBOX"
+                    }
+                ],
+                "caption": "Manage entity PurchaseOrder",
+                "dataCount": "SELECT COUNT(*) AS COUNT FROM \"${tablePrefix}PURCHASE_ORDER\"",
+                "dataName": "PURCHASE_ORDER",
+                "dataQuery": "",
+                "disableGeneration": "false",
+                "icon": "/services/web/resources/unicons/file.svg",
+                "layoutType": "MANAGE",
+                "menuIndex": "100",
+                "menuKey": "purchaseorder",
+                "name": "PurchaseOrder",
+                "navigationPath": "/Home",
+                "perspectiveIcon": "/services/web/resources/unicons/book-open.svg",
+                "perspectiveName": "PurchaseOrders",
+                "perspectiveOrder": "100",
+                "perspectiveRole": "",
+                "title": "PurchaseOrder",
+                "tooltip": "PurchaseOrder",
+                "type": "PRIMARY"
+            },
+            {
+                "properties": [
+                    {
+                        "calculatedPropertyExpressionCreate": "",
+                        "calculatedPropertyExpressionUpdate": "",
+                        "dataAutoIncrement": "true",
+                        "dataLength": "0",
+                        "dataName": "PAYMENT_TERM_ID",
+                        "dataNullable": "true",
+                        "dataPrimaryKey": "true",
+                        "dataType": "INTEGER",
+                        "dataUnique": "false",
+                        "isCalculatedProperty": "false",
+                        "isRequiredProperty": "false",
+                        "name": "Id",
+                        "widgetIsMajor": "true",
+                        "widgetLength": "20",
+                        "widgetSize": "",
+                        "widgetType": "TEXTBOX"
+                    },
+                    {
+                        "calculatedPropertyExpressionCreate": "",
+                        "calculatedPropertyExpressionUpdate": "",
+                        "dataAutoIncrement": "false",
+                        "dataLength": "40",
+                        "dataName": "PAYMENT_TERM_NAME",
+                        "dataNullable": "false",
+                        "dataPrecision": "NaN",
+                        "dataPrimaryKey": "false",
+                        "dataScale": "NaN",
+                        "dataType": "VARCHAR",
+                        "dataUnique": "false",
+                        "isCalculatedProperty": "false",
+                        "isRequiredProperty": "true",
+                        "name": "Name",
+                        "widgetIsMajor": "true",
+                        "widgetLength": "40",
+                        "widgetSize": "",
+                        "widgetType": "TEXTBOX"
+                    }
+                ],
+                "caption": "Manage entity PaymentTerm",
+                "dataCount": "SELECT COUNT(*) AS COUNT FROM \"${tablePrefix}PAYMENT_TERM\"",
+                "dataName": "PAYMENT_TERM",
+                "dataQuery": "",
+                "disableGeneration": "false",
+                "icon": "/services/web/resources/unicons/file.svg",
+                "layoutType": "MANAGE",
+                "menuIndex": "100",
+                "menuKey": "paymentterm",
+                "name": "PaymentTerm",
+                "navigationPath": "/Home",
+                "perspectiveIcon": "/services/web/resources/unicons/book-open.svg",
+                "perspectiveName": "Settings",
+                "perspectiveOrder": "100",
+                "perspectiveRole": "",
+                "title": "PaymentTerm",
+                "tooltip": "PaymentTerm",
+                "type": "SETTING"
+            }
+        ],
+        "perspectives": [
+            {
+                "name": "PurchaseOrders",
+                "label": "PurchaseOrders",
+                "icon": "/services/web/resources/unicons/file.svg",
+                "order": "100",
+                "role": {}
+            },
+            {
+                "name": "Settings",
+                "label": "Settings",
+                "icon": "/services/web/resources/unicons/setting.svg",
+                "order": "200",
+                "role": {}
+            }
+        ],
+        "navigations": []
+    }
+}

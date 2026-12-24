@@ -210,11 +210,52 @@ public final class Translator {
      *        references
      * @return the coverage, one {@code COUNT} per language
      * @throws IllegalStateException when either table cannot be read
+     * @deprecated an application generated before dirigible #9599 asks this; regenerated, it asks
+     *             {@link #coverage(String, String, String, List)} with its module's base language and
+     *             its translatable columns
      */
+    @Deprecated
     public static TranslationCoverage coverage(String table, String idColumn) {
+        return coverage(table, idColumn, null, List.of());
+    }
+
+    /**
+     * How completely a multilingual entity is translated (dirigible #9599): the number of its base rows
+     * and, for every language of the application language set ({@code DIRIGIBLE_APPLICATION_LANGUAGES},
+     * tenant-overridable) except the base language, how many of them are not translated into it. The
+     * base language is the one the base rows hold - the first of its module's {@code languages:}, which
+     * a tenant's configuration does not change; without one, the application set's first language. A
+     * record is translated into a language only when its row of that language holds a value in every
+     * given column: a row that leaves one empty reads that value in the base language. Unlike the read
+     * overlay, a database failure is not tolerated: an answer that cannot be read is not an answer of
+     * "nothing translated".
+     *
+     * @param table the BASE table name (the language table is {@code <table>_LANG})
+     * @param idColumn the base table's primary key column, which the language table's {@code Id}
+     *        references
+     * @param baseLanguage the language the base rows hold, or null for the application set's first
+     * @param translatedColumns the language table's translatable columns, each of which a translated
+     *        row fills
+     * @return the coverage, one {@code COUNT} per language, keyed by its primary subtag
+     * @throws IllegalStateException when either table cannot be read
+     */
+    public static TranslationCoverage coverage(String table, String idColumn, String baseLanguage, List<String> translatedColumns) {
         String countAll = "SELECT COUNT(*) FROM \"" + table + "\"";
-        String countUntranslated = countAll + " b WHERE NOT EXISTS (SELECT 1 FROM \"" + table + LANGUAGE_TABLE_SUFFIX + "\" l WHERE l.\""
-                + ID_COLUMN + "\" = b.\"" + idColumn + "\" AND l.\"" + LANGUAGE_COLUMN + "\" = ?)";
+        StringBuilder translatedRow = new StringBuilder("SELECT 1 FROM \"").append(table)
+                                                                           .append(LANGUAGE_TABLE_SUFFIX)
+                                                                           .append("\" l WHERE l.\"")
+                                                                           .append(ID_COLUMN)
+                                                                           .append("\" = b.\"")
+                                                                           .append(idColumn)
+                                                                           .append("\" AND l.\"")
+                                                                           .append(LANGUAGE_COLUMN)
+                                                                           .append("\" = ?");
+        for (String column : translatedColumns) {
+            translatedRow.append(" AND l.\"")
+                         .append(column)
+                         .append("\" IS NOT NULL");
+        }
+        String countUntranslated = countAll + " b WHERE NOT EXISTS (" + translatedRow + ")";
         Map<String, Long> untranslated = new LinkedHashMap<>();
         try (Connection connection = Database.getDefaultDataSource()
                                              .getConnection()) {
@@ -223,7 +264,7 @@ public final class Translator {
                 total = count(statement);
             }
             try (PreparedStatement statement = connection.prepareStatement(countUntranslated)) {
-                for (String language : translatedLanguages()) {
+                for (String language : translatedLanguages(baseLanguage)) {
                     statement.setString(1, language);
                     untranslated.put(language, count(statement));
                 }
@@ -242,16 +283,25 @@ public final class Translator {
 
     /**
      * The languages of the application language set a translation can be missing in: every configured
-     * code but the first (the default), normalized and without repetitions.
+     * code but the base language - the given one, else the first configured - normalized and without
+     * repetitions.
      */
-    private static List<String> translatedLanguages() {
-        return ApplicationLanguages.get()
-                                   .stream()
-                                   .map(Translator::normalize)
-                                   .filter(Objects::nonNull)
-                                   .distinct()
-                                   .skip(1)
-                                   .toList();
+    private static List<String> translatedLanguages(String baseLanguage) {
+        List<String> languages = ApplicationLanguages.get()
+                                                     .stream()
+                                                     .map(Translator::normalize)
+                                                     .filter(Objects::nonNull)
+                                                     .distinct()
+                                                     .toList();
+        String base = normalize(baseLanguage);
+        if (base == null) {
+            return languages.stream()
+                            .skip(1)
+                            .toList();
+        }
+        return languages.stream()
+                        .filter(language -> !language.equals(base))
+                        .toList();
     }
 
     /**

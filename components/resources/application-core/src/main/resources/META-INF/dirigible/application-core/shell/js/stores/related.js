@@ -26,13 +26,12 @@ document.addEventListener('alpine:init', () => {
     title: 'Add new',
     _onCreated: null,
 
-    // The dialog's embedded page is its one scroll container (issue #7723): while it is open the page
-    // behind the overlay - its document and the shell's #app - must not scroll as well, or the user
-    // sees two scrollbars and a wheel past the end of the form scrolls the page underneath. Keyed on
-    // `open` itself, because the dialog is also closed by assigning it (the X button) rather than
-    // through close().
+    // The dialog's embedded page is its one scroll container (issue #7723). Harmonia holds the document
+    // while a dialog is open, but the shell's own #app scroller is not the document, so its scrollbar
+    // would still show beside the dialog's. Keyed on `open` itself, because the dialog is also closed
+    // by assigning it (the X button) rather than through close().
     init() {
-      Alpine.effect(() => lockPageScroll(this.open));
+      Alpine.effect(() => lockAppScroll(this.open));
     },
 
     create(createUrl, title, onCreated) {
@@ -60,20 +59,20 @@ document.addEventListener('alpine:init', () => {
   });
 });
 
-// The page's scroll containers' own overflow while the dialog holds them, null when it does not.
+// #app's own inline overflow while the dialog holds it, null when it does not.
 let lockedScroll = null;
 
-// Stop (true) or restore (false) the scrolling of the page behind the dialog. Each container gets
-// back the inline overflow it had, so a page that set its own keeps it; overflow:hidden keeps the
-// scroll position, so the user returns to where they were.
-function lockPageScroll(lock) {
-  if (lock && !lockedScroll) {
-    lockedScroll = [document.documentElement, document.getElementById('app')]
-      .filter(Boolean)
-      .map((element) => ({ element, overflow: element.style.overflow }));
-    lockedScroll.forEach(({ element }) => { element.style.overflow = 'hidden'; });
+// Stop (true) or restore (false) the scrolling of the shell's #app behind the dialog. It gets back the
+// inline overflow it had, so a page that set its own keeps it; overflow:hidden keeps the scroll
+// position, so the user returns to where they were. The document is Harmonia's to hold: two holders
+// of the same inline overflow would restore each other's 'hidden' and leave the page unscrollable.
+function lockAppScroll(lock) {
+  const app = document.getElementById('app');
+  if (lock && !lockedScroll && app) {
+    lockedScroll = { element: app, overflow: app.style.overflow };
+    app.style.overflow = 'hidden';
   } else if (!lock && lockedScroll) {
-    lockedScroll.forEach(({ element, overflow }) => { element.style.overflow = overflow; });
+    lockedScroll.element.style.overflow = lockedScroll.overflow;
     lockedScroll = null;
   }
 }

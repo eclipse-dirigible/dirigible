@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:flowable="http://flowable.org/bpmn"
+             targetNamespace="http://www.flowable.org/processdef">
+  <process id="client-task-completion" name="Client task completion" isExecutable="true">
+    <startEvent id="start"/>
+    <sequenceFlow id="f1" sourceRef="start" targetRef="submit"/>
+    <userTask id="submit" name="Submit"/>
+    <sequenceFlow id="f2" sourceRef="submit" targetRef="approve"/>
+    <userTask id="approve" name="Approve">
+      <extensionElements>
+        <flowable:property name="taskSeparateFrom" value="submit"/>
+        <flowable:property name="taskSeparationMessage" value="You cannot approve your own submission"/>
+      </extensionElements>
+    </userTask>
+    <sequenceFlow id="f3" sourceRef="approve" targetRef="record"/>
+    <serviceTask id="record" name="Record the acting user" flowable:async="true" flowable:class="completion.ActingUserDelegate"/>
+    <sequenceFlow id="f4" sourceRef="record" targetRef="end"/>
+    <endEvent id="end"/>
+  </process>
+</definitions>

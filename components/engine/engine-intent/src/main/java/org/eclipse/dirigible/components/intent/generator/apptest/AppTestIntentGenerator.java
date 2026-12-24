@@ -17,6 +17,7 @@ import java.util.Map;
 
 import org.eclipse.dirigible.commons.api.helpers.NamingHelper;
 import org.eclipse.dirigible.components.intent.LoggedValue;
+import org.eclipse.dirigible.components.intent.generator.IntentEntities;
 import org.eclipse.dirigible.components.intent.generator.IntentGenerationContext;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
 import org.eclipse.dirigible.components.intent.generator.IntentTargetGenerator;
@@ -662,7 +663,7 @@ public class AppTestIntentGenerator implements IntentTargetGenerator {
                 // shows (#7822); re-derived from the intent only when the .model lacks the property.
                 Map<String, Object> property = properties.get(IntentNaming.pascalCase(relation.getName()));
                 String rendered = property == null ? null : string(property.get("widgetDropDownValue"));
-                out.put("labelFrom", rendered != null && !rendered.isBlank() ? rendered : labelFieldOf(relation.getTo(), model));
+                out.put("labelFrom", rendered != null && !rendered.isBlank() ? rendered : labelFieldOf(relation, model));
                 if (relation.isLeafOnly()) {
                     for (EntityIntent target : model.getEntities()) {
                         if (relation.getTo()
@@ -679,36 +680,15 @@ public class AppTestIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
-     * The label property of a relation target, in the order the EDM generator picks the dropdown label:
-     * the stored {@code Name} of a {@code label:} expression, its {@code name} field, its
-     * {@code documentTitle} field, its first string field, else {@code Name}.
+     * The label property of a relation target when the {@code .model} carries none - the views' own
+     * rule, {@link IntentEntities#viewLabelFieldOf}, else the target's key, as the EDM generator picks
+     * it.
      */
-    private static String labelFieldOf(String targetName, IntentModel model) {
-        for (EntityIntent entity : model.getEntities()) {
-            if (!targetName.equals(entity.getName())) {
-                continue;
-            }
-            if (entity.getLabel() != null && !entity.getLabel()
-                                                    .isBlank()) {
-                return "Name";
-            }
-            for (FieldIntent field : entity.getFields()) {
-                if ("name".equalsIgnoreCase(field.getName())) {
-                    return IntentNaming.pascalCase(field.getName());
-                }
-            }
-            for (FieldIntent field : entity.getFields()) {
-                if (field.getName() != null && field.isDocumentTitle()) {
-                    return IntentNaming.pascalCase(field.getName());
-                }
-            }
-            for (FieldIntent field : entity.getFields()) {
-                if (isStringType(field.getType()) && !field.isPrimaryKey()) {
-                    return IntentNaming.pascalCase(field.getName());
-                }
-            }
-        }
-        return "Name";
+    private static String labelFieldOf(RelationIntent relation, IntentModel model) {
+        EntityIntent target = IntentEntities.byName(model)
+                                            .get(relation.getTo());
+        String label = IntentEntities.viewLabelFieldOf(target, relation);
+        return !label.isEmpty() ? label : target == null ? "Name" : IntentEntities.keyFieldName(target);
     }
 
     /**

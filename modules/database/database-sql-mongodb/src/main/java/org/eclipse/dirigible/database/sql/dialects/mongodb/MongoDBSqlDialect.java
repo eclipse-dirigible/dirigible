@@ -241,4 +241,19 @@ public class MongoDBSqlDialect extends
     public String alterColumnType(String table, String column, String type) {
         return null;
     }
+
+    /**
+     * A collection's indexes are not created through SQL.
+     *
+     * @param name the index name
+     * @param type the index type
+     * @param table the table
+     * @param columns the columns
+     * @param order the order
+     * @return {@code null}
+     */
+    @Override
+    public String createIndex(String name, String type, String table, List<String> columns, String order) {
+        return null;
+    }
 }

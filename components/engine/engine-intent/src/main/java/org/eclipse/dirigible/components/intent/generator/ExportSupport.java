@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.intent.generator;
 
 import java.nio.charset.Charset;
 import java.nio.charset.IllegalCharsetNameException;
+import java.nio.charset.StandardCharsets;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -203,14 +204,20 @@ public final class ExportSupport {
             issues.add(subject + " format [" + format + "] must be one of fixedWidth, delimited, xml");
             return;
         }
+        Charset charset = StandardCharsets.UTF_8;
         if (export.getEncoding() != null) {
             try {
                 if (!Charset.isSupported(export.getEncoding()
                                                .trim())) {
                     issues.add(subject + " encoding [" + export.getEncoding() + "] is not supported by the platform");
+                    charset = null;
+                } else {
+                    charset = Charset.forName(export.getEncoding()
+                                                    .trim());
                 }
             } catch (IllegalCharsetNameException ex) {
                 issues.add(subject + " encoding [" + export.getEncoding() + "] is not a character encoding name");
+                charset = null;
             }
         }
         boolean xml = XML.equals(format);
@@ -219,6 +226,17 @@ public final class ExportSupport {
                 issues.add(subject + " declares lineEnding, which only a fixedWidth or delimited file has");
             } else if (!"crlf".equals(export.getLineEnding()) && !"lf".equals(export.getLineEnding())) {
                 issues.add(subject + " lineEnding [" + export.getLineEnding() + "] must be crlf or lf");
+            }
+        }
+        if (export.getEndOfFile() != null) {
+            if (xml) {
+                issues.add(subject + " declares endOfFile, which only a fixedWidth or delimited file has");
+            } else if (export.getEndOfFile()
+                             .isEmpty()) {
+                issues.add(subject + " endOfFile must not be empty");
+            } else if (charset != null && !charset.newEncoder()
+                                                  .canEncode(export.getEndOfFile())) {
+                issues.add(subject + " endOfFile cannot be written in " + charset.name());
             }
         }
         boolean delimited = DELIMITED.equals(format);
@@ -416,6 +434,10 @@ public final class ExportSupport {
         refuseUnless(fixedWidth, field.getPad(), "pad", "a fixedWidth", at, issues);
         refuseUnless(fixedWidth, field.getTruncate(), "truncate", "a fixedWidth", at, issues);
         refuseUnless(xml, field.getAttribute(), "attribute", "an xml", at, issues);
+        refuseUnless(DELIMITED.equals(export.getFormat()), field.getQuote(), "quote", "a delimited", at, issues);
+        if (Boolean.TRUE.equals(field.getQuote()) && "".equals(export.getQuote())) {
+            issues.add(at + " declares quote: true, but the export's quote is empty - it quotes nothing");
+        }
         if (field.getAlign() != null && !"left".equals(field.getAlign()) && !"right".equals(field.getAlign())) {
             issues.add(at + " align [" + field.getAlign() + "] must be left or right");
         }
@@ -691,6 +713,10 @@ public final class ExportSupport {
         entry.put("delimiter", export.getDelimiter() == null ? "," : export.getDelimiter());
         entry.put("quote", export.getQuote() == null ? "\"" : export.getQuote());
         entry.put("quoteAll", "all".equals(export.getQuoting()));
+        if (export.getEndOfFile() != null) {
+            // Only when declared, so an export without one is generated as it was.
+            entry.put("endOfFile", export.getEndOfFile());
+        }
         entry.put("root", export.getRoot() == null ? export.getName() : export.getRoot());
         String ledger = export.getLedger()
                               .trim();
@@ -849,6 +875,9 @@ public final class ExportSupport {
             descriptor.put("pattern", field.getPattern());
         }
         descriptor.put("attribute", Boolean.TRUE.equals(field.getAttribute()));
+        if (field.getQuote() != null) {
+            descriptor.put("quote", field.getQuote());
+        }
         if (field.getReplace() != null) {
             List<Map<String, String>> replacements = new ArrayList<>();
             field.getReplace()

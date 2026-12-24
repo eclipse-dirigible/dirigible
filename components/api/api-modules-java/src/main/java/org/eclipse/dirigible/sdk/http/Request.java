@@ -164,6 +164,18 @@ public final class Request {
         return HttpRequestFacade.getRemoteHost();
     }
 
+    /**
+     * The servlet's raw locale of the request - the first {@code Accept-Language} entry, else the JVM's
+     * default - as a JSON string such as {@code "bg_BG"}, quotes included. It is not the language the
+     * platform works in: it ignores the offered languages and a language bound to the thread, and
+     * throws without a request.
+     *
+     * @return the request's locale, as a JSON string
+     * @deprecated use {@link org.eclipse.dirigible.sdk.security.User#findLanguage()} - the language the
+     *             platform works in, empty when none is known - or
+     *             {@link org.eclipse.dirigible.sdk.security.User#findLanguageCode()} for the bare code
+     */
+    @Deprecated
     public static String getLocale() {
         return HttpRequestFacade.getLocale();
     }

@@ -19,6 +19,7 @@ import java.util.Map;
 
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
 import org.eclipse.dirigible.components.base.refusal.Refusal;
+import org.eclipse.dirigible.components.engine.cms.CmisObjectNotFoundException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ContentDisposition;
@@ -182,16 +183,18 @@ public class DocumentsEndpoint extends BaseEndpoint {
      *
      * @param path the target folder
      * @param files the uploaded archives
+     * @param overwrite whether documents the archive holds replace existing ones of the same name
      * @param request the current request
      * @return no content
      */
     @PostMapping("/zip")
     public ResponseEntity<Void> uploadZip(@RequestParam(value = "path", required = false) String path,
-            @RequestParam("file") List<MultipartFile> files, HttpServletRequest request) {
+            @RequestParam("file") List<MultipartFile> files,
+            @RequestParam(value = "overwrite", required = false, defaultValue = "false") boolean overwrite, HttpServletRequest request) {
         for (MultipartFile file : files) {
             call(() -> {
                 try (InputStream content = file.getInputStream()) {
-                    zipService.unpack(path, content, request);
+                    zipService.unpack(path, content, overwrite, request);
                 }
                 return null;
             });
@@ -265,6 +268,9 @@ public class DocumentsEndpoint extends BaseEndpoint {
         } catch (DocumentNotFoundException e) {
             LOGGER.debug("Not found", e);
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        } catch (CmisObjectNotFoundException e) {
+            LOGGER.debug("Gone", e);
+            throw Refusal.conflict("application-core:refusals.cms.itemGone", "{name} no longer exists.", "name", folderName(e.getPath()));
         } catch (IOException | RuntimeException e) {
             LOGGER.error("Documents operation failed", e);
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);

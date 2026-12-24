@@ -19,12 +19,14 @@ import org.eclipse.dirigible.parsers.document.layout.Measurement;
  * when every column's content fits its column, else the largest size at which it does, never below
  * {@link #MIN_SIZE}. FOP bleeds an overflowing (right-aligned) line over its neighbour instead of
  * clipping it, so what has to fit is each cell's longest unbreakable run: a figure as a whole (its
- * grouping spaces must not wrap it), a word of any other text, a word of a bold header label.
+ * grouping spaces must not wrap it), a word of any other text, a word of a bold header label. A
+ * word too wide for its column even at {@link #MIN_SIZE} is broken inside it ({@link WordBreaker})
+ * and counts only with the parts that stay whole: one long name must not shrink the whole table.
  *
  * <p>
  * Text is measured with an estimate of the advance widths of DejaVu Sans, the font the stylesheet
- * names first, by character class - the parser library carries no font metrics. The estimate leans
- * wide, so a size it accepts fits.
+ * names first, by character class. The estimate leans wide, and a word of wide letters it takes for
+ * narrower than it is counts with its listed width ({@link DejaVuSansWidths}).
  */
 final class TableFontSizer {
 
@@ -35,16 +37,13 @@ final class TableFontSizer {
     static final double MIN_SIZE = 8;
 
     /** The horizontal padding of a table cell, both sides together, in points. */
-    private static final double CELL_PADDING = 4;
+    static final double CELL_PADDING = 4;
 
     /** Header labels are bold, which DejaVu Sans sets about a tenth wider. */
     private static final double BOLD_FACTOR = 1.1;
 
     /** The sizes are offered in half points. */
     private static final double STEP = 0.5;
-
-    /** A figure: digits with grouping spaces, separators, a sign or a percent - printed unbroken. */
-    private static final Pattern FIGURE = Pattern.compile("[-+]?[\\d\\s.,]*\\d[\\d\\s.,]*%?");
 
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
@@ -63,21 +62,22 @@ final class TableFontSizer {
         double[] columnWidths = resolve(tableWidth, widths);
         double size = MAX_SIZE;
         for (int column = 0; column < columnWidths.length; column++) {
-            double ems = longestWordEms(labels.get(column)) * BOLD_FACTOR;
+            double available = columnWidths[column] - CELL_PADDING;
+            double ems = longestLabelWordEms(labels.get(column));
             for (List<String> row : rows) {
                 if (column < row.size()) {
-                    ems = Math.max(ems, unbreakableEms(row.get(column)));
+                    ems = Math.max(ems, unbreakableEms(row.get(column), available));
                 }
             }
             if (ems > 0) {
-                size = Math.min(size, (columnWidths[column] - CELL_PADDING) / ems);
+                size = Math.min(size, available / ems);
             }
         }
         return Math.max(MIN_SIZE, Math.floor(size / STEP) * STEP);
     }
 
     /** Column widths in points: absolute and percent widths first, fractions share what is left. */
-    private static double[] resolve(double tableWidth, List<Measurement> widths) {
+    static double[] resolve(double tableWidth, List<Measurement> widths) {
         double[] resolved = new double[widths.size()];
         double fixed = 0;
         double weights = 0;
@@ -101,16 +101,24 @@ final class TableFontSizer {
         return resolved;
     }
 
-    private static double unbreakableEms(String text) {
+    private static double unbreakableEms(String text, double available) {
         String trimmed = text.strip();
-        return FIGURE.matcher(trimmed)
-                     .matches() ? ems(trimmed) : longestWordEms(trimmed);
+        if (WordBreaker.isFigure(trimmed)) {
+            return ems(trimmed);
+        }
+        double longest = 0;
+        for (String word : WHITESPACE.split(trimmed)) {
+            for (String part : WordBreaker.unbroken(word, available, MIN_SIZE)) {
+                longest = Math.max(longest, Math.max(ems(part), DejaVuSansWidths.ems(part, false)));
+            }
+        }
+        return longest;
     }
 
-    private static double longestWordEms(String text) {
+    private static double longestLabelWordEms(String label) {
         double longest = 0;
-        for (String word : WHITESPACE.split(text.strip())) {
-            longest = Math.max(longest, ems(word));
+        for (String word : WHITESPACE.split(label.strip())) {
+            longest = Math.max(longest, Math.max(ems(word) * BOLD_FACTOR, DejaVuSansWidths.ems(word, true)));
         }
         return longest;
     }

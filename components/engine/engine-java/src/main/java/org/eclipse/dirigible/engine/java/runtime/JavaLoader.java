@@ -186,7 +186,7 @@ public class JavaLoader {
 
         RebuildResult result = new RebuildResult(Collections.unmodifiableSet(succeeded), Collections.unmodifiableMap(failures),
                 Collections.unmodifiableSet(removed), Collections.unmodifiableMap(batch.diagnostics()), componentContainer.wiringErrors(),
-                componentContainer.wiringWarnings());
+                warnings());
 
         // Writes this cycle's fresh bytecode and deletes only source-removed FQNs. Carried-over
         // (failed-to-recompile) classes keep their existing .class files untouched.
@@ -194,6 +194,19 @@ public class JavaLoader {
         eventPublisher.publishEvent(new JavaCompiledEvent(this, result.succeededFqns(), result.unloadedFqns()));
 
         return result;
+    }
+
+    /**
+     * The warnings of the generation just installed: the bean container's, then each consumer's, one
+     * line each when a class has several.
+     */
+    private Map<String, String> warnings() {
+        Map<String, String> warnings = new LinkedHashMap<>(componentContainer.wiringWarnings());
+        for (JavaClassConsumer consumer : consumers) {
+            consumer.warnings()
+                    .forEach((fqn, warning) -> warnings.merge(fqn, warning, (first, second) -> first + System.lineSeparator() + second));
+        }
+        return Collections.unmodifiableMap(warnings);
     }
 
     /**
@@ -480,9 +493,10 @@ public class JavaLoader {
      * @param wiringErrors per FQN → a bean-container wiring error (unsatisfied/ambiguous dependency,
      *        construction cycle, duplicate bean name, throwing constructor) for classes that compiled
      *        but could not be wired
-     * @param wiringWarnings per FQN → a bean-container wiring warning for classes that compiled and
-     *        wired fine but break a rule (today: a bean that is also a Flowable {@code JavaDelegate}).
-     *        Surfaced on the Problems view like an error, but it does not fail the artefact
+     * @param wiringWarnings per FQN → a warning for classes that compiled and wired fine but break a
+     *        rule: the bean container's (a bean that is also a Flowable {@code JavaDelegate}) and each
+     *        consumer's {@link JavaClassConsumer#warnings()} (a tool an assistant cannot read the
+     *        answer of). Surfaced on the Problems view like an error, but it does not fail the artefact
      */
     public record RebuildResult(Set<String> succeededFqns, Map<String, String> failures, Set<String> unloadedFqns,
             Map<String, List<CompileDiagnostic>> diagnostics, Map<String, String> wiringErrors, Map<String, String> wiringWarnings) {

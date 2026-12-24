@@ -27,7 +27,7 @@
 
     <button id="database-sql-run" x-h-button data-variant="primary" data-size="sm" @click="run()"
             :disabled="!datasource || !state.statement.trim() || state.running">
-      <template x-if="state.running"><span x-h-spinner class="size-4"></span></template>
+      <template x-if="state.running"><span x-h-spinner class="size-4" :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></span></template>
       <svg x-h-lucide role="presentation" x-show="!state.running" data-lucide="play" class="size-4"></svg>
       <span x-text="T('database:sql.run', 'Run')"></span>
     </button>
@@ -40,7 +40,7 @@
   <div x-h-split class="flex-1" data-orientation="vertical" data-variant="border">
 
     <!-- The statement -->
-    <div x-h-split-panel data-size="40%" data-min="120">
+    <div x-h-split-panel data-size="40%" data-min="120" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
       <div class="vbox size-full p-2">
         <textarea id="database-sql-statement" x-h-textarea class="size-full font-mono text-sm"
                   spellcheck="false"
@@ -53,7 +53,7 @@
     </div>
 
     <!-- Results + messages -->
-    <div x-h-split-panel data-size="60%">
+    <div x-h-split-panel data-size="60%" :data-gutter-label="T('application-core:generated.defaults.resizePanel', 'Resize panel')">
       <div class="vbox size-full">
 
         <div class="px-2 py-1" x-show="state.error || message">
@@ -64,9 +64,9 @@
                 x-text="message"></span>
         </div>
 
-        <div x-show="state.running" class="p-4"><div x-h-spinner></div></div>
+        <div x-show="state.running" class="p-4"><div x-h-spinner :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></div></div>
 
-        <div x-show="!state.running && state.rows.length" x-h-table-container.scroll class="flex-1" data-border="true">
+        <div x-show="!state.running && state.rows.length" x-h-table-container.scroll class="flex-1">
           <table id="database-sql-results" x-h-table data-borders="rows">
             <thead x-h-table-header>
               <tr x-h-table-row>
@@ -103,9 +103,6 @@
     <div x-h-dialog>
       <div x-h-dialog-header>
         <h2 x-h-dialog-title x-text="T('database:sql.confirmTitle', 'Run a write statement?')"></h2>
-        <button x-h-dialog-close @click="confirmOpen = false" :aria-label="T('database:explorer.close', 'Close')">
-          <svg x-h-lucide role="presentation" data-lucide="x"></svg>
-        </button>
       </div>
       <div x-h-dialog-content>
         <p x-text="T('database:sql.confirmBody', 'This statement is not a read. It will be executed against {{datasource}}.', { datasource: datasource })"></p>

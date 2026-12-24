@@ -13,7 +13,6 @@ import java.io.IOException;
 
 import jakarta.servlet.Filter;
 import jakarta.servlet.FilterChain;
-import jakarta.servlet.FilterConfig;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
@@ -32,21 +31,6 @@ import org.springframework.stereotype.Component;
 public class HttpContextFilter implements Filter {
 
     /**
-     * Inits the.
-     *
-     * @param filterConfig the filter config
-     * @throws ServletException the servlet exception
-     */
-    /*
-     * (non-Javadoc)
-     *
-     */
-    @Override
-    public void init(FilterConfig filterConfig) throws ServletException {
-        // Not used
-    }
-
-    /**
      * Do filter.
      *
      * @param request the request
@@ -57,9 +41,13 @@ public class HttpContextFilter implements Filter {
      */
     @Override
     public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain) throws IOException, ServletException {
-        // A language the request binds to its pooled worker thread (User.setLanguage) ends with the
-        // request, cleared or not, and a request never starts in a language bound before it (#9043).
-        try (ThreadLanguage.Scope language = ThreadLanguage.bind(null)) {
+        // A request never starts in a language bound before it, and a language it binds to its pooled
+        // worker thread (User.setLanguage) ends with it, cleared or not (#9043). Cleared, not restored:
+        // a language the thread arrived with leaked from work this filter does not wrap, and restoring
+        // it would hand it to every later request on the thread (#9375). The filter runs on REQUEST
+        // dispatches only, so it never wraps another request whose binding it would have to keep.
+        ThreadLanguage.clear();
+        try {
             ThreadContextFacade.setUp();
             try {
                 ThreadContextFacade.set(HttpServletRequest.class.getCanonicalName(), request);
@@ -71,15 +59,9 @@ public class HttpContextFilter implements Filter {
             }
         } catch (ContextException e) {
             throw new ServletException(e);
+        } finally {
+            ThreadLanguage.clear();
         }
-    }
-
-    /**
-     * Destroy.
-     */
-    @Override
-    public void destroy() {
-        // Not used
     }
 
 }

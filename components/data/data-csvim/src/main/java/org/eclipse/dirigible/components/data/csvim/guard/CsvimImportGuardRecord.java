@@ -22,9 +22,10 @@ import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 
 /**
- * The decision of a guarded csvim for one tenant (#9323). One row per tenant and csvim; the tenant
- * id is a plain column - the row lives in the system database and is deleted with the tenant by
- * {@link CsvimImportGuardTenantTeardown}.
+ * The decision of a guarded csvim for one tenant (#9323), and for any csvim the checksum of its
+ * last completed import (#9570, #9631); a csvim without the guard reads IMPORTED. One row per
+ * tenant and csvim; the tenant id is a plain column - the row lives in the system database and is
+ * deleted with the tenant by {@link CsvimImportGuardTenantTeardown}.
  */
 @Entity
 @Table(name = "DIRIGIBLE_CSVIM_IMPORT_GUARDS", uniqueConstraints = @UniqueConstraint(name = "UK_DIRIGIBLE_CSVIM_IMPORT_GUARDS_TENANT_CSVIM",
@@ -53,6 +54,14 @@ public class CsvimImportGuardRecord {
     /** When it was decided. */
     @Column(name = "CSVGUARD_DECIDED_AT", columnDefinition = "TIMESTAMP", nullable = false)
     private Instant decidedAt;
+
+    /**
+     * The checksum of what the last completed import of the csvim brought the tenant (#9570). Null
+     * while no import has completed since the checksum is recorded: the first import still runs, failed
+     * or was interrupted, or the decision was made by a version that did not record it.
+     */
+    @Column(name = "CSVGUARD_IMPORTED_CHECKSUM", columnDefinition = "VARCHAR", length = 64)
+    private String importedChecksum;
 
     /**
      * Instantiates a row for JPA.
@@ -92,5 +101,13 @@ public class CsvimImportGuardRecord {
 
     public Instant getDecidedAt() {
         return decidedAt;
+    }
+
+    public String getImportedChecksum() {
+        return importedChecksum;
+    }
+
+    void setImportedChecksum(String importedChecksum) {
+        this.importedChecksum = importedChecksum;
     }
 }
