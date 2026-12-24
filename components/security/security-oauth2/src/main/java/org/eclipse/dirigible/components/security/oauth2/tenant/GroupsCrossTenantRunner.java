@@ -112,7 +112,7 @@ class GroupsCrossTenantRunner implements CrossTenantRunner {
         Authentication authentication = signedInUser();
         UserTenantAssignments assignments = tenantSelectionManager.assignmentsOf(authentication);
         List<GrantedTenant> tenants = grantedTenants();
-        LOGGER.debug("User [{}] runs [{}] across [{}] tenants.", authentication.getName(), operation, tenants.size());
+        LOGGER.info("User [{}] runs [{}] across [{}] tenants.", authentication.getName(), operation, tenants.size());
 
         SecurityContext callerContext = SecurityContextHolder.getContext();
         List<CrossTenantResult<R>> results = new ArrayList<>(tenants.size());

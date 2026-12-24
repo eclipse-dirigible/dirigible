@@ -352,7 +352,7 @@ public class TenantSelectionManager {
         UserTenantAssignments assignments = assignmentsOf(authentication);
         if (assignments.rolesFor(selectedTenantId)
                        .isEmpty()) {
-            LOGGER.debug("User [{}] is no longer assigned to the selected tenant [{}]. Dropping the selection.", authentication.getName(),
+            LOGGER.info("User [{}] is no longer assigned to the selected tenant [{}]. Dropping the selection.", authentication.getName(),
                     selectedTenantId);
             request.getSession()
                    .removeAttribute(TenantSelectionConstants.SELECTED_TENANT_ID_SESSION_ATTRIBUTE);
@@ -363,7 +363,7 @@ public class TenantSelectionManager {
         if (isSuspendedSelection(selectedTenantId)) {
             // The scope of this request was not opened in the tenant (a suspended tenant is never
             // resolved), and no later one may be: the selection goes, whatever the session's age.
-            LOGGER.debug("The selected tenant [{}] of user [{}] is suspended. Dropping the selection.", selectedTenantId,
+            LOGGER.info("The selected tenant [{}] of user [{}] is suspended. Dropping the selection.", selectedTenantId,
                     authentication.getName());
             request.getSession()
                    .removeAttribute(TenantSelectionConstants.SELECTED_TENANT_ID_SESSION_ATTRIBUTE);

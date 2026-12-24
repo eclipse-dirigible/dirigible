@@ -167,7 +167,7 @@ public class OAuth2SessionRevalidationFilter extends OncePerRequestFilter {
                    .isBefore(expiresAt)) {
             return;
         }
-        LOGGER.debug("The token the session of user [{}] was minted from expired at [{}] - terminating the session",
+        LOGGER.info("The token the session of user [{}] was minted from expired at [{}] - terminating the session",
                 authentication.getName(), expiresAt);
         terminateSession(request);
     }
@@ -177,7 +177,7 @@ public class OAuth2SessionRevalidationFilter extends OncePerRequestFilter {
         String principalName = authentication.getName();
         OAuth2AuthorizedClient authorizedClient = authorizedClientService.loadAuthorizedClient(registrationId, principalName);
         if (authorizedClient == null) {
-            LOGGER.debug("No authorized client for user [{}] and registration [{}] - terminating the session", principalName,
+            LOGGER.info("No authorized client for user [{}] and registration [{}] - terminating the session", principalName,
                     registrationId);
             terminateSession(request);
             return;
@@ -212,7 +212,7 @@ public class OAuth2SessionRevalidationFilter extends OncePerRequestFilter {
             tokenResponse = refreshTokenResponseClient.getTokenResponse(new OAuth2RefreshTokenGrantRequest(clientRegistration,
                     authorizedClient.getAccessToken(), authorizedClient.getRefreshToken()));
         } catch (OAuth2AuthorizationException ex) {
-            LOGGER.debug("The identity provider [{}] refused to refresh the tokens of user [{}] with error [{}] - terminating the session",
+            LOGGER.info("The identity provider [{}] refused to refresh the tokens of user [{}] with error [{}] - terminating the session",
                     clientRegistration.getRegistrationId(), principalName, ex.getError()
                                                                              .getErrorCode(),
                     ex);
