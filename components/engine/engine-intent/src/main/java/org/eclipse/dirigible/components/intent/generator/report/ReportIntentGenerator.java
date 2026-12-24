@@ -567,6 +567,10 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 parameters.add(reportParameter(aging.asOfName(), DATE_TYPE, CURRENT_DATE_INITIAL));
                 parameterConditions.addAll(aging.conditions());
             }
+            if (balance) {
+                parameterConditions.add(balanceReadCondition(resolve(context, model, source, baseAlias, report.getDate()
+                                                                                                              .trim()).qualified()));
+            }
             parameterConditions.addAll(parameterConditions(context, model, source, baseAlias, report, joins, parameters));
             // A NOT EXISTS is no comparison the editor's condition rows can hold, so a report carrying one
             // keeps its predicate in the query alone and opens free-style.
@@ -1795,6 +1799,24 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
+     * The condition keeping the lines a balance can count (dirigible #9243): a line dated after the
+     * window feeds none of its six totals, so it is neither read nor does it list its account. A line
+     * without a date feeds none either.
+     *
+     * <p>
+     * The bound is the later end of the window: {@code :toDate}, except for a window given backwards,
+     * whose opening total reaches up to {@code :fromDate}. One plain comparison, so the report editor's
+     * builder owns it as a condition row; the casts type the parameters where only a function sees
+     * them.
+     *
+     * @param date the qualified date column
+     * @return the condition row
+     */
+    private static Map<String, Object> balanceReadCondition(String date) {
+        return condition(date, "<=", "GREATEST(CAST(:toDate AS DATE), CAST(:fromDate AS DATE))");
+    }
+
+    /**
      * The qualified opening-register flag of a union report, registering its join, or null for any
      * other report.
      */
@@ -2082,6 +2104,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
 
         List<Map<String, Object>> parameters = balanceParameters();
         List<Map<String, Object>> conditions = new ArrayList<>();
+        conditions.add(balanceReadCondition(dateColumn));
         for (ReportParameterIntent parameter : report.getParameters()) {
             String name = parameter.getName();
             String target = parameter.getNormalizedTarget();
@@ -2148,8 +2171,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
 
         String viewName = IntentNaming.tableName(context, report.getName()) + "_CORRESPONDENCE";
         List<Map<String, Object>> joinRows = joinRows(repoJoins);
-        String where = conditions.isEmpty() ? null : predicate(conditions);
-        String query = buildQuery(viewName, baseAlias, joinRows, columns, where);
+        String query = buildQuery(viewName, baseAlias, joinRows, columns, predicate(conditions));
         ViewArtifact artifact = new ViewArtifact(report.getName() + "Correspondence.view", viewName, view.toString());
         return new CorrespondencePrepared(columns, joinRows, parameters, conditions, query, artifact, dimensionColumns);
     }
@@ -3017,9 +3039,8 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         }
         // A line dated after the window feeds none of the three windows, so it is not read (dirigible
         // #9243). A statement's rows are its declared lines, so an account seen only later costs it no
-        // row - a balance report would lose that account's row of zeros, and so reads every line. The
-        // second bound keeps a window given backwards answering as it did: its opening reaches past
-        // :toDate.
+        // row. The second bound keeps a window given backwards answering as it did: its opening reaches
+        // past :toDate.
         String readWindow = "(" + date.qualified() + " <= :toDate OR " + date.qualified() + " <= :fromDate)";
         return new StatementQuery(account.qualified(), readWindow,
                 balanceSums(date, openingFlag(context, model, source, baseAlias, report, joins), debitAmount, creditAmount),

@@ -39,6 +39,22 @@ entities:
     relations:
       - { name: account, kind: manyToOne, to: Account, required: true }
 reports:
+  - name: TrialBalance
+    kind: balance
+    source: JournalEntryItem
+    date: journalEntry.entryDate
+    debit: debit
+    credit: credit
+    dimensions: [account.code]
+    filter: "journalEntry.posted == 1"
+  - name: CashMovement
+    kind: balance
+    source: JournalEntryItem
+    date: journalEntry.entryDate
+    debit: debit
+    credit: credit
+    dimensions: [account.code]
+    filter: "account.code > '500' OR account.code == '411'"
   - name: GeneralLedger
     kind: balance
     source: JournalEntryItem

@@ -378,6 +378,8 @@ class ReportEditorRoundTripTest {
         Map<String, Object> document = ledgerReport("");
         assertRoundTrips(document);
         assertEquals(2, joins(document).size());
+        // The bound on the lines a balance reads (#9243) is a condition row like any other.
+        assertEquals(1, ((List<?>) document.get("conditions")).size());
     }
 
     /**
