@@ -9,6 +9,7 @@
  */
 package org.eclipse.dirigible.components.git.domain;
 
+import org.eclipse.dirigible.components.git.utils.GitFileUtils;
 import org.eclipse.jgit.api.CloneCommand;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.InitCommand;
@@ -31,7 +32,9 @@ import static org.eclipse.dirigible.components.git.domain.IGitConnector.*;
 public class GitConnectorFactory {
 
     /**
-     * Gets org.eclipse.jgit.lib.Repository object for existing Git Repository.
+     * Gets org.eclipse.jgit.lib.Repository object for existing Git Repository. A folder inside a
+     * repository names that repository, but the search ends at the git root folder: a repository the
+     * platform itself is installed in is never found.
      *
      * @param repositoryDirectory the path to an existing Git Repository
      * @return a newly created {@link IGitConnector} object
@@ -41,7 +44,12 @@ public class GitConnectorFactory {
         try {
             RepositoryBuilder repositoryBuilder = new RepositoryBuilder();
             File current = new File(repositoryDirectory);
+            repositoryBuilder.addCeilingDirectory(GitFileUtils.getGitRootFolder()
+                                                              .getCanonicalFile());
             repositoryBuilder.findGitDir(current);
+            if (repositoryBuilder.getGitDir() == null) {
+                throw new GitConnectorException(String.format("No git repository in folder [%s]", current.getName()));
+            }
             Repository repository = repositoryBuilder.build();
             repository.getConfig()
                       .setString(GIT_BRANCH, GIT_MASTER, GIT_MERGE, GIT_REFS_HEADS_MASTER);

@@ -99,13 +99,11 @@ public class ShareCommand {
             throws GitConnectorException {
         String errorMessage = String.format("Error occurred while sharing project [%s].", project.getName());
 
+        final String repositoryName = GitFileUtils.generateGitRepositoryName(model.getRepository());
         projectMetadataManager.ensureProjectMetadata(workspace, project.getName());
 
         File tempGitDirectory = null;
         try {
-            final String repositoryName = GitFileUtils.generateGitRepositoryName(model.getRepository()); // gitRepositoryURI.substring(gitRepositoryURI.lastIndexOf("/")
-                                                                                                         // + 1,
-                                                                                                         // gitRepositoryURI.lastIndexOf(DOT_GIT));
             tempGitDirectory = GitFileUtils.getGitDirectory(user, workspace.getName(), repositoryName);
             boolean isExistingGitRepository = tempGitDirectory != null;
             if (!isExistingGitRepository) {

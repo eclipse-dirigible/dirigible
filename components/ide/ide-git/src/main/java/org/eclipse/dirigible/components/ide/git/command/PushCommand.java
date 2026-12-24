@@ -96,6 +96,7 @@ public class PushCommand {
             logger.warn("No git aware project is selected for the Push action");
         }
 
+        GitFileUtils.checkRepositoryNames(model.getProjects());
         for (String repositoryName : model.getProjects()) {
             if (projectPropertiesVerifier.verify(workspace.getName(), repositoryName)) {
                 if (logger.isDebugEnabled()) {
