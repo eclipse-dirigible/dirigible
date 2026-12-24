@@ -25,10 +25,11 @@ import org.flowable.engine.delegate.DelegateExecution;
  * <p>
  * The user and the language always come from the same source (issue #9147), the first that has a
  * user: the thread (a request, or the handler of an event a user raised) with its own language; the
- * user who completed the instance's latest user task, with the language the completion recorded;
- * the user who started the instance, with the language the start recorded. A step never pairs one
- * user with another user's language, and a step before any completed task runs in its starter's.
- * Where none has a user the step keeps whatever language the thread has.
+ * latest user who moved the instance - who completed its latest user task, or whose write resumed
+ * it with a message (#9695) - with the language recorded beside them; the user who started the
+ * instance, with the language the start recorded. A step never pairs one user with another user's
+ * language, and a step before any completed task runs in its starter's. Where none has a user the
+ * step keeps whatever language the thread has.
  */
 final class ProcessActingUser {
 

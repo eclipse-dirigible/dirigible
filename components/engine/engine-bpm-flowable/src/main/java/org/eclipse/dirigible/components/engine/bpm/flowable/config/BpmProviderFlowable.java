@@ -128,15 +128,16 @@ public class BpmProviderFlowable implements BpmProvider {
     public static final String COMPLETED_BY_PREFIX = "__completedBy_";
 
     /**
-     * The process variable a completion through {@code BpmService} records its user in, whichever task
-     * it completed: the user the steps that follow act for, on the job executor too (issue #8690).
+     * The process variable holding the latest user who moved the process: who completed a task through
+     * {@code BpmService}, whichever task it was, or whose write resumed it with a message (issue
+     * #9695). It is the user the steps that follow act for, on the job executor too (issue #8690).
      */
     public static final String LAST_COMPLETED_BY = "__lastCompletedBy";
 
     /**
-     * The process variable a completion through {@code BpmService} records its user's language in,
-     * beside {@link #LAST_COMPLETED_BY}: the language the steps that follow resolve their messages and
-     * read multilingual rows in (issue #8776).
+     * The process variable holding the language of {@link #LAST_COMPLETED_BY}, recorded with it: the
+     * language the steps that follow resolve their messages and read multilingual rows in (issue
+     * #8776).
      */
     public static final String LAST_COMPLETED_LANGUAGE = "__lastCompletedLanguage";
 
@@ -579,6 +580,13 @@ public class BpmProviderFlowable implements BpmProvider {
      * ended, so a caller can tell it apart from a real fault (a database or Flowable failure, the wrong
      * tenant scope, a mis-generated message name) instead of meeting a NullPointerException.
      *
+     * <p>
+     * The message records who resumed the process ({@link #movedBy()}, issue #9695), so the steps that
+     * follow - an asynchronous one, a timer, a retry - act for that user, in their language, and not
+     * for whoever completed the last task before the wait. It records no {@link #COMPLETED_BY_PREFIX}
+     * completer: a write that wakes a wait or ends a task completes no task, and a separation check
+     * must not count it as one.
+     *
      * @param processInstanceId the process instance id
      * @param messageName the name of the event
      * @param variables the variables to be passed with the event
@@ -601,7 +609,32 @@ public class BpmProviderFlowable implements BpmProvider {
                     + "] is not waiting on a message event with name [" + messageName + "]");
         }
 
-        runtimeService.messageEventReceived(messageName, execution.getId(), variables);
+        Map<String, Object> received = new HashMap<>();
+        if (variables != null) {
+            received.putAll(variables);
+        }
+        received.putAll(movedBy());
+        runtimeService.messageEventReceived(messageName, execution.getId(), received);
+    }
+
+    /**
+     * The user on the thread and their language, as the variables a message that moves the process
+     * records ({@link #LAST_COMPLETED_BY}, {@link #LAST_COMPLETED_LANGUAGE}) - the same pair, from the
+     * same source, a completion records. Empty without a user (a job, the platform): the previous actor
+     * stays.
+     *
+     * @return the variables, empty without a user
+     */
+    public static Map<String, Object> movedBy() {
+        Optional<String> user = UserFacade.findName();
+        if (user.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Object> movedBy = new HashMap<>();
+        movedBy.put(LAST_COMPLETED_BY, user.get());
+        movedBy.put(LAST_COMPLETED_LANGUAGE, UserFacade.findLanguage()
+                                                       .orElse(null));
+        return movedBy;
     }
 
     /**
@@ -655,8 +688,11 @@ public class BpmProviderFlowable implements BpmProvider {
 
     private void keepMessageEvent(String processInstanceId, String messageName) {
         try {
+            // The marker carries who sent the message, so its later delivery records them (issue #9695).
+            Map<String, Object> movedBy = movedBy();
             processEngine.getRuntimeService()
-                         .setVariable(processInstanceId, EarlyMessages.variableName(messageName), Boolean.TRUE);
+                         .setVariable(processInstanceId, EarlyMessages.variableName(messageName),
+                                 movedBy.isEmpty() ? Boolean.TRUE : new HashMap<>(movedBy));
         } catch (FlowableObjectNotFoundException ended) {
             throw new IllegalArgumentException(
                     "Process instance with id [" + processInstanceId + "] ended before message [" + messageName + "] could be kept for it",
