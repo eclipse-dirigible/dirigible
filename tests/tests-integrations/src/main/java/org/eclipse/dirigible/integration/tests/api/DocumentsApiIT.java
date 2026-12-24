@@ -25,6 +25,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.annotation.DirtiesContext;
 
 import io.restassured.http.ContentType;
+import io.restassured.response.Response;
 
 /**
  * End-to-end test of the Documents REST contract - the surface both the Document Storage
@@ -160,6 +161,43 @@ class DocumentsApiIT extends IntegrationTest {
                                                  .get(BASE + "?path=/__internal")
                                                  .then()
                                                  .statusCode(403));
+    }
+
+    @Test
+    void a_path_with_a_parent_segment_is_refused_by_every_operation() {
+        String outside = FOLDER_PATH + "/../..";
+
+        restAssuredExecutor.execute(() -> {
+            refused(given().when()
+                           .get(BASE + "?path=" + outside));
+            refused(given().when()
+                           .get(BASE + "/preview?path=" + outside + "/" + FILE_NAME));
+            refused(given().when()
+                           .get(BASE + "/download?path=" + outside + "/" + FILE_NAME));
+            refused(given().when()
+                           .get(BASE + "/zip?path=" + outside));
+            refused(given().multiPart("file", FILE_NAME, CONTENT.getBytes(StandardCharsets.UTF_8), "text/plain")
+                           .when()
+                           .post(BASE + "?path=" + outside));
+            refused(given().contentType(ContentType.JSON)
+                           .body("{\"parentFolder\":\"" + outside + "\",\"name\":\"" + FOLDER + "\"}")
+                           .when()
+                           .post(BASE + "/folder"));
+            refused(given().contentType(ContentType.JSON)
+                           .body("{\"path\":\"" + outside + "/" + FILE_NAME + "\",\"name\":\"renamed.txt\"}")
+                           .when()
+                           .put(BASE));
+            refused(given().contentType(ContentType.JSON)
+                           .body("[\"" + outside + "/" + FILE_NAME + "\"]")
+                           .when()
+                           .delete(BASE));
+        });
+    }
+
+    private static void refused(Response response) {
+        response.then()
+                .statusCode(400)
+                .body("messageKey", equalTo("application-core:refusals.cms.pathInvalid"));
     }
 
     /** Rename answers 204 from the Java endpoint and 200 from its JavaScript predecessor. */

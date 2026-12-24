@@ -13,6 +13,7 @@ import java.io.File;
 
 import org.eclipse.dirigible.commons.config.StaticObjects;
 import org.eclipse.dirigible.components.git.utils.GitFileUtils;
+import org.eclipse.dirigible.components.workspace.domain.InvalidWorkspacePathException;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.fs.FileSystemRepository;
 import org.springframework.stereotype.Component;
@@ -47,6 +48,7 @@ public class ProjectPropertiesVerifier {
      * @param workspace the workspace
      * @param repositoryName the repositoryName
      * @return true, if successful
+     * @throws InvalidWorkspacePathException when a name is not a single folder name
      */
     public boolean verify(String workspace, String repositoryName) {
         try {
@@ -54,6 +56,8 @@ public class ProjectPropertiesVerifier {
                 File gitRepository = GitFileUtils.getGitDirectoryByRepositoryName(workspace, repositoryName);
                 return (gitRepository != null);
             }
+        } catch (InvalidWorkspacePathException e) {
+            throw e;
         } catch (Exception e) {
             // do nothing
         }

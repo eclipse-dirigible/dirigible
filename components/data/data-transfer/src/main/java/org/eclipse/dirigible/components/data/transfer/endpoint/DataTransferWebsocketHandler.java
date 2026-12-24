@@ -11,19 +11,18 @@ package org.eclipse.dirigible.components.data.transfer.endpoint;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
-import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
 import java.io.Writer;
-import java.nio.channels.ClosedChannelException;
 import java.util.Date;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.eclipse.dirigible.commons.api.helpers.GsonHelper;
+import org.eclipse.dirigible.components.base.websocket.WebSocketTransportErrors;
 import org.eclipse.dirigible.components.data.transfer.callback.DataTransferCallbackHandler;
 import org.eclipse.dirigible.components.data.transfer.callback.WriterDataTransferCallbackHandler;
 import org.eclipse.dirigible.components.data.transfer.domain.DataTransfer;
@@ -174,23 +173,11 @@ public class DataTransferWebsocketHandler extends TextWebSocketHandler {
      */
     @Override
     public void handleTransportError(WebSocketSession session, Throwable exception) throws Exception {
-        if (isClientGone(session, exception)) {
+        if (WebSocketTransportErrors.isClientGone(session, exception)) {
             logger.debug("[ws:transfer] Session {} ended by the client: {}", session.getId(), exception.toString(), exception);
             return;
         }
         logger.error("[ws:transfer] Session {} transport error: {}", session.getId(), exception.toString(), exception);
-    }
-
-    private static boolean isClientGone(WebSocketSession session, Throwable exception) {
-        if (!session.isOpen()) {
-            return true;
-        }
-        for (Throwable cause = exception; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
-            if (cause instanceof EOFException || cause instanceof ClosedChannelException) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**

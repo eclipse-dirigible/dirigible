@@ -9,6 +9,7 @@
  */
 package org.eclipse.dirigible.components.ide.debug.java.handler;
 
+import org.eclipse.dirigible.components.base.websocket.WebSocketTransportErrors;
 import org.eclipse.dirigible.components.ide.debug.java.JavaDebugBridge;
 import org.eclipse.dirigible.components.ide.debug.java.JavaDebugManager;
 import org.slf4j.Logger;
@@ -71,7 +72,11 @@ public class JavaDebugWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     public void handleTransportError(WebSocketSession session, Throwable error) {
-        logger.warn("[java-debug] Transport error on session {}: {}", session.getId(), error.getMessage());
+        if (WebSocketTransportErrors.isClientGone(session, error)) {
+            logger.debug("[java-debug] Session {} ended by the client: {}", session.getId(), error.toString(), error);
+            return;
+        }
+        logger.warn("[java-debug] Transport error on session {}: {}", session.getId(), error.toString(), error);
     }
 
     @Override

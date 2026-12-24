@@ -52,15 +52,19 @@ public class GitConnector implements IGitConnector {
     private final SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd");
     /** The repository. */
     private final Repository repository;
+    /** Called with every transport before it is used, {@code null} for none. */
+    private final TransportConfigCallback onTransport;
 
     /**
      * Instantiates a new git connector.
      *
      * @param repository the repository
+     * @param onTransport called with every transport before it is used, {@code null} for none
      * @throws IOException Signals that an I/O exception has occurred.
      */
-    GitConnector(Repository repository) throws IOException {
+    GitConnector(Repository repository, TransportConfigCallback onTransport) throws IOException {
         this.repository = repository;
+        this.onTransport = onTransport;
         this.git = new Git(repository);
     }
 
@@ -314,6 +318,7 @@ public class GitConnector implements IGitConnector {
         createBranchCommand.call();
 
         git.push()
+           .setTransportConfigCallback(onTransport)
            .setRemote("origin")
            .setCredentialsProvider(new UsernamePasswordCredentialsProvider(username, password))
            .setRefSpecs(new RefSpec(name + ":" + name))
@@ -349,6 +354,7 @@ public class GitConnector implements IGitConnector {
         RefSpec refSpec = new RefSpec().setSource(null)
                                        .setDestination(remoteName);
         git.push()
+           .setTransportConfigCallback(onTransport)
            .setRefSpecs(refSpec)
            .setRemote("origin")
            .setCredentialsProvider(new UsernamePasswordCredentialsProvider(username, password))
@@ -414,6 +420,7 @@ public class GitConnector implements IGitConnector {
     public void pull() throws WrongRepositoryStateException, InvalidConfigurationException, DetachedHeadException, InvalidRemoteException,
             CanceledException, RefNotFoundException, NoHeadException, TransportException, GitAPIException {
         PullCommand pullCommand = git.pull();
+        pullCommand.setTransportConfigCallback(onTransport);
         pullCommand.call();
     }
 
@@ -437,6 +444,7 @@ public class GitConnector implements IGitConnector {
             throws WrongRepositoryStateException, InvalidConfigurationException, DetachedHeadException, InvalidRemoteException,
             CanceledException, RefNotFoundException, NoHeadException, TransportException, GitAPIException {
         PullCommand pullCommand = git.pull();
+        pullCommand.setTransportConfigCallback(onTransport);
         pullCommand.setCredentialsProvider(new UsernamePasswordCredentialsProvider(username, password));
         pullCommand.call();
     }
@@ -453,6 +461,7 @@ public class GitConnector implements IGitConnector {
     @Override
     public void push(String username, String password) throws InvalidRemoteException, TransportException, GitAPIException {
         PushCommand pushCommand = git.push();
+        pushCommand.setTransportConfigCallback(onTransport);
         pushCommand.setCredentialsProvider(new UsernamePasswordCredentialsProvider(username, password));
         pushCommand.call();
     }
@@ -564,6 +573,7 @@ public class GitConnector implements IGitConnector {
         try {
             List<GitBranch> result = new ArrayList<>();
             Collection<Ref> remotes = Git.lsRemoteRepository()
+                                         .setTransportConfigCallback(onTransport)
                                          .setHeads(true)
                                          .setRemote(git.getRepository()
                                                        .getConfig()

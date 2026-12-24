@@ -170,11 +170,14 @@ public class BpmProviderFlowable implements BpmProvider {
      */
     static final String RECORD_ID_VARIABLE = "__entityId";
 
-    /** How often a process delete that lost the optimistic lock is attempted in all (issue #8108). */
-    static final int DELETE_PROCESS_ATTEMPTS = 10;
+    /**
+     * How often a change of a process instance - its delete (issue #8108), its suspension (issue #9688)
+     * - that lost to a concurrent transaction is attempted in all.
+     */
+    static final int CONCURRENT_TRANSACTION_ATTEMPTS = 10;
 
-    /** The pause before the second delete attempt; every further attempt waits that much longer. */
-    static final long DELETE_PROCESS_RETRY_PAUSE_MILLIS = 50;
+    /** The pause before the second attempt; every further attempt waits that much longer. */
+    static final long CONCURRENT_TRANSACTION_PAUSE_MILLIS = 50;
 
     /** The SQL states of a transaction the database rolled back to break a deadlock. */
     private static final Set<String> DEADLOCK_SQL_STATES = Set.of("40001", "40P01");
@@ -470,7 +473,7 @@ public class BpmProviderFlowable implements BpmProvider {
                     LOGGER.info("Process instance [{}] ended while it was being deleted, reason [{}]", processInstanceId, reason, e);
                     return;
                 }
-                if (attempt == DELETE_PROCESS_ATTEMPTS || !pauseBeforeDeleteRetry(attempt)) {
+                if (attempt == CONCURRENT_TRANSACTION_ATTEMPTS || !pauseBeforeRetry(attempt)) {
                     LOGGER.error("Failed to delete process with processInstanceId [{}] in {} attempts, reason [{}]", processInstanceId,
                             attempt, reason, e);
                     return;
@@ -482,14 +485,14 @@ public class BpmProviderFlowable implements BpmProvider {
     }
 
     /**
-     * Whether a delete failed because a concurrent transaction on the same instance won: Flowable's
-     * lost optimistic lock, or the database rolling the delete back to break a deadlock - SQLSTATE
-     * {@code 40001} (H2, and the standard's serialization failure, which MySQL and SQL Server report a
-     * deadlock as) or PostgreSQL's {@code 40P01}. A lock-wait timeout is not one: repeating it would
-     * only double the wait.
+     * Whether a change of an instance failed because a concurrent transaction on the same instance won:
+     * Flowable's lost optimistic lock, or the database rolling the change back to break a deadlock -
+     * SQLSTATE {@code 40001} (H2, and the standard's serialization failure, which MySQL and SQL Server
+     * report a deadlock as) or PostgreSQL's {@code 40P01}. A lock-wait timeout is not one: repeating it
+     * would only double the wait.
      *
-     * @param failure the failure of the delete
-     * @return true when the delete is worth repeating against the instance's new state
+     * @param failure the failure of the change
+     * @return true when the change is worth repeating against the instance's new state
      */
     static boolean isLostToConcurrentTransaction(Throwable failure) {
         for (Throwable cause = failure; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
@@ -507,9 +510,9 @@ public class BpmProviderFlowable implements BpmProvider {
      * @param attempt the attempt that just failed
      * @return false when the thread was interrupted - no further attempt is made
      */
-    private static boolean pauseBeforeDeleteRetry(int attempt) {
+    static boolean pauseBeforeRetry(int attempt) {
         try {
-            Thread.sleep(DELETE_PROCESS_RETRY_PAUSE_MILLIS * attempt);
+            Thread.sleep(CONCURRENT_TRANSACTION_PAUSE_MILLIS * attempt);
             return true;
         } catch (InterruptedException e) {
             Thread.currentThread()

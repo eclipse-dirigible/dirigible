@@ -70,6 +70,7 @@ public class ResetCommand {
             }
         }
 
+        GitFileUtils.checkRepositoryNames(repositories);
         for (String repositoryName : repositories) {
             if (projectPropertiesVerifier.verify(workspace, repositoryName)) {
                 if (logger.isDebugEnabled()) {
