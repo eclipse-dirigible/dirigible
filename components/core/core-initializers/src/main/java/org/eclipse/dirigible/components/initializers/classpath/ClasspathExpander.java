@@ -31,6 +31,7 @@ import java.nio.file.Path;
 import java.util.Collection;
 import java.util.Enumeration;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
@@ -47,6 +48,21 @@ public class ClasspathExpander {
      */
     private static final Logger logger = LoggerFactory.getLogger(ClasspathExpander.class);
 
+    /**
+     * Server-side scripts an earlier version laid into the registry and no module ships any more. The
+     * registry outlives an upgrade and the startup sweep only adds to it, so they are removed by name.
+     * Add a path here when a server-side script is deleted from a module or moved.
+     */
+    private static final List<String> RETIRED_CONTENT = List.of( //
+            "/perspective-git/services/env.js", //
+            "/ide-git/services/env.js", //
+            "/perspective-tracing/service/enable-tracing.js", //
+            "/view-databases/js/databaseTable.js", //
+            "/view-result/js/databaseTable.js", //
+            "/view-result/js/crud.js", //
+            "/ide-result/js/databaseTable.js", //
+            "/ide-result/js/crud.js");
+
     /** The repository. */
     private final IRepository repository;
 
@@ -61,9 +77,11 @@ public class ClasspathExpander {
     }
 
     /**
-     * Expand content.
+     * Lays the content of every module on the classpath into the registry, after removing what the
+     * modules no longer ship.
      */
     public void expandContent() {
+        remove(RETIRED_CONTENT);
         expandContent("dirigible");
         // expandContent("resources" + File.separator + "webjars");
     }
@@ -139,11 +157,12 @@ public class ClasspathExpander {
 
     /**
      * Removes the given registry paths - the inverse of {@link #expand(Path)}, used when the module jar
-     * carrying them leaves the running system. Only the resources the leaving jar actually carried are
-     * deleted (an upgrade is a remove followed by a re-expand, so deleting the whole project collection
-     * would destroy anything else published under it), and a collection left empty by the removal is
-     * pruned up to - but never including - the registry root. The per-artefact synchronizers clean up
-     * the runtime state of the removed files on their next pass.
+     * carrying them leaves the running system, and for the content the modules retired. Only the
+     * resources the leaving jar actually carried are deleted (an upgrade is a remove followed by a
+     * re-expand, so deleting the whole project collection would destroy anything else published under
+     * it), and a collection left empty by the removal is pruned up to - but never including - the
+     * registry root. The per-artefact synchronizers clean up the runtime state of the removed files on
+     * their next pass.
      *
      * @param registryPaths the registry-relative paths, in {@code /<project>/<path>} form
      */
@@ -163,7 +182,7 @@ public class ClasspathExpander {
         }
         pruneEmptyCollections(emptyCandidates);
         if (removed > 0) {
-            LOGGER.info("Removed [{}] registry resource(s) laid down by a leaving module jar", removed);
+            LOGGER.info("Removed [{}] registry resource(s) their module no longer provides", removed);
         }
     }
 
