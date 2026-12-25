@@ -273,7 +273,7 @@ class UnionLedgerSqlTest {
                 MODEL.replace("    account: account\n    columns: [source, number",
                         "      - { source: JournalEntryItem, date: journalEntry.entryDate, debit: credit, credit: debit,"
                                 + " columns: { account: account } }\n    account: account\n    columns: [source, number"),
-                "exactly one member's date: must hang off its journal entry");
+                "exactly one member of this model must take its date: off its journal entry");
     }
 
     private static void assertRefused(String intent, String expected) {

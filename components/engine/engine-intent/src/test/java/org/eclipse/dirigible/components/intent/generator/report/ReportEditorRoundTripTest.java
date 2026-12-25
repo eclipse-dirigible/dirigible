@@ -90,7 +90,7 @@ class ReportEditorRoundTripTest {
     }
 
     /** The report opens in the editor's structured mode: the builder reproduces the stored query. */
-    private static void assertRoundTrips(Map<String, Object> document) {
+    static void assertRoundTrips(Map<String, Object> document) {
         assertEquals(document.get("query"), editorBuildQuery(document),
                 "the visual builder must rebuild the stored query, else the editor opens the report free-style");
     }

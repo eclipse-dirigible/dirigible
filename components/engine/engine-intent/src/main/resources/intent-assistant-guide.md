@@ -725,6 +725,10 @@ a `required` text field is refused when it is blank after that trim - spaces alo
       - { source: OpeningBalance, date: "startOfYear(year)", opening: true, debit: debit, credit: credit, columns: { account: account } }
     dimensions: [account.code]
   ```
+  Add `correspondence: account.code` to that balance for the general ledger over both: the posted lines split over the
+  counter-accounts of their entry, the register's rows (no entry, so no counter-account) stay whole in the row with an
+  empty counter-account, and each account's rows add up to the trial balance. Exactly one member, of this model, must
+  take its `date:` off its journal entry and every member needs a primary key. `cashAccounts:` is refused over a union.
   A member's `counterparty` may be one hop away (`counterparty: SalesInvoice.Customer` on an allocation row), and
   `columns: { currency: Currency }` passes further to-one columns through (mapped by every member or none, same
   target entity), read like `counterparty` - e.g. `dimensions: [counterparty.name, currency.code]`. An aging AS OF a
@@ -4288,7 +4292,11 @@ disappearing. So each account's totals across its correspondence buckets add up 
 figures the plain balance report shows for the same window — that reconciliation is the property to
 check when in doubt.
 
-**Rules:** `correspondence` belongs to `kind: balance` only — a `kind: statement` report has no
+Over a `union:` leave `date:` out of the report: the document is the first hop of the one member's `date:` that
+has one, and a register member's rows stay whole in the empty bucket.
+
+**Rules:** `correspondence` belongs to `kind: balance`, and to `kind: ledger`, where it lists the accounts
+instead of splitting by them — a `kind: statement` report has no
 account axis to bucket (its rows are the declared lines) and declaring it there is an error. The
 source needs a `primaryKey` (a line is excluded from its own bucket by key), and a subset relation is
 as wrong here as it is on a dimension.
