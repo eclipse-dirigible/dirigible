@@ -226,14 +226,16 @@ they persist. An unconfirmed warning is answered **`428 Precondition Required`**
 
 ```json
 { "status": 428, "errorType": "ConfirmationRequired", "message": "A customer with this name already exists",
-  "warnings": [ { "code": "Customer.duplicate.0", "message": "A customer with this name already exists" } ] }
+  "warnings": [ { "code": "Customer_duplicate_name", "message": "A customer with this name already exists" } ] }
 ```
 
-The caller repeats the same request with `X-Confirm-Warnings: Customer.duplicate.0` (comma-separated
-for several) and the write goes through. The code of a check without an `id:` is its position in the
-entity's `checks:` list (`<Entity>.<kind>.<index>`), which moves when a check is added, removed or
-reordered; a check declaring `id:` answers `<Entity>_<id>` (`Customer_sameName`) wherever it stands,
-and is confirmed by that code only - give a warning an `id:` when a client confirms it by code. Confirmation is per code, so a warning that appears only on
+The caller repeats the same request with `X-Confirm-Warnings: Customer_duplicate_name` (comma-separated
+for several) and the write goes through. The code of a check without an `id:` is what the check is
+about (#9492), here the fields of the `duplicate`; a check whose kind names no subject (`forbidWhen`),
+or that shares its subject with another check of the entity, answers its position in the `checks:`
+list (`<Entity>.<kind>.<index>`), which moves when a check is added, removed or reordered. A check
+declaring `id:` answers `<Entity>_<id>` (`Customer_sameName`) wherever it stands, and is confirmed by
+that code only - give a warning an `id:` when a client confirms it by code. Confirmation is per code, so a warning that appears only on
 the repeat is asked about again. The generated UI does this for every form and line dialog through the
 shared API service: one confirm dialog listing all the warnings, then the repeat. A write with no HTTP
 caller (a process step, a job) is never stopped, and each confirmation is logged with the user who
@@ -302,7 +304,7 @@ languages: [en, bg]
 entities:
   - name: Invoice
     checks:
-      - id: zeroLines        # the catalog key becomes Invoice_zeroLines (else Invoice_itemsCompare_0)
+      - id: zeroLines        # the catalog key becomes Invoice_zeroLines (else Invoice_itemsCompare_price_gt)
         kind: itemsCompare
         field: price
         op: gt
@@ -633,7 +635,10 @@ straight to those digits) and document totals alike, never to more than the colu
 A date follows another date plus a number of days with `follows:` (#9210) - a due date that is the
 document date plus the customer's payment days. The form recomputes it when the date or the customer
 changes, until the user types a date of their own; the server fills it only where it arrives empty and
-never replaces a value sent. The days are an integer field of the record or of a to-one's target:
+never replaces a value sent. An update that leaves the date out follows a changed input too (#9709),
+unless the stored date is the user's own, i.e. differs from what the stored inputs give. Days that are
+calculated on the write are computed after the date, which does not see them (#9800). The days are an
+integer field of the record or of a to-one's target:
 
 ```yaml
 - { name: due, type: date, follows: "addDays(date, Customer.dueDays)" }
@@ -643,13 +648,32 @@ A to-one follows a lookup by a typed value with `follows:` on the relation (#932
 Parent is the account whose number is the longest proper prefix of its own Number, its Category the
 category keyed by the number's first digit, its Settlement Class its Parent's. Typing the number
 selects them in the form before save; a record the user picks stays, and the server fills only a
-relation that arrives empty. No match (or, for `lookup`, several) leaves it empty:
+relation that arrives empty. No match (or, for `lookup`, several) leaves it empty. An update that
+leaves the relation out follows a changed input too (#9634), unless the stored record is the user's
+own, i.e. differs from what the stored input gives. Rows an earlier version left behind their input
+are not repaired: they differ from it too, so they read as the user's own pick. An input that is
+calculated on the write is computed after the lookup, which does not see it (#9800):
 
 ```yaml
 relations:
   - { name: Parent,          kind: manyToOne, to: Account,         follows: "longestPrefix(number)" }
   - { name: Category,        kind: manyToOne, to: Category,        follows: "lookup(id, substring(number, 1, 1))" }
   - { name: SettlementClass, kind: manyToOne, to: SettlementClass, follows: "Parent.SettlementClass" }
+```
+
+The object form names the record taken when nothing matches (#9475), a seed row of the target by id
+or by name - a class that is the parent's, else None - so the relation may be `required`. Beside
+`readOnly: true` the relation is derived instead of picked: the form shows it disabled and previews
+it as the number is typed, and the server computes it again on every create and every update, whoever
+writes, never taking a caller's value. A required one that finds no record (and names no fallback)
+refuses the save with a 400 about the field it follows:
+
+```yaml
+relations:
+  - { name: SettlementClass, kind: manyToOne, to: SettlementClass, required: true,
+      follows: { of: Parent.SettlementClass, otherwise: None } }
+  - { name: Category, kind: manyToOne, to: Category, required: true, readOnly: true,
+      follows: "lookup(id, substring(number, 1, 1))" }
 ```
 
 ## view - calendar, range, slots

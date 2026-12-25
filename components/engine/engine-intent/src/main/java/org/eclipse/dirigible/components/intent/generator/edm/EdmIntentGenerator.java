@@ -31,8 +31,11 @@ import java.util.stream.Collectors;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import org.eclipse.dirigible.components.base.helpers.JsonHelper;
+import org.eclipse.dirigible.components.intent.model.ActionIntent;
+import org.eclipse.dirigible.components.intent.generator.action.ActionIntentGenerator;
 import org.eclipse.dirigible.components.intent.LoggedValue;
 import org.eclipse.dirigible.components.intent.generator.CreateItemsSupport;
+import org.eclipse.dirigible.components.intent.generator.WrittenTexts;
 import org.eclipse.dirigible.components.intent.generator.ExportSupport;
 import org.eclipse.dirigible.components.intent.generator.GlueIntentGenerator;
 import org.eclipse.dirigible.components.intent.generator.CaptureSupport;
@@ -51,6 +54,7 @@ import org.eclipse.dirigible.components.intent.generator.NotifySupport;
 import org.eclipse.dirigible.components.intent.generator.FollowsSupport;
 import org.eclipse.dirigible.components.intent.generator.ResolvePathSupport;
 import org.eclipse.dirigible.components.intent.generator.ScheduleSupport;
+import org.eclipse.dirigible.components.intent.model.CheckKeys;
 import org.eclipse.dirigible.components.intent.model.GeneratesIntent;
 import org.eclipse.dirigible.components.intent.model.GeneratesItemsIntent;
 import org.eclipse.dirigible.components.intent.model.TransitionIntent;
@@ -60,6 +64,7 @@ import org.eclipse.dirigible.components.intent.generator.PermissionSupport;
 import org.eclipse.dirigible.components.intent.generator.PickableSupport;
 import org.eclipse.dirigible.components.intent.generator.ProcessAbortSupport;
 import org.eclipse.dirigible.components.intent.generator.StatusStepsSupport;
+import org.eclipse.dirigible.components.intent.generator.ToolSupport;
 import org.eclipse.dirigible.components.intent.generator.TriggerSupport;
 import org.eclipse.dirigible.components.intent.generator.report.ReportIntentGenerator;
 import org.eclipse.dirigible.components.intent.model.AggregateIntent;
@@ -633,6 +638,24 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                        .isEmpty()) {
                 putWebhooks(entityMap, entity, exportLedger);
             }
+            // The tools the application offers to assistants over this entity (#9351): the REST template
+            // renders each into the entity's controller, so it reads through the controller's own gate.
+            // Emitted only when declared, so a model that offers nothing generates byte-identically.
+            List<Map<String, Object>> tools =
+                    ToolSupport.entityTools(entity, model, relation -> readRules(context, usesByAlias.get(relation.getModel()), relation));
+            if (!tools.isEmpty()) {
+                entityMap.put(ToolSupport.MODEL_KEY, tools);
+                if (context != null) {
+                    ToolSupport.unscopedAggregates(entity, model)
+                               .forEach(context::addIssue);
+                }
+            }
+            // What no tool may answer of this entity, for a model that answers a relation to it by its label
+            // (#9558). Emitted only when something is kept out.
+            String keptOutOfTools = ToolSupport.keptOutProperties(entity, byName);
+            if (!keptOutOfTools.isEmpty()) {
+                entityMap.put(CrossModelSupport.KEPT_OUT_OF_TOOLS, keptOutOfTools);
+            }
             // Custom Java imports for the generated entity Repository (e.g. a calculated-field action's
             // CalculatedField class). Base64-encoded to match the EDM editor's serialization, which the
             // generation pipeline decodes before emitting them into the import block.
@@ -666,6 +689,12 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                     continue;
                 }
                 Map<String, Object> property = propertyMap(name, field);
+                // A value the platform issues - a uuid, a document number - is no label to translate
+                // (#9614): without the marker the schema gave it a language column nobody fills, and
+                // every condition on it read coalesce(translation, base), past the column's index.
+                if (entity.isMultilingual() && field.isPlatformIssued()) {
+                    property.put("translatable", "false");
+                }
                 // The identity is stored in its LoginIdentity canonical form - trimmed and lower-cased -
                 // by the repository's normalize, the one writer of every write path, so the login,
                 // brought to the same form, is matched exactly, and a plain unique key refuses the
@@ -702,7 +731,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             // a meaningful display name everywhere (the platform's label resolution prefers "Name").
             if (entity.getLabel() != null && !entity.getLabel()
                                                     .isBlank()) {
-                properties.add(labelNameProperty(name));
+                properties.add(untranslatedOn(entity, labelNameProperty(name)));
             }
             // An entity a process starts on create carries a ProcessId back-reference (the runtime
             // listener/handler writes the started process-instance id here). See TriggerSupport.
@@ -717,8 +746,8 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                     processId.put("roleDisplay", processIdRoles);
                     processIds.put("roleDisplay", processIdRoles);
                 }
-                properties.add(processId);
-                properties.add(processIds);
+                properties.add(untranslatedOn(entity, processId));
+                properties.add(untranslatedOn(entity, processIds));
             }
             // The parent of a capacity roll-up with a status remembers the status that roll-up displaced,
             // so a sum back at zero can restore it (#7016). See displacedStatusProperty.
@@ -790,6 +819,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                     putSystemBackReference(fkProperty, relation, systemBackReferences.getOrDefault(name, Set.of()));
                     putDependsOn(fkProperty, entity, relation.getDependsOn(), info.keyField(), info.propertyNames(), byName, usesByAlias,
                             context);
+                    putDependsOnMore(fkProperty, entity, relation, info.keyField(), info.propertyNames(), byName, usesByAlias, context);
                     putOptionsFilter(fkProperty, relation, info.propertyNames());
                     putPickable(fkProperty, name, relation, info.propertyNames());
                     putInlineCreate(fkProperty, relation, null);
@@ -814,6 +844,8 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 putSystemBackReference(fkProperty, relation, systemBackReferences.getOrDefault(name, Set.of()));
                 putDependsOn(fkProperty, entity, relation.getDependsOn(), target == null ? "Id" : keyFieldName(target), null, byName,
                         usesByAlias, context);
+                putDependsOnMore(fkProperty, entity, relation, target == null ? "Id" : keyFieldName(target), null, byName, usesByAlias,
+                        context);
                 putOptionsFilter(fkProperty, relation, null);
                 putPickable(fkProperty, name, relation, null);
                 putInlineCreate(fkProperty, relation, target);
@@ -1092,6 +1124,15 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         if (!mailTexts.isEmpty()) {
             body.put("mailTexts", mailTexts);
         }
+        // Every text a posting or a create-from writes into a record (#9697), by the path its generated
+        // code resolves it under: the translate action folds them into the en catalog, so the text is
+        // written in the application's language like any other message.
+        List<GeneratesIntent> creates = new ArrayList<>(model.getGenerates());
+        creates.addAll(CreateItemsSupport.declared(model));
+        Map<String, Object> writtenTexts = WrittenTexts.of(model, creates);
+        if (!writtenTexts.isEmpty()) {
+            body.put("writtenTexts", writtenTexts);
+        }
         // The application's reports, for the Harmonia shell to bake into config.js: its Reports
         // section and dashboard tiles then need no runtime discovery through the core repository API,
         // which only ADMINISTRATOR and OPERATOR may call (#8277). A model without the key keeps the
@@ -1183,6 +1224,15 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 own.put("help", help);
             }
             texts.put(generates.getName(), own);
+        }
+        // A call action's dialog texts (#9495), under its own name beside the create-froms'.
+        for (ActionIntent action : model.getActions()) {
+            Map<String, Object> own = ActionIntentGenerator.dialogTexts(action);
+            if (action.getName() != null && !action.getName()
+                                                   .isBlank()
+                    && !own.isEmpty()) {
+                texts.put(action.getName(), own);
+            }
         }
         return texts;
     }
@@ -2342,6 +2392,9 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         if (field.normalizeEmptyToNull()) {
             p.put("normalizeEmptyToNull", "true");
         }
+        if (field.normalizePhone() != null) {
+            p.put("normalizePhone", field.normalizePhone());
+        }
         return p;
     }
 
@@ -2632,6 +2685,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             p.put("dataDefaultValue", relation.getInit());
         }
         putInitFlag(p, relation, null);
+        putInitFrom(p, relation);
         p.put("auditType", "NONE");
         // Relationship metadata the generation reads (Dirigible .model convention): composition vs
         // association + cardinality (composition 1_n; association n_1 for manyToOne, 1_1 for oneToOne);
@@ -2753,6 +2807,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             p.put("dataDefaultValue", relation.getInit());
         }
         putInitFlag(p, relation, info);
+        putInitFrom(p, relation);
         p.put("auditType", "NONE");
         p.put("relationshipType", "ASSOCIATION");
         p.put("relationshipCardinality", oneToOne ? "1_1" : "n_1");
@@ -2794,11 +2849,14 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
      * {@code readOnly: true} relation (#8662) - one only the system sets - carries the
      * {@code isReadOnlyProperty} flag a {@code readOnly} field does, so the same templates keep it off
      * the New/Edit inputs, show a set value in the read-only details, drop it from a user create and
-     * keep the stored value on a user update. Nothing is emitted for an ordinary relation.
+     * keep the stored value on a user update. A {@code readOnly} relation that {@code follows:} (#9475)
+     * is not system-owned in that sense - its value is derived, not kept - so it carries
+     * {@code followsDerived} instead (see {@code buildFollows}). Nothing is emitted for an ordinary
+     * relation.
      */
     private static void putFixedRelation(Map<String, Object> p, String ownerEntity, RelationIntent relation) {
         String name = IntentNaming.pascalCase(relation.getName());
-        if (relation.isReadOnly()) {
+        if (relation.isReadOnly() && relation.getFollows() == null) {
             p.put("isReadOnlyProperty", "true");
         }
         if (relation.isFixedOnceCreated()) {
@@ -3024,6 +3082,34 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             String filterBy = notBlank(dependsOn.getFilterBy()) ? IntentNaming.pascalCase(dependsOn.getFilterBy()) : ownTargetKeyField;
             requireTargetProperty(filterBy, ownTargetPropertyNames, "filterBy", String.valueOf(p.get("relationshipEntityName")));
             p.put("widgetDependsOnFilterBy", filterBy);
+        }
+    }
+
+    /**
+     * The triggers after the first of a relation narrowed by several (#9619), as the property's
+     * {@code widgetDependsOnMore} list of {@code { property, valueFrom, filterBy }}. Each one is
+     * resolved and checked as {@link #putDependsOn} resolves the first, whose attributes stay as they
+     * are - so a relation with one trigger is emitted exactly as before.
+     */
+    private static void putDependsOnMore(Map<String, Object> p, EntityIntent owner, RelationIntent relation, String ownTargetKeyField,
+            Set<String> ownTargetPropertyNames, Map<String, EntityIntent> byName, Map<String, UsesIntent> usesByAlias,
+            IntentGenerationContext context) {
+        List<DependsOnIntent> triggers = relation.getDependsOnTriggers();
+        List<Map<String, Object>> more = new ArrayList<>();
+        for (DependsOnIntent dependsOn : triggers.subList(Math.min(1, triggers.size()), triggers.size())) {
+            Map<String, Object> resolved = new LinkedHashMap<>();
+            resolved.put("relationshipEntityName", p.get("relationshipEntityName"));
+            putDependsOn(resolved, owner, dependsOn, ownTargetKeyField, ownTargetPropertyNames, byName, usesByAlias, context);
+            if (resolved.containsKey("widgetDependsOnProperty")) {
+                Map<String, Object> trigger = new LinkedHashMap<>();
+                trigger.put("property", resolved.get("widgetDependsOnProperty"));
+                trigger.put("valueFrom", resolved.get("widgetDependsOnValueFrom"));
+                trigger.put("filterBy", resolved.get("widgetDependsOnFilterBy"));
+                more.add(trigger);
+            }
+        }
+        if (!more.isEmpty()) {
+            p.put("widgetDependsOnMore", more);
         }
     }
 
@@ -3274,6 +3360,19 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
+     * {@code init: { from: <to-one>, valueFrom: <its to-one> }} (issue #9305): a create defaults the FK
+     * to the value the record {@code relationshipInitFrom} points at holds in
+     * {@code relationshipInitValueFrom} - read when the record is created, never a column DEFAULT. The
+     * parser checked both relations.
+     */
+    private static void putInitFrom(Map<String, Object> p, RelationIntent relation) {
+        if (relation.getInitFrom() != null) {
+            p.put("relationshipInitFrom", IntentNaming.pascalCase(relation.getInitFrom()));
+            p.put("relationshipInitValueFrom", IntentNaming.pascalCase(relation.getInitValueFrom()));
+        }
+    }
+
+    /**
      * Emit the standard-surface owner attributes for a relation that declares {@code owner: true}
      * (#8499): the generated controller narrows its list, count and search to the caller's own rows on
      * {@code ?mine=true}, and the manage list offers the All / Mine toggle. {@code relationshipOwner}
@@ -3355,7 +3454,8 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
-     * The entity's composite business keys, resolved to the physical columns they constrain.
+     * The entity's business keys, resolved to the physical columns they constrain - composite, or one
+     * to-one relation's foreign-key column ("one shop per company", #9306).
      *
      * <p>
      * A name is either an own field or an own to-one relation, and both take the same column form -
@@ -3375,7 +3475,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         Set<Set<String>> declared = new HashSet<>();
         for (UniqueIntent unique : entity.getUnique()) {
             List<String> names = unique.getFields();
-            if (names.size() < 2) {
+            if (names.isEmpty()) {
                 continue; // reported by the parser
             }
             declared.add(keyOf(names));
@@ -3486,25 +3586,18 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
-     * The code a caller confirms a warning by (#9126): {@code <Entity>_<id>} for a check that declares
-     * an {@code id:} - the last segment of its catalog key, so adding, removing or reordering the
-     * entity's checks leaves it alone - and the positional {@code <Entity>.<kind>.<index>} for one that
-     * does not. An id spelling the positional key ({@code <kind>_<n>}) is the one an optional-uses
-     * strip pins on a check without an id, to keep its catalog key when a check before it is dropped:
-     * it answers {@code <Entity>.<kind>.<n>}, the code the check has where nothing is dropped.
+     * The code a caller confirms a warning by (#9126), from the check's key ({@link CheckKeys}):
+     * {@code <Entity>_<key>} for an authored {@code id:} or a key naming what the check is about
+     * (#9492) - so adding, removing or reordering the entity's checks leaves it alone - and
+     * {@code <Entity>.<kind>.<index>} for a positional key {@code <kind>_<index>}, whether derived or
+     * pinned by an optional-uses strip.
      */
-    private static String warningCode(EntityIntent entity, org.eclipse.dirigible.components.intent.model.CheckIntent check, int index) {
-        String id = check.getId() == null ? ""
-                : check.getId()
-                       .trim();
-        if (id.isEmpty()) {
-            return entity.getName() + "." + check.getKind() + "." + index;
-        }
-        String positionalPrefix = check.getKind() + "_";
+    private static String warningCode(EntityIntent entity, String kind, String id) {
+        String positionalPrefix = kind + "_";
         if (id.startsWith(positionalPrefix) && id.length() > positionalPrefix.length() && id.substring(positionalPrefix.length())
                                                                                             .chars()
                                                                                             .allMatch(Character::isDigit)) {
-            return entity.getName() + "." + check.getKind() + "." + id.substring(positionalPrefix.length());
+            return entity.getName() + "." + kind + "." + id.substring(positionalPrefix.length());
         }
         return entity.getName() + "_" + id;
     }
@@ -3522,19 +3615,21 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         if (entity.getChecks() == null) {
             return checkMaps;
         }
+        // The messages' translation keys (#7611): the catalog entry the generated en-US catalog writes
+        // each under and the language catalogs translate it under - the authored `id:`, else what the
+        // check is about, else its kind and position in the entity's list (#9492).
+        List<CheckKeys.Shape> shapes = new ArrayList<>();
+        for (org.eclipse.dirigible.components.intent.model.CheckIntent check : entity.getChecks()) {
+            shapes.add(new CheckKeys.Shape(check.getId(), check.getKind(), CheckKeys.subject(check)));
+        }
+        List<String> messageKeys = CheckKeys.keys(shapes);
         int index = -1;
         for (org.eclipse.dirigible.components.intent.model.CheckIntent check : entity.getChecks()) {
             index++;
             Map<String, Object> checkMap = new LinkedHashMap<>();
             checkMap.put("kind", check.getKind());
             checkMap.put("message", check.getMessage() == null ? "Validation failed" : check.getMessage());
-            // The message's translation key (#7611): the catalog entry the generated en-US catalog writes
-            // it under and the language catalogs translate it under - the authored `id:`, or the check's
-            // kind and position in its entity's list.
-            checkMap.put("messageKey", entity.getName() + "_" + (check.getId() != null && !check.getId()
-                                                                                                .isBlank() ? check.getId()
-                                                                                                                  .trim()
-                                                                                                        : check.getKind() + "_" + index));
+            checkMap.put("messageKey", entity.getName() + "_" + messageKeys.get(index));
             // The record's values the message names (#8665), filled in after translation like {count}.
             List<Map<String, Object>> messageParams =
                     CheckMessageParams.params(entity, byName, compositionParents, crossModel, check.getMessage());
@@ -3545,7 +3640,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 // The soft tier (#7466): the check is asked of the person writing instead of refusing
                 // the write. The code is what a caller echoes back to confirm it.
                 checkMap.put("severity", "warn");
-                checkMap.put("code", warningCode(entity, check, index));
+                checkMap.put("code", warningCode(entity, check.getKind(), messageKeys.get(index)));
             }
             if ("duplicate".equals(check.getKind())) {
                 // Another record already carrying the same values (#7466) - a warning, never a
@@ -3842,13 +3937,24 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 List<Map<String, Object>> when =
                         check.getWhen() == null ? null : CheckSupport.conditionTerms(entity, byName, walker, check.getWhen());
                 List<Map<String, Object>> where = inverse ? notExistsWhere(entity, check, byName, walker) : List.of();
-                if (match.size() != authoredMatch.size() || (check.getWhen() != null && when == null) || where == null
+                List<Map<String, Object>> having = inverse ? notExistsHaving(check) : List.of();
+                if (match.size() != authoredMatch.size() || (check.getWhen() != null && when == null) || where == null || having == null
                         || (inverse && match.isEmpty() && where.isEmpty())) {
                     continue; // the parser already reported it
                 }
                 checkMap.put("match", match);
                 if (!where.isEmpty()) {
                     checkMap.put("where", where);
+                }
+                if (!having.isEmpty()) {
+                    // The rows refuse the move only while an aggregate of them holds (#9106): one
+                    // statement computes the count and the sums the terms name.
+                    checkMap.put("having", having);
+                    checkMap.put("havingSums", having.stream()
+                                                     .map(term -> term.get("property"))
+                                                     .filter(java.util.Objects::nonNull)
+                                                     .distinct()
+                                                     .toList());
                 }
                 checkMap.put("target", existsTarget(entity, check, byName, compositionParents, crossModel, usesAliases));
                 if (when != null) {
@@ -4190,6 +4296,30 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
+     * The {@code having:} terms of a {@code notExists} check (#9106): each the target {@code property}
+     * it sums (absent for {@code count(*)}), the Java {@code op} and the number it is compared with.
+     *
+     * @return the terms, or {@code null} when one does not read (the parser reported it)
+     */
+    private static List<Map<String, Object>> notExistsHaving(org.eclipse.dirigible.components.intent.model.CheckIntent check) {
+        List<Map<String, Object>> terms = new ArrayList<>();
+        for (String authored : CheckSupport.terms(check.getHaving())) {
+            CheckSupport.HavingTerm parsed = CheckSupport.havingTerm(authored);
+            if (parsed == null || !parsed.computed()) {
+                return null;
+            }
+            Map<String, Object> term = new LinkedHashMap<>();
+            if (parsed.property() != null) {
+                term.put("property", IntentNaming.pascalCase(parsed.property()));
+            }
+            term.put("op", parsed.op());
+            term.put("value", parsed.value());
+            terms.add(term);
+        }
+        return terms;
+    }
+
+    /**
      * The Java of a {@code notExists} literal: typed by the local target field it is compared with,
      * else read off its own shape - a whole number as an {@code Integer} (a relation's key, a status
      * seed id), a fraction as a {@code BigDecimal}, a quoted string, a boolean.
@@ -4248,6 +4378,12 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 for (String term : CheckSupport.terms(check.getWhere())) {
                     CheckSupport.TargetTerm parsed = CheckSupport.targetTerm(term);
                     if (parsed != null) {
+                        named.add(parsed.property());
+                    }
+                }
+                for (String term : CheckSupport.terms(check.getHaving())) {
+                    CheckSupport.HavingTerm parsed = CheckSupport.havingTerm(term);
+                    if (parsed != null && parsed.property() != null) {
                         named.add(parsed.property());
                     }
                 }
@@ -4381,6 +4517,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 property.put("followsPathExpression", path.expression());
                 property.put("followsPathRelation", IntentNaming.pascalCase(follows.relation()));
                 property.put("followsPathProperty", path.property());
+                putFollowsWriter(property, relation);
                 continue;
             }
             FieldIntent compared = target.getFields()
@@ -4409,10 +4546,26 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 property.put("followsFrom", String.valueOf(follows.from()));
                 property.put("followsLength", String.valueOf(follows.length()));
             }
+            putFollowsWriter(property, relation);
         }
         if (walker != null && !walker.hops()
                                      .isEmpty()) {
             entityMap.put("followsLoads", pathLoadsOf(walker));
+        }
+    }
+
+    /**
+     * Who writes a following to-one (#9475): {@code followsOtherwise} is the key of the record it takes
+     * when what it follows gives none (as text, the model turns a number into a double), and
+     * {@code followsDerived} marks a {@code readOnly} one - never a caller's, computed again by the
+     * repository on every create and full-row update and shown disabled by the forms.
+     */
+    private static void putFollowsWriter(Map<String, Object> property, RelationIntent relation) {
+        if (relation.getFollowsOtherwise() != null) {
+            property.put("followsOtherwise", relation.getFollowsOtherwise());
+        }
+        if (relation.isReadOnly()) {
+            property.put("followsDerived", "true");
         }
     }
 
@@ -5270,7 +5423,8 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
      * Nothing without the block, so an entity that does not declare it generates no share code at all.
      * The life by record ({@code expiry}, #8620) rides along as typed terms per entry, its one-hop
      * reads as {@code pathLoads} - one walker for all entries, so a relation two entries read is loaded
-     * once.
+     * once. {@code servesLatest} is there only for {@code serves: latest} (#9566), so a declaration
+     * without it generates exactly what it did before.
      *
      * @param entities the model's entities
      * @param builtByName the entity maps built so far, by name
@@ -5321,6 +5475,9 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             share.put("copyEntity", copy.getName());
             share.put("copyPerspective", perspectiveFor(copy.getName(), compositionParents, settingEntities));
             share.put("copyMasterFk", masterFk);
+            if (declared.servesLatest()) {
+                share.put("servesLatest", "true");
+            }
             share.put("expiresAfterDays", String.valueOf(declared.expiresAfterDaysOrNull()));
             share.put("roles", String.join(",", declared.getRoles()));
             if (!expiry.isEmpty()) {
@@ -5906,6 +6063,19 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
+     * A platform-owned property of a multilingual entity - the {@code label:} Name the repository
+     * recomputes, the process back-references - marked {@code translatable: false} (#9614), so the
+     * schema gives it no language column and the entity does not read it through the overlay. A
+     * property of an entity that is not multilingual is returned as it is, so its model is unchanged.
+     */
+    private static Map<String, Object> untranslatedOn(EntityIntent entity, Map<String, Object> property) {
+        if (entity.isMultilingual()) {
+            property.put("translatable", "false");
+        }
+        return property;
+    }
+
+    /**
      * The synthesized {@code Name} property for an entity with a {@code label:} expression: a stored
      * VARCHAR the generated repository recomputes on every write. Read-only and shown on lists so the
      * display name is first-class everywhere.
@@ -6005,11 +6175,20 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         return label.isEmpty() ? keyFieldName(target) : label;
     }
 
+    /** Who may read a relation's target of another model by the label it is shown by, or null. */
+    private static ToolSupport.ReadRules readRules(IntentGenerationContext context, UsesIntent uses, RelationIntent relation) {
+        if (uses == null) {
+            return null;
+        }
+        return CrossModelSupport.readRules(context, uses, relation.getTo(),
+                crossModelLabelField(CrossModelSupport.resolve(context, uses, relation.getTo()), relation));
+    }
+
     /**
      * The label of a cross-model relation's picker: the resolved target's own label, but for a target
      * without a {@code Name} the first {@code show:} entry that is one of its properties (#9320).
      */
-    private static String crossModelLabelField(CrossModelSupport.TargetInfo info, RelationIntent relation) {
+    public static String crossModelLabelField(CrossModelSupport.TargetInfo info, RelationIntent relation) {
         Set<String> properties = info.propertyNames();
         if (properties == null || relation.getShow() == null || properties.stream()
                                                                           .anyMatch("Name"::equalsIgnoreCase)) {
@@ -6807,7 +6986,8 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     private static final Set<String> STRUCTURED_ATTRIBUTES = Set.of("rollupGuards", "rollupGuard", "checks", "labelParts", "aggregateKeys",
             "groupingKeys", "relatedEntities", "scopedCalendars", "agreeGuards", "lifecycleStatusNameList", "duplicateReset",
             "duplicateDefaults", "lookupColumns", "languages", "widgets", "customActionLabels", "customActionTexts", "generateRefusals",
-            "processTaskLabels", "mailTexts", "singleFlags", "reports", "collectionColumns", "roundToLoads", "resolveCopies", "share");
+            "processTaskLabels", "mailTexts", "writtenTexts", "singleFlags", "reports", "collectionColumns", "roundToLoads",
+            "resolveCopies", "share", "tools", "widgetDependsOnMore");
 
     /**
      * Compact, non-HTML-escaping JSON for the structured {@code .edm} attributes. Compact so the value

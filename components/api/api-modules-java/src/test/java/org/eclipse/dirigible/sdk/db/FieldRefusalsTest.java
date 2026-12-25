@@ -156,6 +156,21 @@ class FieldRefusalsTest {
         assertEquals("Sprint", week.getField());
     }
 
+    /**
+     * A proposal that sets a value its person may not write is refused naming the property by its
+     * label, with the key the catalogs carry and the property as its field.
+     */
+    @Test
+    void aProposalOfAValueItsPersonMayNotWriteNamesTheProperty() {
+        ValidationException refusal = FieldRefusals.refusal("bg", CATALOGS, CATALOG, FieldRefusals.PROPOSAL_NOT_ALLOWED_KEY,
+                FieldRefusals.PROPOSAL_NOT_ALLOWED_TEXT, "Sap", "SAP Code", SAP_LABEL_KEY);
+
+        assertEquals("This proposal sets 'САП код', which you are not allowed to change, so nothing of it was written",
+                refusal.getMessage());
+        assertEquals(CATALOG + ".checks.fieldProposalNotAllowed", refusal.getMessageKey());
+        assertEquals("Sap", refusal.getField());
+    }
+
     /** A sentence the language's catalog does not carry keeps its default-language text. */
     @Test
     void anUntranslatedSentenceFallsBackToTheDefaultText() {
@@ -189,14 +204,82 @@ class FieldRefusalsTest {
         assertEquals("Sap", refusal.getField());
     }
 
-    /** A controller generated without a catalog refuses in the default text, still naming the field. */
+    /**
+     * dirigible #9544: a refusal built without a catalog - by hand-written code - reads the platform's
+     * shared sentence and carries its key; the label it was given without a key stays as given.
+     */
     @Test
-    void withoutACatalogTheRefusalCarriesNoKeyButItsField() {
-        ValidationException refusal = FieldRefusals.refusal("bg", CATALOGS, null, FieldRefusals.REQUIRED_KEY, FieldRefusals.REQUIRED_TEXT,
-                "Sap", "SAP Code", null);
+    void withoutACatalogTheRefusalReadsTheSharedSentenceAndCarriesItsKey() {
+        CheckMessages.CatalogReader shared =
+                (language, key) -> "bg".equals(language) && "application-core:generated.checks.fieldRequired".equals(key)
+                        ? "Полето „{label}“ е задължително"
+                        : null;
+        ValidationException refusal =
+                FieldRefusals.refusal("bg", shared, null, FieldRefusals.REQUIRED_KEY, FieldRefusals.REQUIRED_TEXT, "Sap", "SAP Code", null);
 
-        assertEquals("The 'SAP Code' property is required", refusal.getMessage());
-        assertNull(refusal.getMessageKey());
+        assertEquals("Полето „SAP Code“ е задължително", refusal.getMessage());
+        assertEquals("application-core:generated.checks.fieldRequired", refusal.getMessageKey());
         assertEquals("Sap", refusal.getField());
+        assertEquals("The 'SAP Code' property is required",
+                FieldRefusals.refusal(null, shared, null, FieldRefusals.REQUIRED_KEY, FieldRefusals.REQUIRED_TEXT, "Sap", "SAP Code", null)
+                             .getMessage());
+    }
+
+    /**
+     * dirigible #9491: a derived total its column cannot hold names the field by its translated label
+     * and carries the total and the column's maximum as values, so no language copies a technical name
+     * or a number that changes with the column.
+     */
+    @Test
+    void anOverflowNamesTheFieldByItsLabelAndCarriesTheMaximumAsAValue() {
+        String net = CATALOG + ".t.UOM_NET";
+        Map<String, String> bg = Map.of(net, "Нето", "application-core:generated.checks.fieldOverflow",
+                "Полето „{label}“ би станало {value} - повече от {max}, колкото може да побере");
+        CheckMessages.CatalogReader catalogs = (language, key) -> "bg".equals(language) ? bg.get(key) : null;
+
+        ValidationException refusal = FieldRefusals.refusal("bg", catalogs, CATALOG, FieldRefusals.OVERFLOW_KEY,
+                FieldRefusals.OVERFLOW_TEXT, "Net", "Net", net, "value", "12000.00", "max", "9999.99");
+
+        assertEquals("Полето „Нето“ би станало 12000.00 - повече от 9999.99, колкото може да побере", refusal.getMessage());
+        assertEquals(CATALOG + ".checks.fieldOverflow", refusal.getMessageKey());
+        assertEquals(Map.of("label", "Нето", "value", "12000.00", "max", "9999.99"), refusal.getMessageParams());
+        assertEquals("Net", refusal.getField());
+    }
+
+    /**
+     * dirigible #9475: a required, read-only following relation that finds no record names the typed
+     * field, its value and the relation by their translated labels, and marks the typed field.
+     */
+    @Test
+    void aDerivedRelationWithoutAMatchNamesTheTypedFieldItsValueAndTheRelation() {
+        CheckMessages.CatalogReader catalogs = (language, key) -> !"bg".equals(language) ? null : switch (key) {
+            case CATALOG + ".checks.fieldFollowsNoMatch" -> "На '{label}' {value} не съответства '{target}'";
+            case CATALOG + ".checks.fieldFollowsNone" -> "Избраният запис в '{label}' няма '{target}'";
+            case SAP_LABEL_KEY -> "САП код";
+            case COMPANY_LABEL_KEY -> "фирма";
+            default -> null;
+        };
+
+        ValidationException refusal = FieldRefusals.followsNoMatch("bg", catalogs, CATALOG, "Sap", "SAP Code", SAP_LABEL_KEY, "Company",
+                COMPANY_LABEL_KEY, "9000");
+
+        assertEquals("На 'САП код' 9000 не съответства 'фирма'", refusal.getMessage());
+        assertEquals(CATALOG + ".checks.fieldFollowsNoMatch", refusal.getMessageKey());
+        assertEquals(Map.of("label", "САП код", "target", "фирма", "value", "9000"), refusal.getMessageParams());
+        assertEquals("Sap", refusal.getField());
+        assertEquals("No Company corresponds to the 'SAP Code' 9000",
+                FieldRefusals.followsNoMatch(null, catalogs, CATALOG, "Sap", "SAP Code", SAP_LABEL_KEY, "Company", COMPANY_LABEL_KEY,
+                        "9000")
+                             .getMessage());
+
+        ValidationException none =
+                FieldRefusals.followsNone("bg", catalogs, CATALOG, "Sap", "SAP Code", SAP_LABEL_KEY, "Company", COMPANY_LABEL_KEY);
+
+        assertEquals("Избраният запис в 'САП код' няма 'фирма'", none.getMessage());
+        assertEquals(CATALOG + ".checks.fieldFollowsNone", none.getMessageKey());
+        assertEquals("Sap", none.getField());
+        assertEquals("The selected 'SAP Code' has no Company",
+                FieldRefusals.followsNone(null, catalogs, CATALOG, "Sap", "SAP Code", SAP_LABEL_KEY, "Company", COMPANY_LABEL_KEY)
+                             .getMessage());
     }
 }

@@ -16,8 +16,11 @@ import java.sql.Savepoint;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,18 +29,23 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 
 import org.eclipse.dirigible.components.api.security.UserFacade;
+import org.eclipse.dirigible.components.data.store.java.hbm.JavaEntityToHbmMapper;
 import org.eclipse.dirigible.components.data.store.java.manager.JavaEntityManager;
 import org.eclipse.dirigible.components.data.store.java.manager.RegisteredEntity;
 import org.eclipse.dirigible.components.data.store.java.outbox.EventOutbox;
 import org.eclipse.dirigible.components.data.store.java.repository.Criteria;
 import org.eclipse.dirigible.components.data.store.java.repository.DerivedWrite;
 import org.eclipse.dirigible.components.data.store.java.repository.DomainEvent;
+import org.eclipse.dirigible.components.data.store.java.repository.GroupedQuery;
+import org.eclipse.dirigible.components.data.store.java.repository.Groups;
 import org.eclipse.dirigible.components.data.store.java.repository.Totals;
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.RecordsUnitOfWork;
 import org.eclipse.dirigible.components.engine.numbering.WriteTransaction;
@@ -46,9 +54,8 @@ import org.eclipse.dirigible.sdk.utils.Json;
 import org.hibernate.Session;
 import org.hibernate.StaleStateException;
 import org.hibernate.Transaction;
-import org.hibernate.engine.spi.EntityHolder;
-import org.hibernate.engine.spi.EntityKey;
-import org.hibernate.engine.spi.PersistenceContext;
+import org.hibernate.dialect.Dialect;
+import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.engine.spi.SharedSessionContractImplementor;
 import org.hibernate.query.MutationQuery;
 import org.hibernate.query.Query;
@@ -83,6 +90,12 @@ import jakarta.persistence.PessimisticLockException;
 public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(JavaEntityStore.class);
+
+    /** The bound minimum size of a group; a name no generated or criteria parameter takes. */
+    private static final String GROUP_MINIMUM_PARAMETER = "groupMinimumSize";
+
+    /** The decimal places an average is answered to. */
+    private static final int GROUP_AVERAGE_SCALE = 6;
 
     private final JavaEntityManager entityManager;
 
@@ -121,7 +134,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      * number back and the gap-free series keeps no hole for it. What is deliberately NOT in the unit:
      * the change history ({@code History}) and the outbox table's own DDL run on their own connection,
      * so a rolled-back unit can leave a history row - an append-only record of an attempt, not business
-     * state.
+     * state. The history is written once the unit has ended - see {@link #runAfter(Runnable)}.
      *
      * <p>
      * A task completion runs the steps after the task in one such unit (#8962), so a step that refuses
@@ -133,18 +146,36 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      */
     @Override
     public <R> R inUnitOfWork(Supplier<R> work) {
-        UnitOfWork joined = UNIT_OF_WORK.get();
-        if (joined != null) {
+        if (isInUnitOfWork()) {
             return work.get();
         }
+        List<Runnable> after = new ArrayList<>();
+        try {
+            return runUnit(work, after, null);
+        } finally {
+            after.forEach(Runnable::run);
+        }
+    }
+
+    /**
+     * Runs the block as a unit of its own.
+     *
+     * @param after collects the work to run once the unit has ended - see {@link #runAfter(Runnable)}
+     * @param given collects the entities to put back before the unit is run again - see
+     *        {@link #restoreOnRepeat(Object)}; {@code null} for a unit nobody repeats
+     */
+    private <R> R runUnit(Supplier<R> work, List<Runnable> after, Deque<EntitySnapshot> given) {
         UnitOfWork unit = new UnitOfWork(entityManager.getSessionFactory()
-                                                      .openSession());
+                                                      .openSession(),
+                new EventOutbox.Collector(outbox), after, given);
         UNIT_OF_WORK.set(unit);
         try {
             R result;
+            EventOutbox.Batch batch;
             try {
                 result = work.get();
                 requireNoSwallowedFailure(unit.transaction);
+                batch = unit.events.record(unit.session);
                 unit.transaction.commit();
             } catch (Throwable ex) {
                 // Throwable, not RuntimeException: an Error — an assertion, a StackOverflow from a
@@ -156,7 +187,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
                 requireNoConcurrentWrite(ex);
                 throw ex;
             }
-            unit.dispatch();
+            batch.dispatch();
             return result;
         } finally {
             UNIT_OF_WORK.remove();
@@ -200,7 +231,8 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         Savepoint savepoint = unit.session.doReturningWork(connection -> connection.getMetaData()
                                                                                    .supportsSavepoints() ? connection.setSavepoint()
                                                                                            : null);
-        int recorded = unit.events.size();
+        int collected = unit.events.size();
+        int lockChanges = unit.lockChanges.size();
         boolean markedBefore = unit.transaction.getRollbackOnly();
         try {
             R result = work.get();
@@ -221,8 +253,9 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
                 throw rollbackFailure;
             }
             unit.session.clear();
-            unit.events.subList(recorded, unit.events.size())
-                       .clear();
+            unit.events.truncate(collected);
+            // PostgreSQL gives back the locks taken since the savepoint, so they no longer count as held.
+            unit.revertLocks(lockChanges);
             if (!markedBefore) {
                 clearRollbackOnly(unit.session);
             }
@@ -281,8 +314,9 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
 
     /**
      * Runs the block as {@link #inUnitOfWork(Supplier)} does, and runs it again when the database
-     * rolled the unit back to break a deadlock (dirigible #8341, #8507) - up to
-     * {@value #DEADLOCK_ATTEMPTS} attempts in all, pausing a little longer before each one.
+     * rolled the unit back to break a deadlock (dirigible #8341, #8507, #9483) - for as long as
+     * {@value #DEADLOCK_RETRY_MILLIS} ms after the first attempt started, the longest the platform's H2
+     * lets one statement wait for a lock, pausing a little longer before each repeat.
      *
      * <p>
      * A deadlock is not a conflict over data: two transactions each wait for a row the other holds, and
@@ -296,21 +330,27 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      * changed it.
      *
      * <p>
-     * One immediate repeat was not enough (#8507): the transaction that survived the deadlock is still
-     * running and still taking locks - a posting locks its lines one after another - so a repeat that
-     * starts at once can lock a row the survivor reaches only later and be chosen as the victim again.
-     * Each repeat therefore first waits for the survivor to get further (a randomised pause that
-     * doubles: about 25-50, 50-100, 100-200 and 200-400 ms, under a second in all). Only a write that
-     * keeps losing every one of them, and every other conflict - a lock-wait timeout, a stale row -
-     * reaches the caller as the {@link ConcurrentWriteException}.
+     * The repeats are bounded by time, not counted (#9483): H2 rolls back the YOUNGEST transaction of a
+     * deadlock, and every repeat is a new transaction, younger than the asynchronous derived writes
+     * (postings, roll-ups) the previous write left running. So the caller loses every deadlock with
+     * them until they have committed, and five attempts were spent by four postings of one approval
+     * before the last of them was done - the next document of the same supplier answered 409 while
+     * nothing had changed it. Being made the victim is a lock wait the database turned into a restart:
+     * the caller is given the time a lock wait would have had, and the derived writes, never the
+     * victim, are certain to finish. Each repeat first waits for them to get further (a randomised
+     * pause that doubles from about 25-50 ms up to 200-400 ms, then stays there). A write still losing
+     * when the time is up, and every other conflict - a lock-wait timeout, a stale row - reaches the
+     * caller as the {@link ConcurrentWriteException}.
      *
      * <p>
      * The block must be safe to run again: whatever it writes it builds from its own arguments and what
-     * it reads inside the block, and the writes it makes outside the transaction (a history row) are
-     * records of an attempt; a document number drawn inside it came back with the rollback (#8113) and
-     * is drawn again. Joining a unit that is already open runs the block once, as
-     * {@link #inUnitOfWork(Supplier)} does - the outermost unit owns the transaction, and only its
-     * owner can repeat it.
+     * it reads inside the block. An entity handed to the block and changed by it is put back first -
+     * see {@link #restoreOnRepeat(Object)}. A document number drawn inside it came back with the
+     * rollback (#8113) and is drawn again, the events of the attempt went with its transaction, and its
+     * change history is dropped (#9618), so a repeated write leaves the one row, number, event and
+     * history entry a write that ran once does. Joining a unit that is already open runs the block
+     * once, as {@link #inUnitOfWork(Supplier)} does - the outermost unit owns the transaction, and only
+     * its owner can repeat it.
      *
      * @param <R> the block's result type
      * @param work the block to run
@@ -320,16 +360,30 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         if (isInUnitOfWork()) {
             return work.get();
         }
+        List<Runnable> after = new ArrayList<>();
+        try {
+            return repeatDeadlockVictim(work, after);
+        } finally {
+            after.forEach(Runnable::run);
+        }
+    }
+
+    private <R> R repeatDeadlockVictim(Supplier<R> work, List<Runnable> after) {
+        Deque<EntitySnapshot> given = new ArrayDeque<>();
+        long deadline = clock.getAsLong() + DEADLOCK_RETRY_MILLIS;
         for (int attempt = 1;; attempt++) {
             try {
-                return inUnitOfWork(work);
+                return runUnit(work, after, given);
             } catch (ConcurrentWriteException conflict) {
-                if (attempt >= DEADLOCK_ATTEMPTS || !isDeadlockVictim(conflict)) {
+                if (!isDeadlockVictim(conflict)) {
                     throw conflict;
                 }
                 long pause = deadlockPause(attempt);
-                LOGGER.debug("A unit of work was rolled back to break a deadlock (attempt {} of {}) - running it again in {} ms", attempt,
-                        DEADLOCK_ATTEMPTS, pause, conflict);
+                if (clock.getAsLong() + pause >= deadline) {
+                    throw conflict;
+                }
+                LOGGER.debug("A unit of work was rolled back to break a deadlock (attempt {}) - running it again in {} ms", attempt, pause,
+                        conflict);
                 try {
                     pauser.pause(pause);
                 } catch (InterruptedException interrupted) {
@@ -338,23 +392,85 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
                     conflict.addSuppressed(interrupted);
                     throw conflict;
                 }
+                after.clear();
+                // Last handed over first: an entity handed over twice ends as it was the first time.
+                while (!given.isEmpty()) {
+                    given.pop()
+                         .restore();
+                }
             }
         }
     }
 
-    /** How many times a deadlock victim is run in all, the first run included (#8507). */
-    static final int DEADLOCK_ATTEMPTS = 5;
+    /**
+     * {@link #inUnitOfWorkRetryingDeadlock(Supplier)} for a block that writes an entity its caller
+     * built, and changes it on the way: every run starts from the entity as it was handed over.
+     *
+     * @param <R> the block's result type
+     * @param entity the entity the block writes
+     * @param work the block to run
+     * @return whatever the block returned
+     */
+    public <R> R inUnitOfWorkRetryingDeadlock(Object entity, Supplier<R> work) {
+        return inUnitOfWorkRetryingDeadlock(() -> {
+            restoreOnRepeat(entity);
+            return work.get();
+        });
+    }
 
-    /** The longest pause before the first repeat; it doubles before each further one. */
+    /**
+     * Has the given entity put back to its present state should the open unit be run again as a
+     * deadlock victim (#9618). A write completes the entity it is handed - it trims, rounds, fills what
+     * was left out from a default or from the stored row, draws a number, takes over the generated key.
+     * On a second run those values would read as the caller's own: a value kept from the stored row
+     * would overwrite what another write put there since, and a key would make the insert an update of
+     * a row that was rolled back. Does nothing in a unit that is not repeated, or outside one.
+     */
+    private static void restoreOnRepeat(Object entity) {
+        UnitOfWork unit = UNIT_OF_WORK.get();
+        if (unit != null && unit.given != null && entity != null) {
+            unit.given.push(new EntitySnapshot(entity));
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>
+     * The unit on this thread is the write transaction. A block that fails for good still runs the
+     * work: the history it left is the record of an attempt.
+     */
+    @Override
+    public boolean runAfter(Runnable work) {
+        UnitOfWork unit = UNIT_OF_WORK.get();
+        if (unit == null) {
+            return false;
+        }
+        unit.after.add(work);
+        return true;
+    }
+
+    /**
+     * How long after its first attempt started a deadlock victim is still run again (#9483): the lock
+     * timeout the platform's H2 data sources set, so a write the database made the victim waits as long
+     * as one that simply waited for the lock.
+     */
+    static final long DEADLOCK_RETRY_MILLIS = 10_000;
+
+    /** The longest pause before the first repeat; it doubles before each further one, up to a cap. */
     static final long DEADLOCK_PAUSE_MILLIS = 50;
+
+    /** How many times the pause doubles before it stays the same. */
+    static final int DEADLOCK_PAUSE_DOUBLINGS = 3;
 
     /**
      * The pause before the repeat that follows the given failed attempt: a random value in the upper
-     * half of {@code 50 ms * 2^(attempt - 1)}, so that two victims of the same deadlock do not come
-     * back in step.
+     * half of {@code 50 ms * 2^(attempt - 1)}, the exponent capped at
+     * {@value #DEADLOCK_PAUSE_DOUBLINGS}, so that two victims of the same deadlock do not come back in
+     * step.
      */
     static long deadlockPause(int attempt) {
-        long ceiling = DEADLOCK_PAUSE_MILLIS << (attempt - 1);
+        long ceiling = DEADLOCK_PAUSE_MILLIS << Math.min(attempt - 1, DEADLOCK_PAUSE_DOUBLINGS);
         return ceiling / 2 + ThreadLocalRandom.current()
                                               .nextLong(ceiling / 2 + 1);
     }
@@ -368,6 +484,13 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
 
     void setPauser(Pauser pauser) {
         this.pauser = pauser;
+    }
+
+    /** The monotonic time in milliseconds the repeats are measured on; replaced by tests. */
+    private LongSupplier clock = () -> TimeUnit.NANOSECONDS.toMillis(System.nanoTime());
+
+    void setClock(LongSupplier clock) {
+        this.clock = clock;
     }
 
     /**
@@ -437,12 +560,14 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         UnitOfWork unit = requireUnitForLock(type.getName());
         RegisteredEntity meta = resolve(type);
         unit.session.flush();
-        return unit.session.createQuery("from " + meta.entityName() + " order by " + meta.idField()
-                                                                                         .getName(),
+        int locked = unit.session.createQuery("from " + meta.entityName() + " order by " + meta.idField()
+                                                                                               .getName(),
                 Map.class)
-                           .setLockMode(LockModeType.PESSIMISTIC_WRITE)
-                           .getResultList()
-                           .size();
+                                 .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                                 .getResultList()
+                                 .size();
+        release(unit.session);
+        return locked;
     }
 
     /**
@@ -482,15 +607,40 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         return unit;
     }
 
+    /**
+     * Locks one row, asking the database only when the unit does not hold the row already (dirigible
+     * #9525): a row lock lasts until the transaction ends, so a unit that writes many children of one
+     * parent locks the parent once, and the reference check's share lock adds nothing to a parent
+     * locked for update. A row the unit holds exists - nobody else can delete it, and the unit's own
+     * delete forgets the lock.
+     */
     private static boolean lock(UnitOfWork unit, RegisteredEntity meta, Object id, LockModeType mode) {
+        LockedRow row = new LockedRow(meta.entityName(), String.valueOf(id));
+        LockModeType held = unit.locks.get(row);
+        if (held == LockModeType.PESSIMISTIC_WRITE || held == mode) {
+            return true;
+        }
         unit.session.flush();
-        return !unit.session.createQuery("from " + meta.entityName() + " where " + meta.idField()
-                                                                                       .getName()
+        boolean found = !unit.session.createQuery("from " + meta.entityName() + " where " + meta.idField()
+                                                                                                .getName()
                 + " = :id", Map.class)
-                            .setParameter("id", id)
-                            .setLockMode(mode)
-                            .getResultList()
-                            .isEmpty();
+                                     .setParameter("id", id)
+                                     .setLockMode(mode)
+                                     .getResultList()
+                                     .isEmpty();
+        release(unit.session);
+        if (found) {
+            unit.changeLock(row, mode);
+        }
+        return found;
+    }
+
+    /** A row the open unit deletes is one it can no longer answer for by the lock it holds. */
+    private static void forgetLock(RegisteredEntity meta, Object id) {
+        UnitOfWork unit = UNIT_OF_WORK.get();
+        if (unit != null) {
+            unit.changeLock(new LockedRow(meta.entityName(), String.valueOf(id)), null);
+        }
     }
 
     /**
@@ -531,6 +681,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      */
     public <T> T save(T entity, String eventTopic, List<DomainEvent> additionalEvents) {
         RegisteredEntity meta = resolve(entity.getClass());
+        restoreOnRepeat(entity);
         applyCreateAudit(entity, meta);
         Map<String, Object> data = EntityBeanMapper.toMap(entity, meta);
         prepareOutbox(eventTopic != null || !additionalEvents.isEmpty());
@@ -546,7 +697,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
                 // the row was actually inserted with.
                 writeId(entity, meta, generatedId);
             }
-            events.add(outbox.record(session, eventsOf(eventTopic, entity, additionalEvents)));
+            events.add(eventsOf(eventTopic, entity, additionalEvents));
             return entity;
         });
     }
@@ -590,6 +741,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      */
     public <T> T update(T entity, String eventTopic, List<DomainEvent> additionalEvents) {
         RegisteredEntity meta = resolve(entity.getClass());
+        restoreOnRepeat(entity);
         applyUpdateAudit(entity, meta);
         prepareOutbox(eventTopic != null || !additionalEvents.isEmpty());
         return write((session, events) -> {
@@ -598,7 +750,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
             // Hibernate 7: update(entityName, ...) is gone. merge() is the standardized
             // replacement — copies state from the detached map onto the managed instance.
             session.merge(meta.entityName(), data);
-            events.add(outbox.record(session, eventsOf(eventTopic, entity, additionalEvents)));
+            events.add(eventsOf(eventTopic, entity, additionalEvents));
             return entity;
         });
     }
@@ -634,7 +786,6 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
                                  .setParameter("value", value)
                                  .setParameter("id", id)
                                  .executeUpdate();
-            evictAfterMutation(session, meta, id);
             return updated;
         });
     }
@@ -729,9 +880,8 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
             }
             int updated = query.setParameter("id", id)
                                .executeUpdate();
-            evictAfterMutation(session, meta, id);
-            events.add(outbox.record(session, updated == 0 ? List.of()
-                    : eventsOf(eventTopic, eventTopic == null ? null : readInTransaction(session, type, meta, id), additionalEvents)));
+            events.add(updated == 0 ? List.of()
+                    : eventsOf(eventTopic, eventTopic == null ? null : readInTransaction(session, type, meta, id), additionalEvents));
             return updated;
         });
     }
@@ -1009,9 +1159,11 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
             Object managed = session.find(meta.entityName(), id);
             Object deleted = eventTopic == null ? null : toBean(type, meta, managed);
             if (managed != null) {
+                forgetLock(meta, id);
                 session.remove(managed);
+                removeTranslations(session, meta, id);
             }
-            events.add(outbox.record(session, eventsOf(eventTopic, deleted, List.of())));
+            events.add(eventsOf(eventTopic, deleted, List.of()));
             return null;
         });
     }
@@ -1068,6 +1220,23 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         return meta.isPresent() ? OptionalLong.of(count(meta.get()
                                                             .entityClass(),
                 criteria)) : OptionalLong.empty();
+    }
+
+    /**
+     * {@link #totals(Class, Criteria, List, String)} of a GENERATED entity named as in
+     * {@link #countGenerated(String, String, Criteria)}, over the base values - a {@code notExists}
+     * check with {@code having:} on a model it cannot compile against (dirigible #9106).
+     *
+     * @param genFolder the owner model's generated folder name
+     * @param entity the entity's name
+     * @param criteria the query criteria
+     * @param sumProperties the numeric properties to sum; may be empty
+     * @return the count and the sums, or empty when no such entity is registered - its model is not
+     *         deployed
+     */
+    public Optional<Totals> totalsGenerated(String genFolder, String entity, Criteria criteria, List<String> sumProperties) {
+        return entityManager.findGenerated(genFolder, entity)
+                            .map(meta -> totals(meta.entityClass(), criteria, sumProperties, null));
     }
 
     /**
@@ -1388,6 +1557,162 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         });
     }
 
+    /**
+     * The rows of an entity counted, summed and averaged by group, in a language (dirigible #9352): a
+     * key or a condition on a translatable property of a multilingual entity reads its translation, as
+     * in {@link #totals(Class, Criteria, List, String)}. A group of fewer rows than the query's minimum
+     * is not answered; that one was left out is told, never which or how many. A measure of an answered
+     * group that fewer rows than the minimum have a value for is not answered either: it is
+     * {@code null}, as where no row has one.
+     *
+     * @param <T> the entity type
+     * @param type the entity class
+     * @param query what to group by, what to compute and which rows to count
+     * @param language the language code to read in, or {@code null} for the base values
+     * @return the groups, in the query's order
+     */
+    public <T> Groups groups(Class<T> type, GroupedQuery query, String language) {
+        RegisteredEntity meta = resolve(type);
+        return read(session -> {
+            boolean translated = translates(meta, language);
+            TranslatedRead read = translated ? new TranslatedRead(meta, language, null) : null;
+            UnaryOperator<String> expression = translated ? read::expression : property -> TranslatedRead.ALIAS + "." + property;
+            List<String> keys = new ArrayList<>();
+            for (GroupedQuery.Key key : query.keys()) {
+                String reference = expression.apply(key.property());
+                keys.add(key.period() == null ? reference
+                        : key.period()
+                             .expression(reference));
+            }
+            List<String> measures = new ArrayList<>();
+            for (GroupedQuery.Measure measure : query.measures()) {
+                // a sum or an average skips the rows without a value, so the minimum is held to the values
+                // it is computed from: of fewer, it would be one record's value in a group of many rows
+                String value = expression.apply(measure.property());
+                measures.add("case when count(" + value + ") >= :" + GROUP_MINIMUM_PARAMETER + " then " + measure.function()
+                                                                                                                 .hql()
+                        + "(" + value + ") end");
+            }
+            StringBuilder source = new StringBuilder(translated ? read.from() : "from " + meta.entityName() + " " + TranslatedRead.ALIAS);
+            String where = translated ? read.where(query.where()) : query.where();
+            if (where != null && !where.isBlank()) {
+                source.append(" where ")
+                      .append(where);
+            }
+            if (!keys.isEmpty()) {
+                source.append(" group by ")
+                      .append(String.join(", ", keys));
+            }
+            StringBuilder select = new StringBuilder("select ");
+            keys.forEach(key -> select.append(key)
+                                      .append(", "));
+            select.append("count(*)");
+            measures.forEach(measure -> select.append(", ")
+                                              .append(measure));
+            if (keys.isEmpty()) {
+                // every row is one group: its size is held to the minimum here, a query without a
+                // group by having no having
+                Query<Object[]> total = session.createQuery(select.append(' ')
+                                                                  .append(source)
+                                                                  .toString(),
+                        Object[].class);
+                query.parameters()
+                     .forEach(total::setParameter);
+                if (!measures.isEmpty()) {
+                    total.setParameter(GROUP_MINIMUM_PARAMETER, query.minimumGroupSize());
+                }
+                if (translated) {
+                    total.setParameter(TranslatedRead.LANGUAGE_PARAMETER, language);
+                }
+                Groups.Group all = group(query, total.getSingleResult());
+                boolean answered = all.count() >= query.minimumGroupSize();
+                return new Groups(answered ? List.of(all) : List.of(), !answered && all.count() > 0, false);
+            }
+            Map<String, Object> parameters = translated ? read.parameters(query.parameters()) : query.parameters();
+            parameters.put(GROUP_MINIMUM_PARAMETER, query.minimumGroupSize());
+            select.append(' ')
+                  .append(source)
+                  .append(" having count(*) >= :")
+                  .append(GROUP_MINIMUM_PARAMETER)
+                  .append(groupOrder(query, keys, measures));
+            Query<Object[]> groups = session.createQuery(select.toString(), Object[].class);
+            parameters.forEach(groups::setParameter);
+            if (query.limit() > 0) {
+                groups.setMaxResults(query.limit() + 1);
+            }
+            List<Groups.Group> answered = new ArrayList<>();
+            for (Object[] row : groups.getResultList()) {
+                answered.add(group(query, row));
+            }
+            boolean more = query.limit() > 0 && answered.size() > query.limit();
+            if (more) {
+                answered = answered.subList(0, query.limit());
+            }
+
+            boolean smallGroupsLeftOut = false;
+            if (query.minimumGroupSize() > 1) {
+                Query<Long> small =
+                        session.createQuery("select count(*) " + source + " having count(*) < :" + GROUP_MINIMUM_PARAMETER, Long.class);
+                parameters.forEach(small::setParameter);
+                small.setMaxResults(1);
+                smallGroupsLeftOut = !small.getResultList()
+                                           .isEmpty();
+            }
+            return new Groups(List.copyOf(answered), smallGroupsLeftOut, more);
+        });
+    }
+
+    /**
+     * The order of the groups: by their keys where one is a period, so that time reads forward;
+     * otherwise the largest first, by the measure the query names or by the number of rows, the keys
+     * after it so that the same call answers the same order.
+     */
+    private static String groupOrder(GroupedQuery query, List<String> keys, List<String> measures) {
+        List<String> terms = new ArrayList<>();
+        boolean byPeriod = query.keys()
+                                .stream()
+                                .anyMatch(key -> key.period() != null);
+        if (!byPeriod) {
+            terms.add((query.orderMeasure() < 0 ? "count(*)" : measures.get(query.orderMeasure())) + " desc nulls last");
+        }
+        keys.forEach(key -> terms.add(key + " asc nulls last"));
+        return " order by " + String.join(", ", terms);
+    }
+
+    /** One answered row as a group: its keys, a period by its name, then its size and its measures. */
+    private static Groups.Group group(GroupedQuery query, Object[] row) {
+        List<GroupedQuery.Key> keys = query.keys();
+        List<Object> values = new ArrayList<>();
+        for (int i = 0; i < keys.size(); i++) {
+            GroupedQuery.Period period = keys.get(i)
+                                             .period();
+            values.add(period == null || row[i] == null ? row[i] : period.label(((Number) row[i]).longValue()));
+        }
+        long count = ((Number) row[keys.size()]).longValue();
+        List<BigDecimal> measures = new ArrayList<>();
+        for (int i = 0; i < query.measures()
+                                 .size(); i++) {
+            measures.add(measureOf(row[keys.size() + 1 + i]));
+        }
+        return new Groups.Group(Collections.unmodifiableList(values), count, Collections.unmodifiableList(measures));
+    }
+
+    /**
+     * A measure as the exact decimal the database answered; an average, which the database answers as a
+     * floating-point number, to six decimal places.
+     */
+    private static BigDecimal measureOf(Object value) {
+        return switch (value) {
+            case null -> null;
+            case BigDecimal decimal -> decimal;
+            case Double average -> BigDecimal.valueOf(average)
+                                             .setScale(GROUP_AVERAGE_SCALE, java.math.RoundingMode.HALF_UP)
+                                             .stripTrailingZeros();
+            case Number number -> new BigDecimal(number.toString());
+            default -> throw new IllegalStateException("A measure of [" + value.getClass() + "] is not numeric");
+        };
+    }
+
     private static BigDecimal toDecimal(Object sum) {
         return switch (sum) {
             case null -> BigDecimal.ZERO;
@@ -1453,22 +1778,25 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
 
     /**
      * Put back, onto an entity about to be updated, the stored base value of every translatable
-     * property the record has a translation of in the language - so a record read translated and
-     * written whole keeps its base values (dirigible #8735). Without a language, for an entity that is
-     * not multilingual, or for a record without a translation in the language, the entity is returned
-     * as it is and the stored row is not read.
+     * property the record has a translation of in the language and the entity still carries unchanged -
+     * so a record read translated and written whole keeps its base values (dirigible #8735). A property
+     * whose value differs from its translation is an edit of the translation, which the application
+     * does not store (the language table is read only): it is left as sent and named in the answer, for
+     * the caller to refuse rather than drop (dirigible #9597). Without a language, for an entity that
+     * is not multilingual, or for a record without a translation in the language, the entity is left as
+     * it is and the stored row is not read.
      *
      * @param <T> the entity type
      * @param type the entity class
      * @param entity the entity about to be updated, changed in place
      * @param language the language code the write is made in, or {@code null}
-     * @return the same entity
+     * @return the fields whose value differs from their translation in the language, empty when none
      */
-    public <T> T keepBaseValues(Class<T> type, T entity, String language) {
+    public <T> List<String> keepBaseValues(Class<T> type, T entity, String language) {
         RegisteredEntity meta = resolve(type);
         Object id = entity == null ? null : idOf(entity);
         if (id == null || !translates(meta, language)) {
-            return entity;
+            return List.of();
         }
         List<RegisteredEntity.PropertyInfo> properties = meta.translations()
                                                              .properties();
@@ -1480,30 +1808,35 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
                                        .entityName())
                            .append(" l where l.Language = :language and l.Id = :id")
                            .toString();
-        read(session -> {
+        return read(session -> {
             List<Object[]> rows = session.createQuery(hql, Object[].class)
                                          .setParameter("language", language)
                                          .setParameter("id", id)
                                          .getResultList();
             if (rows.isEmpty()) {
-                return null;
+                return List.of();
             }
             Map<String, Object> stored = mapById(session, meta, id);
             if (stored == null) {
-                return null;
+                return List.of();
             }
             Object[] translation = rows.get(0);
+            List<String> edited = new ArrayList<>();
             for (int i = 0; i < properties.size(); i++) {
-                if (translation[i + 1] != null) {
-                    writeField(entity, properties.get(i)
-                                                 .field(),
-                            stored.get(properties.get(i)
-                                                 .propertyName()));
+                if (translation[i + 1] == null) {
+                    continue;
+                }
+                Field field = properties.get(i)
+                                        .field();
+                if (Objects.equals(translation[i + 1], readField(entity, field))) {
+                    writeField(entity, field, stored.get(properties.get(i)
+                                                                   .propertyName()));
+                } else {
+                    edited.add(field.getName());
                 }
             }
-            return null;
+            return edited;
         });
-        return entity;
     }
 
     /** How many ids one overlay query binds - below every supported database's parameter limit. */
@@ -1570,6 +1903,17 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
                                              .field(),
                         row[i + 1]);
             }
+        }
+    }
+
+    private static Object readField(Object entity, Field field) {
+        try {
+            field.setAccessible(true);
+            return field.get(entity);
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException("Cannot read [" + field.getName() + "] of " + entity.getClass()
+                                                                                                .getName(),
+                    e);
         }
     }
 
@@ -1646,80 +1990,48 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
     }
 
     /**
-     * Drops the session's cached copy of the row a bulk mutation query just wrote, inside a unit of
-     * work — the symmetric half of {@link #flushBeforeMutation(Session)}. A targeted update executes
-     * straight against the connection and never touches the persistence context, so the instance the
-     * session is holding for that id still carries the PRE-mutation values; and an HQL entity query by
-     * id resolves to the already-managed instance rather than to the row it just read, so the follow-up
-     * read hands back exactly those stale values. That made a topic-bearing
-     * {@link #updateProperties(Class, Object, Map, String)} publish the OLD totals from inside a unit
-     * (a create-from copying lines and then re-summing the header), and a generated repository's
-     * {@code history} trail record {@code before == after} — an entry saying the write happened with
-     * nothing moved (issue #7135). Evicting after the mutation makes the next read reload the row, so
-     * the payload really is the row as the statement left it. It runs after
-     * {@link #flushBeforeMutation} and the mutation itself, so there is nothing pending on the instance
-     * to lose. Outside a unit each call has its own session with no cached instance, so it no-ops.
+     * Removes a deleted record's rows from its language table, in the deleting transaction (dirigible
+     * #9597): nothing else references them by a foreign key, so they would outlive the record. The
+     * language table is mapped read only, hence a native statement, quoted the way the dialect quotes.
      */
-    private static void evictAfterMutation(Session session, RegisteredEntity meta, Object id) {
-        if (UNIT_OF_WORK.get() == null) {
+    private static void removeTranslations(Session session, RegisteredEntity meta, Object id) {
+        if (meta.translations() == null) {
             return;
         }
-        PersistenceContext context = session.unwrap(SharedSessionContractImplementor.class)
-                                            .getPersistenceContextInternal();
-        // Hibernate creates the map with the session's first managed entity, so a unit whose first act
-        // is this targeted write (a task listener stamping its record, #9248) holds none: nothing to evict.
-        Map<EntityKey, EntityHolder> holders = context.getEntityHoldersByKey();
-        if (holders == null) {
-            return;
-        }
-        for (Map.Entry<EntityKey, EntityHolder> held : new ArrayList<>(holders.entrySet())) {
-            if (!meta.entityName()
-                     .equals(held.getKey()
-                                 .getEntityName())
-                    || !sameId(held.getKey()
-                                   .getIdentifier(),
-                            id)) {
-                continue;
-            }
-            Object managed = held.getValue()
-                                 .getEntity();
-            if (managed != null) {
-                session.evict(managed);
-            }
-        }
-    }
-
-    /**
-     * Whether a key the session filed the row under is the id this mutation wrote. The store's ids
-     * arrive as whatever the caller had — an {@code Integer} literal from a path parameter, a
-     * {@code String} from a query — while the session keys the row under the mapped identifier type, so
-     * the two can denote one row and still not be {@code equals}. Their textual forms decide it then,
-     * which is exact for the integral and string keys an entity id is.
-     */
-    private static boolean sameId(Object key, Object id) {
-        if (Objects.equals(key, id)) {
-            return true;
-        }
-        return key != null && id != null && String.valueOf(key)
-                                                  .equals(String.valueOf(id));
+        Dialect dialect = session.getSessionFactory()
+                                 .unwrap(SessionFactoryImplementor.class)
+                                 .getJdbcServices()
+                                 .getDialect();
+        String table = dialect.openQuote() + meta.translations()
+                                                 .tableName()
+                + dialect.closeQuote();
+        String idColumn = dialect.openQuote() + JavaEntityToHbmMapper.LANGUAGE_ROW_ID + dialect.closeQuote();
+        session.createNativeMutationQuery("delete from " + table + " where " + idColumn + " = :id")
+               .setParameter("id", id)
+               .executeUpdate();
     }
 
     /**
      * Runs a write on the thread's open unit of work when there is one — its transaction commits it,
-     * and its collector dispatches the events afterwards — otherwise in a transaction of its own.
+     * which records and dispatches the events of all its writes — otherwise in a transaction of its
+     * own.
      */
     private <R> R write(Write<R> work) {
         UnitOfWork joined = UNIT_OF_WORK.get();
         if (joined != null) {
-            return work.apply(joined.session, joined.events);
+            R result = work.apply(joined.session, joined.events);
+            release(joined.session);
+            return result;
         }
         try (Session session = entityManager.getSessionFactory()
                                             .openSession()) {
             Transaction tx = session.beginTransaction();
-            List<EventOutbox.Batch> events = new ArrayList<>(1);
+            EventOutbox.Collector events = new EventOutbox.Collector(outbox);
+            EventOutbox.Batch batch;
             R result;
             try {
                 result = work.apply(session, events);
+                batch = events.record(session);
                 tx.commit();
             } catch (Throwable ex) {
                 // Throwable for the same reason as in inUnitOfWork: an Error must roll this write
@@ -1728,7 +2040,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
                 requireNoConcurrentWrite(ex);
                 throw ex;
             }
-            dispatch(events);
+            batch.dispatch();
             return result;
         }
     }
@@ -1740,7 +2052,9 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
     private <R> R read(Function<Session, R> work) {
         UnitOfWork joined = UNIT_OF_WORK.get();
         if (joined != null) {
-            return work.apply(joined.session);
+            R result = work.apply(joined.session);
+            release(joined.session);
+            return result;
         }
         try (Session session = entityManager.getSessionFactory()
                                             .openSession()) {
@@ -1748,35 +2062,92 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         }
     }
 
-    private static void dispatch(List<EventOutbox.Batch> events) {
-        for (EventOutbox.Batch batch : events) {
-            batch.dispatch();
-        }
+    /**
+     * Ends a store call made inside a unit of work: what it left pending is written to the database,
+     * and the session lets go of every row it holds (dirigible #9478). The unit's session lives as long
+     * as the unit, and every flush - the one before each read by id, each lock and each targeted write,
+     * and the one Hibernate runs before any query - compares every row the session holds with the state
+     * it was read in. A session that kept what the unit wrote and read therefore made each call cost as
+     * much as the unit had touched so far: a scheduled generation writing one parent, 600 children and
+     * 23 lines under each took over three times as long per row as one with 100 children, with four
+     * fifths of its thread's samples inside that comparison.
+     *
+     * <p>
+     * Nothing is lost with the rows: a caller is handed a bean copied from the row and never the
+     * session's own instance, the transaction and its row locks belong to the connection, and a later
+     * read is answered by the database, which has every write of the unit. For the same reason no call
+     * is handed a row as an earlier call left it in memory - the copy a targeted write did not touch,
+     * or the instance of a row the unit inserted, which a later {@code merge} did not find.
+     */
+    private static void release(Session session) {
+        session.flush();
+        session.clear();
     }
 
-    /** A store write: the session to write on, and where to collect the events it recorded. */
+    /** A store write: the session to write on, and where to collect the events it raises. */
     @FunctionalInterface
     private interface Write<R> {
 
-        R apply(Session session, List<EventOutbox.Batch> events);
+        R apply(Session session, EventOutbox.Collector events);
     }
 
-    /** The session, transaction and pending event batches of an open {@link #inUnitOfWork} block. */
+    /** A row by its entity and the string form of its key: callers box one key differently. */
+    private record LockedRow(String entityName, String id) {
+    }
+
+    /** A change of what a unit holds, with the mode it replaced ({@code null} for none). */
+    private record LockChange(LockedRow row, LockModeType previous) {
+    }
+
+    /** The session, transaction, locks and pending events of an open {@link #inUnitOfWork} block. */
     private static final class UnitOfWork {
 
         private final Session session;
 
         private final Transaction transaction;
 
-        private final List<EventOutbox.Batch> events = new ArrayList<>();
+        /**
+         * The events of the unit's writes, recorded in the outbox together as the unit's last act: in the
+         * same transaction as the rows they are about, in batches instead of a statement each (#9525).
+         */
+        private final EventOutbox.Collector events;
 
-        private UnitOfWork(Session session) {
+        /** The row locks this unit's transaction holds. */
+        private final Map<LockedRow, LockModeType> locks = new HashMap<>();
+
+        /** How {@link #locks} came about, for a nested unit's rollback to undo. */
+        private final List<LockChange> lockChanges = new ArrayList<>();
+
+        /** What runs once the unit has ended - see {@link #runAfter(Runnable)}. */
+        private final List<Runnable> after;
+
+        /** The entities put back before the unit is run again; {@code null} when it never is. */
+        private final Deque<EntitySnapshot> given;
+
+        private UnitOfWork(Session session, EventOutbox.Collector events, List<Runnable> after, Deque<EntitySnapshot> given) {
             this.session = session;
+            this.events = events;
+            this.after = after;
+            this.given = given;
             this.transaction = session.beginTransaction();
         }
 
-        private void dispatch() {
-            JavaEntityStore.dispatch(events);
+        /** Notes what the unit now holds on a row, {@code null} for nothing. */
+        private void changeLock(LockedRow row, LockModeType mode) {
+            LockModeType previous = mode == null ? locks.remove(row) : locks.put(row, mode);
+            lockChanges.add(new LockChange(row, previous));
+        }
+
+        /** Undoes every change noted after the first {@code count}, the latest first. */
+        private void revertLocks(int count) {
+            for (int i = lockChanges.size() - 1; i >= count; i--) {
+                LockChange change = lockChanges.remove(i);
+                if (change.previous() == null) {
+                    locks.remove(change.row());
+                } else {
+                    locks.put(change.row(), change.previous());
+                }
+            }
         }
     }
 
@@ -1797,8 +2168,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      */
     private static void requireNoConcurrentWrite(Throwable failure) {
         if (!(failure instanceof ConcurrentWriteException) && isConcurrentWrite(failure)) {
-            throw new ConcurrentWriteException("The record was changed by another write while this one was in progress - nothing was"
-                    + " saved; reload it and try again", failure);
+            throw ConcurrentWriteException.collided(failure);
         }
     }
 

@@ -259,4 +259,33 @@ class ResolveIntentTest {
                      .anyMatch(issue -> issue.contains("from references unknown entity [Missing]")),
                 "got: " + ex.getIssues());
     }
+
+    /**
+     * The as-of mode (#7916): a dated series has only a start, so the lookup takes the newest row on or
+     * before the date. It parses with {@code start} alone and is refused without one, with an
+     * {@code end}, or with a value that is not a boolean.
+     */
+    @Test
+    void parsesAnAsOfLookupAndRefusesItsMisuse() {
+        String asOf = "between: { start: validFrom, value: violationAt, asOf: true }";
+        String period = "between: { start: validFrom, end: validTo, value: violationAt }";
+        assertEquals("true", IntentParser.parse(VALID.replace(period, asOf))
+                                         .getResolves()
+                                         .get(0)
+                                         .getBetween()
+                                         .get("asOf"));
+        assertRefused(VALID.replace(period, "between: { value: violationAt, asOf: true }"), "between.asOf needs between.start");
+        assertRefused(VALID.replace(period, "between: { start: validFrom, end: validTo, value: violationAt, asOf: true }"),
+                "between.asOf takes no between.end");
+        assertRefused(VALID.replace(period, "between: { start: validFrom, value: violationAt, asOf: newest }"),
+                "between.asOf [newest] must be true or false");
+    }
+
+    private static void assertRefused(String yaml, String expected) {
+        IntentValidationException ex = assertThrows(IntentValidationException.class, () -> IntentParser.parse(yaml));
+        assertTrue(ex.getIssues()
+                     .stream()
+                     .anyMatch(issue -> issue.contains(expected)),
+                "got: " + ex.getIssues());
+    }
 }

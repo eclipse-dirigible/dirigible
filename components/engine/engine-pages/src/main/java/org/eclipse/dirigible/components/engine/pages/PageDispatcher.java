@@ -84,11 +84,15 @@ class PageDispatcher {
 
     private final SiteAddresses addresses;
 
-    PageDispatcher(PageRoutes routes, PageTemplates templates, PageCatalogs catalogs, SiteAddresses addresses) {
+    private final ReservedRoutes reservedRoutes;
+
+    PageDispatcher(PageRoutes routes, PageTemplates templates, PageCatalogs catalogs, SiteAddresses addresses,
+            ReservedRoutes reservedRoutes) {
         this.routes = routes;
         this.templates = templates;
         this.catalogs = catalogs;
         this.addresses = addresses;
+        this.reservedRoutes = reservedRoutes;
     }
 
     /**
@@ -98,7 +102,9 @@ class PageDispatcher {
      * @param path the requested path, relative to the site
      * @param request the request
      * @param access who the request is served to; a secured answer is never indexed nor kept by a
-     *        shared cache, and a secured site has no sitemap and no robots file
+     *        shared cache, and a secured site has no sitemap and no robots file. A public site has no
+     *        page on a route an access constraint reserves for a role: it is answered as a page that
+     *        does not exist, whoever asks
      * @return the answer
      */
     PageResponse dispatch(String project, PathContainer path, HttpServletRequest request, PageAccess access) {
@@ -115,12 +121,13 @@ class PageDispatcher {
         SiteAddress address = addresses.of(project, request, access);
         String requested = path.value();
         if (access == PageAccess.PUBLIC && SITEMAP.equals(requested)) {
-            return PageResponse.file(SitemapWriter.sitemap(address, sitemapEntries(site)), PageResponse.XML);
+            return PageResponse.file(SitemapWriter.sitemap(address, publicEntries(project, sitemapEntries(site))), PageResponse.XML);
         }
         if (access == PageAccess.PUBLIC && ROBOTS.equals(requested)) {
             return PageResponse.file(SitemapWriter.robots(address), PageResponse.TEXT);
         }
-        Optional<PageRoutes.Match> match = routes.match(project, path);
+        Optional<PageRoutes.Match> match = routes.match(project, path)
+                                                 .filter(found -> access == PageAccess.SECURED || !reservedRoutes.reserves(project, path));
         Optional<String> language = match.flatMap(found -> PageLanguages.of(found.variables()));
         if (language.isEmpty()) {
             if (match.isEmpty() && routes.isInstalling()) {
@@ -251,6 +258,28 @@ class PageDispatcher {
                     entries.size(), SitemapWriter.MAX_ENTRIES);
         }
         return entries;
+    }
+
+    /**
+     * The entries of a public sitemap: the pages the public site serves, so none on a reserved route.
+     * Only the entries a sitemap has room for are looked at.
+     */
+    private List<SitemapEntry> publicEntries(String project, List<SitemapEntry> entries) {
+        return entries.stream()
+                      .limit(SitemapWriter.MAX_ENTRIES)
+                      .filter(entry -> isPublic(project, entry))
+                      .toList();
+    }
+
+    /** An entry whose path cannot be read is left out: nothing says its page is public. */
+    private boolean isPublic(String project, SitemapEntry entry) {
+        try {
+            return !reservedRoutes.reserves(project, PathContainer.parsePath(entry.path()));
+        } catch (IllegalArgumentException e) {
+            LOGGER.warn("The sitemap entry [{}] of project [{}] is left out: its path cannot be read", LogSanitizer.sanitize(entry.path()),
+                    LogSanitizer.sanitize(project), e);
+            return false;
+        }
     }
 
     private static Map<String, List<String>> queryOf(HttpServletRequest request) {

@@ -14,7 +14,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.base.i18n.CatalogMessages.CatalogReader;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.google.gson.JsonParseException;
 
 /**
  * What a Generate of a model does to the check messages of the model's catalogs in the other
@@ -31,6 +36,8 @@ import org.eclipse.dirigible.components.base.i18n.CatalogMessages.CatalogReader;
  */
 final class ModelCatalogMigration {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(ModelCatalogMigration.class);
+
     /** The plural categories a catalog key may end in, as i18next names them. */
     private static final List<String> PLURAL_CATEGORIES = List.of("zero", "one", "two", "few", "many", "other");
 
@@ -42,8 +49,10 @@ final class ModelCatalogMigration {
      *
      * @param changed whether the catalog changed
      * @param kept the plain keys left as they are, because their text is the project's own
+     * @param unread the plain keys left as they are because the platform's catalog in the language
+     *        cannot be read (#9498), each with what the parser says
      */
-    record Result(boolean changed, List<String> kept) {
+    record Result(boolean changed, List<String> kept, Map<String, String> unread) {
     }
 
     /**
@@ -63,6 +72,7 @@ final class ModelCatalogMigration {
     static Result migrate(Map<String, Object> checks, Map<String, Object> written, String language, CatalogReader platform) {
         Map<String, Object> migrated = new LinkedHashMap<>();
         List<String> kept = new ArrayList<>();
+        Map<String, String> unread = new LinkedHashMap<>();
         boolean changed = false;
         for (Map.Entry<String, Object> entry : checks.entrySet()) {
             String key = entry.getKey();
@@ -70,8 +80,18 @@ final class ModelCatalogMigration {
                 migrated.put(key, entry.getValue());
                 continue;
             }
-            Map<String, String> forms = platformForms(key, language, platform);
-            String old = platform.read(language, PLATFORM_CHECKS + key);
+            Map<String, String> forms;
+            String old;
+            try {
+                forms = platformForms(key, language, platform);
+                old = platform.read(language, PLATFORM_CHECKS + key);
+            } catch (JsonParseException e) {
+                LOGGER.debug("The platform's [{}] catalog cannot be read for [checks.{}]", LogSanitizer.sanitize(language),
+                        LogSanitizer.sanitize(key), e);
+                migrated.put(key, entry.getValue());
+                unread.put(key, ModelJson.parseError(e));
+                continue;
+            }
             if (old != null && old.equals(entry.getValue()) && forms.containsKey(key + "_other")) {
                 migrated.putAll(forms);
                 changed = true;
@@ -84,7 +104,7 @@ final class ModelCatalogMigration {
             checks.clear();
             checks.putAll(migrated);
         }
-        return new Result(changed, kept);
+        return new Result(changed, kept, unread);
     }
 
     /**

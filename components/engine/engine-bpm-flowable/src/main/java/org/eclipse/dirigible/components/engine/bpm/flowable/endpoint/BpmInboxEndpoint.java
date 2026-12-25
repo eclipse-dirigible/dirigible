@@ -67,8 +67,8 @@ public class BpmInboxEndpoint extends BaseEndpoint {
      * ({@code includeIdentityLinks}), and the process instances of the whole listing are read together
      * rather than once per instance (#7232) - an approval inbox is mostly ONE open task per instance,
      * so per instance was still per row. With the label catalogs resolved once per definition, a page
-     * costs the task query, the instance read and a catalog read per process definition, whatever its
-     * size.
+     * costs the task query, its variable read (issue #9346), the instance read and a catalog read per
+     * process definition, whatever its size.
      *
      * @param tasks the tasks, with their process variables loaded
      * @return the DTOs, without the tasks completed while the list was being built

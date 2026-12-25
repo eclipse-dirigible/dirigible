@@ -156,7 +156,7 @@
   <!-- New folder dialog -->
   <div x-h-dialog-overlay :data-open="newFolderOpen">
     <div x-h-dialog>
-      <div x-h-dialog-header><h2 x-h-dialog-title x-text="T('application-core:shell.documents.newFolder', 'New folder')"></h2><button x-h-dialog-close @click="newFolderOpen = false" :aria-label="T('application-core:shell.documents.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button></div>
+      <div x-h-dialog-header><h2 x-h-dialog-title x-text="T('application-core:shell.documents.newFolder', 'New folder')"></h2></div>
       <div x-h-dialog-content>
         <div x-h-field>
           <label x-h-label for="nf" x-text="T('application-core:shell.documents.folderName', 'Folder name')"></label>
@@ -177,7 +177,6 @@
     <div x-h-dialog>
       <div x-h-dialog-header>
         <h2 x-h-dialog-title x-text="T('application-core:shell.documents.manageAccess', 'Manage access')"></h2>
-        <button x-h-dialog-close @click="accessOpen = false" :aria-label="T('application-core:shell.documents.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
       </div>
       <div x-h-dialog-content>
         <p class="text-sm text-muted-foreground mb-3">
@@ -243,7 +242,7 @@
   <!-- Rename dialog -->
   <div x-h-dialog-overlay :data-open="renameOpen">
     <div x-h-dialog>
-      <div x-h-dialog-header><h2 x-h-dialog-title x-text="T('application-core:shell.documents.rename', 'Rename')"></h2><button x-h-dialog-close @click="renameOpen = false" :aria-label="T('application-core:shell.documents.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button></div>
+      <div x-h-dialog-header><h2 x-h-dialog-title x-text="T('application-core:shell.documents.rename', 'Rename')"></h2></div>
       <div x-h-dialog-content>
         <div x-h-field>
           <label x-h-label for="rn" x-text="T('application-core:shell.documents.newName', 'New name')"></label>
@@ -261,7 +260,7 @@
   <!-- Delete dialog -->
   <div x-h-dialog-overlay :data-open="deleteOpen">
     <div x-h-dialog>
-      <div x-h-dialog-header><h2 x-h-dialog-title x-text="T('application-core:shell.documents.delete', 'Delete')"></h2><button x-h-dialog-close @click="deleteOpen = false" :aria-label="T('application-core:shell.documents.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button></div>
+      <div x-h-dialog-header><h2 x-h-dialog-title x-text="T('application-core:shell.documents.delete', 'Delete')"></h2></div>
       <div x-h-dialog-content>
         <p x-text="T('application-core:shell.documents.deleteConfirm', deleteTargets.length === 1 ? 'Delete {{name}}? This cannot be undone.' : 'Delete {{count}} items? This cannot be undone.', { count: deleteTargets.length, name: deleteTargets[0] && deleteTargets[0].name })"></p>
       </div>

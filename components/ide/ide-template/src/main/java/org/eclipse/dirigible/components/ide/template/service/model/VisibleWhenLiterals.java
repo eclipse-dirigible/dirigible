@@ -92,17 +92,28 @@ final class VisibleWhenLiterals {
      */
     static String formExpression(String condition, Map<String, Object> entity) {
         List<Term> terms = terms(condition);
-        if (terms.isEmpty()) {
-            return null;
-        }
+        return terms.isEmpty() ? null : html(expression(terms, entity, "form"));
+    }
+
+    /**
+     * Terms as the boolean expression a generated page evaluates against a record: the one rendering
+     * behind a field's {@link #formExpression gate} and a check's {@link RequiredByChecks required
+     * marker}. A value the record does not hold yet reads as the property's default.
+     *
+     * @param terms the terms, at least one
+     * @param entity the entity the terms read, for the compared properties' defaults
+     * @param record the name of the variable holding the record
+     * @return the expression, not escaped for HTML
+     */
+    static String expression(List<Term> terms, Map<String, Object> entity, String record) {
         List<String> parts = new ArrayList<>();
         for (Term term : terms) {
-            String read = "form." + term.property();
+            String read = record + "." + term.property();
             String absent = "'" + JsLiterals.escape(defaultOf(entity, term.property())) + "'";
             parts.add("(" + read + " == null || " + read + " === '' ? " + absent + " : String(" + read + ")) "
                     + (term.equal() ? "===" : "!==") + " '" + JsLiterals.escape(term.value()) + "'");
         }
-        return html(String.join(" && ", parts));
+        return String.join(" && ", parts);
     }
 
     /**

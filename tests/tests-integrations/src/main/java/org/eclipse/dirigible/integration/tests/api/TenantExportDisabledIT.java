@@ -53,11 +53,16 @@ class TenantExportDisabledIT extends IntegrationTest {
            .andExpect(status().isNotFound());
         mvc.perform(delete(EXPORTS + "/1").with(user("admin").roles("ADMINISTRATOR")))
            .andExpect(status().isNotFound());
+        // the public end of an archive's link is part of the export too
+        mvc.perform(get("/public/tenant-export/some-token"))
+           .andExpect(status().isNotFound());
     }
 
     @Test
     void noExportBeanExists() {
-        for (String type : new String[] {"TenantExportEndpoint", "TenantExportService", "TenantExportHousekeeping"}) {
+        for (String type : new String[] {"TenantExportEndpoint", "TenantExportService", "TenantExportHousekeeping",
+                "TenantExportProvisioningEndpoint", "TenantExportProvisioningService", "TenantExportLinkEndpoint", "TenantExportCounters",
+                "TenantExportRunsWhileSuspended"}) {
             boolean present = Arrays.stream(applicationContext.getBeanDefinitionNames())
                                     .map(applicationContext::getType)
                                     .anyMatch(found -> found != null && found.getName()

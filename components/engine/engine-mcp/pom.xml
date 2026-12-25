@@ -32,6 +32,12 @@
 			<artifactId>dirigible-components-api-modules-java</artifactId>
 		</dependency>
 
+		<!-- What was fetched or recorded a moment ago: an assistant's metadata document, a person's roles -->
+		<dependency>
+			<groupId>com.github.ben-manes.caffeine</groupId>
+			<artifactId>caffeine</artifactId>
+		</dependency>
+
 		<!-- Test -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>

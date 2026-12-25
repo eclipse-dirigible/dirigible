@@ -14,6 +14,7 @@ import org.eclipse.dirigible.components.engine.template.GenerationException;
 import org.eclipse.dirigible.components.engine.template.TemplateEngine;
 import org.eclipse.dirigible.components.engine.template.TemplateEnginesManager;
 import org.eclipse.dirigible.components.ide.template.domain.GenerationTemplateMetadataSource;
+import org.eclipse.dirigible.components.workspace.domain.WorkspacePaths;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.repository.api.IResource;
@@ -86,14 +87,15 @@ class ModelTemplateRenderer {
      * @throws IOException when the template exists nowhere
      */
     String readTemplate(String location) throws IOException {
+        String path = WorkspacePaths.relative(location);
         String registryPath = new RepositoryPath().append(IRepositoryStructure.PATH_REGISTRY_PUBLIC)
-                                                  .append(location)
+                                                  .append(path)
                                                   .build();
         IResource resource = repository.getResource(registryPath);
         if (resource.exists()) {
             return new String(resource.getContent(), StandardCharsets.UTF_8);
         }
-        try (InputStream in = ModelTemplateRenderer.class.getResourceAsStream("/META-INF/dirigible" + location)) {
+        try (InputStream in = ModelTemplateRenderer.class.getResourceAsStream("/META-INF/dirigible/" + path)) {
             if (in == null) {
                 throw new IOException("Template file at location '" + location + "' does not exist.");
             }

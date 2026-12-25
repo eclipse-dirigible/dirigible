@@ -34,15 +34,17 @@ import org.springframework.test.annotation.DirtiesContext;
 import io.restassured.response.ValidatableResponse;
 
 /**
- * A warning is confirmed by its check's {@code id:} - dirigible #9126.
+ * A warning is confirmed by its check's {@code id:} - dirigible #9126 - or, without one, by what
+ * the check is about - dirigible #9492.
  *
  * <p>
  * A warning's code was the check's position in its entity's {@code checks:} list, so a check added,
  * removed or moved changed the code of every warning after it and a client confirming a known
  * warning stopped confirming. This generates, compiles and runs one model twice - the second time
  * with a check inserted before the others and the rest reordered: the warning of a check with an
- * {@code id:} is answered as {@code <Entity>_<id>} both times and confirmed by it, its former
- * positional code confirms nothing, and only the check without an id answers its new position.
+ * {@code id:} is answered as {@code <Entity>_<id>} both times and confirmed by it, a positional
+ * code confirms nothing, and the check without an id answers {@code <Entity>_compare_<field>_<op>}
+ * both times too.
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class IntentWarningCodeIT extends IntegrationTest {
@@ -54,6 +56,7 @@ class IntentWarningCodeIT extends IntegrationTest {
     private static final String CONFIRM = "X-Confirm-Warnings";
     private static final String HIGH_DISCOUNT = "Customer_highDiscount";
     private static final String SAME_NAME = "Customer_sameName";
+    private static final String NEGATIVE_DISCOUNT = "Customer_compare_discount_ge";
     private static final long TIMEOUT_SECONDS = 90;
 
     private static final String DUPLICATE = """
@@ -89,18 +92,19 @@ class IntentWarningCodeIT extends IntegrationTest {
         assertCount(0);
         // ...and the id does.
         create("{\"Name\":\"Acme\",\"Discount\":80}", HIGH_DISCOUNT);
-        // So it is for a warning-only kind, and the check without an id keeps its position.
-        warned("{\"Name\":\"Acme\",\"Discount\":-1}", null, SAME_NAME, "Customer.compare.2");
-        create("{\"Name\":\"Acme\",\"Discount\":-1}", SAME_NAME + ",Customer.compare.2");
+        // So it is for a warning-only kind, and the check without an id is asked by what it is about.
+        warned("{\"Name\":\"Acme\",\"Discount\":-1}", null, SAME_NAME, NEGATIVE_DISCOUNT);
+        create("{\"Name\":\"Acme\",\"Discount\":-1}", SAME_NAME + "," + NEGATIVE_DISCOUNT);
         assertCount(2);
 
         // The same model with a check added in front and the rest reordered, generated and published again.
         deploy(LIMIT + NEGATIVE + DISCOUNT + DUPLICATE);
 
-        // The check without an id answers its new position - which also tells the new generation is live...
-        warned("{\"Name\":\"Borealis\",\"Discount\":-1}", null, "Customer.compare.1");
-        // ...while the ones with an id answer, and are confirmed by, the codes they had.
+        // The checks with an id answer, in their new order - which tells the new generation is live -
+        // the codes they had...
         warned("{\"Name\":\"Acme\",\"Discount\":80}", null, HIGH_DISCOUNT, SAME_NAME);
+        // ...and so does the check without an id, its subject unchanged by the reorder.
+        warned("{\"Name\":\"Borealis\",\"Discount\":-1}", null, NEGATIVE_DISCOUNT);
         create("{\"Name\":\"Acme\",\"Discount\":80}", HIGH_DISCOUNT + "," + SAME_NAME);
         assertCount(3);
     }

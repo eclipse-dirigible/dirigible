@@ -352,16 +352,17 @@ class ReportIntentGeneratorTest {
         // A debit line's share of a bucket is that bucket's CREDIT over the document's total credit
         // (excluding the line itself); the cast makes the share a fraction rather than integer division,
         // and the outer COALESCE gives a line with no counter side its full amount in the empty bucket.
-        String documentCredit =
-                "(SELECT SUM(COALESCE(JournalEntryItemDocumentTotal.\"JOURNAL_ENTRY_ITEM_CREDIT\", 0)) FROM \"LEDGER_JOURNAL_ENTRY_ITEM\" as JournalEntryItemDocumentTotal"
-                        + " WHERE JournalEntryItemDocumentTotal.\"JOURNAL_ENTRY_ITEM_JOURNAL_ENTRY\" = JournalEntryItem.\"JOURNAL_ENTRY_ITEM_JOURNAL_ENTRY\""
-                        + " AND JournalEntryItemDocumentTotal.\"JOURNAL_ENTRY_ITEM_ID\" <> JournalEntryItem.\"JOURNAL_ENTRY_ITEM_ID\")";
+        // The totals are aggregated once per document and joined, never summed per line (#9243).
+        String documentCredit = "DocumentTotals.\"TOTAL_CREDIT\" - COALESCE(JournalEntryItem.\"JOURNAL_ENTRY_ITEM_CREDIT\", 0)";
+        assertTrue(
+                view.contains(") as DocumentTotals ON DocumentTotals.\"DOCUMENT\" = JournalEntryItem.\"JOURNAL_ENTRY_ITEM_JOURNAL_ENTRY\""),
+                view);
         assertTrue(view.contains("COALESCE(CAST(COALESCE(JournalEntryItem.\"JOURNAL_ENTRY_ITEM_DEBIT\", 0) AS DECIMAL(34,12))"
                 + " * COALESCE(JournalEntryItemCorrespondent.\"JOURNAL_ENTRY_ITEM_CREDIT\", 0) / NULLIF(" + documentCredit + ", 0),"
                 + " COALESCE(JournalEntryItem.\"JOURNAL_ENTRY_ITEM_DEBIT\", 0)) as \"ALLOCATED_DEBIT\""), view);
         // ... and a credit line's share is the mirror image - the bucket's DEBIT over the total debit.
         assertTrue(view.contains(
-                "* COALESCE(JournalEntryItemCorrespondent.\"JOURNAL_ENTRY_ITEM_DEBIT\", 0) / NULLIF((SELECT SUM(COALESCE(JournalEntryItemDocumentTotal.\"JOURNAL_ENTRY_ITEM_DEBIT\", 0))"),
+                "* COALESCE(JournalEntryItemCorrespondent.\"JOURNAL_ENTRY_ITEM_DEBIT\", 0) / NULLIF(DocumentTotals.\"TOTAL_DEBIT\" - "),
                 view);
         // The split IS the parameter boundary: nothing in the view binds a named marker.
         assertFalse(view.contains(":fromDate") || view.contains(":toDate") || view.contains(":language"), view);
@@ -497,6 +498,24 @@ class ReportIntentGeneratorTest {
         assertFalse(query.substring(0, query.indexOf("\nFROM "))
                          .contains("_KEY"),
                 query);
+    }
+
+    /**
+     * #9560: the correspondence view bakes the parameter's left side, so it lowercases it there and the
+     * thin query lowercases the bound marker too - a like search ignores case on this path as well.
+     */
+    @Test
+    void aLikeParameterOnACorrespondenceReportIgnoresCase() {
+        IntentModel model = IntentParser.parse(GENERAL_LEDGER_INTENT.replace("correspondence: account.code",
+                "correspondence: account.code\n    parameters:\n      - { name: accountCode, target: account.code, op: like }"));
+        Map<String, Object> document = ReportIntentGenerator.buildForTest(TestContexts.context(model), model.getReports()
+                                                                                                            .get(0));
+        String view = ReportIntentGenerator.buildViewsForTest(TestContexts.context(model), model.getReports()
+                                                                                                .get(0))
+                                           .get("LEDGER_TRIAL_BALANCE_CORRESPONDENCE");
+        assertTrue(view.contains("LOWER(COALESCE(Account_.\"ACCOUNT_CODE\", '')) as \"PARAM_ACCOUNT_CODE\""), view);
+        String query = (String) document.get("query");
+        assertTrue(query.contains("LIKE '%' || LOWER(:accountCode) || '%'"), query);
     }
 
     /** #8102 for a cross-model target: its key comes from the owner model, like its table and label. */
@@ -1138,6 +1157,34 @@ class ReportIntentGeneratorTest {
     }
 
     /**
+     * #9610: a parameter's value is typed by the reader, looking at the translated column - so a
+     * parameter on a translated target compares the same COALESCE the column shows. A parameter on an
+     * untranslated column and the author's filter stay on the base table.
+     */
+    @Test
+    void aParameterOnATranslatedColumnComparesTheTranslation() {
+        IntentModel model = IntentParser.parse(MULTILINGUAL_INTENT.replace("""
+                    filter: "Unit.code != 'X'"
+                """, """
+                    filter: "Unit.code != 'X'"
+                    parameters:
+                      - { name: unitName, target: Unit.name, op: like }
+                      - { name: lineNote, target: note, op: like }
+                """));
+        String query = (String) ReportIntentGenerator.buildForTest(TestContexts.context(model), model.getReports()
+                                                                                                     .get(0))
+                                                     .get("query");
+
+        assertTrue(
+                query.contains("LOWER(COALESCE(COALESCE(Unit_LANG.\"Name\", Unit.\"UNIT_NAME\"), '')) LIKE '%' || LOWER(:unitName) || '%'"),
+                query);
+        assertTrue(query.contains("LOWER(COALESCE(Line.\"LINE_NOTE\", '')) LIKE '%' || LOWER(:lineNote) || '%'"), query);
+        assertTrue(query.contains("Unit.\"UNIT_CODE\" != 'X'"), query);
+        assertEquals(1, query.split("LEFT JOIN \"SHOP_UNIT_LANG\"", -1).length - 1,
+                "the parameter shares the column's language join: " + query);
+    }
+
+    /**
      * A key is not a label: {@code code} on the unit nomenclature is what a determination rule and a
      * report filter match on, so it declares {@code translatable: false} and has no language column at
      * all. The report must then read it from the base table like any other untranslated property -
@@ -1293,7 +1340,7 @@ class ReportIntentGeneratorTest {
                 query.contains(
                         "LEFT JOIN \"PURCHASING_STORE\" as Store ON PurchaseOrderLine.\"PURCHASE_ORDER_LINE_STORE\" = Store.\"STORE_ID\""),
                 query);
-        assertTrue(query.contains("COALESCE(Store.\"STORE_NAME\", '') LIKE '%' || :store || '%'"), query);
+        assertTrue(query.contains("LOWER(COALESCE(Store.\"STORE_NAME\", '')) LIKE '%' || LOWER(:store) || '%'"), query);
     }
 
     /**

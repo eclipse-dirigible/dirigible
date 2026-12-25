@@ -13,16 +13,19 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 
 import org.eclipse.dirigible.components.intent.LoggedValue;
 import org.eclipse.dirigible.components.intent.generator.IntentEntities;
 import org.eclipse.dirigible.components.intent.generator.IntentGenerationContext;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
 import org.eclipse.dirigible.components.intent.generator.IntentTargetGenerator;
+import org.eclipse.dirigible.components.intent.generator.edm.CrossModelSupport;
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.FieldIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
 import org.eclipse.dirigible.components.intent.model.RelationIntent;
+import org.eclipse.dirigible.components.intent.model.UsesIntent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.annotation.Order;
@@ -76,28 +79,47 @@ public class PrintIntentGenerator implements IntentTargetGenerator {
             String fileName = "doc/Templates/" + master.getKey()
                                                        .getName()
                     + "/Print/en/standard.print";
-            context.writeModelFileIfAbsent(fileName, buildTemplate(master.getKey(), master.getValue(), IntentEntities.byName(model)));
-            LOGGER.debug("Generated standard print template [{}]", LoggedValue.of(fileName));
             Map<String, EntityIntent> byName = IntentEntities.byName(model);
-            unlabelledRelations(master.getKey(), master.getKey(), byName).forEach(context::addIssue);
-            unlabelledRelations(master.getKey(), master.getValue(), byName).forEach(context::addIssue);
+            Predicate<RelationIntent> crossModelLabelled = relation -> isLabelledByItsOwner(relation, context);
+            context.writeModelFileIfAbsent(fileName, buildTemplate(master.getKey(), master.getValue(), byName, crossModelLabelled));
+            LOGGER.debug("Generated standard print template [{}]", LoggedValue.of(fileName));
+            unlabelledRelations(master.getKey(), master.getKey(), byName, crossModelLabelled).forEach(context::addIssue);
+            unlabelledRelations(master.getKey(), master.getValue(), byName, crossModelLabelled).forEach(context::addIssue);
         }
     }
 
     /**
      * The warnings for the to-one relations of {@code entity} (the document or its line) that the
-     * standard template of {@code document} does not carry because the target resolves no label
-     * (neither the print rule nor a cross-model owner's): the views would show such a relation by its
-     * key, which a printed document must not.
+     * standard template of {@code document} does not carry because the target resolves no label by the
+     * print rule: the views would show such a relation by its key, which a printed document must not. A
+     * relation to another model is taken as labelled here - the four-argument form asks its owner.
      */
     public static List<String> unlabelledRelations(EntityIntent document, EntityIntent entity, Map<String, EntityIntent> byName) {
+        return unlabelledRelations(document, entity, byName, relation -> true);
+    }
+
+    /**
+     * {@link #unlabelledRelations(EntityIntent, EntityIntent, Map)} where a relation to another model
+     * is asked of its owner: one whose target the owner gives no label a printout may carry is reported
+     * too.
+     *
+     * @param document the document master
+     * @param entity the document or its line-items entity
+     * @param byName all entities by name
+     * @param crossModelLabelled whether a relation to another model's entity resolves a print label
+     * @return the warnings, empty when every relation is carried
+     */
+    public static List<String> unlabelledRelations(EntityIntent document, EntityIntent entity, Map<String, EntityIntent> byName,
+            Predicate<RelationIntent> crossModelLabelled) {
         List<String> warnings = new ArrayList<>();
         String where = entity == document ? document.getName() : entity.getName() + " of " + document.getName();
         for (RelationIntent relation : entity.getRelations()) {
-            if (isToOne(relation) && relation.getName() != null && relation.getTo() != null && byName.containsKey(relation.getTo())
-                    && !isLabeled(relation, byName)) {
+            if (isToOne(relation) && relation.getName() != null && relation.getTo() != null
+                    && (isCrossModel(relation) || byName.containsKey(relation.getTo()))
+                    && !isLabeled(relation, byName, crossModelLabelled)) {
                 warnings.add("The standard print template of " + document.getName() + " does not carry the relation " + relation.getName()
                         + " (" + where + "): " + relation.getTo() + " has no label to print it by - give " + relation.getTo()
+                        + (isCrossModel(relation) ? " (model " + relation.getModel() + ")" : "")
                         + " a name field, a label: expression, a field with function: DocumentTitle or an unrestricted string field."
                         + " An existing standard.print is kept as it is.");
             }
@@ -186,6 +208,22 @@ public class PrintIntentGenerator implements IntentTargetGenerator {
      * @return the {@code .print} template source
      */
     public static String buildTemplate(EntityIntent master, EntityIntent items, Map<String, EntityIntent> byName) {
+        return buildTemplate(master, items, byName, relation -> true);
+    }
+
+    /**
+     * {@link #buildTemplate(EntityIntent, EntityIntent, Map)} where a relation to another model is
+     * asked of its owner: the feeder puts no label for a target whose only text is a field the owner
+     * restricts, so the scaffold omits that relation as it omits an unlabelled one of this model.
+     *
+     * @param master the header entity
+     * @param items the line-items entity
+     * @param byName all entities by name (to resolve a relation target's label)
+     * @param crossModelLabelled whether a relation to another model's entity resolves a print label
+     * @return the {@code .print} template source
+     */
+    public static String buildTemplate(EntityIntent master, EntityIntent items, Map<String, EntityIntent> byName,
+            Predicate<RelationIntent> crossModelLabelled) {
         String label = IntentNaming.humanize(master.getName());
         StringBuilder template = new StringBuilder(4096);
         template.append("<!-- Standard print template for ")
@@ -249,8 +287,8 @@ public class PrintIntentGenerator implements IntentTargetGenerator {
             // The feeder labels a same-model relation only when its target resolves a label property
             // (name / label: / DocumentTitle); without one, a bare {{document.<Relation>}} would render
             // an empty value - so the scaffold omits the field instead of emitting a dead placeholder.
-            // A cross-model target is labeled by the owner-model convention and always emitted.
-            if (isLabeled(relation, byName)) {
+            // A cross-model target is labeled by what its owner model names it by, on the same rule.
+            if (isLabeled(relation, byName, crossModelLabelled)) {
                 relationFields.add(relation.getName());
             }
         }
@@ -280,7 +318,7 @@ public class PrintIntentGenerator implements IntentTargetGenerator {
 
         // line items - left out when the line has nothing to print: a table without columns renders
         // rows without cells
-        List<ItemColumn> itemColumns = itemColumns(items, byName);
+        List<ItemColumn> itemColumns = itemColumns(items, byName, crossModelLabelled);
         if (!itemColumns.isEmpty()) {
             template.append("        <table source=\"items\">\n");
             for (int i = 0; i < itemColumns.size(); i++) {
@@ -380,7 +418,8 @@ public class PrintIntentGenerator implements IntentTargetGenerator {
      * target's label (as the header relations are); the composition back-reference to the document
      * never shows.
      */
-    private static List<ItemColumn> itemColumns(EntityIntent items, Map<String, EntityIntent> byName) {
+    private static List<ItemColumn> itemColumns(EntityIntent items, Map<String, EntityIntent> byName,
+            Predicate<RelationIntent> crossModelLabelled) {
         List<ItemColumn> columns = new ArrayList<>();
         for (FieldIntent field : items.getFields()) {
             if (!field.isPrimaryKey()) {
@@ -388,7 +427,7 @@ public class PrintIntentGenerator implements IntentTargetGenerator {
             }
         }
         for (RelationIntent relation : items.getRelations()) {
-            if (isToOne(relation) && relation.getName() != null && isLabeled(relation, byName)) {
+            if (isToOne(relation) && relation.getName() != null && isLabeled(relation, byName, crossModelLabelled)) {
                 columns.add(new ItemColumn(relation.getName(), false));
             }
         }
@@ -397,13 +436,36 @@ public class PrintIntentGenerator implements IntentTargetGenerator {
 
     /**
      * Whether the feeder puts a label for the relation: a same-model target resolves a label property,
-     * a cross-model one is labeled by the owner-model convention.
+     * a cross-model one is labeled by what its owner model names it by.
      */
-    private static boolean isLabeled(RelationIntent relation, Map<String, EntityIntent> byName) {
-        boolean crossModel = relation.getModel() != null && !relation.getModel()
-                                                                     .isBlank();
-        return crossModel || !IntentEntities.labelFieldOf(byName.get(relation.getTo()), relation)
-                                            .isEmpty();
+    private static boolean isLabeled(RelationIntent relation, Map<String, EntityIntent> byName,
+            Predicate<RelationIntent> crossModelLabelled) {
+        return isCrossModel(relation) ? relation.getTo() == null || crossModelLabelled.test(relation)
+                : !IntentEntities.labelFieldOf(byName.get(relation.getTo()), relation)
+                                 .isEmpty();
+    }
+
+    private static boolean isCrossModel(RelationIntent relation) {
+        return relation.getModel() != null && !relation.getModel()
+                                                       .isBlank();
+    }
+
+    /**
+     * Whether the feeder puts a label for a relation to another model's entity - the question
+     * {@code PrintFeederSupport} answers for the node: the owner's print label, or the convention
+     * ({@code Name}) where the model does not declare the {@code uses:}.
+     */
+    private static boolean isLabelledByItsOwner(RelationIntent relation, IntentGenerationContext context) {
+        for (UsesIntent uses : context.getModel()
+                                      .getUses()) {
+            if (relation.getModel()
+                        .equals(uses.getModel())) {
+                return !CrossModelSupport.resolve(context, uses, relation.getTo())
+                                         .printLabelField()
+                                         .isEmpty();
+            }
+        }
+        return true;
     }
 
     private static FieldIntent documentTitleField(EntityIntent master) {

@@ -22,6 +22,7 @@ import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.base.tenant.TenantNotFoundException;
+import org.eclipse.dirigible.components.engine.share.ShareTokens;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,8 +41,10 @@ import org.springframework.web.server.ResponseStatusException;
  * {@code FAILED}.
  *
  * <p>
- * The routes act on the caller's tenant only - a row of another tenant is "not found". The process
- * steps report through {@link #markRunning}, {@link #complete} and the housekeeping through
+ * Every method that takes a tenant acts on that tenant only - a row of another tenant is "not
+ * found" - and, where it starts a process or touches the CMS, must be called in that tenant's
+ * context: the owners' routes are, and the provisioning system's enter it first. The process steps
+ * report through {@link #markRunning}, {@link #complete} and the housekeeping through
  * {@link #failStuck} and {@link #expire}. Every write is a transaction of its own, so a row says
  * where the export stands whatever becomes of the process step that wrote it.
  */
@@ -103,27 +106,69 @@ class TenantExportService {
     }
 
     /**
-     * Starts an export of the tenant, which must be the current one. It is refused while another one
-     * runs, and while the tenant keeps as many archives as it may - one has to be deleted first.
+     * How long a link to an archive answers.
+     *
+     * @return the time, at least a minute
+     */
+    static Duration linkLife() {
+        return Duration.ofMinutes(Math.max(1, DirigibleConfig.TENANT_EXPORT_LINK_MINUTES.getIntValue()));
+    }
+
+    /**
+     * Starts an owner's export of the tenant, which must be the current one. It is refused while
+     * another one runs, and while the tenant keeps as many archives as it may - one has to be deleted
+     * first.
      *
      * @param tenantId the tenant
      * @param requestedBy who asks
      * @return the new export
      */
     TenantExportView request(String tenantId, String requestedBy) {
-        TenantExport export;
+        return TenantExportView.of(start(tenantId, requestedBy, TenantExportProfile.APPLICATION, false));
+    }
+
+    /**
+     * Starts a complete export of the tenant, which must be the current one, for the system that
+     * provisions it. Asked again while that export still runs, it answers the one that runs - a caller
+     * that did not get the first answer repeats the request and starts nothing twice. Otherwise it is
+     * refused as an owner's is.
+     *
+     * @param tenantId the tenant
+     * @param requestedBy who asks
+     * @return the export, new or still running
+     */
+    TenantExport requestComplete(String tenantId, String requestedBy) {
+        return start(tenantId, requestedBy, TenantExportProfile.COMPLETE, true);
+    }
+
+    /**
+     * What a request was answered with.
+     *
+     * @param export the export
+     * @param created whether the request created it
+     */
+    private record Asked(TenantExport export, boolean created) {
+    }
+
+    private TenantExport start(String tenantId, String requestedBy, TenantExportProfile profile, boolean answerTheOneThatRuns) {
+        Asked asked;
         synchronized (this) {
-            export = writes.execute(status -> {
+            asked = writes.execute(status -> {
                 if (exports.existsByTenantIdAndStatusIn(tenantId, ACTIVE)) {
-                    throw stillRunning();
+                    Optional<TenantExport> same = answerTheOneThatRuns ? running(tenantId, profile) : Optional.empty();
+                    return new Asked(same.orElseThrow(TenantExportService::stillRunning), false);
                 }
                 int limit = maxArchives();
                 if (exports.countByTenantIdAndStatus(tenantId, TenantExportStatus.COMPLETED) >= limit) {
                     throw Refusal.conflict("application-core:refusals.tenantExport.limitReached",
                             "This tenant already keeps as many exports as it may. Delete one to start another.");
                 }
-                return exports.save(new TenantExport(tenantId, requestedBy, clock.get()));
+                return new Asked(exports.save(new TenantExport(tenantId, requestedBy, clock.get(), profile)), true);
             });
+        }
+        TenantExport export = asked.export();
+        if (!asked.created()) {
+            return export;
         }
         long exportId = export.getId();
         try {
@@ -138,9 +183,98 @@ class TenantExportService {
             fail(exportId, "The export could not be started: " + ex.getMessage());
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "The export could not be started", ex);
         }
-        LOGGER.info("Started export [{}] of tenant [{}]", exportId, LogSanitizer.sanitize(tenantId));
-        return TenantExportView.of(exports.findById(exportId)
-                                          .orElse(export));
+        LOGGER.info("Started export [{}] ({}) of tenant [{}]", exportId, profile, LogSanitizer.sanitize(tenantId));
+        return exports.findById(exportId)
+                      .orElse(export);
+    }
+
+    private Optional<TenantExport> running(String tenantId, TenantExportProfile profile) {
+        return exports.findByTenantIdOrderByRequestedAtDescIdDesc(tenantId)
+                      .stream()
+                      .filter(TenantExport::isActive)
+                      .filter(export -> export.getProfile() == profile)
+                      .findFirst();
+    }
+
+    /**
+     * One export of a tenant, as its row.
+     *
+     * @param tenantId the tenant
+     * @param id the export
+     * @return the export
+     */
+    TenantExport find(String tenantId, long id) {
+        return require(tenantId, id);
+    }
+
+    /**
+     * The manifest of an export's archive, which must be the current tenant's.
+     *
+     * @param export the export
+     * @return the manifest, or empty while the export has no archive
+     */
+    Optional<String> manifest(TenantExport export) {
+        if (export.getStatus() != TenantExportStatus.COMPLETED) {
+            return Optional.empty();
+        }
+        try {
+            return archives.manifest(export.getId());
+        } catch (IOException ex) {
+            LOGGER.error("Could not read the manifest of export [{}] of tenant [{}]", export.getId(),
+                    LogSanitizer.sanitize(export.getTenantId()), ex);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "The export's manifest could not be read", ex);
+        }
+    }
+
+    /**
+     * A link to an archive, as it is answered once.
+     *
+     * @param token what the link ends with; kept nowhere
+     * @param expiresAt until when it answers
+     */
+    record Link(String token, Instant expiresAt) {
+    }
+
+    /**
+     * Makes the one link an export's archive can be fetched with: without a session, once, within
+     * {@link #linkLife()}. A link the export had no longer answers. Only the link's hash is stored.
+     *
+     * @param tenantId the tenant
+     * @param id the export
+     * @return the link
+     */
+    Link link(String tenantId, long id) {
+        TenantExport export = downloadable(tenantId, id);
+        String token = ShareTokens.newSecret();
+        Instant expiresAt = clock.get()
+                                 .plus(linkLife());
+        writes.executeWithoutResult(status -> exports.findById(export.getId())
+                                                     .ifPresent(linked -> {
+                                                         linked.setLink(ShareTokens.hash(token), expiresAt);
+                                                         exports.save(linked);
+                                                     }));
+        LOGGER.info("Export [{}] of tenant [{}] can be fetched through a link until [{}]", id, LogSanitizer.sanitize(tenantId), expiresAt);
+        return new Link(token, expiresAt);
+    }
+
+    /**
+     * Uses a link up: the export whose archive the caller may fetch now, this once. Whatever keeps a
+     * link from answering - it was never made, it expired, it was used, a newer one replaced it, the
+     * export is gone or expired - the answer is the same: empty.
+     *
+     * @param token what was presented
+     * @return the export, or empty
+     */
+    Optional<TenantExport> useLink(String token) {
+        if (token == null || token.isBlank() || token.length() > ShareTokens.MAX_LENGTH) {
+            return Optional.empty();
+        }
+        String hash = ShareTokens.hash(token);
+        Instant now = clock.get();
+        return exports.findByLinkHash(hash)
+                      .filter(export -> export.getStatus() == TenantExportStatus.COMPLETED)
+                      .filter(export -> export.getExpiresAt() == null || now.isBefore(export.getExpiresAt()))
+                      .filter(export -> exports.useLinkUp(export.getId(), hash, now) == 1);
     }
 
     /**

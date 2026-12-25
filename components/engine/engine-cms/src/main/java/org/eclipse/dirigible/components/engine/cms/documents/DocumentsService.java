@@ -9,7 +9,9 @@
  */
 package org.eclipse.dirigible.components.engine.cms.documents;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -21,6 +23,7 @@ import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.cms.CmisDocument;
 import org.eclipse.dirigible.components.engine.cms.CmisFolder;
 import org.eclipse.dirigible.components.engine.cms.CmisObject;
+import org.eclipse.dirigible.components.engine.cms.CmisObjectNotFoundException;
 import org.eclipse.dirigible.components.engine.cms.ObjectType;
 import org.eclipse.dirigible.components.engine.cms.access.CmsAccessService;
 import org.eclipse.dirigible.components.engine.cms.service.CmsService;
@@ -40,9 +43,10 @@ import jakarta.servlet.http.HttpServletRequest;
  * gated by {@link DocumentAccessEvaluator} - on the path it names AND on everything under it that
  * it reads or changes: an archive leaves out what the caller may not list, a delete refuses a tree
  * holding anything the caller may not write, and a rename carries the access grants of the whole
- * subtree to its new path. Two folders are never exposed here: {@code __internal}, which holds the
- * CMS's own bookkeeping, and {@code __EXPORTS}, which holds database export dumps and is readable
- * only by the roles entitled to produce one.
+ * subtree to its new path. Three folders are never exposed here: {@code __internal}, which holds
+ * the CMS's own bookkeeping, {@code __IMPORTS}, which holds the archives a tenant is imported from,
+ * and {@code __EXPORTS}, which holds database export dumps and is readable only by the roles
+ * entitled to produce one.
  */
 @Component
 public class DocumentsService {
@@ -54,6 +58,12 @@ public class DocumentsService {
 
     /** Where the asynchronous database export writes its dumps. */
     static final String EXPORTS_FOLDER = "__EXPORTS";
+
+    /**
+     * Where a tenant import keeps the archive it fetched and its work files - never listed, never
+     * addressable, and so in no archive of the tenant's documents either.
+     */
+    public static final String IMPORTS_FOLDER = "__IMPORTS";
 
     private final CmsService cmsService;
     private final DocumentAccessEvaluator accessEvaluator;
@@ -402,7 +412,29 @@ public class DocumentsService {
 
     /** Whether the path is one the Documents surface never exposes. */
     static boolean isHidden(String path) {
-        return firstSegment(path).equals(INTERNAL_FOLDER);
+        String first = firstSegment(path);
+        return first.equals(INTERNAL_FOLDER) || first.equals(IMPORTS_FOLDER);
+    }
+
+    /**
+     * Writes a document as an archive of the tenant's documents holds it, replacing one of that name.
+     * It is the tenant import's write: no caller's access decides it, and no access entry is touched -
+     * the entries come with the tenant's data.
+     *
+     * @param folder the folder to write into
+     * @param name the document's name
+     * @param content the document's bytes
+     * @throws IOException when the CMS cannot be written
+     */
+    void restore(CmisFolder folder, String name, byte[] content) throws IOException {
+        requireCleanName(name);
+        String type = contentTypeResolver.beforeUpload(name, null);
+        CmisDocument existing = cmsService.getChildDocumentByName(folder, name);
+        if (existing != null) {
+            cmsService.updateDocument(folder, existing, type, content.length, new ByteArrayInputStream(content));
+        } else {
+            cmsService.createDocument(folder, name, type, content.length, new ByteArrayInputStream(content));
+        }
     }
 
     private boolean isExportsAccessible(String path, HttpServletRequest request) {
@@ -471,15 +503,19 @@ public class DocumentsService {
     }
 
     /**
-     * Whether the CMS holds an object at the path; a provider that answers a missing one with an
-     * exception says no.
+     * Whether the CMS holds an object at the path. Only a provider saying that the path holds nothing
+     * is a no; a store that could not be asked is not an answer, and is thrown.
+     *
+     * @throws UncheckedIOException when the CMS could not be asked
      */
     private boolean exists(String path) {
         try {
             return cmsService.getObjectByPath(path) != null;
-        } catch (IOException e) {
+        } catch (CmisObjectNotFoundException e) {
             LOGGER.debug("No object at [{}]", LogSanitizer.sanitize(path), e);
             return false;
+        } catch (IOException e) {
+            throw new UncheckedIOException("The CMS could not say whether [" + path + "] exists", e);
         }
     }
 

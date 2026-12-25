@@ -35,7 +35,8 @@
  * address the forms' `email` rule refuses, a DROPDOWN may choose from declared `options` without a
  * request, and a lookup's key is sent typed by its `keyType` (issue #8366).
  * A create-from's dialog carries the same `description`, `submit` and per-entry `help` (issue #9197),
- * with `texts.key`: the catalog entry its texts are translated under before the dialog opens.
+ * with `texts.key`: the catalog entry its texts are translated under before the dialog opens - as a
+ * call's dialog does too (issue #9495).
  *
  * It is a global Alpine store so every generated view reads it the same way:
  *   $store.customActions.getActions(view, 'page')            -> the view's toolbar actions
@@ -358,17 +359,35 @@ document.addEventListener('alpine:init', () => {
     // An action with its dialog texts in the user's language (issue #9197): `description`, `submit` and
     // each prompt entry's `help` are the default-language texts, and `texts.key` is where the catalog
     // of the model that declares the action carries them - `description`, `submit`, `help.<input>`.
-    // That catalog is loaded first: a cross-model source's view hosts the action in a shell that need
-    // not have it. The {property} placeholders stay as authored; the dialog fills them afterwards.
+    // A call action (issue #9495) adds `confirm`, `success` and, on its `promptColumns`, each input's
+    // caption (`label.<input>`) and its options' captions and help lines (`options.<input>.<value>`,
+    // `optionHelp.<input>.<value>`). That catalog is loaded first: a cross-model source's view hosts
+    // the action in a shell that need not have it. The {property} placeholders stay as authored; the
+    // dialog fills them afterwards.
     async inLanguage(action) {
       const key = action.texts.key;
       const translate = (path, text) => text ? T(key + '.' + path, text) : text;
       if (window.AppI18nAddNamespaces && key.indexOf(':') > 0) await AppI18nAddNamespaces([key.split(':')[0]]);
       const translated = { ...action, texts: null };
-      if (action.description) translated.description = translate('description', action.description);
-      if (action.submit) translated.submit = translate('submit', action.submit);
+      for (const text of ['confirm', 'description', 'submit', 'success']) {
+        if (action[text]) translated[text] = translate(text, action[text]);
+      }
       if (Array.isArray(action.prompt)) {
         translated.prompt = action.prompt.map((p) => (p && p.help ? { ...p, help: translate('help.' + p.name, p.help) } : p));
+      }
+      if (Array.isArray(action.promptColumns)) {
+        translated.promptColumns = action.promptColumns.map((col) => ({
+          ...col,
+          label: translate('label.' + col.name, col.label),
+          help: translate('help.' + col.name, col.help),
+          options: Array.isArray(col.options)
+            ? col.options.map((o) => ({
+              ...o,
+              label: translate('options.' + col.name + '.' + o.value, o.label),
+              help: translate('optionHelp.' + col.name + '.' + o.value, o.help),
+            }))
+            : col.options,
+        }));
       }
       return translated;
     },
@@ -696,6 +715,15 @@ document.addEventListener('alpine:init', () => {
     // the failure is announced, as before.
     async promptRun() {
       if (!this.promptAction || this.promptBusy) return;
+      this.promptRefusal = '';
+      // A date text its picker refused is not among the values, which still hold the date before it (#9645).
+      const format = window.HarmoniaFormat;
+      const [refused] = format && format.refusedPickers ? format.refusedPickers('prompt') : [];
+      if (refused) {
+        this.promptError = '';
+        this.promptRefusal = refused.message;
+        return;
+      }
       const missing = this.promptCols.filter((c) => c.required && !c.sourceDefault && this.isEmptyInput(this.promptValues[c.name]));
       if (missing.length) {
         this.promptError = missing.map((c) => (c.tkey ? T(c.tkey, c.label) : c.label) || c.name).join(', ');
@@ -706,7 +734,6 @@ document.addEventListener('alpine:init', () => {
       if (this.promptHasInvalid) return;
       const action = this.promptAction;
       this.promptError = '';
-      this.promptRefusal = '';
       this.promptBusy = true;
       let outcome;
       try {

@@ -90,8 +90,13 @@ document.addEventListener('alpine:init', () => {
 
     /** The "not overridden" option of a boolean key, naming the platform value it falls back to. */
     tenantConfigDefaultLabel(entry) {
-      const label = T('application-core:shell.settings.tenantConfigDefault', 'Platform default');
-      return entry.defaultValue ? label + ' (' + entry.defaultValue + ')' : label;
+      if (!entry.defaultValue) return T('application-core:shell.settings.tenantConfigDefault', 'Platform default');
+      // One sentence with the value in it, a boolean read as its On / Off word (#9158).
+      const platform = entry.defaultValue.toLowerCase();
+      const value = platform === 'true' ? T('application-core:shell.settings.tenantConfigOn', 'On')
+        : platform === 'false' ? T('application-core:shell.settings.tenantConfigOff', 'Off')
+          : entry.defaultValue;
+      return T('application-core:shell.settings.tenantConfigDefaultValue', 'Platform default ({{value}})', { value });
     },
 
     /** A localized label for a predefined key, falling back to a title-cased form of its name. */
@@ -110,7 +115,16 @@ document.addEventListener('alpine:init', () => {
         DIRIGIBLE_BRANDING_THEME: 'theme',
         DIRIGIBLE_BRANDING_PREFIX: 'prefix',
         DIRIGIBLE_BRANDING_ANALYTICS: 'analytics',
+        DIRIGIBLE_APP_BASE_URL: 'appBaseUrl',
+        DIRIGIBLE_PAGES_SITES: 'pagesSites',
         DIRIGIBLE_APPLICATION_LANGUAGES: 'languages',
+        DIRIGIBLE_APPLICATION_COUNTRY: 'country',
+        DIRIGIBLE_CMS_ROLES_ENABLED: 'cmsRoles',
+        DIRIGIBLE_DOCUMENTS_EXT_CONTENT_TYPE_MS_ENABLED: 'msOfficeContentTypes',
+        DIRIGIBLE_DOCUMENTS_SHARE_ENABLED: 'documentsShare',
+        DIRIGIBLE_DOCUMENTS_SHARE_MAX_EXPIRY_DAYS: 'documentsShareMaxDays',
+        DIRIGIBLE_MAIL_SENDER: 'mailSender',
+        DIRIGIBLE_MAIL_REPLY_TO: 'mailReplyTo',
       }[key];
       return suffix ? T('application-core:shell.settings.tenantConfigLabels.' + suffix, derived) : derived;
     },
@@ -572,6 +586,12 @@ document.addEventListener('alpine:init', () => {
       if (store) store.load();
     },
 
+    /** Reads the Assistants section - the store may be absent on a page that predates it. */
+    loadAssistants() {
+      const store = window.Alpine && Alpine.store('assistants');
+      if (store) store.load();
+    },
+
     /** Open the Settings master-detail (the aggregated SETTING entities from every app). */
     openSettings() {
       this.settingsMode = true;
@@ -607,6 +627,7 @@ document.addEventListener('alpine:init', () => {
       this.pointFrame(this.settingsFrame(), this.settingsUrl);
       if (item.id === 'tenant-configuration') this.loadTenantConfig();
       if (item.id === 'print-templates') this.loadPrintTemplates();
+      if (item.id === 'assistants') this.loadAssistants();
     },
 
     /** Nothing selected: the list alone (the frame, if any, keeps its last document out of sight until
@@ -632,6 +653,7 @@ document.addEventListener('alpine:init', () => {
       if (id === 'region-language') return { id: 'region-language' };
       if (id === 'tenant-configuration') return { id: 'tenant-configuration' };
       if (id === 'print-templates') return { id: 'print-templates' };
+      if (id === 'assistants') return { id: 'assistants' };
       return (this.settingsItems || []).find(i => i.id === id) || null;
     },
 
@@ -791,6 +813,7 @@ document.addEventListener('alpine:init', () => {
         'region-language': ['regionLanguage', 'Region & Language'],
         'tenant-configuration': ['tenantConfig', 'Tenant Configuration'],
         'print-templates': ['printTemplates', 'Print Templates'],
+        'assistants': ['assistants', 'Assistants'],
       };
       return BUILTIN[id] ? T('application-core:shell.settings.' + BUILTIN[id][0], BUILTIN[id][1]) : '';
     },

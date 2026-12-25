@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.tenants.users;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -73,6 +74,40 @@ class TenantUserChangePublisherTest {
 
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, refusal.status());
         assertEquals("PUBLISH_FAILED", refusal.reason());
+    }
+
+    @Test
+    void thePublishedLineNamesTheRequestAndTheTenantButNoPerson() {
+        List<String> log = LogCapture.of(TenantUserChangePublisher.class, () -> publisher.publish(request()));
+
+        assertEquals(1, log.size(), log.toString());
+        assertTrue(log.get(0)
+                      .contains("[r-1]")
+                && log.get(0)
+                      .contains("[INVITE]")
+                && log.get(0)
+                      .contains("[acme]"),
+                log.toString());
+        assertFalse(log.toString()
+                       .contains("example.com"),
+                "the line names the invited person: " + log);
+        assertFalse(log.toString()
+                       .contains("acme.test"),
+                "the line names the requester: " + log);
+    }
+
+    @Test
+    void aBrokerFailureIsLoggedWithoutAPerson() throws Exception {
+        doThrow(new JMSException("the broker is down")).when(producer)
+                                                       .sendMessageToQueue(anyString(), anyString());
+
+        List<String> log = LogCapture.of(TenantUserChangePublisher.class,
+                () -> assertThrows(TenantUsersException.class, () -> publisher.publish(request())));
+
+        assertFalse(log.isEmpty());
+        assertFalse(log.toString()
+                       .contains("example.com"),
+                log.toString());
     }
 
     private static TenantUserChangeRequest request() {

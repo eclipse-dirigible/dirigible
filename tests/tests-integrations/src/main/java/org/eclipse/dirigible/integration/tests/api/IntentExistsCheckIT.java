@@ -133,15 +133,16 @@ class IntentExistsCheckIT extends IntegrationTest {
     /**
      * A translator's overlay, under the key the generated en-US catalog writes the line's message at.
      */
-    private static final String BG_OVERLAY = """
-            {
-              "expenses-model": {
-                "checks": {
-                  "ExpenseClaimItem_exists_0": "Само служител, назначен към проекта, може да му отчита разход"
-                }
-              }
-            }
-            """;
+    private static final String BG_OVERLAY =
+            """
+                    {
+                      "expenses-model": {
+                        "checks": {
+                          "ExpenseClaimItem_exists_projects_EmployeeProjectAssignment": "Само служител, назначен към проекта, може да му отчита разход"
+                        }
+                      }
+                    }
+                    """;
 
     @Autowired
     private IRepository repository;

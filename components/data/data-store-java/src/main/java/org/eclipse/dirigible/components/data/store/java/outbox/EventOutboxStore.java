@@ -15,7 +15,9 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -23,6 +25,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.database.DirigibleDataSource;
+import org.eclipse.dirigible.components.database.TenantSchemaTable;
 import org.eclipse.dirigible.database.sql.DataType;
 import org.eclipse.dirigible.database.sql.SqlFactory;
 import org.slf4j.Logger;
@@ -41,7 +44,7 @@ import org.springframework.stereotype.Component;
  * Every other operation opens its own connection.
  */
 @Component
-class EventOutboxStore {
+class EventOutboxStore implements TenantSchemaTable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(EventOutboxStore.class);
 
@@ -63,6 +66,9 @@ class EventOutboxStore {
      * A longer one is not recorded, see {@code EventOutbox}.
      */
     static final int LANGUAGE_MAX_LENGTH = 35;
+
+    /** Entries sent to the database in one batch. */
+    private static final int INSERT_BATCH_SIZE = 100;
 
     private static final String LANGUAGE_LENGTH = "(" + LANGUAGE_MAX_LENGTH + ")";
 
@@ -96,23 +102,33 @@ class EventOutboxStore {
             return;
         }
         try (Connection connection = connection()) {
-            createTableIfAbsent(connection);
-            addColumnsIfAbsent(connection);
+            ensureTable(connection);
         }
         preparedTenants.add(tenant);
     }
 
+    @Override
+    public String tableName() {
+        return TABLE_NAME;
+    }
+
+    @Override
+    public void ensureTable(Connection connection) throws SQLException {
+        createTableIfAbsent(connection);
+        addColumnsIfAbsent(connection);
+    }
+
     /**
-     * Records one event on the given connection — the connection of the transaction that is writing the
-     * entity row.
+     * Records events on the given connection — the connection of the transaction that is writing the
+     * entity rows — in batches of {@value #INSERT_BATCH_SIZE}.
      *
      * @param connection the transaction's connection
-     * @param event the event to record
-     * @param nextAttemptAt when the relay may first take the entry over; the in-process dispatch that
-     *        follows the commit owns it until then
-     * @throws SQLException if the insert fails, which must fail the enclosing transaction
+     * @param events the events to record, in the order they are to be delivered
+     * @param nextAttemptAt when the relay may first take the entries over; the in-process dispatch that
+     *        follows the commit owns them until then
+     * @throws SQLException if an insert fails, which must fail the enclosing transaction
      */
-    void insert(Connection connection, PendingEvent event, Instant nextAttemptAt) throws SQLException {
+    void insert(Connection connection, List<PendingEvent> events, Instant nextAttemptAt) throws SQLException {
         String sql = SqlFactory.getNative(connection)
                                .insert()
                                .into(TABLE_NAME)
@@ -125,17 +141,30 @@ class EventOutboxStore {
                                .column(COLUMN_USER)
                                .column(COLUMN_LANGUAGE)
                                .build();
-        Timestamp now = Timestamp.from(Instant.now());
+        Instant now = Instant.now();
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setString(1, event.id());
-            statement.setString(2, event.topic());
-            statement.setString(3, event.payload());
-            statement.setTimestamp(4, now);
-            statement.setInt(5, event.attempts());
-            statement.setTimestamp(6, Timestamp.from(nextAttemptAt));
-            statement.setString(7, event.user());
-            statement.setString(8, event.language());
-            statement.executeUpdate();
+            int batched = 0;
+            for (int i = 0; i < events.size(); i++) {
+                PendingEvent event = events.get(i);
+                statement.setString(1, event.id());
+                statement.setString(2, event.topic());
+                statement.setString(3, event.payload());
+                // A microsecond apart: the relay reads the entries in this column's order.
+                statement.setTimestamp(4, Timestamp.from(now.plus(i, ChronoUnit.MICROS)));
+                statement.setInt(5, event.attempts());
+                statement.setTimestamp(6, dueAt(nextAttemptAt));
+                statement.setString(7, event.user());
+                statement.setString(8, event.language());
+                statement.addBatch();
+                batched++;
+                if (batched == INSERT_BATCH_SIZE) {
+                    statement.executeBatch();
+                    batched = 0;
+                }
+            }
+            if (batched > 0) {
+                statement.executeBatch();
+            }
         }
     }
 
@@ -151,20 +180,11 @@ class EventOutboxStore {
      * @throws SQLException if the insert or {@code alongside} fails; nothing is then recorded
      */
     void insert(PendingEvent event, Instant nextAttemptAt, ConnectionWork alongside) throws SQLException {
-        try (Connection connection = connection()) {
-            boolean autoCommit = connection.getAutoCommit();
-            connection.setAutoCommit(false);
-            try {
-                insert(connection, event, nextAttemptAt);
-                alongside.execute(connection);
-                connection.commit();
-            } catch (SQLException | RuntimeException ex) {
-                connection.rollback();
-                throw ex;
-            } finally {
-                connection.setAutoCommit(autoCommit);
-            }
-        }
+        inTransaction(connection -> {
+            insert(connection, List.of(event), nextAttemptAt);
+            alongside.execute(connection);
+            return null;
+        });
     }
 
     /** Work done on the standalone insert's connection, inside its transaction. */
@@ -197,50 +217,136 @@ class EventOutboxStore {
     }
 
     /**
-     * Reads the entries of the current tenant that are due for another delivery attempt, oldest first.
+     * Claims the oldest entries of the current tenant that are due for delivery. Claiming bumps their
+     * attempt counter and pushes their next attempt to {@code claimedUntil}: should this instance die,
+     * they are due again then.
      *
-     * @param cutoff entries whose next attempt is at or before this moment are due
-     * @param limit the maximum number of entries to read
-     * @return the due entries, never {@code null}
-     * @throws SQLException if the read fails
+     * <p>
+     * At most one instance holds entries of a tenant at a time, so two instances on one database
+     * neither send an entry twice nor overtake each other. The claim is all or nothing: an entry
+     * another instance claimed is no longer due, and when one of them is not, or that instance still
+     * holds earlier ones, nothing is claimed here.
+     *
+     * @param now entries whose next attempt is at or before this moment are due
+     * @param claimedUntil when the entries become due again unless they are cleared or released
+     * @param limit the maximum number of entries to claim
+     * @return the claimed entries in the order they are to be delivered; empty when nothing is due or
+     *         another instance is delivering
+     * @throws SQLException if the claim fails; nothing is then claimed
      */
-    List<PendingEvent> findDue(Instant cutoff, int limit) throws SQLException {
-        try (Connection connection = connection()) {
-            String sql = SqlFactory.getNative(connection)
-                                   .select()
-                                   .column("*")
-                                   .from(TABLE_NAME)
-                                   .where(COLUMN_NEXT_ATTEMPT_AT + " <= ?")
-                                   .order(COLUMN_CREATED_AT)
-                                   .limit(limit)
-                                   .build();
-            List<PendingEvent> due = new ArrayList<>();
-            try (PreparedStatement statement = connection.prepareStatement(sql)) {
-                statement.setTimestamp(1, Timestamp.from(cutoff));
-                try (ResultSet resultSet = statement.executeQuery()) {
-                    while (resultSet.next()) {
-                        due.add(new PendingEvent(resultSet.getString(COLUMN_ID), resultSet.getString(COLUMN_TOPIC),
-                                resultSet.getString(COLUMN_PAYLOAD), resultSet.getInt(COLUMN_ATTEMPTS), resultSet.getString(COLUMN_USER),
-                                resultSet.getString(COLUMN_LANGUAGE)));
-                    }
+    List<PendingEvent> claimDue(Instant now, Instant claimedUntil, int limit) throws SQLException {
+        return inTransaction(connection -> {
+            List<PendingEvent> due = findDue(connection, now, limit);
+            if (due.isEmpty()) {
+                return due;
+            }
+            if (claim(connection, due, now, claimedUntil) != due.size() || countClaimed(connection, now) != due.size()) {
+                connection.rollback();
+                LOGGER.debug("Another instance is delivering this tenant's events; leaving [{}] due entries to it.", due.size());
+                return List.of();
+            }
+            return due.stream()
+                      .map(PendingEvent::claimed)
+                      .toList();
+        });
+    }
+
+    private static List<PendingEvent> findDue(Connection connection, Instant now, int limit) throws SQLException {
+        String sql = SqlFactory.getNative(connection)
+                               .select()
+                               .column("*")
+                               .from(TABLE_NAME)
+                               .where(COLUMN_NEXT_ATTEMPT_AT + " <= ?")
+                               .order(COLUMN_CREATED_AT)
+                               .order(COLUMN_ID)
+                               .limit(limit)
+                               .build();
+        List<PendingEvent> due = new ArrayList<>();
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setTimestamp(1, Timestamp.from(now));
+            try (ResultSet resultSet = statement.executeQuery()) {
+                while (resultSet.next()) {
+                    due.add(new PendingEvent(resultSet.getString(COLUMN_ID), resultSet.getString(COLUMN_TOPIC),
+                            resultSet.getString(COLUMN_PAYLOAD), resultSet.getInt(COLUMN_ATTEMPTS), resultSet.getString(COLUMN_USER),
+                            resultSet.getString(COLUMN_LANGUAGE)));
                 }
             }
-            return due;
+        }
+        return due;
+    }
+
+    /**
+     * Claims those of the entries that are still due; returns how many. One statement, because its
+     * count is what decides, and not every driver counts the rows of a batch.
+     */
+    private static int claim(Connection connection, List<PendingEvent> due, Instant now, Instant claimedUntil) throws SQLException {
+        // A claimed entry carries no error: that is what tells it from one that failed and waits.
+        String sql = inDialect(connection,
+                "UPDATE \"" + TABLE_NAME + "\" SET \"" + COLUMN_ATTEMPTS + "\" = \"" + COLUMN_ATTEMPTS + "\" + 1, \""
+                        + COLUMN_NEXT_ATTEMPT_AT + "\" = ?, \"" + COLUMN_ERROR + "\" = NULL WHERE \"" + COLUMN_NEXT_ATTEMPT_AT
+                        + "\" <= ? AND " + isOneOf(due));
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setTimestamp(1, dueAt(claimedUntil));
+            statement.setTimestamp(2, Timestamp.from(now));
+            setIds(statement, 3, due);
+            return statement.executeUpdate();
         }
     }
 
     /**
-     * Claims an entry for a delivery attempt: bumps its attempt counter and pushes its next attempt
-     * beyond the grace period. The attempt counter doubles as the optimistic lock, so two relays racing
-     * over the same entry cannot both win it.
-     *
-     * @param event the entry to claim, carrying the attempt count it was read with
-     * @param nextAttemptAt when the entry becomes due again if this attempt fails
-     * @return true if this caller won the claim
-     * @throws SQLException if the update fails
+     * When an entry is due, as the column can hold it. A database rounds a finer moment, possibly up:
+     * an entry due now would then not be due yet for a reader whose clock still shows the same moment.
      */
-    boolean claim(PendingEvent event, Instant nextAttemptAt) throws SQLException {
-        try (Connection connection = connection()) {
+    private static Timestamp dueAt(Instant moment) {
+        return Timestamp.from(moment.truncatedTo(ChronoUnit.MICROS));
+    }
+
+    /**
+     * Statements the builders cannot express: their conditions quote every word a dialect does not list
+     * as a function, and not every dialect lists {@code IN} or {@code IS}.
+     */
+    private static String inDialect(Connection connection, String sql) {
+        return sql.replace('"', SqlFactory.deriveDialect(connection)
+                                          .getEscapeSymbol());
+    }
+
+    private static String isOneOf(List<PendingEvent> events) {
+        return "\"" + COLUMN_ID + "\" IN (" + String.join(", ", Collections.nCopies(events.size(), "?")) + ")";
+    }
+
+    private static void setIds(PreparedStatement statement, int first, List<PendingEvent> events) throws SQLException {
+        for (int i = 0; i < events.size(); i++) {
+            statement.setString(first + i, events.get(i)
+                                                 .id());
+        }
+    }
+
+    /** How many entries are claimed and not yet due again, by this or by any other instance. */
+    private static int countClaimed(Connection connection, Instant now) throws SQLException {
+        String sql = inDialect(connection, "SELECT COUNT(*) FROM \"" + TABLE_NAME + "\" WHERE \"" + COLUMN_ATTEMPTS + "\" > 0 AND \""
+                + COLUMN_NEXT_ATTEMPT_AT + "\" > ? AND \"" + COLUMN_ERROR + "\" IS NULL");
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setTimestamp(1, Timestamp.from(now));
+            try (ResultSet resultSet = statement.executeQuery()) {
+                resultSet.next();
+                return resultSet.getInt(1);
+            }
+        }
+    }
+
+    /**
+     * Gives back claimed entries whose delivery was not attempted: they are due at once, and the
+     * attempt the claim counted is taken off again. An entry somebody else claimed since is left alone.
+     *
+     * @param claimed the entries, as {@link #claimDue} returned them
+     * @param now the current moment
+     * @throws SQLException if the update fails; the entries are then due when their claim runs out
+     */
+    void release(List<PendingEvent> claimed, Instant now) throws SQLException {
+        if (claimed.isEmpty()) {
+            return;
+        }
+        inTransaction(connection -> {
             String sql = SqlFactory.getNative(connection)
                                    .update()
                                    .table(TABLE_NAME)
@@ -250,30 +356,54 @@ class EventOutboxStore {
                                    .where(COLUMN_ATTEMPTS + " = ?")
                                    .build();
             try (PreparedStatement statement = connection.prepareStatement(sql)) {
-                statement.setInt(1, event.attempts() + 1);
-                statement.setTimestamp(2, Timestamp.from(nextAttemptAt));
-                statement.setString(3, event.id());
-                statement.setInt(4, event.attempts());
-                return statement.executeUpdate() == 1;
+                for (PendingEvent event : claimed) {
+                    statement.setInt(1, event.attempts() - 1);
+                    statement.setTimestamp(2, dueAt(now));
+                    statement.setString(3, event.id());
+                    statement.setInt(4, event.attempts());
+                    statement.addBatch();
+                }
+                return statement.executeBatch();
+            }
+        });
+    }
+
+    /**
+     * Makes a claimed entry whose delivery failed due again, without waiting for its claim to run out.
+     *
+     * @param event the entry, as {@link #claimDue} returned it
+     * @param now the current moment
+     * @throws SQLException if the update fails; the entry is then due when its claim runs out
+     */
+    void retryNow(PendingEvent event, Instant now) throws SQLException {
+        try (Connection connection = connection()) {
+            String sql = SqlFactory.getNative(connection)
+                                   .update()
+                                   .table(TABLE_NAME)
+                                   .set(COLUMN_NEXT_ATTEMPT_AT, "?")
+                                   .where(COLUMN_ID + " = ?")
+                                   .where(COLUMN_ATTEMPTS + " = ?")
+                                   .build();
+            try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                statement.setTimestamp(1, dueAt(now));
+                statement.setString(2, event.id());
+                statement.setInt(3, event.attempts());
+                statement.executeUpdate();
             }
         }
     }
 
     /**
-     * Drops a delivered entry.
+     * Drops delivered entries, all of them or none.
      *
-     * @param id the entry identifier
+     * @param delivered the entries
      * @throws SQLException if the delete fails
      */
-    void delete(String id) throws SQLException {
+    void delete(List<PendingEvent> delivered) throws SQLException {
         try (Connection connection = connection()) {
-            String sql = SqlFactory.getNative(connection)
-                                   .delete()
-                                   .from(TABLE_NAME)
-                                   .where(COLUMN_ID + " = ?")
-                                   .build();
+            String sql = inDialect(connection, "DELETE FROM \"" + TABLE_NAME + "\" WHERE " + isOneOf(delivered));
             try (PreparedStatement statement = connection.prepareStatement(sql)) {
-                statement.setString(1, id);
+                setIds(statement, 1, delivered);
                 statement.executeUpdate();
             }
         }
@@ -295,11 +425,37 @@ class EventOutboxStore {
                                    .where(COLUMN_ID + " = ?")
                                    .build();
             try (PreparedStatement statement = connection.prepareStatement(sql)) {
-                statement.setString(1, error == null ? null : error.substring(0, Math.min(error.length(), 2000)));
+                String description = error == null ? "The broker gave no reason" : error;
+                statement.setString(1, description.substring(0, Math.min(description.length(), 2000)));
                 statement.setString(2, id);
                 statement.executeUpdate();
             }
         }
+    }
+
+    /** Runs the work in a transaction of its own, rolled back when it fails. */
+    private <R> R inTransaction(TransactionalWork<R> work) throws SQLException {
+        try (Connection connection = connection()) {
+            boolean autoCommit = connection.getAutoCommit();
+            connection.setAutoCommit(false);
+            try {
+                R result = work.execute(connection);
+                connection.commit();
+                return result;
+            } catch (SQLException | RuntimeException ex) {
+                connection.rollback();
+                throw ex;
+            } finally {
+                connection.setAutoCommit(autoCommit);
+            }
+        }
+    }
+
+    /** Work done inside a transaction of the store's own. */
+    @FunctionalInterface
+    private interface TransactionalWork<R> {
+
+        R execute(Connection connection) throws SQLException;
     }
 
     private Connection connection() throws SQLException {

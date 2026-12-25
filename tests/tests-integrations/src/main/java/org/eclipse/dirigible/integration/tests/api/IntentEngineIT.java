@@ -2527,15 +2527,23 @@ class IntentEngineIT extends IntegrationTest {
         int tryOpens = job.indexOf("try {", loop);
         int load = job.indexOf("new CustomerRepository().findById(entity.Customer)");
         int language = job.indexOf("attachLanguageSource =");
-        int render = job.indexOf("Print.render(\"Invoice\",");
+        int message = job.indexOf("Message message = message(entity", loop);
         int send = job.indexOf("Mail.sendAsApplication(");
         int catches = job.indexOf("} catch (Exception ex) {");
-        assertTrue(loop > 0 && recipient > 0 && tryOpens > 0 && load > 0 && language > 0 && render > 0 && send > 0 && catches > 0,
+        assertTrue(loop > 0 && recipient > 0 && tryOpens > 0 && load > 0 && language > 0 && message > 0 && send > 0 && catches > 0,
                 "got: " + job);
         // The ordering is the whole fix: the try must open before the first per-row database read.
         assertTrue(tryOpens < load, "the recipient's one-hop relation load runs inside the fail-soft try");
-        assertTrue(load < language && language < render, "the render language's load and the attachment render follow it, in the same try");
-        assertTrue(render < send && send < catches, "render, then send, then the row's catch - one try encloses all of them");
+        assertTrue(load < language && language < message,
+                "the render language's load and the message with its attachment follow it, in the same try");
+        assertTrue(message < send && send < catches, "message, then send, then the row's catch - one try encloses all of them");
+        // The message reads its row again and renders the attachment under the mail's language
+        // (#9662, #9663), in the method the row's try calls.
+        int messageMethod = job.indexOf("private static Message message(");
+        int binding = job.indexOf("User.bindLanguage(language)", messageMethod);
+        int render = job.indexOf("Print.render(\"Invoice\",", messageMethod);
+        assertTrue(messageMethod > catches && binding > messageMethod && render > binding,
+                "the attachment renders under the mail's language: " + job);
         int nextTry = job.indexOf("try {", tryOpens + 1);
         assertTrue(nextTry < 0 || nextTry > catches, "one try encloses the whole row - no second try wraps only the send");
         // The recipient local is declared ahead of the try, so the row's failure line can still name it.
@@ -2630,7 +2638,7 @@ class IntentEngineIT extends IntegrationTest {
         int create = job.indexOf("UnitOfWork.run(", loop);
         // #7365: the send is the unit of work's last act, so it is the unchecked `mail(...)` call
         // inside the lambda - `Mail.send` itself lives in that helper, below the loop.
-        int send = job.indexOf("mail(recipient, subject, parts);", loop);
+        int send = job.indexOf("mail(recipient, message.subject(), message.parts());", loop);
         assertTrue(loop > 0 && ladder > 0 && days > 0 && notDue > 0 && guard > 0 && recipient > 0 && create > 0 && send > 0, "got: " + job);
         // The ladder is read first: which level a row is at decides both what is written and what is
         // said, so it cannot be resolved after either.
@@ -3533,6 +3541,80 @@ class IntentEngineIT extends IntegrationTest {
         String detailRegister = contentOf("gen/orders/js/components/pages/Order/OrderItem.detail.js");
         assertTrue(detailRegister.contains("header: true"),
                 "the item column metadata should flag the header-mediated trigger, got: " + detailRegister);
+    }
+
+    /**
+     * A City picker narrowed by the Country and, when one is picked, by the Region (#9619): the form,
+     * the document header and the line dialog read every trigger, each with its own lookup URL, and the
+     * one-trigger Region picker keeps the code it had. The behaviour is driven in a browser by
+     * {@code DependsOnSeveralTriggersHarmoniaIT}.
+     */
+    @Test
+    void harmonia_pages_narrow_a_picker_by_every_trigger_it_lists() {
+        // The three pickers as they stand under an entity's `relations:`.
+        String places =
+                """
+                              - { name: Country, kind: manyToOne, to: Country }
+                              - { name: Region, kind: manyToOne, to: Region, dependsOn: { relation: Country, filterBy: Country } }
+                              - { name: City, kind: manyToOne, to: City, dependsOn: [{ relation: Country, filterBy: Country }, { relation: Region, filterBy: Region }] }
+                        """;
+        writeIntent("""
+                name: places
+                entities:
+                  - name: Country
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string, length: 60 }
+                  - name: Region
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string, length: 60 }
+                    relations:
+                      - { name: Country, kind: manyToOne, to: Country }
+                  - name: City
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string, length: 60 }
+                    relations:
+                      - { name: Country, kind: manyToOne, to: Country }
+                      - { name: Region, kind: manyToOne, to: Region }
+                  - name: Address
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                    relations:
+                """ + places + """
+                  - name: Trip
+                    function: Document
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                    relations:
+                """ + places + """
+                  - name: TripStop
+                    function: DocumentItem
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                    relations:
+                      - { name: Trip, kind: manyToOne, to: Trip, composition: true, required: true }
+                """ + places);
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .post(GENERATE_URL)
+                                                 .then()
+                                                 .statusCode(200));
+        generateFromModel("template-application-ui-harmonia-java/template/template.js", "places.model");
+
+        String triggers = "[{ property: 'Country', url: '/services/java/" + PROJECT + "/gen/places/api/";
+        String regionTrigger = "RegionController', valueFrom: 'Id', filterBy: 'Region' }]";
+        for (String page : List.of("Address/AddressFormPage.js", "Trip/TripDocumentPage.js")) {
+            String source = contentOf("gen/places/js/components/pages/" + page);
+            assertTrue(source.contains("this.dependsOnConditions(this.form, " + triggers) && source.contains(regionTrigger),
+                    page + " should narrow City by both triggers, got: " + source);
+            assertTrue(source.contains("conditions: [...narrowing],"), page + " should read City's page under the narrowing");
+            assertTrue(source.contains("conditions: [{ propertyName: 'Country', operator: 'EQ', value: from }],"),
+                    page + " should keep the one-trigger narrowing of Region");
+        }
+        String stops = contentOf("gen/places/js/components/pages/Trip/TripStop.detail.js");
+        assertTrue(stops.contains("triggers: " + triggers) && stops.contains(regionTrigger),
+                "the line dialog's City column should list both triggers, got: " + stops);
     }
 
     @Test
@@ -6532,7 +6614,7 @@ class IntentEngineIT extends IntegrationTest {
                 "the correspondence bucket should be exposed as a plain view column");
         assertTrue(
                 correspondenceView.contains("CAST(COALESCE(OrderItem.\\\"ORDER_ITEM_QUANTITY\\\", 0) AS DECIMAL(34,12))")
-                        && correspondenceView.contains("NULLIF((SELECT SUM(COALESCE(OrderItemDocumentTotal."),
+                        && correspondenceView.contains("NULLIF(DocumentTotals.\\\"TOTAL_CREDIT\\\" - "),
                 "each amount should be allocated over the counter-side buckets of its own document, inside the view");
         String correspondence = contentOf("OrderItemCorrespondence.report");
         assertTrue(correspondence.contains("\"table\": \"ORDERS_ORDER_ITEM_CORRESPONDENCE_CORRESPONDENCE\""),
@@ -6595,9 +6677,10 @@ class IntentEngineIT extends IntegrationTest {
         String langCsvim = contentOf("countries-bg.csvim");
         assertTrue(langCsvim.contains("\"table\": \"ORDERS_COUNTRY_LANG\""), "a language seed should target the <TABLE>_LANG table");
         String langCsv = contentOf("countries-bg.csv");
-        assertTrue(langCsv.startsWith("GUID,Id,Name,Language"),
-                "the language csv should carry GUID + Id + the referenced PascalCase translatable columns + Language");
-        assertTrue(langCsv.contains("1,1,Афганистан,bg"), "the language csv should carry the translation rows with auto-numbered GUIDs");
+        assertTrue(langCsv.startsWith("Id,Name,Language"),
+                "the language csv should carry Id + the referenced PascalCase translatable columns + Language, and leave GUID to the database");
+        assertTrue(langCsv.contains("1,Афганистан,bg"), "the language csv should carry the translation rows");
+        assertTrue(langCsvim.contains("\"keyColumns\""), "a language seed's rows are matched by Id and Language (#9595)");
 
         // A file seed (large authored data set) generates ONLY the .csvim, pointing at the
         // developer-owned CSV in its subfolder; no CSV body is generated (and none is scrubbed).

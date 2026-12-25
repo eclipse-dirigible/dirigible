@@ -477,6 +477,18 @@ public final class IntentEntities {
     }
 
     /**
+     * The SQL type of the entity's key, which a to-one relation to it has too: {@code BIGINT} for a
+     * {@code long} key, {@code INTEGER} otherwise.
+     *
+     * @param entity the entity, may be {@code null}
+     * @return the SQL type
+     */
+    public static String keySqlType(EntityIntent entity) {
+        FieldIntent key = primaryKeyOf(entity);
+        return key == null ? "INTEGER" : sqlType(key.getType());
+    }
+
+    /**
      * The entity's {@code function: EntityStatus} relation - the to-one FK its lifecycle is written to
      * - or {@code null} when the entity declares none.
      *
@@ -528,6 +540,37 @@ public final class IntentEntities {
             }
         }
         return ids;
+    }
+
+    /**
+     * The keys of the rows this model seeds an entity with - the base rows only, never a translation
+     * seed's - named or not: what a literal id written in the model can be held against.
+     *
+     * @param seeds the model's seeds
+     * @param entity the seeded entity, may be {@code null}
+     * @return the seeded keys, empty when the entity is not seeded here
+     */
+    public static Set<Integer> seededKeys(Collection<SeedIntent> seeds, EntityIntent entity) {
+        Set<Integer> keys = new LinkedHashSet<>();
+        if (entity == null || seeds == null) {
+            return keys;
+        }
+        FieldIntent key = primaryKeyOf(entity);
+        String keyName = key == null ? "id" : key.getName();
+        for (SeedIntent seed : seeds) {
+            if (seed.getLanguage() != null || !entity.getName()
+                                                     .equals(seed.getEntity())
+                    || seed.getRows() == null) {
+                continue;
+            }
+            for (Map<String, Object> row : seed.getRows()) {
+                Integer id = seedId(row.get(keyName));
+                if (id != null) {
+                    keys.add(id);
+                }
+            }
+        }
+        return keys;
     }
 
     private static Integer seedId(Object value) {

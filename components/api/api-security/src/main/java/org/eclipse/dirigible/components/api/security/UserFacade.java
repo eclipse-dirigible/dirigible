@@ -424,16 +424,18 @@ public class UserFacade {
 
     /**
      * Binds a language to the current thread, preferred by {@link #getLanguage()} over the request's
-     * Accept-Language header. It exists for in-process renders that run outside an HTTP request (a BPM
-     * service task minting a document snapshot, a mail listener attaching a rendered PDF): they know
-     * the language the artefact must be produced in and set it here so the multilingual overlay
-     * resolves data in that same language. The caller MUST clear it in a finally via
-     * {@link #clearLanguage()}, so pooled worker threads never leak it; within an HTTP request the
-     * platform also clears it when the request ends (#9043).
+     * Accept-Language header, and leaves it there. It is kept for client code that still calls it; bind
+     * a language with {@link #bindLanguage(String)} in a try-with-resources instead, which restores the
+     * language bound before - a {@code set} followed by {@link #clearLanguage()} erases it, so inside
+     * an event handler the rest of the handler loses the event's language (#8776). A language this
+     * leaves on a pooled thread does not reach the next unit of work: every pool restores or clears it
+     * (#9693).
      *
      * @param language the language to bind; a null or blank value clears the binding - nothing is
      *        bound, the request's language applies - which also ends a {@link #bindNoLanguage()}
+     * @deprecated bind a language with {@link #bindLanguage(String)} in a try-with-resources
      */
+    @Deprecated
     public static void setLanguage(String language) {
         ThreadLanguage.set(language);
     }

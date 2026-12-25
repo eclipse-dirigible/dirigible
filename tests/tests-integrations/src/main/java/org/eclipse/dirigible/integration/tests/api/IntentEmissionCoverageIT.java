@@ -1358,10 +1358,10 @@ class IntentEmissionCoverageIT extends IntegrationTest {
     // notifications and task write-backs, which never reach save().
     private static final String INTENT_YAML_FILES = """
               # share: (#8613) - the issued copy may be handed out through a link while the condition
-              # holds, by the one role the fixture declares.
+              # holds, by the one role the fixture declares; a link serves the newest copy (#9566).
               - name: Archive
                 function: Document
-                share: { when: "title != Draft", copy: ArchiveCopy, roles: [Payroll] }
+                share: { when: "title != Draft", copy: ArchiveCopy, serves: latest, roles: [Payroll] }
                 fields:
                   - { name: id,    type: integer, primaryKey: true, generated: true }
                   - { name: title, type: string, length: 60, required: true, function: DocumentTitle }
@@ -2509,6 +2509,31 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                   - { name: Mint, kind: manyToOne, to: Mint, init: { flag: base } }
             """;
 
+    // Still the entities list. init: { from, valueFrom } (#9305): a Docket starts in the status its
+    // Routing names - a seeded ClearanceStatus, data on the Routing row - and its lifecycle takes that
+    // status as its start. A Routing that names none, or no Routing, gives none, and the required
+    // Status is then refused.
+    private static final String INTENT_YAML_INIT_FROM = """
+              - name: Routing
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, length: 30 }
+                relations:
+                  - { name: StartStatus, kind: manyToOne, to: ClearanceStatus }
+              - name: Docket
+                lifecycle:
+                  edges:
+                    - { from: OPEN,     to: [APPROVED] }
+                    - { from: REOPENED, to: [APPROVED] }
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: note, type: string, length: 60 }
+                relations:
+                  - { name: Routing, kind: manyToOne, to: Routing }
+                  - { name: Status, kind: manyToOne, to: ClearanceStatus, function: EntityStatus, required: true,
+                      init: { from: Routing, valueFrom: StartStatus } }
+            """;
+
     // Still the entities list. unique: { ignoreCase: true } (#8095): a login and an e-mail address are
     // one key in any letter case, stored as typed.
     private static final String INTENT_YAML_UNIQUE_IGNORE_CASE = """
@@ -2520,13 +2545,15 @@ class IntentEmissionCoverageIT extends IntegrationTest {
             """;
 
     // Still the entities list. normalize: emptyToNull (#8492): an optional unique VAT number stores a
-    // blank as NULL, so any number of records without one never collide on ''.
+    // blank as NULL, so any number of records without one never collide on ''. normalize: phone
+    // (#8920): a national or 00-prefixed mobile is stored in its international form.
     private static final String INTENT_YAML_EMPTY_TO_NULL =
             """
                       - name: Registrant
                         fields:
                           - { name: id,        type: integer, primaryKey: true, generated: true }
                           - { name: vatNumber, type: string, length: 20, unique: true, normalize: [trim, emptyToNull], pattern: '^[A-Z]{2}[0-9]{8,10}$' }
+                          - { name: mobile,    type: string, length: 20, normalize: [strip: " -.()", { phone: { default: "+359" } }], pattern: '^\\+[1-9][0-9]{6,14}$', patternMessage: "Enter the mobile number with its country code" }
                     """;
 
     // Still the entities list. A list column may show a record's child rows (#8295): a team member's
@@ -2621,6 +2648,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                                   .concat(INTENT_YAML_PERIOD_POSTING)
                                                                   .concat(INTENT_YAML_STATUS_STAMPS)
                                                                   .concat(INTENT_YAML_SINGLE_FLAGS)
+                                                                  .concat(INTENT_YAML_INIT_FROM)
                                                                   .concat(INTENT_YAML_UNIQUE_IGNORE_CASE)
                                                                   .concat(INTENT_YAML_EMPTY_TO_NULL)
                                                                   .concat(INTENT_YAML_COLLECTION_COLUMNS)
@@ -2823,6 +2851,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
 
         assertEmission();
         assertInitFlagEmission();
+        assertInitFromEmission();
         assertFieldPlacementEmission();
         assertFieldEmptyTextEmission();
         assertRecordHeaderEmission();
@@ -2843,8 +2872,10 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertSingleFlagsRuntime();
         assertRequiredSingleFlagsRuntime();
         assertInitFlagRuntime();
+        assertInitFromRuntime();
         assertUniqueIgnoringCaseRuntime();
         assertEmptyToNullRuntime();
+        assertPhonePrefixRuntime();
         assertTimedWaitRuntime();
         assertEarlyWaitEventRuntime();
         assertCollectionColumnsRuntime();
@@ -2892,6 +2923,11 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                         && repositoryCode.contains("ArchiveCopyRepository().findAll("),
                 "the repository must contribute the share subject with the declared condition, and read the issued copy: "
                         + repositoryCode);
+        // serves: latest (#9566): an Archive's link serves the record's newest stored copy.
+        assertTrue(
+                repositoryCode.contains("servedFile(String recordId,")
+                        && repositoryCode.contains("var issued = issuedCopy(Integer.valueOf(recordId));"),
+                "a serves: latest entity must answer its newest stored copy for a link: " + repositoryCode);
         String controller = contentOf("gen/emission/api/archive/ArchiveController.java");
         assertTrue(controller.contains("@Get(\"/{id}/share-links\")") && controller.contains("@Post(\"/{id}/share-links\")")
                 && controller.contains("@Delete(\"/{id}/share-links/{linkId}\")") && controller.contains("if (!isInAnyRole(\"Payroll\")) {")
@@ -3280,6 +3316,71 @@ class IntentEmissionCoverageIT extends IntegrationTest {
     }
 
     /**
+     * {@code init: { from: Routing, valueFrom: StartStatus }} (#9305), generated: the repository reads
+     * the Docket's start off its Routing and holds its lifecycle to it, and the create form asks for no
+     * status it has no input for.
+     */
+    private void assertInitFromEmission() {
+        String repository = contentOf("gen/emission/data/docket/DocketRepository.java");
+        assertTrue(
+                repository.contains("new gen.emission.data.routing.RoutingRepository().findById(entity.Routing)")
+                        && repository.contains("source.StartStatus") && repository.contains("entity.Status = initFromStatus(entity);")
+                        && repository.contains("enforceLifecycleStart(entity.Status, initFromStatus(entity));"),
+                "the repository must start a Docket in its Routing's StartStatus, got: " + repository);
+        String page = contentOf("gen/emission/js/components/pages/Docket/DocketFormPage.js");
+        assertFalse(page.contains("Status: [{ rule: 'required'"), "the form must not require a status it has no input for, got: " + page);
+    }
+
+    /**
+     * {@code init: { from: Routing, valueFrom: StartStatus }} (#9305), published and running: a Docket
+     * created with one Routing starts in that Routing's StartStatus, with another in that one's. The
+     * lifecycle takes that status as the start - sent explicitly it saves, any other is refused. A
+     * Routing that names no status declares no start: the Docket then starts where the caller puts it,
+     * and with no status at all - as with no Routing - the required Status is refused by name. An
+     * update that leaves the Status out keeps it.
+     */
+    private void assertInitFromRuntime() {
+        String routings = "/routing/RoutingController";
+        String dockets = "/docket/DocketController";
+        int card = createRecord(routings, "{\"Name\":\"Card\",\"StartStatus\":1}");
+        int cash = createRecord(routings, "{\"Name\":\"Cash\",\"StartStatus\":3}");
+        int voucher = createRecord(routings, "{\"Name\":\"Voucher\"}");
+
+        int carded = createRecord(dockets, "{\"Note\":\"card\",\"Routing\":" + card + "}");
+        assertEquals(1, statusOf(dockets, carded), "a Docket paid by card starts in OPEN, its Routing's StartStatus");
+        int cashed = createRecord(dockets, "{\"Note\":\"cash\",\"Routing\":" + cash + "}");
+        assertEquals(3, statusOf(dockets, cashed), "a Docket paid in cash starts in REOPENED, its Routing's StartStatus");
+
+        int named = createRecord(dockets, "{\"Note\":\"named\",\"Routing\":" + cash + ",\"Status\":3}");
+        assertEquals(3, statusOf(dockets, named), "the start its Routing names may be sent explicitly");
+        assertDocketRefused(dockets, "{\"Note\":\"jump\",\"Routing\":" + card + ",\"Status\":2}", ".checks.lifecycleStart");
+
+        int placed = createRecord(dockets, "{\"Note\":\"voucher\",\"Routing\":" + voucher + ",\"Status\":2}");
+        assertEquals(2, statusOf(dockets, placed), "a Routing that names no start declares none");
+        assertDocketRefused(dockets, "{\"Note\":\"voucher\",\"Routing\":" + voucher + "}", ".checks.fieldRequired");
+        assertDocketRefused(dockets, "{\"Note\":\"no routing\"}", ".checks.fieldRequired");
+
+        updateRecord(dockets, carded, "{\"Id\":" + carded + ",\"Note\":\"edited\",\"Routing\":" + cash + "}", 200);
+        assertEquals(1, statusOf(dockets, carded), "an update that leaves the Status out keeps it, whatever the Routing");
+    }
+
+    private int statusOf(String controller, int id) {
+        return ((Number) readRecord(controller, id).get("Status")).intValue();
+    }
+
+    /** Asserts a Docket create is refused 400 with the given catalog key, naming the Status. */
+    private void assertDocketRefused(String dockets, String body, String messageKey) {
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .body(body)
+                                                 .when()
+                                                 .post(API + dockets)
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("messageKey", endsWith(messageKey))
+                                                 .body("field", equalTo("Status")));
+    }
+
+    /**
      * {@code unique: { ignoreCase: true }} (#8095), generated, published and running: a value that
      * differs from another record's only in letter case is refused 409 with the field's unique message,
      * on a create and on an update, as an exact repeat is, writing nothing; a distinct value saves, and
@@ -3331,6 +3432,43 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .statusCode(400));
         updateRecord(registrants, real, "{\"Id\":" + real + ",\"VatNumber\":\" \"}", 200);
         assertNull(readRecord(registrants, real).get("VatNumber"), "an update to a blank must store NULL");
+    }
+
+    /**
+     * {@code normalize: [strip: " -.()", {phone: {default: "+359"}}]} (#8920), generated, published and
+     * running: the national, the {@code 00} and the international spelling of one number are all stored
+     * as {@code +359898123456}, on create and on update, before the {@code pattern:} reads them;
+     * another country's number keeps its code; a value no rule matches ({@code 12345}) is left as typed
+     * and refused by the pattern with its {@code patternMessage}. The form applies the same rewrite on
+     * blur.
+     */
+    private void assertPhonePrefixRuntime() {
+        assertTrue(
+                contentOf("gen/emission/data/registrant/RegistrantRepository.java").contains(
+                        "org.eclipse.dirigible.sdk.db.Normalize.apply(entity.Mobile, false, \" -.()\", null, false, \"+359\")"),
+                "a phone normalize must pass its dial prefix to the repository's normalize step");
+        assertTrue(
+                contentOf("gen/emission/views/Registrant/Registrant-form.html").contains(
+                        "@blur=\"form.Mobile = ((v) => typeof v === 'string' ? v.split('').filter((c) => !' -.()'.includes(c)).join('')"
+                                + ".replace(/^00/, '+').replace(/^0/, '+359') : v)(form.Mobile)\""),
+                "a phone normalize must reach the form input as a blur handler");
+        String registrants = "/registrant/RegistrantController";
+        for (String typed : List.of("0898123456", "00359898123456", "+359898123456", "0898 123 456", "0898 123-456")) {
+            int id = createRecord(registrants, "{\"Mobile\":\"" + typed + "\"}");
+            assertEquals("+359898123456", readRecord(registrants, id).get("Mobile"), "posted as [" + typed + "]");
+        }
+        int foreign = createRecord(registrants, "{\"Mobile\":\"+49 30 1234567\"}");
+        assertEquals("+49301234567", readRecord(registrants, foreign).get("Mobile"));
+        updateRecord(registrants, foreign, "{\"Id\":" + foreign + ",\"Mobile\":\"(0898) 123.456\"}", 200);
+        assertEquals("+359898123456", readRecord(registrants, foreign).get("Mobile"), "an update must be normalized too");
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .body("{\"Mobile\":\"12345\"}")
+                                                 .when()
+                                                 .post(API + registrants)
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("field", equalTo("Mobile"))
+                                                 .body("message", equalTo("Enter the mobile number with its country code")));
     }
 
     /** POSTs a record (no id) or PUTs it (an id) and expects a 409 carrying the given message. */
@@ -4156,11 +4294,11 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // refusal runs in that same unit, ahead of the children: the record is locked before its
         // references are counted (#8252).
         assertTrue(Pattern.compile(
-                "UnitOfWork\\.run\\(\\(\\) -> \\{[^{}]*requireDeletable\\(entity\\.Id\\);\\s*deleteWithOwnedChildren\\(entity\\);\\s*\\}\\);")
+                "UnitOfWork\\.callRetryingDeadlock\\(\\(\\) -> \\{[^{}]*requireDeletable\\(entity\\.Id\\);\\s*deleteWithOwnedChildren\\(entity\\);\\s*return null;\\s*\\}\\);")
                           .matcher(entryRepository)
                           .find()
                 && Pattern.compile(
-                        "UnitOfWork\\.run\\(\\(\\) -> \\{[^{}]*requireDeletable\\(id\\);\\s*deleteByIdWithOwnedChildren\\(id\\);\\s*\\}\\);")
+                        "UnitOfWork\\.callRetryingDeadlock\\(\\(\\) -> \\{[^{}]*requireDeletable\\(id\\);\\s*deleteByIdWithOwnedChildren\\(id\\);\\s*return null;\\s*\\}\\);")
                           .matcher(entryRepository)
                           .find(),
                 "the cascade must run as one unit of work with the record's own delete, its refusal first, got: " + entryRepository);
@@ -4337,7 +4475,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // carries none, bound by the repository, and exposed as query parameters by the controller.
         assertTrue(claimsByUnitReport.contains("\"name\": \"minTotal\"") && claimsByUnitReport.contains("\"initial\": \"0\""),
                 "an authored report parameter must be declared on the .report with its initial value: " + claimsByUnitReport);
-        assertTrue(claimsByUnitRepository.contains("parameter(\"minTotal\", \"DECIMAL\", value(filter, \"minTotal\", \"DECIMAL\", \"0\"))"),
+        assertTrue(claimsByUnitRepository.contains(
+                "parameter(\"minTotal\", \"DECIMAL\", value(filter, \"minTotal\", \"DECIMAL\", label(\"Min Total\", \"paramMinTotal\"), \"0\"))"),
                 "the report repository must bind each authored parameter, typed from its target field");
         assertTrue(contentOf("gen/claimsbyunit/api/reports/ClaimsByUnitController.java").contains("@QueryParam(\"minTotal\")"),
                 "the report controller must expose each authored parameter as a query parameter");
@@ -4354,15 +4493,16 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // aging (#7888): the as-of date is the report's own DATE parameter, and its CURRENT_DATE initial
         // is resolved per request - never baked in as the day the module was generated.
         String entryAgingRepository = contentOf("gen/entryaging/data/reports/EntryAgingRepository.java");
-        assertTrue(
-                entryAgingRepository.contains(
-                        "parameter(\"asOf\", \"DATE\", value(filter, \"asOf\", \"DATE\", java.time.LocalDate.now().toString()))"),
+        assertTrue(entryAgingRepository.contains(
+                "parameter(\"asOf\", \"DATE\", value(filter, \"asOf\", \"DATE\", label(\"As Of\", \"paramAsOf\"), java.time.LocalDate.now().toString()))"),
                 "the aging report must bind its as-of date to today when the request carries none: " + entryAgingRepository);
 
         // A relative-moment initial (#8506) is resolved by the repository per request - never a date
         // frozen at generation.
         String debitInWindowRepository = contentOf("gen/debitinwindow/data/reports/DebitInWindowRepository.java");
-        assertTrue(debitInWindowRepository.contains("value(filter, \"toDay\", \"DATE\", moment(\"START_OF_MONTH+P1M-P1D\"))"),
+        assertTrue(
+                debitInWindowRepository.contains(
+                        "value(filter, \"toDay\", \"DATE\", label(\"To Day\", \"paramToDay\"), moment(\"START_OF_MONTH+P1M-P1D\"))"),
                 "the to-bound must resolve its moment per request: " + debitInWindowRepository);
 
         // The period's page (#8506): a preset select beside the two dates, the presets with their
@@ -4455,10 +4595,11 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 "a register column over a subset must carry the options entity's lookup, got: " + campaignRegister);
         // The shape is normative, so the REPOSITORY holds it - on the create path, the user update path
         // and the system write alike. The generated form normalizes too; that is the belt, not the rule
-        // (#6897).
+        // (#6897). So do the two rows the checks before a create and an update judge (#9634).
         String campaignRepository = contentOf("gen/emission/data/campaign/CampaignRepository.java");
-        assertEquals(3, campaignRepository.split("normalizeKeySet\\(entity.Channels, \"Channels\"", -1).length - 1,
-                "every write path of the repository must normalize the subset value, got: " + campaignRepository);
+        assertEquals(5, campaignRepository.split("normalizeKeySet\\(entity.Channels, \"Channels\"", -1).length - 1,
+                "every write path of the repository, and the rows the checks judge, must normalize the subset value, got: "
+                        + campaignRepository);
         assertTrue(entryRepository.contains("EntryLineRepository"),
                 "aggregate: true must make the master repository recompute totals from its items child");
 
@@ -4591,7 +4732,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 "a line moved between documents must resum both: " + billLineRepository);
         // The event-suppressed system write is the third targeted-ish path: it suppresses the event,
         // not the arithmetic. The write and its resum are one unit (#8096), so the body is the in-unit one.
-        assertTrue(billLineRepository.contains("UnitOfWork.call(() -> updateWithoutEventInUnit(entity))"),
+        assertTrue(billLineRepository.contains("UnitOfWork.callRetryingDeadlock(entity, () -> updateWithoutEventInUnit(entity))"),
                 "updateWithoutEvent must resum the master in the line's own unit: " + billLineRepository);
         String updateWithoutEvent =
                 billLineRepository.substring(billLineRepository.indexOf("private BillLineEntity updateWithoutEventInUnit"));
@@ -4639,10 +4780,12 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // written is tested the same way - a row the filter excludes changes no sum, so cancelling an
         // allocation is never refused by the ceiling the cancellation frees. The fit guard (#8096) projects
         // the fund's total over the same rows, so the filter appears once more per path for it.
-        assertEquals(3,
-                countOf(pledgePaymentRepository, "guardRow : findAll(Criteria.create().eq(\"Fund\", entity.Fund).ne(\"Status\", 2))"),
+        // On create and update the fit guard uses the sums the capacity guard read (#9525).
+        assertEquals(5, countOf(pledgePaymentRepository,
+                "totals(Criteria.create().eq(\"Fund\", entity.Fund).ne(\"Status\", 2).ne(\"Id\", entity.Id), java.util.List.of(\"Amount\"))"),
                 "the fund re-sum must count only the rows the roll-up counts: " + pledgePaymentRepository);
-        assertEquals(2, countOf(pledgePaymentRepository, "fitRow : findAll(Criteria.create().eq(\"Fund\", entity.Fund).ne(\"Status\", 2))"),
+        assertEquals(2, countOf(pledgePaymentRepository,
+                "fitTotals = siblingTotals2 != null ? siblingTotals2 : totals(Criteria.create().eq(\"Fund\", entity.Fund).ne(\"Status\", 2)"),
                 "the fund total's fit must be projected over the rows the roll-up counts (#8096): " + pledgePaymentRepository);
         assertEquals(5, countOf(pledgePaymentRepository, "!(entity.Status != null && entity.Status.longValue() == 2L)"),
                 "a cancelled allocation must not be guarded at all - capacity and fit alike: " + pledgePaymentRepository);
@@ -4922,8 +5065,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // relation filter's option search finds its target's rows beyond the first page (#8358); those
         // are the only debounced queries the list sends.
         assertFalse(unitManageView.replace("@input.debounce.300ms=\"onSearchChange()\"", "")
-                                  .replace("@input.debounce.300ms=\"searchFilterOptions(editedFilterColumn.name, $event.target.value)\"",
-                                          "")
+                                  .replace("@input.debounce.300ms=\"searchFilterOptions(column.name, $event.target.value)\"", "")
                                   .contains("@input.debounce"),
                 "no filter control may debounce a query per keystroke from inside the table any more");
         // ...and it must never blank the table or show the empty state while a POST /search is in
@@ -5699,10 +5841,18 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 "a schedule's html alternative must be emitted with its relation value escaped (#7488): " + dunning);
         int dunningTry = dunning.indexOf("try {", dunning.indexOf("for (BillEntity entity : rows) {"));
         int dunningLoad = dunning.indexOf("PersonRepository().findById(entity.Person)");
-        int dunningRender = dunning.indexOf("Print.render(\"Bill\",");
+        int dunningMessage = dunning.indexOf("Message message = message(entity");
         int dunningCatch = dunning.indexOf("} catch (Exception ex) {");
-        assertTrue(dunningTry > 0 && dunningTry < dunningLoad && dunningLoad < dunningRender && dunningRender < dunningCatch,
-                "the row's loads and the attachment render must run inside the fail-soft try: " + dunning);
+        assertTrue(dunningTry > 0 && dunningTry < dunningLoad && dunningLoad < dunningMessage && dunningMessage < dunningCatch,
+                "the row's loads and the message with its attachment must run inside the fail-soft try: " + dunning);
+        // #9662 / #9663: the message is built under the language it is delivered in - the row read again,
+        // then the attachment rendered - not in the tick's, which reads in none.
+        int messageMethod = dunning.indexOf("private static Message message(");
+        int messageBinding = dunning.indexOf("User.bindLanguage(language)", messageMethod);
+        int messageReread = dunning.indexOf("new BillRepository().findById(row.Id)", messageMethod);
+        int dunningRender = dunning.indexOf("Print.render(\"Bill\",", messageMethod);
+        assertTrue(messageMethod > 0 && messageMethod < messageBinding && messageBinding < messageReread && messageReread < dunningRender,
+                "the row is read again and its document rendered under the mail's language: " + dunning);
         // #7369: a queried row with no recipient stamps `skipped` on that row before it is skip-counted,
         // so the outcome column tells a row the job passed over apart from one it never reached.
         assertTrue(dunning.contains("stampNotifySkipped(entity.Id)"),
@@ -5732,7 +5882,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         int escalatingGuard = escalating.indexOf("BillReminderRepository().findAll(Criteria.create()");
         int escalatingRecipient = escalating.indexOf("if (to == null || to.isBlank())");
         int escalatingUnit = escalating.indexOf("UnitOfWork.run(");
-        int escalatingSend = escalating.indexOf("mail(recipient, subject, parts);");
+        int escalatingSend = escalating.indexOf("mail(recipient, message.subject(), message.parts());");
         int escalatingCreated = escalating.indexOf("created++;");
         assertTrue(
                 escalatingGuard > 0 && escalatingRecipient > escalatingGuard && escalatingUnit > escalatingRecipient
@@ -6007,7 +6157,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // say which one was refused AFTER it. The dialog had neither - no required marker (only the
         // header form carried one) and a generic banner that highlighted whatever field the browser
         // had marked, so a rejected line named the wrong field and never named the right one.
-        assertTrue(rosterDoc.contains("x-show=\"col.required"), "the line dialog must mark a required column, as the header form does");
+        assertTrue(rosterDoc.contains("x-show=\"(col.required || requiredByCheck(col.requiredBy, draft))"),
+                "the line dialog must mark a required column, as the header form does");
         assertTrue(contentOf("gen/emission/js/components/pages/Roster/RosterItem.detail.js").contains("required: true"),
                 "the item registration must carry the required flag the dialog marker binds to");
         assertTrue(rosterDoc.contains(":aria-invalid=\"draftFieldError === col.name\""),
@@ -6089,15 +6240,19 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 "every generated page must route a failure through apiErrors, never print e.message: " + rawMessagePages);
         // #9182: the browser's own autofill list (the names and VAT numbers typed into earlier
         // records) has no place under a business field, so every input a person types into is
-        // emitted with autocomplete="off" - on every generated page, not only the forms.
+        // emitted with autocomplete="off" - on every generated page, not only the forms. Chrome's
+        // address autofill ignores that, so a Harmonia text control also keeps out of its field-type
+        // heuristics with role="presentation" (#9624).
         List<String> autofillInputs = emittedPages.stream()
                                                   .filter(page -> page.endsWith(".html"))
                                                   .flatMap(page -> HarmoniaAutofillIT.inputsOpenToAutofill(page, contentOf(page))
                                                                                      .stream())
                                                   .toList();
         assertTrue(autofillInputs.isEmpty(), "every generated text input must carry autocomplete=\"off\" (#9182): " + autofillInputs);
-        assertTrue(contentOf("gen/emission/views/Claim/Claim-form.html").contains("<input autocomplete=\"off\" x-h-input type=\"text\""),
-                "the power form's text inputs must be emitted with the browser's autofill off (#9182)");
+        assertTrue(
+                contentOf("gen/emission/views/Claim/Claim-form.html").contains(
+                        "<input autocomplete=\"off\" role=\"presentation\" x-h-input type=\"text\""),
+                "the power form's text inputs must be emitted with the browser's autofill off (#9182, #9624)");
         assertTrue(myList.contains(".messages.error.loadList', 'Could not load the list.')"),
                 "a failed personal list load must show the refusal text or the neutral fallback, never e.message (#7263)");
         assertTrue(partnerList.contains(".messages.error.loadList', 'Could not load the list.')"),
@@ -6465,7 +6620,8 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         assertTrue(contentOf("gen/events/emission/ShipmentFlowDispatch.java").contains("\"DISPATCHED \\\"in full\\\"\""),
                 "a setField value must reach the setter delegate escaped");
         String claimNotesRepository = contentOf("gen/claimnotes/data/reports/ClaimNotesRepository.java");
-        assertTrue(claimNotesRepository.contains("value(filter, \"search\", \"CHARACTER VARYING\", \"O'Neil \\\"the\\\" note\")"),
+        assertTrue(claimNotesRepository.contains(
+                "value(filter, \"search\", \"CHARACTER VARYING\", label(\"Search\", \"paramSearch\"), \"O'Neil \\\"the\\\" note\")"),
                 "an authored report parameter initial must be bound escaped: " + claimNotesRepository);
 
         // A workflow setter/writer targeted write keeps the stored display Name current: the label
@@ -6534,8 +6690,13 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 "a computed item line must import Calc for its numeric expressions");
         assertTrue(generate.contains("Calc.eval(\"Total * 2\", source, 2)"),
                 "a numeric item-line cell must emit a Calc expression over the source, rounded to the target scale");
-        assertTrue(generate.contains("\"Slip \" + String.valueOf(source.Label)"),
-                "a {field} string item-line cell must emit source interpolation");
+        // #9697: a {field} string cell is a catalog message of its line, written in the application's
+        // language with the source value as its named parameter.
+        assertTrue(
+                generate.contains(
+                        "org.eclipse.dirigible.sdk.db.CheckMessages.messageIn(org.eclipse.dirigible.sdk.print.Print.defaultLanguage(), ")
+                        && generate.contains(".lines.1.note\", \"Slip {label}\", \"label\", source.Label)"),
+                "a {field} string item-line cell must emit a catalog message over the source: " + generate);
         assertTrue(generate.contains("Calc.eval(\"Total\", source, 6).compareTo(new java.math.BigDecimal(\"0\")) != 0"),
                 "an item-line when cell must emit a null-safe Calc row guard");
         assertTrue(generate.contains("VoucherLineEntity item") && generate.contains("item.Voucher = saved.Id;"),
@@ -8318,7 +8479,10 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .statusCode(409)
                                                  .body("messageKey", endsWith(".checks.actionStatusNotAllowed"))
                                                  .body("message", containsString(" is allowed only from "))
-                                                 .body("error", containsString(" is allowed only from ")));
+                                                 // The platform's one refusal body (#9547).
+                                                 .body("status", equalTo(409))
+                                                 .body("error", equalTo("Conflict"))
+                                                 .body("requestId", notNullValue()));
         // ...and the when guard rejects a DRAFT entry with something paid, leaving it DRAFT.
         AtomicInteger guarded = new AtomicInteger();
         restAssuredExecutor.execute(() -> guarded.set(given().contentType("application/json")

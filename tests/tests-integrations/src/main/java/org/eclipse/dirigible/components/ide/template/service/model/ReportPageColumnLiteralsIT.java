@@ -40,7 +40,8 @@ class ReportPageColumnLiteralsIT {
             "/META-INF/dirigible/template-application-ui-harmonia-java/ui/perspective/report-file/report.js.template";
 
     private static final String REPORT = """
-            { "name": "Assets", "query": "SELECT 1", "parameters": [],
+            { "name": "Assets", "query": "SELECT 1",
+              "parameters": [ { "name": "minCount", "type": "INTEGER" }, { "name": "minAmount", "type": "DECIMAL" } ],
               "columns": [ { "alias": "Owner's \\\\ amount", "type": "DECIMAL", "aggregate": "SU'M", "pattern": "#'##0.00",
                              "align": "ri'ght" },
                            { "alias": "Count", "type": "INTEGER", "aggregate": "NONE" } ],
@@ -62,6 +63,22 @@ class ReportPageColumnLiteralsIT {
             assertEquals("Owner's \\ amount", context.eval("js", "__page.drill.columns[0].alias")
                                                      .asString(),
                     "the drill link's alias reaches the page verbatim");
+        }
+    }
+
+    /**
+     * #9542: a whole-number column and parameter are marked, so their number inputs step by one and the
+     * browser refuses a fraction before it is sent; a decimal one is not.
+     */
+    @Test
+    void aWholeNumberColumnAndParameterAreMarkedWhole() throws Exception {
+        try (Context context = page()) {
+            assertEquals("undefined|true", context.eval("js", "__page.reportColumns[0].whole + '|' + __page.reportColumns[1].whole")
+                                                  .asString(),
+                    "the DECIMAL column is not whole, the INTEGER one is");
+            assertEquals("true|undefined", context.eval("js", "__page.reportParams[0].whole + '|' + __page.reportParams[1].whole")
+                                                  .asString(),
+                    "the INTEGER parameter is whole, the DECIMAL one is not");
         }
     }
 

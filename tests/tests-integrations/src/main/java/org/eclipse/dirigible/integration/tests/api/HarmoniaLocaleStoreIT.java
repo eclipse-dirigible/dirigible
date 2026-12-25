@@ -302,12 +302,36 @@ class HarmoniaLocaleStoreIT {
                     "the chosen language's catalogs come in a request of their own: " + urls);
             assertTrue(eval(context, "__catalogUrls[1]").contains("&langs=bg&") && !eval(context, "__catalogUrls[1]").contains("langs=ro"),
                     "the default language's catalogs come in a request of their own: " + urls);
+            assertTrue(
+                    eval(context, "__catalogUrls[1]").endsWith("&missingIn=ro") && !eval(context, "__catalogUrls[0]").contains("missingIn"),
+                    "only the default language's request asks for what the chosen one lacks (#9462): " + urls);
+            assertEquals("undefined", eval(context, "typeof i18next.catalogs['bg-BG'].shop['labels.translated']"),
+                    "a key the chosen language carries is not loaded in the default one");
             assertEquals("ro-RO", eval(context, "i18next.language"));
             assertEquals("Tradus", eval(context, "T('shop:labels.translated', 'Translated')"));
             assertEquals("Само на български", eval(context, "T('shop:labels.onlyBulgarian', 'Only Bulgarian')"));
             assertEquals("Запазване", eval(context, "T('shop:shop-model.defaults.save', 'Save')"),
                     "a chrome key resolves in the default language's shared catalog too");
             assertEquals("Missing", eval(context, "T('shop:labels.missing', 'Missing')"));
+        }
+    }
+
+    /**
+     * The namespaces a shell adds later ask the default language only for what the chosen one lacks too
+     * (#9462), and read each key in the language that has it.
+     */
+    @Test
+    void anAddedNamespaceAsksTheDefaultLanguageOnlyForWhatTheChosenOneLacks() {
+        try (Context context = load("ro", "stores/locale.js", "services/i18n.js")) {
+            eval(context, "__releaseLanguages(['bg', 'en', 'ro']);");
+            eval(context, "AppI18nAddNamespaces(['shop']);");
+
+            assertEquals(4, catalogRequests(context));
+            String fallback = eval(context, "__catalogUrls[3]");
+            assertTrue(fallback.contains("&langs=bg-BG&") && fallback.contains("namespaces=shop") && fallback.endsWith("&missingIn=ro-RO"),
+                    fallback);
+            assertEquals("Tradus", eval(context, "T('shop:labels.translated', 'Translated')"));
+            assertEquals("Само на български", eval(context, "T('shop:labels.onlyBulgarian', 'Only Bulgarian')"));
         }
     }
 
@@ -326,6 +350,69 @@ class HarmoniaLocaleStoreIT {
             assertEquals("Tradus", eval(context, "T('shop:labels.translated', 'Translated')"));
             assertEquals("Only Bulgarian", eval(context, "T('shop:labels.onlyBulgarian', 'Only Bulgarian')"),
                     "a key the chosen language lacks reads the English literal");
+        }
+    }
+
+    /**
+     * A namespace whose catalogs could not be read is asked for again by the next call that names it
+     * (#9461): it used to stay marked loaded, and the hosted application's labels read English until
+     * the page was reloaded.
+     */
+    @Test
+    void aNamespaceWhoseCatalogsFailedIsRequestedAgain() {
+        try (Context context = load("bg", "stores/locale.js", "services/i18n.js")) {
+            eval(context, "__releaseLanguages(['en', 'bg']);");
+            eval(context, "__failCatalogRequests = 1; AppI18nAddNamespaces(['shop']);");
+            assertEquals(2, catalogRequests(context));
+            assertEquals("Translated", eval(context, "T('shop:labels.translated', 'Translated')"));
+
+            eval(context, "AppI18nAddNamespaces(['shop']);");
+
+            assertEquals(3, catalogRequests(context), "the second call asks for the failed namespace again");
+            assertTrue(eval(context, "__catalogUrl").contains("namespaces=shop"), eval(context, "__catalogUrl"));
+            assertEquals("Преведено", eval(context, "T('shop:labels.translated', 'Translated')"));
+        }
+    }
+
+    /**
+     * A first load that failed is run again by the next {@code AppI18nAddNamespaces} (#9461): its
+     * failure used to read as the default language's "nothing to load", so one failed request at page
+     * load left the page and every catalog added later English for the session.
+     */
+    @Test
+    void aFailedFirstLoadIsRunAgainByTheNextCall() {
+        try (Context context = load("bg", "stores/locale.js", "services/i18n.js")) {
+            eval(context, "__failCatalogRequests = 1;");
+            eval(context, "__releaseLanguages(['en', 'bg']);");
+            assertEquals(1, catalogRequests(context));
+            assertEquals("false", eval(context, "Alpine.store('i18n').ready"));
+            assertEquals("Create", eval(context, "T('application-core:shell.nav.create', 'Create')"));
+
+            eval(context, "AppI18nAddNamespaces(['shop']);");
+
+            assertEquals(3, catalogRequests(context), "the first load again, then the added namespace");
+            assertEquals("true", eval(context, "Alpine.store('i18n').ready"));
+            assertEquals("Създаване", eval(context, "T('application-core:shell.nav.create', 'Create')"));
+            assertEquals("Преведено", eval(context, "T('shop:labels.translated', 'Translated')"));
+        }
+    }
+
+    /**
+     * The default language is unchanged by the retry (#9461): its first load is no failure, so an added
+     * namespace reads only its chrome overrides, in one request.
+     */
+    @Test
+    void anAddedNamespaceInTheDefaultLanguageReadsOnlyItsOverrides() {
+        try (Context context = load("en", "stores/locale.js", "services/i18n.js")) {
+            eval(context, "__releaseLanguages(['en', 'bg']);");
+            assertEquals(0, catalogRequests(context), "the shared shell asks nothing in the default language");
+
+            eval(context, "AppI18nAddNamespaces(['shop']);");
+
+            assertEquals(1, catalogRequests(context));
+            String url = eval(context, "__catalogUrl");
+            assertTrue(url.contains("&langs=en&") && url.contains("namespaces=shop") && !url.contains("application-core"), url);
+            assertEquals("false", eval(context, "Alpine.store('i18n').ready"));
         }
     }
 
@@ -480,12 +567,18 @@ class HarmoniaLocaleStoreIT {
                           },
                           exists: function (key, options) { return i18next.lookup(key, options) !== undefined; },
                           t: function (key, options) { return i18next.lookup(key, options); },
+                          addResourceBundle: function (language, ns, resources) {
+                            i18next.catalogs[language] = i18next.catalogs[language] || {};
+                            i18next.catalogs[language][ns] = Object.assign({}, i18next.catalogs[language][ns], resources);
+                          },
                           services: { formatter: { add: function () {} } }
                         };
                         var __catalogRequests = 0;
                         var __catalogUrl = null;
                         var __catalogUrls = [];
                         var __failCatalogLanguage = null;
+                        // The next this many catalog requests fail, whatever they ask for (a restart, a dropped connection).
+                        var __failCatalogRequests = 0;
                         var __requests = [];
                         var __releaseLanguages;
                         var __failLanguages;
@@ -495,6 +588,10 @@ class HarmoniaLocaleStoreIT {
                             __catalogRequests++;
                             __catalogUrl = url;
                             __catalogUrls.push(url);
+                            if (__failCatalogRequests > 0) {
+                              __failCatalogRequests--;
+                              return Promise.resolve({ ok: false, status: 503, json: function () { return Promise.resolve(null); } });
+                            }
                             if (__failCatalogLanguage && url.indexOf('&langs=' + __failCatalogLanguage + '&') >= 0) {
                               return Promise.resolve({ ok: false, status: 500, json: function () { return Promise.resolve(null); } });
                             }
@@ -508,11 +605,12 @@ class HarmoniaLocaleStoreIT {
                                 defaults: { addChild: 'Add sub-account' }, t: { ACCOUNTS_ACCOUNT: 'Raw account' } } } } } };
                             var asked = [];
                             url.replace(/[?&]langs=([^&]+)/g, function (match, code) { asked.push(decodeURIComponent(code)); });
+                            var every = catalogs.translations;
+                            var primary = function (code) { return code.split(/[-_]/)[0].toLowerCase(); };
                             if (asked.length) {
                               // As the real service answers: each requested language's locale, picked by the
                               // platform's one rule (exact, else the primary subtag both ways), keyed by the
                               // locale it chose, in the order asked.
-                              var primary = function (code) { return code.split(/[-_]/)[0].toLowerCase(); };
                               var ids = Object.keys(catalogs.translations).sort();
                               var only = {};
                               asked.forEach(function (code) {
@@ -521,6 +619,31 @@ class HarmoniaLocaleStoreIT {
                                 if (id) only[id] = catalogs.translations[id];
                               });
                               catalogs.translations = only;
+                            }
+                            // Only the namespaces asked for, as the service answers.
+                            var namespaces = [];
+                            url.replace(/[?&]namespaces=([^&]+)/g, function (match, ns) { namespaces.push(decodeURIComponent(ns)); });
+                            Object.keys(catalogs.translations).forEach(function (id) {
+                              var requested = {};
+                              namespaces.forEach(function (ns) { if (catalogs.translations[id][ns]) requested[ns] = catalogs.translations[id][ns]; });
+                              catalogs.translations[id] = requested;
+                            });
+                            // missingIn: only the keys that language's catalog of the namespace lacks (#9462).
+                            var missingIn = /[?&]missingIn=([^&]+)/.exec(url);
+                            if (missingIn) {
+                              var reference = every[Object.keys(every).filter(function (id) {
+                                return primary(id) === primary(decodeURIComponent(missingIn[1]));
+                              })[0]] || {};
+                              Object.keys(catalogs.translations).forEach(function (id) {
+                                var narrowed = {};
+                                Object.keys(catalogs.translations[id]).forEach(function (ns) {
+                                  narrowed[ns] = {};
+                                  Object.keys(catalogs.translations[id][ns]).forEach(function (key) {
+                                    if (!(reference[ns] && key in reference[ns])) narrowed[ns][key] = catalogs.translations[id][ns][key];
+                                  });
+                                });
+                                catalogs.translations[id] = narrowed;
+                              });
                             }
                             return Promise.resolve({ ok: true, json: function () { return Promise.resolve(catalogs); } });
                           }

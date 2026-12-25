@@ -13,6 +13,7 @@ import java.util.List;
 
 import org.eclipse.dirigible.components.base.http.access.BearerTokenAuthenticator;
 import org.eclipse.dirigible.components.base.http.access.CorsConfigurationSourceProvider;
+import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.websockets.service.WebsocketProcessor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -45,7 +46,11 @@ import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerCo
  * only. Nothing else passes - in particular no anonymous client, no subscription to a queue the
  * broker addresses another user by, and no direct publish to a broker destination. A DISCONNECT
  * alone always passes: a client leaving is let go, and Spring sends one itself when a connection
- * closes, the refused ones included.
+ * closes, the refused ones included. What a handler answers - a reply on
+ * {@code /user/queue/reply/<endpoint>}, a failure on {@code /user/queue/errors/<endpoint>} - is
+ * delivered to the session that sent the message only, addressed by the session's id and not by its
+ * user's name: a client that holds several sessions reads each answer on the session it asked on,
+ * and an answer to a session that has ended reaches nobody.
  *
  * <p>
  * The handshake accepts the configured cross-origin origins that name a host - a wildcard never
@@ -74,6 +79,8 @@ public class WebsocketConfig implements WebSocketMessageBrokerConfigurer {
 
     private final ObjectProvider<BearerTokenStompSessionTerminator> sessionTerminator;
 
+    private final TenantContext tenantContext;
+
     /**
      * Instantiates a new websocket config.
      *
@@ -81,12 +88,14 @@ public class WebsocketConfig implements WebSocketMessageBrokerConfigurer {
      * @param bearerTokenAuthenticator the authenticator of bearer tokens, present on the profiles that
      *        accept them
      * @param sessionTerminator ends a bearer session when its token expires
+     * @param tenantContext the tenant context, read at the handshake for the session's tenant
      */
     public WebsocketConfig(WebsocketProcessor processor, ObjectProvider<BearerTokenAuthenticator> bearerTokenAuthenticator,
-            ObjectProvider<BearerTokenStompSessionTerminator> sessionTerminator) {
+            ObjectProvider<BearerTokenStompSessionTerminator> sessionTerminator, TenantContext tenantContext) {
         this.processor = processor;
         this.bearerTokenAuthenticator = bearerTokenAuthenticator;
         this.sessionTerminator = sessionTerminator;
+        this.tenantContext = tenantContext;
     }
 
     /**
@@ -125,6 +134,14 @@ public class WebsocketConfig implements WebSocketMessageBrokerConfigurer {
         CrossOriginHandshakeInterceptor crossOriginMarker = new CrossOriginHandshakeInterceptor();
         endpoint.addInterceptors(crossOriginMarker);
         sockJsEndpoint.addInterceptors(crossOriginMarker);
+        // The language the session is opened in, for every frame's handler (#9692).
+        SessionLanguageHandshakeInterceptor sessionLanguage = new SessionLanguageHandshakeInterceptor();
+        endpoint.addInterceptors(sessionLanguage);
+        sockJsEndpoint.addInterceptors(sessionLanguage);
+        // The tenant the session is opened in, for every frame's handler.
+        SessionTenantHandshakeInterceptor sessionTenant = new SessionTenantHandshakeInterceptor(tenantContext);
+        endpoint.addInterceptors(sessionTenant);
+        sockJsEndpoint.addInterceptors(sessionTenant);
         List<String> origins = CorsConfigurationSourceProvider.stompOriginPatterns();
         if (!origins.isEmpty()) {
             LOGGER.info(

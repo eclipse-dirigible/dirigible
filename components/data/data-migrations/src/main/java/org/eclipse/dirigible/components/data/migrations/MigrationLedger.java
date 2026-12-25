@@ -22,6 +22,7 @@ import java.util.Map;
 
 import javax.sql.DataSource;
 
+import org.eclipse.dirigible.components.database.TenantSchemaTable;
 import org.eclipse.dirigible.database.sql.DataType;
 import org.eclipse.dirigible.database.sql.SqlFactory;
 import org.slf4j.Logger;
@@ -41,7 +42,7 @@ import org.springframework.stereotype.Component;
  * it.
  */
 @Component
-class MigrationLedger {
+class MigrationLedger implements TenantSchemaTable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(MigrationLedger.class);
 
@@ -85,34 +86,44 @@ class MigrationLedger {
      */
     void prepare(DataSource dataSource) throws SQLException {
         try (Connection connection = dataSource.getConnection()) {
+            ensureTable(connection);
+        }
+    }
+
+    @Override
+    public String tableName() {
+        return TABLE_NAME;
+    }
+
+    @Override
+    public void ensureTable(Connection connection) throws SQLException {
+        if (SqlFactory.getNative(connection)
+                      .existsTable(connection, TABLE_NAME)) {
+            return;
+        }
+        String sql = SqlFactory.getNative(connection)
+                               .create()
+                               .table(quoted(TABLE_NAME))
+                               .column(quoted(COLUMN_KEY), DataType.VARCHAR, true, false, false, "(512)")
+                               .column(quoted(COLUMN_PROJECT), DataType.VARCHAR, false, false, false, "(255)")
+                               .column(quoted(COLUMN_VERSION), DataType.VARCHAR, false, false, false, "(64)")
+                               .column(quoted(COLUMN_LOCATION), DataType.VARCHAR, false, false, false, "(1024)")
+                               .column(quoted(COLUMN_CHECKSUM), DataType.VARCHAR, false, false, false, "(64)")
+                               .column(quoted(COLUMN_TENANT), DataType.VARCHAR, false, false, false, "(255)")
+                               .column(quoted(COLUMN_APPLIED_AT), DataType.TIMESTAMP, false, false, false)
+                               .column(quoted(COLUMN_DURATION), DataType.BIGINT, false, false, false)
+                               .build();
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.executeUpdate();
+            LOGGER.info("Created the migrations ledger [{}]", TABLE_NAME);
+        } catch (SQLException ex) {
+            // Another node or tenant pass may have created it in the meantime; tolerate it.
             if (SqlFactory.getNative(connection)
                           .existsTable(connection, TABLE_NAME)) {
+                LOGGER.debug("The migrations ledger already exists after a concurrent creation", ex);
                 return;
             }
-            String sql = SqlFactory.getNative(connection)
-                                   .create()
-                                   .table(quoted(TABLE_NAME))
-                                   .column(quoted(COLUMN_KEY), DataType.VARCHAR, true, false, false, "(512)")
-                                   .column(quoted(COLUMN_PROJECT), DataType.VARCHAR, false, false, false, "(255)")
-                                   .column(quoted(COLUMN_VERSION), DataType.VARCHAR, false, false, false, "(64)")
-                                   .column(quoted(COLUMN_LOCATION), DataType.VARCHAR, false, false, false, "(1024)")
-                                   .column(quoted(COLUMN_CHECKSUM), DataType.VARCHAR, false, false, false, "(64)")
-                                   .column(quoted(COLUMN_TENANT), DataType.VARCHAR, false, false, false, "(255)")
-                                   .column(quoted(COLUMN_APPLIED_AT), DataType.TIMESTAMP, false, false, false)
-                                   .column(quoted(COLUMN_DURATION), DataType.BIGINT, false, false, false)
-                                   .build();
-            try (PreparedStatement statement = connection.prepareStatement(sql)) {
-                statement.executeUpdate();
-                LOGGER.info("Created the migrations ledger [{}]", TABLE_NAME);
-            } catch (SQLException ex) {
-                // Another node or tenant pass may have created it in the meantime; tolerate it.
-                if (SqlFactory.getNative(connection)
-                              .existsTable(connection, TABLE_NAME)) {
-                    LOGGER.debug("The migrations ledger already exists after a concurrent creation", ex);
-                    return;
-                }
-                throw ex;
-            }
+            throw ex;
         }
     }
 

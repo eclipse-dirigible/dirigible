@@ -162,10 +162,12 @@
   // `languages` narrows the answer to those locales' catalogs. T() resolves a key in the active language
   // and the installation's default one only, so once those are known every other locale's catalogs
   // are dead weight - for the shell's dozens of hosted namespaces, most of a megabyte per load (#8346).
-  const fetchCatalogs = async (requested, languages) => {
+  // `missingIn` narrows it further to the keys that language's catalogs lack (#9462).
+  const fetchCatalogs = async (requested, languages, missingIn) => {
     const params = 'extensionPoints=platform-locales&extensionPoints=application-locales'
         + languages.map(language => '&langs=' + encodeURIComponent(language)).join('')
-        + requested.map(ns => '&namespaces=' + encodeURIComponent(ns)).join('');
+        + requested.map(ns => '&namespaces=' + encodeURIComponent(ns)).join('')
+        + (missingIn ? '&missingIn=' + encodeURIComponent(missingIn) : '');
     const response = await fetch(LOCALES_SERVICE + '?' + params, {
       credentials: 'same-origin',
       headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
@@ -177,10 +179,11 @@
   // The installation's default language's catalogs, requested apart from the active language's
   // (#9373): a fault in them - a broken catalog, an error of the service - costs only the fallback,
   // never the active language's own text. Null when there is no such language or it cannot be read.
-  const fetchFallbackCatalogs = async (requested, language) => {
+  // T() reads it only for a key the active language lacks, so only those keys are asked for (#9462).
+  const fetchFallbackCatalogs = async (requested, language, active) => {
     if (!language) return null;
     try {
-      return await fetchCatalogs(requested, [language]);
+      return await fetchCatalogs(requested, [language], active);
     } catch (e) {
       console.error('i18n: catalogs of the default language unavailable, untranslated keys read the built-in labels', e);
       return null;
@@ -190,6 +193,10 @@
   // Resolved after init: false when the default language rendered from the baked literals (no
   // catalogs, i18next not even loaded), true when the catalogs are live.
   let initPromise;
+
+  // Whether the last init failed - its false is then no default language but a load still to do,
+  // which the next AppI18nAddNamespaces runs again (#9461).
+  let initFailed = false;
 
   const alpineStarted = new Promise(resolve => document.addEventListener('alpine:init', resolve, { once: true }));
 
@@ -258,7 +265,7 @@
       // its own (#9373, #9377).
       const [data, fallbackData] = await Promise.all([
         fetchCatalogs(namespaces, [code]),
-        fetchFallbackCatalogs(namespaces, installationLanguageFor(code)),
+        fetchFallbackCatalogs(namespaces, installationLanguageFor(code), code),
         loadScript(I18NEXT_WEBJAR),
       ]);
       const language = Object.keys(data.translations || {})[0] || DEFAULT_LOCALE;
@@ -291,6 +298,7 @@
     } catch (e) {
       // Untranslated fallbacks keep rendering - the page stays fully usable in English.
       console.error('i18n: catalogs unavailable, using built-in labels', e);
+      initFailed = true;
       return false;
     }
   };
@@ -327,11 +335,21 @@
   // the projects of the perspectives it aggregates (their generated entity/label keys live in each
   // project's own namespace). In the default language only the chrome overrides of the namespaces are read (#9325); no-op for namespaces
   // already loaded; already-rendered T() bindings re-evaluate through the store's version bump.
+  // A namespace is marked loaded before its request, so the calls that arrive together ask for it once,
+  // and unmarked when the request fails, so the next call asks again (#9461).
   window.AppI18nAddNamespaces = async (extra) => {
+    let missing = [];
     try {
-      const active = await initPromise;
+      const pending = initPromise;
+      let active = await pending;
+      // A failed first load is run again, once per call; the calls that arrive together share the run.
+      if (initFailed && initPromise === pending) {
+        initFailed = false;
+        initPromise = init();
+      }
+      if (initPromise !== pending) active = await initPromise;
       if (!active && !defaultLanguage) return;
-      const missing = (extra || []).filter(ns => ns && !loadedNamespaces.has(ns));
+      missing = (extra || []).filter(ns => ns && !loadedNamespaces.has(ns));
       if (!missing.length) return;
       missing.forEach(ns => loadedNamespaces.add(ns));
       if (!active) {
@@ -341,7 +359,7 @@
       }
       const [data, fallbackData] = await Promise.all([
         fetchCatalogs(missing, [i18next.language]),
-        fetchFallbackCatalogs(missing, fallbackLanguage),
+        fetchFallbackCatalogs(missing, fallbackLanguage, i18next.language),
       ]);
       [fallbackData, data].filter(Boolean).forEach((loaded) => {
         const translations = loaded.translations || {};
@@ -354,6 +372,7 @@
       const store = window.Alpine && Alpine.store('i18n');
       if (store) store.version++;
     } catch (e) {
+      missing.forEach(ns => loadedNamespaces.delete(ns));
       console.error('i18n: additional catalogs unavailable', e);
     }
   };

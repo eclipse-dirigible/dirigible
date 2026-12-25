@@ -19,6 +19,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 import org.eclipse.dirigible.components.base.registry.RegistryMutationTracker;
 import org.eclipse.dirigible.components.base.synchronizer.SynchronizationWatcher;
@@ -99,23 +100,30 @@ class RecursiveFolderWatcherTest {
                 "more content");
 
         verify(synchronizationWatcher, timeout(WATCH_TIMEOUT_MILLIS).atLeast(2)).force();
-        assertTrue(Files.exists(target.resolve("project")
-                                      .resolve("deep")
-                                      .resolve("second.txt")));
+        // one write arrives as several events (a create, then modifies), each mirrored by replacing the
+        // target, which is absent for a moment in between - so the copy is waited for, not sampled once
+        Path mirrored = target.resolve("project")
+                              .resolve("deep")
+                              .resolve("second.txt");
+        await(() -> Files.exists(mirrored), "The added file was not mirrored");
     }
 
     private void awaitWatching() {
+        await(() -> watcher.isWatching(), "The watcher did not start watching");
+    }
+
+    private static void await(BooleanSupplier condition, String failure) {
         long deadline = System.currentTimeMillis() + SYNC_TIMEOUT_MILLIS;
-        while (!watcher.isWatching()) {
+        while (!condition.getAsBoolean()) {
             if (System.currentTimeMillis() > deadline) {
-                throw new AssertionError("The watcher did not start watching within " + SYNC_TIMEOUT_MILLIS + " ms");
+                throw new AssertionError(failure + " within " + SYNC_TIMEOUT_MILLIS + " ms");
             }
             try {
                 Thread.sleep(50);
             } catch (InterruptedException e) {
                 Thread.currentThread()
                       .interrupt();
-                throw new AssertionError("Interrupted while waiting for the watcher to start", e);
+                throw new AssertionError("Interrupted while waiting: " + failure, e);
             }
         }
     }

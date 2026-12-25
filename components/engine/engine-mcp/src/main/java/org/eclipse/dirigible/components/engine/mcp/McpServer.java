@@ -28,10 +28,11 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Answers the Model Context Protocol messages of one application, or of the group of every
- * application: discovery, the list of the tools and a tool call. Both are served by one path, which
- * takes a set of tools and the name the server goes by. It keeps nothing between two messages - no
- * session, no negotiated state - so any instance answers any message, and a client of either era is
- * served by what its message says.
+ * application: discovery, the list of the tools and a tool call. A tool that reads is called; a
+ * tool that writes is never called here - its call is kept as a proposal (see
+ * {@link ToolProposer}). Both are served by one path, which takes a set of tools and the name the
+ * server goes by. It keeps nothing between two messages - no session, no negotiated state - so any
+ * instance answers any message, and a client of either era is served by what its message says.
  */
 @Component
 class McpServer {
@@ -62,9 +63,15 @@ class McpServer {
 
     private final ToolCaller caller;
 
-    McpServer(ToolCatalogue catalogue, ToolCaller caller) {
+    private final ToolProposer proposer;
+
+    private final ToolCallGuard guard;
+
+    McpServer(ToolCatalogue catalogue, ToolCaller caller, ToolProposer proposer, ToolCallGuard guard) {
         this.catalogue = catalogue;
         this.caller = caller;
+        this.proposer = proposer;
+        this.guard = guard;
     }
 
     /**
@@ -213,12 +220,18 @@ class McpServer {
             }
             ObjectNode described = listed.addObject();
             described.put("name", tool.name());
-            described.put("description", tool.description());
+            described.put("description", tool.proposes() ? ToolProposer.NOTICE + tool.description() : tool.description());
             described.set("inputSchema", ToolSchemas.inputOf(tool.route()));
             ToolSchemas.outputOf(tool.route(), modern)
                        .ifPresent(schema -> described.set("outputSchema", schema));
-            described.putObject("annotations")
-                     .put("readOnlyHint", true);
+            ObjectNode annotations = described.putObject("annotations");
+            annotations.put("readOnlyHint", !tool.proposes());
+            if (tool.proposes()) {
+                // a call stores a proposal in the platform and changes nothing in the application
+                annotations.put("destructiveHint", false);
+                annotations.put("idempotentHint", false);
+                annotations.put("openWorldHint", false);
+            }
         }
         if (modern) {
             cached(result, TOOLS_TTL_MILLIS);
@@ -247,18 +260,28 @@ class McpServer {
             }
         }
         if (tool == null) {
-            return error(OK, id, McpProtocol.INVALID_PARAMS, "Unknown tool: " + name);
+            // counted against the rate limits like a call of a tool that exists
+            Optional<ToolResult> limited = guard.unknown(name, request);
+            return limited.isPresent() ? result(id, toolResult(limited.get(), Optional.empty(), modern))
+                    : error(OK, id, McpProtocol.INVALID_PARAMS, "Unknown tool: " + name);
         }
-        ToolResult outcome = caller.call(tool, arguments, request, response);
-        Optional<JsonNode> structured = Optional.empty();
-        if (!outcome.error() && ToolSchemas.outputOf(tool.route(), modern)
-                                           .isPresent()) {
-            structured = structured(outcome.text(), modern);
-            if (structured.isEmpty()) {
-                // a tool that lists an output schema owes a value it describes, on every revision
-                outcome = ToolResult.refused(NO_STRUCTURED_VALUE);
-            }
-        }
+        ToolDefinition called = tool;
+        JsonNode given = arguments;
+        boolean typed = ToolSchemas.outputOf(tool.route(), modern)
+                                   .isPresent();
+        ToolResult outcome = guard.call(called, request, () -> {
+            // an operation that writes is never called from here: its call is kept for its person
+            ToolResult answered =
+                    called.proposes() ? proposer.propose(called, given, request, response) : caller.call(called, given, request, response);
+            // a tool that lists an output schema owes a value it describes, on every revision
+            return typed && !answered.error() && structured(answered.text(), modern).isEmpty() ? ToolResult.refused(NO_STRUCTURED_VALUE)
+                    : answered;
+        });
+        Optional<JsonNode> structured = typed && !outcome.error() ? structured(outcome.text(), modern) : Optional.empty();
+        return result(id, toolResult(outcome, structured, modern));
+    }
+
+    private ObjectNode toolResult(ToolResult outcome, Optional<JsonNode> structured, boolean modern) {
         ObjectNode result = modern ? complete() : NODES.objectNode();
         ObjectNode content = result.putArray("content")
                                    .addObject();
@@ -266,7 +289,7 @@ class McpServer {
         content.put("text", outcome.text());
         structured.ifPresent(value -> result.set("structuredContent", value));
         result.put("isError", outcome.error());
-        return result(id, result);
+        return result;
     }
 
     /**

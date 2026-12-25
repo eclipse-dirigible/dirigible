@@ -36,6 +36,20 @@ public interface WriteTransaction {
     <R> Optional<R> join(Work<R> work);
 
     /**
+     * Hands over work that is not part of the write transaction open on the current thread and is to
+     * run once it has ended, committed or rolled back - the change history, which is written on its own
+     * connection. When the database rolls the transaction back to break a deadlock and the write is run
+     * again, the work of the attempt that was rolled back is dropped: the repeat hands over its own.
+     *
+     * @param work the work to run, which must not throw
+     * @return {@code true} when the work was taken, {@code false} when no write transaction is open on
+     *         this thread and the caller runs it itself
+     */
+    default boolean runAfter(Runnable work) {
+        return false;
+    }
+
+    /**
      * Statements run on a connection the caller does not own.
      *
      * @param <R> the result type

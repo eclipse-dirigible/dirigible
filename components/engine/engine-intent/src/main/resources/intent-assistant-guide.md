@@ -298,6 +298,14 @@ not as an apology.
   `single: true` (a cross-model target is checked against its owner model at Generate); a
   `single: { per: ... }` flag cannot be a default yet and is refused, and so is a `function:
   EntityStatus` relation.
+- **`init: { from: <to-one>, valueFrom: <its to-one> }` on a to-one relation = default to the value a
+  related row holds.** When the start status depends on data - an order starts in the status its
+  payment kind names - give the kind a to-one onto the status nomenclature and read it there:
+  `- { name: Status, kind: manyToOne, to: ShopOrderStatus, function: EntityStatus, init: { from: Kind, valueFrom: StartStatus } }`.
+  A create that leaves the relation out takes `Kind.StartStatus`, on the server; with `lifecycle:` that
+  status is the record's legal start and any other is refused. No Kind, or a Kind with no StartStatus,
+  gives none (a `required:` relation is then refused by name). `from` is a same-model to-one of the
+  entity, and `valueFrom` a to-one of its target onto the relation's own target.
 - **Lifecycle events** (`notifications`, `integrations`): exactly **one** of `onCreate` / `onUpdate` /
   `onDelete` per item, and it must reference a declared entity.
 - **Recipients** (`to` in any notify block): a literal email address, a direct field
@@ -494,8 +502,14 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   form and the document header recompute it when the date or the relation changes, before save, while
   the field is empty or still holds the date the form computed; a date the user typed stays. The
   server fills it only where it arrives empty (a REST create, a `generates:` create-from): a value
-  sent is never replaced, an update that leaves it out keeps the stored date, and a missing input (no
-  customer, no days) leaves it empty. Names are written as declared. Use it instead of
+  sent is never replaced, and a missing input (no customer, no days) leaves it empty. An update that
+  leaves the date out (or sends it empty) keeps the stored one while the date and the days (the
+  relation they are read through) are unchanged, or when it is the user's own - it differs from what
+  the stored inputs give; otherwise it is computed again (#9709), empty when an input is missing, and
+  a `required` date then refuses the update. A user's date that equals the computed one counts as
+  computed; a later change of the customer's days alone does not move a stored date. A following date
+  may follow another following date. Do not follow a calculated date or calculated days: they are
+  computed after it (#9800). Names are written as declared. Use it instead of
   `calculatedActionOnCreate` (fills once, never follows a later change of the date) and of
   `calculatedOnUpdate` (follows, but makes the field read-only); not beside `readOnly`, a `calculated*`
   key, `dependsOn`, `defaultValue`, `stampOn`, `aggregate` or `fixedAfterCreate`.
@@ -508,11 +522,30 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   digit; none or several is no match), or `follows: "<to-one>.<to-one>"` (the record another to-one of
   the entity points at - a class that follows the parent's; unlike `dependsOn` on a relation it keeps
   the whole option list). The entity form and the document header select the record while the user
-  types, before save; the server fills it only where it arrives empty, an update that leaves it out
-  keeps the stored one, and a following relation cannot be cleared (it follows again). Not on a
-  cross-model, EntityStatus, composition, `readOnly`, personal/partner/owner, calculated, `dependsOn`,
+  types, before save; the server fills it only where it arrives empty, and a record sent is always
+  kept. An update that leaves the relation out (or sends it empty) keeps the stored record while the
+  value it follows is unchanged, or when the stored record is the user's own - it differs from what
+  the stored value gives; otherwise it follows the changed value, to its new match, to the
+  `otherwise:` record or to none (#9634), and a `required` relation that finds none refuses the
+  update. A pick that equals the match counts as followed. So a user's own pick cannot be cleared,
+  only replaced. A row stored before this rule whose relation no longer matches its value is not
+  repaired: it reads as the user's own pick. Do not follow a calculated field or relation: it is
+  computed after the lookup (#9800). Not on a
+  cross-model, EntityStatus, composition, personal/partner/owner, calculated, `dependsOn`,
   `fixedAfterCreate`, `init` or subset relation. Use it instead of `calculatedActionOnCreate` when the
   user should see the value before save.
+  - **A fallback (#9475):** the object form `follows: { of: "<expression>", otherwise: <seed id or
+    name> }` names the record of the target taken when nothing matches (no parent, a parent without a
+    class, no or several lookup matches) - "the parent's class, else None". With it the relation may be
+    `required: true`. The form shows the fallback too; a value the user picks still stays.
+  - **Read-only (#9475):** `follows:` beside `readOnly: true` is a DERIVED relation - "the category is
+    always the one the number's first digit names". The form shows the picker disabled and previews it
+    as the user types; the server computes it again on every create and every update (REST, imports,
+    create-from, postings, workflow writes) and never takes a caller's value, so a renumbering moves
+    it. It may be `required: true`: when nothing matches and no `otherwise:` is named, the save is
+    refused with a 400 about the field it follows. The field it follows must be one a caller sets (not
+    `readOnly`, not a `number:`). Use it instead of a `calculatedActionOnUpdate` that only looks a
+    record up.
 - `roundTo` (on a `decimal` field, #8307 / #8327) - round a money amount to the minor units of the
   currency the record is stated in: a path of to-one relations ending in the currency's integer
   digits column, e.g. `roundTo: Currency.rounding` on a document header, `roundTo:
@@ -543,6 +576,17 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   The canonical shapes:
   - cascade - City narrowed to the chosen Country:
     `- { name: City, kind: manyToOne, to: City, dependsOn: { relation: Country, filterBy: Country } }`
+  - **several triggers** (relation only) - a list of the mappings above; every trigger that holds a
+    value narrows the picker, an empty one does not. City narrowed to the Region when one is picked,
+    and to the Country otherwise (Region optional):
+    ```yaml
+    - name: City
+      kind: manyToOne
+      to: City
+      dependsOn:
+        - { relation: Country, filterBy: Country }
+        - { relation: Region, filterBy: Region }
+    ```
   - narrow-to-referenced - UoM auto-selected from the product's unit:
     `- { name: UoM, kind: manyToOne, to: UoM, dependsOn: { relation: Product, valueFrom: UoM } }`
   - auto-populate - price copied from the chosen product:
@@ -611,7 +655,12 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   canonical form. An IBAN is `normalize: [strip: " ", upper]`. A transform listed twice, both case folds, or `strip`
   without its characters is refused. `emptyToNull` (#8492) stores a blank result as NULL and always runs last: put it
   on an optional `unique` text (`normalize: [trim, emptyToNull]`), else the second record saved without a value is
-  refused as a duplicate of `''`. Refused on a `required` field, which refuses a blank already.
+  refused as a duplicate of `''`. Refused on a `required` field, which refuses a blank already. `{ phone: { default:
+  "+359" } }` (#8920) stores a national number in its international form: after the strip, `00<digits>` becomes
+  `+<digits>` and `0<digits>` becomes `+359<digits>`, so `0898 123 456` under `normalize: [strip: " -.()", { phone:
+  { default: "+359" } }]` is stored `+359898123456`; anything else (already `+...`, `12345`) is left for the
+  `pattern` to judge. Quote the prefix - a bare `+359` is a number. Use it on a phone field whose `pattern` demands
+  `^\+[1-9][0-9]{6,14}$` and whose users type their national number.
 - `ageing(<date field>, [30, 60, 90])` (a report **dimension**) - **the receivables-ageing bucket**: groups rows by how
   long ago the date fell, yielding `0-30` / `31-60` / `61-90` / `90+` (a null date becomes `n/a`).
   `dimensions: ["ageing(due, [30, 60, 90])"]` with `measures: ["sum(balance)"]` is the standard receivables report.
@@ -660,18 +709,20 @@ a `required` text field is refused when it is blank after that trim - spaces alo
     aging: { buckets: [30, 60, 90] }
   ```
   Also for a netted total: revenue = `{ source: Invoice, date: date, amount: total }` + `{ source: CreditNote, date:
-  date, amount: "-total" }` with `dimensions: [source]`, `measures: ["sum(amount)"]`. Not with `kind: ledger`; `kind: balance`
-  and `statement` take it for an opening-balance register - see below.
+  date, amount: "-total" }` with `dimensions: [source]`, `measures: ["sum(amount)"]`. `kind: balance`,
+  `statement` and `ledger` take it for an opening-balance register - see below.
   Under `kind: balance` or `statement` the members map `debit:`/`credit:` (numeric fields, `+`/`-` allowed) instead of
   `amount:`, and every member maps `date:`; the report's own `date`/`debit`/`credit` are left out. A register keyed by
-  fiscal year uses `date: "startOfYear(year)"` (an integer field) so its rows open the books on 1 January. Pass the
-  account through as `columns: { account: account }`, then `dimensions: [account.code]`:
+  fiscal year uses `date: "startOfYear(year)"` (an integer field) so its rows open the books on 1 January; add `opening: true` to that member so a window starting on 1 January reads
+  its rows in the Opening columns (without it they are period turnover on that day). Pass the
+  account through as `columns: { account: account }`, then `dimensions: [account.code]` (a `kind: ledger` account card names
+  it as `account: account` instead, and every member needs a primary key):
   ```yaml
   - name: TrialBalance
     kind: balance
     union:
       - { source: JournalEntryItem, date: journalEntry.entryDate, debit: debit, credit: credit, columns: { account: account } }
-      - { source: OpeningBalance, date: "startOfYear(year)", debit: debit, credit: credit, columns: { account: account } }
+      - { source: OpeningBalance, date: "startOfYear(year)", opening: true, debit: debit, credit: credit, columns: { account: account } }
     dimensions: [account.code]
   ```
   A member's `counterparty` may be one hop away (`counterparty: SalesInvoice.Customer` on an allocation row), and
@@ -687,6 +738,22 @@ a `required` text field is refused when it is blank after that trim - spaces alo
           amount: "-amount", filter: "SalesInvoice.Status >= 3" }
     dimensions: [counterparty.name, currency.code]
     aging: { buckets: [30, 60, 90] }
+  ```
+  A `columns:` entry may also name a FIELD (own, or one hop: `number: JournalEntry.number`); a member that does not
+  map it reads it as empty, and the members that map it must map the same type. A `kind: ledger` account card over
+  the lines and the register shows its document columns this way, and takes `correspondence:` (the counter-accounts,
+  empty on a register row) when exactly one member's `date:` hangs off its journal entry:
+  ```yaml
+  - name: AccountAnalysis
+    kind: ledger
+    union:
+      - { source: JournalEntryItem, date: JournalEntry.date, debit: debit, credit: credit,
+          columns: { account: Account, number: JournalEntry.number, documentNumber: JournalEntry.documentNumber, note: note } }
+      - { source: OpeningBalance, date: "startOfYear(year)", opening: true, debit: debit, credit: credit,
+          columns: { account: Account, documentNumber: documentNumber } }
+    account: account
+    columns: [source, number, documentNumber, note]
+    correspondence: account.number
   ```
 - `having:` (on an aggregating report) - **keep only the groups an aggregate condition holds for** (SQL HAVING):
   comparisons over `count(*)` / `sum(x)` / `avg(x)` / `min(x)` / `max(x)` joined by `AND`/`OR`, e.g. duplicate
@@ -925,9 +992,11 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   schema and a colliding write is answered 409 with the message. A cross-model to-one qualifies like a
   same-model one - the consumer stores the target's id in its own FK column, the projection is only
   the read-side copy - which is how (project-month, employee), (payroll run, employee) and
-  (customer, period) are declared when the master data is owned by another module. Refused: a
-  to-many or `subset` member (no column here), a single-name key (use `unique: true` on the field), a
-  repeated name, the same key twice.
+  (customer, period) are declared when the master data is owned by another module. A key over ONE
+  to-one relation is "at most one row per target" - one shop per company:
+  `unique: [{ fields: [Company], message: "This company already has a shop" }]` (a relation itself
+  takes no `unique:` key). Refused: a to-many or `subset` member (no column here), a single-name key
+  over a field (use `unique: true` on the field), a repeated name, the same key twice.
 - `checks:` (entity-level) - **declarative cross-field / cross-line validations**:
   - `{ kind: exactlyOne, fields: [debit, credit], message: "..." }` (row-level): exactly one of the
     listed own fields is non-null - enforced on every user write (400).
@@ -1016,6 +1085,12 @@ a `required` text field is refused when it is blank after that trim - spaces alo
     `uses:` it (the quotation model uses the opportunity model, so the opportunity model cannot use
     it back): the rows are then counted by name at runtime - use numeric status ids there, since
     that model's nomenclature is not readable here.
+    `having:` (#9106) refuses the move only while an AGGREGATE of the matching rows holds -
+    `count(*)` or `sum(<number field of the target>)` compared with a number, one term or a list
+    (all must hold): `{ kind: notExists, model: inventory, entity: StockMovement, match: { Store: id },
+    having: ["sum(quantity) != 0"], status: CLOSED, message: "The store still holds stock" }` - "a
+    store is not closed while it holds stock", "a cash desk is not closed with a balance". No
+    matching row at all never refuses. One SQL aggregate, never a load of the rows.
   - `{ kind: requiredWhen, field: vatGround, whenAnyItem: "vatRate == 0", status: ISSUED, message: "..." }`
     (#7560): a header value required when **ANY LINE** satisfies the condition - the legal ground a
     zero-rated line calls for (ЗДДС чл. 114). `whenAnyItem` uses the `when` grammar over the ITEMS
@@ -1079,10 +1154,11 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   confirm dialog with all of them, and the save goes through when the user confirms (a REST client
   repeats the request with the listed codes in the `X-Confirm-Warnings` header). Process steps and
   jobs are never stopped by a warning. **A warning's code is `<Entity>_<id>` when its check declares
-  an `id:`** (`Customer_highDiscount`), else its position in the entity's `checks:` list
-  (`<Entity>.<kind>.<index>`, `Customer.compare.1`), which moves when a check is added, removed or
-  reordered - so give a warning an `id:` whenever an API client, a test or an integration confirms
-  it by code. Three shapes:
+  an `id:`** (`Customer_highDiscount`), else what the check is about (`Customer_compare_discount_le`
+  for a `compare` of `discount` by `le`; see the key rule below), else its position in the entity's
+  `checks:` list (`<Entity>.<kind>.<index>`, `Customer.compare.1`), which moves when a check is
+  added, removed or reordered - so give a warning an `id:` whenever an API client, a test or an
+  integration confirms it by code and two checks are about the same thing. Three shapes:
   - `severity: warn` on an UNGATED row-level check - `compare`, `requiredWhen`, `forbidWhen`,
     `exactlyOne`, `agree`: `{ kind: compare, field: discount, op: le, value: 50, severity: warn,
     message: "A discount above 50%" }`. Refused with a `status:` gate (a transition has nobody to
@@ -1148,9 +1224,14 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   under the same key. **A `message:` is never a per-language map** (`{ en: ..., bg: ... }` is
   refused): the model declares structure, the catalogs carry the languages - otherwise every check
   becomes an N-language block of UI copy, a translator's edit needs a regen, and one key has two
-  sources of truth. The key is `<Entity>_<kind>_<position>` (`Invoice_itemsCompare_0`), or
-  `<Entity>_<id>` when the check declares an `id:` - **give a check an `id:` once its message is
-  translated**, so reordering the entity's checks does not orphan the translation: `- { id:
+  sources of truth. The key is `<Entity>_<id>` when the check declares an `id:`, else what the check
+  is about - `compare_<field>_<op>`, `itemsCompare_<field>_<op>`, `requiredWhen_<field>`,
+  `exactlyOne_<fields>` / `duplicate_<fields>`, `agree_<relations>_<onProperty>`,
+  `exists_<entity>` / `notExists_<entity>` (with the `model` in front for another model's),
+  `itemsSumEqual_<over>` (`Invoice_itemsCompare_price_gt`) - else, for a kind that names nothing
+  (`forbidWhen`, `itemsMin`, ...) or a subject two checks share, its position
+  `<Entity>_<kind>_<position>` (`Invoice_forbidWhen_2`). **Give such a check an `id:` once its
+  message is translated**, so reordering the entity's checks does not orphan the translation: `- { id:
   zeroLines, kind: itemsCompare, ... }` (the same `id:` is the code its warning is confirmed by). A picker rule's message is `<Entity>_<relation>_pickable`,
   a `unique:` key's `<Entity>_unique_<constraint>`. The generated code resolves the request
   language's catalog, else the default text; placeholders (`{count}`, `{match}`) are filled in AFTER
@@ -1705,8 +1786,10 @@ The top-level `languages:` only declares which languages THIS module provides tr
 application shell warns about modules missing a platform language, and untranslated content falls
 back to the default language. Author translations as seeds with a `language:` code (see seeds). A
 language code - a seed's `language:` and every `languages:` entry - is two lower-case letters (`bg`,
-ISO 639-1); anything else (`fil`, `BG`, `bg-BG`) is refused.
-Typical for nomenclatures:
+ISO 639-1); anything else (`fil`, `BG`, `bg-BG`) is refused. The application never edits a
+translation: a save that changes a translated value in that language is refused (409), so translated
+reference data a user must not change is best declared `systemWritten: true`; deleting a record removes
+its translations. Typical for nomenclatures:
 
 ```yaml
 languages: [en, bg]        # top level: the languages this module PROVIDES translations for
@@ -4011,9 +4094,12 @@ It expands to `{ name: fromDate, target, op: ge }` + `{ name: toDate, target, op
 default preset's moments (`from:` / `to:` rename them). The report page shows a Period select beside the two
 dates - choosing a preset fills both, editing a date switches it to Custom - and the page title and the
 dashboard tile name the window ("Sales By Product (Last 30 days)"). Presets: `last7Days`, `last30Days`,
-`currentMonth`, `previousMonth`, `currentQuarter`, `lastQuarter` (the previous full quarter), `yearToDate`,
-`currentYear`, `previousYear`; Custom is always offered. `default: custom` opens on all time. Both `default`
-and `presets` are optional (last 30 days, and the five above). Not on a `kind: balance|statement|ledger`
+`next30Days`, `next90Days` (today and the 29 / 89 days ahead), `currentMonth`, `previousMonth`,
+`currentQuarter`, `lastQuarter` (the previous full quarter), `yearToDate`, `currentYear`, `previousYear`;
+Custom is always offered. A report over rows dated ahead (booked leave, planned deliveries, due dates)
+takes a forward default - `default: next90Days` - so its tile stays bounded without hiding them.
+`default: custom` opens on all time. Both `default` and `presets` are optional (last 30 days, and the five
+above). Not on a `kind: balance|statement|ledger`
 report, which declares its own window. Prefer `period:` over a moment-filter whenever the reader may want
 another window.
 
@@ -4160,7 +4246,8 @@ Debit/Credit** (strictly before `fromDate`), **Debit/Credit** (the period, inclu
 Debit/Credit** (up to and including `toDate`) — so opening + period = closing on every row. The
 window is a pair of runtime date parameters the generated report page renders as From/To pickers
 (declared as `.report` `parameters`; when left empty the report shows the all-time balance), and the
-page adds a totals footer when the whole result fits on one page. **Rules:** `date` must resolve to
+page adds a totals footer when the whole result fits on one page. Only lines dated up to `toDate` are
+read: an account whose only entries are after the window is not listed. **Rules:** `date` must resolve to
 a `date`-typed field (a `timestamp` is rejected — the window bounds are dates); `debit`/`credit`
 must be numeric fields of the source; at least one dimension; `measures` must be empty. Restrict to
 posted entries with a `filter` on the source's (or its master's) status FK — the report itself does
@@ -4550,6 +4637,159 @@ entry cannot be both `additive` and `exclusive` (refused at parse); a compositio
 master's additive roles; a report keeps its convention read role beside the added one; an export has
 no convention role, so there `additive` changes nothing.
 
+### tools - what the application offers to assistants
+
+**Use when:** an AI assistant connected to the application (over its Model Context Protocol endpoint)
+should be able to look something up - "find the customer", "what is overdue", "sales by region" - or
+to propose a change its person then confirms in the application - "add this customer", "close the
+ticket".
+Nothing is offered by default: an application without `tools:` offers no tool, and a tool is a
+decision about one task, not a switch that opens an entity's whole API. Keep the list short and
+task-shaped; the description is what the assistant's model reads to decide when to call the tool, so
+write it for that reader - what the tool answers and when to use it, in one or two sentences.
+
+```yaml
+entities:
+  - name: Customer
+    fields:
+      - { name: id,        type: integer, primaryKey: true, generated: true }
+      - { name: name,      type: string, required: true }
+      - { name: city,      type: string }
+      - { name: taxNumber, type: string, tools: false }   # never leaves through a tool
+    relations:
+      - { name: country, kind: manyToOne, to: Country }
+
+tools:
+  - name: customer
+    description: Reads one customer by its id.
+    read: Customer
+  - name: find_customers
+    description: Finds customers by their city, their country or a part of their name.
+    search: Customer
+    by: [city, country]      # exact-match arguments, all optional
+    text: [name]             # the free-text argument "query" looks in these
+    fields: [name, city, country]   # what a row answers beside its id; default: every field not kept out
+  - name: sales_by_region
+    description: The revenue of each region, to answer questions about where sales come from.
+    report: SalesByRegion
+  - name: sales_analysis
+    description: Counts invoices and sums their totals by month, customer or city, to answer questions about revenue.
+    aggregate: Invoice
+    dimensions: [issuedOn, customer, city]   # what a call may group by, at most two at a time
+    measures: ["sum(total)", "avg(total)"]   # the count is always answered
+    date: issuedOn                           # the from / to arguments narrow by this date
+  - name: top_customers
+    description: The customers worth a call this week.
+    endpoint: custom.tools.TopCustomers
+    roles: [Sales]                           # an endpoint tool names who may call it; each declared in permissions
+  - name: add_customer
+    description: Proposes a new customer with its name and city.
+    create: Customer
+    fields: [name, city, country]   # required here: the only values a proposal may carry
+  - name: correct_customer
+    description: Proposes a correction of a customer's city or country.
+    update: Customer
+    fields: [city, country]         # a field left out of a call keeps its value
+  - name: block_customer
+    description: Proposes to block a customer, with the reason.
+    action: BlockCustomer           # a transition declared under transitions:; its prompt: fields are the arguments
+```
+
+**Rules:**
+- `name` is lower snake case (`find_customers`), at most 64 characters, unique in the intent.
+  `description` is required.
+- A tool offers **exactly one** of `read` (one record of an entity by its id), `search` (a page of an
+  entity's records), `aggregate` (counts, sums and averages of an entity's records, grouped),
+  `report` (the rows of a declared report), `endpoint` (a hand-written class under `custom.`), or -
+  the three that propose a change - `create` (a new record of an entity), `update` (new values for
+  some fields of one record) or `action` (a declared transition of one record).
+- `by:`, `text:` and `fields:` belong to an entity tool: `by` and `text` to a `search` only, `fields`
+  to a `read`, a `search`, a `create` or an `update`; `dimensions:`, `measures:`, `date:`, `minGroup:` and `scope:` to an
+  `aggregate` only. Each names a field or a to-one relation of the entity (`subset` relations
+  only in `fields`); `text` names `string` / `text` fields only. A `read` and a `search` always answer
+  the record's id, named in `fields` or not, so what one tool finds another can read or change. A `search` answers at most 50 rows
+  unless the caller asks for more (200 at most) and takes an offset.
+- **A to-one relation in the answer of a `read` or a `search` comes with its label**: `Customer` is the
+  id and `CustomerLabel` the customer's name, in the caller's language, so no second tool is needed to
+  name it. Nothing is declared for it. There is no label of a `subset` relation, nor of a target whose
+  label is `tools: false`; a caller who may not read the target gets the id with an empty label.
+- **`aggregate: <Entity>`** answers analytic questions ("revenue by month", "orders by customer")
+  without a report per question: the call chooses what to group by among the declared `dimensions:`
+  and the database counts, sums and averages. Use it instead of a `search` when the answer is a
+  number over many records, and instead of a `report` when the grouping is the caller's choice.
+  - `dimensions:` (at least one) names the entity's own members: a `date` / `timestamp` field (grouped
+    by day, week, month, quarter or year - the call's `period`, a month by default), a to-one relation
+    (a group per target, named by its label - by its key for a caller who may not read the target) or a `string` / `integer` / `long` / `boolean` / `uuid` /
+    `month` / `week` field (a group per value). Not a `decimal` or a `text` field, not the primary
+    key, not a `subset` or a collection relation, not a relation to another model, not a
+    `relation.field` path.
+  - `measures:` are `sum(<field>)` and `avg(<field>)` over a numeric field of the entity, nothing
+    else; the number of records in a group is always answered, so `count(*)` is not declared.
+  - `date:` names the `date` / `timestamp` field the `from` / `to` arguments (both inclusive days)
+    narrow by; without it the tool has no window.
+  - **A group of fewer records than the minimum is not answered**, so a number cannot be read as one
+    person's value: 5 by default, `minGroup: <n>` to set it for one tool (1 answers every group - only
+    for data that is about nobody). Do not lower it to make a small demo look fuller. The minimum
+    bounds one answer, not what two answers compared give away, so over data about people declare
+    few dimensions and no finer one than the question needs.
+  - On an entity with a lifecycle status only the live records are counted (not drafts, not cancelled
+    ones); `scope: draft | live | cancelled | void | all` changes that, as on a report. A call that
+    groups by the status itself counts every status.
+  - A call answers at most 100 groups unless it asks for more (500 at most); grouped by a period they
+    come in the order of time, otherwise the largest first.
+  - A dimension or a measure over a field with `visibleTo:` is refused to a caller outside those
+    roles; a field or relation with `tools: false` cannot be a dimension, a measure or the `date`.
+- **A tool never changes data. `create`, `update` and `action` propose.** A call of such a tool
+  stores a proposal and changes nothing; the person the assistant works for opens it in the
+  application (the "Proposals" page), reads what would be written beside what is there now, and
+  confirms or dismisses it. Only the confirmation writes, as that person and by the application's own
+  rules - validations, permissions, events, the record's history - exactly as if they had typed it. A
+  proposal that is not confirmed in time is removed. Say "proposes" in the description, never
+  "creates" or "updates": the platform also tells the assistant so in front of every such description.
+  - `create: <Entity>` and `update: <Entity>` **must** list `fields:` - the fields and to-one
+    relations the tool may carry a value for, and nothing else is ever written by it. An `update`
+    takes the record's id and whichever of the fields the call names; one left out keeps its value.
+  - A tool can propose only what a person could type into the record's form. Refused in `fields:`:
+    the primary key, a `generated` / `calculated` / numbered / stamped field, a `readOnly` one, one
+    the application writes (`function:`), the status relation (a transition moves it - offer the
+    transition as an `action` tool), a `subset` relation, a field or relation with `tools: false`,
+    and on an `update` a member that is fixed after the record is created.
+  - Refused as the entity: one of another model, an extension entity, a `systemWritten` one, an
+    entity that holds files or snapshots, and for `update` an `immutable` one.
+  - `action: <name>` names a declared **transition** (`transitions:`). The tool takes the record's id
+    and the transition's `prompt:` fields. An on-demand action (`actions:`) and a create-from
+    (`generates:`) are not offered - report such a requirement as a boundary.
+  - One proposal is one record. There is no tool that deletes, none that writes several records at
+    once, and none that confirms a proposal: when a requirement asks for an assistant that changes
+    data without a person confirming each change, say that it is not available and model the proposal.
+- **Who may use a tool is who may do by hand what it does** - a reading tool needs the entity's or
+  the report's read permission, a `create` / `update` tool the entity's write permission, an `action`
+  tool the transition's roles (`permissions:`). A user without it is neither shown the tool nor
+  answered by it, and a proposal is refused at its confirmation when its person no longer holds the
+  permission or the record no longer allows the change. There is no separate permission token for
+  tools.
+- **`tools: false`** on a field or a to-one relation keeps it out of every tool: it is in no tool's
+  result, no tool proposes a value for it, it cannot be named in `by` / `text` / `fields`, and a
+  report that reads it cannot be offered as a tool. Use it for personal data (a tax number, a birth date, a salary). The application's own
+  pages and REST API are unchanged by it. The primary key cannot be kept out.
+- An `endpoint:` class is scaffolded once under `custom/` (a controller with the tool's name and
+  description on one read operation) and is the developer's from then on; one tool per class. Use it
+  when the answer needs logic the model does not express (a ranking, a join across modules).
+  An assistant is shown the name and the description on the class's own `@Tool`, not the intent's:
+  Generate never rewrites the class and only warns when the two differ. So when the developer asks to
+  rename or re-describe an `endpoint:` tool whose class exists, change the intent AND tell them the
+  `@Tool` in `custom/` must be changed by hand to match.
+- **Give every `endpoint:` tool its `roles:`** - the roles one of which a caller must hold, each
+  declared in `permissions`. The other kinds take their roles from what they read or write and
+  refuse the key; an endpoint tool has nothing to take them from, and without `roles:` its scaffold
+  carries no `@Roles`: every signed-in user is offered it and may call it, and Generate warns. An
+  empty list is refused. The roles are scaffolded as `@Roles` on the class's operation and, like the
+  name and the description, are the class's from then on: when the developer asks to change who may
+  call an `endpoint:` tool whose class exists, change `roles:` AND tell them the `@Roles` in
+  `custom/` must be changed by hand to match - Generate only warns when the two differ.
+- Entities of another model (`uses:`) and extension entities cannot be offered here - the tool belongs
+  in the intent that owns the entity.
+
 ### seeds - initial data
 
 **Use when:** the app needs reference/lookup data present from the start (countries, statuses, ...).
@@ -4564,7 +4804,9 @@ seeds:
 ```
 
 **Rules:** `entity` must be declared; integer `id`s stay integral. A row may set a to-one relation's
-FK by the relation's authored name (e.g. `Country: 34` on a City row).
+FK by the relation's authored name (e.g. `Country: 34` on a City row). A `date` is written `2026-11-02`,
+a `timestamp` `2026-11-02 10:30:00` (or `2026-11-02T10:30:00Z` for a moment in UTC), quoted or not; a
+value that is not a valid date or timestamp for its field is refused.
 
 **A status nomenclature must also classify each row with `stage:`** (`draft | live | cancelled | void`)
 — what that status MEANS to the lifecycle. It is metadata, not a column, and it is what makes an
@@ -4587,7 +4829,10 @@ seeds:
 **Translations (`language:` on a seed).** For a `multilingual: true` entity, a seed with a short
 language code carries per-language values - it lands in the entity's `<TABLE>_LANG` table. Rows carry
 the base row's `id` plus translatable (string/text) fields only - a field marked `translatable: false`
-has no column there and is refused:
+has no column there and is refused. Each language gets its own seed (`uoms-bg`, `uoms-de`, ...); a
+record is translated at most once per language, across all of them, and only a record the entity's
+inline base seeds declare (both refused otherwise). A re-import updates a language's existing
+translations and adds its new ones, and never touches another language's rows:
 
 ```yaml
 seeds:
@@ -5038,6 +5283,7 @@ reachable from outside.
     share:
       when: "status == ISSUED"      # required - only a record in this state can get a link
       copy: SalesInvoiceCopy        # required - the function: Snapshot child whose stored file is served
+      serves: created               # optional - created (default) = the copy the link was made with; latest = the newest copy
       roles: [SalesInvoiceShare]    # required - who may create and revoke links; [] admits nobody
       expiresAfterDays: 0           # optional - 0 (default) = permanent; a tenant can only shorten it
       expiry:                       # optional - the first entry the record meets sets the link's life
@@ -5065,6 +5311,12 @@ Rules to follow when proposing it:
   field, or one hop away (`Customer.Kind == 2`); a cross-model nomenclature is named by its numeric id.
   `days: 0` is permanent. The life is fixed when the link is created, for a mailed `{shareUrl}` link
   too, and the tenant's cap still shortens it.
+- **A document revised and re-published under the same number** (a knowledge-base article, a published
+  procedure, a price list, terms of service) **takes `serves: latest`**: every link, also one handed out
+  before, then serves the record's newest stored copy, so the re-publish reaches its readers. Leave it out
+  for an invoice - what was issued is what the link serves. Only a stored copy is ever served, never the
+  live record, so mint the next copy on the re-publish (a snapshot step bound to that move); a revision
+  in progress keeps serving the last stored copy. A record outside `when:` still loses its links.
 - Issuing a document does not create a link. A user creates one on the record page (Share links), sees
   how often it was opened, and can revoke it.
 - **To MAIL the link, put `{shareUrl}` in a notify `body:` / `html:`** ("mail the invoice" with a link
@@ -6208,7 +6460,13 @@ append-only and serves its file at its own `/{id}/download`.
 - `fixedWidth`: every field needs a `width:`; `align: left|right`, `pad:` (one character) and
   `truncate: true` (cut instead of refusing a wider value) are positional-only. `lineEnding: crlf|lf`
   (CRLF by default).
-- `delimited`: `delimiter:` (`,`), `quote:` (`"`, empty for none), `quoting: minimal|all`.
+- `delimited`: `delimiter:` (`,`), `quote:` (`"`, empty for none), `quoting: minimal|all`. A field's
+  own `quote: true|false` overrides `quoting:` for that field - text in quotes and numbers bare, as
+  an authority's text file often demands (`false` still quotes a value holding the delimiter, the
+  quote or a line break); a quote inside a value is doubled.
+- `endOfFile:` (`fixedWidth` / `delimited`) is written once after the last record's line ending,
+  unquoted and with no line ending of its own - also in a file with no record: `endOfFile: "\x1A"`
+  (CTRL+Z, a YAML escape in double quotes). It must be writable in the export's `encoding:`.
 - `xml`: `root:` (the export name by default), a record's `element:` (its type by default), a field's
   `name:` (required when it cannot be derived from `from:`/`param:`) and `attribute: true`.
 - `scale:` writes a decimal rounded half-up, with `decimalSeparator:` (empty = implied point);
@@ -6651,6 +6909,12 @@ the record carries - the lookup never replaces it.
 - `between.start` / `between.end` are register date fields, `between.value` the record's date. Either
   bound may be omitted (open-ended = still valid); the end is **inclusive**, and a date-only bound
   covers its whole day.
+- **A dated series - exchange rates, price changes, tax rates - is `between: { start: date, value:
+  issuedOn, asOf: true }`.** Each row has only the date it takes effect and stands until a newer one
+  replaces it; the lookup takes the NEWEST row whose `start` is on or before `value`. Two rows on that
+  same date are `ambiguous`; none on or before it is `notFound`. `asOf` needs `start` and takes no
+  `end`. Do not model a series with `start` alone (every older row is open-ended, so every lookup is
+  ambiguous) or with a hand-kept `end` (a weekend or holiday with no row is notFound).
 - Only the resolved relation, the copied scalars, the outcome and the status are written - nothing
   else of the record - and the RESULT (relation + copies + outcome) is written FIRST, separately from
   the routing status. A
@@ -6712,8 +6976,8 @@ or a seeded name.
 | relation `whenMasterDeleted` | `cascade` (default - a delete of the master deletes the children it owns), `refuse` (the master's delete is rejected while children exist); composition relations only |
 | relation `fixedAfterCreate` | `true` - a plain `manyToOne`/`oneToOne` (not an `EntityStatus`, not with `calculatedActionOnUpdate`): editable on create, read-only on edit, a changed value in an update answered 409. A `composition: true` relation is fixed this way by default (#8306) |
 | field `fixedAfterCreate` | `true` - a caller-written field (not the key, `generated`, `uuid`, `number:`, `stampOn:`, `readOnly`, derived, `aggregate`, `dependsOn`, a `timestamp`, nor a translatable string of a `multilingual` entity): editable on create, read-only on edit, a changed value in an update answered 409 |
-| field `follows` | `addDays(<date field>, <days>)` on a `date` field the user may set (not `readOnly`, calculated, `dependsOn`, defaulted, stamped, an aggregate or `fixedAfterCreate`): `<date field>` a date field of the same entity, `<days>` an integer field of the entity or `<to-one relation>.<integer field>`. Previewed in the form until the user edits the field; the server fills it only when it arrives empty |
-| relation `follows` | `longestPrefix(<text field>[, <target field>])`, `lookup(<target field>, <text field>)`, `lookup(<target field>, substring(<text field>, <from>, <length>))` or `<to-one>.<to-one>` on a same-model `manyToOne`/`oneToOne` the user may pick (not EntityStatus, composition, `readOnly`, personal/partner/owner, calculated, `dependsOn`, fixed, `init`, subset). Text fields are strings, a `lookup` target field a string or integer, a path ends at the relation's own target. Previewed in the form until the user picks one; the server fills it only when it arrives empty |
+| field `follows` | `addDays(<date field>, <days>)` on a `date` field the user may set (not `readOnly`, calculated, `dependsOn`, defaulted, stamped, an aggregate or `fixedAfterCreate`): `<date field>` a date field of the same entity, `<days>` an integer field of the entity or `<to-one relation>.<integer field>`. Previewed in the form until the user edits the field; the server fills it only when it arrives empty, and an update that leaves it out follows a changed input unless the stored date is the user's own |
+| relation `follows` | `longestPrefix(<text field>[, <target field>])`, `lookup(<target field>, <text field>)`, `lookup(<target field>, substring(<text field>, <from>, <length>))` or `<to-one>.<to-one>` on a same-model `manyToOne`/`oneToOne` the user may pick (not EntityStatus, composition, `readOnly`, personal/partner/owner, calculated, `dependsOn`, fixed, `init`, subset). Text fields are strings, a `lookup` target field a string or integer, a path ends at the relation's own target. Previewed in the form until the user picks one; the server fills it only when it arrives empty, and an update that leaves it out follows a changed input unless the stored record is the user's own |
 | field `roundTo` | a path of to-one relations off the record ending in an integer field (`Currency.rounding`, `SalesInvoice.Currency.rounding`; a cross-model relation only as the last hop), on a `decimal` field that is not the key: the value is rounded half up to that many decimals, at most the column's `scale`, the `scale` when the path reaches nothing |
 | field `fixedWhenReferenced` | `true` - a caller-written field (the same refusals as field `fixedAfterCreate`, and not beside it): editable while no record references the row, a changed value in an update answered 409 once one does |
 | relation `fixedWhenReferenced` | `true` - a plain `manyToOne`/`oneToOne` (the same refusals as relation `fixedAfterCreate`, and not beside it): re-pickable while no record references the row, a changed FK in an update answered 409 once one does |
@@ -6768,6 +7032,7 @@ or a seeded name.
 - "this must not be changed/added once the parent is PAID/CLOSED" -> **checks** `forbidWhen`
 - "only an employee assigned to the project / a member of the team may book it" (a row of a third entity must exist for the pair) -> **checks** `exists`
 - "it must not be closed / marked lost / approved while a draft entry / an accepted quotation / an open task of another entity exists" -> **checks** `notExists` with the `status:` gate
+- "it must not be closed while its stock / its balance (a signed sum of another entity's rows) is not zero" -> **checks** `notExists` with `having: ["sum(quantity) != 0"]` and the `status:` gate
 - "nothing new may be added once the parent is PAID (but a wrong one must still be removable)" -> **checks** `forbidWhen` with `verbs: [create, update]`
 - "warn me / ask before saving when ... (but let me save anyway)" -> **checks** with `severity: warn`; "a record with the same name already exists" -> `duplicate`; "a line has price 0 / a zero-value line" -> `itemsCompare` on the document
 - "auto-expire the offer/request when its validity date passes" -> **processes** (userTask `expire:`)
@@ -6789,6 +7054,7 @@ or a seeded name.
 - "when X is approved/identified/closed, create the Y document from it automatically (no click)" -> **generates** with `event:`
 - "a list / dashboard / count of X by Y" -> **reports**
 - "who can do what" -> **permissions**
+- "an assistant / AI agent / chatbot should be able to look up X" (MCP) -> **tools** (a `read`, a `search`, a `report`); "the assistant must never see the tax number / salary" -> `tools: false` on the field; "the assistant should create / approve / change X" -> not modeled, report it as a boundary
 - "preload these values" -> **seeds**
 - "email someone when X is created/updated/deleted" -> **notifications**
 - "all our e-mails have the same header / footer / look" -> **`mailLayouts:`** with a `mailLayout:` default (a block may name another with `layout:`)

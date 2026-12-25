@@ -77,7 +77,9 @@ class ToolSchemasTest {
         ControllerInvoker invoker =
                 new ControllerInvoker(noBeans.getBeanProvider(ObjectMapper.class), noBeans.getBeanProvider(RefusalMessages.class));
         ToolCaller caller = new ToolCaller(router, invoker, new SecurityFilter(mock(AccessVerifier.class)));
-        mvc = MockMvcBuilders.standaloneSetup(new McpEndpoint(new McpServer(new ToolCatalogue(router), caller)))
+        ToolCallGuard guard = PassingGuard.create();
+        mvc = MockMvcBuilders.standaloneSetup(
+                new McpEndpoint(new McpServer(new ToolCatalogue(router), caller, mock(ToolProposer.class), guard), guard))
                              .build();
     }
 

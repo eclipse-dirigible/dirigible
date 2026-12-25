@@ -16,6 +16,10 @@ import org.eclipse.dirigible.sdk.http.Controller;
 import org.eclipse.dirigible.sdk.http.Get;
 import org.eclipse.dirigible.sdk.http.Post;
 import org.eclipse.dirigible.sdk.http.QueryParam;
+#if($tools)
+import org.eclipse.dirigible.sdk.mcp.Tool;
+import org.eclipse.dirigible.sdk.security.Roles;
+#end
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -119,10 +123,79 @@ public class ${name}Controller {
         }
     }
 
+## What the application offers to assistants over this report (intent `tools:`, #9351): each tool is
+## a read of this controller, behind the gate every read here applies, answering the rows as a type so
+## that an assistant is told their shape. The roles on the operation are the read gate's, so a caller
+## without them is not shown the tool either.
+#if($tools)
+    /** One row of ${name}, as a tool answers it. */
+    public record ToolRow(#foreach($column in $columns)@Documentation("${column.labelJava}") ${column.toolJavaClass} ${column.toolProperty}#if($foreach.hasNext), #end#end) {
+
+        static ToolRow of(Map<String, Object> row) {
+            return new ToolRow(#foreach($column in $columns)#if($column.toolJavaClass == "Long")toolWhole(row.get("${column.aliasJava}"))#elseif($column.toolJavaClass == "java.math.BigDecimal")toolNumber(row.get("${column.aliasJava}"))#elseif($column.toolJavaClass == "Boolean")toolTruth(row.get("${column.aliasJava}"))#{else}stringValue(row.get("${column.aliasJava}"))#end#if($foreach.hasNext), #end#end);
+        }
+    }
+
+    /** What a tool over ${name} answers: one page of its rows. */
+    public record ToolRows(@Documentation("The rows of the report, one page of them") List<ToolRow> items) {
+    }
+#foreach($tool in $tools)
+
+    @Get("/tools/${tool.name}")
+    @Tool(name = "${tool.nameJava}", value = "${tool.descriptionJava}")
+#if($tool.rolesJava)
+    @Roles({${tool.rolesJava}})
+#end
+    @Documentation("${tool.descriptionJava}")
+    public ToolRows tool${tool.javaName}(@QueryParam("limit") @Documentation("The most rows to answer: 50 when absent, 200 at most") Integer limit,
+                                         @QueryParam("offset") @Documentation("The number of rows to skip, for the next page") Integer offset#foreach($parameter in $parameters),
+                                         @QueryParam("${parameter.name}") @Documentation("The report's parameter ${parameter.nameJava}") String ${parameter.name}#end) {
+#if($needsRoles)
+        checkPermissions("read");
+#end
+        Map<String, Object> filter = new LinkedHashMap<>();
+#foreach($parameter in $parameters)
+        if (${parameter.name} != null && !${parameter.name}.isBlank()) {
+            filter.put("${parameter.name}", ${parameter.name});
+        }
+#end
+        Integer page = limit == null || limit.intValue() < 1 ? 50 : Math.min(limit.intValue(), 200);
+        Integer skip = offset == null || offset.intValue() < 0 ? 0 : offset;
+        return badRequestOnInvalid(() -> new ToolRows(repository.findAll(page, skip, filter)
+                                                                .stream()
+                                                                .map(ToolRow::of)
+                                                                .toList()));
+    }
+#end
+
+    /** A whole number of a report row, as it reads from the row or from its text. */
+    private static Long toolWhole(Object value) {
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        return value == null || value.toString().isBlank() ? null : new java.math.BigDecimal(value.toString().trim()).longValue();
+    }
+
+    /** A number of a report row, as it reads from the row or from its text. */
+    private static java.math.BigDecimal toolNumber(Object value) {
+        return value == null || value.toString().isBlank() ? null : new java.math.BigDecimal(value.toString().trim());
+    }
+
+    /** A truth value of a report row. */
+    private static Boolean toolTruth(Object value) {
+        if (value instanceof Boolean truth) {
+            return truth;
+        }
+        return value == null ? null : Boolean.valueOf(value.toString().trim());
+    }
+
+#end
     /**
-     * A GET read whose parameter does not read as its type answers 400, not 500 (#7828). A helper rather
-     * than a try/catch in the GET methods: a catch variable would share their scope with the report's
-     * declared parameters, whose names are the author's.
+     * A read the repository refuses as malformed - an unknown column or operator, a pattern on a number
+     * column, which only a hand-made request sends - answers 400, not 500 (#7828). A value that does not
+     * read as its type is the repository's translated refusal, answered 400 with its key by the runtime
+     * (#9542). A helper rather than a try/catch in the GET methods: a catch variable would share their
+     * scope with the report's declared parameters, whose names are the author's.
      */
     private static <T> T badRequestOnInvalid(Supplier<T> read) {
         try {

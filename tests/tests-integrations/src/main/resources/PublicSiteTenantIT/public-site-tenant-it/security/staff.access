@@ -1,0 +1,12 @@
+{
+    "constraints": [
+        {
+            "path": "/public-site-tenant-it/staff",
+            "method": "GET",
+            "scope": "HTTP",
+            "roles": [
+                "DEVELOPER"
+            ]
+        }
+    ]
+}

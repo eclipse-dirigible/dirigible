@@ -470,6 +470,41 @@ public class DefaultSqlDialect<SELECT extends SelectBuilder, INSERT extends Inse
     }
 
     /**
+     * The form every relational database shipped here accepts: {@code CREATE [type] INDEX name ON table
+     * (columns) [order]}.
+     *
+     * @param name the index name
+     * @param type the index type, or {@code null}
+     * @param table the table
+     * @param columns the columns, in the index's order
+     * @param order the order, or {@code null}
+     * @return the statement
+     */
+    @Override
+    public String createIndex(String name, String type, String table, List<String> columns, String order) {
+        StringBuilder sql = new StringBuilder("CREATE ");
+        if (type != null && !type.isBlank()) {
+            sql.append(type.trim())
+               .append(' ');
+        }
+        sql.append("INDEX ")
+           .append(quoteIdentifier(name))
+           .append(" ON ")
+           .append(quoteIdentifier(table))
+           .append(" (");
+        for (int i = 0; i < columns.size(); i++) {
+            sql.append(i == 0 ? "" : ", ")
+               .append(quoteIdentifier(columns.get(i)));
+        }
+        sql.append(')');
+        if (order != null && !order.isBlank()) {
+            sql.append(' ')
+               .append(order.trim());
+        }
+        return sql.toString();
+    }
+
+    /**
      * Quotes a bare identifier with this dialect's escape symbol, doubling an embedded one so the name
      * cannot end the quoted identifier early.
      *

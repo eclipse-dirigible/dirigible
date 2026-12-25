@@ -15,6 +15,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -27,8 +28,10 @@ import org.eclipse.dirigible.components.api.security.UserFacade;
 import org.eclipse.dirigible.components.git.domain.GitConnectorFactory;
 import org.eclipse.dirigible.components.git.domain.IGitConnector;
 import org.eclipse.dirigible.components.workspace.domain.Folder;
+import org.eclipse.dirigible.components.workspace.domain.InvalidWorkspacePathException;
 import org.eclipse.dirigible.components.workspace.domain.Project;
 import org.eclipse.dirigible.components.workspace.domain.Workspace;
+import org.eclipse.dirigible.components.workspace.domain.WorkspacePaths;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.repository.api.RepositoryPath;
@@ -44,7 +47,9 @@ import org.springframework.beans.factory.InitializingBean;
 import org.springframework.stereotype.Component;
 
 /**
- * The Git file utility.
+ * The Git file utility. The folder of a repository is {@code <git root>/<user>/<workspace>/<name>},
+ * and every method that builds it from a workspace and a repository name refuses a name that is not
+ * a single folder name with an {@link InvalidWorkspacePathException}.
  */
 @Component
 public class GitFileUtils implements InitializingBean {
@@ -162,7 +167,7 @@ public class GitFileUtils implements InitializingBean {
      */
     public static File createGitDirectory(String user, String workspace, String repositoryURI) throws IOException {
         String repositoryName = generateGitRepositoryName(repositoryURI);
-        return FileSystemUtils.forceCreateDirectory(GIT_ROOT_FOLDER, user, workspace, repositoryName);
+        return FileSystemUtils.forceCreateDirectory(GIT_ROOT_FOLDER, user, workspaceName(workspace), repositoryName);
     }
 
     /**
@@ -176,7 +181,7 @@ public class GitFileUtils implements InitializingBean {
     public static void deleteGitDirectory(String user, String workspace, String repositoryURI) throws IOException {
         String repositoryName = generateGitRepositoryName(repositoryURI);
 
-        FileSystemUtils.deleteDirectory(GIT_ROOT_FOLDER, user, workspace, repositoryName);
+        FileSystemUtils.deleteDirectory(GIT_ROOT_FOLDER, user, workspaceName(workspace), repositoryName);
     }
 
     /**
@@ -415,9 +420,38 @@ public class GitFileUtils implements InitializingBean {
      *
      * @param repositoryURI the URI odf the repository
      * @return the generated local name
+     * @throws InvalidWorkspacePathException when the name is not a single folder name
      */
     public static String generateGitRepositoryName(String repositoryURI) {
-        return FileSystemUtils.generateGitRepositoryName(repositoryURI);
+        return repositoryName(FileSystemUtils.generateGitRepositoryName(repositoryURI));
+    }
+
+    /**
+     * Checks the repository names of a request, so that it is refused before the first of them is
+     * worked on.
+     *
+     * @param repositoryNames the repository names
+     * @throws InvalidWorkspacePathException when a name is not a single folder name
+     */
+    public static void checkRepositoryNames(Collection<String> repositoryNames) {
+        repositoryNames.forEach(GitFileUtils::repositoryName);
+    }
+
+    private static String repositoryName(String name) {
+        return WorkspacePaths.name("Repository", name);
+    }
+
+    private static String workspaceName(String name) {
+        return WorkspacePaths.name("Workspace", name);
+    }
+
+    /**
+     * Gets the folder that holds the repositories of all users.
+     *
+     * @return the git root folder
+     */
+    public static File getGitRootFolder() {
+        return new File(GIT_ROOT_FOLDER);
     }
 
     /**
@@ -428,7 +462,7 @@ public class GitFileUtils implements InitializingBean {
      * @return the directory
      */
     public static File getGitDirectory(String user, String workspace) {
-        return FileSystemUtils.getGitDirectory(user, workspace);
+        return FileSystemUtils.getGitDirectory(user, workspaceName(workspace));
     }
 
     /**
@@ -440,7 +474,7 @@ public class GitFileUtils implements InitializingBean {
      * @return the directory
      */
     public static File getGitDirectory(String user, String workspace, String repositoryURI) {
-        return FileSystemUtils.getGitDirectory(user, workspace, repositoryURI);
+        return FileSystemUtils.getGitDirectoryByRepositoryName(user, workspaceName(workspace), generateGitRepositoryName(repositoryURI));
     }
 
     /**
@@ -466,7 +500,8 @@ public class GitFileUtils implements InitializingBean {
         // File gitDirectoryByRepositoryName =
         // FileSystemUtils.getGitDirectoryByRepositoryName(user,
         // workspace, repositoryName + IRepository.SEPARATOR + repositoryName);
-        File gitDirectoryByRepositoryName = FileSystemUtils.getGitDirectoryByRepositoryName(user, workspace, repositoryName);
+        File gitDirectoryByRepositoryName =
+                FileSystemUtils.getGitDirectoryByRepositoryName(user, workspaceName(workspace), repositoryName(repositoryName));
         if (gitDirectoryByRepositoryName == null) {
             return getGitDeepDirectoryByRepositoryName(UserFacade.getName(), workspace, repositoryName);
         }
@@ -493,7 +528,7 @@ public class GitFileUtils implements InitializingBean {
      * @return the projects
      */
     public static List<String> getGitRepositoryProjects(String workspace, String repositoryName) {
-        return FileSystemUtils.getGitRepositoryProjects(UserFacade.getName(), workspace, repositoryName);
+        return FileSystemUtils.getGitRepositoryProjects(UserFacade.getName(), workspaceName(workspace), repositoryName(repositoryName));
     }
 
     /**
@@ -504,6 +539,7 @@ public class GitFileUtils implements InitializingBean {
      * @return the projects
      */
     public static List<File> getGitRepositoryProjectsFiles(String workspace, String repositoryName) {
-        return FileSystemUtils.getGitRepositoryProjectsFiles(UserFacade.getName(), workspace, repositoryName);
+        return FileSystemUtils.getGitRepositoryProjectsFiles(UserFacade.getName(), workspaceName(workspace),
+                repositoryName(repositoryName));
     }
 }

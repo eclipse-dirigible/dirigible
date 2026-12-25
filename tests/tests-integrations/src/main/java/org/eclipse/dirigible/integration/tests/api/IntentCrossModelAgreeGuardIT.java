@@ -73,7 +73,7 @@ class IntentCrossModelAgreeGuardIT extends IntegrationTest {
     private static final String MESSAGE_BG = "Плащането е на друг клиент, не на този от фактурата";
 
     private static final String CONSUMER_BG_OVERLAY = """
-            { "billing-model": { "checks": { "InvoicePayment_agree_0": "%s" } } }
+            { "billing-model": { "checks": { "InvoicePayment_agree_SalesInvoice_CustomerPayment_Customer": "%s" } } }
             """.formatted(MESSAGE_BG);
 
     private static final String OWNER_INTENT = """
@@ -224,7 +224,8 @@ class IntentCrossModelAgreeGuardIT extends IntegrationTest {
                                                  .then()
                                                  .statusCode(400)
                                                  .body("message", equalTo(MESSAGE_BG))
-                                                 .body("messageKey", equalTo(CONSUMER + ":billing-model.checks.InvoicePayment_agree_0"))
+                                                 .body("messageKey", equalTo(CONSUMER
+                                                         + ":billing-model.checks.InvoicePayment_agree_SalesInvoice_CustomerPayment_Customer"))
                                                  .body("field", equalTo("Customer")));
         assertField(payments + "/" + payment, "Customer", acme);
         // The same-model parent keeps its own #7626 guard.

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:flowable="http://flowable.org/bpmn"
+             targetNamespace="http://www.flowable.org/processdef">
+  <process id="listener-acting-user" name="Listener acting user" isExecutable="true">
+    <startEvent id="start"/>
+    <sequenceFlow id="f1" sourceRef="start" targetRef="pause"/>
+    <serviceTask id="pause" name="Pause" flowable:async="true" flowable:class="acting.PauseDelegate"/>
+    <sequenceFlow id="f2" sourceRef="pause" targetRef="review"/>
+    <userTask id="review" name="Review">
+      <extensionElements>
+        <flowable:executionListener event="start" class="acting.RecordingExecutionListener"/>
+        <flowable:taskListener event="create" class="acting.RecordingTaskListener"/>
+      </extensionElements>
+    </userTask>
+    <sequenceFlow id="f3" sourceRef="review" targetRef="end"/>
+    <endEvent id="end"/>
+  </process>
+</definitions>

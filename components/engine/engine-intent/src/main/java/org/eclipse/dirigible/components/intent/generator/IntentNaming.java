@@ -100,7 +100,7 @@ public final class IntentNaming {
      * @return the translation key
      */
     public static String customActionTranslationKey(String project, IntentGenerationContext context, String name) {
-        return project + ":" + baseName(context) + "-model.actions." + name;
+        return project + ":" + catalogPrefix(context) + ".actions." + name;
     }
 
     /**
@@ -114,7 +114,7 @@ public final class IntentNaming {
      * @return the catalog prefix, without a trailing dot
      */
     public static String customActionTextsKey(String project, IntentGenerationContext context, String name) {
-        return project + ":" + baseName(context) + "-model.actionTexts." + name;
+        return project + ":" + catalogPrefix(context) + ".actionTexts." + name;
     }
 
     /**
@@ -130,8 +130,7 @@ public final class IntentNaming {
      * @return the translation key
      */
     public static String entityLabelTranslationKey(String project, IntentGenerationContext context, String entity) {
-        String model = baseName(context);
-        return project + ":" + model + "-model.t." + upperSnake(model) + "_" + upperSnake(entity);
+        return project + ":" + catalogPrefix(context) + ".t." + upperSnake(baseName(context)) + "_" + upperSnake(entity);
     }
 
     /**
@@ -147,7 +146,52 @@ public final class IntentNaming {
      * @return the catalog prefix, without a trailing dot
      */
     public static String processTaskCatalog(String project, IntentGenerationContext context) {
-        return project + ":" + baseName(context) + "-model.processes";
+        return project + ":" + catalogPrefix(context) + ".processes";
+    }
+
+    /**
+     * The namespace the translation catalog of the intent's {@code .model} is written under -
+     * {@code <model>-model} as the template engine derives it from the model file's name
+     * ({@code ModelTranslations.catalogPrefix}).
+     *
+     * @param context the generation context (for the model base name)
+     * @return the catalog prefix
+     */
+    public static String catalogPrefix(IntentGenerationContext context) {
+        return catalogPrefix(baseName(context));
+    }
+
+    /**
+     * The exact mirror of the template engine's {@code ModelTranslations.catalogPrefix} for the model
+     * file {@code <modelName>.model}: spaces, {@code _} and {@code :} removed, every {@code .} turned
+     * into {@code -} ({@code sales_orders} -> {@code salesorders-model}, {@code orders.v2} ->
+     * {@code orders-v2-model}). Every key this engine builds into that catalog must take it, or a name
+     * with one of those characters sends the key to a namespace nothing writes (dirigible #9497).
+     *
+     * @param modelName the model's base name, without the {@code .model} extension
+     * @return the catalog prefix
+     */
+    public static String catalogPrefix(String modelName) {
+        return filePrefix(modelName + ".model");
+    }
+
+    /**
+     * The catalog prefix of a report's own catalog, the template engine's rule for the report file
+     * {@code <report>.report} - its column labels are translated under {@code <prefix>.t.<id>} (#9588).
+     *
+     * @param reportName the report's name
+     * @return the prefix, {@code <report>-report}
+     */
+    public static String reportCatalogPrefix(String reportName) {
+        return filePrefix(reportName + ".report");
+    }
+
+    private static String filePrefix(String fileName) {
+        return fileName.substring(fileName.lastIndexOf('/') + 1)
+                       .replace(" ", "")
+                       .replace("_", "")
+                       .replace(".", "-")
+                       .replace(":", "");
     }
 
     public static String baseName(IntentGenerationContext context) {

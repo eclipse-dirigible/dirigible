@@ -31,6 +31,8 @@ import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.base.context.ThreadLanguage;
 import org.eclipse.dirigible.components.engine.pages.template.TestTemplates;
 import org.eclipse.dirigible.components.registry.accessor.RegistryAccessor;
+import org.eclipse.dirigible.components.security.domain.Access;
+import org.eclipse.dirigible.components.security.verifier.AccessVerifier;
 import org.eclipse.dirigible.repository.api.ICollection;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.sdk.pages.PageHandler;
@@ -97,6 +99,8 @@ class PageDispatcherTest {
 
     private final ClassLoader loader = new URLClassLoader(new URL[0], getClass().getClassLoader());
 
+    private final AccessVerifier accessVerifier = mock(AccessVerifier.class);
+
     private PageDispatcher dispatcher;
 
     @BeforeEach
@@ -107,7 +111,8 @@ class PageDispatcherTest {
         when(repository.getCollection(anyString())).thenReturn(none);
         RegistryAccessor registry = mock(RegistryAccessor.class);
         when(registry.getRepository()).thenReturn(repository);
-        dispatcher = new PageDispatcher(routes, TestTemplates.over(files), new PageCatalogs(registry), new SiteAddresses());
+        dispatcher = new PageDispatcher(routes, TestTemplates.over(files), new PageCatalogs(registry), new SiteAddresses(),
+                new ReservedRoutes(accessVerifier));
         Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "en,bg-BG");
     }
 
@@ -140,6 +145,12 @@ class PageDispatcherTest {
         request.setServerName("localhost");
         request.setServerPort(8080);
         return dispatcher.dispatch(PROJECT, PathContainer.parsePath(path), request, PageAccess.SECURED);
+    }
+
+    /** An access constraint of the project deciding for a path of its site, with the role it names. */
+    private void constrain(String path, String role) {
+        Access constraint = new Access("/" + PROJECT + "/security/site.access", "site", null, "HTTP", "/" + PROJECT + path, "GET", role);
+        when(accessVerifier.getMatchingSecurityAccesses("HTTP", "/" + PROJECT + path, "GET")).thenReturn(List.of(constraint));
     }
 
     private void configureAddress() {
@@ -486,5 +497,71 @@ class PageDispatcherTest {
 
         assertEquals(404, getSecured("/sitemap.xml").status());
         assertEquals(404, getSecured("/robots.txt").status());
+    }
+
+    @Test
+    void aRouteAnAccessConstraintReservesForARoleIsNoPageOfThePublicSite() {
+        files.put("pages/admin.ssr.html", "admin area");
+        files.put("pages/404.ssr.html", "<h1>No such page</h1>{{ page.path }}");
+        page("AdminPage", "/admin/{section}", request -> {
+            throw new AssertionError("the handler of a reserved route must not run for the public site");
+        });
+        constrain("/admin/users", "ShopAdministrator");
+
+        PageResponse response = get("/admin/users");
+
+        assertEquals(404, response.status());
+        assertEquals("<h1>No such page</h1>/admin/users", response.body());
+        assertEquals(get("/nothing/here").noIndex(), response.noIndex());
+        assertEquals(get("/nothing/here").cacheControl(), response.cacheControl());
+    }
+
+    @Test
+    void aReservedRouteIsFoundByItsDecodedPath() {
+        files.put("pages/admin.ssr.html", "admin area");
+        page("AdminPage", "/admin", request -> PageResult.view("pages/admin.ssr.html"));
+        constrain("/admin", "ShopAdministrator");
+
+        assertEquals(404, get("/%61dmin").status());
+    }
+
+    @Test
+    void aReservedRouteIsStillServedUnderTheSecuredPrefix() {
+        files.put("pages/admin.ssr.html", "admin area");
+        page("AdminPage", "/admin", request -> PageResult.view("pages/admin.ssr.html"));
+        constrain("/admin", "ShopAdministrator");
+
+        PageResponse response = getSecured("/admin");
+
+        assertEquals(200, response.status());
+        assertEquals("admin area", response.body());
+    }
+
+    @Test
+    void aRouteWithAPublicConstraintOrNoneStaysAPublicPage() {
+        files.put("pages/open.ssr.html", "open");
+        page("OpenPage", "/open", request -> PageResult.view("pages/open.ssr.html"));
+        page("FreePage", "/free", request -> PageResult.view("pages/open.ssr.html"));
+        constrain("/open", "Public");
+
+        assertEquals(200, get("/open").status());
+        assertEquals(200, get("/free").status());
+    }
+
+    @Test
+    void theSitemapLeavesOutAReservedRoute() {
+        configureAddress();
+        page("ProductsPage", "/products", request -> PageResult.notFound());
+        page("AdminPage", "/admin", request -> PageResult.notFound());
+        register("ReportsPage",
+                new ListedPage("/reports/{name}", List.of(SitemapEntry.of("/reports/sales"), SitemapEntry.of("/reports/open"))));
+        register("OffersPage", new ListedPage("/offers/{name}", List.of(SitemapEntry.of("/offers/100%"))));
+        constrain("/admin", "ShopAdministrator");
+        constrain("/reports/sales", "ShopAdministrator");
+
+        assertEquals(List.of("https://shop.example.com/products", "https://shop.example.com/reports/open"),
+                locationsOf(get("/sitemap.xml").body()).stream()
+                                                       .sorted()
+                                                       .toList());
     }
 }

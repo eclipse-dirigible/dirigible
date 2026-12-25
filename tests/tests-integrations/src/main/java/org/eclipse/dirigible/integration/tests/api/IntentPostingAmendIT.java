@@ -127,6 +127,7 @@ class IntentPostingAmendIT extends IntegrationTest {
                   - { name: id,     type: integer, primaryKey: true, generated: true }
                   - { name: date,   type: date, required: true }
                   - { name: amount, type: decimal, precision: 18, scale: 2 }
+                  - { name: topic,  type: string, length: 100 }
                 relations:
                   - { name: Status, kind: manyToOne, to: DocStatus, function: EntityStatus, init: 1 }
 
@@ -135,9 +136,13 @@ class IntentPostingAmendIT extends IntegrationTest {
               - name: Entry
                 immutableInPeriod: { period: FiscalPeriod, date: date }
                 fields:
-                  - { name: id,   type: integer, primaryKey: true, generated: true }
-                  - { name: date, type: date }
+                  - { name: id,         type: integer, primaryKey: true, generated: true }
+                  - { name: date,       type: date }
+                  - { name: topic,      type: string, length: 100 }
+                  - { name: reviewDays, type: integer, defaultValue: 3 }
+                  - { name: reviewOn,   type: date, follows: "addDays(date, reviewDays)" }
                 relations:
+                  - { name: Category, kind: manyToOne, to: DocStatus, follows: "lookup(name, topic)" }
                   - { name: Status, kind: manyToOne, to: DocStatus, function: EntityStatus, init: 1 }
                   - { name: Doc,    kind: manyToOne, to: Doc }
                   - { name: Storno, kind: manyToOne, to: Entry }
@@ -167,7 +172,7 @@ class IntentPostingAmendIT extends IntegrationTest {
                 event: { onTransition: Doc, when: "Status == 2" }
                 creates: Entry
                 backReference: Doc
-                map: { date: date }
+                map: { date: date, topic: topic }
                 items:
                   - { debit: "Amount" }
                   - { credit: "Amount" }
@@ -313,6 +318,51 @@ class IntentPostingAmendIT extends IntegrationTest {
         // The hand-written entry was never touched: its own lines, no back-reference.
         awaitLines(manual, 500.0f);
         assertDocOf(manual, null);
+    }
+
+    /**
+     * #9709: the rewrite reads the entry and writes it back whole, and a following date or relation the
+     * posting does not assign was sent back as stored - so it counted as a value of the user's own and
+     * stayed what the previous content of the document gave.
+     */
+    @Test
+    void a_rewritten_entry_follows_its_changed_inputs_and_keeps_what_a_user_entered() {
+        generateProject();
+        publishProject();
+        synchronizationProcessor.forceProcessSynchronizers();
+
+        int doc = create(DOCS, "{\"Date\":\"2026-02-03\",\"Amount\":100,\"Topic\":\"Draft\"}");
+        transition("IssueDoc", doc);
+        int entry = onlyEntryOf(doc);
+        awaitLines(entry, 100.0f);
+        assertFollowing(entry, "2026-02-06", 1);
+
+        amend(doc, "2026-02-10", 110);
+        awaitLines(entry, 110.0f);
+        assertFollowing(entry, "2026-02-13", 2);
+
+        update(ENTRIES + "/" + entry, "{\"Id\":" + entry
+                + ",\"Date\":\"2026-02-10\",\"Topic\":\"Issued\",\"ReviewDays\":3,\"ReviewOn\":\"2026-12-01\",\"Category\":3,\"Status\":1}");
+        amend(doc, "2026-02-20", 120);
+        awaitLines(entry, 120.0f);
+        assertFollowing(entry, "2026-12-01", 3);
+    }
+
+    private void amend(int doc, String date, int amount) {
+        transition("RejectDoc", doc);
+        update(DOCS + "/" + doc,
+                "{\"Id\":" + doc + ",\"Date\":\"" + date + "\",\"Amount\":" + amount + ",\"Topic\":\"Issued\",\"Status\":1}");
+        transition("IssueDoc", doc);
+    }
+
+    private void assertFollowing(int entry, String reviewOn, int category) {
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(ENTRIES + "/" + entry)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("ReviewOn", equalTo(reviewOn))
+                                                 .body("Category", equalTo(category)),
+                TIMEOUT_SECONDS);
     }
 
     private void assertDocOf(int entry, Integer doc) {

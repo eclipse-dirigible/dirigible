@@ -9,15 +9,16 @@
  * SPDX-FileCopyrightText: Eclipse Dirigible contributors
  * SPDX-License-Identifier: EPL-2.0
  */
-import { rs } from '@aerokit/sdk/http';
-import { Configurations } from '@aerokit/sdk/core';
+package acting;
 
-rs.service()
-	.resource('')
-	.post(function (ctx, request) {
-		let data = request.getJSON();
-		for (let i = 0; i < data.env.length; i++) {
-			Configurations.set(data.env[i].key, data.env[i].value);
-		}
-	})
-	.execute();
+import org.flowable.engine.delegate.DelegateExecution;
+import org.flowable.engine.delegate.JavaDelegate;
+
+/** An asynchronous step: what follows it runs on the job executor, where no request carries a user. */
+public class PauseDelegate implements JavaDelegate {
+
+    @Override
+    public void execute(DelegateExecution execution) {
+        // only the boundary matters
+    }
+}

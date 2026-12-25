@@ -37,6 +37,24 @@
 document.addEventListener('alpine:init', () => {
   Alpine.data('${name}PartnerFormPage', () => ({
     ...basePage(),
+#set($checkedProperties = [])
+## Of this page's own inputs only: the owner, the parent and a withheld value are the server's here.
+#foreach($property in $properties)
+#if($property.requiredByChecksJs && !$property.sensitiveProperty && $property.name != "Name" && $property.name != $skipOwnerFk && $property.name != $skipParentFk)#set($ignore = $checkedProperties.add($property))#end
+#end
+#if($followedPropertiesJs)
+    // The values the server fills from other fields (intent `follows:`), which this form shows but
+    // does not compute - see basePage.trackFollowed.
+    follows: ${followedPropertiesJs},
+#end
+#if($checkedProperties.size() > 0)
+    // The fields a check requires (#9626): each check with its condition over the form and its message.
+    requiredChecks: {
+#foreach($property in $checkedProperties)
+      ${property.name}: ${property.requiredByChecksJs},
+#end
+    },
+#end
     state: 'loading',
     // 'preview' | 'edit' | 'create', from the route: /partner/${name}/:id/preview, /:id/edit, /create.
     mode: 'create',
@@ -156,6 +174,9 @@ document.addEventListener('alpine:init', () => {
 #end
           await this.ensureHeldOptions();
           this.state = 'default';
+#if($followedPropertiesJs)
+          this.trackFollowed('form', this.follows, record);
+#end
           // What the server holds is what every exit compares the buffer against (issue #7359).
           this.markPristine();
         } catch (e) {
@@ -240,6 +261,7 @@ document.addEventListener('alpine:init', () => {
     // Ctrl/Cmd+S saves from anywhere on the form, under the same guard the Save button carries.
     saveShortcut() {
       if (this.isPreview || !this.writable || this.saving || this.state !== 'default') return;
+      window.HarmoniaFormat.takeTypedText();
       if (this.mode === 'edit' && !this.isDirty()) return;
       this.save();
     },
@@ -433,6 +455,9 @@ document.addEventListener('alpine:init', () => {
       const named = App.services.apiErrors.namedProperty(e, Object.keys(this.form));
       if (named) {
         this.fieldError = named;
+#if($followedPropertiesJs)
+        this.showReleased('form', named);
+#end
         this.error = App.services.apiErrors.messageWithLabels(e, {});
         return;
       }
@@ -441,13 +466,28 @@ document.addEventListener('alpine:init', () => {
     },
 
     async save() {
-      this.saving = true;
       this.error = null;
       this.fieldError = null;
+      // A date, month or week text its picker refused is not in the form (#9645).
+      const [refused] = this.refusedPickers('form');
+      if (refused) {
+        this.fieldError = refused.field;
+        this.error = refused.message;
+        return;
+      }
+#if($checkedProperties.size() > 0)
+      const missing = this.missingRequiredCheck();
+      if (missing) {
+        this.fieldError = missing.field;
+        this.error = missing.message;
+        return;
+      }
+#end
+      this.saving = true;
       try {
         let created = null;
         if (this.mode === 'edit') {
-          await App.services.api.put(this.apiPath + '/' + this.id, this.toPayload());
+          await App.services.api.put(this.apiPath + '/' + this.id, #if($followedPropertiesJs)this.releaseFollowed('form', this.toPayload())#{else}this.toPayload()#end);
         } else {
           created = await App.services.api.post(this.apiPath, this.toPayload());
         }
@@ -673,6 +713,7 @@ document.addEventListener('alpine:init', () => {
       await this.ensureChildOptions(row ? [row] : []);
       this.childMode = row ? 'edit' : 'create';
       this.childDraft = row ? { ...row } : {};
+      this.trackFollowed('childDraft', d.follows, row);
       // MULTISELECT columns bind an ARRAY draft (what puts the select in multiple mode).
       for (const col of this.childColumns()) {
         if (col.widget !== 'MULTISELECT') continue;
@@ -682,6 +723,7 @@ document.addEventListener('alpine:init', () => {
       this.childDraft[child.fkProperty] = String(this.id);
       this.childError = null;
       this.childFieldError = null;
+      this.dropRefusedText('childDraft');
       this.childDialog = true;
     },
     // The child dialog's relation options (#8358): the row edited's own, plus the first page of each
@@ -699,6 +741,7 @@ document.addEventListener('alpine:init', () => {
       }));
     },
     searchChildOptions(col, term) { return col.lookup ? this.searchPicker('child.' + col.name, term) : undefined; },
+    childPickerHint(col) { return this.pickerHint('child.' + col.name); },
     // A read-only column in the dialog prints its value, as the line dialog does.
     displayChildDraft(col) {
       const v = this.childDraft[col.name];
@@ -721,6 +764,7 @@ document.addEventListener('alpine:init', () => {
         const labels = {};
         for (const col of columns) labels[col.name] = T(col.tkey, col.label);
         this.childFieldError = named;
+        this.showReleased('childDraft', named);
         this.childError = App.services.apiErrors.messageWithLabels(e, labels);
         return;
       }
@@ -728,6 +772,18 @@ document.addEventListener('alpine:init', () => {
       this.childError = App.services.apiErrors.refusalMessageFor(e, fallback);
     },
     async saveChildRow() {
+      const [refused] = this.refusedPickers('childDraft');
+      if (refused) {
+        this.childFieldError = refused.field;
+        this.childError = refused.message;
+        return;
+      }
+      const missing = this.missingByCheck(this.childColumns(), this.childDraft);
+      if (missing) {
+        this.childFieldError = missing.field;
+        this.childError = missing.message;
+        return;
+      }
       const child = this.childFor;
       const body = { ...this.childDraft };
       for (const key of Object.keys(body)) { if (body[key] === '') body[key] = null; }
@@ -743,7 +799,7 @@ document.addEventListener('alpine:init', () => {
       const key = this.childKey(child, body);
       try {
         if (this.childMode === 'edit' && key != null) {
-          await App.services.api.put(child.apiPath + '/' + encodeURIComponent(key), body);
+          await App.services.api.put(child.apiPath + '/' + encodeURIComponent(key), this.releaseFollowed('childDraft', body));
         } else {
           await App.services.api.post(child.apiPath, body);
         }

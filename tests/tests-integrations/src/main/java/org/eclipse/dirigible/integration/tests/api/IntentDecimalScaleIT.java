@@ -33,6 +33,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.annotation.DirtiesContext;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
 /**
  * A decimal is checked and calculated as the value its column stores - dirigible #8107, #8193.
  *
@@ -244,7 +248,22 @@ class IntentDecimalScaleIT extends IntegrationTest {
 
         // 12000.00 does not fit DECIMAL(6, 2): the header resum refuses it, and the line goes with it -
         // it used to be a 500 from the header's UPDATE with the line already stored.
-        refused(ORDER_ITEMS, "{\"SalesOrder\":" + order + ",\"Quantity\":1,\"Price\":6000}", "checks.SalesOrder_overflow_Net");
+        refused(ORDER_ITEMS, "{\"SalesOrder\":" + order + ",\"Quantity\":1,\"Price\":6000}", "checks.fieldOverflow");
+
+        // In the reader's language (#9491): the shared sentence names the field by its label and carries
+        // the total and the column's largest value - never SalesOrder.Net.
+        translateLabel("SalesOrder", "Net", "Нето");
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .header("Accept-Language", "bg")
+                                                 .body("{\"SalesOrder\":" + order + ",\"Quantity\":1,\"Price\":6000}")
+                                                 .when()
+                                                 .post(ORDER_ITEMS)
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("message", equalTo(
+                                                         "Полето „Нето“ би станало 12000.00 - повече от 9999.99, колкото може да побере"))
+                                                 .body("messageKey", endsWith(".checks.fieldOverflow"))
+                                                 .body("field", equalTo("Net")));
 
         restAssuredExecutor.execute(() -> given().when()
                                                  .get(ORDER_ITEMS)
@@ -267,7 +286,7 @@ class IntentDecimalScaleIT extends IntegrationTest {
 
         // Each debit fits its own column, the sum does not fit the entry's: refused up front - it used
         // to answer 200 and leave the roll-up dying on the entry's column, its total stale for good.
-        refused(ENTRY_ITEMS, "{\"JournalEntry\":" + entry + ",\"Debit\":6000}", "checks.JournalEntry_overflow_DebitTotal");
+        refused(ENTRY_ITEMS, "{\"JournalEntry\":" + entry + ",\"Debit\":6000}", "checks.fieldOverflow");
 
         restAssuredExecutor.execute(() -> given().when()
                                                  .get(ENTRY_ITEMS)
@@ -340,6 +359,43 @@ class IntentDecimalScaleIT extends IntegrationTest {
                                                  .post("/services/ide/publisher/" + WORKSPACE + "/" + PROJECT + "/")
                                                  .then()
                                                  .statusCode(200));
+    }
+
+    /**
+     * Gives one property a Bulgarian label in the project's own catalog - under the key the generated
+     * model names it by - and publishes it.
+     */
+    private void translateLabel(String entity, String property, String label) {
+        JsonObject model = JsonParser.parseString(content(PROJECT_PATH + "/" + PROJECT + ".model"))
+                                     .getAsJsonObject()
+                                     .getAsJsonObject("model");
+        String dataName = null;
+        for (JsonElement candidate : model.getAsJsonArray("entities")) {
+            if (entity.equals(candidate.getAsJsonObject()
+                                       .get("name")
+                                       .getAsString())) {
+                for (JsonElement field : candidate.getAsJsonObject()
+                                                  .getAsJsonArray("properties")) {
+                    if (property.equals(field.getAsJsonObject()
+                                             .get("name")
+                                             .getAsString())) {
+                        dataName = field.getAsJsonObject()
+                                        .get("dataName")
+                                        .getAsString();
+                    }
+                }
+            }
+        }
+        String catalog = "{ \"" + PROJECT + "-model\": { \"t\": { \"" + dataName + "\": \"" + label + "\" } } }";
+        repository.createResource(PROJECT_PATH + "/i18n/bg-BG/" + PROJECT + ".model.json", catalog.getBytes(StandardCharsets.UTF_8));
+        publishProject();
+        synchronizationProcessor.forceProcessSynchronizers();
+    }
+
+    private String content(String path) {
+        return new String(repository.getResource(path)
+                                    .getContent(),
+                StandardCharsets.UTF_8);
     }
 
     private void writeIntent() {

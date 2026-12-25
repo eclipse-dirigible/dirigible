@@ -34,6 +34,8 @@ public class CmisS3ContentStream implements CmisContentStream {
 
     private final Instant lastModified;
 
+    private final String contentTag;
+
     /**
      * Instantiates a new content stream.
      *
@@ -56,11 +58,28 @@ public class CmisS3ContentStream implements CmisContentStream {
      * @param lastModified when the content was last changed, null when the store does not tell
      */
     public CmisS3ContentStream(String filename, long length, String mimetype, InputStream inputStream, Instant lastModified) {
+        this(filename, length, mimetype, inputStream, lastModified, null);
+    }
+
+    /**
+     * A stream of stored content, with the time the store last changed it and the entity tag the store
+     * keeps for it.
+     *
+     * @param filename the file name
+     * @param length the length, -1 when unknown
+     * @param mimetype the stored content type
+     * @param inputStream the content
+     * @param lastModified when the content was last changed, null when the store does not tell
+     * @param contentTag the store's entity tag of the content, null when the store does not tell
+     */
+    public CmisS3ContentStream(String filename, long length, String mimetype, InputStream inputStream, Instant lastModified,
+            String contentTag) {
         this.filename = filename;
         this.length = length;
         this.mimetype = mimetype;
         this.inputStream = inputStream;
         this.lastModified = lastModified;
+        this.contentTag = contentTag;
     }
 
     /**
@@ -116,6 +135,12 @@ public class CmisS3ContentStream implements CmisContentStream {
     @Override
     public Optional<Instant> getLastModified() {
         return Optional.ofNullable(lastModified);
+    }
+
+    @Override
+    public Optional<String> getContentTag() {
+        return Optional.ofNullable(contentTag)
+                       .filter(tag -> !tag.isBlank());
     }
 
 }

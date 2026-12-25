@@ -22,6 +22,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Supplier;
@@ -296,6 +297,78 @@ class WorkspacePathConfinementIT extends IntegrationTest {
 
         assertRefused(response, "The archive has more than 2 entries, the most " + MAX_ENTRIES + " allows");
         assertFalse(repository.hasResource(OWN + "/sub/one.txt"));
+    }
+
+    @Test
+    void fileGenerationRefusesATemplateOutsideTheRegistry() {
+        repository.createResource(OTHERS + "/template.json", descriptorOf("/any/file.txt", "refused.txt"), false, "application/json", true);
+
+        Response response = asDeveloper(() -> generateFile("../../users/admin/" + WORKSPACE + "/" + OTHER_PROJECT + "/template.json"));
+
+        assertRefused(response, "points outside its project or folder");
+    }
+
+    @Test
+    void fileGenerationRefusesATemplateSourceOutsideTheRegistry() throws IOException {
+        Path outside = internal("/").resolveSibling("outside-the-root.txt");
+        Files.writeString(outside, SECRET);
+        try {
+            for (String location : List.of("/../../users/admin/" + WORKSPACE + "/" + OTHER_PROJECT + "/secret.txt",
+                    "/../../../outside-the-root.txt")) {
+                repository.createResource(OWN + "/template.json", descriptorOf(location, "refused.txt"), false, "application/json", true);
+
+                Response response = asDeveloper(() -> generateFile(OWN_PROJECT + "/template.json"));
+
+                assertRefused(response, "points outside its project or folder");
+                assertFalse(repository.hasResource(OWN + "/refused.txt"));
+            }
+        } finally {
+            Files.deleteIfExists(outside);
+        }
+    }
+
+    @Test
+    void fileGenerationFromAPublishedTemplateStillWorks() {
+        repository.createResource(OWN + "/template.json", descriptorOf("/" + OWN_PROJECT + "/sub/../readme.txt", "copied.txt"), false,
+                "application/json", true);
+
+        Response response = asDeveloper(() -> generateFile(OWN_PROJECT + "/template.json"));
+
+        assertEquals(201, response.statusCode(), response.asString());
+        assertEquals("mine", new String(repository.getResource(OWN + "/copied.txt")
+                                                  .getContent(),
+                StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void intentGenerateRefusesANameThatLeadsOutsideTheProject() {
+        String planted = "../../../admin/" + WORKSPACE + "/" + OTHER_PROJECT + "/planted";
+        for (String intent : List.of(INTENT.replace("name: confined", "name: " + planted),
+                INTENT + "forms:\n  - { name: " + planted + ", forEntity: Ticket, fields: [id] }\n")) {
+            repository.createResource(OWN + "/app.intent", intent.getBytes(StandardCharsets.UTF_8), false, "text/plain", true);
+
+            Response response = asDeveloper(() -> given().queryParam("workspace", WORKSPACE)
+                                                         .queryParam("project", OWN_PROJECT)
+                                                         .queryParam("path", "app.intent")
+                                                         .post("/services/ide/intent/generate"));
+
+            assertEquals(422, response.statusCode(), response.asString());
+            assertFalse(repository.getCollection(OTHERS)
+                                  .getResourcesNames()
+                                  .stream()
+                                  .anyMatch(name -> name.startsWith("planted")));
+        }
+    }
+
+    private static byte[] descriptorOf(String location, String target) {
+        return ("{\"name\":\"copy\",\"sources\":[{\"location\":\"" + location + "\",\"action\":\"copy\",\"rename\":\"" + target
+                + "\"}],\"parameters\":[]}").getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static Response generateFile(String template) {
+        return given().contentType("application/json")
+                      .body("{\"template\":\"" + template + "\",\"parameters\":{}}")
+                      .post("/services/ide/generate/file/" + WORKSPACE + "/" + OWN_PROJECT + "/requested.txt");
     }
 
     private static Response withConfiguration(String key, String value, Supplier<Response> request) {

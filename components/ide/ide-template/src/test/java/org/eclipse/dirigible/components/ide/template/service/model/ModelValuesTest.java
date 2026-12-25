@@ -53,6 +53,23 @@ class ModelValuesTest {
         assertThat(ModelValues.isTrue(null, "flag")).isFalse();
     }
 
+    @Test
+    void aWholeNumberIsReadFromDigitsOrAnIntegralNumber() {
+        assertThat(ModelValues.wholeNumber(flag("12"), "flag")).isEqualTo(12);
+        assertThat(ModelValues.wholeNumber(flag(" 2 "), "flag")).isEqualTo(2);
+        assertThat(ModelValues.wholeNumber(flag(12d), "flag")).isEqualTo(12);
+    }
+
+    @Test
+    void aValueThatIsNoWholeNumberReadsAsNone() {
+        assertThat(ModelValues.wholeNumber(flag("12,2"), "flag")).isNull();
+        assertThat(ModelValues.wholeNumber(flag("abc"), "flag")).isNull();
+        assertThat(ModelValues.wholeNumber(flag(""), "flag")).isNull();
+        assertThat(ModelValues.wholeNumber(flag(2.5d), "flag")).isNull();
+        assertThat(ModelValues.wholeNumber(new LinkedHashMap<>(), "flag")).isNull();
+        assertThat(ModelValues.wholeNumber(null, "flag")).isNull();
+    }
+
     private static Map<String, Object> flag(Object value) {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("flag", value);

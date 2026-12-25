@@ -35,7 +35,8 @@ import com.google.gson.reflect.TypeToken;
  * A form's field labels are keyed by the field's id, not by their text (#8786), driven through the
  * Generate the form builder calls: a Bulgarian catalog written for the old text keys moves to the
  * field keys at the first Generate, a key no element uses is reported in the Problems view, and a
- * renamed label keeps its translation and is reported for a check.
+ * renamed label keeps its translation and is reported for a check (#9490: key by key over the
+ * catalog).
  */
 // One Dirigible boot for the whole class: the test drives one project through its Generates.
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
@@ -112,8 +113,8 @@ class FormTranslationKeysIT extends IntegrationTest {
                                                  .get(PROBLEMS)
                                                  .then()
                                                  .statusCode(200)
-                                                 .body(entries() + ".cause", hasItem(containsString(
-                                                         "The text of [requesterId] changed (\"Requester\" -> \"Applicant\")"))));
+                                                 .body(entries() + ".cause",
+                                                         hasItem(containsString("[t.requesterId] (\"Requester\" -> \"Applicant\")"))));
     }
 
     private void generate() {

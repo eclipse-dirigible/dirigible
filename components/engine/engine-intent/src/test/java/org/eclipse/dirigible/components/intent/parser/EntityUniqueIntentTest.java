@@ -81,7 +81,29 @@ class EntityUniqueIntentTest {
 
     @Test
     void aSingleFieldKeyIsRejectedNamingTheFieldAttributeItDuplicates() {
-        assertIssue(PROVISIONING.replace("[tenant, application]", "[tenant]"), "declare unique: true on the field itself");
+        assertIssue(PROVISIONING.replace("[tenant, application]", "[plan]"), "declare unique: true on the field itself");
+    }
+
+    /**
+     * #9306: "at most one row per target" - one shop per company - has no field to flag, and a relation
+     * has no {@code unique:} of its own, so a key over one to-one relation is the way to say it.
+     */
+    @Test
+    void aKeyOverASingleToOneRelationParses() {
+        IntentModel model = IntentParser.parse(PROVISIONING.replace("[tenant, application]", "[tenant]"));
+
+        assertEquals(List.of("tenant"), entity(model, "TenantApplication").getUnique()
+                                                                          .get(0)
+                                                                          .getFields());
+    }
+
+    @Test
+    void aKeyOverASingleToManyRelationIsStillRejected() {
+        String yaml = PROVISIONING.replace("[tenant, application]", "[application]")
+                                  .replace("  - { name: application, kind: manyToOne, to: Application, required: true }",
+                                          "  - { name: application, kind: oneToMany, to: Application }");
+
+        assertIssue(yaml, "only a field or a to-one relation has a column on this entity to constrain");
     }
 
     @Test

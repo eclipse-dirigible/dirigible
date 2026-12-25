@@ -329,7 +329,8 @@ document.addEventListener('alpine:init', () => {
       const preset = it && it.period && it.period.default;
       if (!preset || preset === 'custom') return '';
       const fallback = {
-        last7Days: 'Last 7 days', last30Days: 'Last 30 days', currentMonth: 'Current month', previousMonth: 'Previous month',
+        last7Days: 'Last 7 days', last30Days: 'Last 30 days', next30Days: 'Next 30 days', next90Days: 'Next 90 days',
+        currentMonth: 'Current month', previousMonth: 'Previous month',
         currentQuarter: 'Current quarter', lastQuarter: 'Last quarter', yearToDate: 'Year to date', currentYear: 'Current year',
         previousYear: 'Previous year',
       };

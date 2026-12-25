@@ -264,7 +264,7 @@ public final class PromptColumns {
     private static Map<String, Object> crossModelLookup(IntentGenerationContext context, UsesIntent uses, String entity) {
         CrossModelSupport.TargetInfo info = CrossModelSupport.resolve(context, uses, entity);
         return lookup(apiBase(uses.resolveProject(), IntentNaming.javaIdentifier(uses.getModel())), info.perspectiveName(), entity,
-                info.keyField(), info.labelField());
+                info.keyField(), info.printLabelField());
     }
 
     private static Map<String, Object> column(String name, String label, String tkey, String widget, Map<String, Object> lookup) {
@@ -300,10 +300,18 @@ public final class PromptColumns {
      * form and list translate the same caption by (issue #7820).
      */
     private static String captionKey(String project, String model, String entity, String property) {
-        return project + ":" + model + "-model.t." + IntentNaming.upperSnake(entity) + "_" + IntentNaming.upperSnake(property);
+        return project + ":" + IntentNaming.catalogPrefix(model) + ".t." + IntentNaming.upperSnake(entity) + "_"
+                + IntentNaming.upperSnake(property);
     }
 
-    private static String caption(String label, String field) {
+    /**
+     * What a prompt input is captioned by: its authored label, else its humanized name.
+     *
+     * @param label the authored label, may be blank
+     * @param field the input's or field's name
+     * @return the caption
+     */
+    public static String caption(String label, String field) {
         return label != null && !label.isBlank() ? label : IntentNaming.humanize(field);
     }
 

@@ -129,7 +129,7 @@ class IntentOptionalUsesIT extends IntegrationTest {
         assertTrue(dropped.contains("uses [projects] is optional"), "the Generate must say what it left out: " + warnings);
         assertTrue(dropped.contains("relation [ExpenseLine.Project]"), dropped);
         assertTrue(dropped.contains("report [LinesByProject]"), dropped);
-        assertTrue(dropped.contains("check [ExpenseLine_requiredWhen_1]"), dropped);
+        assertTrue(dropped.contains("check [ExpenseLine_requiredWhen_Project]"), dropped);
         assertTrue(dropped.contains("check [ExpenseLine_forbidWhen_2]"), dropped);
         assertFalse(contentOf(CONSUMER, CONSUMER_MODEL + ".model").contains("\"Project\""),
                 "no Project property without the projects model");

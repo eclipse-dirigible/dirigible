@@ -20,7 +20,9 @@ import java.util.Map;
 import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
+import org.eclipse.dirigible.components.engine.mcp.administration.McpTenantAccessService;
 import org.eclipse.dirigible.tests.base.IntegrationTest;
+import org.eclipse.dirigible.tests.framework.tenant.DirigibleTestTenant;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -143,6 +145,9 @@ class McpEndpointIT extends IntegrationTest {
     @Autowired
     private SynchronizationProcessor synchronizationProcessor;
 
+    @Autowired
+    private McpTenantAccessService assistantAccess;
+
     @BeforeAll
     static void startIdentityProvider() throws Exception {
         identityProvider = ExternalFrontendIT.MockIdentityProvider.start();
@@ -164,6 +169,10 @@ class McpEndpointIT extends IntegrationTest {
 
     @BeforeEach
     void publishTheApplication() {
+        // assistant access is off until a tenant turns it on (#9354)
+        assistantAccess.set(DirigibleTestTenant.createDefaultTenant()
+                                               .getId(),
+                true, List.of(), "mcp-it");
         write("/demo/Orders.java", ORDERS, "text/x-java");
         write("/security/orders.access", ACCESS, "application/json");
         synchronizationProcessor.forceProcessSynchronizers();
