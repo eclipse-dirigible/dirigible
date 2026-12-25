@@ -292,7 +292,8 @@ class RelationFollowsScopedFormsHarmoniaIT extends UserInterfaceIntegrationTest 
                                                  .then()
                                                  .statusCode(200)
                                                  .body("Code", equalTo("99"))
-                                                 .body("Account", equalTo(ten)));
+                                                 .body("Account", equalTo(ten)),
+                POLL_TIMEOUT_MILLIS / 1000);
     }
 
     /** A document stays open after a save, so the user may pick a record while the save is running. */
