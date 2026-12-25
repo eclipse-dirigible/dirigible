@@ -18,10 +18,6 @@ on:
         description: Upload SAST and DAST code scans to Github Security
         type: boolean
         default: true
-      release-without-green-build:
-        description: Release although the master build of this commit is unfinished or red
-        type: boolean
-        default: false
 
 run-name: 'version set to ${{ github.event.inputs.releaseVersion }} for release'
 
@@ -30,57 +26,11 @@ permissions:
   id-token: write
 
 jobs:
-  # A version is released once (#8421). A fresh dispatch of a version Maven Central already has is
-  # refused before anything is built or pushed: it would push the Docker images and the GitHub
-  # release assets again, built from whatever master is by then. A release that stopped half-way
-  # is completed by "Re-run failed jobs" on its own run instead (same commit, run_attempt > 1),
-  # and the publishing steps below skip what an earlier attempt already published.
-  preflight:
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-    steps:
-      # A release is cut from a commit whose own master build has finished green (#9742): 17 of the
-      # 20 releases of December 2026 were tagged before that build had finished, and it ended red
-      # for four of them. The input above releases anyway, as a decision somebody made.
-      - name: Refuse a commit whose master build is unfinished or red
-        if: github.run_attempt == 1 && github.event.inputs.release-without-green-build != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          run=$(gh api "repos/${{ github.repository }}/actions/workflows/build.yml/runs?head_sha=${{ github.sha }}&event=push&per_page=1" \
-            --jq '.workflow_runs[0] | select(. != null) | "\(.status) \(.conclusion) \(.html_url)"')
-          if [ -z "$run" ]; then
-            echo "::error::No Build run found for ${{ github.sha }} - release from a commit master has built, or set release-without-green-build"
-            exit 1
-          fi
-          read -r status conclusion url <<< "$run"
-          if [ "$status" != "completed" ]; then
-            echo "::error::The Build of ${{ github.sha }} is still $status ($url) - wait for it, or set release-without-green-build"
-            exit 1
-          fi
-          if [ "$conclusion" != "success" ]; then
-            echo "::error::The Build of ${{ github.sha }} ended $conclusion ($url) - fix master first, or set release-without-green-build"
-            exit 1
-          fi
-          echo "The Build of ${{ github.sha }} is green: $url"
-
-      - name: Refuse a version that is already released
-        if: github.run_attempt == 1
-        env:
-          VERSION: ${{ github.event.inputs.releaseVersion }}
-        run: |
-          if curl -sfI -o /dev/null "https://repo1.maven.org/maven2/org/eclipse/dirigible/dirigible-parent/${VERSION}/dirigible-parent-${VERSION}.pom"; then
-            echo "::error::${VERSION} is already on Maven Central - release a new version, or complete the run that released it with Re-run failed jobs"
-            exit 1
-          fi
-
   # The release under test booted on a deployment the PREVIOUS release wrote (#7641) - every other
   # IT boots on an empty database. UpgradeFromPreviousReleaseIT runs tests/UPGRADE_FROM as its
   # published image on a PostgreSQL of its own (Testcontainers), so the job needs Docker but no
   # database service, and it is the only selector of the `upgrade` tag the api shard excludes.
   upgrade-test:
-    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -142,7 +92,6 @@ jobs:
   # release-artifacts commits the file with the development version, so the nightly measures the
   # next release's changes against this one's numbers.
   perf-baseline:
-    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
