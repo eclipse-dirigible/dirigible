@@ -116,9 +116,14 @@ class JavaExpressionsTest {
     }
 
     @Test
-    void rendersAPromptedValuesConversion() {
-        assertEquals("Integer.valueOf(new java.math.BigDecimal(String.valueOf(raw)).intValue())",
-                JavaExpressions.expression(reading("convert", "type", "relation")));
+    void rendersAnExportParametersConversion() {
+        // A whole number is read exactly: one cut to its type would select other rows (#9828).
+        for (String type : List.of("relation", "integer")) {
+            assertEquals("Integer.valueOf(new java.math.BigDecimal(String.valueOf(raw)).intValueExact())",
+                    JavaExpressions.expression(reading("convert", "type", type)));
+        }
+        assertEquals("Long.valueOf(new java.math.BigDecimal(String.valueOf(raw)).longValueExact())",
+                JavaExpressions.expression(reading("convert", "type", "long")));
         assertEquals("new java.math.BigDecimal(String.valueOf(raw))", JavaExpressions.expression(reading("convert", "type", "decimal")));
         assertEquals("java.time.LocalDate.parse(String.valueOf(raw))", JavaExpressions.expression(reading("convert", "type", "date")));
         assertEquals("String.valueOf(raw)", JavaExpressions.expression(reading("convert", "type", "string")));

@@ -1310,7 +1310,7 @@ class GlueGeneratesTest {
         assertTrue(GlueRendering.rendered(prompt)
                                 .contains(Map.of("prop", "CustomerPayment", "required", true, "defaultProp", "", "label",
                                         "Customer Payment", "labelKey", labels + "CUSTOMER_PAYMENT", "expr",
-                                        "Integer.valueOf(new java.math.BigDecimal(String.valueOf(raw)).intValue())")));
+                                        "Integer.valueOf(new java.math.BigDecimal(String.valueOf(raw)).intValueExact())")));
         assertTrue(GlueRendering.rendered(prompt)
                                 .contains(Map.of("prop", "Amount", "required", true, "defaultProp", "", "label", "Amount", "labelKey",
                                         labels + "AMOUNT", "expr", "new java.math.BigDecimal(String.valueOf(raw))")));

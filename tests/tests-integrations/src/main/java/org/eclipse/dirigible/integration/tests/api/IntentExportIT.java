@@ -13,11 +13,13 @@ import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.math.BigInteger;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -26,6 +28,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
 import org.eclipse.dirigible.repository.api.IRepository;
@@ -83,6 +86,19 @@ class IntentExportIT extends IntegrationTest {
                   - { name: note,         type: string, length: 200 }
                 relations:
                   - { name: supplier, kind: manyToOne, to: Supplier }
+              - name: Depot
+                fields:
+                  - { name: id,   type: long, primaryKey: true, generated: { from: 3000000000 } }
+                  - { name: name, type: string, length: 100 }
+              - name: Shipment
+                fields:
+                  - { name: id,     type: integer, primaryKey: true, generated: true }
+                  - { name: title,  type: string, length: 20 }
+                  - { name: pieces, type: integer }
+                  - { name: weight, type: long }
+                relations:
+                  - { name: supplier, kind: manyToOne, to: Supplier }
+                  - { name: depot,    kind: manyToOne, to: Depot }
               - name: ExportRun
 
             reports:
@@ -198,6 +214,16 @@ class IntentExportIT extends IntegrationTest {
                       - { from: note }
                       - { from: taxBase, scale: 2, quote: false }
                       - { from: documentDate, pattern: ddMMyyyy, quote: false }
+              # A whole number and a relation, each over an integer and over a long column (#9828).
+              - name: Shipments
+                source: Shipment
+                format: delimited
+                lineEnding: lf
+                ledger: ExportRun
+                parameters: [{ name: pieces }, { name: weight }, { name: supplier }, { name: depot }]
+                records:
+                  - type: line
+                    fields: [{ from: title }]
             """;
 
     /** Hand-written code calling the generated export bean - the job-callable half of the construct. */
@@ -436,6 +462,49 @@ class IntentExportIT extends IntegrationTest {
         Response empty = download(EXPORTS + "/InvoiceDeclarationExport/download?fromDate=2027-01-01", 200);
         assertArrayEquals(new byte[] {0x1A}, empty.asByteArray());
         assertLedgerRun(empty, "InvoiceDeclaration", 0);
+
+        assertWholeNumberParametersAreNeverCut(alpha, beta);
+    }
+
+    /**
+     * #9828: a value beyond its column's type and a fraction for a whole number are refused. Cut to the
+     * type, every refused value here would select the shipment and write its file.
+     */
+    private void assertWholeNumberParametersAreNeverCut(int supplier, int otherSupplier) {
+        long depot = createKey(API + "/depot/DepotController", "{\"Name\":\"North\"}");
+        long otherDepot = createKey(API + "/depot/DepotController", "{\"Name\":\"South\"}");
+        create(API + "/shipment/ShipmentController",
+                "{\"Title\":\"wanted\",\"Pieces\":5,\"Weight\":7,\"Supplier\":" + supplier + ",\"Depot\":" + depot + "}");
+        create(API + "/shipment/ShipmentController",
+                "{\"Title\":\"other\",\"Pieces\":6,\"Weight\":8,\"Supplier\":" + otherSupplier + ",\"Depot\":" + otherDepot + "}");
+        BigInteger intRange = BigInteger.TWO.pow(Integer.SIZE);
+        BigInteger longRange = BigInteger.TWO.pow(Long.SIZE);
+
+        for (String selecting : List.of("pieces=5", "pieces=5.0", "weight=7", "weight=7.0", "supplier=" + supplier,
+                "supplier=" + supplier + ".0", "depot=" + depot, "depot=" + depot + ".0")) {
+            assertEquals("wanted\n", download(EXPORTS + "/ShipmentsExport/download?" + selecting, 200).asString(), selecting);
+        }
+        assertEquals("", download(EXPORTS + "/ShipmentsExport/download?pieces=" + Integer.MAX_VALUE, 200).asString());
+        assertEquals("", download(EXPORTS + "/ShipmentsExport/download?weight=" + Long.MAX_VALUE, 200).asString());
+
+        int recorded = ledgerRuns().size();
+        assertAll(Stream
+                        .of("pieces=" + intRange.add(BigInteger.valueOf(5)), "pieces=5.5", "weight=" + longRange.add(BigInteger.valueOf(7)),
+                                "weight=7.5", "supplier=" + intRange.add(BigInteger.valueOf(supplier)), "supplier=" + supplier + ".5",
+                                "depot=" + longRange.add(BigInteger.valueOf(depot)), "depot=" + depot + ".5")
+                        .map(refused -> () -> assertShipmentsRefused(refused)));
+        assertEquals(recorded, ledgerRuns().size(), "a refused parameter must not record a run");
+    }
+
+    private void assertShipmentsRefused(String parameter) {
+        AtomicReference<Response> answer = new AtomicReference<>();
+        restAssuredExecutor.execute(() -> answer.set(given().when()
+                                                            .get(EXPORTS + "/ShipmentsExport/download?" + parameter)),
+                90);
+        Response refused = answer.get();
+        assertEquals(400, refused.statusCode(), () -> parameter + " answered: " + refused.asString());
+        assertEquals("application-core:generated.checks.exportParameterInvalid", refused.path("messageKey"), parameter);
+        assertEquals(parameter.substring(0, parameter.indexOf('=')), refused.path("messageParams.parameter"), parameter);
     }
 
     /** A report value refused in Bulgarian with the shared sentence and the report's key (#9542). */
@@ -541,7 +610,11 @@ class IntentExportIT extends IntegrationTest {
     }
 
     private int create(String url, String body) {
-        AtomicReference<Integer> id = new AtomicReference<>();
+        return Math.toIntExact(createKey(url, body));
+    }
+
+    private long createKey(String url, String body) {
+        AtomicReference<Number> id = new AtomicReference<>();
         restAssuredExecutor.execute(() -> id.set(given().contentType("application/json; charset=UTF-8")
                                                         .body(body.getBytes(StandardCharsets.UTF_8))
                                                         .when()
@@ -551,7 +624,8 @@ class IntentExportIT extends IntegrationTest {
                                                         .extract()
                                                         .path("Id")),
                 90);
-        return id.get();
+        return id.get()
+                 .longValue();
     }
 
     private static String sha256(byte[] content) {
