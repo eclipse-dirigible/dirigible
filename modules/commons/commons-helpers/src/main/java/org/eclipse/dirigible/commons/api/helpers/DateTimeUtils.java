@@ -21,6 +21,7 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.TemporalAccessor;
 import java.util.Locale;
 import java.util.Optional;
 import org.apache.commons.lang3.StringUtils;
@@ -99,8 +100,9 @@ public class DateTimeUtils {
      * zone designator - the result was a zone-less {@link LocalDateTime} that
      * {@link Timestamp#valueOf(LocalDateTime)} then anchored to the JVM's default time zone, silently
      * shifting every such value by that zone's UTC offset (e.g. -2h on a server running with
-     * {@code TZ=Europe/Sofia}) instead of preserving the moment the value actually named. A value with
-     * no zone marker keeps the previous, zone-less behavior.
+     * {@code TZ=Europe/Sofia}) instead of preserving the moment the value actually named. An offset
+     * after a space ({@code 2026-11-02 10:30:00 +0200}), which only {@code datetimeFormatter} knows, is
+     * applied the same way. A value with no zone marker keeps the previous, zone-less behavior.
      *
      * @param value the value
      * @return the timestamp
@@ -111,8 +113,14 @@ public class DateTimeUtils {
         if (instant != null) {
             return Timestamp.from(instant);
         }
-        value = timezonize(value);
-        return Timestamp.valueOf(LocalDateTime.parse(value, datetimeFormatter));
+        String timezonized = timezonize(value);
+        if (!timezonized.equals(value)) {
+            // the offset is made of the last digits of the fraction, not one the value names
+            return Timestamp.valueOf(LocalDateTime.parse(timezonized, datetimeFormatter));
+        }
+        TemporalAccessor parsed = datetimeFormatter.parseBest(value, OffsetDateTime::from, LocalDateTime::from);
+        return parsed instanceof OffsetDateTime withOffset ? Timestamp.from(withOffset.toInstant())
+                : Timestamp.valueOf((LocalDateTime) parsed);
     }
 
     /**
