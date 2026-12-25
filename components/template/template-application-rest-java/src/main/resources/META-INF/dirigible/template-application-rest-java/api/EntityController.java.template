@@ -389,11 +389,11 @@ public class ${name}Controller {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "${name} not found"));
 #set($toolReleases = false)
 #foreach($property in $properties)
-#if($property.followsKind && $property.followsKind != "addDays" && $property.followsDerived != "true")
+#if($property.followsKind && $property.followsDerived != "true")
 #if(!$toolReleases)
 #set($toolReleases = true)
-        // Left out unless proposed, as the form does with a relation nobody picked: sent as stored it would
-        // read as a pick, and the write keeps it or lets it follow a proposed input (#9634).
+        // Left out unless proposed, as the form does with a value nobody set: sent as stored it would read as
+        // the user's own, and the write keeps it or lets it follow a proposed input (#9634, #9709).
 #end
         entity.${property.name} = null;
 #end
@@ -1891,6 +1891,11 @@ public class ${name}Controller {
 #if($property.roleWrite)
         if (isInAnyRole("${property.roleWrite}")) {
             target.${property.name} = input.${property.name};
+#if($property.followsKind)
+        } else {
+            // It follows other values, so it is left out: the repository keeps it or follows them.
+            target.${property.name} = null;
+#end
         }
 #else
         target.${property.name} = input.${property.name};

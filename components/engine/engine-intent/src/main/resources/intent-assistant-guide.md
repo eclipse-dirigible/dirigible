@@ -502,8 +502,14 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   form and the document header recompute it when the date or the relation changes, before save, while
   the field is empty or still holds the date the form computed; a date the user typed stays. The
   server fills it only where it arrives empty (a REST create, a `generates:` create-from): a value
-  sent is never replaced, an update that leaves it out keeps the stored date, and a missing input (no
-  customer, no days) leaves it empty. Names are written as declared. Use it instead of
+  sent is never replaced, and a missing input (no customer, no days) leaves it empty. An update that
+  leaves the date out (or sends it empty) keeps the stored one while the date and the days (the
+  relation they are read through) are unchanged, or when it is the user's own - it differs from what
+  the stored inputs give; otherwise it is computed again (#9709), empty when an input is missing, and
+  a `required` date then refuses the update. A user's date that equals the computed one counts as
+  computed; a later change of the customer's days alone does not move a stored date. A following date
+  may follow another following date. Do not follow a calculated date or calculated days: they are
+  computed after it (#9800). Names are written as declared. Use it instead of
   `calculatedActionOnCreate` (fills once, never follows a later change of the date) and of
   `calculatedOnUpdate` (follows, but makes the field read-only); not beside `readOnly`, a `calculated*`
   key, `dependsOn`, `defaultValue`, `stampOn`, `aggregate` or `fixedAfterCreate`.
@@ -6950,7 +6956,7 @@ or a seeded name.
 | relation `whenMasterDeleted` | `cascade` (default - a delete of the master deletes the children it owns), `refuse` (the master's delete is rejected while children exist); composition relations only |
 | relation `fixedAfterCreate` | `true` - a plain `manyToOne`/`oneToOne` (not an `EntityStatus`, not with `calculatedActionOnUpdate`): editable on create, read-only on edit, a changed value in an update answered 409. A `composition: true` relation is fixed this way by default (#8306) |
 | field `fixedAfterCreate` | `true` - a caller-written field (not the key, `generated`, `uuid`, `number:`, `stampOn:`, `readOnly`, derived, `aggregate`, `dependsOn`, a `timestamp`, nor a translatable string of a `multilingual` entity): editable on create, read-only on edit, a changed value in an update answered 409 |
-| field `follows` | `addDays(<date field>, <days>)` on a `date` field the user may set (not `readOnly`, calculated, `dependsOn`, defaulted, stamped, an aggregate or `fixedAfterCreate`): `<date field>` a date field of the same entity, `<days>` an integer field of the entity or `<to-one relation>.<integer field>`. Previewed in the form until the user edits the field; the server fills it only when it arrives empty |
+| field `follows` | `addDays(<date field>, <days>)` on a `date` field the user may set (not `readOnly`, calculated, `dependsOn`, defaulted, stamped, an aggregate or `fixedAfterCreate`): `<date field>` a date field of the same entity, `<days>` an integer field of the entity or `<to-one relation>.<integer field>`. Previewed in the form until the user edits the field; the server fills it only when it arrives empty, and an update that leaves it out follows a changed input unless the stored date is the user's own |
 | relation `follows` | `longestPrefix(<text field>[, <target field>])`, `lookup(<target field>, <text field>)`, `lookup(<target field>, substring(<text field>, <from>, <length>))` or `<to-one>.<to-one>` on a same-model `manyToOne`/`oneToOne` the user may pick (not EntityStatus, composition, `readOnly`, personal/partner/owner, calculated, `dependsOn`, fixed, `init`, subset). Text fields are strings, a `lookup` target field a string or integer, a path ends at the relation's own target. Previewed in the form until the user picks one; the server fills it only when it arrives empty, and an update that leaves it out follows a changed input unless the stored record is the user's own |
 | field `roundTo` | a path of to-one relations off the record ending in an integer field (`Currency.rounding`, `SalesInvoice.Currency.rounding`; a cross-model relation only as the last hop), on a `decimal` field that is not the key: the value is rounded half up to that many decimals, at most the column's `scale`, the `scale` when the path reaches nothing |
 | field `fixedWhenReferenced` | `true` - a caller-written field (the same refusals as field `fixedAfterCreate`, and not beside it): editable while no record references the row, a changed value in an update answered 409 once one does |

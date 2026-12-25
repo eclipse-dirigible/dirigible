@@ -134,6 +134,16 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
                     };
                     """;
 
+    /** Every read the page starts from now on answers two seconds late. */
+    private static final String SLOW_READS = """
+            var send = window.fetch;
+            window.fetch = async function (url, options) {
+              var writes = options && ['POST', 'PUT'].includes(options.method) && !String(url).includes('/search');
+              if (!writes) await new Promise(resolve => setTimeout(resolve, 2000));
+              return send.apply(this, arguments);
+            };
+            """;
+
     /** Fails every later lookup of an account by its number. */
     private static final String FAIL_LOOKUPS =
             """
@@ -212,11 +222,19 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
         ide.openHomePage();
 
         browser.openPath(APP + "/Account/" + own + "/edit");
-        assertFollowed("Number", "Parent", "own||" + fifty, "nothing matches 9000, so the stored parent is the user's own");
+        assertFollowed("Number", "Parent", "follows||" + fifty, "nothing matches 9000, and the stored parent stays");
         set("Number", "Number", "'9001'");
         awaitLookups();
-        assertFollowed("Number", "Parent", "own||" + fifty, "and it stays when the new number matches nothing either");
-        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Number')).markPristine();");
+        assertFollowed("Number", "Parent", "follows||" + fifty, "and it stays when the new number matches nothing either");
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Number')).save();");
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(API + "/account/AccountController/" + own)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("Number", equalTo("9001"))
+                                                 .body("Parent", equalTo(fifty)),
+                POLL_TIMEOUT_MILLIS / 1000);
+        poll("return String(!document.getElementById('f_Number'));", "true", "the saved form is left");
 
         browser.openPath(APP + "/Account/" + followed + "/edit");
         assertFollowed("Number", "Parent", "follows|" + fifty + "|" + fifty, "the stored parent is the computed one");
@@ -387,6 +405,152 @@ class RelationFollowsHarmoniaIT extends UserInterfaceIntegrationTest {
         ide.openHomePage();
         browser.openPath(APP + "/Receipt/" + receipt + "/edit");
         assertFollowedReceipt(receipt, twenty, thirty);
+    }
+
+    /**
+     * The header is on screen while its lines still load, so its input may change before the first
+     * lookup.
+     */
+    @Test
+    void a_header_edited_while_its_lines_load_still_follows() {
+        generateAndPublish();
+        create("/account/AccountController", Map.of("Number", "10"));
+        int twenty = create("/account/AccountController", Map.of("Number", "20"));
+        int receipt = create("/receipt/ReceiptController", Map.of("Code", "10"));
+        ide.openHomePage();
+        browser.openPath(APP + "/Receipt/create");
+        assertFollowed("Code", "Account", "follows||", "the application is loaded");
+        Selenide.executeJavaScript(SLOW_READS + "window.location.hash = '#/Receipt/" + receipt + "/edit';");
+        poll("""
+                var input = document.getElementById('f_Code');
+                var page = input && Alpine.$data(input);
+                if (!page || String(page.id) !== '%d' || page.state !== 'ready') return 'loading';
+                if (page.itemsState !== 'loading') return 'too late';
+                page.form.Code = '20';
+                return 'changed';
+                """.formatted(receipt), "changed", "the header is loaded, its lines are not");
+        poll("var page = Alpine.$data(document.getElementById('f_Code')); return String(!!page.followsAccount && page.followsAccount.failed);",
+                "true", "whose the stored account is could not be found out");
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Code')).save();");
+        assertStoredAccount("/receipt/ReceiptController/" + receipt, "20", twenty);
+    }
+
+    /**
+     * The page looks the account up only once the lines have arrived, and a save does not wait for
+     * them.
+     */
+    @Test
+    void a_save_before_the_lines_arrive_leaves_the_relation_to_the_server() {
+        generateAndPublish();
+        int ten = create("/account/AccountController", Map.of("Number", "10"));
+        int twenty = create("/account/AccountController", Map.of("Number", "20"));
+        int receipt = create("/receipt/ReceiptController", Map.of("Code", "10"));
+        int own = create("/receipt/ReceiptController", Map.of("Code", "11", "Account", ten));
+        ide.openHomePage();
+        for (int stored : List.of(receipt, own)) {
+            // From another page, so that the receipt's own knows nothing of its account yet.
+            browser.openPath(APP + "/Account/create");
+            assertFollowed("Number", "Parent", "follows||", "the application is loaded");
+            Selenide.executeJavaScript(SLOW_READS + "window.location.hash = '#/Receipt/" + stored + "/edit';");
+            poll("""
+                    var input = document.getElementById('f_Code');
+                    var page = input && Alpine.$data(input);
+                    if (!page || String(page.id) !== '%d' || page.state !== 'ready') return 'loading';
+                    if (page.itemsState !== 'loading' || page.followsAccount) return 'too late';
+                    page.form.Code = '20';
+                    page.save();
+                    return 'saved';
+                    """.formatted(stored), "saved", "the header is loaded, its lines are not");
+            assertStoredAccount("/receipt/ReceiptController/" + stored, "20", stored == own ? ten : twenty);
+            awaitSaved();
+        }
+    }
+
+    @Test
+    void a_create_page_sends_the_relation_it_was_opened_with_and_leaves_a_computed_one_to_the_server() {
+        generateAndPublish();
+        int ten = create("/account/AccountController", Map.of("Number", "10"));
+        int twenty = create("/account/AccountController", Map.of("Number", "20"));
+        int receipt = create("/receipt/ReceiptController", Map.of("Code", "10"));
+        ide.openHomePage();
+        browser.openPath(APP + "/Account/create");
+        assertFollowed("Number", "Parent", "follows||", "the application is loaded");
+        Selenide.executeJavaScript(FAIL_LOOKUPS + "window.location.hash = '#/Receipt/create?Code=10&Account=" + twenty + "';");
+        assertLookupFailed();
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Code')).save();");
+        assertStoredAccount("/receipt/ReceiptController/" + (receipt + 1), "10", twenty);
+        awaitSaved();
+
+        // through a blank document, so that the lookups answer again
+        Selenide.open("about:blank");
+        browser.openPath(APP + "/Receipt/create");
+        assertFollowed("Code", "Account", "follows||", "a new receipt has no code yet");
+        set("Code", "Code", "'10'");
+        assertFollowed("Code", "Account", "follows|" + ten + "|" + ten, "the account the page looked up");
+        Selenide.executeJavaScript(FAIL_LOOKUPS);
+        set("Code", "Code", "'20'");
+        assertLookupFailed();
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Code')).save();");
+        assertStoredAccount("/receipt/ReceiptController/" + (receipt + 2), "20", twenty);
+    }
+
+    /**
+     * A row is stored before its document has read it again, and until then the page holds unsaved
+     * changes: leaving it would stop at the unsaved-changes guard.
+     */
+    private static void awaitSaved() {
+        poll("""
+                var input = document.getElementById('f_Code');
+                var page = input && Alpine.$data(input);
+                return String(!!page && page.state === 'ready' && !page.isDirty());
+                """, "true", "the document is read again after the save");
+    }
+
+    private static void assertLookupFailed() {
+        poll("var input = document.getElementById('f_Code'); var follows = input && Alpine.$data(input).followsAccount; return String(!!follows && follows.failed);",
+                "true", "the account could not be looked up");
+    }
+
+    /**
+     * A caller the parent's class is withheld from reads none, which is not the same as there being
+     * none.
+     */
+    @Test
+    void a_stored_relation_whose_source_the_page_cannot_see_is_left_to_the_server() {
+        generateAndPublish();
+        int standard = create("/settlementclass/SettlementClassController", Map.of("Name", "Standard"));
+        int special = create("/settlementclass/SettlementClassController", Map.of("Name", "Special"));
+        int fifty = create("/account/AccountController", Map.of("Number", "50", "SettlementClass", standard));
+        int sixty = create("/account/AccountController", Map.of("Number", "60", "SettlementClass", special));
+        int account = create("/account/AccountController", Map.of("Number", "501"));
+        ide.openHomePage();
+        browser.openPath(APP + "/Receipt/create");
+        assertFollowed("Code", "Account", "follows||", "the application is loaded");
+        Selenide.executeJavaScript("""
+                var send = window.fetch;
+                window.fetch = async function (url) {
+                  var response = await send.apply(this, arguments);
+                  if (!/\\/AccountController\\/(%d|%d)$/.test(String(url))) return response;
+                  var parent = await response.json();
+                  parent.SettlementClass = null;
+                  return new Response(JSON.stringify(parent), { status: 200, headers: { 'Content-Type': 'application/json' } });
+                };
+                window.location.hash = '#/Account/%d/edit';
+                """.formatted(fifty, sixty, account));
+        assertFollowed("Number", "SettlementClass", "follows||" + standard, "the page sees no class, and keeps the stored one on screen");
+        awaitLookups();
+        set("Number", "Number", "'601'");
+        assertFollowed("Number", "Parent", "follows|" + sixty + "|" + sixty, "the parent of 601");
+        awaitLookups();
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Number')).save();");
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(API + "/account/AccountController/" + account)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("Number", equalTo("601"))
+                                                 .body("Parent", equalTo(sixty))
+                                                 .body("SettlementClass", equalTo(special)),
+                POLL_TIMEOUT_MILLIS / 1000);
     }
 
     /**

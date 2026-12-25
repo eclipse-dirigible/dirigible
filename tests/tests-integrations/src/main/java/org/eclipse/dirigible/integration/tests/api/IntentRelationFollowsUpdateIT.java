@@ -388,7 +388,7 @@ class IntentRelationFollowsUpdateIT extends IntegrationTest {
 
         update(RECEIPTS, receipt, "\"Code\":\"R20\",\"TeamName\":\"North\",\"Date\":\"2026-03-01\"");
         assertReceipt(receipt, b, SECOND, SOUTH, NORTH);
-        assertEquals("2026-03-11", readString(RECEIPTS + "/" + receipt, "Due"), "a stored date is kept");
+        assertEquals("2026-03-21", readString(RECEIPTS + "/" + receipt, "Due"), "the date follows the followed account (#9709)");
         update(RECEIPTS, receipt, "\"Code\":\"R20\",\"TeamName\":\"South\"");
         assertReceipt(receipt, b, SECOND, SOUTH, SOUTH);
 

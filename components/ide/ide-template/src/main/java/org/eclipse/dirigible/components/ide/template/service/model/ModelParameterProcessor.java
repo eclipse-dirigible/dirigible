@@ -31,6 +31,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.eclipse.dirigible.components.ide.template.service.model.ModelValues.asMap;
 import static org.eclipse.dirigible.components.ide.template.service.model.ModelValues.asMaps;
@@ -1257,11 +1258,9 @@ final class ModelParameterProcessor {
             loads.add(load);
         }
         entity.put("followsLoads", inFollowsOrder(loads, asMaps(entity.get("properties"))));
+        entity.put("followsDates", followedDatesInOrder(asMaps(entity.get("properties"))));
         entity.put("haveFollows", "true");
-        String followedRelations = followedRelationsJs(asMaps(entity.get("properties")));
-        if (!followedRelations.isEmpty()) {
-            entity.put("followedRelationsJs", followedRelations);
-        }
+        entity.put("followedPropertiesJs", followedPropertiesJs(asMaps(entity.get("properties"))));
         String catalog = ModelTranslations.catalog(parameters);
         for (Map<String, Object> property : asMaps(entity.get("properties"))) {
             if (!truthy(property, "followsDerived")) {
@@ -1277,20 +1276,28 @@ final class ModelParameterProcessor {
     }
 
     /**
-     * The to-one relations that follow another property, as the JavaScript list a form reads to know
-     * which of them the server decides on when their input changes (#9708), or an empty string when
-     * there is none. The names are the generator's own identifiers. A following date is not among them.
+     * The properties that follow others, as the JavaScript list a form reads to know which of them the
+     * server decides on when what they follow changes (#9708, #9709), or an empty string when there is
+     * none. The names are the generator's own identifiers; a date names the date it follows first.
      */
-    private static String followedRelationsJs(List<Map<String, Object>> properties) {
-        String relations = properties.stream()
-                                     .filter(property -> str(property, "followsKind") != null)
-                                     .filter(property -> !"addDays".equals(str(property, "followsKind")))
-                                     .map(property -> "{ name: '" + str(property, "name") + "', by: '"
-                                             + (str(property, "followsInput") == null ? str(property, "followsPathRelation")
-                                                     : str(property, "followsInput"))
-                                             + "'" + (truthy(property, "followsDerived") ? ", derived: true" : "") + " }")
-                                     .collect(Collectors.joining(", "));
-        return relations.isEmpty() ? "" : "[" + relations + "]";
+    private static String followedPropertiesJs(List<Map<String, Object>> properties) {
+        return properties.stream()
+                         .filter(property -> str(property, "followsKind") != null)
+                         .map(ModelParameterProcessor::followedPropertyJs)
+                         .collect(Collectors.joining(", ", "[", "]"));
+    }
+
+    private static String followedPropertyJs(Map<String, Object> property) {
+        boolean date = "addDays".equals(str(property, "followsKind"));
+        List<String> inputs = Stream.of("followsDate", "followsDaysRelation", "followsInput", "followsPathRelation")
+                                    .map(attribute -> str(property, attribute))
+                                    .filter(Objects::nonNull)
+                                    .collect(Collectors.toList());
+        if (date && str(property, "followsDaysRelation") == null) {
+            inputs.add(str(property, "followsDaysProperty"));
+        }
+        return "{ name: '" + str(property, "name") + "', by: ['" + String.join("', '", inputs) + "']" + (date ? ", date: true" : "")
+                + (truthy(property, "followsDerived") ? ", derived: true" : "") + " }";
     }
 
     /**
@@ -1309,25 +1316,46 @@ final class ModelParameterProcessor {
      * (#9634).
      */
     private static List<Object> inFollowsOrder(List<Map<String, Object>> loads, List<Map<String, Object>> properties) {
-        Map<String, Map<String, Object>> bySource = new LinkedHashMap<>();
+        Map<String, Object> bySource = new LinkedHashMap<>();
         loads.forEach(load -> bySource.put(str(load, "source"), load));
-        Map<String, String> pathRelations = new LinkedHashMap<>();
+        return inChainOrder(bySource.keySet(), followedBy(properties, "followsPathRelation")).stream()
+                                                                                             .map(bySource::get)
+                                                                                             .filter(Objects::nonNull)
+                                                                                             .toList();
+    }
+
+    /**
+     * The names of the following dates, a date that follows another following one after it (#9709).
+     */
+    private static List<String> followedDatesInOrder(List<Map<String, Object>> properties) {
+        Map<String, String> dates = followedBy(properties, "followsDate");
+        return inChainOrder(dates.keySet(), dates).stream()
+                                                  .filter(dates::containsKey)
+                                                  .toList();
+    }
+
+    /** What each following property follows, by the attribute that names it. */
+    private static Map<String, String> followedBy(List<Map<String, Object>> properties, String attribute) {
+        Map<String, String> followed = new LinkedHashMap<>();
         properties.stream()
-                  .filter(property -> str(property, "followsPathRelation") != null)
-                  .forEach(property -> pathRelations.put(str(property, "name"), str(property, "followsPathRelation")));
-        Set<Object> ordered = new LinkedHashSet<>();
-        for (String source : bySource.keySet()) {
-            // the chain this record hangs off, walked to its start; a circle ends where it closes
+                  .filter(property -> str(property, attribute) != null)
+                  .forEach(property -> followed.put(str(property, "name"), str(property, attribute)));
+        return followed;
+    }
+
+    /**
+     * The names, each after the ones its chain of links leads back to; a circle ends where it closes.
+     */
+    private static Set<String> inChainOrder(Set<String> names, Map<String, String> links) {
+        Set<String> ordered = new LinkedHashSet<>();
+        for (String name : names) {
             Deque<String> chain = new ArrayDeque<>();
-            for (String link = source; link != null && !chain.contains(link); link = pathRelations.get(link)) {
+            for (String link = name; link != null && !chain.contains(link); link = links.get(link)) {
                 chain.push(link);
             }
-            chain.stream()
-                 .map(bySource::get)
-                 .filter(Objects::nonNull)
-                 .forEach(ordered::add);
+            ordered.addAll(chain);
         }
-        return new ArrayList<>(ordered);
+        return ordered;
     }
 
     /**

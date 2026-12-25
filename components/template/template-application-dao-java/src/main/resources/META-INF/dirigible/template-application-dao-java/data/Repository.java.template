@@ -97,9 +97,9 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
         #set($haveDerivedFollows = "true")
     #elseif($property.followsKind)
         #set($haveFilledFollows = "true")
-    #end
-    #if($property.followsKind && $property.followsKind != "addDays" && $property.followsDerived != "true")
-        #set($haveFilledRelationFollows = "true")
+        #if($property.followsKind != "addDays")
+            #set($haveFilledRelationFollows = "true")
+        #end
     #end
     #if($property.widgetType == "MULTISELECT")
         #set($haveSubsets = "true")
@@ -144,10 +144,9 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## caller PUTs the fields its form edits, so an omitted one is not a clear. Defaults apply on create
 ## only, so without this the update wrote NULL - and a 500 quoting the statement when the column is also
 ## NOT NULL.
-## A following date (intent follows:, #9210) is kept the same way: an update that leaves it out keeps the
-## date the row holds - a user's own above all - and the formula fills only a row that holds none.
-## A following to-one is kept only as far as it is the user's own: one that is what the stored row's inputs
-## give is followed again when an input changed (#9634) - see applyFollows.
+## A following date or to-one (intent follows:, #9210 / #9326) is kept only as far as it is the user's own:
+## one that is what the stored row's inputs give is followed again when an input changed (#9709 / #9634) -
+## see applyFollows.
 ## A derived one (readOnly beside follows:, #9475) is not kept: an update computes it again.
     #if(!$property.dataPrimaryKey && ($property.dataDefaultValue || $property.relationshipInitFlag || $property.relationshipInitFrom || ($property.followsKind && $property.followsDerived != "true")) && !$preservedOnUpdate.contains($property))
         #set($ignore = $keptWhenOmitted.add($property))
@@ -432,14 +431,14 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## follows gives - or by its `otherwise:` record, as any following relation that finds none is.
 #macro(applyFollows)
 #if($haveFollows)
-        applyFollows(entity#if($haveDerivedFollows && $haveFilledFollows), false#end#if($haveFilledRelationFollows), null, null#end);
+        applyFollows(entity#if($haveDerivedFollows && $haveFilledFollows), false#end#if($haveFilledFollows), null, null#end);
 #end
 #end
-## On an update, a following to-one the caller left out is kept first (keepDefaultedWhenOmitted), so what
-## runs in between reads the stored record, and followed again only here, once its inputs are final (#9634):
+## On an update, a following value the caller left out is kept first (keepDefaultedWhenOmitted), so what
+## runs in between reads the stored value, and followed again only here, once its inputs are final (#9634):
 ## applyFollows needs the record as it arrived and as it is stored to tell the two cases apart.
 #macro(keepDefaultedBeforeFollows)
-#if($haveFilledRelationFollows)
+#if($haveFilledFollows)
         ${name}Entity followsArrived = copyOf(entity);
         ${name}Entity followsStored = keepDefaultedWhenOmitted(entity);
 #else
@@ -453,9 +452,9 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 #set($followsRow = "entity")
 #if($hasKeptFollowsInputs)
 #set($followsRow = "following")
-        ${name}Entity following = withKeptFollowsInputs(entity, #if($haveFilledRelationFollows)followsStored#{else}null#end);
+        ${name}Entity following = withKeptFollowsInputs(entity, #if($haveFilledFollows)followsStored#{else}null#end);
 #end
-#if($haveFilledRelationFollows)
+#if($haveFilledFollows)
         applyFollows(${followsRow}#if($haveDerivedFollows), false#end, followsArrived, followsStored);
 #elseif($haveFollows)
         applyFollows(${followsRow}#if($haveDerivedFollows && $haveFilledFollows), false#end);
@@ -468,13 +467,13 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 #end
 #end
 #end
-## A stored record that is what the stored inputs give was followed, not picked: once an input changed it is
-## emptied, and so followed again.
-#macro(releaseFollowed $property $input)
+## A stored value that is what the stored inputs give was followed, not the user's own: once an input changed
+## it is emptied, and so followed again.
+#macro(releaseFollowed $property $inputs)
 #if($property.followsDerived != "true")
-        if (stored != null && arrived.${property.name} == null && stored.${property.name} != null#if($followsComputedInputs.contains($input)) && entity.${input} != null#end
+        if (stored != null && arrived.${property.name} == null && stored.${property.name} != null#foreach($input in $inputs)#if($followsComputedInputs.contains($input)) && entity.${input} != null#end#end
 
-                && !java.util.Objects.equals(stored.${input}, entity.${input})
+                && (#foreach($input in $inputs)#if($foreach.count > 1) || #end!java.util.Objects.equals(stored.${input}, entity.${input})#end)
                 && stored.${property.name}.equals(automatic${property.name}(stored))) {
             entity.${property.name} = null;
         }
@@ -493,7 +492,7 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## what its input says on that path too - a workflow renumbering a record re-derives it.
 #macro(applyDerivedFollows)
 #if($haveDerivedFollows)
-        applyFollows(entity#if($haveFilledFollows), true#end#if($haveFilledRelationFollows), null, null#end);
+        applyFollows(entity#if($haveFilledFollows), true#end#if($haveFilledFollows), null, null#end);
 #end
 #end
 ## Whether a following value is waiting to be filled: only one that is empty - a derived one was
@@ -3152,22 +3151,23 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * missing input or match leaves the field as it is, or gives it the record its otherwise: names
      * (#9475). A related record is loaded once, and only when a value is actually waiting for it. The
      * relations that look a record up by a typed text come first, then the ones read through another
-     * relation, each after the relation it reads through, and the dates last: every value follows what
-     * is stored, not what arrived.
+     * relation, each after the relation it reads through, and the dates last, each after the date it
+     * follows: every value follows what is stored, not what arrived.
 #if($haveDerivedFollows)
      *
      * <p>
      * A read-only following relation (#9475) is derived instead: whatever arrives is replaced by what
      * it follows gives now, on every create and every update, whoever writes.
 #end
-#if($haveFilledRelationFollows)
+#if($haveFilledFollows)
      *
      * <p>
-     * An update that leaves a following relation out keeps the stored record as long as its input is
-     * the stored one, or the stored record is the user's own - it differs from what the stored input
-     * gives. Otherwise the record was followed, and it follows the changed input: to its new match, to
-     * the otherwise: record or to none (#9634). The lookup is asked as it answers now, so a record it
-     * has moved away from since the row was stored reads as the user's own, and is kept.
+     * An update that leaves a following value out keeps the stored one as long as its inputs are the
+     * stored ones, or it is the user's own - it differs from what the stored inputs give. Otherwise it
+     * was followed, and it follows the changed input: a relation to its new match, to the otherwise:
+     * record or to none (#9634), a date to the new date, or to none while an input is missing (#9709).
+     * A related record is read as it stands now, so a value it has moved away from since the row was
+     * stored - another match, other days - reads as the user's own, and is kept.
 #end
      *
      * @param entity the record about to be written, completed in place
@@ -3175,17 +3175,17 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * @param derivedOnly whether only the read-only following relations are computed - a system write
      *        fills nothing else
 #end
-#if($haveFilledRelationFollows)
+#if($haveFilledFollows)
      * @param arrived on an update, the record as the caller sent it, else {@code null}
      * @param stored on an update that left a kept value out, the record as it is stored, else
      *        {@code null}
 #end
      */
-    private static void applyFollows(${name}Entity entity#if($haveDerivedFollows && $haveFilledFollows), boolean derivedOnly#end#if($haveFilledRelationFollows), ${name}Entity arrived, ${name}Entity stored#end) {
+    private static void applyFollows(${name}Entity entity#if($haveDerivedFollows && $haveFilledFollows), boolean derivedOnly#end#if($haveFilledFollows), ${name}Entity arrived, ${name}Entity stored#end) {
 #foreach($property in $properties)
 #if($property.followsKind == "longestPrefix" || $property.followsKind == "lookup")
         // ${property.name} = ${property.follows}
-#releaseFollowed($property $property.followsInput)
+#releaseFollowed($property [$property.followsInput])
 #if($property.followsDerived == "true")
         entity.${property.name} = followed${property.name}(entity.${property.followsInput}#if($property.relationshipEntityName == $name), entity.${pkPropertyName}#end);
 #else
@@ -3201,7 +3201,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #foreach($property in $properties)
 #if($property.followsKind == "path" && $property.followsPathRelation == $load.source)
         // ${property.name} = ${property.follows}
-#releaseFollowed($property $load.source)
+#releaseFollowed($property [$load.source])
 #if($property.followsDerived == "true")
         // derived: never the value that arrived
         entity.${property.name} = null;
@@ -3216,9 +3216,12 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
 #end
 #end
+#foreach($date in $followsDates)
 #foreach($property in $properties)
-#if($property.followsKind == "addDays")
+#if($property.name == $date)
         // ${property.name} = ${property.follows}
+#if($property.followsDaysRelation)#set($days = $property.followsDaysRelation)#else#set($days = $property.followsDaysProperty)#end
+#releaseFollowed($property [$property.followsDate, $days])
         if (#followsWaits($property) && entity.${property.followsDate} != null) {
 #foreach($load in $followsLoads)
 #if($property.followsDaysRelation == $load.source)
@@ -3234,7 +3237,30 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         }
 #end
 #end
+#end
     }
+#foreach($property in $properties)
+#if($property.followsKind == "addDays")
+
+    /**
+     * The date the inputs of the given ${name} give its ${property.name} (intent follows:
+     * ${property.follows}) - what a stored one is compared with to tell a followed date from the user's
+     * own (#9709) - or {@code null} while an input is missing.
+     */
+    private static ${property.dataTypeJavaClass} automatic${property.name}(${name}Entity entity) {
+        if (entity.${property.followsDate} == null) {
+            return null;
+        }
+#foreach($load in $followsLoads)
+#if($property.followsDaysRelation == $load.source)
+        ${load.entityClass} ${load.local} = ${load.sourceExpression} == null ? null : new ${load.repositoryClass}().findById(${load.sourceExpression});
+#end
+#end
+        Object days = ${property.followsDaysExpression};
+        return days instanceof Number number ? entity.${property.followsDate}.plusDays(number.longValue()) : null;
+    }
+#end
+#end
 #foreach($property in $properties)
 #if($property.followsKind && $property.followsKind != "addDays" && $property.followsDerived != "true")
 
@@ -3380,32 +3406,31 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * field it leaves out is not a clear - and the default applies on create only, so without this the
      * update erased it, or failed on the NOT NULL column with a 500 quoting the statement. The stored row
      * is read only when such a field is actually null, through the base find, so a translated read never
-     * stands in for the stored value. A following date ({@code follows:}, #9210) is kept the same way,
-     * so the formula fills only a row that holds none.
-#if($haveFilledRelationFollows)
-     * A following relation is kept here too, and followed again by applyFollows where the stored
-     * record is not the user's own (#9634).
+     * stands in for the stored value.
+#if($haveFilledFollows)
+     * A following value ({@code follows:}) is kept here too, and followed again by applyFollows where
+     * the stored one is not the user's own (#9634, #9709).
 #end
      *
      * @param entity the record about to be updated, completed in place
-#if($haveFilledRelationFollows)
+#if($haveFilledFollows)
      * @return the stored row, or {@code null} when the update left none of these fields out
 #end
      */
-    private #if($haveFilledRelationFollows)${name}Entity#{else}void#end keepDefaultedWhenOmitted(${name}Entity entity) {
+    private #if($haveFilledFollows)${name}Entity#{else}void#end keepDefaultedWhenOmitted(${name}Entity entity) {
         if (entity.${pkPropertyName} == null#foreach($property in $keptWhenOmitted)#if($foreach.first) || (#else && #end entity.${property.name} != null#end)) {
-            return#if($haveFilledRelationFollows) null#end;
+            return#if($haveFilledFollows) null#end;
         }
         ${name}Entity stored = findBaseById(entity.${pkPropertyName});
         if (stored == null) {
-            return#if($haveFilledRelationFollows) null#end;
+            return#if($haveFilledFollows) null#end;
         }
 #foreach($property in $keptWhenOmitted)
         if (entity.${property.name} == null) {
             entity.${property.name} = stored.${property.name};
         }
 #end
-#if($haveFilledRelationFollows)
+#if($haveFilledFollows)
         return stored;
 #end
     }

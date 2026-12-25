@@ -3945,6 +3945,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 }
             }
             e.put("headerAssignments", headerAssignments);
+            e.put("followingUnassigned", followingUnassigned(creates, headerAssignments));
             putPostingPeriodLock(e, creates, byName, compositionParents, model, headerAssignments, "targetProp");
             // Item rows: rule(...) refs read the rule row; expressions run through Calc on the source. Each
             // cell and each row guard is a READING (issue #7425) the template layer renders.
@@ -4466,6 +4467,33 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         if ("uuid".equalsIgnoreCase(field.getType()) || field.getNumber() != null) {
             target.put("compareOnlyWhenDerived", true);
         }
+    }
+
+    /**
+     * The following values ({@code follows:}) of the created document that the posting does not assign
+     * (#9709). A rewrite reads the whole document and writes it back, and a following value it carries
+     * back counts as the caller's own, so the handler leaves these out for the repository to keep or
+     * follow again. A derived one ({@code readOnly}) is computed on every write and needs no such care.
+     *
+     * @param entity the created document
+     * @param headerAssignments the assignments the posting makes
+     * @return the PascalCase property names, in declaration order
+     */
+    private static List<String> followingUnassigned(EntityIntent entity, List<Map<String, Object>> headerAssignments) {
+        java.util.Set<Object> assigned = headerAssignments.stream()
+                                                          .map(assignment -> assignment.get("targetProp"))
+                                                          .collect(java.util.stream.Collectors.toSet());
+        return java.util.stream.Stream.concat(entity.getFields()
+                                                    .stream()
+                                                    .filter(field -> isSet(field.getFollows()))
+                                                    .map(FieldIntent::getName),
+                entity.getRelations()
+                      .stream()
+                      .filter(relation -> isSet(relation.getFollows()) && !relation.isReadOnly())
+                      .map(RelationIntent::getName))
+                                      .map(IntentNaming::pascalCase)
+                                      .filter(property -> !assigned.contains(property))
+                                      .toList();
     }
 
     /** Whether an authored string carries a value. */

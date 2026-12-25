@@ -76,26 +76,48 @@ class ModelParameterProcessorTest {
         assertEquals(List.of("A", "B"), followsOrder(followsPath("A", "B"), followsPath("B", "A")));
     }
 
-    /**
-     * #9708: the forms are told which relations follow which property - a date that follows is not one.
-     */
+    /** #9709: a date that follows another following date is computed after it, however declared. */
     @Test
-    void theRelationsThatFollowAnotherPropertyAreListedForTheForms() {
+    void theFollowingDatesAreComputedInTheOrderTheyFollowEachOther() {
+        Map<String, Object> invoice = entity("Invoice", "Invoices", followsDate("Dunning", "Due", null),
+                followsDate("Due", "Date", "Customer"), followsDate("Reminder", "Date", null));
+
+        ModelParameterProcessor.process(model(invoice), parameters());
+
+        assertEquals(List.of("Due", "Dunning", "Reminder"), invoice.get("followsDates"));
+    }
+
+    /** #9708, #9709: the forms are told which values follow which properties. */
+    @Test
+    void theValuesThatFollowOtherPropertiesAreListedForTheForms() {
         Map<String, Object> account = property("Account", "INTEGER");
         account.put("followsKind", "lookup");
         account.put("followsInput", "Code");
         Map<String, Object> derived = followsPath("Class", "Account");
         derived.put("followsDerived", "true");
-        Map<String, Object> due = property("Due", "DATE");
-        due.put("followsDate", "Date");
-        Map<String, Object> receipt = entity("Receipt", "Receipts", property("Code", "VARCHAR"), account, derived, due);
-        Map<String, Object> plain = entity("Bill", "Bills", property("Date", "DATE"), due);
+        Map<String, Object> receipt = entity("Receipt", "Receipts", property("Code", "VARCHAR"), account, derived,
+                followsDate("Due", "Date", "Customer"), followsDate("Dunning", "Due", null));
+        Map<String, Object> plain = entity("Bill", "Bills", property("Date", "DATE"));
 
         ModelParameterProcessor.process(model(receipt, plain), parameters());
 
-        assertEquals("[{ name: 'Account', by: 'Code' }, { name: 'Class', by: 'Account', derived: true }]",
-                receipt.get("followedRelationsJs"));
-        assertNull(plain.get("followedRelationsJs"));
+        assertEquals(
+                "[{ name: 'Account', by: ['Code'] }, { name: 'Class', by: ['Account'], derived: true }, "
+                        + "{ name: 'Due', by: ['Date', 'Customer'], date: true }, { name: 'Dunning', by: ['Due', 'Days'], date: true }]",
+                receipt.get("followedPropertiesJs"));
+        assertNull(plain.get("followedPropertiesJs"));
+    }
+
+    /** A date that adds its days, held by the record itself or by the given relation's target. */
+    private static Map<String, Object> followsDate(String name, String date, String daysRelation) {
+        Map<String, Object> property = property(name, "DATE");
+        property.put("followsKind", "addDays");
+        property.put("followsDate", date);
+        property.put("followsDaysProperty", "Days");
+        if (daysRelation != null) {
+            property.put("followsDaysRelation", daysRelation);
+        }
+        return property;
     }
 
     private static Map<String, Object> followsPath(String name, String through) {
