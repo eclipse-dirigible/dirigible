@@ -483,15 +483,17 @@ public final class JavaExpressions {
     }
 
     /**
-     * The conversion of a posted {@code Object raw} to a prompted field's type.
+     * The conversion of an export parameter's {@code Object raw} to the type of the column it filters.
+     * It throws for a value that is not of the type, which the caller answers as its refusal: a whole
+     * number is read exactly, since one cut to its type selects other rows (#9828).
      *
      * @param type the field's intent type, or {@code relation} for a to-one's key
      * @return the expression
      */
     private static String convert(String type) {
         return switch (type == null ? "string" : type) {
-            case "relation", "integer", "int" -> "Integer.valueOf(new java.math.BigDecimal(String.valueOf(raw)).intValue())";
-            case "long" -> "Long.valueOf(new java.math.BigDecimal(String.valueOf(raw)).longValue())";
+            case "relation", "integer", "int" -> "Integer.valueOf(new java.math.BigDecimal(String.valueOf(raw)).intValueExact())";
+            case "long" -> "Long.valueOf(new java.math.BigDecimal(String.valueOf(raw)).longValueExact())";
             case "decimal" -> "new java.math.BigDecimal(String.valueOf(raw))";
             case "double" -> "Double.valueOf(String.valueOf(raw))";
             case "boolean" -> "Boolean.valueOf(String.valueOf(raw))";
