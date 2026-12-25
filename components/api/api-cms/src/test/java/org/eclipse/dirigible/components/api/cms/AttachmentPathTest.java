@@ -52,6 +52,13 @@ class AttachmentPathTest {
     }
 
     @Test
+    void dotNamesFallBackToFile() {
+        assertEquals("file", AttachmentPath.fileName(".."));
+        assertEquals("file", AttachmentPath.fileName("a/."));
+        assertEquals(".env", AttachmentPath.fileName(".env"));
+    }
+
+    @Test
     void masterSegmentIsSanitized() {
         // a separator or traversal in the master name can never escape the /Attachments tree
         assertEquals("/Attachments/Sales_Invoice____x/2026/07/u/f", AttachmentPath.build("Sales Invoice/../x", JULY, "u", "f"));
