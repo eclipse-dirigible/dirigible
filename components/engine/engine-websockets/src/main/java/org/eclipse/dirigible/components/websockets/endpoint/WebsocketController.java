@@ -30,7 +30,8 @@ import org.springframework.messaging.handler.annotation.DestinationVariable;
 import org.springframework.messaging.handler.annotation.MessageExceptionHandler;
 import org.springframework.messaging.handler.annotation.MessageMapping;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
-import org.springframework.messaging.simp.annotation.SendToUser;
+import org.springframework.messaging.simp.SimpMessageSendingOperations;
+import org.springframework.messaging.simp.SimpMessageType;
 import org.springframework.stereotype.Controller;
 
 /**
@@ -58,16 +59,20 @@ public class WebsocketController {
 
     private final TenantContext tenantContext;
 
+    private final SimpMessageSendingOperations messaging;
+
     /**
      * Instantiates a new websockets service.
      *
      * @param processor the processor
      * @param tenantContext the tenant context a frame's handler is run in
+     * @param messaging the broker's template, through which a session is answered
      */
     @Autowired
-    public WebsocketController(WebsocketProcessor processor, TenantContext tenantContext) {
+    public WebsocketController(WebsocketProcessor processor, TenantContext tenantContext, SimpMessageSendingOperations messaging) {
         this.processor = processor;
         this.tenantContext = tenantContext;
+        this.messaging = messaging;
     }
 
     /**
@@ -82,19 +87,22 @@ public class WebsocketController {
     /**
      * On message. The handler works in the tenant the session was opened in, for the session's user, in
      * the language the session was opened in (#9692) - the same binding an event's handler gets - and
-     * the frame's pooled thread is left as it was found.
+     * the frame's pooled thread is left as it was found. The reply goes to the session that sent the
+     * message, on its {@code /user/queue/reply/<endpoint>}, and to no other: it is addressed by the
+     * session's id, not by its user's name.
      *
      * @param endpoint the endpoint
      * @param message the message
      * @param user the session's user, if any
      * @param headers the frame's headers, carrying the session's attributes
-     * @return the output message
-     * @throws Exception the exception
      */
     @MessageMapping("/stomp/{endpoint}")
-    @SendToUser("/queue/reply/{endpoint}")
-    public OutputMessage onMessage(@DestinationVariable String endpoint, final InputMessage message, Principal user,
-            SimpMessageHeaderAccessor headers) throws Exception {
+    public void onMessage(@DestinationVariable String endpoint, final InputMessage message, Principal user,
+            SimpMessageHeaderAccessor headers) {
+        answer(headers, REPLIES + endpoint, process(endpoint, message, user, headers));
+    }
+
+    private OutputMessage process(String endpoint, InputMessage message, Principal user, SimpMessageHeaderAccessor headers) {
         final String time = new SimpleDateFormat("HH:mm").format(new Date());
         if (logger.isTraceEnabled()) {
             logger.trace(String.format("[websocket] Endpoint '%s' received message:%s ", endpoint, message));
@@ -120,18 +128,23 @@ public class WebsocketController {
     /** What a client is told about a failure - the reason is in the log, not the client's business. */
     static final String PROCESSING_FAILED = "The message could not be processed";
 
+    /** The destination a session reads its replies on, under its {@code /user} prefix. */
+    static final String REPLIES = "/queue/reply/";
+
+    /** The destination a session reads its failures on, under its {@code /user} prefix. */
+    static final String ERRORS = "/queue/errors/";
+
     /**
-     * Handle exception.
+     * Handle exception. The session whose message failed is told so, on its
+     * {@code /user/queue/errors/<endpoint>}, as a reply is delivered.
      *
      * @param endpoint the endpoint
      * @param throwable the throwable
      * @param user the session's user, if any
      * @param headers the frame's headers, carrying the session's attributes
-     * @return the message the client is told
      */
     @MessageExceptionHandler
-    @SendToUser("/queue/errors/{endpoint}")
-    public String handleException(@DestinationVariable String endpoint, Throwable throwable, Principal user,
+    public void handleException(@DestinationVariable String endpoint, Throwable throwable, Principal user,
             SimpMessageHeaderAccessor headers) {
         if (logger.isErrorEnabled()) {
             logger.error(String.format("[ws:console] Endpoint '%s' error %s", endpoint, throwable.getMessage()));
@@ -151,7 +164,27 @@ public class WebsocketController {
                 logger.error(e.getMessage(), e);
             }
         }
-        return PROCESSING_FAILED;
+        answer(headers, ERRORS + endpoint, PROCESSING_FAILED);
+    }
+
+    /**
+     * Answers the session a frame came from, and that session only. The answer is addressed by the
+     * session's id, not by its user's name: a name is unique within a tenant only and one user may hold
+     * several sessions, while an answer is the asking session's tenant's data. Addressing the name with
+     * the session as a hint ({@code @SendToUser(broadcast = false)}) is not enough - when the session
+     * has ended meanwhile, the broker falls back to every session of the name. An answer to a session
+     * that has ended reaches nobody.
+     */
+    private void answer(SimpMessageHeaderAccessor headers, String destination, Object payload) {
+        String sessionId = headers == null ? null : headers.getSessionId();
+        if (sessionId == null) {
+            logger.warn("[websocket] A frame without a session is not answered on [{}]", destination);
+            return;
+        }
+        SimpMessageHeaderAccessor answer = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
+        answer.setSessionId(sessionId);
+        answer.setLeaveMutable(true);
+        messaging.convertAndSendToUser(sessionId, destination, payload, answer.getMessageHeaders());
     }
 
     /**

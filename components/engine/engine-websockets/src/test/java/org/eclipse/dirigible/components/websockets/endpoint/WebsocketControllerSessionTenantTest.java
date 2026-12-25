@@ -29,9 +29,12 @@ import org.eclipse.dirigible.components.base.tenant.Tenant;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.base.tenant.TenantResult;
 import org.eclipse.dirigible.components.websockets.message.InputMessage;
+import org.eclipse.dirigible.components.websockets.message.OutputMessage;
 import org.eclipse.dirigible.components.websockets.service.WebsocketProcessor;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
+import org.springframework.messaging.simp.SimpMessageSendingOperations;
 
 /**
  * A frame's handler runs in the tenant its session was opened in, the frame's pooled thread is left
@@ -41,15 +44,17 @@ class WebsocketControllerSessionTenantTest {
 
     private final RecordingTenantContext tenantContext = new RecordingTenantContext();
     private final WebsocketProcessor processor = mock(WebsocketProcessor.class);
-    private final WebsocketController controller = new WebsocketController(processor, tenantContext);
+    private final SimpMessageSendingOperations messaging = mock(SimpMessageSendingOperations.class);
+    private final WebsocketController controller = new WebsocketController(processor, tenantContext, messaging);
     private final List<String> handledIn = new ArrayList<>();
 
     @Test
     void aMessageIsHandledInTheSessionsTenant() throws Exception {
         handlerAnswers(false);
 
-        assertEquals("ok", controller.onMessage("chat", message(), null, session(tenant("acme", false)))
-                                     .getText());
+        controller.onMessage("chat", message(), null, session(tenant("acme", false)));
+
+        assertEquals("ok", answered());
 
         assertEquals(List.of("acme"), handledIn);
         assertNull(tenantContext.current, "the thread is left as it was found");
@@ -72,8 +77,9 @@ class WebsocketControllerSessionTenantTest {
         Tenant before = tenant("of-the-thread", false);
         tenantContext.current = before;
 
-        assertEquals(WebsocketController.PROCESSING_FAILED, controller.onMessage("chat", message(), null, session(tenant("acme", false)))
-                                                                      .getText());
+        controller.onMessage("chat", message(), null, session(tenant("acme", false)));
+
+        assertEquals(WebsocketController.PROCESSING_FAILED, answered());
 
         assertEquals(List.of("acme"), handledIn);
         assertEquals(before, tenantContext.current);
@@ -94,8 +100,9 @@ class WebsocketControllerSessionTenantTest {
         handlerAnswers(false);
         tenantContext.suspended.add("acme");
 
-        assertEquals(WebsocketController.PROCESSING_FAILED, controller.onMessage("chat", message(), null, session(tenant("acme", false)))
-                                                                      .getText());
+        controller.onMessage("chat", message(), null, session(tenant("acme", false)));
+
+        assertEquals(WebsocketController.PROCESSING_FAILED, answered());
 
         verify(processor, never()).processEvent(anyString(), any());
     }
@@ -107,6 +114,13 @@ class WebsocketControllerSessionTenantTest {
         controller.onMessage("chat", message(), null, session(null));
 
         assertEquals(List.of("none"), handledIn);
+    }
+
+    /** The text of the one reply the session was sent. */
+    private String answered() {
+        ArgumentCaptor<Object> reply = ArgumentCaptor.forClass(Object.class);
+        verify(messaging).convertAndSendToUser(anyString(), anyString(), reply.capture(), any(Map.class));
+        return ((OutputMessage) reply.getValue()).getText();
     }
 
     private void handlerAnswers(boolean fails) throws Exception {
@@ -135,6 +149,7 @@ class WebsocketControllerSessionTenantTest {
 
     private static SimpMessageHeaderAccessor session(Tenant tenant) {
         SimpMessageHeaderAccessor headers = SimpMessageHeaderAccessor.create();
+        headers.setSessionId("session-1");
         Map<String, Object> attributes = new HashMap<>();
         if (tenant != null) {
             attributes.put(WebsocketController.SESSION_TENANT_ATTRIBUTE, tenant);

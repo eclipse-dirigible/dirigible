@@ -46,7 +46,11 @@ import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerCo
  * only. Nothing else passes - in particular no anonymous client, no subscription to a queue the
  * broker addresses another user by, and no direct publish to a broker destination. A DISCONNECT
  * alone always passes: a client leaving is let go, and Spring sends one itself when a connection
- * closes, the refused ones included.
+ * closes, the refused ones included. What a handler answers - a reply on
+ * {@code /user/queue/reply/<endpoint>}, a failure on {@code /user/queue/errors/<endpoint>} - is
+ * delivered to the session that sent the message only, addressed by the session's id and not by its
+ * user's name: a client that holds several sessions reads each answer on the session it asked on,
+ * and an answer to a session that has ended reaches nobody.
  *
  * <p>
  * The handshake accepts the configured cross-origin origins that name a host - a wildcard never
